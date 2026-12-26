@@ -362,6 +362,14 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
     // These have no translation yet.
     private static readonly Dictionary<string, Func<ISource, string>> Refused = new()
     {
+        ["whole union grouped, then concat"] = db => S(db.Rows.Union(db.Rows).GroupBy(x => x.Value).Select(z => new { z.Key, N = z.Count() })
+            .Concat(db.Others.Select(x => new { Key = x.Value, N = x.Id }))),
+        ["concat a grouped whole union"] = db => S(db.Others.Select(x => new { Key = x.Value, N = x.Id })
+            .Concat(db.Rows.Union(db.Rows).GroupBy(x => x.Value).Select(z => new { z.Key, N = z.Count() }))),
+        ["whole union distinct, then concat"] = db => S(db.Rows.Union(db.Rows).Select(x => new { x.Value }).Distinct()
+            .Concat(db.Others.Select(x => new { x.Value }))),
+        ["concat a distinct whole union"] = db => S(db.Others.Select(x => new { x.Value })
+            .Concat(db.Rows.Union(db.Rows).Select(x => new { x.Value }).Distinct())),
         // Reading a null as a non-nullable value throws. These don't read it, so an answer would hide it.
         ["filter on the value of a null"] = s => S(s.Rows.Select(x => new { V = x.Opt!.Value })
             .Concat(s.Others.Select(x => new { V = x.Value })).Where(x => x.V > 0)),
