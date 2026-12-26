@@ -121,7 +121,21 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
         property = null;
         alias = null;
 
-        if (!IsSetOperation || !TryGetProjection(node, out var projection) || !HasValueInEveryRow(projection.Alias, node.Type))
+        if (!IsSetOperation)
+        {
+            // A key or aggregate of a group that only its property can compare.
+            if (!TryGetProjection(node, out var grouped)
+                || grouped.Expression is not MongoElementRefExpression { ThrowsOnNull: false } value
+                || !MongoExpressionTranslator.NeedsValueProperty(value)
+                || value.Type.UnwrapNullableType() != node.Type.UnwrapNullableType())
+                return false;
+
+            property = value.ValueProperty!;
+            alias = grouped.Alias;
+            return true;
+        }
+
+        if (!TryGetProjection(node, out var projection) || !HasValueInEveryRow(projection.Alias, node.Type))
             return false;
 
         foreach (var value in Values(projection.Alias))

@@ -396,7 +396,8 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                         return joinScopeRead;
                     }
 
-                    if (TryCreateStoredArrayItemRead(projection.Alias, projectionBindingExpression.Type, out var arrayItemRead))
+                    if (TryCreateStoredArrayItemRead(projection.Alias, projectionBindingExpression.Type, out var arrayItemRead)
+                        || TryCreateGroupValueRead(projection.Alias, projectionBindingExpression.Type, out arrayItemRead))
                     {
                         return arrayItemRead;
                     }
@@ -1117,6 +1118,14 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                     return Expression.New(newExpression.Constructor!, arguments, newExpression.Members);
                 }
 
+            // A constructed group key (a record), whose members are the constructor's arguments.
+            case NewExpression { Constructor: { } constructor }:
+                return Expression.New(
+                    constructor,
+                    constructor.GetParameters().Select(
+                        (parameter, i) => ReadDocumentConstructionMemberTyped(
+                            construction, path, construction.Members[i].MemberName, construction.Members[i].Value, parameter.ParameterType)));
+
             default:
                 throw new InvalidOperationException(CoreStrings.TranslationFailed(construction.OriginalExpression.Print()));
         }
@@ -1125,14 +1134,17 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     private Expression ReadDocumentConstructionMemberTyped(
         MongoDocumentConstructionExpression construction, string[] path, string memberName, MongoExpression value,
         MemberInfo member)
-    {
-        var memberType = member switch
+        => ReadDocumentConstructionMemberTyped(construction, path, memberName, value, member switch
         {
             PropertyInfo property => property.PropertyType,
             FieldInfo fieldInfo => fieldInfo.FieldType,
             _ => value is MongoFieldExpression fieldForType ? fieldForType.Property.ClrType : value.Type
-        };
+        });
 
+    private Expression ReadDocumentConstructionMemberTyped(
+        MongoDocumentConstructionExpression construction, string[] path, string memberName, MongoExpression value,
+        Type memberType)
+    {
         // A plain field uses its own IProperty/serializer (only at depth 1, so `path[0]` is the alias); a nested construction
         // recurses. Anything else (accumulator output, g.Key reference, constant) reads at the value's own translated type,
         // then converts: reading at a declared `object` type (Odata_groupby_empty_key's `Value`) would yield a raw
@@ -1141,6 +1153,8 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         {
             MongoFieldExpression field => ReadDocumentConstructionMember(construction, path[0], memberName, field, memberType),
             MongoDocumentConstructionExpression nested => BuildDocumentConstructionExpression(nested, [..path, memberName]),
+            MongoElementRefExpression { ValueProperty: { } property } when !StoredSerialization.HasDefaultKeySerialization(property)
+                => BsonBinding.CreateGetPropertyValueAtPath(DocParameter, [..path, memberName], property, memberType),
             _ => ReadDocumentConstructionMemberGeneric(construction, path, memberName, value.Type)
         };
 
@@ -1371,6 +1385,29 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                 && projection.Expression is MongoArrayItemExpression { IsReadThroughProperty: true, Value.Property: { } property })
             {
                 read = BsonBinding.CreateGetScalarProjectionValueExpression(DocParameter, alias, property, type);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // A converted property's value that a $group passes on (its key, or an element) is read by its property.
+    private bool TryCreateGroupValueRead(string alias, Type type, [NotNullWhen(true)] out Expression? read)
+    {
+        read = null;
+        if (_queryExpression.Select.Route != NativeRoute.GroupBy || ReadsUnprojectedDocuments)
+        {
+            return false;
+        }
+
+        foreach (var projection in _queryExpression.Select.Projection)
+        {
+            if (projection.Alias == alias
+                && projection.Expression is MongoElementRefExpression { ValueProperty: { } property }
+                && !StoredSerialization.HasDefaultKeySerialization(property))
+            {
+                read = BsonBinding.CreateGetScalarProjectionValueExpression(DocParameter, alias, property, type).ConvertIfRequired(type);
                 return true;
             }
         }

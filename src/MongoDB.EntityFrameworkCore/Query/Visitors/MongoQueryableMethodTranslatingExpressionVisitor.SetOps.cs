@@ -259,9 +259,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
            && mongo.Select.IsGroupBy
            // Operand lowering emits only the operand's $group + flattening $project, so post-group Skip/Take, HAVING, or OrderBy
            // would be silently dropped; such operands fall through to the out-of-scope decline.
-           && mongo.Select.GroupPagingOps.Count == 0
-           && mongo.Select.GroupHavingPredicate == null
-           && mongo.Select.GroupOrderOp == null;
+           && mongo.Select.GroupOps.Count == 0;
 
     // The conjuncts IsPlainDistinctSelect and IsPlainGroupBySelect share: a Grouping-bearing GroupBy-route select with no
     // prior grouping, scalar cardinality, SelectMany unwind, join or VectorSearch, and no lookups beyond (source1 only)

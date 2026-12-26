@@ -53,6 +53,17 @@ internal sealed partial class MongoExpressionTranslator
             node = nullableReceiver;
         }
 
+        // A key or aggregate of a group; TryResolveFlattenedAlias owns what doesn't need its property.
+        if (node is MongoGroupValueExpression { Value: MongoElementRefExpression { ThrowsOnNull: false } groupValue })
+        {
+            if (!NeedsValueProperty(groupValue))
+                return false;
+
+            property = groupValue.ValueProperty!;
+            fieldPath = groupValue.Path;
+            return true;
+        }
+
         // A keyed GroupBy.Select's output aliases have no IProperty; TryResolveFlattenedAlias owns them, and a set operation's computed ones.
         if (ProjectedAliasScope is { } projectedScope)
             return projectedScope.TryGetProperty(node, out property, out fieldPath);
@@ -445,6 +456,12 @@ internal sealed partial class MongoExpressionTranslator
     {
         fieldRef = null;
 
+        if (node is MongoGroupValueExpression groupValue)
+        {
+            fieldRef = groupValue.Value as MongoElementRefExpression;
+            return fieldRef is not null && (IsRawComparableAliasType(fieldRef.Type.UnwrapNullableType()) || IsNumericType(fieldRef.Type));
+        }
+
         if (ProjectedAliasScope is { } projectedScope)
             return TryResolveProjectedAlias(projectedScope, node, out fieldRef);
 
@@ -533,9 +550,19 @@ internal sealed partial class MongoExpressionTranslator
 
         var type = Nullable.GetUnderlyingType(viewType) is not null ? viewType : readType;
         // A property that is not in the document is not in the row either; $group, unlike $project, writes a null for it.
-        fieldRef = new MongoElementRefExpression(projection.Alias, type, nullSafe: scope.IsSetOperation && type.IsNullableType());
+        fieldRef = new MongoElementRefExpression(
+            projection.Alias, type, nullSafe: scope.IsSetOperation && type.IsNullableType(),
+            valueProperty: scope.IsSetOperation ? null : (projection.Expression as MongoElementRefExpression)?.ValueProperty);
         return true;
     }
+
+    /// <summary>
+    /// Whether a value of a group can only be compared and sorted as the property it comes from is stored: its type has no BSON form of its own, or the property is
+    /// converted. The other values are read by their path alone.
+    /// </summary>
+    internal static bool NeedsValueProperty(MongoElementRefExpression value)
+        => value.ValueProperty is { } property
+           && (!IsRawComparableAliasType(value.Type.UnwrapNullableType()) || !StoredSerialization.HasDefaultKeySerialization(property));
 
     // Scalar CLR types BsonValue.Create maps to the form the default serializer stores. Enums are admitted because
     // a C# enum comparison arrives as a Convert to the underlying integer. Deliberately narrower than

@@ -1315,6 +1315,10 @@ internal sealed partial class MongoExpressionTranslator
             case MemberExpression { Member.Name: nameof(Nullable<int>.HasValue), Expression: { } hasValueReceiver }
                 when Nullable.GetUnderlyingType(hasValueReceiver.Type) is not null:
             {
+                if (TryResolveFlattenedAlias(Unwrap(hasValueReceiver), out var nullableAlias))
+                    return new MongoBinaryExpression(
+                        MongoBinaryOperator.NotEqual, nullableAlias, new MongoConstantExpression(null, forSerialization: null));
+
                 if (!TryResolveMember(Unwrap(hasValueReceiver), out var nullableProperty, out var nullablePath, out var hasValueIsOuter)
                     || hasValueIsOuter)
                     return null;
@@ -2241,6 +2245,10 @@ internal sealed partial class MongoExpressionTranslator
         // it. See TryResolveFlattenedAlias.
         if (TryResolveFlattenedAlias(node, out var aliasFieldRef))
             return aliasFieldRef;
+
+        // What isn't a field of the $group's output: the size or a reduction of a set of values.
+        if (node is MongoGroupValueExpression { Value: not MongoElementRefExpression } groupValue)
+            return groupValue.Value;
 
         // Embedded-collection element count (owned b.Posts.Count, complex c.Addresses.Count / .Count() / .LongCount());
         // the renderer picks the dialect. Runs after TryResolveMember so a mapped scalar named "Count" wins.

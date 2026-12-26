@@ -101,26 +101,20 @@ internal sealed class MongoSelectLowerer
             AppendUnwindStages(query, stages, sortFields);
         }
 
-        // A GroupBy nested on a finalized prior grouping: the snapshotted prior $group/$project must run first, or the two collapse
-        // and silently aggregate pre-dedup rows. PostGroupOps follow. Skipped for a projected-operand set op, where the prior
-        // grouping is source1's own, already emitted before the set-op stage.
-        if (select.PriorGrouping is { } priorGrouping && select.SetOperation is not { OperandsProjected: true })
+        // A grouping of groups: the earlier one runs first, with all that follows its $group. Of a set operation over projected operands it is
+        // source1's own, already emitted ahead of the combine.
+        if (select.PriorStage is { } priorStage && select.SetOperation is not { OperandsProjected: true })
         {
-            AppendPriorGroupingStages(select, priorGrouping, stages, sortFields);
+            AppendGroupingStages(priorStage, stages, sortFields);
         }
 
         // Keyed $group terminal plus a flattening $project lifting _id sub-keys and accumulators to the aliases the shaper reads.
         // Pre-group PipelineOps are fine ahead of it (see MongoSelectDefinition.HasOrdering).
-        // Skipped for a projected-operand set op unless PriorGrouping is set: otherwise Grouping is source1's own, already emitted,
-        // and re-emitting adds a spurious $group. With PriorGrouping it is an outer GroupBy over the combined rows. A GroupBy
-        // after a whole-entity Union/Concat (OperandsProjected false) is also emitted here, after TrailingOps.
-        if (select.Grouping is { } grouping
-            && (select.SetOperation is not { OperandsProjected: true } || select.PriorGrouping != null))
+        // Skipped for source1's own grouping of a set operation over projected operands, which is already emitted. A GroupBy of the combined
+        // rows is emitted here, after TrailingOps.
+        if (select.Grouping != null && (select.SetOperation is not { OperandsProjected: true } || select.GroupsSetOperation))
         {
-            if (!AppendGroupingStages(select, grouping, stages, sortFields) && !select.GroupsToWholeDocument)
-            {
-                return stages;
-            }
+            AppendGroupingStages(select, stages, sortFields);
         }
 
         // Terminal $project, after ops and lookups. Not re-emitted when a projected-operand set op or the
@@ -166,11 +160,11 @@ internal sealed class MongoSelectLowerer
             // dropping them would silently return source1's unfiltered joined rows.
             AppendLookupAndPostJoinStages(query, stages, sortFields);
 
-            // A GroupBy composed after this set op over a Grouping-bearing source1: SnapshotPriorGroupingForNestedGroupBy moved
-            // source1's $group/$project into the Prior* slots, so Grouping/Projection are the outer GroupBy's and are emitted by the Grouping block of Lower.
-            if (select.PriorGrouping is { } source1PriorGrouping)
+            // A GroupBy composed after this set op over a Grouping-bearing source1 moved source1's grouping to the prior stage, so Grouping and
+            // Projection are the outer GroupBy's and are emitted by the Grouping block of Lower.
+            if (select.PriorStage is { } source1Grouping)
             {
-                AppendPriorGroupingStages(select, source1PriorGrouping, stages, sortFields);
+                AppendGroupingStages(source1Grouping, stages, sortFields);
             }
             else
             {
@@ -238,11 +232,9 @@ internal sealed class MongoSelectLowerer
         }
     }
 
-    // The keyed $group, its post-group filters, ordering and paging, the flatten $project and the ops after a projected Distinct.
-    // Returns whether a scalar aggregate follows (Cardinality.Aggregate), so the caller continues into the aggregate stages.
-    private static bool AppendGroupingStages(
+    // The keyed $group, the operators on its groups, the flatten $project and the operators on the rows that gives.
+    private static void AppendGroupingStages(
         MongoSelectDefinition select,
-        MongoGrouping grouping,
         List<MongoPipelineStage> stages,
         SyntheticSortFieldAllocator sortFields)
     {
@@ -252,34 +244,11 @@ internal sealed class MongoSelectLowerer
             AppendSortStages(groupFirstSort, stages, sortFields);
         }
 
-        stages.Add(new MongoGroupStage(grouping));
+        stages.Add(new MongoGroupStage(select.Grouping!));
 
-        // A scalar aggregate directly on a bare GroupBy(key) also sets Cardinality; its post-group predicate emits here, then
-        // control falls through to the aggregate stages.
-        if (select.PostGroupPredicate is { } postGroupPredicate)
-        {
-            stages.Add(new MongoMatchStage(postGroupPredicate));
-        }
-
-        // HAVING: before the group sort (it decides which groups exist) and before the flatten $project
-        // (it may reference a field the Select doesn't project).
-        if (select.GroupHavingPredicate is { } havingPredicate)
-        {
-            stages.Add(new MongoMatchStage(havingPredicate));
-        }
-
-        // Group ordering precedes the flatten $project, which may drop an ordering aggregate the Select doesn't project.
-        if (select.GroupOrderOp is { } groupOrderOp)
-        {
-            AppendSortStages(groupOrderOp, stages, sortFields);
-        }
-
-        // Group paging: after the group sort, before the flatten $project. $limit: 0 is normalized later
+        // Before the flatten $project, which may drop an aggregate that the Select doesn't project. $limit: 0 is normalized later
         // by MongoPipelineFactory.NormalizePagingStages.
-        if (select.GroupPagingOps.Count > 0)
-        {
-            AppendSelectOpStages(select.GroupPagingOps, stages, sortFields);
-        }
+        AppendSelectOpStages(select.GroupOps, stages, sortFields);
 
         if (select.GroupsToWholeDocument)
         {
@@ -291,12 +260,7 @@ internal sealed class MongoSelectLowerer
             stages.Add(new MongoProjectStage(select.Projection));
         }
 
-        // Ops after a projected Distinct act on its output. Emitted regardless of Cardinality: a trailing aggregate falls through
-        // to the aggregate stages and a Where would be silently dropped. With PriorGrouping, PostGroupOps was already emitted above.
-        if (select.PriorGrouping == null)
-            AppendSelectOpStages(select.PostGroupOps, stages, sortFields);
-
-        return select.Cardinality?.Aggregate is not null;
+        AppendSelectOpStages(select.PostGroupOps, stages, sortFields);
     }
 
     // The terminal scalar aggregate (Count/Sum/Min/Max/Average/Any/All) and the unordered Last()/LastOrDefault() collapse.
@@ -345,24 +309,6 @@ internal sealed class MongoSelectLowerer
             stages.Add(new MongoLastRowStage());
             stages.Add(new MongoReplaceRootStage("_last", mergeOwnerKeySentinels: false));
         }
-    }
-
-    private static void AppendPriorGroupingStages(
-        MongoSelectDefinition select,
-        MongoGrouping priorGrouping,
-        List<MongoPipelineStage> stages,
-        SyntheticSortFieldAllocator sortFields)
-    {
-        stages.Add(new MongoGroupStage(priorGrouping));
-
-        if (select.PriorGroupHavingPredicate is { } priorHavingPredicate)
-        {
-            stages.Add(new MongoMatchStage(priorHavingPredicate));
-        }
-
-        if (select.PriorGroupingProjection.Count > 0)
-            stages.Add(new MongoProjectStage(select.PriorGroupingProjection));
-        AppendSelectOpStages(select.PostGroupOps, stages, sortFields);
     }
 
     // The lookups, then ops that must run after them: a reference-Include null check confirmed from a bare Where

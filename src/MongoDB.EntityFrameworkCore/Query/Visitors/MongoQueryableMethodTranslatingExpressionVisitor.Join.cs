@@ -176,7 +176,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
 
         // A join over a grouped source can't be native, and its driver-LINQ fallback silently returns empty joined
         // entities, so mark it fallback-unsafe to fail cleanly.
-        if (outerQueryExpression.Select.IsGroupBy || innerQueryExpression.Select.IsGroupBy)
+        if (outerQueryExpression.Select.HasGroupBy || innerQueryExpression.Select.HasGroupBy)
         {
             outerQueryExpression.Select.MarkGroupByFallbackUnsafe();
         }
@@ -246,7 +246,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         // Computed for every join so a later join can tell whether every join so far is eligible. This only
         // builds JoinScope; confirming ($lookup registration) is deferred to the consuming Select arm.
         var eligibleForIncludeApartFromInnerShape =
-            !outerQueryExpression.Select.IsGroupBy && !innerQueryExpression.Select.IsGroupBy
+            !outerQueryExpression.Select.HasGroupBy && !innerQueryExpression.Select.HasGroupBy
             && !outerQueryExpression.Select.IsDistinct && !innerQueryExpression.Select.IsDistinct
             && JoinLookupImplementsKeySelectors(joinInfo, outerQueryExpression, outerKeySelector, innerKeySelector);
         var eligibleApartFromInnerShape =

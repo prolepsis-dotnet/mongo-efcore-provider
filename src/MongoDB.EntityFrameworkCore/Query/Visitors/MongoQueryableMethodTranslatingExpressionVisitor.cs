@@ -1689,8 +1689,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         // A completed set-op terminal has no Grouping to overwrite, so it is exempt (as in TranslateSelect).
         var wasSetOpTerminalOnly = mongoQueryExpression.Select.IsSetOpTerminalOnly;
 
-        // A GroupBy over an already-finalized Grouping isn't the overwrite hazard: SnapshotPriorGroupingForNestedGroupBy moves
-        // the prior grouping into PriorGrouping and the lowerer emits both $group stages in order. Only
+        // A GroupBy over an already-finalized Grouping isn't the overwrite hazard: MoveGroupingToPriorStage moves the prior
+        // grouping aside and the lowerer emits both $group stages in order. Only
         // TryBindGroupProjection/TryBindDistinctFromProjection leave Grouping set here (TryBindGroupTerminalAggregate also
         // sets Cardinality, ending the query).
         var hasFinalizedPriorGrouping = mongoQueryExpression.Select.Grouping != null;
@@ -1701,49 +1701,40 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             ? null
             : NativeJoinScopeGate.TryGetGroupByJoinScope(mongoQueryExpression, keySelector);
 
-        // Set unconditionally so TranslateJoinCore can detect a join over a grouped source.
-        mongoQueryExpression.Select.IsGroupBy = true;
-
-        if (hadTerminalGrouping && !hasFinalizedPriorGrouping && !wasSetOpTerminalOnly)
+        var select = mongoQueryExpression.Select;
+        if (hadTerminalGrouping && !hasFinalizedPriorGrouping && !wasSetOpTerminalOnly
+            // A group of whole documents gives entities, but not with a projection of them on top.
+            || select is { GroupsToWholeDocument: true, Projection.Count: > 0 }
+            // A third grouping level isn't supported (#280).
+            || hasFinalizedPriorGrouping && select.PriorStage != null)
         {
-            mongoQueryExpression.Select.MarkNotNativelyRepresentable();
-        }
-        // A GroupBy over a group of whole documents would resolve against the entity, not the prior grouping's aliases: decline.
-        else if (mongoQueryExpression.Select.GroupsToWholeDocument)
-        {
-            mongoQueryExpression.Select.MarkNotNativelyRepresentable();
-        }
-        // The prior stage's Skip/Take lives in GroupPagingOps, which the snapshot doesn't move and the next
-        // TryBindGroupProjection resets, so its paging would be silently lost. Decline.
-        else if (hasFinalizedPriorGrouping && mongoQueryExpression.Select.GroupPagingOps.Count > 0)
-        {
-            mongoQueryExpression.Select.MarkNotNativelyRepresentable();
-        }
-        // A third grouping level: there is a single Prior* slot, so snapshotting again would overwrite it and the first
-        // $group would silently vanish from the pipeline. N-level chains aren't supported; decline.
-        else if (hasFinalizedPriorGrouping && mongoQueryExpression.Select.PriorGrouping != null)
-        {
-            mongoQueryExpression.Select.MarkNotNativelyRepresentable();
+            select.MarkNotNativelyRepresentable();
         }
         else
         {
+            // The rows of a set operation are grouped after it; a grouping that is there already is that of its first operand.
+            select.GroupsSetOperation = select.SetOperation != null;
+
             if (hasFinalizedPriorGrouping)
             {
-                mongoQueryExpression.Select.SnapshotPriorGroupingForNestedGroupBy();
+                select.MoveGroupingToPriorStage();
 
                 // The prior stage's read-side projection entries (e.g. "Key"/"Count") would collide with this
                 // stage's aliases.
                 mongoQueryExpression.ClearReadProjectionForNestedGroupBy();
             }
 
-            mongoQueryExpression.Select.GroupByJoinScope = groupByJoinScope;
+            select.GroupByJoinScope = groupByJoinScope;
 
             if (resultSelector != null
                 || !NativeGroupByBinder.TryBindGroupKey(mongoQueryExpression, keySelector))
             {
-                mongoQueryExpression.Select.MarkNotNativelyRepresentable();
+                select.MarkNotNativelyRepresentable();
             }
         }
+
+        // Set unconditionally so TranslateJoinCore can detect a join over a grouped source.
+        select.IsGroupBy = true;
 
         // Carry a GroupByShaperExpression so a subsequent Select over the IGrouping is recognized. The definitive grouped-row
         // shaper is compiled in the gate; this key shaper is a lightweight placeholder.
