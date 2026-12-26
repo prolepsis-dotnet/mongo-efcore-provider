@@ -1007,25 +1007,21 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
                 isDropped ?? Expression.Constant(null, typeof(Func<,>).MakeGenericType(rowType, typeof(bool))));
     }
 
-    // Whether two entity shapers of one type read the same document: a joined entity of the root's own type (a self-reference such as
-    // `e.Manager`) is another entity, not another use of this one. The document each reads is what its shaper assigns to its document variable.
-    private static bool ReadsSameDocument(Expression shaper, Expression other)
+    // Whether an entity shaper reads the row's own document. A joined entity of the root's own type (a self-reference such as `e.Manager`)
+    // is another entity, in a document of its own that may not be there. The document a shaper reads is what it assigns to its document variable.
+    private static bool ReadsRootDocument(MongoQueryExpression queryExpression, Expression shaper)
     {
-        static Expression? DocumentSource(Expression shaper)
+        while (shaper is IncludeExpression include)
         {
-            while (shaper is IncludeExpression include)
-            {
-                shaper = include.EntityExpression;
-            }
-
-            return shaper is BlockExpression { Expressions: [BinaryExpression { NodeType: ExpressionType.Assign } assign, ..] } ? assign.Right : null;
+            shaper = include.EntityExpression;
         }
 
-        var source = DocumentSource(shaper);
-        var otherSource = DocumentSource(other);
-        return source != null
-               && otherSource != null
-               && Microsoft.EntityFrameworkCore.Query.ExpressionEqualityComparer.Instance.Equals(source, otherSource);
+        return shaper is BlockExpression
+               {
+                   Expressions: [BinaryExpression { NodeType: ExpressionType.Assign, Right: UnaryExpression { NodeType: ExpressionType.TypeAs } assigned }, ..]
+               }
+               && StreamedCollectionSubstituter.TryGetEntityProjection(queryExpression, assigned.Operand, out _)
+                   is { ParentAccessExpression: RootReferenceExpression };
     }
 
     // The one-pass form of a whole entity wrapped in client code: the cursor yields the entity (or, tracked, the entity with its deferred
@@ -1047,13 +1043,13 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         locator.Visit(injectedBody);
 
         // The wrapper may use the entity more than once (`new Dto(c) { City = c.City }`), each use its own materializer block. This route has
-        // no `$project`, so (ReadsSameDocument) every one of them reads the row's own document: one entity serves them all. The block that
+        // no `$project` and reads one entity from the row's own document, so (ReadsRootDocument) every block must read that. The block that
         // carries the Includes (at most one may) is the entity; the others are only less complete views of it. A ThenInclude the rewriter is
         // not given the plans for throws NativeTranslationNotSupportedException below, and the query keeps the DOM shaper.
         if (locator.Found.Count == 0
             || locator.Found.Any(found => found.Type != locator.Found[0].Type)
             || locator.Found.Count(found => found is IncludeExpression) > 1
-            || locator.Found.Skip(1).Any(found => !ReadsSameDocument(found, locator.Found[0])))
+            || locator.Found.Any(found => !ReadsRootDocument(mongoQueryExpression, found)))
         {
             return null;
         }
