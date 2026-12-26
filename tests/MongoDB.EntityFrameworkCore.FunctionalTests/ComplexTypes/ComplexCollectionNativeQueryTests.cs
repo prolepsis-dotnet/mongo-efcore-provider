@@ -436,32 +436,31 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
         // r-full [Oslo(When May+5d, Floor = Zip = 5, verified)], r-mixed [Oslo, null], r-null [null]. The C# answers are in the
         // comments; the driver's measured rows are the pins.
         // The EF-322c base made a date part over a date-add native (null-guarded: C# [r-full, r-mixed]; the driver adds r-null);
-        // TimeOfDay still declines, so the declined shape here is a relational comparison over `When.TimeOfDay` (C#
+        // AddTicks by a stored amount still declines, so the declined shape here is a relational comparison over one (C#
         // [r-full, r-mixed]; the driver includes r-null).
-        var noon = TimeSpan.FromHours(30);
-        Refused(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.When.TimeOfDay < noon)))), ["r-full", "r-mixed", "r-null"]);
+        Refused(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.When.AddTicks(s.Floor * 10000L) < May.AddDays(1000))))), ["r-full", "r-mixed", "r-null"]);
         NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.When.AddMonths(1).Month < 13)))), ["r-full", "r-mixed"], ["r-full", "r-mixed", "r-null"]);
         // Count(pred) PROJECTION with the same element predicate: the projection binder can't bind the declined element
         // predicate and the fallback can't either: "could not be translated" in EVERY mode (loud, never rows; pre-existing
         // outcome of an unbindable count leaf, not a null-element refusal).
-        PerMode(Routes(q => RPerRow(q, r => r.Stops.Count(s => s.When.TimeOfDay < noon))), [], NotTranslated, NotTranslated, NotTranslated);
+        PerMode(Routes(q => RPerRow(q, r => r.Stops.Count(s => s.When.AddTicks(s.Floor * 10000L) < May.AddDays(1000)))), [], NotTranslated, NotTranslated, NotTranslated);
         // Count(pred) in a PREDICATE: C# [r-full, r-mixed]; the driver counts the null element ([all 3]): refused.
-        Refused(Routes(q => RNames(q.Where(r => r.Stops.Count(s => s.When.TimeOfDay < noon) > 0))), ["r-full", "r-mixed", "r-null"]);
+        Refused(Routes(q => RNames(q.Where(r => r.Stops.Count(s => s.When.AddTicks(s.Floor * 10000L) < May.AddDays(1000)) > 0))), ["r-full", "r-mixed", "r-null"]);
         // All with the same predicate: C# [r-full]; the driver's missing-below-everything makes every element pass.
-        Refused(Routes(q => RNames(q.Where(r => r.Stops.All(s => s.When.TimeOfDay < noon)))), ["r-full", "r-mixed", "r-null"]);
+        Refused(Routes(q => RNames(q.Where(r => r.Stops.All(s => s.When.AddTicks(s.Floor * 10000L) < May.AddDays(1000))))), ["r-full", "r-mixed", "r-null"]);
         // The declined computation beside a comparison with null: C# [r-mixed, r-null]; the driver's `$eq` isn't
         // missing-safe ([]).
-        Refused(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.When.TimeOfDay < noon && s.Note == null)))), []);
+        Refused(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.When.AddTicks(s.Floor * 10000L) < May.AddDays(1000) && s.Note == null)))), []);
         // Element predicate under a pass-through operator before the quantifier (Where(...).Any()): same refusal, same
         // driver rows.
-        Refused(Routes(q => RNames(q.Where(r => r.Stops.Where(s => s.When.TimeOfDay < noon).Any()))), ["r-full", "r-mixed", "r-null"]);
+        Refused(Routes(q => RNames(q.Where(r => r.Stops.Where(s => s.When.AddTicks(s.Floor * 10000L) < May.AddDays(1000)).Any()))), ["r-full", "r-mixed", "r-null"]);
 
         // Controls (NOT refused):
         // (1) the same date-add comparison WITHOUT the date part is native: served correctly in every native mode.
         NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.When.AddDays(1) < May)))), [], ["r-mixed", "r-null"]);
         // (2) a declined shape whose predicate needs no null guard (equality with a constant over the declined TimeOfDay):
         // the fallback's answer equals C#'s, so it falls back and serves.
-        PerMode(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.When.TimeOfDay == TimeSpan.Zero)))), ["r-full", "r-mixed"], NotNative, Serves, Serves);
+        PerMode(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.When.AddTicks(s.Floor * 10000L - s.Floor * 10000L) == May.AddDays(5))))), ["r-full", "r-mixed"], NotNative, Serves, Serves);
         // (3) an indexer read has no element lambda; the null element's City reads missing, never "Oslo", in every mode.
         PerMode(Routes(q => RNames(q.Where(r => r.Stops[0].City == "Oslo"))), ["r-full", "r-mixed"], Serves, Serves, Serves);
         // (4) the refusal is structural: the same shape over a collection with NO null element is refused too (compile time;
@@ -472,7 +471,7 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
         {
             s.ComplexProperty(x => x.Location);
             s.ComplexCollection(x => x.Tags);
-        }), q => RNames(q.Where(r => r.Stops.Any(s => s.When.TimeOfDay < noon)))), ["r-full"]);
+        }), q => RNames(q.Where(r => r.Stops.Any(s => s.When.AddTicks(s.Floor * 10000L) < May.AddDays(1000))))), ["r-full"]);
     }
 
     public class OwnedStop
@@ -586,8 +585,8 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
         NullElement(run(q => N(q.Where(s => s.Clocks.All(c => c.At.Year == 2024)))), ["d-full"], driverError: DriverDto, driverErrorType: typeof(MongoDB.Driver.Linq.ExpressionNotSupportedException));
         NullElement(run(q => N(q.Where(s => s.Clocks.Any(c => c.At.Year != 2024)))), ["d-mixed", "d-null"], driverError: DriverDto, driverErrorType: typeof(MongoDB.Driver.Linq.ExpressionNotSupportedException));
         NullElement(run(q => N(q.Where(s => s.Clocks.Any(c => c.At.Year < 2030)))), ["d-full", "d-mixed"], driverError: DriverDto, driverErrorType: typeof(MongoDB.Driver.Linq.ExpressionNotSupportedException));
-        NullElement(run(q => N(q.Where(s => s.Clocks.Any(c => c.At.DateTime < cutoff)))), ["d-full", "d-mixed"], driverError: DriverDto, driverErrorType: typeof(MongoDB.Driver.Linq.ExpressionNotSupportedException), nativeOnlyDeclines: true);
-        NullElement(run(q => N(q.Where(s => s.Clocks.Any(c => c.At.Date < cutoff)))), ["d-full", "d-mixed"], driverError: DriverDto, driverErrorType: typeof(MongoDB.Driver.Linq.ExpressionNotSupportedException), nativeOnlyDeclines: true);
+        NullElement(run(q => N(q.Where(s => s.Clocks.Any(c => c.At.DateTime < cutoff)))), ["d-full", "d-mixed"], driverError: DriverDto, driverErrorType: typeof(MongoDB.Driver.Linq.ExpressionNotSupportedException));
+        NullElement(run(q => N(q.Where(s => s.Clocks.Any(c => c.At.Date < cutoff)))), ["d-full", "d-mixed"], driverError: DriverDto, driverErrorType: typeof(MongoDB.Driver.Linq.ExpressionNotSupportedException));
         // A date-add over the (null) UtcDateTime and a date part over it.
         NullElement(run(q => N(q.Where(s => s.Clocks.Any(c => c.At.UtcDateTime.AddDays(1) < cutoff)))), ["d-full", "d-mixed"], driverError: DriverDto, driverErrorType: typeof(MongoDB.Driver.Linq.ExpressionNotSupportedException));
     }
@@ -712,10 +711,11 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
     public void Root_nullable_DateTimeOffset_member_comparisons_match_null_rows_PRE_EXISTING()
     {
         // CHARACTERIZATION of a PRE-EXISTING root wrong-rows case (measured identically at e8d8bafd; NOT changed by this
-        // task; Jira candidate): over a null/missing DateTimeOffset?, `.Value.DateTime < d` / `.Value.Year < y` /
+        // task; Jira candidate): over a null/missing DateTimeOffset?, `.Value.Year < y` /
         // `.Value.UtcDateTime < d` match the null and missing rows natively (the root reconstruction is judged
         // non-nullable by its CLR type, so no null guard), where C# would throw and the absent-reads-null rule says false.
         // Driver-LINQ is wrong for DateTime/Year too and right for UtcDateTime. Pinned so it breaks loudly when fixed.
+        // `.Value.DateTime < d` compares the stored Ticks, which are null for those rows, so it no longer matches them natively (#223).
         var collection = database.NewCollection<Stamped>(Unique(nameof(Root_nullable_DateTimeOffset_member_comparisons_match_null_rows_PRE_EXISTING)));
         using (var db = Context(collection, MongoQueryProvider.Native, _ => { }))
         {
@@ -727,7 +727,7 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
         var d = new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         Func<MongoQueryProvider, List<string>> Q(System.Linq.Expressions.Expression<Func<Stamped, bool>> predicate)
             => m => Run(collection, m, _ => { }, q => q.Where(predicate).Select(e => e.Name).ToList().Order(StringComparer.Ordinal));
-        PerMode(Q(e => e.Dto!.Value.DateTime < d), ["m", "n", "v"], NotNative, Serves, Serves);
+        NullElement(Q(e => e.Dto!.Value.DateTime < d), ["v"], ["m", "n", "v"]);
         PerMode(Q(e => e.Dto!.Value.Year < 2030), ["m", "n", "v"], Serves, Serves, Serves);
         NullElement(Q(e => e.Dto!.Value.UtcDateTime < d), ["m", "n", "v"], ["v"]);
     }
@@ -1564,20 +1564,19 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
         // native translation; the driver's projected list holds MISSING for the null element, which its $in never equates with false: [].
         NullElement(Routes(q => RNames(q.Where(r => r.Stops.Select(s => s.Verified).Contains(false)))), ["r-mixed", "r-null"], []);
 
-        // Null tests NOT spelled `== null` inside a declined predicate (an equality over `When.TimeOfDay` declines natively; the
+        // Null tests NOT spelled `== null` inside a declined predicate (an equality over AddTicks by a stored amount declines natively; the
         // disjunct is never true). The scanner looks for `==`/`!=` against a null CONSTANT only.
-        var never = TimeSpan.FromHours(30);
         // `Zip.HasValue`: C# [r-full, r-mixed] (the null element's Zip is null); the driver's `$ne: [missing, null]` adds r-null.
-        KnownLimit(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Zip.HasValue || s.When.TimeOfDay == never)))),
+        KnownLimit(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Zip.HasValue || s.When.AddTicks(s.Floor * 10000L) == May.AddDays(1000))))),
             ["r-full", "r-mixed"], ["r-full", "r-mixed", "r-null"]);
         // `Zip == none` (a null PARAMETER): C# [r-mixed, r-null]; the driver's `$eq` isn't missing-safe: [].
         int? none = null;
-        KnownLimit(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Zip == none || s.When.TimeOfDay == never)))), ["r-mixed", "r-null"], []);
+        KnownLimit(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Zip == none || s.When.AddTicks(s.Floor * 10000L) == May.AddDays(1000))))), ["r-mixed", "r-null"], []);
         // `string.IsNullOrEmpty(Note)`: C# [r-mixed, r-null] (Oslo's Note is "n"); the driver: [].
-        KnownLimit(Routes(q => RNames(q.Where(r => r.Stops.Any(s => string.IsNullOrEmpty(s.Note) || s.When.TimeOfDay == never)))),
+        KnownLimit(Routes(q => RNames(q.Where(r => r.Stops.Any(s => string.IsNullOrEmpty(s.Note) || s.When.AddTicks(s.Floor * 10000L) == May.AddDays(1000))))),
             ["r-mixed", "r-null"], []);
         // `Note == r.Alias` (a null ROOT member): C# [r-mixed, r-null] (null == null); the driver: [].
-        KnownLimit(AliasedRoutes(q => q.Where(r => r.Stops.Any(s => s.Note == r.Alias || s.When.TimeOfDay == never)).Select(r => r.Name).ToList().Order(StringComparer.Ordinal)),
+        KnownLimit(AliasedRoutes(q => q.Where(r => r.Stops.Any(s => s.Note == r.Alias || s.When.AddTicks(s.Floor * 10000L) == May.AddDays(1000))).Select(r => r.Name).ToList().Order(StringComparer.Ordinal)),
             ["r-mixed", "r-null"], []);
 
         // Indexed overloads: EF itself refuses `Where((s, i) => ...)` over the collection in EVERY mode (loud, never rows), so

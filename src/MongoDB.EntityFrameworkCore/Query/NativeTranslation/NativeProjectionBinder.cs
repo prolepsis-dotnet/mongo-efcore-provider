@@ -2565,6 +2565,9 @@ internal static class NativeProjectionBinder
     private static bool IsProjectablePredicate(MongoExpression expression)
         => expression switch
         {
+            // A DateTimeOffset comparison, and the range over the stored document before it: false for a null side, as .NET answers.
+            MongoBinaryExpression instant when MongoExpressionTranslator.ComparesStoredInstant(instant)
+                                               || MongoExpressionTranslator.IsStoredInstantRange(instant) => true,
             MongoBinaryExpression
             {
                 Operator: MongoBinaryOperator.LessThan or MongoBinaryOperator.LessThanOrEqual

@@ -30,8 +30,9 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 /// </remarks>
 internal sealed class MongoOuterFieldExpression : MongoExpression
 {
-    public MongoOuterFieldExpression(IProperty property, string elementName, bool nullSafe = false)
+    public MongoOuterFieldExpression(IProperty property, string elementName, bool nullSafe = false, Type? type = null)
     {
+        Type = type ?? property.ClrType;
         Property = property;
         ElementName = elementName;
         NullSafe = nullSafe;
@@ -52,6 +53,6 @@ internal sealed class MongoOuterFieldExpression : MongoExpression
     /// <summary>The document element name, relative to the outer document root.</summary>
     public string ElementName { get; }
 
-    /// <inheritdoc />
-    public override Type Type => Property.ClrType;
+    /// <summary>The property's type, or that of an element inside its stored value when the path reads one.</summary>
+    public override Type Type { get; }
 }

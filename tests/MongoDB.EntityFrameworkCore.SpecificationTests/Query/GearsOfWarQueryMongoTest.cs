@@ -4599,7 +4599,7 @@ Weapons.{ "$lookup" : { "from" : "Weapons", "localField" : "SynergyWithId", "for
 
         AssertMql(
             """
-Missions.{ "$match" : { "$expr" : { "$gte" : [{ "$dateTrunc" : { "date" : { "$dateAdd" : { "startDate" : "$Timeline.DateTime", "unit" : "minute", "amount" : "$Timeline.Offset" } }, "unit" : "day" } }, { "$date" : { "$numberLong" : "-62098963200000" } }] } } }
+Missions.{ "$match" : { "$expr" : { "$and" : [{ "$gt" : [{ "$literal" : 366336000000000 }, null] }, { "$gte" : [{ "$subtract" : ["$Timeline.Ticks", { "$mod" : ["$Timeline.Ticks", 864000000000] }] }, { "$literal" : 366336000000000 }] }] } } }
 """);
     }
 
@@ -6477,7 +6477,7 @@ Missions.{ "$match" : { "$expr" : { "$ne" : ["$Timeline.DateTime", "$$NOW"] } } 
 
         AssertMql(
             """
-Missions.{ "$match" : { "$expr" : { "$gt" : [{ "$dateTrunc" : { "date" : { "$dateAdd" : { "startDate" : "$Timeline.DateTime", "unit" : "minute", "amount" : "$Timeline.Offset" } }, "unit" : "day" } }, { "$date" : { "$numberLong" : "-62135596800000" } }] } } }
+Missions.{ "$match" : { "$expr" : { "$and" : [{ "$gt" : [{ "$literal" : 0 }, null] }, { "$gt" : [{ "$subtract" : ["$Timeline.Ticks", { "$mod" : ["$Timeline.Ticks", 864000000000] }] }, { "$literal" : 0 }] }] } } }
 """);
     }
 #endif
@@ -6669,7 +6669,7 @@ Missions.
 
         AssertMql(
             """
-Missions.{ "$match" : { "Timeline" : { "$eq" : { "DateTime" : { "$date" : { "$numberLong" : "-2145799799876" } }, "Ticks" : 599898024001234567, "Offset" : 90 } } } }, { "$count" : "v" }
+Missions.{ "$match" : { "$and" : [{ "Timeline" : { "$gte" : { "DateTime" : { "$date" : { "$numberLong" : "-2145799799876" } } }, "$lte" : { "DateTime" : { "$date" : { "$numberLong" : "-2145799799876" } }, "Ticks" : { "$maxKey" : 1 } } } }, { "$expr" : { "$eq" : [{ "$subtract" : ["$Timeline.Ticks", { "$multiply" : ["$Timeline.Offset", 600000000] }] }, { "$literal" : 599897970001234567 }] } }] } }, { "$count" : "v" }
 """);
     }
 #endif

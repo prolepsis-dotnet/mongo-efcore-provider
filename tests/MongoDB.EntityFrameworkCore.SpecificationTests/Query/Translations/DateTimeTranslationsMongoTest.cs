@@ -150,8 +150,8 @@ BasicTypesEntities.{ "$match" : { "$expr" : { "$ne" : ["$$NOW", { "$literal" : {
 
         AssertMql(
     """
-    BasicTypesEntities.{ "$match" : { "$expr" : { "$eq" : [{ "$dateDiff" : { "startDate" : { "$dateTrunc" : { "date" : "$DateTime", "unit" : "day" } }, "endDate" : "$DateTime", "unit" : "millisecond" } }, 0] } } }
-    """);
+BasicTypesEntities.{ "$match" : { "$expr" : { "$eq" : [{ "$multiply" : [{ "$dateDiff" : { "startDate" : { "$dateTrunc" : { "date" : "$DateTime", "unit" : "day" } }, "endDate" : "$DateTime", "unit" : "millisecond" } }, 10000] }, { "$literal" : 0 }] } } }
+""");
     }
 
     // An Unspecified date is taken as a local time, so its instant depends on the time zone of the computer.

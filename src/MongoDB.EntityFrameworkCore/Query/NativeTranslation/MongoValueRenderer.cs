@@ -104,6 +104,9 @@ internal static class MongoValueRenderer
             }
             case MongoParameterExpression parameter:
             {
+                if (parameter.RuntimeEvaluator is { } evaluator)
+                    placeholders.RegisterRuntimeEvaluator(parameter.Name, evaluator);
+
                 // No backing property: only for a computed needle (TranslateInValuesRaw).
                 var elementSerializer = parameter.ForSerialization is not null
                     ? BsonSerializerFactory.GetPropertySerializationInfo(parameter.ForSerialization).Serializer
