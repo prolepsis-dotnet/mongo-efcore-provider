@@ -96,6 +96,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
                 || (rebindConstantLeaf = CanRebindConstantLeafToDocument(source1, mongo1)))
             && (IsPlainProjectedSelect(mongo2) || IsPlainDistinctSelect(mongo2) || IsPlainGroupBySelect(mongo2)
                 || IsProjectedSetOpChainSelect(mongo2) && !mongo2.IsJoinQuery && mongo2.Lookups.Count == 0)
+            && (kind == MongoSetOperationKind.Concat || !HoldsAGroupedList(mongo1.Select) && !HoldsAGroupedList(mongo2.Select))
             && ((ProjectionShapesMatch(mongo1.Select.Projection, mongo2.Select.Projection)
                  && OperandSerializationsMatch(mongo1.Select, mongo2.Select))
                 // Aligned bare scalars already require default serialization on both sides (ReadsOnlyDefaultSerializedFields).
@@ -259,11 +260,12 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
     private static bool IsPlainGroupBySelect(MongoQueryExpression mongo, bool allowPreCombineLookups = false)
         => IsPlainGroupedOperandSelect(mongo, allowPreCombineLookups)
            && mongo.Select.IsGroupBy
+           // Every combined row is read through source1's shaper, which evaluates its own conditional or case mapping over source2's rows.
+           && !mongo.Select.HasClientEvaluatedProjectionLeaf
+           && !mongo.Select.HasClientCaseMappingProjectionLeaf
            // Operand lowering emits only the operand's $group + flattening $project, so post-group Skip/Take, HAVING, or OrderBy
            // would be silently dropped; such operands fall through to the out-of-scope decline.
-           && mongo.Select.GroupPagingOps.Count == 0
-           && mongo.Select.GroupHavingPredicate == null
-           && mongo.Select.GroupOrderOp == null;
+           && mongo.Select.GroupOps.Count == 0;
 
     // The conjuncts IsPlainDistinctSelect and IsPlainGroupBySelect share: a Grouping-bearing GroupBy-route select with no
     // prior grouping, scalar cardinality, SelectMany unwind, join or VectorSearch, and no lookups beyond (source1 only)
@@ -418,6 +420,19 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         return true;
     }
 
+    // A list of a group's values is equal only to itself in C#, but the server would deduplicate, intersect or subtract lists by their values.
+    private static bool HoldsAGroupedList(MongoSelectDefinition select)
+    {
+        return select.Grouping != null && select.Projection.Any(p => Holds(p.Expression));
+
+        static bool Holds(MongoExpression expression)
+            => expression is MongoDocumentConstructionExpression construction
+                ? construction.Members.Any(m => Holds(m.Value))
+                : expression.Type != typeof(string)
+                  && expression.Type != typeof(byte[])
+                  && typeof(System.Collections.IEnumerable).IsAssignableFrom(expression.Type);
+    }
+
     // A character of a string is text, and any other char a number, so the combine would never find them equal. A constant or captured character
     // beside one is sent as text too; a stored char can't be, so that declines. Changes the operands only when it returns true.
     private static bool TryStoreCharsAlike(MongoSelectDefinition select1, MongoSelectDefinition select2)
@@ -496,10 +511,19 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             MongoConditionalExpression { IfFalse: MongoElementRefExpression keyRef } when select is { IsDistinct: true, Grouping: not null }
                 => StoredField(select, keyRef),
             MongoElementRefExpression { Path: var path } when select.Grouping is { } grouping
-                => (path == "_id" && grouping.Key.Count == 1
+                => ((path == "_id" && grouping.Key.Count == 1
                         ? grouping.Key[0]
                         : grouping.Key.FirstOrDefault(k => k.Name != null && path == "_id." + k.Name))
-                    ?.FieldRef as MongoFieldExpression,
+                    ?.FieldRef ?? AccumulatedValue(grouping, path)) as MongoFieldExpression,
             _ => null
         };
+
+    // What an accumulator collects or picks of each element (`$push`, `$first`), past the condition that leaves some out.
+    private static MongoExpression? AccumulatedValue(MongoGrouping grouping, string outputField)
+    {
+        var operand = grouping.Accumulators.FirstOrDefault(a => a.OutputField == outputField)?.Operand;
+        return operand is MongoConditionalExpression { IfFalse: MongoElementRefExpression { Path: MongoElementRefExpression.RemoveSentinelPath } } condition
+            ? condition.IfTrue
+            : operand;
+    }
 }

@@ -153,13 +153,12 @@ public class NativeGroupByCtorProjectionTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void GroupBy_select_with_member_init_dto_key_with_renamed_element_declines_to_driver_linq()
+    public void GroupBy_select_with_member_init_dto_key_with_renamed_element()
     {
-        // Native would write $group._id under the CLR name ("CustomerId") while g.Key's class-map readback
-        // expects "cid", crashing with FormatException. NativeOnly must throw; Native must fall back and match
-        // DriverLinq.
+        // $group._id holds the CLR name ("CustomerId") while the class map of the key expects "cid", so g.Key is read
+        // member by member.
         var coll = database.MongoDatabase.GetCollection<BsonDocument>(
-            UniqueCollectionName(nameof(GroupBy_select_with_member_init_dto_key_with_renamed_element_declines_to_driver_linq)));
+            UniqueCollectionName(nameof(GroupBy_select_with_member_init_dto_key_with_renamed_element)));
         coll.InsertMany([
             new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "CustomerId", "A" }, { "EmployeeId", 1 }, { "Total", 10m } },
             new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "CustomerId", "A" }, { "EmployeeId", 1 }, { "Total", 20m } },
@@ -176,7 +175,7 @@ public class NativeGroupByCtorProjectionTests(TemporaryDatabaseFixture database)
                 .Select(r => (r.Key.CustomerId, r.Sum))
                 .ToList();
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
         {
             using var db = SingleEntityDbContext.Create(
                 collection,
@@ -193,15 +192,6 @@ public class NativeGroupByCtorProjectionTests(TemporaryDatabaseFixture database)
             Assert.Equal("B", results[1].CustomerId);
             Assert.Equal(5m, results[1].Sum);
         }
-
-        using var nativeOnlyDb = SingleEntityDbContext.Create(
-            collection,
-            optionsBuilderAction: b =>
-            {
-                b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
-            });
-        Assert.Throws<NativeTranslationNotSupportedException>(() => Run(nativeOnlyDb));
     }
 
     [Fact]

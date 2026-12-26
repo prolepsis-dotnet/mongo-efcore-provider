@@ -28,8 +28,12 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 /// <param name="Property">The property a scalar element was read from by a <c>Select</c> over documents, if any.</param>
 /// <param name="StructuralType">The owned or complex type of a document element; <see langword="null"/> for a scalar.</param>
 /// <param name="IsDefaultSerialized">Whether a scalar element is stored as its type's default BSON, so a server operator can read it raw.</param>
+/// <param name="Construction">
+/// The object an element is made into (<c>g.Select(e =&gt; new { e.Id, e.Year })</c>); the element is a document of its members.
+/// </param>
 internal sealed record MongoArrayElementInfo(
-    Type ClrType, IBsonSerializer? Serializer, IProperty? Property, ITypeBase? StructuralType, bool IsDefaultSerialized);
+    Type ClrType, IBsonSerializer? Serializer, IProperty? Property, ITypeBase? StructuralType, bool IsDefaultSerialized,
+    MongoDocumentConstructionExpression? Construction = null);
 
 /// <summary>The step a <see cref="MongoArrayExpression"/> performs.</summary>
 internal enum MongoArrayOperation

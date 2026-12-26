@@ -44,67 +44,12 @@ internal static class NativeSlotPopulator
         var mongoQ = (MongoQueryExpression)shapedQuery.QueryExpression;
         var translator = new MongoExpressionTranslator(mongoQ.CollectionExpression.EntityType);
 
-        // A Where directly on a bare GroupBy(key) is EF's normalization of Any/Count/LongCount(pred); its parameter is the IGrouping, not the entity, so the
-        // general Where arm must not attempt it. Stash the group predicate (TryBindGroupWherePredicate) for the terminal; must run before the post-terminal
-        // guard below, which would always decline it.
-        if (methodDefinition == QueryableMethods.Where
-            && mongoQ.Select.PendingGroupKey != null && mongoQ.Select.Grouping == null)
+        // An operator directly on a GroupBy(key). Its lambda is over the IGrouping, and may hold an aggregate (g.Count()) that needs a $group accumulator, so it is
+        // kept as it is until the Select or terminal aggregate that finalizes the grouping (NativeGroupByBinder.TryResolveGroupOps). Must run before the
+        // post-terminal guard below, which would always decline it.
+        if (mongoQ.Select is { PendingGroupKey: not null, Grouping: null } && IsSevenSlotOperator(methodDefinition))
         {
-            // Paging already on the group (GroupBy(key).Skip(1).Where(...)) must decline: GroupHavingPredicate is emitted before GroupPagingOps.
-            if (mongoQ.Select.PendingGroupPaging != null)
-            {
-                mongoQ.Select.MarkNotNativelyRepresentable();
-                return;
-            }
-
-            // Only one group predicate can be stashed; overwriting would silently drop the first Where.
-            var wherePredicate = call.Arguments[1].UnwrapLambdaFromQuote();
-            if (mongoQ.Select.PendingGroupPredicate != null
-                || !NativeGroupByBinder.TryBindGroupWherePredicate(mongoQ, wherePredicate))
-                mongoQ.Select.MarkNotNativelyRepresentable();
-            return;
-        }
-
-        // OrderBy/ThenBy directly on the ungrouped GroupBy(key): an aggregate key (g.Count()) needs a $group accumulator that doesn't exist until the terminal
-        // Select, so defer the raw selector onto PendingGroupOrderings (TryBindGroupProjection resolves or declines). Grouping == null excludes OrderBy
-        // composed after the Select. A GroupBy nested on a prior grouping is admitted (SnapshotPriorGroupingForNestedGroupBy clears Grouping).
-        if (mongoQ.Select.IsGroupBy && mongoQ.Select.Grouping == null && mongoQ.Select.PendingGroupKey != null
-            && (methodDefinition == QueryableMethods.OrderBy || methodDefinition == QueryableMethods.OrderByDescending
-                || methodDefinition == QueryableMethods.ThenBy || methodDefinition == QueryableMethods.ThenByDescending))
-        {
-            // Same hazard as the Where arm: GroupOrderOp's sort is emitted before GroupPagingOps.
-            if (mongoQ.Select.PendingGroupPaging != null)
-            {
-                mongoQ.Select.MarkNotNativelyRepresentable();
-                return;
-            }
-
-            var orderKeySelector = call.Arguments[1].UnwrapLambdaFromQuote();
-            var ascending = methodDefinition == QueryableMethods.OrderBy || methodDefinition == QueryableMethods.ThenBy;
-            var isThenBy = methodDefinition == QueryableMethods.ThenBy || methodDefinition == QueryableMethods.ThenByDescending;
-
-            if (isThenBy && mongoQ.Select.PendingGroupOrderings is { } existingOrderings)
-                existingOrderings.Add((ascending, orderKeySelector));
-            else
-                mongoQ.Select.PendingGroupOrderings = [(ascending, orderKeySelector)];
-            return;
-        }
-
-        // Skip/Take directly on the ungrouped GroupBy(key): the count translates immediately. Grouping == null as above.
-        if (mongoQ.Select.IsGroupBy && mongoQ.Select.Grouping == null && mongoQ.Select.PendingGroupKey != null
-            && (methodDefinition == QueryableMethods.Skip || methodDefinition == QueryableMethods.Take))
-        {
-            var count = NativeQueryParameter.TranslateConstantOrParameter(call.Arguments[1], forSerialization: null);
-            if (count is null)
-            {
-                mongoQ.Select.MarkNotNativelyRepresentable();
-                return;
-            }
-
-            MongoSelectOp op = methodDefinition == QueryableMethods.Skip
-                ? new MongoSkipOp(count)
-                : new MongoLimitOp(count);
-            (mongoQ.Select.PendingGroupPaging ??= []).Add(op);
+            RecordPendingGroupOp(mongoQ.Select, methodDefinition, call);
             return;
         }
 
@@ -124,7 +69,7 @@ internal static class NativeSlotPopulator
         var isPostDistinctSlot = mongoQ.Select.IsProjectedDistinctOutput && IsSevenSlotOperator(methodDefinition);
 
         // Also exempt: a Where directly after a finalized keyed GroupBy(key).Select(...), resolving against the Select's output aliases (ProjectedAliasScope)
-        // or declining, landing in PostGroupOps after the flatten $project. Where only: ordering/paging/Distinct over grouped output aren't supported yet.
+        // or declining, landing in PostGroupOps after the flatten $project.
         //
         // The same holds after a set operation over projected operands: its rows have the operands' aliases, and the operators land in TrailingOps, after the
         // combine.
@@ -133,8 +78,8 @@ internal static class NativeSlotPopulator
             && (mongoQ.Select.IsFinalizedKeyedGroupOutput || isPostSetOpSlot);
 
         // Likewise OrderBy/ThenBy/Skip/Take after a finalized keyed GroupBy(key).Select(...), recorded into PostGroupOps with the sort key resolving against
-        // the output aliases. Not over a join (paging there would need the join-deferral bookkeeping).
-        var isPostGroupOrdering = (isPostSetOpSlot || mongoQ.Select.IsFinalizedKeyedGroupOutput && mongoQ.Joins.Count == 0)
+        // the output aliases.
+        var isPostGroupOrdering = (isPostSetOpSlot || mongoQ.Select.IsFinalizedKeyedGroupOutput)
             && (methodDefinition == QueryableMethods.OrderBy || methodDefinition == QueryableMethods.OrderByDescending
                 || methodDefinition == QueryableMethods.ThenBy || methodDefinition == QueryableMethods.ThenByDescending
                 || methodDefinition == QueryableMethods.Skip || methodDefinition == QueryableMethods.Take);
@@ -154,8 +99,9 @@ internal static class NativeSlotPopulator
         // HasPaging/Cardinality conjuncts); kept in case that changes. Reverse needs no arm (a sort before a confirmed join translates against the root scope
         // only, so it commutes). Reducers are gated in TryBindReducer; scalar aggregates follow the lookup block.
         //
-        // A post-group Where is exempt: a finalized grouping takes precedence in ActiveOps, recording into PostGroupOps after the $lookup/$unwind and $group.
-        if (mongoQ.Select.HasConfirmedJoinLookup && IsSevenSlotOperator(methodDefinition) && !isPostGroupWhere && !isPostSetOpSlot)
+        // An operator over the grouped rows is exempt: a finalized grouping takes precedence in ActiveOps, recording into PostGroupOps after the $lookup/$unwind and $group.
+        if (mongoQ.Select.HasConfirmedJoinLookup && IsSevenSlotOperator(methodDefinition) && !isPostGroupWhere && !isPostGroupOrdering
+            && !isPostSetOpSlot)
         {
             mongoQ.Select.MarkNotNativelyRepresentable();
             return;
@@ -186,7 +132,7 @@ internal static class NativeSlotPopulator
             if (translator.TryTranslateValue(postGroupKeySelector.Body, out var postGroupKey)
                 && (postGroupRowsAreEntities ? postGroupKey is MongoFieldExpression
                     : postGroupKey is MongoElementRefExpression || isPostSetOpSlot && postGroupKey is MongoFieldExpression)
-                || isPostSetOpSlot && TryTranslateComputedSortKey(translator, postGroupKeySelector.Body, out postGroupKey))
+                || !postGroupRowsAreEntities && TryTranslateAliasSortKey(translator, postGroupKeySelector.Body, out postGroupKey))
             {
                 // A sort already orders a missing value as null.
                 if (postGroupKey is MongoElementRefExpression { NullSafe: true } nullSafeKey)
@@ -411,6 +357,34 @@ internal static class NativeSlotPopulator
             // Any other operator isn't lowered into a slot; staying native would silently drop it (e.g. Distinct run as a bare scan). Select/OfType set the flag in their own overrides.
             mongoQ.Select.MarkNotNativelyRepresentable();
         }
+    }
+
+    private static void RecordPendingGroupOp(MongoSelectDefinition select, MethodInfo methodDefinition, MethodCallExpression call)
+    {
+        if (methodDefinition == QueryableMethods.Skip || methodDefinition == QueryableMethods.Take)
+        {
+            if (NativeQueryParameter.TranslateConstantOrParameter(call.Arguments[1], forSerialization: null) is { } count)
+                select.PendingGroupOps.Add(
+                    new PendingGroupPaging(methodDefinition == QueryableMethods.Skip ? new MongoSkipOp(count) : new MongoLimitOp(count)));
+            else
+                select.MarkNotNativelyRepresentable();
+
+            return;
+        }
+
+        var lambda = call.Arguments[1].UnwrapLambdaFromQuote();
+        if (methodDefinition == QueryableMethods.Where)
+        {
+            select.PendingGroupOps.Add(new PendingGroupFilter(lambda));
+            return;
+        }
+
+        var ascending = methodDefinition == QueryableMethods.OrderBy || methodDefinition == QueryableMethods.ThenBy;
+        if ((methodDefinition == QueryableMethods.ThenBy || methodDefinition == QueryableMethods.ThenByDescending)
+            && select.PendingGroupOps is [.., PendingGroupSort { Keys: var keys }])
+            keys.Add((ascending, lambda));
+        else
+            select.PendingGroupOps.Add(new PendingGroupSort([(ascending, lambda)]));
     }
 
     private static void PopulateUnwoundRowSlot(MongoQueryExpression mongoQ, MethodInfo methodDefinition, MethodCallExpression call)
@@ -911,6 +885,20 @@ internal static class NativeSlotPopulator
 
         kind = default;
         return false;
+    }
+
+    /// <summary>
+    /// Translates a sort key over output aliases or the values of a group: one that is read through its property if the stored values sort like the CLR's, else
+    /// a computed one.
+    /// </summary>
+    internal static bool TryTranslateAliasSortKey(
+        MongoExpressionTranslator translator, Expression keySelectorBody, [NotNullWhen(true)] out MongoExpression? result)
+    {
+        if (!translator.TryTranslateField(keySelectorBody, out var field))
+            return TryTranslateComputedSortKey(translator, keySelectorBody, out result);
+
+        result = field;
+        return StoredOrdering.SortKeyPreservesClrOrdering(field);
     }
 
     /// <summary>

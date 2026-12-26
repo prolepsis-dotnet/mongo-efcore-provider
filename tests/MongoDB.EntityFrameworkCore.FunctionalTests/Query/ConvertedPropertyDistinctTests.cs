@@ -120,7 +120,6 @@ public class ConvertedPropertyDistinctTests(TemporaryDatabaseFixture database) :
         "wrapped Sum scaled",
         "wrapped Max scaled",
         "wrapped Max",
-        "wrapped GroupBy",
         "wrapped GroupBy other",
         "wrapped GroupBy scaled",
         "wrapped Contains",

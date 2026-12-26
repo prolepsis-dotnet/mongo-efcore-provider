@@ -53,11 +53,12 @@ internal sealed class MongoArrayItemExpression : MongoExpression
     public BsonValue? DefaultValue { get; }
 
     /// <summary>
-    /// Whether the value is a member that isn't stored as its type's default BSON. As a projection leaf only its property can read it, which
-    /// neither the output of a <c>Distinct</c> nor that of a set operation records.
+    /// Whether the value is a member that isn't stored as its type's default BSON, or a date with a <see cref="DateTimeKind"/> of its own. As a projection
+    /// leaf only its property can read it, which neither the output of a <c>Distinct</c> nor that of a set operation records.
     /// </summary>
     public bool IsReadThroughProperty
-        => Value is { Property: not null, IsDefaultSerialized: false };
+        => Value.Property is { } property
+           && (!Value.IsDefaultSerialized || NativeTranslation.NativeDateTimeKindReadBack.IsKindSensitive(property));
 
     /// <inheritdoc />
     public override Type Type

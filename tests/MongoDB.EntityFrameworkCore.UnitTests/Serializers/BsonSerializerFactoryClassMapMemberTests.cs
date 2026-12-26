@@ -192,6 +192,56 @@ public class BsonSerializerFactoryClassMapMemberTests
         Assert.Equal("""{ "v" : { "Element" : "SHOUT" } }""", document.ToString());
     }
 
+    private class HasGuids
+    {
+        public Guid One { get; set; }
+        public Guid? Maybe { get; set; }
+        public Guid[] Array { get; set; } = [];
+        public List<Guid?> List { get; set; } = [];
+    }
+
+    // The driver's registry has a Guid serializer with no representation, which throws.
+    [Fact]
+    public void Guid_members_are_serialized_as_Guid_properties_are()
+    {
+        var serializer = BsonSerializerFactory.CreateTypeSerializer(typeof(HasGuids));
+        var id = Guid.Parse("00112233-4455-6677-8899-aabbccddeeff");
+
+        var document = Serialize(serializer, new HasGuids { One = id, Maybe = id, Array = [id], List = [id, null] });
+        var back = (HasGuids)Deserialize(serializer, document);
+        var none = (HasGuids)Deserialize(serializer, Serialize(serializer, new HasGuids()));
+
+        var stored = new BsonBinaryData(id, GuidRepresentation.Standard);
+        Assert.Equal(stored, document["v"]["One"]);
+        Assert.Equal(stored, document["v"]["Maybe"]);
+        Assert.Equal(id, back.One);
+        Assert.Equal(id, back.Maybe);
+        Assert.Equal([id], back.Array);
+        Assert.Equal([id, null], back.List);
+        Assert.Null(none.Maybe);
+    }
+
+    private class HasRepresentedGuids
+    {
+        [BsonRepresentation(BsonType.String)]
+        public Guid Text { get; set; }
+
+        [BsonGuidRepresentation(GuidRepresentation.CSharpLegacy)]
+        public Guid Legacy { get; set; }
+    }
+
+    [Fact]
+    public void A_Guid_member_with_a_representation_attribute_keeps_it()
+    {
+        var serializer = BsonSerializerFactory.CreateTypeSerializer(typeof(HasRepresentedGuids));
+        var id = Guid.Parse("00112233-4455-6677-8899-aabbccddeeff");
+
+        var document = Serialize(serializer, new HasRepresentedGuids { Text = id, Legacy = id });
+
+        Assert.Equal(id.ToString(), document["v"]["Text"].AsString);
+        Assert.Equal(new BsonBinaryData(id, GuidRepresentation.CSharpLegacy), document["v"]["Legacy"]);
+    }
+
     private class RecursiveNode
     {
         public string Name { get; set; } = "";

@@ -347,7 +347,7 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
 
     // Fallback GroupBy shapes that fail at compile time before the bridge runs (pre-existing; see the refused test).
     private static bool IsGroupByAggregate(string query)
-        => query is "GroupBy_Sum" or "GroupBy_Max" or "GroupBy_distinct_Max" or "GroupBy_key_OrderBy";
+        => query is "GroupBy_Sum" or "GroupBy_Max" or "GroupBy_distinct_Max";
 
     private static bool IsComputed(string query)
         => query.Contains("coalesce", StringComparison.Ordinal) || query.Contains("conditional", StringComparison.Ordinal)

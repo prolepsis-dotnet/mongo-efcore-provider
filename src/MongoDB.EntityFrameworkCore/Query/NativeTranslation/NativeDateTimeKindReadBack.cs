@@ -287,6 +287,10 @@ internal static class NativeDateTimeKindReadBack
                     ? Find(target, select, targetLevel)
                     : null;
 
+            // g.OrderBy(k).Select(x => x.D).First(), read through its property.
+            case MongoArrayItemExpression { IsReadThroughProperty: true } item:
+                return item.Value.Property is { } itemProperty && IsKindSensitive(itemProperty) ? itemProperty : null;
+
             // g.Select(x => x.D).Distinct().Max(): $max/$min over an $addToSet array returns one of the set's elements.
             case MongoArrayReduceExpression { OperatorName: "$min" or "$max" } reduce:
                 return TryResolveArrayReduce(reduce, select, level, out var setOperand, out var setLevel)

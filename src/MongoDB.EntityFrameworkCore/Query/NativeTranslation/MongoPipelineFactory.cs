@@ -478,7 +478,17 @@ internal sealed class MongoPipelineFactory
             var idDoc = new BsonDocument();
             foreach (var part in grouping.Key)
             {
-                idDoc.Add(part.Name, RenderCompositeKeyPart(part.FieldRef, placeholders));
+                // A part of a construction inside the key is named by its path.
+                var owner = idDoc;
+                var names = part.Name!.Split('.');
+                foreach (var name in names[..^1])
+                {
+                    if (!owner.Contains(name))
+                        owner.Add(name, new BsonDocument());
+                    owner = owner[name].AsBsonDocument;
+                }
+
+                owner.Add(names[^1], RenderCompositeKeyPart(part.FieldRef, placeholders));
                 if (part.MarksMissing)
                 {
                     // `$type` answers "missing" only for MISSING (an explicit null is "null"); see MarksMissing.

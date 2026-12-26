@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Linq.Expressions;
@@ -658,6 +659,52 @@ internal static class BsonBinding
     // `serializer` is BsonSerializerFactory.CreateTypeSerializer(typeof(T), dateTimeKindSource), built at compile time.
     internal static T? GetKindAwareElementValueAtPath<T>(BsonDocument document, string[] path, IBsonSerializer serializer)
         => ReadElementValueAtPath<T>(document, path, serializer);
+
+    /// <summary>Reads the values of an array, each through <paramref name="serializer"/>. A missing array has none.</summary>
+    internal static MethodCallExpression CreateGetItemValues(Expression bsonDocExpression, string[] path, Type itemType, IBsonSerializer serializer)
+        => Expression.Call(
+            null, GetItemValuesMethodInfo.MakeGenericMethod(itemType), bsonDocExpression, Expression.Constant(path),
+            Expression.Constant(serializer, typeof(IBsonSerializer)));
+
+    /// <summary>Reads the documents of an array. A missing array has none.</summary>
+    internal static MethodCallExpression CreateGetItemDocuments(Expression bsonDocExpression, string[] path)
+        => Expression.Call(null, GetItemDocumentsMethodInfo, bsonDocExpression, Expression.Constant(path));
+
+    private static readonly MethodInfo GetItemValuesMethodInfo
+        = typeof(BsonBinding).GetMethods(BindingFlags.Static | BindingFlags.NonPublic)
+            .Single(mi => mi.Name == nameof(GetItemValues));
+
+    private static readonly MethodInfo GetItemDocumentsMethodInfo
+        = typeof(BsonBinding).GetMethods(BindingFlags.Static | BindingFlags.NonPublic)
+            .Single(mi => mi.Name == nameof(GetItemDocuments));
+
+    internal static IEnumerable<T?> GetItemValues<T>(BsonDocument document, string[] path, IBsonSerializer serializer)
+    {
+        foreach (var item in GetItems(document, path))
+        {
+            if (item == BsonNull.Value && !typeof(T).IsNullableType())
+            {
+                throw new InvalidOperationException("Nullable object must have a value.");
+            }
+
+            TryReadRawValue(path[^1], item, serializer, typeof(T), out T? value);
+            yield return value;
+        }
+    }
+
+    internal static IEnumerable<BsonDocument> GetItemDocuments(BsonDocument document, string[] path)
+        => GetItems(document, path).Select(item => item.AsBsonDocument);
+
+    private static IEnumerable<BsonValue> GetItems(BsonDocument document, string[] path)
+    {
+        BsonValue? current = document;
+        foreach (var name in path)
+        {
+            current = current is BsonDocument owner && owner.TryGetValue(name, out var value) ? value : null;
+        }
+
+        return current as BsonArray ?? [];
+    }
 
     private static T? ReadElementValueAtPath<T>(BsonDocument document, string[] path, IBsonSerializer serializer)
     {

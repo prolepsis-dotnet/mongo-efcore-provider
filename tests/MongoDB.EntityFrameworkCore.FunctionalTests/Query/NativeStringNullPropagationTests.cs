@@ -158,7 +158,7 @@ public class NativeStringNullPropagationTests(TemporaryDatabaseFixture database)
     // A non-nullable Length/IndexOf projection of a possibly-null string is read as T?: a null/missing row throws EF's
     // "Nullable object must have a value." (never a silent 0), and the value row reads its exact value. The
     // nullable-cast spelling reads the null (see Nullable_Length_of_null_or_missing_is_null). Group keys and
-    // accumulators still decline (below).
+    // accumulators over them throw too (below).
     [Fact]
     public void Non_nullable_Length_projection_throws_on_null_or_missing()
         => AssertThrowsOnNullOrMissing(q => q.Select(x => x.S!.Length).ToList(), [3]);
@@ -180,12 +180,12 @@ public class NativeStringNullPropagationTests(TemporaryDatabaseFixture database)
         => AssertThrowsOnNull(db => db.Entities.GroupBy(x => x.S!.Length).Select(g => new { g.Key, C = g.Count() }).ToList());
 
     [Fact]
-    public void Non_nullable_Length_max_accumulator_declines()
-        => AssertDeclines(db => db.Entities.GroupBy(x => x.Label).Select(g => new { g.Key, M = g.Max(x => x.S!.Length) }).ToList());
+    public void Non_nullable_Length_max_accumulator_throws_on_null()
+        => AssertThrowsOnNull(db => db.Entities.GroupBy(x => x.Label).Select(g => new { g.Key, M = g.Max(x => x.S!.Length) }).ToList());
 
     [Fact]
-    public void Non_nullable_IndexOf_pushed_list_declines()
-        => AssertDeclines(db => db.Entities.GroupBy(x => x.Label).Select(g => new { g.Key, L = g.Select(x => x.S!.IndexOf("b")).ToList() }).ToList());
+    public void Non_nullable_IndexOf_pushed_list_throws_on_null()
+        => AssertThrowsOnNull(db => db.Entities.GroupBy(x => x.Label).Select(g => new { g.Key, L = g.Select(x => x.S!.IndexOf("b")).ToList() }).ToList());
 
     // A declined Length leaf beside a client-side case mapping (no driver-LINQ push-down) is read from the whole
     // document: correct for a value, and loud (like EF) for a null.
@@ -229,8 +229,8 @@ public class NativeStringNullPropagationTests(TemporaryDatabaseFixture database)
         => AssertThrowsOnNull(db => db.Entities.GroupBy(x => x.Label != "" ? x.S!.Length : 0).Select(g => new { g.Key, C = g.Count() }).ToList());
 
     [Fact]
-    public void Non_nullable_conditional_Length_max_accumulator_declines()
-        => AssertDeclines(db => db.Entities.GroupBy(x => x.Label).Select(g => new { g.Key, M = g.Max(x => x.Label != "" ? x.S!.Length : 0) }).ToList());
+    public void Non_nullable_conditional_Length_max_accumulator_throws_on_null()
+        => AssertThrowsOnNull(db => db.Entities.GroupBy(x => x.Label).Select(g => new { g.Key, M = g.Max(x => x.Label != "" ? x.S!.Length : 0) }).ToList());
 
     [Fact]
     public void Terminal_Max_of_non_nullable_Length_declines()

@@ -38,24 +38,31 @@ internal sealed class MongoGroupElementTranslator
 {
     private readonly MongoExpressionTranslator _rootTranslator;
     private readonly MongoJoinScope? _joinScope;
+    private readonly MongoSelectDefinition? _priorGroups;
 
-    internal MongoGroupElementTranslator(IEntityType rootEntityType, MongoJoinScope? joinScope, MongoGrouping? priorGrouping)
+    internal MongoGroupElementTranslator(IEntityType rootEntityType, MongoJoinScope? joinScope, MongoSelectDefinition? priorStage)
     {
         _rootTranslator = new MongoExpressionTranslator(rootEntityType);
         RootClrType = rootEntityType.ClrType;
+        ElementEntityType = joinScope == null && priorStage == null ? rootEntityType : null;
 
-        // A GroupBy over a prior finalized grouping resolves against that stage's flattened alias, not the entity
-        // (see MongoExpressionTranslator.DistinctAliasScope); TranslateGroupBy never enables join mode then.
-        if (priorGrouping != null)
-            _rootTranslator.DistinctAliasScope = priorGrouping;
+        // A GroupBy over a prior finalized grouping reads the rows that stage gives, not the entity: the key parts of a projected Distinct, or the members of a
+        // grouped Select (TryTranslateCore sets that scope for each lambda). A group of whole documents gives entities. TranslateGroupBy never enables join mode then.
+        if (priorStage is { IsDistinct: true })
+            _rootTranslator.DistinctAliasScope = priorStage.Grouping;
+        else if (priorStage is { GroupsToWholeDocument: false })
+            _priorGroups = priorStage;
 
-        _joinScope = priorGrouping == null ? joinScope : null;
+        _joinScope = priorStage == null ? joinScope : null;
     }
 
     internal bool IsJoinScoped => _joinScope != null;
 
     /// <summary>The CLR type of the grouped root entity.</summary>
     internal Type RootClrType { get; }
+
+    /// <summary>The entity type of the grouped rows, if they are whole documents of the collection.</summary>
+    internal IEntityType? ElementEntityType { get; }
 
     /// <summary>Whether the grouped join scope has any left-outer level (a row whose inner side may be unmatched).</summary>
     internal bool HasLeftOuterJoinLevel
@@ -178,7 +185,7 @@ internal sealed class MongoGroupElementTranslator
         result = null;
 
         // NativeJoinScopeTranslator has no field mode, so a distinct accumulator over the join element declines.
-        if (_joinScope != null && FreeParameters.Of(body).Count > 0)
+        if (_joinScope != null && FreeParameters.Of(body).Count > 0 || !TryEnterPriorGroups(body))
             return false;
 
         return _rootTranslator.TryTranslateField(body, out result);
@@ -187,6 +194,9 @@ internal sealed class MongoGroupElementTranslator
     private bool TryTranslateCore(Expression body, bool valueMode, [NotNullWhen(true)] out MongoExpression? result)
     {
         result = null;
+
+        if (!TryEnterPriorGroups(body))
+            return false;
 
         if (_joinScope == null)
         {
@@ -207,6 +217,17 @@ internal sealed class MongoGroupElementTranslator
             return false;
 
         return NativeJoinScopeTranslator.TryTranslateSingleScope(_joinScope, parameters[0], body, valueMode, out result);
+    }
+
+    // The rows of a grouped Select are known by the lambda's parameter.
+    private bool TryEnterPriorGroups(Expression body)
+    {
+        if (_priorGroups == null)
+            return true;
+
+        var parameters = FreeParameters.Of(body);
+        _rootTranslator.ProjectedAliasScope = new MongoProjectedAliasScope(parameters.Count == 1 ? parameters[0] : null, [_priorGroups]);
+        return parameters.Count <= 1;
     }
 
     // Parameters referenced by `body` but not declared by a lambda inside it.

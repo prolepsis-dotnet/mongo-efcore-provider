@@ -108,7 +108,7 @@ public class ConvertedNestedPropertyTests(TemporaryDatabaseFixture database) : I
         ["enum as number"] = q => q.Select(o => (int)o.Complex.Status),
     };
 
-    // The server would sort, compare or compute with the stored values, or combine two kinds of them. GroupBy over a converted key is #290.
+    // The server would sort, compare or compute with the stored values, or combine two kinds of them.
     private static readonly HashSet<string> Refused =
     [
         "Where scaled",
@@ -117,7 +117,6 @@ public class ConvertedNestedPropertyTests(TemporaryDatabaseFixture database) : I
         "Max",
         "Max scaled",
         "Sum scaled",
-        "GroupBy",
         "Concat plain",
     ];
 

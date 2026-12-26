@@ -4314,8 +4314,12 @@ Gears.{ "$group" : { "_id" : { "CityOfBirthName" : { "$ifNull" : ["$CityOfBirthN
 #if EF8 || EF9 || (EF10 || EF11)
     public override async Task Group_by_over_projection_with_multiple_properties_accessed_thru_navigation(bool async)
     {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.TranslationFailedAsync(() => base.Group_by_over_projection_with_multiple_properties_accessed_thru_navigation(async));
+        await base.Group_by_over_projection_with_multiple_properties_accessed_thru_navigation(async);
+
+        AssertMql(
+            """
+Gears.{ "$lookup" : { "from" : "Cities", "localField" : "CityOfBirthName", "foreignField" : "_id", "as" : "_lookup_CityOfBirth" } }, { "$match" : { "_lookup_CityOfBirth.0" : { "$exists" : true } } }, { "$set" : { "_lookup_CityOfBirth" : { "$arrayElemAt" : ["$_lookup_CityOfBirth", 0] } } }, { "$group" : { "_id" : "$_lookup_CityOfBirth._id" } }, { "$project" : { "_v" : "$_id", "_id" : 0 } }
+""");
     }
 #else
     public override async Task Group_by_over_projection_with_multiple_properties_accessed_thru_navigation(bool async)
@@ -4334,8 +4338,12 @@ Gears.{ "$group" : { "_id" : { "CityOfBirthName" : { "$ifNull" : ["$CityOfBirthN
 #if EF8 || EF9 || (EF10 || EF11)
     public override async Task Group_by_on_StartsWith_with_null_parameter_as_argument(bool async)
     {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.TranslationFailedAsync(() => base.Group_by_on_StartsWith_with_null_parameter_as_argument(async));
+        await base.Group_by_on_StartsWith_with_null_parameter_as_argument(async);
+
+        AssertMql(
+            """
+Gears.{ "$group" : { "_id" : { "$regexMatch" : { "input" : "$FullName", "regex" : { "$regularExpression" : { "pattern" : "(?!)", "options" : "" } } } } } }, { "$project" : { "_v" : "$_id", "_id" : 0 } }
+""");
     }
 #else
     public override async Task Group_by_on_StartsWith_with_null_parameter_as_argument(bool async)
@@ -4348,8 +4356,12 @@ Gears.{ "$group" : { "_id" : { "CityOfBirthName" : { "$ifNull" : ["$CityOfBirthN
 #if EF8 || EF9 || (EF10 || EF11)
     public override async Task Group_by_with_having_StartsWith_with_null_parameter_as_argument(bool async)
     {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.TranslationFailedAsync(() => base.Group_by_with_having_StartsWith_with_null_parameter_as_argument(async));
+        await base.Group_by_with_having_StartsWith_with_null_parameter_as_argument(async);
+
+        AssertMql(
+            """
+Gears.{ "$group" : { "_id" : "$FullName" } }, { "$match" : { "_id" : { "$regularExpression" : { "pattern" : "(?!)", "options" : "" } } } }, { "$project" : { "_v" : "$_id", "_id" : 0 } }
+""");
     }
 #else
     public override async Task Group_by_with_having_StartsWith_with_null_parameter_as_argument(bool async)
@@ -4876,8 +4888,12 @@ Cities.{ "$project" : { "_v" : { "$ifNull" : ["$Location", { "$literal" : "Unkno
 
     public override async Task Groupby_anonymous_type_with_navigations_followed_up_by_anonymous_projection_and_orderby(bool async)
     {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.ThrowsAsync(() => base.Groupby_anonymous_type_with_navigations_followed_up_by_anonymous_projection_and_orderby(async), "could not be translated");
+        await base.Groupby_anonymous_type_with_navigations_followed_up_by_anonymous_projection_and_orderby(async);
+
+        AssertMql(
+            """
+Weapons.{ "$lookup" : { "from" : "Gears", "localField" : "OwnerFullName", "foreignField" : "FullName", "as" : "_lookup_Owner" } }, { "$unwind" : { "path" : "$_lookup_Owner", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Cities", "localField" : "_lookup_Owner.CityOfBirthName", "foreignField" : "_id", "as" : "_lookup_CityOfBirth" } }, { "$set" : { "_lookup_CityOfBirth" : { "$arrayElemAt" : ["$_lookup_CityOfBirth", 0] } } }, { "$group" : { "_id" : { "Name" : { "$ifNull" : ["$_lookup_CityOfBirth._id", null] }, "Location" : { "$ifNull" : ["$_lookup_CityOfBirth.Location", null] } }, "Count" : { "$sum" : 1 } } }, { "$project" : { "Name" : "$_id.Name", "Location" : "$_id.Location", "Count" : "$Count", "_id" : 0 } }, { "$sort" : { "Location" : 1 } }
+""");
     }
 
     public override async Task SelectMany_predicate_with_non_equality_comparison_converted_to_inner_join(bool async)
@@ -5331,8 +5347,9 @@ Weapons.{ "$match" : { "AmmunitionType" : { "$in" : [1] } } }
 #if EF8 || EF9 || (EF10 || EF11)
     public override async Task Join_entity_with_itself_grouped_by_key_followed_by_include_skip_take(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603
-        await SpecFails.ThrowsAsync<global::System.ArgumentException>(() => base.Join_entity_with_itself_grouped_by_key_followed_by_include_skip_take(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.ThrowsAsync<global::MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(
+            () => base.Join_entity_with_itself_grouped_by_key_followed_by_include_skip_take(async), "combines GroupBy with a Join");
     }
 #else
     public override async Task Join_entity_with_itself_grouped_by_key_followed_by_include_skip_take(bool async)

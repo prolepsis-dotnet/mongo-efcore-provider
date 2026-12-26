@@ -333,13 +333,17 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     }
 
     [Fact]
-    public void GroupBy_Max_over_a_date_part_of_a_nullable_date_declines()
+    public void GroupBy_Max_over_a_date_part_of_a_nullable_date_throws_for_a_group_without_one()
     {
-        var collection = SeedTimeRows(nameof(GroupBy_Max_over_a_date_part_of_a_nullable_date_declines));
+        var collection = SeedTimeRows(nameof(GroupBy_Max_over_a_date_part_of_a_nullable_date_throws_for_a_group_without_one));
         using var db = CreateTimeContext(collection, MongoQueryProvider.NativeOnly);
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() => db.Entities.AsNoTracking()
+        // A group that has no date at all has no maximum.
+        var ex = Assert.Throws<InvalidOperationException>(() => db.Entities.AsNoTracking()
             .GroupBy(x => x.Label).Select(g => g.Max(x => x.MaybeWhen!.Value.Year)).ToList());
+        Assert.Equal(NullableValueMessage(), ex.Message);
+        Assert.Equal([1969, 1999, 2024, 2024], db.Entities.AsNoTracking().Where(x => x.MaybeWhen != null)
+            .GroupBy(x => x.Label).Select(g => g.Max(x => x.MaybeWhen!.Value.Year)).ToList().Order());
     }
 
     // Operators over the projected TimeOfDay alias. Each must either read the milliseconds correctly or decline; the

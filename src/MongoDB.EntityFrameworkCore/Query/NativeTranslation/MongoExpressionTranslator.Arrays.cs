@@ -71,6 +71,14 @@ internal sealed partial class MongoExpressionTranslator
         if (node is ParameterExpression parameter)
             return ReferenceEquals(parameter, ElementValueParam) ? ElementValue : null;
 
+        // x.L.Count, where L is a list that a grouped Select made
+        if (ProjectedAliasScope is not null && node is MemberExpression { Member.Name: "Count" or "Length", Expression: { } counted } && node.Type == typeof(int))
+        {
+            return TryTranslateArray(counted, out var list)
+                ? new MongoArrayAggregateExpression(MongoArrayAggregateExpression.SizeOperator, list, typeof(int))
+                : null;
+        }
+
         var value = TranslateArrayItem(node)
                     ?? (node is MethodCallExpression call
                         ? TranslateArrayAggregate(call) ?? TranslateArrayQuantifier(call) ?? TranslateArrayContains(call) ?? TranslateSequenceEqual(call)
@@ -114,6 +122,16 @@ internal sealed partial class MongoExpressionTranslator
 
         return item is not null;
     }
+
+    /// <summary>
+    /// A list made of a group's elements, as a member of the grouped result. Its elements are read back one by one, through the serializer they are
+    /// stored with or as the members of what they are made into.
+    /// </summary>
+    internal bool TryTranslateGroupList(Expression leaf, [NotNullWhen(true)] out MongoArrayExpression? list)
+        => TryTranslateArray(leaf, out list)
+           && list.Element is { Serializer: not null } or { Construction: not null }
+           && list.Element.ClrType == leaf.Type.TryGetEnumerableElementType()
+           && MongoAggregationExpressionRenderer.CanRender(list);
 
     private MongoExpression? TranslateArrayItem(Expression node)
     {
@@ -587,6 +605,10 @@ internal sealed partial class MongoExpressionTranslator
     {
         switch (call.Method.Name)
         {
+            // Only anonymous types are equal by their members.
+            case nameof(Enumerable.Distinct) when source.Element.Construction is { } construction && !IsAnonymousConstruction(construction):
+                return null;
+
             // The set operators compare stored forms, a document whole: all of its fields, in their stored order.
             case nameof(Enumerable.Distinct) when call.Arguments.Count == 1:
                 return source.Distinct();
@@ -649,6 +671,10 @@ internal sealed partial class MongoExpressionTranslator
                 return null;
         }
     }
+
+    private static bool IsAnonymousConstruction(MongoDocumentConstructionExpression construction)
+        => construction.OriginalExpression is NewExpression { Members: not null }
+           && construction.Members.All(m => m.Value is not MongoDocumentConstructionExpression nested || IsAnonymousConstruction(nested));
 
     // An array selected from each document: Select(a => a.Codes).
     private static bool IsArray(MongoArrayElementInfo element)
@@ -822,6 +848,23 @@ internal sealed partial class MongoExpressionTranslator
 
     private MongoArrayExpression? TranslateStoredArray(Expression node)
     {
+        // The elements of a group (NativeGroupByBinder).
+        if (node is MongoGroupValueExpression groupValue)
+            return groupValue.Value as MongoArrayExpression;
+
+        // A list that a grouped Select made: Select(g => new { L = g.Select(e => e.Year).ToList() }).Where(x => x.L.Count > 1)
+        if (ProjectedAliasScope is { IsSetOperation: false } groups && groups.TryGetProjection(node, out var projection))
+        {
+            return projection.Expression switch
+            {
+                MongoArrayExpression { IsOrdered: true, Element: { Construction: null } element } => MongoArrayExpression.ForPath(projection.Alias, false, element),
+                MongoElementRefExpression { ValueProperty: null } list
+                    when list.Type.TryGetEnumerableElementType() is { } listElement && NativeGroupByBinder.IsPushableScalarElementType(listElement)
+                    => MongoArrayExpression.ForPath(projection.Alias, false, ForComputed(listElement)),
+                _ => null
+            };
+        }
+
         if (TryResolvePrimitiveCollectionPath(node, out var scalarPath, out var scalarIsOuter)
             && TryResolveMember(Unwrap(node), out var property, out _, out _))
         {
@@ -878,41 +921,63 @@ internal sealed partial class MongoExpressionTranslator
                 inner, new MongoArrayElementInfo(selector.Body.Type, Serializer: null, Property: null, StructuralType: null, IsDefaultSerialized: false));
         }
 
-        switch (translator.TranslateOperand(selector.Body, allowNumericWidening: true))
+        // The elements of a group can be made into objects, which are read back as such (TryTranslateGroupList).
+        if (ProjectedAliasScope is not null
+            && source.Element.StructuralType is not null
+            && selector.Body.TryGetProjectionMembers(out var members, allowPositionalConstructorArguments: true))
+        {
+            var values = new List<(string, MongoExpression)>();
+            foreach (var (name, member) in members)
+            {
+                if (TranslateMapValue(translator, member) is not { } value
+                    || MongoAggregationExpressionRenderer.ReadsNullAsDefault(member.Type, value.Argument))
+                    return null;
+
+                values.Add((name, value.Argument));
+            }
+
+            var construction = new MongoDocumentConstructionExpression(selector.Body, values);
+            return source.Map(construction, ForConstruction(construction));
+        }
+
+        return TranslateMapValue(translator, selector.Body) is { } mapped ? source.Map(mapped.Argument, mapped.Element) : null;
+    }
+
+    private static (MongoExpression Argument, MongoArrayElementInfo Element)? TranslateMapValue(MongoExpressionTranslator translator, Expression body)
+    {
+        switch (translator.TranslateOperand(body, allowNumericWidening: true))
         {
             case null:
                 return null;
 
             // A stored member, whatever its serializer. $map writes a missing one as null.
-            case MongoFieldExpression field when field.Property.ClrType.UnwrapNullableType() == selector.Body.Type.UnwrapNullableType():
+            case MongoFieldExpression field when field.Property.ClrType.UnwrapNullableType() == body.Type.UnwrapNullableType():
                 return IsStoredAsScalarArray(field.Property)
                     ? null
-                    : source.Map(new MongoFieldExpression(field.Property, field.ElementName), ForProperty(field.Property, selector.Body.Type));
+                    : (new MongoFieldExpression(field.Property, field.ElementName), ForProperty(field.Property, body.Type));
 
             // Select(t => t.FirstOrDefault()): an array of one-character strings.
             case MongoStringFirstOrLastExpression character
                 when AllFieldsDefaultSerialized(character) && MongoAggregationExpressionRenderer.CanRender(character)
-                                                           && selector.Body.Type == typeof(char):
-                return source.Map(
-                    character,
-                    new MongoArrayElementInfo(typeof(char), CharAsString, Property: null, StructuralType: null, IsDefaultSerialized: false));
+                                                           && body.Type == typeof(char):
+                return (character, new MongoArrayElementInfo(typeof(char), CharAsString, Property: null, StructuralType: null, IsDefaultSerialized: false));
 
             // Computed, so it is read as its type's default BSON. A date computed from a Local-kind property would need that property.
-            case var computed when AllFieldsDefaultSerialized(computed)
-                                   && !IsCharAsString(computed)
-                                   && !NativeDateTimeKindReadBack.ReferencesKindSensitiveProperty(computed)
-                                   && MongoAggregationExpressionRenderer.CanRender(computed)
-                                   && IsComputedScalar(selector.Body.Type):
-                return source.Map(
-                    computed,
-                    new MongoArrayElementInfo(
-                        selector.Body.Type, BsonSerializerFactory.CreateTypeSerializer(selector.Body.Type), Property: null,
-                        StructuralType: null, IsDefaultSerialized: true));
+            case var computed when IsComputedElement(computed, body.Type):
+                return (computed, ForComputed(body.Type));
 
             default:
                 return null;
         }
     }
+
+    /// <summary>Whether a value computed for an element is its type's default BSON, which <see cref="ForComputed"/> reads.</summary>
+    internal static bool IsComputedElement(MongoExpression computed, Type type)
+        => AllFieldsDefaultSerialized(computed)
+           && !IsCharAsString(computed)
+           && !NativeDateTimeKindReadBack.ReferencesKindSensitiveProperty(computed)
+           && MongoAggregationExpressionRenderer.CanRender(computed)
+           && IsComputedScalar(type);
 
     private static bool IsComputedScalar(Type type)
     {
@@ -1050,10 +1115,16 @@ internal sealed partial class MongoExpressionTranslator
         }
     }
 
-    private static MongoArrayElementInfo ForDocument(ITypeBase type)
+    internal static MongoArrayElementInfo ForComputed(Type type)
+        => new(type, BsonSerializerFactory.CreateTypeSerializer(type), Property: null, StructuralType: null, IsDefaultSerialized: true);
+
+    internal static MongoArrayElementInfo ForConstruction(MongoDocumentConstructionExpression construction)
+        => new(construction.Type, Serializer: null, Property: null, StructuralType: null, IsDefaultSerialized: false, construction);
+
+    internal static MongoArrayElementInfo ForDocument(ITypeBase type)
         => new(type.ClrType, Serializer: null, Property: null, type, IsDefaultSerialized: false);
 
-    private static MongoArrayElementInfo ForProperty(IProperty property, Type readAs)
+    internal static MongoArrayElementInfo ForProperty(IProperty property, Type readAs)
         => new(
             readAs, BsonSerializerFactory.GetPropertySerializationInfo(property).Serializer, property, StructuralType: null,
             StoredSerialization.HasDefaultKeySerialization(property));

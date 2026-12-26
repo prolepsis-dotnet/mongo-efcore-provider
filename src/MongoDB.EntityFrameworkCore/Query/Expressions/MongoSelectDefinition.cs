@@ -186,15 +186,9 @@ internal sealed class MongoSelectDefinition
     /// lowerer emits the join's <c>$lookup</c>s and <see cref="PostJoinOps"/> before <c>$group</c>: a post-group op
     /// routed to <see cref="PostJoinOps"/> would run over ungrouped rows lacking the group's aliases.
     /// </summary>
-    /// <remarks>
-    /// The two <see cref="Grouping"/> branches are exclusive: a GroupBy nested on a projected Distinct (both flags true,
-    /// see <see cref="PriorGrouping"/>) must fall through to <see cref="PipelineOps"/>; <c>MongoSelectLowerer</c>
-    /// places its post-group ops structurally.
-    /// </remarks>
     private List<MongoSelectOp> ActiveOps
-        => SetOperation != null ? _trailingOps
-            : IsProjectedDistinctOutput ? _postGroupOps
-            : IsKeyedGroupOutput ? _postGroupOps
+        => SetOperation != null && !GroupsSetOperation ? _trailingOps
+            : Grouping != null ? _postGroupOps
             : _unwindSources.Count > 0 ? _unwindOps
             : RecordsPastLookups ? _postJoinOps
             : _pipelineOps;
@@ -642,89 +636,90 @@ internal sealed class MongoSelectDefinition
     /// exclusion (a scalar aggregate directly on a bare <c>GroupBy(key)</c>); writes the backing fields so the setter
     /// asserts still guard every other path.
     /// </summary>
-    internal void SetGroupedTerminalAggregate(
-        MongoGrouping grouping, MongoCardinality cardinality, MongoExpression? postGroupPredicate)
+    internal void SetGroupedTerminalAggregate(MongoGrouping grouping, MongoCardinality cardinality)
     {
         _grouping = grouping;
         _cardinality = cardinality;
-        PostGroupPredicate = postGroupPredicate;
     }
 
     /// <summary>
-    /// The prior stage's <c>$group</c>, snapshotted by <see cref="SnapshotPriorGroupingForNestedGroupBy"/> when a
-    /// <c>GroupBy(key).Select(aggregate)</c> composes on an already-finalized grouping. Emitted before the outer
-    /// <see cref="Grouping"/>; the outer selectors resolve against its flattened alias schema
-    /// (<see cref="NativeTranslation.MongoExpressionTranslator.DistinctAliasScope"/>).
+    /// The grouping that this one groups again (<c>GroupBy(a).Select(..).GroupBy(b)</c>, <c>Select(..).Distinct().GroupBy(b)</c>), with everything
+    /// that was recorded after its <c>$group</c>. It is emitted as a whole ahead of this select's own <see cref="Grouping"/>.
     /// </summary>
-    internal MongoGrouping? PriorGrouping { get; private set; }
+    internal MongoSelectDefinition? PriorStage { get; private set; }
 
-    /// <summary>The prior stage's flattening <c>$project</c>; emitted right after its <c>$group</c>, before <see cref="PostGroupOps"/> and the outer grouping.</summary>
-    internal IReadOnlyList<MongoProjection> PriorGroupingProjection { get; private set; } = [];
+    /// <summary>The <c>$group</c> of <see cref="PriorStage"/>.</summary>
+    internal MongoGrouping? PriorGrouping => PriorStage?.Grouping;
 
-    /// <summary>
-    /// The prior stage's HAVING predicate, snapshotted so the outer GroupBy's reset of <see cref="GroupHavingPredicate"/>
-    /// doesn't silently drop it. Emitted after the prior <c>$group</c>, before its flattening <c>$project</c>.
-    /// </summary>
-    internal MongoExpression? PriorGroupHavingPredicate { get; private set; }
+    /// <summary>The flattening <c>$project</c> of <see cref="PriorStage"/>, whose aliases the selectors of this grouping read.</summary>
+    internal IReadOnlyList<MongoProjection> PriorGroupingProjection => PriorStage?.Projection ?? [];
 
     /// <summary>
-    /// Moves the current grouping/projection/HAVING into the <c>Prior*</c> slots so a nested <c>GroupBy(key).Select(aggregate)</c>
-    /// binds independently. Called once by <c>TranslateGroupBy</c>, before <c>TryBindGroupKey</c>, only when a finalized
-    /// <see cref="Grouping"/> exists.
+    /// Moves the finalized grouping and all that follows its <c>$group</c> to <see cref="PriorStage"/>, so that another grouping can be bound.
     /// </summary>
-    internal void SnapshotPriorGroupingForNestedGroupBy()
+    internal void MoveGroupingToPriorStage()
     {
-        PriorGrouping = _grouping;
+        var prior = new MongoSelectDefinition
+        {
+            _grouping = _grouping,
+            GroupFirstSort = GroupFirstSort,
+            GroupsToWholeDocument = GroupsToWholeDocument,
+            IsGroupBy = IsGroupBy,
+            IsDistinct = IsDistinct
+        };
+        prior._projections.AddRange(_projections);
+        prior._groupOps.AddRange(_groupOps);
+        prior._postGroupOps.AddRange(_postGroupOps);
+        PriorStage = prior;
 
-        // A stale Grouping matched the post-GroupBy.Select aggregate path, which re-emitted the prior $group and dropped
-        // the nested key.
         _grouping = null;
-        PriorGroupingProjection = [.. _projections];
-        PriorGroupHavingPredicate = GroupHavingPredicate;
-        GroupHavingPredicate = null;
-        ClearProjections();
+        GroupFirstSort = null;
+        GroupsToWholeDocument = false;
+        IsGroupBy = false;
+        IsDistinct = false;
+        PendingGroupKey = null;
+        PendingGroupKeySelector = null;
+        _projections.Clear();
+        _groupOps.Clear();
+        _postGroupOps.Clear();
     }
 
     /// <summary>Transient binder state: key parts from <c>TryBindGroupKey</c>, consumed by <c>TryBindGroupProjection</c>.</summary>
     internal IReadOnlyList<MongoGroupingKeyPart>? PendingGroupKey { get; set; }
 
-    /// <summary>A <c>$match</c> right after <c>$group</c> over accumulator outputs, for a scalar aggregate on a bare <c>GroupBy(key)</c> (<c>.Any(g =&gt; g.Count() &gt; 1)</c>).</summary>
-    internal MongoExpression? PostGroupPredicate { get; set; }
-
-    /// <summary>Transient binder state: the accumulator comparison from a <c>Where</c> on a bare <c>GroupBy(key)</c> (EF normalizes <c>Any(pred)</c>/<c>Count(pred)</c> to <c>Where(pred).Any()</c>); consumed by <c>TryBindGroupTerminalAggregate</c>.</summary>
-    internal (MongoGroupAccumulator? Accumulator, MongoExpression Comparison)? PendingGroupPredicate { get; set; }
+    /// <summary>The selector that <see cref="PendingGroupKey"/> was parsed from: what <c>g.Key</c> stands for inside an aggregate, and how it is constructed.</summary>
+    internal LambdaExpression? PendingGroupKeySelector { get; set; }
 
     /// <summary>
-    /// Transient binder state: <c>OrderBy</c>/<c>ThenBy</c> selectors on a not-yet-finalized <c>GroupBy(key)</c>. They can't
-    /// resolve when recorded because an aggregate key (<c>g.Count()</c>) needs an accumulator that exists only after the
-    /// terminal Select; <c>TryBindGroupProjection</c> resolves them into <see cref="GroupOrderOp"/>.
+    /// Transient binder state: the operators on a <c>GroupBy(key)</c> that has no <c>Select</c> yet, in the order written. Their lambdas can't be
+    /// translated when they are recorded, because an aggregate in them (<c>g.Count()</c>) needs an accumulator; <c>NativeGroupByBinder</c>
+    /// resolves them into <see cref="GroupOps"/>.
     /// </summary>
-    internal List<(bool Ascending, LambdaExpression KeySelector)>? PendingGroupOrderings { get; set; }
+    internal List<PendingGroupOp> PendingGroupOps { get; } = [];
+
+    private readonly List<MongoSelectOp> _groupOps = [];
 
     /// <summary>
-    /// The sort after <c>$group</c>, before its flattening <c>$project</c>. Separate from <see cref="PostGroupOps"/>
-    /// because it may reference an accumulator the final projection never flattens (sort by <c>Count()</c>, project only <c>Sum(...)</c>).
+    /// The operators on the groups themselves: filters, sorts and paging between the <c>GroupBy</c> and its <c>Select</c>. Emitted after the
+    /// <c>$group</c> and before the flattening <c>$project</c>, which may drop an aggregate that only they read.
     /// </summary>
-    internal MongoSortOp? GroupOrderOp { get; set; }
+    public IReadOnlyList<MongoSelectOp> GroupOps => _groupOps;
 
-    /// <summary>Transient binder state: translated Skip/Take ops on a not-yet-finalized <c>GroupBy(key)</c>; moved into <see cref="GroupPagingOps"/> by <c>TryBindGroupProjection</c>.</summary>
-    internal List<MongoSelectOp>? PendingGroupPaging { get; set; }
-
-    private List<MongoSelectOp> _groupPagingOps = [];
-
-    /// <summary><c>$skip</c>/<c>$limit</c> ops run after <see cref="GroupOrderOp"/>, before the flattening <c>$project</c>.</summary>
-    public IReadOnlyList<MongoSelectOp> GroupPagingOps
+    internal void SetGroupOps(IEnumerable<MongoSelectOp> ops)
     {
-        get => _groupPagingOps;
-        internal set => _groupPagingOps = [.. value];
+        _groupOps.Clear();
+        _groupOps.AddRange(ops);
+        PendingGroupOps.Clear();
     }
 
     /// <summary>
-    /// The HAVING <c>$match</c>: a <c>Where</c> between <c>GroupBy(key)</c> and the terminal <c>Select</c>, emitted after
-    /// <c>$group</c>, before its flattening <c>$project</c>. Unlike <see cref="PostGroupPredicate"/> (no Select) and
-    /// <see cref="PostGroupOps"/> (filters the flattened output).
+    /// Whether the <see cref="Grouping"/> groups the combined rows of <see cref="SetOperations"/> (<c>a.Union(b).GroupBy(..)</c>), and isn't that of
+    /// their first operand.
     /// </summary>
-    internal MongoExpression? GroupHavingPredicate { get; set; }
+    internal bool GroupsSetOperation { get; set; }
+
+    /// <summary>Whether a <c>GroupBy</c> is anywhere in this query, also one that was grouped again.</summary>
+    internal bool HasGroupBy => IsGroupBy || PriorStage?.HasGroupBy == true;
 
     /// <summary>
     /// <see langword="true"/> once a <c>GroupBy</c> has been seen, whether or not it bound natively; used to hard-decline
@@ -751,13 +746,11 @@ internal sealed class MongoSelectDefinition
     /// recorded now lowers right after this grouping's flattening <c>$project</c> and so can filter the Select's aliases.
     /// </summary>
     /// <remarks>
-    /// Excludes a GroupBy nested on a prior grouping (its <see cref="PostGroupOps"/> lower after the <i>prior</i> flatten,
-    /// ahead of this <c>$group</c>) and any set op (<see cref="TrailingOps"/> lower ahead of a later <c>$group</c>). In
-    /// both the predicate would run before the aliases it reads exist and silently answer over the wrong rows.
+    /// Excludes a grouping that is the first operand of a set operation: <see cref="TrailingOps"/> run over the combined rows.
     /// </remarks>
     internal bool IsFinalizedKeyedGroupOutput
         => IsKeyedGroupOutput && Cardinality == null
-           && PriorGrouping == null && SetOperation == null;
+           && (SetOperation == null || GroupsSetOperation);
 
     /// <summary>
     /// <see langword="true"/> once a projected <c>Distinct()</c>'s <c>$group</c> is finalized with no <c>GroupBy</c> nested
@@ -790,7 +783,7 @@ internal sealed class MongoSelectDefinition
     /// (<see cref="NativeTranslation.MongoProjectedAliasScope"/>), not the entity's.
     /// </summary>
     internal bool IsProjectedSetOpOutput
-        => SetOperation is { OperandsProjected: true } && PriorGrouping == null && Cardinality == null
+        => SetOperation is { OperandsProjected: true } && !GroupsSetOperation && PriorGrouping == null && Cardinality == null
            && (PendingGroupKey == null || Grouping != null) && UnwindSources.Count == 0;
 
     /// <summary>
@@ -931,7 +924,7 @@ internal sealed class MongoSelectDefinition
     private Dictionary<string, IReadOnlyDictionary<Expression, string>>? _joinedClientMembers;
 
     /// <summary>
-    /// Records that <paramref name="memberName"/>'s leaf over a join scope is constructed by the shaper
+    /// Records that <paramref name="memberName"/>'s leaf over a join scope or a group is constructed by the shaper
     /// (<c>o.Customer == null ? null : new Dto { Id = o.Customer.Id }</c>) from <paramref name="reads"/>: the nodes of that leaf that read the
     /// row, by reference, each with the alias it is projected under. There are none if the leaf is the same for every row.
     /// </summary>
@@ -1374,3 +1367,15 @@ internal enum NativeRoute
 
 /// <summary>A client-finished <c>Contains</c>: the item sought, and the shaper of the rows it is sought among.</summary>
 internal sealed record ClientContainsTerminal(System.Linq.Expressions.Expression Item, System.Linq.Expressions.Expression RowShaper);
+
+/// <summary>An operator on a <c>GroupBy(key)</c> that has no <c>Select</c> yet (<see cref="MongoSelectDefinition.PendingGroupOps"/>).</summary>
+internal abstract record PendingGroupOp;
+
+/// <summary><c>GroupBy(key).Where(g => ..)</c></summary>
+internal sealed record PendingGroupFilter(LambdaExpression Predicate) : PendingGroupOp;
+
+/// <summary><c>GroupBy(key).OrderBy(g => ..).ThenBy(g => ..)</c></summary>
+internal sealed record PendingGroupSort(List<(bool Ascending, LambdaExpression KeySelector)> Keys) : PendingGroupOp;
+
+/// <summary><c>GroupBy(key).Skip(n)</c> or <c>Take(n)</c></summary>
+internal sealed record PendingGroupPaging(MongoSelectOp Op) : PendingGroupOp;

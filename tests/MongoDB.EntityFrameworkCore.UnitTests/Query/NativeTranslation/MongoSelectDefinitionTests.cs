@@ -432,26 +432,17 @@ public class MongoSelectDefinitionTests
     }
 
     [Fact]
-    public void PendingGroupOrderings_and_GroupOrderOp_default_to_null()
-    {
-        var select = TestSelect();
-
-        Assert.Null(select.PendingGroupOrderings);
-        Assert.Null(select.GroupOrderOp);
-    }
-
-    [Fact]
-    public void PendingGroupOrderings_and_GroupOrderOp_are_settable()
+    public void SetGroupOps_replaces_the_pending_operators_on_the_groups()
     {
         var select = TestSelect();
         Expression<Func<int, int>> keySelector = x => x;
+        select.PendingGroupOps.Add(new PendingGroupSort([(true, keySelector)]));
+        Assert.Empty(select.GroupOps);
 
-        select.PendingGroupOrderings = [(true, keySelector)];
-        select.GroupOrderOp = new MongoSortOp([new MongoOrdering(Const(1), Ascending: true)]);
+        var sort = new MongoSortOp([new MongoOrdering(Const(1), Ascending: true)]);
+        select.SetGroupOps([sort]);
 
-        Assert.Single(select.PendingGroupOrderings);
-        Assert.True(select.PendingGroupOrderings[0].Ascending);
-        Assert.Same(keySelector, select.PendingGroupOrderings[0].KeySelector);
-        Assert.NotNull(select.GroupOrderOp);
+        Assert.Same(sort, Assert.Single(select.GroupOps));
+        Assert.Empty(select.PendingGroupOps);
     }
 }

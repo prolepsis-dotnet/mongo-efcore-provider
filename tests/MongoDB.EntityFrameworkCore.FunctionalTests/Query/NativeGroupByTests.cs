@@ -232,11 +232,10 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     }
 
     [Fact]
-    public void GroupBy_bson_represented_key_falls_back()
+    public void GroupBy_bson_represented_key()
     {
-        // A key with a non-default BsonRepresentation (enum as string) must not go native: the grouped shaper
-        // reads _id through a CLR-type serializer and would throw at materialization. It falls back instead.
-        var collectionName = TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(GroupBy_bson_represented_key_falls_back))
+        // A key with a non-default BsonRepresentation (enum as string) is read back through its property.
+        var collectionName = TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(GroupBy_bson_represented_key))
                              + Guid.NewGuid().ToString("N")[..8];
         var collection = database.OpenCollection<Order>(collectionName);
         Action<ModelBuilder> configure = mb =>
@@ -249,10 +248,10 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
             seedDb.SaveChanges();
         }
 
-        // Native: falls back and matches DriverLinq.
-        using (var nativeDb = Make(collection, MongoQueryProvider.Native, configure))
+        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly, MongoQueryProvider.DriverLinq })
         {
-            var result = nativeDb.Entities
+            using var db = Make(collection, mode, configure);
+            var result = db.Entities
                 .GroupBy(o => o.Status)
                 .Select(g => new { g.Key, Count = g.Count() })
                 .AsEnumerable().OrderBy(r => r.Key).ToList();
@@ -261,11 +260,6 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
                 [(OrderStatus.New, 3), (OrderStatus.Shipped, 2)],
                 result.Select(r => (r.Key, r.Count)).ToArray());
         }
-
-        // NativeOnly: the represented key forbids native execution and fallback is disallowed → throws.
-        using var nativeOnlyDb = Make(collection, MongoQueryProvider.NativeOnly, configure);
-        Assert.Throws<NativeTranslationNotSupportedException>(() =>
-            nativeOnlyDb.Entities.GroupBy(o => o.Status).Select(g => new { g.Key, Count = g.Count() }).ToList());
     }
 
     [Fact]
@@ -437,17 +431,15 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     }
 
     [Fact]
-    public void GroupBy_accumulator_named_id_falls_back_and_matches_driver_linq()
+    public void GroupBy_aggregate_named_id()
     {
-        // An accumulator member named "_id" collides with $group's key field; unguarded it throws a BSON
-        // duplicate-key error at pipeline build. Must fall back under Native (matching DriverLinq) and throw
-        // NativeTranslationNotSupportedException under NativeOnly.
+        // An accumulator named "_id" would collide with $group's key field, so it gets another name.
         var seed = SeedOrders();
 
         using var nativeDb = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(GroupBy_accumulator_named_id_falls_back_and_matches_driver_linq) + "N");
+            nameof(GroupBy_aggregate_named_id) + "N");
         using var driverDb = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(GroupBy_accumulator_named_id_falls_back_and_matches_driver_linq) + "D");
+            nameof(GroupBy_aggregate_named_id) + "D");
 
         int[] Run(SingleEntityDbContext<Order> db) =>
             db.Entities
@@ -460,9 +452,8 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
         Assert.Equal(Run(driverDb), native);
 
         using var nativeOnlyDb = CreateContext(seed, MongoQueryProvider.NativeOnly,
-            nameof(GroupBy_accumulator_named_id_falls_back_and_matches_driver_linq) + "O");
-        Assert.Throws<NativeTranslationNotSupportedException>(() =>
-            nativeOnlyDb.Entities.GroupBy(o => o.Country).Select(g => new { _id = g.Count() }).ToList());
+            nameof(GroupBy_aggregate_named_id) + "O");
+        Assert.Equal([1, 2, 2], Run(nativeOnlyDb));
     }
 
     [Fact]
@@ -707,18 +698,16 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     }
 
     [Fact]
-    public void GroupBy_OrderBy_computed_expression_before_select_falls_back_under_native_only()
+    public void GroupBy_OrderBy_computed_expression_before_select_goes_native()
     {
-        // A computed ordering expression is outside TryBindAccumulator's scope — must decline cleanly, not crash
-        // or drop the ordering.
         using var db = CreateContext(SeedOrders(), MongoQueryProvider.NativeOnly,
-            nameof(GroupBy_OrderBy_computed_expression_before_select_falls_back_under_native_only));
+            nameof(GroupBy_OrderBy_computed_expression_before_select_goes_native));
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() =>
+        Assert.Equal(["FR", "UK", "US"],
             db.Entities.GroupBy(o => o.Country)
-                .OrderBy(g => g.Count() * 2)
+                .OrderBy(g => g.Count() * 2).ThenBy(g => g.Key)
                 .Select(g => new { g.Key, Count = g.Count() })
-                .ToList());
+                .AsEnumerable().Select(r => r.Key));
     }
 
     [Fact]
@@ -1247,36 +1236,30 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     }
 
     [Fact]
-    public void GroupBy_then_bare_Count_after_Skip_declines_instead_of_silently_dropping_paging()
+    public void GroupBy_then_bare_Count_after_Skip_counts_the_groups_left()
     {
-        // GroupBy(key).Skip(1).Count(): the bare-terminal-aggregate path (TryBindGroupTerminalAggregate) can't
-        // page before $count and would silently count every group. Must decline under NativeOnly and match
-        // driver-LINQ's paged count under Native.
         var seed = SeedOrders(); // US, UK, FR — 3 distinct Country groups
         using var driverDb = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(GroupBy_then_bare_Count_after_Skip_declines_instead_of_silently_dropping_paging) + "D");
+            nameof(GroupBy_then_bare_Count_after_Skip_counts_the_groups_left) + "D");
         var driverLinq = driverDb.Entities.GroupBy(o => o.Country).Skip(1).Count();
         Assert.Equal(2, driverLinq); // 3 groups minus 1 skipped = 2, never 3 (the un-fixed bug's answer)
 
         using var nativeDb = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(GroupBy_then_bare_Count_after_Skip_declines_instead_of_silently_dropping_paging) + "N");
+            nameof(GroupBy_then_bare_Count_after_Skip_counts_the_groups_left) + "N");
         Assert.Equal(driverLinq, nativeDb.Entities.GroupBy(o => o.Country).Skip(1).Count());
 
         using var nativeOnlyDb = CreateContext(seed, MongoQueryProvider.NativeOnly,
-            nameof(GroupBy_then_bare_Count_after_Skip_declines_instead_of_silently_dropping_paging) + "O");
-        Assert.Throws<MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(
-            () => nativeOnlyDb.Entities.GroupBy(o => o.Country).Skip(1).Count());
+            nameof(GroupBy_then_bare_Count_after_Skip_counts_the_groups_left) + "O");
+        Assert.Equal(driverLinq, nativeOnlyDb.Entities.GroupBy(o => o.Country).Skip(1).Count());
     }
 
     [Fact]
-    public void GroupBy_Skip_then_HAVING_declines_instead_of_misordering()
+    public void GroupBy_Skip_then_Where_keeps_the_order_written()
     {
-        // GroupBy(key).Skip(1).Where(g => g.Count() >= 2): the lowerer emits GroupHavingPredicate before
-        // GroupPagingOps, which would filter before skipping. Must decline under NativeOnly and match driver-LINQ
-        // under Native.
+        // The Skip comes first: filtering before it would drop UK instead of FR.
         var seed = SeedOrders(); // US(2), UK(2), FR(1)
         using var driverDb = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(GroupBy_Skip_then_HAVING_declines_instead_of_misordering) + "D");
+            nameof(GroupBy_Skip_then_Where_keeps_the_order_written) + "D");
 
         (string Key, int Total)[] Run(SingleEntityDbContext<Order> db) =>
             db.Entities
@@ -1293,13 +1276,12 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
         Assert.Equal([("UK", 2), ("US", 2)], driverLinq);
 
         using var nativeDb = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(GroupBy_Skip_then_HAVING_declines_instead_of_misordering) + "N");
+            nameof(GroupBy_Skip_then_Where_keeps_the_order_written) + "N");
         Assert.Equal(driverLinq, Run(nativeDb));
 
         using var nativeOnlyDb = CreateContext(seed, MongoQueryProvider.NativeOnly,
-            nameof(GroupBy_Skip_then_HAVING_declines_instead_of_misordering) + "O");
-        Assert.Throws<MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(
-            () => Run(nativeOnlyDb));
+            nameof(GroupBy_Skip_then_Where_keeps_the_order_written) + "O");
+        Assert.Equal(driverLinq, Run(nativeOnlyDb));
     }
 
     [Fact]
@@ -1316,15 +1298,13 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     }
 
     [Fact]
-    public void GroupBy_then_Any_with_compound_predicate_falls_back_under_native_only()
+    public void GroupBy_then_Any_with_compound_predicate()
     {
-        // A compound (&&) predicate over multiple group-level aggregates is out of scope; must fall back, not
-        // be mistranslated.
         using var db = CreateContext(SeedOrders(), MongoQueryProvider.NativeOnly,
-            nameof(GroupBy_then_Any_with_compound_predicate_falls_back_under_native_only));
+            nameof(GroupBy_then_Any_with_compound_predicate));
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() =>
-            db.Entities.GroupBy(o => o.Country).Any(g => g.Count() > 1 && g.Count() < 10));
+        Assert.True(db.Entities.GroupBy(o => o.Country).Any(g => g.Count() > 1 && g.Count() < 10));
+        Assert.False(db.Entities.GroupBy(o => o.Country).Any(g => g.Count() > 1 && g.Sum(o => o.Amount) > 300));
     }
 
     [Fact]
@@ -1421,17 +1401,16 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     }
 
     [Fact]
-    public void GroupBy_Select_with_distinct_aggregate_over_computed_selector_falls_back_under_native_only()
+    public void GroupBy_Select_with_distinct_aggregate_over_computed_selector_goes_native()
     {
-        // A computed selector inside the Distinct is out of scope, like a computed Sum/Min/Max/Average operand.
         using var db = CreateContext(SeedOrders(), MongoQueryProvider.NativeOnly,
-            nameof(GroupBy_Select_with_distinct_aggregate_over_computed_selector_falls_back_under_native_only));
+            nameof(GroupBy_Select_with_distinct_aggregate_over_computed_selector_goes_native));
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() =>
+        Assert.Equal([("FR", 1), ("UK", 1), ("US", 2)],
             db.Entities
                 .GroupBy(o => o.Country)
                 .Select(g => new { g.Key, Count = g.Select(o => o.Year * 2).Distinct().Count() })
-                .ToList());
+                .AsEnumerable().Select(r => (r.Key, r.Count)).Order());
     }
 
     [Fact]
@@ -1787,9 +1766,9 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     }
 
     [Fact]
-    public void GroupBy_single_member_anonymous_key_whole_Key_null_check_inside_accumulator_declines()
+    public void GroupBy_single_member_anonymous_key_whole_Key_null_check_inside_accumulator()
     {
-        // The whole composite g.Key has no single raw expression, so a g.Key == null accumulator condition declines.
+        // A constructed key is never null.
         var seed = SeedOrders();
 
         int[] Run(SingleEntityDbContext<Order> db) =>
@@ -1802,22 +1781,20 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
                 .ToArray();
 
         using var nativeDb = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(GroupBy_single_member_anonymous_key_whole_Key_null_check_inside_accumulator_declines) + "N");
+            nameof(GroupBy_single_member_anonymous_key_whole_Key_null_check_inside_accumulator) + "N");
         using var driverDb = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(GroupBy_single_member_anonymous_key_whole_Key_null_check_inside_accumulator_declines) + "D");
+            nameof(GroupBy_single_member_anonymous_key_whole_Key_null_check_inside_accumulator) + "D");
         Assert.Equal(Run(driverDb), Run(nativeDb));
 
         using var nativeOnlyDb = CreateContext(seed, MongoQueryProvider.NativeOnly,
-            nameof(GroupBy_single_member_anonymous_key_whole_Key_null_check_inside_accumulator_declines) + "NO");
-        Assert.Throws<NativeTranslationNotSupportedException>(() => Run(nativeOnlyDb));
+            nameof(GroupBy_single_member_anonymous_key_whole_Key_null_check_inside_accumulator) + "NO");
+        Assert.Equal([0, 0, 0], Run(nativeOnlyDb));
     }
 
     [Fact]
-    public void GroupBy_nested_anonymous_key_Key_member_inside_accumulator_declines()
+    public void GroupBy_nested_anonymous_key_Key_member_inside_accumulator()
     {
-        // A nested anonymous key part (new { Inner = new { o.Country } }) declines at key binding, so an inner
-        // g.Key.Inner.Country accumulator condition never reaches the raw-key resolver. The fallback (and explicit
-        // DriverLinq) must still give the LINQ-to-objects answer (EF-457).
+        // Inside an accumulator the key is what the key selector reads of the element (EF-457).
         var seed = SeedOrders();
         var expected = seed
             .GroupBy(o => new { Inner = new { o.Country } })
@@ -1837,16 +1814,16 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
                 .ToArray();
 
         using var nativeDb = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(GroupBy_nested_anonymous_key_Key_member_inside_accumulator_declines) + "N");
+            nameof(GroupBy_nested_anonymous_key_Key_member_inside_accumulator) + "N");
         Assert.Equal(expected, Run(nativeDb));
 
         using var driverDb = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(GroupBy_nested_anonymous_key_Key_member_inside_accumulator_declines) + "D");
+            nameof(GroupBy_nested_anonymous_key_Key_member_inside_accumulator) + "D");
         Assert.Equal(expected, Run(driverDb));
 
         using var nativeOnlyDb = CreateContext(seed, MongoQueryProvider.NativeOnly,
-            nameof(GroupBy_nested_anonymous_key_Key_member_inside_accumulator_declines) + "NO");
-        Assert.Throws<NativeTranslationNotSupportedException>(() => Run(nativeOnlyDb));
+            nameof(GroupBy_nested_anonymous_key_Key_member_inside_accumulator) + "NO");
+        Assert.Equal(expected, Run(nativeOnlyDb));
     }
 
     private class CountryYearKey
@@ -2139,11 +2116,8 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     }
 
     [Fact]
-    public void Nested_GroupBy_after_first_level_paging_declines_instead_of_dropping_the_paging()
+    public void Nested_GroupBy_after_first_level_paging_keeps_the_paging()
     {
-        // The first GroupBy's Skip lives in GroupPagingOps, which SnapshotPriorGroupingForNestedGroupBy doesn't
-        // move aside, so the outer TryBindGroupProjection would reset it and silently drop the paging. Must
-        // decline under NativeOnly and match driver-LINQ under Native.
         var seed = SeedOrders(); // US: 2 orders, UK: 2 orders, FR: 1 order
 
         (int Key, int Count)[] Run(SingleEntityDbContext<Order> db) =>
@@ -2159,20 +2133,19 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
                 .Select(r => (r.Key, r.Count)).ToArray();
 
         using var driverDb = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Nested_GroupBy_after_first_level_paging_declines_instead_of_dropping_the_paging) + "D");
+            nameof(Nested_GroupBy_after_first_level_paging_keeps_the_paging) + "D");
         var driverLinq = Run(driverDb);
         // FR (C=1) is dropped by Skip(1); UK and US (C=2) fold into one group. Without paging all three would
         // reach the outer GroupBy, giving {C=2: 2, C=1: 1}.
         Assert.Equal([(2, 2)], driverLinq);
 
         using var nativeDb = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(Nested_GroupBy_after_first_level_paging_declines_instead_of_dropping_the_paging) + "N");
+            nameof(Nested_GroupBy_after_first_level_paging_keeps_the_paging) + "N");
         Assert.Equal(driverLinq, Run(nativeDb));
 
         using var nativeOnlyDb = CreateContext(seed, MongoQueryProvider.NativeOnly,
-            nameof(Nested_GroupBy_after_first_level_paging_declines_instead_of_dropping_the_paging) + "O");
-        Assert.Throws<MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(
-            () => Run(nativeOnlyDb));
+            nameof(Nested_GroupBy_after_first_level_paging_keeps_the_paging) + "O");
+        Assert.Equal(driverLinq, Run(nativeOnlyDb));
     }
 
     [Fact]
@@ -2466,15 +2439,12 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     }
 
     [Fact]
-    public void Bare_accumulator_then_outer_Sum_still_declines_under_NativeOnly()
+    public void Bare_accumulator_then_outer_Sum()
     {
-        // The selector-less post-group carve-out is Min/Max only; Sum()/Average() in the same position must
-        // keep falling back.
         using var db = CreateContext(SeedOrders(), MongoQueryProvider.NativeOnly,
-            nameof(Bare_accumulator_then_outer_Sum_still_declines_under_NativeOnly));
+            nameof(Bare_accumulator_then_outer_Sum));
 
-        Assert.Throws<MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(() =>
-            db.Entities.GroupBy(o => o.Country).Select(g => g.Sum(o => o.Amount)).Sum());
+        Assert.Equal(SeedOrders().Sum(o => o.Amount), db.Entities.GroupBy(o => o.Country).Select(g => g.Sum(o => o.Amount)).Sum());
     }
 
     [Theory]
@@ -2577,27 +2547,28 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     }
 
     [Fact]
-    public void GroupBy_select_with_nested_construction_referencing_per_element_value_declines_cleanly()
+    public void GroupBy_select_with_nested_construction_with_a_value_of_the_first_element()
     {
         var seed = new[] { new Order { Id = ObjectId.GenerateNewId(), Country = "US", Amount = 10 } };
         using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
-            nameof(GroupBy_select_with_nested_construction_referencing_per_element_value_declines_cleanly));
+            nameof(GroupBy_select_with_nested_construction_with_a_value_of_the_first_element));
 
-        // A per-element reference (o.Country via g.First()) beside an accumulator in the same nested
-        // construction isn't the grouping parameter — must decline the whole projection.
-        Assert.Throws<NativeTranslationNotSupportedException>(
-            () => db.Entities
-                .GroupBy(o => new { })
-                .Select(g => new NestedAggregateWrapper
+        // A value of one element beside an aggregate in the same nested construction.
+        var result = db.Entities
+            .GroupBy(o => new { })
+            .Select(g => new NestedAggregateWrapper
+            {
+                Container = new NestedAggregateContainer
                 {
-                    Container = new NestedAggregateContainer
-                    {
-                        Name = g.First().Country,
-                        Value = g.Sum(o => o.Amount)
-                    }
-                })
-                .AsEnumerable()
-                .Single());
+                    Name = g.First().Country,
+                    Value = g.Sum(o => o.Amount)
+                }
+            })
+            .AsEnumerable()
+            .Single();
+
+        Assert.Equal("US", result.Container.Name);
+        Assert.Equal(10m, result.Container.Value);
     }
 
     [Fact]
@@ -3382,12 +3353,11 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     }
 
     [Fact]
-    public void Post_group_where_after_a_nested_group_by_declines_cleanly()
+    public void Post_group_where_after_a_nested_group_by()
     {
-        // With a prior grouping, PostGroupOps lower after the prior stage's flatten $project, ahead of the outer
-        // $group, where the outer aliases don't exist yet. So a Where over the outer grouping declines.
-        var result = NativeModeAssert.DeclinesCleanly(mode => RunOrders(mode,
-            nameof(Post_group_where_after_a_nested_group_by_declines_cleanly),
+        // The filter must run after the outer $group, whose aliases it reads.
+        var result = NativeModeAssert.NativeAndParity(mode => RunOrders(mode,
+            nameof(Post_group_where_after_a_nested_group_by),
             q => q.GroupBy(o => o.Country)
                 .Select(g => new { Land = g.Key, N = g.Count() })
                 .GroupBy(x => x.N)
@@ -3400,12 +3370,11 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     }
 
     [Fact]
-    public void Post_group_terminal_aggregate_predicate_after_a_nested_group_by_declines_cleanly()
+    public void Post_group_terminal_aggregate_predicate_after_a_nested_group_by()
     {
-        // Same placement hazard for the terminal-aggregate path: the predicate would run ahead of the outer $group
-        // and answer All(M > 0) = false. Groups by N: {2: US, UK}, {1: FR}, so M = 2, 1.
-        var name = nameof(Post_group_terminal_aggregate_predicate_after_a_nested_group_by_declines_cleanly);
-        var result = NativeModeAssert.DeclinesCleanly(mode => RunOrders(mode, name, q =>
+        // The predicate must run after the outer $group; ahead of it All(M > 0) would be false. Groups by N: {2: US, UK}, {1: FR}, so M = 2, 1.
+        var name = nameof(Post_group_terminal_aggregate_predicate_after_a_nested_group_by);
+        var result = NativeModeAssert.NativeAndParity(mode => RunOrders(mode, name, q =>
         {
             var groups = q.GroupBy(o => o.Country)
                 .Select(g => new { Land = g.Key, N = g.Count() })
@@ -3418,16 +3387,15 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     }
 
     [Fact]
-    public void Post_group_terminal_aggregate_predicate_after_a_whole_entity_concat_declines()
+    public void Post_group_terminal_aggregate_predicate_after_a_whole_entity_concat()
     {
-        // TrailingOps lower ahead of a GroupBy composed after a whole-entity set op, so the predicate would run
-        // before the $group. US 4, UK 4, FR 2 over the concatenation, so All(N < 3) is false. Driver-LINQ throws a
-        // NullReferenceException for this shape, so there's no oracle: only the NativeOnly decline is asserted.
-        Assert.Throws<NativeTranslationNotSupportedException>(() => RunOrders(MongoQueryProvider.NativeOnly,
-            nameof(Post_group_terminal_aggregate_predicate_after_a_whole_entity_concat_declines),
+        // The predicate must run after the $group. US 4, UK 4, FR 2 over the concatenation. Driver-LINQ throws a NullReferenceException.
+        Assert.Equal([false, true], RunOrders(MongoQueryProvider.NativeOnly,
+            nameof(Post_group_terminal_aggregate_predicate_after_a_whole_entity_concat),
             q => new List<bool>
             {
-                q.Concat(q).GroupBy(o => o.Country).Select(g => new { g.Key, N = g.Count() }).All(x => x.N < 3)
+                q.Concat(q).GroupBy(o => o.Country).Select(g => new { g.Key, N = g.Count() }).All(x => x.N < 3),
+                q.Concat(q).GroupBy(o => o.Country).Select(g => new { g.Key, N = g.Count() }).All(x => x.N < 5)
             }));
     }
 
@@ -3451,12 +3419,12 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     }
 
     [Fact]
-    public void Post_group_where_over_a_guid_key_alias_declines_cleanly()
+    public void Post_group_where_over_a_guid_key_alias()
     {
-        // A Guid constant can't serialize by CLR type (BsonValue.Create throws), and the alias has no IProperty to
-        // serialize through, so the alias scope declines rather than crash at render time. Every ExternalId is empty.
-        var result = NativeModeAssert.DeclinesCleanly(mode => RunOrders(mode,
-            nameof(Post_group_where_over_a_guid_key_alias_declines_cleanly),
+        // A Guid constant can't serialize by CLR type (BsonValue.Create throws): it goes through the key's property. Every
+        // ExternalId is empty.
+        var result = NativeModeAssert.NativeAndParity(mode => RunOrders(mode,
+            nameof(Post_group_where_over_a_guid_key_alias),
             q => q.GroupBy(o => o.ExternalId)
                 .Select(g => new { E = g.Key, N = g.Count() })
                 .Where(x => x.E == Guid.Empty)
@@ -3486,10 +3454,10 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
         // The entity has an owned Info (stored as "info") with an int N, and the Select projects an alias Info with
         // an N of its own. Neither x.Info.N nor x.Info != null may walk the entity's owned path ("info"/"info.N",
         // which the flattened output doesn't have: the null check would answer "missing, so null" for every group).
-        // A construction alias isn't comparable and a member chain through it isn't supported, so both decline.
+        // They read what the Select constructed.
         // Regions: A has two parcels, B one.
         var name = nameof(Post_group_where_over_a_nested_alias_never_resolves_an_owned_navigation_of_the_same_name);
-        var result = NativeModeAssert.DeclinesCleanly(mode =>
+        var result = NativeModeAssert.NativeAndParity(mode =>
         {
             var collection = database.OpenCollection<Parcel>(
                 TemporaryDatabaseFixtureBase.CreateCollectionName(name) + nullCheck + mode + Guid.NewGuid().ToString("N")[..8]);
@@ -3763,11 +3731,10 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     }
 
     [Fact]
-    public void Post_group_where_over_a_pushed_list_alias_declines_cleanly()
+    public void Post_group_where_over_a_pushed_list_alias()
     {
-        // A list alias isn't a comparable scalar, so a post-group predicate over it (here its Count) declines.
-        var result = NativeModeAssert.DeclinesCleanly(mode => RunOrders(mode,
-            nameof(Post_group_where_over_a_pushed_list_alias_declines_cleanly),
+        var result = NativeModeAssert.NativeAndParity(mode => RunOrders(mode,
+            nameof(Post_group_where_over_a_pushed_list_alias),
             q => q.GroupBy(o => o.Country)
                 .Select(g => new { g.Key, Years = g.Select(e => e.Year).ToList() })
                 .Where(x => x.Years.Count > 1)
@@ -3781,9 +3748,8 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     [InlineData(DateTimeKind.Local)]
     public void Push_list_over_a_date_time_kind_configured_property_matches_entity_materialization(DateTimeKind kind)
     {
-        // HasDateTimeKind changes how the property reads back, but the pushed list is read through a generic
-        // List<DateTime> serializer that knows nothing of it, so the element must decline rather than return the wrong
-        // Kind. The oracle is the entity's own materialized OrderDate.
+        // HasDateTimeKind changes how the property reads back, so each item is read through the property and not as a
+        // List<DateTime>. The oracle is the entity's own materialized OrderDate.
         var name = nameof(Push_list_over_a_date_time_kind_configured_property_matches_entity_materialization) + kind;
         List<(string, string)> Run(MongoQueryProvider mode, bool viaEntities)
         {
@@ -3807,16 +3773,15 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
 
         var native = Run(MongoQueryProvider.Native, viaEntities: false);
         Assert.Equal(oracle, native);
-        Assert.Throws<NativeTranslationNotSupportedException>(() => Run(MongoQueryProvider.NativeOnly, viaEntities: false));
+        Assert.Equal(oracle, Run(MongoQueryProvider.NativeOnly, viaEntities: false));
     }
 
     [Fact]
-    public void Push_list_over_a_value_converted_property_declines_cleanly()
+    public void Push_list_over_a_value_converted_property()
     {
-        // Status is stored as its string name. The pushed list would be read back through a generic List<OrderStatus>
-        // serializer that expects the integer form, so the element must decline.
-        var name = nameof(Push_list_over_a_value_converted_property_declines_cleanly);
-        var result = NativeModeAssert.DeclinesCleanly(mode =>
+        // Status is stored as its string name, so each item is read back through the property.
+        var name = nameof(Push_list_over_a_value_converted_property);
+        var result = NativeModeAssert.NativeAndParity(mode =>
         {
             var collection = database.OpenCollection<Order>(
                 TemporaryDatabaseFixtureBase.CreateCollectionName(name) + mode + Guid.NewGuid().ToString("N")[..8]);

@@ -1,0 +1,906 @@
+/* Copyright 2023-present MongoDB Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+using System;
+using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+using System.Linq;
+using System.Linq.Expressions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Query;
+using MongoDB.EntityFrameworkCore.Extensions;
+using MongoDB.EntityFrameworkCore.Query.Expressions;
+
+namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
+
+// Lambdas over a group: what g.Key stands for, and expressions that combine keys and aggregates.
+internal static partial class NativeGroupByBinder
+{
+    /// <summary>
+    /// Resolves <c>g.Key</c> or a member of a constructed key (<c>g.Key.Country</c>, <c>g.Key.Place.City</c>) to its path in the <c>$group</c>'s output and
+    /// to the part of the key selector it stands for, which is a construction for the whole key or a nested one.
+    /// </summary>
+    private static bool TryResolveKeyAccess(
+        Expression expr, GroupBindingScope scope, [NotNullWhen(true)] out string? path, [NotNullWhen(true)] out Expression? source)
+    {
+        path = null;
+        source = null;
+
+        if (expr is not MemberExpression { Expression: { } owner } member)
+            return false;
+
+        if (ReferenceEquals(owner, scope.GroupingParameter))
+        {
+            if (member.Member.Name != nameof(IGrouping<int, int>.Key))
+                return false;
+
+            path = GroupIdFieldName;
+            source = scope.KeySelector.Body;
+            return true;
+        }
+
+        if (!TryResolveKeyAccess(owner, scope, out var ownerPath, out var ownerSource)
+            || !TryGetConstructedMember(ownerSource, member.Member.Name, member.Type, out var partName, out source))
+            return false;
+
+        path = ownerPath + "." + partName;
+        return true;
+    }
+
+    /// <summary>
+    /// The value a construction gives its member <paramref name="name"/>, and the name of its key part. A constructor argument belongs to the property that is
+    /// named and typed like its parameter, as in a record.
+    /// </summary>
+    private static bool TryGetConstructedMember(
+        Expression construction, string name, Type type, [NotNullWhen(true)] out string? partName, [NotNullWhen(true)] out Expression? value)
+    {
+        partName = null;
+        value = null;
+        if (!IsKeyConstruction(construction, out var members))
+            return false;
+
+        if (construction is NewExpression { Members: null, Constructor: { } constructor })
+        {
+            var parameters = constructor.GetParameters();
+            var index = Array.FindIndex(
+                parameters, p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase) && p.ParameterType == type);
+            if (index < 0)
+                return false;
+
+            (partName, value) = members[index];
+            return true;
+        }
+
+        foreach (var (memberName, memberValue) in members)
+        {
+            if (memberName == name)
+            {
+                (partName, value) = (memberName, memberValue);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Whether a key, or a part of one, is a construction that is grouped by its members: an anonymous type, a member initializer, or a constructor whose
+    /// parameters all are properties of the type (a record). What another constructor makes of its arguments isn't known.
+    /// </summary>
+    private static bool IsKeyConstruction(Expression node, [NotNullWhen(true)] out IReadOnlyList<(string MemberName, Expression Value)>? members)
+    {
+        if (node.TryGetProjectionMembers(out members, allowPositionalConstructorArguments: true)
+            && (node is not NewExpression { Members: null, Constructor: { } constructor } construction
+                || construction.Type.Assembly != typeof(object).Assembly
+                && construction.Type.Assembly != typeof(global::MongoDB.Bson.BsonValue).Assembly
+                && constructor.GetParameters().All(
+                    p => construction.Type.GetProperties().Any(
+                        property => property.PropertyType == p.ParameterType
+                                    && string.Equals(property.Name, p.Name, StringComparison.OrdinalIgnoreCase)))))
+        {
+            return true;
+        }
+
+        members = null;
+        return false;
+    }
+
+    /// <summary>
+    /// Reads a key or a key part, for <see cref="MongoGroupValueExpression"/>s and for a member of the result that is one. The value of a property carries the
+    /// property: it is read back and compared as that is stored.
+    /// </summary>
+    private static MongoElementRefExpression ReadKeyPart(string path, Type type, GroupBindingScope scope, bool throwsOnNull = false)
+    {
+        var part = FindKeyPart(path, scope);
+        return new MongoElementRefExpression(
+            path, type, valueProperty: part is null ? null : ValuePropertyOf(part.FieldRef, type), throwsOnNull: throwsOnNull && part is { ThrowsOnNull: true });
+    }
+
+    private static MongoGroupingKeyPart? FindKeyPart(string path, GroupBindingScope scope)
+        => scope.KeyParts.FirstOrDefault(p => path == (p.Name is null ? GroupIdFieldName : GroupIdFieldName + "." + p.Name));
+
+    /// <summary>The property whose stored value <paramref name="value"/> passes on unchanged, if it reads as <paramref name="type"/>.</summary>
+    internal static Microsoft.EntityFrameworkCore.Metadata.IProperty? ValuePropertyOf(MongoExpression value, Type type)
+    {
+        var property = value switch
+        {
+            MongoFieldExpression field => field.Property,
+            MongoOuterFieldExpression outer => outer.Property,
+            MongoElementRefExpression element => element.ValueProperty,
+            _ => null
+        };
+
+        return property?.ClrType.UnwrapNullableType() == type.UnwrapNullableType() ? property : null;
+    }
+
+    /// <summary>
+    /// Replaces <c>g.Key</c> in a lambda over the group's elements by the key selector over that element, whose value is the same for every element of the group.
+    /// </summary>
+    private static LambdaExpression ReplaceKeyInElementLambda(LambdaExpression lambda, GroupBindingScope scope)
+        => lambda.Parameters is [var element] && element.Type == scope.KeySelector.Parameters[0].Type
+            ? Expression.Lambda(new ElementKeyReplacer(scope, element).Visit(lambda.Body), element)
+            : lambda;
+
+    private sealed class ElementKeyReplacer(GroupBindingScope scope, ParameterExpression element) : ExpressionVisitor
+    {
+        protected override Expression VisitMember(MemberExpression node)
+            => TryResolveKeyAccess(node, scope, out _, out var source)
+                ? ReplacingExpressionVisitor.Replace(scope.KeySelector.Parameters[0], element, source)
+                : base.VisitMember(node);
+
+        protected override Expression VisitBinary(BinaryExpression node)
+            => TryFoldKeyNullCheck(node, scope) ?? base.VisitBinary(node);
+    }
+
+    // A constructed key is never null.
+    private static ConstantExpression? TryFoldKeyNullCheck(BinaryExpression node, GroupBindingScope scope)
+    {
+        if (node.NodeType is not (ExpressionType.Equal or ExpressionType.NotEqual))
+            return null;
+
+        var other = IsNull(node.Left) ? node.Right : IsNull(node.Right) ? node.Left : null;
+        return other is not null
+               && TryResolveKeyAccess(MongoExpressionTranslator.Unwrap(other), scope, out _, out var source)
+               && source is NewExpression or MemberInitExpression
+            ? Expression.Constant(node.NodeType == ExpressionType.NotEqual)
+            : null;
+
+        static bool IsNull(Expression side) => MongoExpressionTranslator.Unwrap(side) is ConstantExpression { Value: null };
+    }
+
+    /// <summary>
+    /// Replaces the keys and aggregates in an expression over a group by <see cref="MongoGroupValueExpression"/>s, adding an accumulator for each aggregate.
+    /// </summary>
+    private sealed class GroupValueRewriter(
+        GroupBindingScope scope, List<MongoGroupAccumulator> accumulators, Func<string> nextOutputField, bool readsValue) : ExpressionVisitor
+    {
+        private bool _failed;
+        private GroupElementList? _elements;
+        // The reads that have to throw for a group, where the value of the result is read.
+        private readonly HashSet<Expression> _throwingReads = new(ReferenceEqualityComparer.Instance);
+
+        /// <summary><see langword="false"/> if something else reads the group, or an aggregate that has to throw for a group is only compared or sorted by.</summary>
+        internal bool TryRewrite(Expression body, [NotNullWhen(true)] out Expression? result)
+        {
+            result = Visit(body);
+            if (!_failed && !result.ReferencesParameter(scope.GroupingParameter) && !SwallowsNullFinder.Finds(result, _throwingReads))
+            {
+                _elements?.Complete(accumulators);
+                return true;
+            }
+
+            result = null;
+            return false;
+        }
+
+        protected override Expression VisitMember(MemberExpression node)
+            => TryResolveKeyAccess(node, scope, out var path, out var source) && !IsKeyConstruction(source, out _) && source is not NewExpression { Arguments.Count: 0 }
+                ? ReadKey(path, node.Type)
+                : base.VisitMember(node);
+
+        // The rows with a null key are still read when the key is, which throws for them.
+        private MongoGroupValueExpression ReadKey(string path, Type type)
+        {
+            var read = ReadKeyPart(path, type, scope, throwsOnNull: readsValue);
+            var value = new MongoGroupValueExpression(read, type);
+            if (read.ThrowsOnNull)
+                _throwingReads.Add(value);
+
+            return value;
+        }
+
+        // The user's own nullable cast reads the null, as it does in a member of the result.
+        protected override Expression VisitUnary(UnaryExpression node)
+        {
+            var operand = Visit(node.Operand);
+            if (node.NodeType == ExpressionType.Convert && Nullable.GetUnderlyingType(node.Type) == node.Operand.Type)
+                _throwingReads.Remove(operand);
+
+            return node.Update(operand);
+        }
+
+        protected override Expression VisitBinary(BinaryExpression node)
+            => TryFoldKeyNullCheck(node, scope) ?? base.VisitBinary(node);
+
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+        {
+            if (!node.ReferencesParameter(scope.GroupingParameter))
+                return node;
+
+            if (TryBindQuantifier(node, out var quantifier))
+                return quantifier;
+
+            var outputField = nextOutputField();
+            if (!TryBindAccumulator(node, outputField, scope, out var accumulator, out var read)
+                // A whole document can only be read as the entity that it is; for anything else it is an item of the elements.
+                || accumulator.Operand is MongoElementRefExpression { Path: MongoElementRefExpression.WholeRootDocumentPath })
+            {
+                if (!TryBindSelectedValues(node, scope, outputField, out accumulator, out var values))
+                    return VisitElementOperator(node);
+
+                accumulators.Add(accumulator);
+                return new MongoGroupValueExpression(values, node.Type);
+            }
+
+            var value = new MongoGroupValueExpression(read, node.Type);
+            if (MongoAggregationExpressionRenderer.ReadsNullAsDefault(node.Type, read))
+            {
+                // A comparison of its null would be false, and a sort would put it first, where reading it throws.
+                _failed |= !readsValue;
+                _throwingReads.Add(value);
+            }
+
+            accumulators.Add(accumulator);
+            return value;
+        }
+
+        internal bool HasThrowingReads => _throwingReads.Count > 0;
+
+        // An operator over the elements themselves, which MongoExpressionTranslator translates as one over an array of documents.
+        private Expression VisitElementOperator(MethodCallExpression node)
+        {
+            if (node.Arguments.Count == 0 || !ReadsElements(node.Arguments[0]))
+                return base.VisitMethodCall(node);
+
+            var source = Visit(node.Arguments[0]);
+            if (_elements is null)
+                return node;
+
+            if (IsElementwise(node.Method.Name))
+            {
+                var arguments = new[] { source }.Concat(node.Arguments.Skip(1).Select(VisitElementArgument)).ToArray();
+                return node.Update(node.Object, arguments);
+            }
+
+            _elements.ReadWhole();
+            return node.Update(node.Object, new[] { source }.Concat(node.Arguments.Skip(1).Select(Visit)!).ToArray()!);
+        }
+
+        // In a lambda over the elements g.Key is what the key selector reads of the element.
+        private Expression VisitElementArgument(Expression argument)
+        {
+            if (argument is not (LambdaExpression or UnaryExpression { NodeType: ExpressionType.Quote }))
+                return Visit(argument);
+
+            var lambda = argument.UnwrapLambdaFromQuote();
+
+            var replaced = ReplaceKeyInElementLambda(lambda, scope);
+            _elements!.Read(replaced);
+            _failed |= replaced.ReferencesParameter(scope.GroupingParameter);
+            return argument is UnaryExpression { NodeType: ExpressionType.Quote } ? Expression.Quote(replaced) : replaced;
+        }
+
+        // Whether `source` is the group, possibly filtered, sorted or paged.
+        private bool ReadsElements(Expression source)
+        {
+            while (!IsGroupingSource(source, scope.GroupingParameter))
+            {
+                if (MongoExpressionTranslator.Unwrap(source) is not MethodCallExpression { Method: { Name: var name, IsStatic: true }, Arguments: [var inner, ..] }
+                    || name is not (nameof(Queryable.Where) or nameof(Queryable.OrderBy) or nameof(Queryable.OrderByDescending) or nameof(Queryable.ThenBy)
+                        or nameof(Queryable.ThenByDescending) or nameof(Queryable.Skip) or nameof(Queryable.Take) or nameof(Queryable.Reverse)
+                        or nameof(Queryable.AsQueryable)))
+                    return false;
+
+                source = inner;
+            }
+
+            return true;
+        }
+
+        // The operators that read nothing of the elements but what their lambda does.
+        private static bool IsElementwise(string methodName)
+            => methodName is nameof(Queryable.Where) or nameof(Queryable.Select) or nameof(Queryable.OrderBy) or nameof(Queryable.OrderByDescending)
+                or nameof(Queryable.ThenBy) or nameof(Queryable.ThenByDescending) or nameof(Queryable.Skip) or nameof(Queryable.Take)
+                or nameof(Queryable.Reverse) or nameof(Queryable.AsQueryable) or nameof(Queryable.Count) or nameof(Queryable.LongCount)
+                or nameof(Queryable.Any) or nameof(Queryable.All) or nameof(Queryable.Sum) or nameof(Queryable.Average) or nameof(Queryable.Min)
+                or nameof(Queryable.Max);
+
+        // A lambda over anything else: what the group's keys and aggregates stand for would be taken for members of its parameter.
+        protected override Expression VisitLambda<T>(Expression<T> node)
+        {
+            _failed |= node.ReferencesParameter(scope.GroupingParameter);
+            return node;
+        }
+
+        protected override Expression VisitParameter(ParameterExpression node)
+        {
+            if (!ReferenceEquals(node, scope.GroupingParameter))
+                return node;
+
+            if (_elements is null && !GroupElementList.TryCreate(scope, accumulators, nextOutputField, out _elements))
+            {
+                _failed = true;
+                return node;
+            }
+
+            return new MongoGroupValueExpression(_elements.Array, node.Type);
+        }
+
+        // g.Any(p), g.Where(p).Any(), g.All(p): how many elements there are of the kind that decides it.
+        private bool TryBindQuantifier(MethodCallExpression node, [NotNullWhen(true)] out Expression? result)
+        {
+            result = null;
+            if ((node.Method.DeclaringType != typeof(Queryable) && node.Method.DeclaringType != typeof(Enumerable))
+                || node.Method.Name is not (nameof(Queryable.Any) or nameof(Queryable.All)))
+                return false;
+
+            var source = node.Arguments[0];
+            var predicate = node.Arguments.Count == 2 ? node.Arguments[1].UnwrapLambdaFromQuote() : null;
+            if (predicate is null
+                && MongoExpressionTranslator.Unwrap(source) is MethodCallExpression { Method.Name: nameof(Queryable.Where), Arguments.Count: 2 } where)
+            {
+                source = where.Arguments[0];
+                predicate = where.Arguments[1].UnwrapLambdaFromQuote();
+            }
+
+            if (!IsGroupingSource(source, scope.GroupingParameter))
+                return false;
+
+            // A group has at least one element.
+            if (predicate is null)
+            {
+                result = Expression.Constant(true);
+                return true;
+            }
+
+            if (!TryTranslateAccumulatorCondition(predicate, scope, out var condition))
+                return false;
+
+            var isAny = node.Method.Name == nameof(Queryable.Any);
+            var outputField = nextOutputField();
+            accumulators.Add(CountWhereAccumulator(outputField, condition, countMatches: isAny));
+            var count = new MongoGroupValueExpression(new MongoElementRefExpression(outputField, typeof(int)), typeof(int));
+            result = isAny
+                ? Expression.GreaterThan(count, Expression.Constant(0))
+                : Expression.Equal(count, Expression.Constant(0));
+            return true;
+        }
+    }
+
+    // A construction is read as a whole, so it can't throw for one of its values: `new { F = g.OrderBy(..).Select(x => x.Rank).First() }`.
+    private static bool HoldsAValueThatReadsNullAsDefault(MongoExpressionTranslator translator, Expression body)
+    {
+        var finder = new StrictlyReadValueFinder(translator);
+        finder.Visit(body);
+        return finder.Found;
+    }
+
+    private sealed class StrictlyReadValueFinder(MongoExpressionTranslator translator) : ExpressionVisitor
+    {
+        internal bool Found { get; private set; }
+
+        protected override Expression VisitNew(NewExpression node)
+        {
+            Check(node.Arguments);
+            return base.VisitNew(node);
+        }
+
+        protected override MemberAssignment VisitMemberAssignment(MemberAssignment node)
+        {
+            Check([node.Expression]);
+            return base.VisitMemberAssignment(node);
+        }
+
+        protected override Expression VisitExtension(Expression node)
+            => node;
+
+        private void Check(IEnumerable<Expression> values)
+            => Found |= values.Any(
+                value => value.Type.IsValueType
+                         && translator.TryTranslateValue(value, out var translated)
+                         && MongoAggregationExpressionRenderer.ReadsNullAsDefault(value.Type, translated));
+    }
+
+    // Whether the null of one of `reads` can be lost on its way to the value: compared, tested, replaced, or held by an object or array.
+    private sealed class SwallowsNullFinder(HashSet<Expression> reads) : ExpressionVisitor
+    {
+        private int _swallowing;
+        private bool _found;
+
+        internal static bool Finds(Expression value, HashSet<Expression> reads)
+        {
+            if (reads.Count == 0)
+                return false;
+
+            var finder = new SwallowsNullFinder(reads);
+            finder.Visit(value);
+            return finder._found;
+        }
+
+        public override Expression? Visit(Expression? node)
+        {
+            if (node is MongoGroupValueExpression)
+            {
+                _found |= _swallowing > 0 && reads.Contains(node);
+                return node;
+            }
+
+            var swallows = node is BinaryExpression
+            {
+                NodeType: not (ExpressionType.Add or ExpressionType.AddChecked or ExpressionType.Subtract or ExpressionType.SubtractChecked
+                    or ExpressionType.Multiply or ExpressionType.MultiplyChecked or ExpressionType.Divide or ExpressionType.Modulo)
+            } or TypeBinaryExpression or NewExpression or MemberInitExpression or NewArrayExpression or ListInitExpression;
+
+            if (swallows)
+                _swallowing++;
+
+            var result = base.Visit(node);
+            if (swallows)
+                _swallowing--;
+
+            return result;
+        }
+
+        // A branch is the value when it is chosen; the test is not.
+        protected override Expression VisitConditional(ConditionalExpression node)
+        {
+            _swallowing++;
+            Visit(node.Test);
+            _swallowing--;
+            Visit(node.IfTrue);
+            Visit(node.IfFalse);
+            return node;
+        }
+    }
+
+    /// <summary>
+    /// The elements of a group as an array of documents, for the operators that no accumulator can do (<c>g.OrderBy(..).Take(2)</c>). They hold only the
+    /// elements of the stored document that the lambdas read.
+    /// </summary>
+    private sealed class GroupElementList
+    {
+        private readonly Microsoft.EntityFrameworkCore.Metadata.IEntityType _entityType;
+        private readonly SortedSet<string> _elementNames = new(StringComparer.Ordinal) { GroupIdFieldName };
+        private readonly string _outputField;
+        private readonly int _accumulatorIndex;
+        private bool _readsWhole;
+
+        private GroupElementList(
+            Microsoft.EntityFrameworkCore.Metadata.IEntityType entityType, string outputField, int accumulatorIndex)
+        {
+            _entityType = entityType;
+            _outputField = outputField;
+            _accumulatorIndex = accumulatorIndex;
+            Array = MongoArrayExpression.ForPath(outputField, isOuter: false, MongoExpressionTranslator.ForDocument(entityType));
+        }
+
+        internal MongoArrayExpression Array { get; }
+
+        internal static bool TryCreate(
+            GroupBindingScope scope, List<MongoGroupAccumulator> accumulators, Func<string> nextOutputField, [NotNullWhen(true)] out GroupElementList? list)
+        {
+            list = null;
+            if (scope.Translator.ElementEntityType is not { } entityType || scope.KeySelector.Parameters[0].Type != entityType.ClrType)
+                return false;
+
+            list = new GroupElementList(entityType, nextOutputField(), accumulators.Count);
+            accumulators.Add(
+                new MongoGroupAccumulator(
+                    list._outputField, "$push", new MongoElementRefExpression(MongoElementRefExpression.WholeRootDocumentPath, entityType.ClrType)));
+            return true;
+        }
+
+        internal void ReadWhole()
+            => _readsWhole = true;
+
+        internal void Read(LambdaExpression lambda)
+        {
+            var finder = new ReadElementFinder(_entityType, lambda.Parameters[0]);
+            finder.Visit(lambda.Body);
+            _elementNames.UnionWith(finder.ElementNames);
+            _readsWhole |= finder.ReadsWhole;
+        }
+
+        internal void Complete(List<MongoGroupAccumulator> accumulators)
+        {
+            if (_readsWhole)
+                return;
+
+            accumulators[_accumulatorIndex] = new MongoGroupAccumulator(
+                _outputField, "$push",
+                new MongoDocumentConstructionExpression(
+                    Expression.Default(_entityType.ClrType),
+                    _elementNames.Select(name => (name, (MongoExpression)new MongoElementRefExpression(name, typeof(object)))).ToList()));
+        }
+
+        // Which elements of the stored document a lambda reads.
+        private sealed class ReadElementFinder(
+            Microsoft.EntityFrameworkCore.Metadata.IEntityType entityType, ParameterExpression element) : ExpressionVisitor
+        {
+            internal HashSet<string> ElementNames { get; } = [];
+
+            internal bool ReadsWhole { get; private set; }
+
+            public override Expression? Visit(Expression? node)
+            {
+                if (node is null || ReadsWhole)
+                    return node;
+
+                if (node.TryGetMemberOrEFProperty(out var owner, out var name) && ReferenceEquals(owner.RemoveConvert(), element))
+                {
+                    if (FindElementName(name) is { Length: > 0 } elementName)
+                        ElementNames.Add(elementName);
+                    else
+                        ReadsWhole = true;
+
+                    return node;
+                }
+
+                if (ReferenceEquals(node, element)
+                    || node.NodeType == ExpressionType.Extension && !NativeQueryParameter.TryGetQueryParameterName(node, out _))
+                {
+                    ReadsWhole = true;
+                    return node;
+                }
+
+                return base.Visit(node);
+            }
+
+            private string? FindElementName(string memberName)
+                => entityType.FindProperty(memberName) is { } property
+                    ? property.IsPrimaryKey() ? GroupIdFieldName : property.GetElementName()
+                    : entityType.FindNavigation(memberName) is { } navigation && navigation.IsEmbedded()
+                        ? navigation.TargetEntityType.GetContainingElementName()
+                        : entityType.FindComplexProperty(memberName)?.GetElementName();
+        }
+    }
+
+    /// <summary>
+    /// <c>g.Select(e => e.City)</c> and <c>g.Where(p).Select(..)</c>, as the array of the values.
+    /// </summary>
+    private static bool TryBindSelectedValues(
+        MethodCallExpression node, GroupBindingScope scope, string outputField,
+        [NotNullWhen(true)] out MongoGroupAccumulator? accumulator, [NotNullWhen(true)] out MongoArrayExpression? values)
+    {
+        accumulator = null;
+        values = null;
+        if (!IsSequenceMethod(node, nameof(Queryable.Select)) || node.Arguments[1].UnwrapLambdaFromQuote() is not { Parameters.Count: 1 } selector)
+            return false;
+
+        MongoExpression? condition = null;
+        var source = node.Arguments[0];
+        while (!IsGroupingSource(source, scope.GroupingParameter))
+        {
+            if (MongoExpressionTranslator.Unwrap(source) is not MethodCallExpression where
+                || !IsSequenceMethod(where, nameof(Queryable.Where))
+                || where.Arguments[1].UnwrapLambdaFromQuote() is not { Parameters.Count: 1 } predicate
+                || !TryTranslateAccumulatorCondition(predicate, scope, out var translated))
+                return false;
+
+            condition = condition is null ? translated : new MongoBinaryExpression(MongoBinaryOperator.AndAlso, translated, condition);
+            source = where.Arguments[0];
+        }
+
+        if (!TryTranslateElementValue(selector, scope, out var operand, out var element))
+            return false;
+
+        if (condition is not null)
+        {
+            operand = new MongoConditionalExpression(
+                condition, operand, new MongoElementRefExpression(MongoElementRefExpression.RemoveSentinelPath, operand.Type));
+        }
+
+        accumulator = new MongoGroupAccumulator(outputField, "$push", operand);
+        values = MongoArrayExpression.ForPath(outputField, isOuter: false, element);
+        return true;
+    }
+
+    private static bool IsSequenceMethod(MethodCallExpression call, string name)
+        => call.Method.Name == name
+           && call.Arguments.Count == 2
+           && (call.Method.DeclaringType == typeof(Queryable) || call.Method.DeclaringType == typeof(Enumerable));
+
+    /// <summary>
+    /// What a selector over the elements gives for each: a value with the serializer that reads it back, or a document of the members of an object.
+    /// </summary>
+    private static bool TryTranslateElementValue(
+        LambdaExpression selector, GroupBindingScope scope,
+        [NotNullWhen(true)] out MongoExpression? value, [NotNullWhen(true)] out MongoArrayElementInfo? element)
+    {
+        selector = ReplaceKeyInElementLambda(selector, scope);
+        value = null;
+        element = null;
+        return !selector.Body.ReferencesParameter(scope.GroupingParameter) && TryTranslateElementValue(selector.Body, scope, out value, out element);
+    }
+
+    private static bool TryTranslateElementValue(
+        Expression body, GroupBindingScope scope,
+        [NotNullWhen(true)] out MongoExpression? value, [NotNullWhen(true)] out MongoArrayElementInfo? element)
+    {
+        value = null;
+        element = null;
+
+        if (body.TryGetProjectionMembers(out var members, allowPositionalConstructorArguments: true))
+        {
+            var memberValues = new List<(string, MongoExpression)>();
+            foreach (var (name, member) in members)
+            {
+                if (!TryTranslateElementValue(member, scope, out var memberValue, out _))
+                    return false;
+
+                memberValues.Add((name, memberValue));
+            }
+
+            var construction = new MongoDocumentConstructionExpression(body, memberValues);
+            value = construction;
+            element = MongoExpressionTranslator.ForConstruction(construction);
+            return true;
+        }
+
+        if (!scope.Translator.TryTranslateValue(body, out value))
+        {
+            // A converted property.
+            if (!scope.Translator.TryTranslateField(body, out var stored))
+                return false;
+
+            value = stored;
+        }
+
+        if (ValuePropertyOf(value, body.Type) is { } property)
+        {
+            // An array is equal to no other in LINQ, which Distinct doesn't know.
+            if (property.ClrType != typeof(string) && property.ClrType != typeof(byte[]) && property.ClrType.TryGetEnumerableElementType() is not null)
+                return false;
+
+            element = MongoExpressionTranslator.ForProperty(property, body.Type);
+        }
+        else if (MongoExpressionTranslator.IsComputedElement(value, body.Type))
+        {
+            element = MongoExpressionTranslator.ForComputed(body.Type);
+        }
+        else
+        {
+            return false;
+        }
+
+        // As for a pushed list (TryBindPushAccumulator): a value that is null where C# has none.
+        var isNonNullable = IsNonNullableValueType(body.Type);
+        if ((isNonNullable || ConditionFinder.Contains(body)) && scope.Translator.MayReadAnUnmatchedJoinSide(body)
+            || MongoAggregationExpressionRenderer.ReadsNullAsDefault(body.Type, value)
+            || scope.Translator.MayMiscomputeAnUnmatchedJoinSide(body, value))
+            return false;
+
+        if (!isNonNullable)
+            value = ReadNullSafe(value);
+
+        return true;
+    }
+
+    // $push skips a missing value, which C# has as null.
+    private static MongoExpression ReadNullSafe(MongoExpression value)
+        => value switch
+        {
+            MongoConstantExpression or MongoParameterExpression or MongoFieldExpression { NullSafe: true } => value,
+            MongoFieldExpression field => new MongoFieldExpression(field.Property, field.ElementName, nullSafe: true),
+            _ => new MongoCoalesceExpression(value, new MongoConstantExpression(null, forSerialization: null))
+        };
+
+    /// <summary><c>g.Select(e => e.City).First()</c>, which <c>$first</c> can do because a group has at least one element.</summary>
+    private static bool TryBindFirstValueAccumulator(
+        MethodCallExpression call, string outputField, GroupBindingScope scope,
+        [NotNullWhen(true)] out MongoGroupAccumulator? accumulator, [NotNullWhen(true)] out MongoExpression? flattenRead)
+    {
+        accumulator = null;
+        flattenRead = null;
+        if (call.Arguments.Count != 1
+            || (call.Method.DeclaringType != typeof(Queryable) && call.Method.DeclaringType != typeof(Enumerable))
+            || call.Method.Name is not (nameof(Queryable.First) or nameof(Queryable.FirstOrDefault))
+            || MongoExpressionTranslator.Unwrap(call.Arguments[0]) is not MethodCallExpression select
+            || !IsSequenceMethod(select, nameof(Queryable.Select))
+            || !IsGroupingSource(select.Arguments[0], scope.GroupingParameter)
+            || select.Arguments[1].UnwrapLambdaFromQuote() is not { Parameters.Count: 1 } selector
+            || !TryTranslateElementValue(selector, scope, out var value, out var element)
+            || element.Construction is not null)
+            return false;
+
+        accumulator = new MongoGroupAccumulator(outputField, "$first", value);
+        flattenRead = new MongoElementRefExpression(outputField, call.Type, valueProperty: element.Property);
+        return true;
+    }
+
+    /// <summary>A list of values or objects made of the group's elements, as a member of the result.</summary>
+    private static bool TryBindGroupList(
+        MongoQueryExpression mongoQ, Expression value, GroupBindingScope scope, List<MongoGroupAccumulator> accumulators,
+        Func<string> nextOutputField, [NotNullWhen(true)] out MongoArrayExpression? result)
+    {
+        result = null;
+        if (value.Type.TryGetEnumerableElementType() is not { } elementType
+            || value.Type == typeof(string)
+            || !value.Type.IsArray
+            && !value.Type.IsAssignableFrom(typeof(List<>).MakeGenericType(elementType))
+            && value.Type != typeof(IQueryable<>).MakeGenericType(elementType))
+            return false;
+
+        var added = new List<MongoGroupAccumulator>();
+        if (!new GroupValueRewriter(scope, added, nextOutputField, readsValue: true).TryRewrite(value, out var body)
+            || !CreateGroupValueTranslator(mongoQ).TryTranslateGroupList(body, out result))
+            return false;
+
+        accumulators.AddRange(added);
+        return true;
+    }
+
+    // Nothing in a rewritten lambda reads the entity, so an aliasless scope keeps a member that is left over from resolving against it by name.
+    private static MongoExpressionTranslator CreateGroupValueTranslator(MongoQueryExpression mongoQ)
+        => new(mongoQ.CollectionExpression.EntityType) { ProjectedAliasScope = new MongoProjectedAliasScope(Parameter: null, [mongoQ.Select]) };
+
+    /// <summary>
+    /// Resolves the operators on the groups (<see cref="MongoSelectDefinition.PendingGroupOps"/>) in the order written, with the accumulators for the aggregates in
+    /// their lambdas. A filter that directly follows a sort goes ahead of it, which gives the same groups in the same order.
+    /// </summary>
+    private static bool TryResolveGroupOps(
+        MongoQueryExpression mongoQ, GroupBindingScope scope, IReadOnlyList<PendingGroupOp> pending,
+        out List<MongoSelectOp> ops, out List<MongoGroupAccumulator> accumulators)
+    {
+        ops = [];
+        var filterAccumulators = new List<MongoGroupAccumulator>();
+        accumulators = [];
+        var filterCount = 0;
+        var orderCount = 0;
+
+        foreach (var op in pending)
+        {
+            switch (op)
+            {
+                case PendingGroupPaging { Op: var paging }:
+                    ops.Add(paging);
+                    break;
+
+                case PendingGroupFilter { Predicate: var predicate }:
+                    if (!TryTranslateGroupPredicate(
+                            mongoQ, predicate, scope, filterAccumulators, () => $"__agg{filterCount++}", negate: false, out var condition))
+                        return false;
+
+                    var position = ops.Count > 0 && ops[^1] is MongoSortOp ? ops.Count - 1 : ops.Count;
+                    if (position > 0 && ops[position - 1] is MongoMatchOp { Predicate: var earlier })
+                        ops[position - 1] = new MongoMatchOp(new MongoBinaryExpression(MongoBinaryOperator.AndAlso, earlier, condition));
+                    else
+                        ops.Insert(position, new MongoMatchOp(condition));
+                    break;
+
+                // A key without parts makes one group.
+                case PendingGroupSort when scope.KeyParts.Count == 0:
+                    break;
+
+                case PendingGroupSort { Keys: var keys }:
+                    var orderings = new List<MongoOrdering>();
+                    foreach (var (ascending, keySelector) in keys)
+                    {
+                        if (!TryTranslateGroupSortKey(mongoQ, keySelector, scope, accumulators, () => $"_orderAgg{orderCount++}", out var key))
+                            return false;
+
+                        orderings.Add(new MongoOrdering(key, ascending));
+                    }
+
+                    // The last of adjacent sorts decides.
+                    if (ops.Count > 0 && ops[^1] is MongoSortOp)
+                        ops.RemoveAt(ops.Count - 1);
+                    ops.Add(new MongoSortOp(orderings));
+                    break;
+            }
+        }
+
+        accumulators.AddRange(filterAccumulators);
+        return true;
+    }
+
+    private static bool TryTranslateGroupPredicate(
+        MongoQueryExpression mongoQ, LambdaExpression predicate, GroupBindingScope scope, List<MongoGroupAccumulator> accumulators,
+        Func<string> nextOutputField, bool negate, [NotNullWhen(true)] out MongoExpression? result)
+    {
+        result = null;
+        var predicateScope = scope with { GroupingParameter = predicate.Parameters[0] };
+        if (!new GroupValueRewriter(predicateScope, accumulators, nextOutputField, readsValue: false).TryRewrite(predicate.Body, out var body)
+            || !CreateGroupValueTranslator(mongoQ).TryTranslate(body, out var translated))
+            return false;
+
+        if (negate)
+        {
+            if (!MongoExpressionNegator.TryNegate(translated, out var negated)
+                && !TryNegateGroupComparison(translated, out negated)
+                && !CreateGroupValueTranslator(mongoQ).TryTranslate(Expression.Not(body), out negated))
+                return false;
+
+            translated = negated;
+        }
+
+        if (!MongoQueryLanguageRenderer.IsQueryDialectRenderable(translated) && !MongoAggregationExpressionRenderer.CanRender(translated))
+            return false;
+
+        result = translated;
+        return true;
+    }
+
+    // Not a whole constructed key: it isn't comparable in LINQ, and a $sort on its sub-document would compare field by field.
+    private static bool TryTranslateGroupSortKey(
+        MongoQueryExpression mongoQ, LambdaExpression keySelector, GroupBindingScope scope, List<MongoGroupAccumulator> accumulators,
+        Func<string> nextOutputField, [NotNullWhen(true)] out MongoExpression? result)
+    {
+        result = null;
+        var sortScope = scope with { GroupingParameter = keySelector.Parameters[0] };
+        return new GroupValueRewriter(sortScope, accumulators, nextOutputField, readsValue: false).TryRewrite(keySelector.Body, out var body)
+               && NativeSlotPopulator.TryTranslateAliasSortKey(CreateGroupValueTranslator(mongoQ), body, out result);
+    }
+
+    /// <summary>Translates a member of the result that computes with keys and aggregates (<c>g.Sum(..) / g.Count()</c>, <c>g.Key + "!"</c>).</summary>
+    private static bool TryTranslateGroupComputation(
+        MongoQueryExpression mongoQ, Expression value, GroupBindingScope scope, List<MongoGroupAccumulator> accumulators,
+        Func<string> nextOutputField, [NotNullWhen(true)] out MongoExpression? result, out bool throwsOnNull)
+    {
+        result = null;
+        throwsOnNull = false;
+
+        // An accumulator of a value that is declined after all must not stay behind.
+        var added = new List<MongoGroupAccumulator>();
+        var rewriter = new GroupValueRewriter(scope, added, nextOutputField, readsValue: true);
+        if (!rewriter.TryRewrite(value, out var body)
+            || !TryTranslateValue(CreateGroupValueTranslator(mongoQ), body, out var translated)
+            || HoldsAValueThatReadsNullAsDefault(CreateGroupValueTranslator(mongoQ), body)
+            || NativeProjectionBinder.IsMisreadWholeValueLeaf(translated)
+            || !MongoAggregationExpressionRenderer.CanRender(translated)
+            || MongoExpressionTranslator.MixesCharForms(translated))
+            return false;
+
+        var type = NativeSlotPopulator.UnwrapBoxingToObjectType(value);
+        if (!NativeSlotPopulator.TryProbeBareValueRenders(translated, type))
+            return false;
+
+        if (MongoAggregationExpressionRenderer.ReadsNullAsDefault(type, translated))
+        {
+            if (MongoAggregationExpressionRenderer.ClassifyNonNullableValueRead(type, translated) != NonNullableValueRead.ThrowOnNull)
+                return false;
+
+            throwsOnNull = true;
+        }
+
+        // Only the value itself is read strictly: a string, say, would be built from the null.
+        if (rewriter.HasThrowingReads && !throwsOnNull)
+            return false;
+
+        accumulators.AddRange(added);
+        result = translated;
+        return true;
+
+        // An item of the elements may be a converted property.
+        static bool TryTranslateValue(MongoExpressionTranslator translator, Expression body, [NotNullWhen(true)] out MongoExpression? translated)
+        {
+            if (translator.TryTranslateValue(body, out translated))
+                return true;
+
+            translated = translator.TryTranslateStoredArrayItem(body, out var item) ? item : null;
+            return translated is not null;
+        }
+    }
+}
