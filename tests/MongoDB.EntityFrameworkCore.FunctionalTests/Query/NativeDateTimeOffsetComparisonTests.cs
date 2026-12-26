@@ -243,6 +243,98 @@ public class NativeDateTimeOffsetComparisonTests(TemporaryDatabaseFixture databa
     }
 
     [Fact]
+    public void Null_values_beside_a_stored_value_match_in_a_projection()
+    {
+        DateTimeOffset? none = null;
+        var withNull = new List<DateTimeOffset?> { Base.ToOffset(TimeSpan.FromHours(-7)), null };
+        var clocks = new List<DateTime?> { Base.DateTime, null };
+        using var db = CreateContext(Seed());
+
+        var actual = db.Entities.OrderBy(e => e.Id)
+            .Select(e => new
+            {
+                e.Id,
+                Equal = e.Optional == none,
+                NotEqual = e.Optional != none,
+                Ordered = e.Optional >= none,
+                Listed = withNull.Contains(e.Optional),
+                Required = withNull.Contains(e.Value)
+            }).ToList();
+
+        Assert.Equal(
+            Rows.Select(e => new
+            {
+                e.Id,
+                Equal = e.Optional == none,
+                NotEqual = e.Optional != none,
+                Ordered = e.Optional >= none,
+                Listed = withNull.Contains(e.Optional),
+                Required = withNull.Contains(e.Value)
+            }), actual);
+
+        Check(e => clocks.Contains(e.Optional!.Value.DateTime) || e.Id < 0, e => clocks.Contains(e.Optional?.DateTime));
+    }
+
+    [Fact]
+    public void Values_in_elements_owners_and_optional_parents_compare_by_instant()
+    {
+        var other = Base.ToOffset(TimeSpan.FromHours(7));
+        var later = Base.AddHours(1);
+        DateTimeOffset? none = null;
+        var withNull = new List<DateTimeOffset?> { other, null };
+        var collection = database.NewCollection<Order>(prefix: Guid.NewGuid().ToString("N"));
+        collection.Seed(
+        [
+            new Order
+            {
+                Id = 1, Header = new Line { At = other }, Extra = new Line { At = Base },
+                Lines = [new Line { At = Base, Maybe = null }]
+            },
+            new Order { Id = 2, Header = new Line { At = Base }, Extra = null, Lines = [new Line { At = later, Maybe = later }] },
+            new Order { Id = 3, Header = new Line { At = later }, Extra = new Line { At = later }, Lines = [new Line { At = Base.ToOffset(TimeSpan.FromHours(-3)), Maybe = Base }] }
+        ]);
+
+        using var db = SingleEntityDbContext.Create(collection, optionsBuilderAction: b =>
+        {
+            b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
+            new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
+        }, modelBuilderAction: mb =>
+        {
+            mb.Entity<Order>().OwnsOne(o => o.Header);
+            mb.Entity<Order>().OwnsOne(o => o.Extra);
+            mb.Entity<Order>().OwnsMany(o => o.Lines);
+        });
+
+        // Null beside an element.
+        Assert.Equal([1], Ids(db.Entities.Where(o => o.Lines.Any(l => l.Maybe == none))));
+        Assert.Equal([1, 3], Ids(db.Entities.Where(o => o.Lines.Any(l => withNull.Contains(l.Maybe)))));
+        Assert.Equal([1, 3], Ids(db.Entities.Where(o => o.Lines.Any(l => withNull.Contains(l.At)))));
+        Assert.Equal([2], Ids(db.Entities.Where(o => !o.Lines.Any(l => withNull.Contains(l.At)))));
+
+        // A value of the owner beside an element.
+        Assert.Equal([1], Ids(db.Entities.Where(o => o.Lines.Any(l => l.At == o.Header.At && l.Maybe == null))));
+        Assert.Equal([2], Ids(db.Entities.Where(o => o.Lines.Any(l => l.At > o.Header.At))));
+        Assert.Equal([3], Ids(db.Entities.Where(o => o.Lines.Any(l => l.At < o.Header.At))));
+        Assert.Equal([1], Ids(db.Entities.Where(o => o.Lines.Any(l => withNull.Contains(o.Header.At) && l.Maybe == null))));
+
+        // Under an owned reference that may be missing.
+        var noon = TimeSpan.FromHours(23);
+        var day = new DateTime(2024, 3, 16);
+        Assert.Equal([1, 3], Ids(db.Entities.Where(o => o.Extra!.At.TimeOfDay < noon)));
+        Assert.Equal([1, 3], Ids(db.Entities.Where(o => o.Extra!.At.DateTime < day)));
+        Assert.Equal([1, 3], Ids(db.Entities.Where(o => o.Extra!.At.Date <= day)));
+        Assert.Equal([1, 3], Ids(db.Entities.Where(o => o.Extra!.At == o.Header.At)));
+        Assert.Equal([], Ids(db.Entities.Where(o => o.Extra!.At < o.Header.At)));
+        Assert.Equal([1, 3], Ids(db.Entities.Where(o => o.Extra!.At <= o.Header.At && o.Header.At <= o.Extra!.At)));
+
+        static List<int> Ids(IQueryable<Order> query, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(query))] string? text = null)
+        {
+            try { return query.Select(o => o.Id).AsEnumerable().Order().ToList(); }
+            catch (Exception ex) { throw new Exception("query: " + text + ": " + ex.Message); }
+        }
+    }
+
+    [Fact]
     public void An_index_on_the_property_is_used()
     {
         var collection = Seed();
@@ -274,6 +366,15 @@ public class NativeDateTimeOffsetComparisonTests(TemporaryDatabaseFixture databa
         Assert.True(expected.SequenceEqual(actual), $"{text}: expected {string.Join(',', expected)}, got {string.Join(',', actual)}");
     }
 
+    // For a predicate that .NET can't run in memory as written (a member of a null), with the one it means.
+    private void Check(Expression<Func<Entity, bool>> predicate, Func<Entity, bool> meaning)
+    {
+        using var db = CreateContext(Seed());
+        Assert.Equal(
+            Rows.Where(meaning).Select(e => e.Id),
+            db.Entities.Where(predicate).Select(e => e.Id).AsEnumerable().Order().ToList());
+    }
+
     private TestCollection<Entity>? _collection;
 
     private TestCollection<Entity> Seed()
@@ -301,12 +402,14 @@ public class NativeDateTimeOffsetComparisonTests(TemporaryDatabaseFixture databa
     {
         public int Id { get; set; }
         public Line Header { get; set; } = null!;
+        public Line? Extra { get; set; }
         public List<Line> Lines { get; set; } = [];
     }
 
     public class Line
     {
         public DateTimeOffset At { get; set; }
+        public DateTimeOffset? Maybe { get; set; }
     }
 
     public class Entity

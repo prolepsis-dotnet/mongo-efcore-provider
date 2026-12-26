@@ -23,6 +23,7 @@ using System.Threading;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
 
 namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
@@ -55,18 +56,17 @@ internal sealed partial class MongoExpressionTranslator
         var leftField = TryResolveStoredDateTimeOffset(left);
         var rightField = TryResolveStoredDateTimeOffset(right);
 
-        if (leftField != null && rightField != null)
+        if (leftField is { } leftStored && rightField is { } rightStored)
         {
-            var exact = new MongoBinaryExpression(comparison, Instant(leftField), Instant(rightField));
+            var exact = new MongoBinaryExpression(comparison, Instant(leftStored), Instant(rightStored));
             _comparesStoredInstant = true;
             result = exact;
             return true;
         }
 
-        var field = leftField ?? rightField;
         var other = leftField != null ? right : left;
         // A null literal tests for presence, which the general arms do.
-        if (field == null || other is ConstantExpression { Value: null } || !RuntimeClock.IsClosed(other))
+        if ((leftField ?? rightField) is not { } field || other is ConstantExpression { Value: null } || !RuntimeClock.IsClosed(other))
             return false;
 
         if (leftField == null)
@@ -75,14 +75,15 @@ internal sealed partial class MongoExpressionTranslator
         _comparesStoredInstant = true;
 
         var exactValue = new MongoBinaryExpression(comparison, Instant(field), DateTimeOffsetBound(other, DateTimeOffsetBoundKind.Instant));
-        result = comparison == MongoBinaryOperator.NotEqual
+        // The owner's value read beside an element has no range: a range is a query-dialect test of the document it is in.
+        result = comparison == MongoBinaryOperator.NotEqual || field.Range is not { } stored
             ? exactValue
             : And(
                 And(
                     new MongoBinaryExpression(
-                        MongoBinaryOperator.GreaterThanOrEqual, field, DateTimeOffsetBound(other, LowerBound(comparison))),
+                        MongoBinaryOperator.GreaterThanOrEqual, stored, DateTimeOffsetBound(other, LowerBound(comparison))),
                     new MongoBinaryExpression(
-                        MongoBinaryOperator.LessThanOrEqual, field, DateTimeOffsetBound(other, UpperBound(comparison)))),
+                        MongoBinaryOperator.LessThanOrEqual, stored, DateTimeOffsetBound(other, UpperBound(comparison)))),
                 exactValue);
         return true;
     }
@@ -145,7 +146,13 @@ internal sealed partial class MongoExpressionTranslator
 
             var ticks = StoredElement(field, "Ticks", typeof(long));
             if (member == nameof(DateTimeOffset.DateTime))
-                return ticks;
+            {
+                // A missing element is not null to $in or $eq; a subtraction over it is.
+                return IsNullable(ticks.Type)
+                    ? new MongoBinaryExpression(
+                        MongoBinaryOperator.Subtract, ticks, new MongoConstantExpression(0L, forSerialization: null))
+                    : ticks;
+            }
 
             var sinceMidnight = new MongoBinaryExpression(
                 MongoBinaryOperator.Modulo, ticks, new MongoConstantExpression(TimeSpan.TicksPerDay, forSerialization: null));
@@ -162,7 +169,11 @@ internal sealed partial class MongoExpressionTranslator
                && AllFieldsDefaultSerialized(dateTime)
             ? new MongoBinaryExpression(
                 MongoBinaryOperator.Multiply,
-                new MongoDatePartExpression(dateTime, MongoDatePart.TimeOfDay),
+                new MongoDatePartExpression(
+                    MayBeAbsent(dateTime.Property, dateTime.ElementName, dateTime.NullSafe)
+                        ? new MongoElementRefExpression(dateTime.ElementName, typeof(DateTime?), nullSafe: dateTime.NullSafe)
+                        : dateTime,
+                    MongoDatePart.TimeOfDay),
                 new MongoConstantExpression(TimeSpan.TicksPerMillisecond, forSerialization: null))
             : null;
     }
@@ -189,38 +200,63 @@ internal sealed partial class MongoExpressionTranslator
         }
 
         _comparesStoredInstant = true;
-        result = And(
-            And(
-                new MongoBinaryExpression(
-                    MongoBinaryOperator.GreaterThanOrEqual, field, DateTimeOffsetBound(collection, DateTimeOffsetBoundKind.ListLower)),
-                new MongoBinaryExpression(
-                    MongoBinaryOperator.LessThanOrEqual, field, DateTimeOffsetBound(collection, DateTimeOffsetBoundKind.ListUpper))),
-            new MongoComputedInExpression(
-                Instant(field),
-                DateTimeOffsetBound(collection, DateTimeOffsetBoundKind.ListInstants, rawElementType: typeof(long?)),
-                negated: false));
+        var listed = new MongoComputedInExpression(
+            Instant(field),
+            DateTimeOffsetBound(collection, DateTimeOffsetBoundKind.ListInstants, rawElementType: typeof(long?)),
+            negated: false);
+        result = field.Range is not { } stored
+            ? listed
+            : And(
+                And(
+                    new MongoBinaryExpression(
+                        MongoBinaryOperator.GreaterThanOrEqual, stored, DateTimeOffsetBound(collection, DateTimeOffsetBoundKind.ListLower)),
+                    new MongoBinaryExpression(
+                        MongoBinaryOperator.LessThanOrEqual, stored, DateTimeOffsetBound(collection, DateTimeOffsetBoundKind.ListUpper))),
+                listed);
         return true;
     }
 
-    private MongoFieldExpression? TryResolveStoredDateTimeOffset(Expression node)
-        => TryResolveMember(node, out var property, out var path, out var isOuter)
-           && !isOuter
-           && property.ClrType.UnwrapNullableType() == typeof(DateTimeOffset)
-           && StoredSerialization.HasDefaultKeySerialization(property)
-            ? ValueScopeField(property, path!, node)
-            : null;
+    /// <summary>A stored <see cref="DateTimeOffset"/>: a field of the row or element in scope, or of the owner beside an element.</summary>
+    private sealed record StoredOffset(IProperty Property, string Path, bool NullSafe, MongoFieldExpression? Range)
+    {
+        public bool IsOuter => Range is null;
+    }
+
+    private StoredOffset? TryResolveStoredDateTimeOffset(Expression node)
+    {
+        if (!TryResolveMember(node, out var property, out var path, out var isOuter)
+            || property.ClrType.UnwrapNullableType() != typeof(DateTimeOffset)
+            || !StoredSerialization.HasDefaultKeySerialization(property))
+        {
+            return null;
+        }
+
+        if (isOuter)
+            return new StoredOffset(property, path!, OuterField(property, path!, node).NullSafe, Range: null);
+
+        var field = ValueScopeField(property, path!, node);
+        return new StoredOffset(property, field.ElementName, field.NullSafe, field);
+    }
+
+    // A dotted path runs through a reference that may be missing, and then so is the value, whatever its type.
+    private static bool MayBeAbsent(IProperty property, string path, bool nullSafe)
+        => nullSafe || property.IsNullable || path.Contains('.');
+
+    private static bool IsNullable(Type type)
+        => Nullable.GetUnderlyingType(type) != null;
 
     private static MongoBinaryExpression And(MongoExpression left, MongoExpression right)
         => new(MongoBinaryOperator.AndAlso, left, right);
 
-    private static MongoElementRefExpression StoredElement(MongoFieldExpression field, string name, Type type)
+    private static MongoExpression StoredElement(StoredOffset stored, string name, Type type)
     {
-        var nullable = field.NullSafe || field.Property.IsNullable;
-        return new MongoElementRefExpression(
-            field.ElementName + "." + name, nullable ? typeof(Nullable<>).MakeGenericType(type) : type, nullSafe: field.NullSafe);
+        var elementType = MayBeAbsent(stored.Property, stored.Path, stored.NullSafe) ? typeof(Nullable<>).MakeGenericType(type) : type;
+        return stored.IsOuter
+            ? new MongoOuterFieldExpression(stored.Property, stored.Path + "." + name, stored.NullSafe, elementType)
+            : new MongoElementRefExpression(stored.Path + "." + name, elementType, nullSafe: stored.NullSafe);
     }
 
-    private static MongoBinaryExpression Instant(MongoFieldExpression field)
+    private static MongoBinaryExpression Instant(StoredOffset field)
         => new(
             MongoBinaryOperator.Subtract,
             StoredElement(field, "Ticks", typeof(long)),
@@ -252,6 +288,7 @@ internal sealed partial class MongoExpressionTranslator
         => node switch
         {
             MongoElementRefExpression { Path: var path } => path.EndsWith(".Ticks", StringComparison.Ordinal),
+            MongoOuterFieldExpression { ElementName: var path } => path.EndsWith(".Ticks", StringComparison.Ordinal),
             MongoBinaryExpression { Operator: MongoBinaryOperator.Subtract or MongoBinaryOperator.Modulo, Left: var left } => IsStoredInstant(left),
             MongoBinaryExpression
             {
