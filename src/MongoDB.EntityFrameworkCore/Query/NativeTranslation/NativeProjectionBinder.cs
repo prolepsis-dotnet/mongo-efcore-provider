@@ -2624,35 +2624,13 @@ internal static class NativeProjectionBinder
     internal static bool IsArrayFreeComputedSubtree(MongoExpression expression, bool allowSizes = false)
         => expression switch
         {
-            MongoBinaryExpression binary
-                => IsArrayFreeComputedSubtree(binary.Left, allowSizes) && IsArrayFreeComputedSubtree(binary.Right, allowSizes),
-            MongoConvertExpression convert => IsArrayFreeComputedSubtree(convert.Operand, allowSizes),
-            MongoConcatExpression concat => concat.Operands.All(operand => IsArrayFreeComputedSubtree(operand, allowSizes)),
-            MongoConditionalExpression conditional
-                => IsArrayFreeComputedSubtree(conditional.Test, allowSizes)
-                    && IsArrayFreeComputedSubtree(conditional.IfTrue, allowSizes)
-                    && IsArrayFreeComputedSubtree(conditional.IfFalse, allowSizes),
-            MongoCoalesceExpression coalesce
-                => IsArrayFreeComputedSubtree(coalesce.Left, allowSizes) && IsArrayFreeComputedSubtree(coalesce.Right, allowSizes),
-            MongoDatePartExpression datePart => IsArrayFreeComputedSubtree(datePart.Operand, allowSizes),
-            MongoTimeZoneExpression timeZone => IsArrayFreeComputedSubtree(timeZone.Operand, allowSizes),
-            MongoDateAddExpression when MongoClockExpression.IsOnlySourceOf(expression) => true,
-            MongoDateTimeOffsetLocalExpression local => IsArrayFreeComputedSubtree(local.Operand, allowSizes),
-            MongoMathExpression math => math.Operands.All(operand => IsArrayFreeComputedSubtree(operand, allowSizes)),
-            MongoTrimExpression trim
-                => IsArrayFreeComputedSubtree(trim.Source, allowSizes) && (trim.Chars is null || IsArrayFreeComputedSubtree(trim.Chars, allowSizes)),
-            MongoSubstringExpression s => IsArrayFreeComputedSubtree(s.Source, allowSizes) && IsArrayFreeComputedSubtree(s.Start, allowSizes)
-                && (s.Length is null || IsArrayFreeComputedSubtree(s.Length, allowSizes)),
-            MongoReplaceExpression r => IsArrayFreeComputedSubtree(r.Input, allowSizes) && IsArrayFreeComputedSubtree(r.Find, allowSizes)
-                && IsArrayFreeComputedSubtree(r.Replacement, allowSizes),
-            MongoStringCompareExpression cmp => IsArrayFreeComputedSubtree(cmp.Left, allowSizes) && IsArrayFreeComputedSubtree(cmp.Right, allowSizes),
-            MongoStringFirstOrLastExpression firstOrLast => IsArrayFreeComputedSubtree(firstOrLast.Source, allowSizes),
-            MongoRegexExpression r => IsArrayFreeComputedSubtree(r.Field, allowSizes) && IsArrayFreeComputedSubtree(r.Term, allowSizes),
-            MongoStringLengthExpression l => IsArrayFreeComputedSubtree(l.Operand, allowSizes),
-            MongoStringIndexOfExpression io => IsArrayFreeComputedSubtree(io.Haystack, allowSizes) && IsArrayFreeComputedSubtree(io.Needle, allowSizes)
-                && (io.Start is null || IsArrayFreeComputedSubtree(io.Start, allowSizes)),
-            MongoUnaryExpression u => IsArrayFreeComputedSubtree(u.Operand, allowSizes),
-            MongoInExpression { Values: MongoConstantExpression } contains => IsArrayFreeComputedSubtree(contains.Field, allowSizes),
+            MongoBinaryExpression or MongoUnaryExpression or MongoConvertExpression or MongoConditionalExpression or MongoCoalesceExpression
+                or MongoMathExpression or MongoDatePartExpression or MongoTimeZoneExpression or MongoDateTimeOffsetLocalExpression
+                or MongoConcatExpression or MongoTrimExpression or MongoSubstringExpression or MongoReplaceExpression or MongoStringCompareExpression
+                or MongoStringFirstOrLastExpression or MongoStringLengthExpression or MongoStringIndexOfExpression or MongoRegexExpression
+                or MongoInExpression { Values: MongoConstantExpression }
+                => expression.Children.All(child => IsArrayFreeComputedSubtree(child, allowSizes)),
+            MongoDateAddExpression => MongoClockExpression.IsOnlySourceOf(expression),
             // A regex Field can be a Distinct alias ref; an element ref is a plain path read (never $size), so it can't abort a fallback on a missing array.
             MongoElementRefExpression => true,
             MongoFieldExpression or MongoConstantExpression or MongoParameterExpression or MongoClockExpression => true,
@@ -2671,33 +2649,8 @@ internal static class NativeProjectionBinder
     /// over the projected value.
     /// </summary>
     internal static bool ReadsArrayValue(MongoExpression expression)
-        => expression switch
-        {
-            MongoArrayExpression or MongoArrayItemExpression or MongoArrayAggregateExpression or MongoArrayAnyExpression => true,
-            MongoBinaryExpression binary => ReadsArrayValue(binary.Left) || ReadsArrayValue(binary.Right),
-            MongoUnaryExpression unary => ReadsArrayValue(unary.Operand),
-            MongoConvertExpression convert => ReadsArrayValue(convert.Operand),
-            MongoConcatExpression concat => concat.Operands.Any(ReadsArrayValue),
-            MongoCoalesceExpression coalesce => ReadsArrayValue(coalesce.Left) || ReadsArrayValue(coalesce.Right),
-            MongoConditionalExpression conditional
-                => ReadsArrayValue(conditional.Test) || ReadsArrayValue(conditional.IfTrue) || ReadsArrayValue(conditional.IfFalse),
-            MongoDatePartExpression datePart => ReadsArrayValue(datePart.Operand),
-            MongoDateAddExpression dateAdd => ReadsArrayValue(dateAdd.StartDate) || ReadsArrayValue(dateAdd.Amount),
-            MongoMathExpression math => math.Operands.Any(ReadsArrayValue),
-            MongoTrimExpression trim => ReadsArrayValue(trim.Source),
-            MongoSubstringExpression substring => ReadsArrayValue(substring.Source) || ReadsArrayValue(substring.Start)
-                || (substring.Length is not null && ReadsArrayValue(substring.Length)),
-            MongoReplaceExpression replace => ReadsArrayValue(replace.Input) || ReadsArrayValue(replace.Find)
-                || ReadsArrayValue(replace.Replacement),
-            MongoStringCompareExpression compare => ReadsArrayValue(compare.Left) || ReadsArrayValue(compare.Right),
-            MongoStringFirstOrLastExpression firstOrLast => ReadsArrayValue(firstOrLast.Source),
-            MongoRegexExpression regex => ReadsArrayValue(regex.Field) || ReadsArrayValue(regex.Term),
-            MongoStringLengthExpression length => ReadsArrayValue(length.Operand),
-            MongoStringIndexOfExpression indexOf => ReadsArrayValue(indexOf.Haystack) || ReadsArrayValue(indexOf.Needle)
-                || (indexOf.Start is not null && ReadsArrayValue(indexOf.Start)),
-            MongoComputedInExpression computedIn => ReadsArrayValue(computedIn.Needle) || ReadsArrayValue(computedIn.Values),
-            _ => false
-        };
+        => expression.AnyNode(
+            node => node is MongoArrayExpression or MongoArrayItemExpression or MongoArrayAggregateExpression or MongoArrayAnyExpression);
 
     /// <summary>
     /// Resolves <paramref name="source"/> to a staged referenced-collection array when it is exactly the foreign-key correlation of a collection navigation off the query root
@@ -3411,10 +3364,7 @@ internal static class NativeProjectionBinder
     private static bool IsConstantOnlyPredicate(MongoExpression expression)
         => expression switch
         {
-            MongoBinaryExpression binary
-                => IsConstantOnlyPredicate(binary.Left) && IsConstantOnlyPredicate(binary.Right),
-            MongoUnaryExpression unary => IsConstantOnlyPredicate(unary.Operand),
-            MongoConvertExpression convert => IsConstantOnlyPredicate(convert.Operand),
+            MongoBinaryExpression or MongoUnaryExpression or MongoConvertExpression => expression.Children.All(IsConstantOnlyPredicate),
             MongoFieldExpression or MongoConstantExpression => true,
             _ => false
         };

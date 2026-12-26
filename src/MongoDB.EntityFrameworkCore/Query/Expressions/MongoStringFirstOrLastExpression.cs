@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -45,6 +46,10 @@ internal sealed class MongoStringFirstOrLastExpression(MongoExpression source, M
     public MongoExpression Source { get; } = source;
 
     public MongoStringFirstOrLastKind Kind { get; } = kind;
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => [Source];
 
     /// <inheritdoc />
     public override Type Type { get; } = typeof(char);

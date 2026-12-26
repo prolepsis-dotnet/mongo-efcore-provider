@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -63,6 +64,10 @@ internal sealed class MongoDatePartExpression(MongoExpression operand, MongoDate
     /// </summary>
     internal static bool IsTimeOfDay(MongoExpression node)
         => node is MongoDatePartExpression { Part: MongoDatePart.TimeOfDay or MongoDatePart.TimeOfDayTicks };
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => [Operand];
 
     /// <inheritdoc />
     public override Type Type { get; } = part switch

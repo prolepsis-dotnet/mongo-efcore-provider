@@ -282,7 +282,7 @@ Cross-collection `$lookup` state (`_pendingLookups`, `JoinInfo`, `_joins`) lives
 
 `MongoExpression` is the dialect-neutral scalar/predicate tree: dozens of node types in `Query/Expressions/` (field, parameter, binary, `$in`, regex, size, conditional, date part, ...). Two properties to know:
 
-- `VisitChildren` is a no-op, so nodes are not traversed with the usual visitor machinery. Every consumer (negator, both renderers, translator, ...) hand-rolls a `switch`. `MongoExpressionNodeCoverageTests` reflects over every subtype × dispatcher to catch a new node that a consumer forgot. It is blind to shape-conditional dispatch (for example `MongoRegexExpression` constant vs field-to-field).
+- `VisitChildren` is a no-op, so nodes are not traversed with the usual visitor machinery. A question about a whole tree ("does it read the clock?") walks `MongoExpression.Children`, which every node type must define; a consumer that treats each node differently (negator, both renderers, ...) hand-rolls a `switch`. `MongoExpressionNodeCoverageTests` reflects over every subtype × dispatcher to catch a new node that a consumer forgot. It is blind to shape-conditional dispatch (for example `MongoRegexExpression` constant vs field-to-field).
 - Parameters (`MongoParameterExpression`) and constants carry a serialization hint so they render through the right property serializer.
 
 ### 5.3 The expression translator

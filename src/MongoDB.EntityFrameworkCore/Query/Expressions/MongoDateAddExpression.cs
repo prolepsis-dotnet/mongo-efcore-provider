@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -49,6 +50,10 @@ internal sealed class MongoDateAddExpression(MongoExpression startDate, MongoDat
     public MongoDateAddUnit Unit { get; } = unit;
 
     public MongoExpression Amount { get; } = amount;
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => [StartDate, Amount];
 
     /// <inheritdoc />
     public override Type Type { get; } = startDate.Type;
