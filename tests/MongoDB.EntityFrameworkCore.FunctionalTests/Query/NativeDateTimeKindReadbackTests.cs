@@ -599,6 +599,18 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
             q.Where(o => o.LocalDate.AddDays(1) > Threshold).AsEnumerable().Select(o => o.Country).ToList());
 
     [Fact]
+    public void Calendar_add_over_the_date_of_the_first_of_a_referenced_collection_declines()
+    {
+        var seed = Seed();
+        Func<IQueryable<Order>, IQueryable<Owner>, List<string>> query = (_, w) =>
+            w.Where(x => x.Orders.OrderBy(o => o.Country).Select(o => o.LocalDate).FirstOrDefault().AddDays(1) > Threshold)
+                .AsEnumerable().Select(x => x.Name).ToList();
+
+        Assert.Throws<NativeTranslationNotSupportedException>(() => Execute(seed, MongoQueryProvider.NativeOnly, query));
+        Assert.Throws<InvalidOperationException>(() => Execute(seed, MongoQueryProvider.Native, query));
+    }
+
+    [Fact]
     public void Hour_add_in_a_filter_over_a_local_kind_property_stays_native()
     {
         var seed = Seed();

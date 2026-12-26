@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 using System.Linq.Expressions;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
@@ -53,6 +54,10 @@ internal sealed class MongoBinaryExpression : MongoExpression
     /// </summary>
     internal bool IsArithmetic
         => !IsComparison && Operator is not (MongoBinaryOperator.AndAlso or MongoBinaryOperator.OrElse);
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => [Left, Right];
 
     /// <inheritdoc />
     public override Type Type

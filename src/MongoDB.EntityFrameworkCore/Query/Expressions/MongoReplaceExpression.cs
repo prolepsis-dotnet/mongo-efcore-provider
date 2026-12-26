@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -29,6 +30,10 @@ internal sealed class MongoReplaceExpression(MongoExpression input, MongoExpress
     public MongoExpression Input { get; } = input;
     public MongoExpression Find { get; } = find;
     public MongoExpression Replacement { get; } = replacement;
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => [Input, Find, Replacement];
 
     /// <inheritdoc />
     public override Type Type => typeof(string);

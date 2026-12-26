@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 using MongoDB.Bson;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
@@ -59,6 +60,10 @@ internal sealed class MongoArrayItemExpression : MongoExpression
     public bool IsReadThroughProperty
         => Value.Property is { } property
            && (!Value.IsDefaultSerialized || NativeTranslation.NativeDateTimeKindReadBack.IsKindSensitive(property));
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => Index is null ? [Array] : [Array, Index];
 
     /// <inheritdoc />
     public override Type Type

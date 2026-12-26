@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 using System.Linq.Expressions;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
@@ -34,6 +35,10 @@ internal sealed class MongoUnaryExpression : MongoExpression
     public MongoUnaryOperator Operator { get; }
 
     public MongoExpression Operand { get; }
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => [Operand];
 
     /// <inheritdoc />
     public override Type Type

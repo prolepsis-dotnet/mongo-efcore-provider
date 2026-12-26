@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -36,6 +37,10 @@ internal sealed class MongoLookupNullCheckExpression(string lookupAlias, bool is
 
     /// <summary>Whether the document has a key. The documents of a keyless entity, from a view, may have no <c>_id</c>.</summary>
     public bool HasKey { get; } = hasKey;
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => [];
 
     /// <inheritdoc />
     public override Type Type => typeof(bool);

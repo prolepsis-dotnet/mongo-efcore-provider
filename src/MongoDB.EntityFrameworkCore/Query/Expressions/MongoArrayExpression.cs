@@ -15,6 +15,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Microsoft.EntityFrameworkCore.Metadata;
 using MongoDB.Bson.Serialization;
 
@@ -138,6 +139,10 @@ internal sealed class MongoArrayExpression : MongoExpression
 
     /// <summary>The keys of a <see cref="MongoArrayOperation.Sort"/>, the most significant first.</summary>
     public IReadOnlyList<MongoArraySortKey>? SortKeys { get; private init; }
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => new MongoExpression?[] { Item, Source, Argument, Second }.Concat(Items ?? []).OfType<MongoExpression>();
 
     /// <inheritdoc />
     public override Type Type

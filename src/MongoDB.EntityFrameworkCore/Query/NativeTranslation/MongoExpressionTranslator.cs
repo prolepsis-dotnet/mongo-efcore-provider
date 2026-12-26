@@ -610,48 +610,22 @@ internal sealed partial class MongoExpressionTranslator
         {
             MongoFieldExpression f => StoredSerialization.HasDefaultKeySerialization(f.Property),
             MongoOuterFieldExpression outerField => StoredSerialization.HasDefaultKeySerialization(outerField.Property),
-            MongoBinaryExpression b => AllFieldsDefaultSerialized(b.Left) && AllFieldsDefaultSerialized(b.Right) || ComparesFieldsStoredAlike(b),
+            // `x.Sent.UtcDateTime`: a field of the document a DateTimeOffset is stored as by default.
+            MongoElementRefExpression { ValueProperty: { } property } => StoredSerialization.HasDefaultKeySerialization(property),
+            MongoBinaryExpression b => b.Children.All(AllFieldsDefaultSerialized) || ComparesFieldsStoredAlike(b),
             MongoConvertExpression c => IsStoredNumberRead(c) || AllFieldsDefaultSerialized(c.Operand),
-            MongoConcatExpression concat => concat.Operands.All(AllFieldsDefaultSerialized),
-            // Raw-field $not is truthiness-based; see IsUnsafeTruthinessRoot.
-            MongoUnaryExpression u => AllFieldsDefaultSerialized(u.Operand),
-            MongoConditionalExpression cond => AllFieldsDefaultSerialized(cond.Test)
-                && AllFieldsDefaultSerialized(cond.IfTrue)
-                && AllFieldsDefaultSerialized(cond.IfFalse),
-            MongoCoalesceExpression coalesce
-                => AllFieldsDefaultSerialized(coalesce.Left) && AllFieldsDefaultSerialized(coalesce.Right),
-            // Date operators run against the operand's raw BSON; a converted field would be a server type error or
-            // wrong values.
             // TimeOfDay is milliseconds, not a TimeSpan's default (string) form: a later operator reducing or comparing
             // it (a terminal Max over the bare Select, a set op against a TimeSpan property) would read it wrongly.
             _ when MongoDatePartExpression.IsTimeOfDay(expr) => false,
-            MongoDatePartExpression datePart => AllFieldsDefaultSerialized(datePart.Operand),
-            MongoDateTimeOffsetLocalExpression local => AllFieldsDefaultSerialized(local.Operand),
-            MongoDateAddExpression dateAdd
-                => AllFieldsDefaultSerialized(dateAdd.StartDate) && AllFieldsDefaultSerialized(dateAdd.Amount),
-            MongoStringIndexOfExpression indexOf
-                => AllFieldsDefaultSerialized(indexOf.Haystack) && AllFieldsDefaultSerialized(indexOf.Needle)
-                    && (indexOf.Start is null || AllFieldsDefaultSerialized(indexOf.Start)),
-            MongoStringLengthExpression length => AllFieldsDefaultSerialized(length.Operand),
-            MongoMathExpression math => math.Operands.All(AllFieldsDefaultSerialized),
-            MongoTrimExpression trim => AllFieldsDefaultSerialized(trim.Source)
-                && (trim.Chars is null || AllFieldsDefaultSerialized(trim.Chars)),
-            MongoSubstringExpression substring => AllFieldsDefaultSerialized(substring.Source)
-                && AllFieldsDefaultSerialized(substring.Start)
-                && (substring.Length is null || AllFieldsDefaultSerialized(substring.Length)),
-            MongoReplaceExpression replace => AllFieldsDefaultSerialized(replace.Input)
-                && AllFieldsDefaultSerialized(replace.Find) && AllFieldsDefaultSerialized(replace.Replacement),
-            MongoStringCompareExpression compare => AllFieldsDefaultSerialized(compare.Left)
-                && AllFieldsDefaultSerialized(compare.Right),
-            MongoStringFirstOrLastExpression firstOrLast => AllFieldsDefaultSerialized(firstOrLast.Source),
-            // As a value (projection/sort key) a regex renders as $regexMatch/$indexOfCP over the raw stored value,
-            // which errors for a non-string stored representation.
-            MongoRegexExpression regex => AllFieldsDefaultSerialized(regex.Field) && AllFieldsDefaultSerialized(regex.Term),
-            MongoTupleExpression tuple => tuple.Elements.All(AllFieldsDefaultSerialized),
-            MongoClockOffsetExpression clockOffset => AllFieldsDefaultSerialized(clockOffset.Instant),
-            MongoTimeZoneExpression timeZone => AllFieldsDefaultSerialized(timeZone.Operand),
-            MongoMappedArrayReduceExpression mappedReduce => AllFieldsDefaultSerialized(mappedReduce.ElementExpression)
-                && (mappedReduce.ResultExpression is null || AllFieldsDefaultSerialized(mappedReduce.ResultExpression)),
+            // These run against the raw BSON of their operands; a converted field would be a server type error or wrong
+            // values. That includes $not, which is truthiness-based (see IsUnsafeTruthinessRoot), and a regex as a value
+            // (projection/sort key), which renders as $regexMatch/$indexOfCP.
+            MongoUnaryExpression or MongoConditionalExpression or MongoCoalesceExpression or MongoMathExpression or MongoTupleExpression
+                or MongoDatePartExpression or MongoDateTimeOffsetLocalExpression or MongoDateAddExpression or MongoTimeZoneExpression
+                or MongoClockOffsetExpression or MongoConcatExpression or MongoStringIndexOfExpression or MongoStringLengthExpression
+                or MongoTrimExpression or MongoSubstringExpression or MongoReplaceExpression or MongoStringCompareExpression
+                or MongoStringFirstOrLastExpression or MongoRegexExpression or MongoMappedArrayReduceExpression
+                => expr.Children.All(AllFieldsDefaultSerialized),
             // The predicate of a filter compares its fields with values serialized as they are.
             MongoArrayExpression array => (array.Element.StructuralType is not null || array.Element.IsDefaultSerialized)
                 && (array.Source is null || array.Operation == MongoArrayOperation.Map || AllFieldsDefaultSerialized(array.Source))
@@ -659,11 +633,18 @@ internal sealed partial class MongoExpressionTranslator
             MongoArrayItemExpression item => item.Value.IsDefaultSerialized,
             MongoArrayAggregateExpression aggregate => !aggregate.ReturnsElement || aggregate.Array.Element.IsDefaultSerialized,
             MongoCurrentElementExpression current => current.Element.IsDefaultSerialized,
-            // No arm needed (catch-all): MongoInExpression serializes candidates through the field's own serializer,
-            // so it compares like-for-like; MongoSizeExpression has no property serialization; and
-            // MongoArrayContainsExpression's Value is pre-rendered via the element serializer, with whole-collection
-            // converters declined at translate time.
-            _ => true
+            MongoConstantExpression or MongoParameterExpression or MongoClockExpression or MongoElementRefExpression => true,
+            // A bool or a count, however the fields it is about are stored. What it compares them with is serialized as they are, and
+            // anything computed from them was checked when the node was built.
+            MongoInExpression or MongoComputedInExpression or MongoCompositeKeyInExpression or MongoValueListExpression
+                or MongoArrayContainsExpression or MongoArrayAnyExpression or MongoElemMatchExpression or MongoQuantifierExpression
+                or MongoSizeExpression or MongoFilteredSizeExpression or MongoNumericTypeBracketExpression or MongoFieldPresenceExpression
+                or MongoElementNullCheckExpression or MongoCurrentElementNullCheckExpression or MongoLookupNullCheckExpression
+                or MongoDictionaryContainsKeyExpression => true,
+            // Checked, or read back through the property, where they are built.
+            MongoArrayReduceExpression or MongoDictionaryEntryExpression or MongoDocumentConstructionExpression => true,
+            // Declines the query, where a wrong yes would give wrong rows.
+            _ => false
         };
 
     // Strips redundant Convert/ConvertChecked wrappers (EF sometimes adds a nullable-widening convert). Not

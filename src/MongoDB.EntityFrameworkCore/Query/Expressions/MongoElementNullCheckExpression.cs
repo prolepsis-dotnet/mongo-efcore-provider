@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -46,6 +47,10 @@ internal sealed class MongoElementNullCheckExpression(string path, bool isNotNul
     /// <summary>The exact complement: the same element, the other answer.</summary>
     public MongoElementNullCheckExpression Negate()
         => new(Path, !IsNotNull);
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => [];
 
     /// <inheritdoc />
     public override Type Type => typeof(bool);

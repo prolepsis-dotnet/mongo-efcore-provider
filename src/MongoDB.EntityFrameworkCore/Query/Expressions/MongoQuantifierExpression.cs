@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
@@ -50,6 +51,10 @@ internal sealed class MongoQuantifierExpression : MongoExpression
     public MongoExpression ElementPredicate { get; }
 
     public MongoExpressionTranslator.MongoQuantifierKind Kind { get; }
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => [ArrayPath, ElementPredicate];
 
     /// <inheritdoc />
     public override Type Type => typeof(bool);

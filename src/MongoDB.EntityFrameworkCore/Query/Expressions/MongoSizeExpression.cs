@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -50,6 +51,10 @@ internal sealed class MongoSizeExpression : MongoExpression
     /// aborting the aggregate.
     /// </summary>
     public bool NullSafe { get; }
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => [];
 
     /// <inheritdoc />
     public override Type Type { get; }

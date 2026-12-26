@@ -103,6 +103,10 @@ internal sealed class MongoParameterExpression : MongoExpression
     public MongoDB.Bson.Serialization.IBsonSerializer? ExplicitSerializer { get; }
 
     /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => [];
+
+    /// <inheritdoc />
     /// <remarks>
     /// A property-less runtime-evaluated value reports its evaluated CLR type, as the constant it replaces did.
     /// </remarks>
