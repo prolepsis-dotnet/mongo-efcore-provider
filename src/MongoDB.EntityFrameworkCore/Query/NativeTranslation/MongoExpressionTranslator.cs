@@ -808,6 +808,11 @@ internal sealed partial class MongoExpressionTranslator
             case MethodCallExpression callEq when TryTranslateEntityEqualityCall(callEq, out var entityEqualityCall):
                 return entityEqualityCall;
 
+            // An object that a grouped Select constructs is never null.
+            case BinaryExpression { NodeType: ExpressionType.Equal or ExpressionType.NotEqual } constructedNullCheck
+                when IsConstructedByGroupedSelect(constructedNullCheck):
+                return new MongoConstantExpression(constructedNullCheck.NodeType == ExpressionType.NotEqual, forSerialization: null);
+
             // A predicate compared to a bool literal (`c.CustomerID.EndsWith("KI") == ((bool?)true)`). Must precede
             // ordinary comparison, whose operand resolution only recognizes members and values.
             case BinaryExpression { NodeType: ExpressionType.Equal or ExpressionType.NotEqual } boolPredEq
@@ -1454,6 +1459,14 @@ internal sealed partial class MongoExpressionTranslator
     // MongoNumericTypeBracketExpression conjunct (NeedsNumericTypeBracket), since bare $expr doesn't type-bracket
     // null/missing the way the query dialect does. By design a narrowing cast against a constant ((int)x.D > 0) returns
     // the CLR answer, which differs from driver-LINQ (it drops the cast); pinned by NativeCastTests.
+    private bool IsConstructedByGroupedSelect(BinaryExpression nullCheck)
+        => ProjectedAliasScope is { IsSetOperation: false } groups
+           && (Unwrap(nullCheck.Right) is ConstantExpression { Value: null } ? Unwrap(nullCheck.Left)
+               : Unwrap(nullCheck.Left) is ConstantExpression { Value: null } ? Unwrap(nullCheck.Right)
+               : null) is { } value
+           && groups.TryGetProjection(value, out var projection)
+           && projection.Expression is MongoDocumentConstructionExpression;
+
     private MongoBinaryExpression? TranslateComparison(BinaryExpression be)
         => TranslateComparisonCore(be.Left, be.Right, be.NodeType);
 

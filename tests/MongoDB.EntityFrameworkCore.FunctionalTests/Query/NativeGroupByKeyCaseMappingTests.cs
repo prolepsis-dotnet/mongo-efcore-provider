@@ -141,14 +141,17 @@ public class NativeGroupByKeyCaseMappingTests(TemporaryDatabaseFixture database)
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.C),
             ["<null>:2", "ÉCOLE:1"], Native);
 
+    [Theory]
+    [MemberData(nameof(AllModes))]
+    public void Bare_mapped_key(string mode)
+        => AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => g.Key!.ToUpper()).AsEnumerable().Select(Show),
+            ["<null>", "ABC", "ÉCOLE"], Native);
+
     // Loud in every mode: nothing can read the mapped value server-side, and the driver would compute it with $toUpper.
     [Theory]
     [MemberData(nameof(AllModes))]
     public void Shapes_with_no_native_case_mapping_throw(string mode)
     {
-        // A bare key is a plain Distinct, which the native $group declines.
-        AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => g.Key!.ToUpper()).AsEnumerable().Select(Show),
-            ["<null>", "ABC", "ÉCOLE"], Loud);
         // The Where reads the mapped value.
         AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToUpper(), C = g.Count() })
                 .Where(x => x.K == "ÉCOLE").AsEnumerable().Select(x => Show(x.K) + ":" + x.C),

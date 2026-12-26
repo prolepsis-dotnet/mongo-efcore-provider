@@ -1151,10 +1151,13 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         // Decimal128 instead of a decimal.
         Expression read = value switch
         {
+            MongoArrayExpression list => BuildGroupList([..path, memberName], list.Element, memberType),
+            MongoFieldExpression field when _elementDocument is not null
+                => BsonBinding.CreateGetPropertyValueAtPath(_elementDocument, [..path, memberName], field.Property, memberType),
             MongoFieldExpression field => ReadDocumentConstructionMember(construction, path[0], memberName, field, memberType),
             MongoDocumentConstructionExpression nested => BuildDocumentConstructionExpression(nested, [..path, memberName]),
             MongoElementRefExpression { ValueProperty: { } property } when !StoredSerialization.HasDefaultKeySerialization(property)
-                => BsonBinding.CreateGetPropertyValueAtPath(DocParameter, [..path, memberName], property, memberType),
+                => BsonBinding.CreateGetPropertyValueAtPath(_elementDocument ?? DocParameter, [..path, memberName], property, memberType),
             _ => ReadDocumentConstructionMemberGeneric(construction, path, memberName, value.Type)
         };
 
@@ -1169,7 +1172,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     /// </summary>
     protected virtual Expression ReadDocumentConstructionMemberGeneric(
         MongoDocumentConstructionExpression construction, string[] path, string memberName, Type readType)
-        => BsonBinding.CreateGetElementValueAtPath(DocParameter, [..path, memberName], readType,
+        => BsonBinding.CreateGetElementValueAtPath(_elementDocument ?? DocParameter, [..path, memberName], readType,
             FindDateTimeKindSource(construction, memberName, readType));
 
     private IReadOnlyProperty? FindDateTimeKindSource(
@@ -1405,6 +1408,12 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
 
         foreach (var projection in _queryExpression.Select.Projection)
         {
+            if (projection.Alias == alias && projection.Expression is MongoArrayExpression list)
+            {
+                read = BuildGroupList([alias], list.Element, type);
+                return true;
+            }
+
             if (projection.Alias == alias
                 && projection.Expression is MongoElementRefExpression { ValueProperty: { } property }
                 && !StoredSerialization.HasDefaultKeySerialization(property))
@@ -1415,6 +1424,43 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         }
 
         return false;
+    }
+
+    // The document whose members a construction reads: the row's, or that of an element of a list.
+    private ParameterExpression? _elementDocument;
+
+    // A list that was made of a group's elements, read element by element.
+    private Expression BuildGroupList(string[] path, MongoArrayElementInfo element, Type type)
+    {
+        var document = _elementDocument ?? DocParameter;
+        Expression items;
+        if (element.Construction is { } construction)
+        {
+            var elementDocument = Expression.Parameter(typeof(BsonDocument), "element");
+            var enclosing = _elementDocument;
+            _elementDocument = elementDocument;
+            var body = BuildDocumentConstructionExpression(construction, []);
+            _elementDocument = enclosing;
+
+            items = Expression.Call(
+                EnumerableMethods.Select.MakeGenericMethod(typeof(BsonDocument), element.ClrType),
+                BsonBinding.CreateGetItemDocuments(document, path),
+                Expression.Lambda(body.ConvertIfRequired(element.ClrType), elementDocument));
+        }
+        else
+        {
+            items = BsonBinding.CreateGetItemValues(document, path, element.ClrType, element.Serializer!);
+        }
+
+        if (type.IsArray)
+        {
+            return Expression.Call(EnumerableMethods.ToArray.MakeGenericMethod(element.ClrType), items);
+        }
+
+        var list = Expression.Call(EnumerableMethods.ToList.MakeGenericMethod(element.ClrType), items);
+        return typeof(IQueryable).IsAssignableFrom(type)
+            ? Expression.Call(QueryableMethods.AsQueryable.MakeGenericMethod(element.ClrType), list)
+            : list.ConvertIfRequired(type);
     }
 
     // `type` read as T? and unwrapped: a missing or null alias throws EF's "Nullable object must have a value.". A bool reads

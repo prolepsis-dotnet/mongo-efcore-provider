@@ -96,7 +96,7 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
         }
         else
         {
-            return false;
+            return TryGetNestedProjection(node, out projection);
         }
 
         foreach (var candidate in Operands[0].Projection)
@@ -109,6 +109,42 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
         }
 
         return false;
+    }
+
+    // x.I.N, where the Select made `I = new { N = g.Count() }`, or x.Key.Country, where it kept a whole constructed key.
+    private bool TryGetNestedProjection(Expression node, out MongoProjection projection)
+    {
+        projection = default;
+        if (IsSetOperation
+            || node is not MemberExpression { Expression: MemberExpression owner, Member.Name: var name }
+            || !TryGetProjection(owner, out var ownerProjection))
+        {
+            return false;
+        }
+
+        MongoExpression? value = ownerProjection.Expression switch
+        {
+            MongoDocumentConstructionExpression { OriginalExpression: not NewExpression { Members: null } } construction
+                => construction.Members.FirstOrDefault(m => m.MemberName == name).Value,
+            MongoElementRefExpression { Path: "_id" } => ReadKeyMember(null),
+            MongoElementRefExpression { Path: var path } when path.StartsWith("_id.", StringComparison.Ordinal) => ReadKeyMember(path["_id.".Length..]),
+            _ => null
+        };
+
+        if (value is null)
+            return false;
+
+        projection = new MongoProjection(ownerProjection.Alias + "." + name, value);
+        return true;
+
+        MongoElementRefExpression? ReadKeyMember(string? ownerPart)
+        {
+            var partName = ownerPart is null ? name : ownerPart + "." + name;
+            return Operands[0].Grouping?.Key.FirstOrDefault(part => part.Name == partName) is { } key
+                ? new MongoElementRefExpression(
+                    "_id." + partName, node.Type, valueProperty: NativeGroupByBinder.ValuePropertyOf(key.FieldRef, node.Type), throwsOnNull: key.ThrowsOnNull)
+                : null;
+        }
     }
 
     /// <summary>

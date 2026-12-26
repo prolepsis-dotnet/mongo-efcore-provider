@@ -527,15 +527,16 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
     public void GroupBy_whose_complex_value_EF_erases_behaves_like_its_scalar_analogue()
     {
         // `Select(c => c.Address).GroupBy(a => a.City).Select(g => g.Key)`: EF rewrites it to GroupBy(c => c.Address.City) over
-        // the ENTITY (a complex LEAF key) and reads only the key, so no complex value reaches translation; it is the
-        // provider's pre-existing "grouping without an aggregate" shape, which fails exactly like its scalar analogue
-        // (`Select(c => new { c.Name, c.Rank }).GroupBy(a => a.Name).Select(g => g.Key)`, measured identical). Not wrong rows.
+        // the ENTITY (a complex LEAF key) and reads only the key, so no complex value reaches translation.
         // And an element selector that is never read is dropped by EF: Count answers correctly.
         var collection = SeedCustomers(nameof(GroupBy_whose_complex_value_EF_erases_behaves_like_its_scalar_analogue));
-        var complex = Outcomes(m => Customers(collection, m, q => q.Select(c => c.Address).GroupBy(a => a.City).Select(g => g.Key).ToList()));
-        var scalar = Outcomes(m => Customers(collection, m, q => q.Select(c => new { c.Name, c.Rank }).GroupBy(a => a.Name).Select(g => g.Key).ToList()));
-        Assert.Equal(scalar, complex);
-        Assert.DoesNotContain("rows [", complex);
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
+        {
+            Assert.Equal(["London", "Paris", "Rome"], Customers(collection, mode,
+                q => q.Select(c => c.Address).GroupBy(a => a.City).Select(g => g.Key).ToList()).Order());
+            Assert.Equal(["Ann", "Bob", "Cid"], Customers(collection, mode,
+                q => q.Select(c => new { c.Name, c.Rank }).GroupBy(a => a.Name).Select(g => g.Key).ToList()).Order());
+        }
 
         // The GroupBy(key, resultSelector) overload is never translated by the provider (pre-existing: it never reaches
         // TranslateGroupBy; NativeOnly declines, the fallback fails building the executor with an ArgumentException), with

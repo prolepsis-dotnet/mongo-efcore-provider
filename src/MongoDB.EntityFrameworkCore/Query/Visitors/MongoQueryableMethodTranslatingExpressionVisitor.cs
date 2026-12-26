@@ -1678,7 +1678,12 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         // The base TranslateGroupBy is abstract, so the grouped query is built here. Native supports only
         // GroupBy(key).Select(aggregate), over the root collection or an eligible join scope; a non-null resultSelector or an
         // unbindable key marks non-native.
+        // The Select over the first grouping was not understood, so there are no rows whose members the key could name.
+        if (source.ShaperExpression is GroupByShaperExpression)
+            return null;
+
         ThrowIfGroupByOverComplexValue(source, keySelector, elementSelector, resultSelector);
+
         var mongoQueryExpression = (MongoQueryExpression)source.QueryExpression;
 
         // A GroupBy over an existing grouping/distinct terminal must not rebind by default: TryBindGroupKey would overwrite the

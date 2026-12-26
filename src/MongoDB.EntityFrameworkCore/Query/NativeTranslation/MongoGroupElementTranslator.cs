@@ -44,6 +44,7 @@ internal sealed class MongoGroupElementTranslator
     {
         _rootTranslator = new MongoExpressionTranslator(rootEntityType);
         RootClrType = rootEntityType.ClrType;
+        ElementEntityType = joinScope == null && priorStage == null ? rootEntityType : null;
 
         // A GroupBy over a prior finalized grouping reads the rows that stage gives, not the entity: the key parts of a projected Distinct, or the members of a
         // grouped Select (TryTranslateCore sets that scope for each lambda). A group of whole documents gives entities. TranslateGroupBy never enables join mode then.
@@ -59,6 +60,9 @@ internal sealed class MongoGroupElementTranslator
 
     /// <summary>The CLR type of the grouped root entity.</summary>
     internal Type RootClrType { get; }
+
+    /// <summary>The entity type of the grouped rows, if they are whole documents of the collection.</summary>
+    internal IEntityType? ElementEntityType { get; }
 
     /// <summary>Whether the grouped join scope has any left-outer level (a row whose inner side may be unmatched).</summary>
     internal bool HasLeftOuterJoinLevel

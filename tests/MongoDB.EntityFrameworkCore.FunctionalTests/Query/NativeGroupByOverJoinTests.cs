@@ -568,15 +568,14 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     }
 
     [Fact]
-    public void Ordering_after_an_inner_side_where_and_a_navigation_group_declines_cleanly()
+    public void Ordering_after_an_inner_side_where_and_a_navigation_group()
     {
         // JoinInnerAccessConfirmed is set by the Where; MongoSelectDefinition.ActiveOps must route a post-group op to
         // PostGroupOps (after $group), not PostJoinOps (see All_over_a_navigation_group_after_an_inner_side_where).
-        // A post-group OrderBy declines; flip to NativeAndParity if it ever goes native.
         var seed = CreateSeed();
-        var result = NativeModeAssert.DeclinesCleanly(mode =>
+        var result = NativeModeAssert.NativeAndParity(mode =>
         {
-            using var db = CreateContext(seed, mode, nameof(Ordering_after_an_inner_side_where_and_a_navigation_group_declines_cleanly) + mode);
+            using var db = CreateContext(seed, mode, nameof(Ordering_after_an_inner_side_where_and_a_navigation_group) + mode);
             return db.Orders
                 .Where(o => o.Owner!.Name != "Cara")
                 .GroupBy(o => o.Owner!.Region)

@@ -234,7 +234,7 @@ internal static partial class NativeGroupByBinder
         // (`new { Entity = g.First(), N = g.Count() }`) it would be read through a generic alias serializer, ignoring element-name mappings and value converters.
         if (!groupsToWholeDocument
             && accumulators.Concat(opAccumulators).Any(
-                a => a.Operand is MongoElementRefExpression { Path: MongoElementRefExpression.WholeRootDocumentPath }))
+                a => a is { Operator: "$first", Operand: MongoElementRefExpression { Path: MongoElementRefExpression.WholeRootDocumentPath } }))
             return false;
 
         select.Grouping = new MongoGrouping(scope.KeyParts, [..opAccumulators, ..accumulators]);
@@ -319,6 +319,12 @@ internal static partial class NativeGroupByBinder
             result = flattenRead;
             // An accumulator whose all-null group must throw rather than read 0 is flagged like a throwing key read.
             throwsOnNull = MongoAggregationExpressionRenderer.ReadsNullAsDefault(NativeSlotPopulator.UnwrapBoxingToObjectType(value), flattenRead);
+            return true;
+        }
+
+        if (TryBindGroupList(mongoQ, value, scope, accumulators, nextOutputField, out var list))
+        {
+            result = list;
             return true;
         }
 
@@ -445,6 +451,9 @@ internal static partial class NativeGroupByBinder
             return true;
 
         if (TryBindFilteredAccumulator(call, outputField, scope, out accumulator, out flattenRead))
+            return true;
+
+        if (TryBindFirstValueAccumulator(call, outputField, scope, out accumulator, out flattenRead))
             return true;
 
         // g.OrderBy(k)[.ThenBy(..)].First() / .FirstOrDefault() over the grouped root entity: the documents are sorted before the $group, so $first: "$$ROOT" is
@@ -599,14 +608,7 @@ internal static partial class NativeGroupByBinder
 
         // A non-nullable element keeps the bare operand, so a missing value (malformed document) is skipped, as in driver-LINQ's $push.
         if (!IsNonNullableValueType(elementType))
-        {
-            operand = operand switch
-            {
-                MongoConstantExpression or MongoParameterExpression or MongoFieldExpression { NullSafe: true } => operand,
-                MongoFieldExpression field => new MongoFieldExpression(field.Property, field.ElementName, nullSafe: true),
-                _ => new MongoCoalesceExpression(operand, new MongoConstantExpression(null, forSerialization: null))
-            };
-        }
+            operand = ReadNullSafe(operand);
 
         accumulator = new MongoGroupAccumulator(outputField, "$push", operand);
         flattenRead = new MongoElementRefExpression(outputField, call.Method.ReturnType);
@@ -615,7 +617,7 @@ internal static partial class NativeGroupByBinder
 
     // Scalar element types whose generic CLR serializer (BsonSerializerFactory.CreateTypeSerializer, used to read the pushed list back) reproduces a default-serialized
     // property's stored form; anything else (entity, other class/struct) declines.
-    private static bool IsPushableScalarElementType(Type type)
+    internal static bool IsPushableScalarElementType(Type type)
     {
         type = Nullable.GetUnderlyingType(type) ?? type;
         return type == typeof(string) || type == typeof(bool) || type == typeof(byte) || type == typeof(short)
@@ -1060,6 +1062,9 @@ internal static partial class NativeGroupByBinder
     internal static bool TryBindDistinctFromProjection(MongoQueryExpression mongoQ)
     {
         var select = mongoQ.Select;
+        if (select is { IsKeyedGroupOutput: true, Cardinality: null })
+            return TryBindDistinctOfGroups(select);
+
         // A string-sequence leaf pushes down the raw string and applies the .NET call in the shaper, so a $group would dedupe the underlying strings, not the projected values.
         if (select.HasStringSequenceProjectionLeaf)
             return false;
@@ -1131,6 +1136,43 @@ internal static partial class NativeGroupByBinder
         select.IsDistinct = true;
         foreach (var f in flatten)
             select.AddProjection(f);
+        return true;
+    }
+
+    // GroupBy(..).Select(g => new { N = g.Count() }).Distinct(): the groups' rows are grouped again, by all of their values.
+    private static bool TryBindDistinctOfGroups(MongoSelectDefinition select)
+    {
+        if (select.PriorStage != null
+            || select is { SetOperation: not null, GroupsSetOperation: false }
+            || select.HasClientCaseMappingProjectionLeaf
+            || select.Projection.Count == 0
+            // An object or a list would have to be read back from inside the key.
+            || select.Projection.Any(p => p.Expression is MongoDocumentConstructionExpression
+                                          || p.Expression.Type != typeof(string) && !p.Expression.Type.IsValueType))
+            return false;
+
+        var projections = select.Projection.ToList();
+        select.MoveGroupingToPriorStage();
+
+        var keyParts = new List<MongoGroupingKeyPart>();
+        foreach (var projection in projections)
+        {
+            var property = ValuePropertyOf(projection.Expression, projection.Expression.Type);
+            keyParts.Add(
+                new MongoGroupingKeyPart(
+                    projection.Alias,
+                    property is not null
+                        ? new MongoFieldExpression(property, projection.Alias)
+                        : new MongoElementRefExpression(projection.Alias, projection.Expression.Type, throwsOnNull: projection.ThrowsOnNull),
+                    projection.ThrowsOnNull));
+            select.AddProjection(
+                new MongoProjection(
+                    projection.Alias, new MongoElementRefExpression("_id." + projection.Alias, projection.Expression.Type, valueProperty: property),
+                    ThrowsOnNull: projection.ThrowsOnNull));
+        }
+
+        select.Grouping = new MongoGrouping(keyParts, []);
+        select.IsDistinct = true;
         return true;
     }
 
