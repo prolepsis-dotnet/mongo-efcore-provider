@@ -139,7 +139,7 @@ public class MongoAggregationExpressionRendererDatePartTests
     }
 
     [Fact]
-    public void DatePart_TimeOfDay_renders_the_drivers_dateDiff_in_milliseconds_from_the_day_start()
+    public void DatePart_TimeOfDay_renders_ticks_since_the_day_start()
     {
         var placeholders = new PlaceholderTable();
         var node = new MongoDatePartExpression(Field("Occurred", "Occurred"), MongoDatePart.TimeOfDay);
@@ -148,7 +148,7 @@ public class MongoAggregationExpressionRendererDatePartTests
 
         Assert.Equal(
             BsonDocument.Parse(
-                """{ "$dateDiff" : { "startDate" : { "$dateTrunc" : { "date" : "$Occurred", "unit" : "day" } }, "endDate" : "$Occurred", "unit" : "millisecond" } }"""),
+                """{ "$multiply" : [{ "$dateDiff" : { "startDate" : { "$dateTrunc" : { "date" : "$Occurred", "unit" : "day" } }, "endDate" : "$Occurred", "unit" : "millisecond" } }, { "$numberLong" : "10000" }] }"""),
             rendered);
     }
 

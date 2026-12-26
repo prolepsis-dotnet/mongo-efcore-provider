@@ -311,11 +311,10 @@ internal sealed partial class MongoExpressionTranslator
     }
 
     // A projection leaf that is exactly <DateTime field>.TimeOfDay. Deliberately not reachable from TranslateOperand
-    // (filters, group keys, accumulators): the value is milliseconds since midnight, not a TimeSpan's default stored
-    // form. The projection reader uses BsonSerializerFactory.TimeOfDayMillisecondsSerializer, and every operator reading
-    // the projected alias afterwards must recognise it (MongoDatePartExpression.IsTimeOfDay: AllFieldsDefaultSerialized,
-    // projected Distinct, set-op operand matching) or decline (see MongoDatePart). Declines a computed receiver, a
-    // non-default-serialized field, and a HasDateTimeKind(Local) field (server-side time of day is UTC; EF-459).
+    // (group keys, accumulators): the value is ticks since midnight, not a TimeSpan's default stored form, so every
+    // operator reading it must recognise it (MongoDatePartExpression.IsTimeOfDay) or decline. Filters and sorts have their
+    // own path (TryTranslateClockTicks). Declines a computed receiver, a non-default-serialized field, and a
+    // HasDateTimeKind(Local) field (server-side time of day is UTC; EF-459).
     public bool TryTranslateTimeOfDayLeaf(Expression leaf, [NotNullWhen(true)] out MongoExpression? result)
     {
         result = null;
@@ -622,7 +621,7 @@ internal sealed partial class MongoExpressionTranslator
             MongoElementRefExpression { ValueProperty: { } property } => StoredSerialization.HasDefaultKeySerialization(property),
             MongoBinaryExpression b => b.Children.All(AllFieldsDefaultSerialized) || ComparesFieldsStoredAlike(b),
             MongoConvertExpression c => IsStoredNumberRead(c) || AllFieldsDefaultSerialized(c.Operand),
-            // TimeOfDay is milliseconds, not a TimeSpan's default (string) form: a later operator reducing or comparing
+            // TimeOfDay is a number of ticks, not a TimeSpan's default (string) form: a later operator reducing or comparing
             // it (a terminal Max over the bare Select, a set op against a TimeSpan property) would read it wrongly.
             _ when MongoDatePartExpression.IsTimeOfDay(expr) => false,
             // These run against the raw BSON of their operands; a converted field would be a server type error or wrong

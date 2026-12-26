@@ -1180,10 +1180,6 @@ internal static partial class NativeGroupByBinder
                 || MongoExpressionTranslator.MixesCharForms(projection.Expression))
                 return false;
 
-            // A TimeOfDay leaf's milliseconds would be flattened back from "_id.<alias>" as a plain element reference, taken by the read side and every operator over the Distinct as a default-serialized TimeSpan.
-            if (MongoDatePartExpression.IsTimeOfDay(projection.Expression))
-                return false;
-
             // A computed key over a non-nullable field (`x.Rank + 1`) is null when a document omits the field; the flatten is read strictly like the leaf itself (read side only:
             // ThrowsOnMalformedNull flags nothing downstream). One that selects the field itself (`x.Rank > 1 ? -1 : x.Rank`, DefaultOnMalformedMissing) is MISSING there instead:
             // the key part carries a missing marker (MarksMissing; a lone `$group` `_id` sub-key would answer null for MISSING) and the flatten restores MISSING from it, so missing
@@ -1200,7 +1196,12 @@ internal static partial class NativeGroupByBinder
 
             // ThrowsOnNull carries over: the deduped value is the same possibly-null value, read back from "_id.<alias>" by the flatten and by operators over the Distinct (DistinctAliasScope).
             keyParts.Add(new MongoGroupingKeyPart(projection.Alias, projection.ServerExpression, projection.ThrowsOnNull, marksMissing));
-            var keyRef = new MongoElementRefExpression("_id." + projection.Alias, projection.Expression.Type);
+            var isTimeOfDay = MongoDatePartExpression.IsTimeOfDay(projection.Expression);
+            // The marker's $cond would lose that the value is a TimeOfDay.
+            if (isTimeOfDay && marksMissing)
+                return false;
+
+            var keyRef = new MongoElementRefExpression("_id." + projection.Alias, projection.Expression.Type, isTimeOfDay: isTimeOfDay);
             flatten.Add(new MongoProjection(projection.Alias,
                 marksMissing
                     ? new MongoConditionalExpression(
@@ -1322,7 +1323,8 @@ internal static partial class NativeGroupByBinder
         static MongoExpression ReadKeyPartAlias(MongoGroupingKeyPart part)
             => part.FieldRef is MongoFieldExpression field
                 ? new MongoFieldExpression(field.Property, part.Name!)
-                : new MongoElementRefExpression(part.Name!, part.FieldRef.Type);
+                : new MongoElementRefExpression(
+                    part.Name!, part.FieldRef.Type, isTimeOfDay: MongoDatePartExpression.IsTimeOfDay(part.FieldRef));
     }
 
     /// <summary>
@@ -1354,7 +1356,9 @@ internal static partial class NativeGroupByBinder
         if (keyPart.FieldRef is MongoFieldExpression keyField && !convertsStoredNumber && !StoredSerialization.HasDefaultKeySerialization(keyField.Property))
             return false;
 
-        MongoExpression operand = new MongoElementRefExpression(keyPart.Name, keyPart.FieldRef.Type, throwsOnNull: keyPart.ThrowsOnNull);
+        MongoExpression operand = new MongoElementRefExpression(
+            keyPart.Name, keyPart.FieldRef.Type, throwsOnNull: keyPart.ThrowsOnNull,
+            isTimeOfDay: MongoDatePartExpression.IsTimeOfDay(keyPart.FieldRef));
         if (convertsStoredNumber)
             operand = new MongoConvertExpression(operand, keyPart.FieldRef.Type);
 

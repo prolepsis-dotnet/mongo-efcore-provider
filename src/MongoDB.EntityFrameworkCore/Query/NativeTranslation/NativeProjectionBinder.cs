@@ -1574,7 +1574,7 @@ internal static class NativeProjectionBinder
             return true;
         }
 
-        // `x.When.TimeOfDay`: only ever a whole projection leaf (MongoDatePart.TimeOfDay), read back through BsonSerializerFactory.TimeOfDayMillisecondsSerializer.
+        // `x.When.TimeOfDay`: only ever a whole projection leaf (MongoDatePart.TimeOfDay).
         if (translator.TryTranslateTimeOfDayLeaf(leafExpression, out var timeOfDay))
         {
             result = timeOfDay;

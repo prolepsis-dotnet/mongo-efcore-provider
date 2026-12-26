@@ -367,13 +367,16 @@ internal static partial class MongoAggregationExpressionRenderer
             // A DateOnly is stored as midnight UTC.
             MongoDatePart.Date or MongoDatePart.CalendarDate
                 => new BsonDocument("$dateTrunc", new BsonDocument { { "date", operand }, { "unit", "day" } }),
-            // The driver's shape: milliseconds since midnight, read back through
-            // BsonSerializerFactory.TimeOfDayMillisecondsSerializer.
-            MongoDatePart.TimeOfDay => new BsonDocument("$dateDiff", new BsonDocument
+            // Ticks since midnight, which is what the default TimeSpan serializer reads a number as.
+            MongoDatePart.TimeOfDay => new BsonDocument("$multiply", new BsonArray
             {
-                { "startDate", new BsonDocument("$dateTrunc", new BsonDocument { { "date", operand }, { "unit", "day" } }) },
-                { "endDate", operand },
-                { "unit", "millisecond" }
+                new BsonDocument("$dateDiff", new BsonDocument
+                {
+                    { "startDate", new BsonDocument("$dateTrunc", new BsonDocument { { "date", operand }, { "unit", "day" } }) },
+                    { "endDate", operand },
+                    { "unit", "millisecond" }
+                }),
+                new BsonInt64(TimeSpan.TicksPerMillisecond)
             }),
             _ => throw new NativeTranslationNotSupportedException($"Unhandled {nameof(MongoDatePart)} '{node.Part}'.")
         };

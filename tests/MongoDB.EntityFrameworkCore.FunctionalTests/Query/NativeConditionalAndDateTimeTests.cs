@@ -1,4 +1,4 @@
-/* Copyright 2023-present MongoDB Inc.
+﻿/* Copyright 2023-present MongoDB Inc.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -353,11 +353,11 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     private static List<TimeSpan> WhenTimes() => TimeRows.Select(r => r.When.TimeOfDay).ToList();
 
     [Fact]
-    public void TimeOfDay_projection_then_Distinct_declines()
+    public void TimeOfDay_projection_then_Distinct_matches_the_driver()
     {
-        var collection = SeedTimeRows(nameof(TimeOfDay_projection_then_Distinct_declines));
+        var collection = SeedTimeRows(nameof(TimeOfDay_projection_then_Distinct_matches_the_driver));
 
-        var result = NativeModeAssert.DeclinesCleanly(mode =>
+        var result = NativeModeAssert.NativeAndParity(mode =>
         {
             using var db = CreateTimeContext(collection, mode);
             return db.Entities.AsNoTracking().Select(x => x.When.TimeOfDay).Distinct().AsEnumerable().Order().ToList();
@@ -367,17 +367,68 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     }
 
     [Fact]
-    public void TimeOfDay_projection_then_terminal_Max_declines()
+    public void TimeOfDay_projection_then_terminal_Max_matches_the_driver()
     {
-        var collection = SeedTimeRows(nameof(TimeOfDay_projection_then_terminal_Max_declines));
+        var collection = SeedTimeRows(nameof(TimeOfDay_projection_then_terminal_Max_matches_the_driver));
 
-        var result = NativeModeAssert.DeclinesCleanly(mode =>
+        var result = NativeModeAssert.NativeAndParity(mode =>
         {
             using var db = CreateTimeContext(collection, mode);
             return new List<TimeSpan> { db.Entities.AsNoTracking().Select(x => x.When.TimeOfDay).Max() };
         });
 
         Assert.Equal(new List<TimeSpan> { WhenTimes().Max() }, result);
+    }
+
+    // Operators over the values of a projected Distinct read the server's milliseconds, not a TimeSpan's stored text.
+    [Fact]
+    public void TimeOfDay_Distinct_then_Max_and_Min_match_the_driver()
+    {
+        var collection = SeedTimeRows(nameof(TimeOfDay_Distinct_then_Max_and_Min_match_the_driver));
+
+        var result = NativeModeAssert.NativeAndParity(mode =>
+        {
+            using var db = CreateTimeContext(collection, mode);
+            return new List<TimeSpan>
+            {
+                db.Entities.AsNoTracking().Select(x => x.When.TimeOfDay).Distinct().Max(),
+                db.Entities.AsNoTracking().Select(x => x.When.TimeOfDay).Distinct().Min()
+            };
+        });
+
+        Assert.Equal(new List<TimeSpan> { WhenTimes().Max(), WhenTimes().Min() }, result);
+    }
+
+    [Fact]
+    public void TimeOfDay_member_Distinct_then_ordered_matches_the_driver()
+    {
+        var collection = SeedTimeRows(nameof(TimeOfDay_member_Distinct_then_ordered_matches_the_driver));
+
+        var result = NativeModeAssert.NativeAndParity(mode =>
+        {
+            using var db = CreateTimeContext(collection, mode);
+            return db.Entities.AsNoTracking().Select(x => new { T = x.When.TimeOfDay }).Distinct().OrderByDescending(a => a.T)
+                .AsEnumerable().Select(a => a.T).ToList();
+        });
+
+        Assert.Equal(WhenTimes().Distinct().OrderDescending().ToList(), result);
+    }
+
+    // A filter on the distinct values compares ticks with ticks, not with a TimeSpan's stored text.
+    [Fact]
+    public void TimeOfDay_member_Distinct_then_filtered_matches_the_driver()
+    {
+        var collection = SeedTimeRows(nameof(TimeOfDay_member_Distinct_then_filtered_matches_the_driver));
+        var noon = TimeSpan.FromHours(12);
+
+        var result = NativeModeAssert.NativeAndParity(mode =>
+        {
+            using var db = CreateTimeContext(collection, mode);
+            return db.Entities.AsNoTracking().Select(x => new { T = x.When.TimeOfDay }).Distinct().Where(a => a.T > noon)
+                .AsEnumerable().Select(a => a.T).Order().ToList();
+        });
+
+        Assert.Equal(WhenTimes().Where(t => t > noon).Distinct().Order().ToList(), result);
     }
 
     // NativeOnly only: the Native/DriverLinq fallback for a GroupBy over a projected member crashes in EF's shaper
@@ -406,6 +457,25 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
         });
 
         Assert.Equal(WhenTimes().Distinct().Order().ToList(), result);
+    }
+
+    [Fact]
+    public void TimeOfDay_projections_combined_by_Union_then_Max_match_the_driver()
+    {
+        var collection = SeedTimeRows(nameof(TimeOfDay_projections_combined_by_Union_then_Max_match_the_driver));
+
+        var result = NativeModeAssert.NativeAndParity(mode =>
+        {
+            using var db = CreateTimeContext(collection, mode);
+            return new List<TimeSpan>
+            {
+                db.Entities.AsNoTracking().Where(x => x.Label != "a").Select(x => x.When.TimeOfDay)
+                    .Union(db.Entities.AsNoTracking().Where(x => x.Label != "d").Select(x => x.When.TimeOfDay))
+                    .Max()
+            };
+        });
+
+        Assert.Equal(new List<TimeSpan> { WhenTimes().Max() }, result);
     }
 
     // The two operands store the alias differently (milliseconds vs. the TimeSpan property's own string form).
