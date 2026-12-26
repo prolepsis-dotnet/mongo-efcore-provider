@@ -1014,6 +1014,9 @@ internal sealed partial class MongoExpressionTranslator
 
             case MethodCallExpression call when TryMatchContainsMethod(call, out var collectionExpr, out var itemExpr):
             {
+                if (TryTranslateDateTimeOffsetContains(collectionExpr, itemExpr, out var offsetContains))
+                    return offsetContains;
+
                 // `ids.Contains((int)x.Id)`: the list has values of the type that is stored.
                 if (TryTranslateCastToStoredType(itemExpr, out var castProperty, out var castPath) is not null)
                 {
@@ -1244,12 +1247,13 @@ internal sealed partial class MongoExpressionTranslator
                     if (!elementTranslator.TryTranslate(elementLambda.Body, out translated))
                         return null;
 
-                    // $elemMatch can't convert a number that is stored as a string either, or read the clock.
-                    if (elementTranslator._convertsStoredNumber || elementTranslator._readsClock)
+                    // $elemMatch can't convert a number that is stored as a string either, read the clock, or compare two instants.
+                    if (elementTranslator._convertsStoredNumber || elementTranslator._readsClock || elementTranslator._comparesStoredInstant)
                     {
                         inAggregationScope = true;
                         _convertsStoredNumber |= elementTranslator._convertsStoredNumber;
                         _readsClock |= elementTranslator._readsClock;
+                        _comparesStoredInstant |= elementTranslator._comparesStoredInstant;
                         if (!TryCreateElementPredicateTranslator(elementLambda, elementType, out elementTranslator, out _))
                             return null;
                     }
@@ -1527,6 +1531,9 @@ internal sealed partial class MongoExpressionTranslator
 
         if (TryTranslateClockOffsetComparison(left, right, nodeType, out var clockOffsetComparison))
             return clockOffsetComparison;
+
+        if (TryTranslateDateTimeOffsetComparison(left, right, nodeType, out var offsetComparison))
+            return offsetComparison;
 
         // Entity-typed operand vs literal null (`c == null`, owned `b.Address == null`). Only a literal null: a captured
         // entity instance has no BsonValue mapping and must decline to driver-LINQ. Both sides are resolved
