@@ -689,7 +689,7 @@ Gears.{ "$project" : { "_v" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$L
 
         AssertMql(
             """
-Gears.{ "$project" : { "_v" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$LeaderNickname", null] }, null] }, "then" : { "$eq" : ["$LeaderNickname", "$LeaderNickname"] }, "else" : { "$literal" : null } } }, "_id" : 0 } }
+Gears.{ "$project" : { "_v" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$LeaderNickname", null] }, null] }, "then" : { "$eq" : [{ "$ifNull" : ["$LeaderNickname", null] }, { "$ifNull" : ["$LeaderNickname", null] }] }, "else" : { "$literal" : null } } }, "_id" : 0 } }
 """);
     }
 
@@ -987,7 +987,7 @@ Gears.{ "$unionWith" : { "coll" : "Gears", "pipeline" : [] } }, { "$count" : "v"
 
         AssertMql(
             """
-Gears.{ "$project" : { "_v" : "$_id.Nickname", "_id" : 0 } }, { "$unionWith" : { "coll" : "Gears", "pipeline" : [{ "$project" : { "_v" : "$FullName", "_id" : 0 } }] } }, { "$count" : "v" }
+Gears.{ "$project" : { "_v" : { "$ifNull" : ["$_id.Nickname", null] }, "_id" : 0 } }, { "$unionWith" : { "coll" : "Gears", "pipeline" : [{ "$project" : { "_v" : { "$ifNull" : ["$FullName", null] }, "_id" : 0 } }] } }, { "$count" : "v" }
 """);
     }
 
@@ -997,7 +997,7 @@ Gears.{ "$project" : { "_v" : "$_id.Nickname", "_id" : 0 } }, { "$unionWith" : {
 
         AssertMql(
             """
-Gears.{ "$project" : { "Gear" : "$$ROOT", "Name" : "$_id.Nickname", "_id" : 0 } }, { "$unionWith" : { "coll" : "Gears", "pipeline" : [{ "$project" : { "Gear" : "$$ROOT", "Name" : "$FullName", "_id" : 0 } }] } }, { "$count" : "v" }
+Gears.{ "$project" : { "Gear" : "$$ROOT", "Name" : { "$ifNull" : ["$_id.Nickname", null] }, "_id" : 0 } }, { "$unionWith" : { "coll" : "Gears", "pipeline" : [{ "$project" : { "Gear" : "$$ROOT", "Name" : { "$ifNull" : ["$FullName", null] }, "_id" : 0 } }] } }, { "$count" : "v" }
 """);
     }
 
@@ -3366,7 +3366,7 @@ Gears.{ "$lookup" : { "from" : "Weapons", "localField" : "FullName", "foreignFie
 
         AssertMql(
             """
-Gears.{ "$set" : { "__sort0" : { "$in" : ["$_id.Nickname", { "$literal" : [] }] } } }, { "$sort" : { "__sort0" : -1 } }, { "$unset" : ["__sort0"] }, { "$lookup" : { "from" : "Weapons", "localField" : "FullName", "foreignField" : "OwnerFullName", "as" : "_lookup_Weapon_OwnerFullName_FullName" } }, { "$project" : { "Nickname" : "$_id.Nickname", "Weapons" : "$_lookup_Weapon_OwnerFullName_FullName", "_id" : 0 } }
+Gears.{ "$set" : { "__sort0" : { "$in" : [{ "$ifNull" : ["$_id.Nickname", null] }, { "$literal" : [] }] } } }, { "$sort" : { "__sort0" : -1 } }, { "$unset" : ["__sort0"] }, { "$lookup" : { "from" : "Weapons", "localField" : "FullName", "foreignField" : "OwnerFullName", "as" : "_lookup_Weapon_OwnerFullName_FullName" } }, { "$project" : { "Nickname" : "$_id.Nickname", "Weapons" : "$_lookup_Weapon_OwnerFullName_FullName", "_id" : 0 } }
 """);
     }
 
@@ -4423,7 +4423,7 @@ Gears.{ "$match" : { "$expr" : false } }
 
         AssertMql(
             """
-Gears.{ "$set" : { "__sort0" : { "$in" : ["$_id.SquadId", { "$literal" : [] }] } } }, { "$sort" : { "__sort0" : 1 } }, { "$unset" : ["__sort0"] }
+Gears.{ "$set" : { "__sort0" : { "$in" : [{ "$ifNull" : ["$_id.SquadId", null] }, { "$literal" : [] }] } } }, { "$sort" : { "__sort0" : 1 } }, { "$unset" : ["__sort0"] }
 """);
     }
 
@@ -4689,7 +4689,7 @@ LocustLeaders.{ "$match" : { "ThreatLevel" : { "$gte" : 5 } } }
 
         AssertMql(
             """
-LocustLeaders.{ "$match" : { "$expr" : { "$lte" : [{ "$toLong" : "$ThreatLevel" }, { "$add" : [5, { "$toLong" : "$ThreatLevel" }] }] } } }
+LocustLeaders.{ "$match" : { "$expr" : { "$and" : [{ "$gt" : [{ "$toLong" : "$ThreatLevel" }, null] }, { "$lte" : [{ "$toLong" : "$ThreatLevel" }, { "$add" : [5, { "$toLong" : "$ThreatLevel" }] }] }] } } }
 """);
     }
 
@@ -4765,7 +4765,7 @@ Weapons.{ "$match" : { "AmmunitionType" : { "$eq" : 1 } } }
 
         AssertMql(
             """
-Gears.{ "$match" : { "$expr" : { "$eq" : [{ "$bitAnd" : [133, "$Rank"] }, "$Rank"] } } }
+Gears.{ "$match" : { "$expr" : { "$eq" : [{ "$bitAnd" : [133, "$Rank"] }, { "$ifNull" : ["$Rank", null] }] } } }
 """);
     }
 #else
@@ -5992,7 +5992,7 @@ Gears.{ "$match" : { "Rank" : { "$bitsAllSet" : 1 } } }
 """,
             //
             """
-Gears.{ "$match" : { "$expr" : { "$eq" : [{ "$bitAnd" : [2, "$Rank"] }, "$Rank"] } } }
+Gears.{ "$match" : { "$expr" : { "$eq" : [{ "$bitAnd" : [2, "$Rank"] }, { "$ifNull" : ["$Rank", null] }] } } }
 """);
     }
 #endif

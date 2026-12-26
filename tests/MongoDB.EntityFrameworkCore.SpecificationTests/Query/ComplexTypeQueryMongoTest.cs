@@ -390,7 +390,7 @@ Customer.{ "$match" : { "_id" : { "$eq" : 1 } } }, { "$unionWith" : { "coll" : "
 
         AssertMql(
 """
-Customer.{ "$project" : { "_v" : "$ShippingAddress.AddressLine1", "_id" : 0 } }, { "$unionWith" : { "coll" : "Customer", "pipeline" : [{ "$project" : { "_v" : "$BillingAddress.AddressLine1", "_id" : 0 } }] } }
+Customer.{ "$project" : { "_v" : { "$ifNull" : ["$ShippingAddress.AddressLine1", null] }, "_id" : 0 } }, { "$unionWith" : { "coll" : "Customer", "pipeline" : [{ "$project" : { "_v" : { "$ifNull" : ["$BillingAddress.AddressLine1", null] }, "_id" : 0 } }] } }
 """);
     }
 
@@ -400,7 +400,7 @@ Customer.{ "$project" : { "_v" : "$ShippingAddress.AddressLine1", "_id" : 0 } },
 
         AssertMql(
 """
-Customer.{ "$project" : { "_v" : "$ShippingAddress.AddressLine1", "_id" : 0 } }, { "$unionWith" : { "coll" : "Customer", "pipeline" : [{ "$project" : { "_v" : "$BillingAddress.AddressLine1", "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
+Customer.{ "$project" : { "_v" : { "$ifNull" : ["$ShippingAddress.AddressLine1", null] }, "_id" : 0 } }, { "$unionWith" : { "coll" : "Customer", "pipeline" : [{ "$project" : { "_v" : { "$ifNull" : ["$BillingAddress.AddressLine1", null] }, "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
 """);
     }
 
@@ -649,7 +649,7 @@ ValuedCustomer.{ "$match" : { "_id" : { "$eq" : 1 } } }, { "$unionWith" : { "col
 
         AssertMql(
 """
-ValuedCustomer.{ "$project" : { "_v" : "$ShippingAddress.AddressLine1", "_id" : 0 } }, { "$unionWith" : { "coll" : "ValuedCustomer", "pipeline" : [{ "$project" : { "_v" : "$BillingAddress.AddressLine1", "_id" : 0 } }] } }
+ValuedCustomer.{ "$project" : { "_v" : { "$ifNull" : ["$ShippingAddress.AddressLine1", null] }, "_id" : 0 } }, { "$unionWith" : { "coll" : "ValuedCustomer", "pipeline" : [{ "$project" : { "_v" : { "$ifNull" : ["$BillingAddress.AddressLine1", null] }, "_id" : 0 } }] } }
 """);
     }
 
@@ -659,7 +659,7 @@ ValuedCustomer.{ "$project" : { "_v" : "$ShippingAddress.AddressLine1", "_id" : 
 
         AssertMql(
 """
-ValuedCustomer.{ "$project" : { "_v" : "$ShippingAddress.AddressLine1", "_id" : 0 } }, { "$unionWith" : { "coll" : "ValuedCustomer", "pipeline" : [{ "$project" : { "_v" : "$BillingAddress.AddressLine1", "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
+ValuedCustomer.{ "$project" : { "_v" : { "$ifNull" : ["$ShippingAddress.AddressLine1", null] }, "_id" : 0 } }, { "$unionWith" : { "coll" : "ValuedCustomer", "pipeline" : [{ "$project" : { "_v" : { "$ifNull" : ["$BillingAddress.AddressLine1", null] }, "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
 """);
     }
 

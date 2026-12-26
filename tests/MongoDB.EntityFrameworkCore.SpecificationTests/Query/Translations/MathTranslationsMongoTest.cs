@@ -204,8 +204,8 @@ public class MathTranslationsMongoTest : MathTranslationsTestBase<MongoBasicType
 
         AssertMql(
             """
-            BasicTypesEntities.{ "$match" : { "$and" : [{ "$expr" : { "$gt" : [{ "$pow" : ["$Float", 2.0] }, 73.0] } }, { "$expr" : { "$lt" : [{ "$pow" : ["$Float", 2.0] }, 74.0] } }] } }
-            """);
+BasicTypesEntities.{ "$match" : { "$and" : [{ "$expr" : { "$gt" : [{ "$pow" : ["$Float", 2.0] }, 73.0] } }, { "$expr" : { "$and" : [{ "$gt" : [{ "$pow" : ["$Float", 2.0] }, null] }, { "$lt" : [{ "$pow" : ["$Float", 2.0] }, 74.0] }] } }] } }
+""");
     }
     public override async Task Round_decimal()
     {
@@ -617,8 +617,8 @@ BasicTypesEntities.{ "$project" : { "_v" : { "$switch" : { "branches" : [{ "case
 
         AssertMql(
             """
-            BasicTypesEntities.{ "$match" : { "$expr" : { "$eq" : [{ "$max" : ["$Int", { "$subtract" : ["$Short", 3] }] }, "$Int"] } } }
-            """);
+BasicTypesEntities.{ "$match" : { "$expr" : { "$eq" : [{ "$max" : ["$Int", { "$subtract" : ["$Short", 3] }] }, { "$ifNull" : ["$Int", null] }] } } }
+""");
     }
 
     public override async Task Max_nested()
@@ -636,8 +636,8 @@ BasicTypesEntities.{ "$project" : { "_v" : { "$switch" : { "branches" : [{ "case
 
         AssertMql(
             """
-            BasicTypesEntities.{ "$match" : { "$expr" : { "$eq" : [{ "$max" : [{ "$subtract" : ["$Short", 3] }, { "$max" : ["$Int", 1] }] }, "$Int"] } } }
-            """);
+BasicTypesEntities.{ "$match" : { "$expr" : { "$eq" : [{ "$max" : [{ "$subtract" : ["$Short", 3] }, { "$max" : ["$Int", 1] }] }, { "$ifNull" : ["$Int", null] }] } } }
+""");
     }
 
     public override async Task Max_nested_twice()
@@ -655,8 +655,8 @@ BasicTypesEntities.{ "$project" : { "_v" : { "$switch" : { "branches" : [{ "case
 
         AssertMql(
             """
-            BasicTypesEntities.{ "$match" : { "$expr" : { "$eq" : [{ "$max" : [{ "$max" : [1, { "$max" : ["$Int", 2] }] }, { "$subtract" : ["$Short", 3] }] }, "$Int"] } } }
-            """);
+BasicTypesEntities.{ "$match" : { "$expr" : { "$eq" : [{ "$max" : [{ "$max" : [1, { "$max" : ["$Int", 2] }] }, { "$subtract" : ["$Short", 3] }] }, { "$ifNull" : ["$Int", null] }] } } }
+""");
     }
 
     public override async Task Min()
@@ -674,8 +674,8 @@ BasicTypesEntities.{ "$project" : { "_v" : { "$switch" : { "branches" : [{ "case
 
         AssertMql(
             """
-            BasicTypesEntities.{ "$match" : { "$expr" : { "$eq" : [{ "$min" : ["$Int", { "$add" : ["$Short", 3] }] }, "$Int"] } } }
-            """);
+BasicTypesEntities.{ "$match" : { "$expr" : { "$eq" : [{ "$min" : ["$Int", { "$add" : ["$Short", 3] }] }, { "$ifNull" : ["$Int", null] }] } } }
+""");
     }
 
     public override async Task Min_nested()
@@ -693,8 +693,8 @@ BasicTypesEntities.{ "$project" : { "_v" : { "$switch" : { "branches" : [{ "case
 
         AssertMql(
             """
-            BasicTypesEntities.{ "$match" : { "$expr" : { "$eq" : [{ "$min" : [{ "$add" : ["$Short", 3] }, { "$min" : ["$Int", 99999] }] }, "$Int"] } } }
-            """);
+BasicTypesEntities.{ "$match" : { "$expr" : { "$eq" : [{ "$min" : [{ "$add" : ["$Short", 3] }, { "$min" : ["$Int", 99999] }] }, { "$ifNull" : ["$Int", null] }] } } }
+""");
     }
 
     public override async Task Min_nested_twice()
@@ -712,8 +712,8 @@ BasicTypesEntities.{ "$project" : { "_v" : { "$switch" : { "branches" : [{ "case
 
         AssertMql(
             """
-            BasicTypesEntities.{ "$match" : { "$expr" : { "$eq" : [{ "$min" : [{ "$min" : [99999, { "$min" : ["$Int", 99998] }] }, { "$add" : ["$Short", 3] }] }, "$Int"] } } }
-            """);
+BasicTypesEntities.{ "$match" : { "$expr" : { "$eq" : [{ "$min" : [{ "$min" : [99999, { "$min" : ["$Int", 99998] }] }, { "$add" : ["$Short", 3] }] }, { "$ifNull" : ["$Int", null] }] } } }
+""");
     }
     public override async Task Degrees()
     {

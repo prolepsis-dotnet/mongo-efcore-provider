@@ -823,8 +823,8 @@ Customers.{ "$match" : { } }
 
         AssertMql(
             """
-            Customers.{ "$match" : { "$expr" : { "$eq" : ["$City", "$City"] } } }
-            """);
+Customers.{ "$match" : { "$expr" : { "$eq" : [{ "$ifNull" : ["$City", null] }, { "$ifNull" : ["$City", null] }] } } }
+""");
     }
 
     public override async Task Where_in_optimization_multiple(bool async)

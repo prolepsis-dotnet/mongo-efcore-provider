@@ -1246,7 +1246,7 @@ JsonEntitiesBasic.{ "$project" : { "_v" : { "$ifNull" : [{ "$let" : { "vars" : {
 
         AssertMql(
             """
-JsonEntitiesBasic.{ "$match" : { "$expr" : { "$ne" : ["$OwnedReferenceRoot.Number", { "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$OwnedReferenceRoot.Name", null] }, null] }, "then" : null, "else" : { "$strLenCP" : "$OwnedReferenceRoot.Name" } } }] } } }, { "$project" : { "Name" : "$Name", "_id" : 0 } }
+JsonEntitiesBasic.{ "$match" : { "$expr" : { "$ne" : [{ "$ifNull" : ["$OwnedReferenceRoot.Number", null] }, { "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$OwnedReferenceRoot.Name", null] }, null] }, "then" : null, "else" : { "$strLenCP" : "$OwnedReferenceRoot.Name" } } }] } } }, { "$project" : { "Name" : "$Name", "_id" : 0 } }
 """);
     }
 
@@ -1256,7 +1256,7 @@ JsonEntitiesBasic.{ "$match" : { "$expr" : { "$ne" : ["$OwnedReferenceRoot.Numbe
 
         AssertMql(
             """
-JsonEntitiesBasic.{ "$match" : { "$expr" : { "$ne" : ["$OwnedReferenceRoot.Name", "$OwnedReferenceRoot.OwnedReferenceBranch.OwnedReferenceLeaf.SomethingSomething"] } } }, { "$project" : { "Name" : "$Name", "_id" : 0 } }
+JsonEntitiesBasic.{ "$match" : { "$expr" : { "$ne" : [{ "$ifNull" : ["$OwnedReferenceRoot.Name", null] }, { "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.OwnedReferenceLeaf.SomethingSomething", null] }] } } }, { "$project" : { "Name" : "$Name", "_id" : 0 } }
 """);
     }
 

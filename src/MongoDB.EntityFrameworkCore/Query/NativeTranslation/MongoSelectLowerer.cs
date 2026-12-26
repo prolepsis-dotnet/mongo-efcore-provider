@@ -448,7 +448,7 @@ internal sealed class MongoSelectLowerer
     {
         if (operand.Grouping is { } grouping)
             stages.Add(new MongoGroupStage(grouping));
-        stages.Add(new MongoProjectStage(operand.Projection));
+        stages.Add(new MongoProjectStage(operand.Projection, missingAsNull: true));
         AppendSelectOpStages(operand.PostGroupOps, stages, sortFields);
     }
 
