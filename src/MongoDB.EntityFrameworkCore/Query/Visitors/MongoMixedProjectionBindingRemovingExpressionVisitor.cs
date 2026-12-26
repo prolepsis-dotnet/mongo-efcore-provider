@@ -799,7 +799,7 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
                         (call.Method.Name == nameof(string.Replace) ? call.Arguments.Take(1) : call.Arguments)
                         .SelectMany(NullForcingReads)),
                 MethodCallExpression { Object: { } receiver, Method.Name: nameof(ToString), Arguments.Count: 0 }
-                    when receiver.Type.IsValueType
+                    when receiver.Type.IsValueType && !receiver.Type.IsNullableValueType()
                     => NullForcingReads(receiver),
                 UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked
                     or ExpressionType.Negate or ExpressionType.NegateChecked or ExpressionType.UnaryPlus } unary

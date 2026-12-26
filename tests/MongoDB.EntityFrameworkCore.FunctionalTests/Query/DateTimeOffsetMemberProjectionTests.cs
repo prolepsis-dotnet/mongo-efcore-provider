@@ -207,7 +207,7 @@ public class DateTimeOffsetMemberProjectionTests(TemporaryDatabaseFixture databa
             new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
         });
 
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.DriverLinq)]
+    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.DriverLinq), InlineData(MongoQueryProvider.NativeOnly)]
     public void Select_DateTimeOffset_ToString_matches_client_evaluation(MongoQueryProvider mode)
     {
         using var db = CreateModeContext(mode, $"{nameof(Select_DateTimeOffset_ToString_matches_client_evaluation)}_{mode}");
@@ -217,7 +217,7 @@ public class DateTimeOffsetMemberProjectionTests(TemporaryDatabaseFixture databa
         Assert.Equal(TestValue.ToString(), result);
     }
 
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.DriverLinq)]
+    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.DriverLinq), InlineData(MongoQueryProvider.NativeOnly)]
     public void Select_DateTimeOffset_ToString_format_matches_client_evaluation(MongoQueryProvider mode)
     {
         using var db = CreateModeContext(mode, $"{nameof(Select_DateTimeOffset_ToString_format_matches_client_evaluation)}_{mode}");
@@ -227,7 +227,7 @@ public class DateTimeOffsetMemberProjectionTests(TemporaryDatabaseFixture databa
         Assert.Equal(TestValue.ToString("o"), result);
     }
 
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.DriverLinq)]
+    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.DriverLinq), InlineData(MongoQueryProvider.NativeOnly)]
     public void Select_optional_DateTimeOffset_Value_ToString_matches_client_evaluation(MongoQueryProvider mode)
     {
         using var db = CreateModeContext(mode, $"{nameof(Select_optional_DateTimeOffset_Value_ToString_matches_client_evaluation)}_{mode}");
@@ -237,7 +237,7 @@ public class DateTimeOffsetMemberProjectionTests(TemporaryDatabaseFixture databa
         Assert.Equal(TestValue.ToString(), result);
     }
 
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.DriverLinq)]
+    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.DriverLinq), InlineData(MongoQueryProvider.NativeOnly)]
     public void Select_DateTimeOffset_ToString_in_anonymous_projection_matches_client_evaluation(MongoQueryProvider mode)
     {
         using var db = CreateModeContext(mode, $"{nameof(Select_DateTimeOffset_ToString_in_anonymous_projection_matches_client_evaluation)}_{mode}");
@@ -257,12 +257,19 @@ public class DateTimeOffsetMemberProjectionTests(TemporaryDatabaseFixture databa
         Assert.Throws<InvalidOperationException>(() => db.Entities.Where(e => e.DateTimeOffset.ToString() == expected).ToList());
     }
 
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.DriverLinq)]
-    public void Select_DateTimeOffset_ToString_consumed_by_server_computation_throws(MongoQueryProvider mode)
+    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.DriverLinq), InlineData(MongoQueryProvider.NativeOnly)]
+    public void Select_length_of_DateTimeOffset_ToString_never_reads_bson_json(MongoQueryProvider mode)
     {
-        using var db = CreateModeContext(mode, $"{nameof(Select_DateTimeOffset_ToString_consumed_by_server_computation_throws)}_{mode}");
+        using var db = CreateModeContext(mode, $"{nameof(Select_length_of_DateTimeOffset_ToString_never_reads_bson_json)}_{mode}");
 
-        Assert.Throws<InvalidOperationException>(() => db.Entities.Select(e => e.DateTimeOffset.ToString().Length).Single());
+        if (mode == MongoQueryProvider.DriverLinq)
+        {
+            Assert.Throws<InvalidOperationException>(() => db.Entities.Select(e => e.DateTimeOffset.ToString().Length).Single());
+            return;
+        }
+
+        // The client evaluates a final Select over the typed read.
+        Assert.Equal(TestValue.ToString().Length, db.Entities.Select(e => e.DateTimeOffset.ToString().Length).Single());
     }
 
     // A boxed receiver (`((object)x.Dto).ToString()`) is the same call: evaluated client-side over the typed read

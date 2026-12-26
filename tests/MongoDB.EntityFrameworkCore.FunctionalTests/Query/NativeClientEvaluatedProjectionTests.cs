@@ -20,6 +20,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
@@ -47,6 +48,8 @@ public class NativeClientEvaluatedProjectionTests(TemporaryDatabaseFixture datab
         public string Nickname { get; set; } = "";
         public string? LeaderNickname { get; set; }
         public Difficulty Difficulty { get; set; }
+        public int? Rank { get; set; }
+        public Guid? Key { get; set; }
         public Address Address { get; set; } = new();
         public List<Post> Posts { get; set; } = [];
     }
@@ -67,7 +70,34 @@ public class NativeClientEvaluatedProjectionTests(TemporaryDatabaseFixture datab
         public string Heading { get; set; } = "";
     }
 
+    private class Squad
+    {
+        public int Id { get; set; }
+        public string Name { get; set; } = "";
+        public Guid Code { get; set; }
+    }
+
+    private class Soldier
+    {
+        public int Id { get; set; }
+        public int SquadId { get; set; }
+        public Squad Squad { get; set; } = null!;
+    }
+
+    private class SquadContext(DbContextOptions options, string prefix) : DbContext(options)
+    {
+        public DbSet<Soldier> Soldiers { get; set; } = null!;
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<Soldier>().ToCollection(prefix + "Soldiers");
+            modelBuilder.Entity<Squad>().ToCollection(prefix + "Squads");
+        }
+    }
+
     private record Pair(string First, string Second);
+
+    private static readonly Guid SomeKey = Guid.Parse("0f8fad5b-d9cb-469f-a165-70867728950e");
 
     private static string ClientMethod(Gear gear, string name) => gear.Nickname + ":" + name;
 
@@ -82,6 +112,7 @@ public class NativeClientEvaluatedProjectionTests(TemporaryDatabaseFixture datab
             {
                 { "_id", ObjectId.GenerateNewId() }, { "Order", 1 }, { "FullName", "Augustus Cole" }, { "Nickname", "Cole" },
                 { "LeaderNickname", "Marcus" }, { "Difficulty", "Unknown" },
+                { "Rank", 3 }, { "Key", new BsonBinaryData(SomeKey, GuidRepresentation.Standard) },
                 { "Address", new BsonDocument("AddressLine", "1 First Street") },
                 { "Posts", new BsonArray { new BsonDocument("Heading", "a"), new BsonDocument("Heading", "b") } }
             },
@@ -89,6 +120,7 @@ public class NativeClientEvaluatedProjectionTests(TemporaryDatabaseFixture datab
             {
                 { "_id", ObjectId.GenerateNewId() }, { "Order", 2 }, { "FullName", "Dominic Santiago" }, { "Nickname", "Dom" },
                 { "LeaderNickname", BsonNull.Value }, { "Difficulty", "Hard" },
+                { "Rank", BsonNull.Value }, { "Key", BsonNull.Value },
                 { "Address", new BsonDocument("AddressLine", "2 Second Street") },
                 { "Posts", new BsonArray { new BsonDocument("Heading", "c") } }
             }
@@ -222,6 +254,53 @@ public class NativeClientEvaluatedProjectionTests(TemporaryDatabaseFixture datab
         using var db = CreateContext();
 
         Assert.Equal(["a", "c"], db.Entities.OrderBy(g => g.Order).Select(g => g.Posts.First().Heading).ToList());
+    }
+
+    // ToString() of a value is consumed by another step, which the server has no form for (#289).
+    [Fact]
+    public void Length_of_ToString()
+    {
+        using var db = CreateContext();
+
+        Assert.Equal([4, 3], Gears(db).Select(g => g.Nickname.ToString().Length).ToList());
+        Assert.Equal([7, 4], Gears(db).Select(g => g.Difficulty.ToString().Length).ToList());
+        Assert.Equal([36, 0], Gears(db).Select(g => g.Key.ToString()!.Length).ToList());
+        Assert.Equal([1, 0], Gears(db).Select(g => new { L = g.Rank.ToString()!.Length }).ToList().Select(r => r.L));
+    }
+
+    // A null value type has a text, the empty one, unlike a null reference.
+    [Fact]
+    public void Step_over_ToString_of_a_null_value()
+    {
+        using var db = CreateContext();
+
+        Assert.Equal(["0F8FAD5B-D9CB-469F-A165-70867728950E", ""],
+            Gears(db).Select(g => g.Key.ToString()!.ToUpper()).ToList());
+        Assert.Equal(["3", ""], Gears(db).Select(g => g.Rank.ToString()!.Substring(0)).ToList());
+        Assert.Equal(["0f8f", ""],
+            Gears(db).Select(g => new { g, S = g.Key.ToString()!.Replace("0f8fad5b-d9cb-469f-a165-70867728950e", "0f8f") })
+                .ToList().Select(r => r.S));
+    }
+
+    // The same over an entity that the query joins.
+    [Fact]
+    public void ToString_of_a_value_of_a_referenced_entity()
+    {
+        var prefix = TemporaryDatabaseFixtureBase.CreateCollectionName("ClientProjection") + Guid.NewGuid().ToString("N")[..8];
+        var options = new DbContextOptionsBuilder()
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName,
+                b => b.UseQueryProvider(MongoQueryProvider.NativeOnly))
+            .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
+            .Options;
+        using var db = new SquadContext(options, prefix);
+        db.Add(new Soldier { Id = 1, SquadId = 1, Squad = new Squad { Id = 1, Name = "Delta", Code = SomeKey } });
+        db.SaveChanges();
+        var soldiers = db.Soldiers.AsNoTracking();
+
+        Assert.Equal([5], soldiers.Select(s => s.Squad.Name.ToString().Length).ToList());
+        Assert.Equal(["0f8fad5bd9cb469fa16570867728950e"], soldiers.Select(s => s.Squad.Code.ToString("N")).ToList());
+        Assert.Equal([36], soldiers.Select(s => s.Squad.Code.ToString().Length).ToList());
+        Assert.Equal(["a" + SomeKey], soldiers.Select(s => "a" + s.Squad.Code.ToString()).ToList());
     }
 
     // The current date and time is the server's (#281), so what the server can't compute from it is refused, not evaluated here.

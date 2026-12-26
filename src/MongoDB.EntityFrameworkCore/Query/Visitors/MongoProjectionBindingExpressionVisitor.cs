@@ -700,6 +700,12 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
             return entityType;
         }
 
+        // What the mixed reader sees of a joined entity: its access into the document.
+        if (source is ObjectAccessExpression access)
+        {
+            return access.Navigation?.TargetEntityType ?? access.EntityType;
+        }
+
         var (owner, navigationName) = source switch
         {
             MemberExpression { Expression: { } memberOwner } member => (memberOwner, member.Member.Name),
@@ -760,7 +766,8 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                     when !call.Method.IsGenericMethod
                          && (call.Method.DeclaringType == typeof(string)
                              || call.Method.DeclaringType == typeof(Math)
-                             || call.Method.DeclaringType?.IsValueType == true):
+                             || call.Method.DeclaringType?.IsValueType == true
+                             || IsOverriddenToString(call)):
                     return base.Visit(node);
 
                 default:
@@ -768,6 +775,11 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                     return node;
             }
         }
+
+        // In an expression tree, a call of an override of ToString() names the method that object declares.
+        private static bool IsOverriddenToString(MethodCallExpression call)
+            => call is { Method.Name: nameof(ToString), Arguments.Count: 0, Object.Type: var type }
+               && (type == typeof(string) || type.IsValueType);
     }
 
     private static bool IsSimpleArithmeticLeaf(Expression expression)
