@@ -701,7 +701,7 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
 
     // The shapes whose date part is only in the final Select.
     private static readonly HashSet<string> EvaluatedOnTheClient =
-        ["Select_Hour", "Select_Date", "Select_Year_Month_Day", "Select_AddDays", "Nullable_Hour", "Anonymous_Select_Hour", "Owned_Hour"];
+        ["Select_Hour", "Select_Date", "Select_Year_Month_Day", "Select_AddDays", "Nullable_Hour", "Navigation_Hour", "Anonymous_Select_Hour", "Owned_Hour"];
 
     // The outcome this fix chooses (D2): decline, not render. The client evaluates a final Select; for the others, Native falls back to driver-LINQ, which throws.
     [Theory]

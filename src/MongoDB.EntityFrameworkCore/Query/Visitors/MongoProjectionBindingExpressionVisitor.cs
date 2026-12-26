@@ -633,8 +633,9 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
         => expression switch
            {
                BinaryExpression or ConditionalExpression or UnaryExpression => true,
-               // A ToString() call that nothing consumes is left to the default walk, which applies it to the bound receiver.
-               MethodCallExpression call => !IsPropertyRead(call) && !IsOverriddenToString(call),
+               // A ToString() that nothing consumes, and that only IsOverriddenToString admits, is left to the default
+               // walk, which applies it to the bound receiver.
+               MethodCallExpression call => !IsPropertyRead(call) && (IsClientMethod(call) || !IsOverriddenToString(call)),
                MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: { } receiver }
                    when Nullable.GetUnderlyingType(receiver.Type) is not null => false,
                MemberExpression member => !IsPropertyRead(member),
@@ -654,7 +655,13 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
             _ => false
         };
 
-    // In an expression tree, a call of an override of ToString() names the method that object declares.
+    private static bool IsClientMethod(MethodCallExpression call)
+        => !call.Method.IsGenericMethod
+           && (call.Method.DeclaringType == typeof(string)
+               || call.Method.DeclaringType == typeof(Math)
+               || call.Method.DeclaringType?.IsValueType == true);
+
+    // In an expression tree, a call of an override of ToString() can name the method that object declares.
     private static bool IsOverriddenToString(MethodCallExpression call)
         => call is { Method.Name: nameof(ToString), Arguments.Count: 0, Object.Type: var type }
            && (type == typeof(string) || type.IsValueType);
@@ -772,11 +779,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                 case MemberExpression { Expression: { } receiver }
                     when receiver.Type == typeof(string) || receiver.Type.IsValueType:
                 case MethodCallExpression call
-                    when !call.Method.IsGenericMethod
-                         && (call.Method.DeclaringType == typeof(string)
-                             || call.Method.DeclaringType == typeof(Math)
-                             || call.Method.DeclaringType?.IsValueType == true
-                             || acceptsConsumedToString && IsOverriddenToString(call)):
+                    when IsClientMethod(call) || acceptsConsumedToString && IsOverriddenToString(call):
                     return base.Visit(node);
 
                 default:

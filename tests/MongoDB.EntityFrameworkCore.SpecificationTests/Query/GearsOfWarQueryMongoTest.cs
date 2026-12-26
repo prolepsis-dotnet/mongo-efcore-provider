@@ -3919,8 +3919,12 @@ Missions.{ "$match" : { "$expr" : { "$gt" : ["$Timeline.DateTime", { "$dateAdd" 
 #if (EF10 || EF11)
     public override async Task Navigation_inside_interpolated_string_expanded(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Navigation_inside_interpolated_string_expanded(async), "Expression not supported");
+        await base.Navigation_inside_interpolated_string_expanded(async);
+
+        AssertMql(
+            """
+Weapons.{ "$lookup" : { "from" : "Weapons", "localField" : "SynergyWithId", "foreignField" : "_id", "as" : "_lookup_SynergyWith" } }, { "$set" : { "_lookup_SynergyWith" : { "$arrayElemAt" : ["$_lookup_SynergyWith", 0] } } }
+""");
     }
 #endif
 
@@ -7269,8 +7273,12 @@ Factions.{ "$lookup" : { "from" : "LocustLeaders", "let" : { "localField" : "$Co
 #if EF8 || EF9
     public override async Task Navigation_inside_interpolated_string_expanded(bool async)
     {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.TranslationFailedAsync(() => base.Navigation_inside_interpolated_string_expanded(async));
+        await base.Navigation_inside_interpolated_string_expanded(async);
+
+        AssertMql(
+            """
+Weapons.{ "$lookup" : { "from" : "Weapons", "localField" : "SynergyWithId", "foreignField" : "_id", "as" : "_lookup_SynergyWith" } }, { "$set" : { "_lookup_SynergyWith" : { "$arrayElemAt" : ["$_lookup_SynergyWith", 0] } } }
+""");
     }
 #endif
 
