@@ -283,8 +283,9 @@ public class AdHocMiscellaneousQueryMongoTest : AdHocMiscellaneousQueryTestBase
 #if EF9
     public override async Task Pushdown_does_not_add_grouping_key_to_projection_when_distinct_is_applied(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603
-        await SpecFails.ThrowsAsync<global::System.ArgumentException>(() => base.Pushdown_does_not_add_grouping_key_to_projection_when_distinct_is_applied(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.ThrowsAsync<global::MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(
+            () => base.Pushdown_does_not_add_grouping_key_to_projection_when_distinct_is_applied(async), "combines GroupBy with a Join");
     }
 #elif (EF10 || EF11)
     public override async Task Pushdown_does_not_add_grouping_key_to_projection_when_distinct_is_applied(bool async)
