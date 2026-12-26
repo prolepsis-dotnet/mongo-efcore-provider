@@ -68,10 +68,17 @@ Customers.{ "$match" : { "City" : { "$eq" : "London" } } }
     {
         await base.Entity_mapped_to_view_on_right_side_of_join(async);
 
+#if EF11
+        AssertMql(
+            """
+Orders.{ "$lookup" : { "from" : "Products", "localField" : "CustomerID", "foreignField" : "CategoryName", "as" : "_lookup_ProductView" } }, { "$unwind" : { "path" : "$_lookup_ProductView", "preserveNullAndEmptyArrays" : true } }, { "$project" : { "Order" : "$$ROOT", "_lookup_ProductView" : "$_lookup_ProductView", "_id" : 0 } }
+""");
+#else
         AssertMql(
             """
 Orders.{ "$lookup" : { "from" : "Products", "localField" : "CustomerID", "foreignField" : "CategoryName", "pipeline" : [{ "$match" : { "CategoryName" : { "$ne" : null } } }], "as" : "_lookup_ProductView" } }, { "$unwind" : { "path" : "$_lookup_ProductView", "preserveNullAndEmptyArrays" : true } }, { "$project" : { "Order" : "$$ROOT", "_lookup_ProductView" : "$_lookup_ProductView", "_id" : 0 } }
 """);
+#endif
     }
 
     public override async Task KeylessEntity_with_nav_defining_query(bool async)
