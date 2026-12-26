@@ -911,6 +911,10 @@ internal static partial class NativeGroupByBinder
             ? new MongoConvertExpression(selectorField, selectorField.Type)
             : selectorField;
 
+        // C# counts a null value once, but $addToSet skips a missing one.
+        if (isSize && (selectorField.Property.IsNullable || MongoAggregationExpressionRenderer.MayBeNull(selectorField)))
+            operand = ReadNullSafe(operand);
+
         // A Where hop wraps the operand in $cond with "$$REMOVE" as else, so non-matching elements add nothing to the set.
         if (elementCondition is not null)
         {
