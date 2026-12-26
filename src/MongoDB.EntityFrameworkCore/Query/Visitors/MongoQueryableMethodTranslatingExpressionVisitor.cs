@@ -1314,7 +1314,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
            && !positionalNew.Arguments.All(a => ReferenceEquals(NativeCaseMapping.PeelCaseMapping(a), a))
            && MongoProjectionBindingExpressionVisitor.TryMatchConstructorArgumentMembers(
                (NewExpression)ReplacingExpressionVisitor.Replace(selector.Parameters.Single(), sourceShaper, positionalNew),
-               memberInitBindingNames: null) is not null;
+               memberInitBindingNames: null, acceptsConsumedToString: true) is not null;
 
     /// <summary>
     /// Translates a <c>Select</c> body that doesn't reference its parameter to a bare constant or query parameter, which

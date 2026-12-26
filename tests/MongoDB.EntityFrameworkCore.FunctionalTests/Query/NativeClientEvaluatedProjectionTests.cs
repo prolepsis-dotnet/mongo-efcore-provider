@@ -82,16 +82,27 @@ public class NativeClientEvaluatedProjectionTests(TemporaryDatabaseFixture datab
         public int Id { get; set; }
         public int SquadId { get; set; }
         public Squad Squad { get; set; } = null!;
+        public Home Home { get; set; } = new();
+        public bool? Active { get; set; }
     }
 
-    private class SquadContext(DbContextOptions options, string prefix) : DbContext(options)
+    private class Home
+    {
+        public string City { get; set; } = "";
+    }
+
+    private class SquadContext(DbContextOptions options) : DbContext(options)
     {
         public DbSet<Soldier> Soldiers { get; set; } = null!;
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
-            modelBuilder.Entity<Soldier>().ToCollection(prefix + "Soldiers");
-            modelBuilder.Entity<Squad>().ToCollection(prefix + "Squads");
+            modelBuilder.Entity<Soldier>(e =>
+            {
+                e.ToCollection("SquadSoldiers");
+                e.OwnsOne(s => s.Home);
+            });
+            modelBuilder.Entity<Squad>().ToCollection("Squads");
         }
     }
 
@@ -282,25 +293,57 @@ public class NativeClientEvaluatedProjectionTests(TemporaryDatabaseFixture datab
                 .ToList().Select(r => r.S));
     }
 
+    private SquadContext CreateSquadContext(MongoQueryProvider mode)
+    {
+        var options = new DbContextOptionsBuilder()
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, b => b.UseQueryProvider(mode))
+            .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
+            .Options;
+        var db = new SquadContext(options);
+        if (!db.Soldiers.AsNoTracking().ToList().Any())
+        {
+            db.Add(new Soldier { Id = 1, SquadId = 1, Squad = new Squad { Id = 1, Name = "Delta", Code = SomeKey } });
+            db.SaveChanges();
+            db.ChangeTracker.Clear();
+        }
+
+        return db;
+    }
+
     // The same over an entity that the query joins.
     [Fact]
     public void ToString_of_a_value_of_a_referenced_entity()
     {
-        var prefix = TemporaryDatabaseFixtureBase.CreateCollectionName("ClientProjection") + Guid.NewGuid().ToString("N")[..8];
-        var options = new DbContextOptionsBuilder()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName,
-                b => b.UseQueryProvider(MongoQueryProvider.NativeOnly))
-            .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
-            .Options;
-        using var db = new SquadContext(options, prefix);
-        db.Add(new Soldier { Id = 1, SquadId = 1, Squad = new Squad { Id = 1, Name = "Delta", Code = SomeKey } });
-        db.SaveChanges();
+        using var db = CreateSquadContext(MongoQueryProvider.NativeOnly);
         var soldiers = db.Soldiers.AsNoTracking();
 
         Assert.Equal([5], soldiers.Select(s => s.Squad.Name.ToString().Length).ToList());
         Assert.Equal(["0f8fad5bd9cb469fa16570867728950e"], soldiers.Select(s => s.Squad.Code.ToString("N")).ToList());
         Assert.Equal([36], soldiers.Select(s => s.Squad.Code.ToString().Length).ToList());
         Assert.Equal(["a" + SomeKey], soldiers.Select(s => "a" + s.Squad.Code.ToString()).ToList());
+        // Two values in one expression, each read for itself.
+        Assert.Equal([51], soldiers.Select(s => s.Id.ToString().Length + s.Squad.Name.ToString().Length * 10).ToList());
+    }
+
+    // What the driver's join reads stays as it was: it applies the call to the value it reads.
+    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.DriverLinq), InlineData(MongoQueryProvider.NativeOnly)]
+    public void ToString_of_a_referenced_value_beside_an_owned_object(MongoQueryProvider mode)
+    {
+        using var db = CreateSquadContext(mode);
+        var soldiers = db.Soldiers.AsNoTracking();
+
+        Assert.Equal(SomeKey.ToString(), soldiers.Select(s => new { s.Home, C = s.Squad.Code.ToString() }).Single().C);
+        Assert.Equal("0f8f", soldiers.Select(s => new { s.Home, C = s.Squad.Code.ToString().Substring(0, 4) }).Single().C);
+        Assert.Equal("a" + SomeKey, soldiers.Select(s => new { s.Home, C = "a" + s.Squad.Code.ToString() }).Single().C);
+    }
+
+    // Distinct leaves the query to the driver in Native mode, which reads the value and applies the call to it.
+    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.DriverLinq)]
+    public void ToString_of_a_null_value_under_Distinct(MongoQueryProvider mode)
+    {
+        using var db = CreateSquadContext(mode);
+
+        Assert.Equal("", db.Soldiers.AsNoTracking().Select(s => new { s.Home, A = s.Active.ToString() }).Distinct().Single().A);
     }
 
     // The current date and time is the server's (#281), so what the server can't compute from it is refused, not evaluated here.
