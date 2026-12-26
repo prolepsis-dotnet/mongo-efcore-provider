@@ -655,14 +655,14 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
         Assert.Equal(["Alpha:PAY|Pay", "Beta:REC|Receive", "Delta:REC|Receive", "Gamma:REC|Receive"], results);
     }
 
-    // A bare (boxed) ternary over a join scope goes through TranslateSelect's bare join-scope value leaf, which reads
-    // the ternary back whole: the same misread, so it declines.
+    // A bare (boxed) ternary over a join scope goes through TranslateSelect's bare join-scope value leaf, which would
+    // read the ternary back whole: the same misread, so the client evaluates it instead.
     [Fact]
-    public void Bare_boxed_join_scope_ternary_over_constructions_the_class_map_misreads_declines()
+    public void Bare_boxed_join_scope_ternary_over_constructions_the_class_map_misreads_is_built_by_the_client()
     {
-        var collection = SeedPlaces(nameof(Bare_boxed_join_scope_ternary_over_constructions_the_class_map_misreads_declines));
+        var collection = SeedPlaces(nameof(Bare_boxed_join_scope_ternary_over_constructions_the_class_map_misreads_is_built_by_the_client));
 
-        var results = NativeModeAssert.DeclinesCleanly(mode =>
+        var results = NativeModeAssert.NativeAndParity(mode =>
         {
             using var db = CreateContext(collection, mode);
             return (from a in db.Entities.AsNoTracking()

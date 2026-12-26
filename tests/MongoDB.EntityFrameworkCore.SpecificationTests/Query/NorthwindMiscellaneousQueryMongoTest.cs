@@ -3816,20 +3816,12 @@ Orders.{ "$match" : { "_id" : { "$lt" : 10300 } } }, { "$lookup" : { "from" : "C
 
     public override async Task Navigation_inside_interpolated_string_is_expanded(bool async)
     {
-        await AssertTranslationFailed(() =>
-            base.Navigation_inside_interpolated_string_is_expanded(async));
+        await base.Navigation_inside_interpolated_string_is_expanded(async);
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-                """
-                Orders.
-                """);
-        }
+        AssertMql(
+            """
+Orders.{ "$lookup" : { "from" : "Customers", "localField" : "CustomerID", "foreignField" : "_id", "as" : "_lookup_Customer" } }, { "$set" : { "_lookup_Customer" : { "$arrayElemAt" : ["$_lookup_Customer", 0] } } }
+""");
     }
 
     public override async Task OrderBy_object_type_server_evals(bool async)

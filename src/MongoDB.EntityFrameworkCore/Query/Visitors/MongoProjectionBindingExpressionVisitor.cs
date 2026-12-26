@@ -382,7 +382,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                 when NativeProjectionBinder.IsNumericComputedLeafShape(expression) && IsNativeComputedLeaf(expression):
                 var computedMember = GetCurrentProjectionMember();
                 Expression clientExpression;
-                if (IsClientComputedLeaf(expression))
+                if (IsClientComputedLeaf(expression, QueryExpression.Select.EvaluatesProjectionOnClient))
                 {
                     // The mixed reader re-evaluates the leaf whole: bound operand by operand each operand would read as
                     // the last one bound, and ToString over a bound Length would dereference a null string.
@@ -411,7 +411,8 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
             // mixed reader, which re-evaluates it client-side (TryBindClientComputedLeaf): register whole, else every
             // operand writes to this member and reads as the last one visited. Driver-LINQ push-down is unaffected.
             case BinaryExpression or ConditionalExpression or UnaryExpression or MethodCallExpression
-                when QueryExpression.Select.Route != NativeRoute.Projection && IsClientComputedLeaf(expression):
+                when QueryExpression.Select.Route != NativeRoute.Projection
+                     && IsClientComputedLeaf(expression, QueryExpression.Select.EvaluatesProjectionOnClient):
                 return BindWholeLeaf(expression);
 
             default:
@@ -625,18 +626,22 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
     /// conversion or string/<see cref="Math"/>/value-type method or member at the root, with at least one property read
     /// and nothing outside <see cref="ClientLeafChecker"/>'s set. A property read itself (or its
     /// <c>Nullable&lt;T&gt;.Value</c>) is not computed: the read side resolves those as field accesses.
+    /// <paramref name="acceptsConsumedToString"/> admits a ToString() that another step consumes. Only the reader of the
+    /// native client path asks for that: the driver's Select and its Join read such a leaf operand by operand.
     /// </summary>
-    internal static bool IsClientComputedLeaf(Expression expression)
+    internal static bool IsClientComputedLeaf(Expression expression, bool acceptsConsumedToString)
         => expression switch
            {
                BinaryExpression or ConditionalExpression or UnaryExpression => true,
-               MethodCallExpression call => !IsPropertyRead(call),
+               // A ToString() that nothing consumes, and that only IsOverriddenToString admits, is left to the default
+               // walk, which applies it to the bound receiver.
+               MethodCallExpression call => !IsPropertyRead(call) && (IsClientMethod(call) || !IsOverriddenToString(call)),
                MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: { } receiver }
                    when Nullable.GetUnderlyingType(receiver.Type) is not null => false,
                MemberExpression member => !IsPropertyRead(member),
                _ => false
            }
-           && ClientLeafChecker.Check(expression, out var hasRead)
+           && ClientLeafChecker.Check(expression, acceptsConsumedToString, out var hasRead)
            && hasRead;
 
     // A scalar property read off an entity shaper, directly or through owned reference navigations (`x.O.W`, `EF.Property`).
@@ -649,6 +654,17 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                 => ResolveReadSource(source) is { } entityType && entityType.FindProperty(name) != null,
             _ => false
         };
+
+    private static bool IsClientMethod(MethodCallExpression call)
+        => !call.Method.IsGenericMethod
+           && (call.Method.DeclaringType == typeof(string)
+               || call.Method.DeclaringType == typeof(Math)
+               || call.Method.DeclaringType?.IsValueType == true);
+
+    // In an expression tree, a call of an override of ToString() can name the method that object declares.
+    private static bool IsOverriddenToString(MethodCallExpression call)
+        => call is { Method.Name: nameof(ToString), Arguments.Count: 0, Object.Type: var type }
+           && (type == typeof(string) || type.IsValueType);
 
     private static bool IsEntityShaperSource(Expression source)
         => source.RemoveConvert() is StructuralTypeShaperExpression;
@@ -700,6 +716,12 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
             return entityType;
         }
 
+        // What the mixed reader sees of a joined entity: its access into the document.
+        if (source is ObjectAccessExpression access)
+        {
+            return access.Navigation?.TargetEntityType ?? access.EntityType;
+        }
+
         var (owner, navigationName) = source switch
         {
             MemberExpression { Expression: { } memberOwner } member => (memberOwner, member.Member.Name),
@@ -720,14 +742,14 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
     /// operators (no coalesce conversion lambda) and conditionals. Any other node rejects the leaf, so entity/collection
     /// materialization and collection-navigation aggregates keep the normal walk.
     /// </summary>
-    private sealed class ClientLeafChecker : ExpressionVisitor
+    private sealed class ClientLeafChecker(bool acceptsConsumedToString) : ExpressionVisitor
     {
         private bool _hasRead;
         private bool _rejected;
 
-        internal static bool Check(Expression expression, out bool hasRead)
+        internal static bool Check(Expression expression, bool acceptsConsumedToString, out bool hasRead)
         {
-            var checker = new ClientLeafChecker();
+            var checker = new ClientLeafChecker(acceptsConsumedToString);
             checker.Visit(expression);
             hasRead = checker._hasRead;
             return !checker._rejected;
@@ -757,10 +779,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                 case MemberExpression { Expression: { } receiver }
                     when receiver.Type == typeof(string) || receiver.Type.IsValueType:
                 case MethodCallExpression call
-                    when !call.Method.IsGenericMethod
-                         && (call.Method.DeclaringType == typeof(string)
-                             || call.Method.DeclaringType == typeof(Math)
-                             || call.Method.DeclaringType?.IsValueType == true):
+                    when IsClientMethod(call) || acceptsConsumedToString && IsOverriddenToString(call):
                     return base.Visit(node);
 
                 default:
@@ -1429,7 +1448,8 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
         NewExpression newExpression, IReadOnlyCollection<string>? memberInitBindingNames)
         => QueryExpression.Select.Route == NativeRoute.Projection
             ? null
-            : TryMatchConstructorArgumentMembers(newExpression, memberInitBindingNames);
+            : TryMatchConstructorArgumentMembers(
+                newExpression, memberInitBindingNames, QueryExpression.Select.EvaluatesProjectionOnClient);
 
     /// <summary>
     /// The members <see cref="VisitNew"/> binds a member-less construction's arguments under outside a native
@@ -1438,7 +1458,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
     /// by <c>TranslateSelect</c>, which routes a positional-ctor projection holding a client case mapping here.
     /// </summary>
     internal static IReadOnlyList<MemberInfo>? TryMatchConstructorArgumentMembers(
-        NewExpression newExpression, IReadOnlyCollection<string>? memberInitBindingNames)
+        NewExpression newExpression, IReadOnlyCollection<string>? memberInitBindingNames, bool acceptsConsumedToString)
     {
         if (newExpression.Constructor is not { } constructor
             || newExpression.Arguments.Count < 2)
@@ -1453,7 +1473,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
         var members = new MemberInfo[parameters.Length];
         for (var i = 0; i < parameters.Length; i++)
         {
-            if (!ClientLeafChecker.Check(newExpression.Arguments[i], out _))
+            if (!ClientLeafChecker.Check(newExpression.Arguments[i], acceptsConsumedToString, out _))
             {
                 return null;
             }

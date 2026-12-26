@@ -678,7 +678,7 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
         // Stricter than TryBindArithmeticLeaf's guard (which admits a driver Join's whole { _outer, _inner } documents): any
         // retained Select declines here, leaving a Join's arithmetic leaf to TryBindArithmeticLeaf after this arm.
         if (_pushedDownSelectRetained
-            || mappedExpression is null || !MongoProjectionBindingExpressionVisitor.IsClientComputedLeaf(mappedExpression))
+            || mappedExpression is null || !MongoProjectionBindingExpressionVisitor.IsClientComputedLeaf(mappedExpression, acceptsConsumedToString: true))
         {
             return false;
         }
@@ -799,7 +799,7 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
                         (call.Method.Name == nameof(string.Replace) ? call.Arguments.Take(1) : call.Arguments)
                         .SelectMany(NullForcingReads)),
                 MethodCallExpression { Object: { } receiver, Method.Name: nameof(ToString), Arguments.Count: 0 }
-                    when receiver.Type.IsValueType
+                    when receiver.Type.IsValueType && !receiver.Type.IsNullableValueType()
                     => NullForcingReads(receiver),
                 UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked
                     or ExpressionType.Negate or ExpressionType.NegateChecked or ExpressionType.UnaryPlus } unary
