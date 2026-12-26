@@ -189,17 +189,12 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     }
 
     [Fact]
-    public void Grouped_count_Distinct_then_Where_on_bare_parameter_declines_with_fallback_parity()
+    public void Grouped_count_Distinct_then_Where_on_bare_parameter_goes_native()
     {
-        // Control: pins decline plus Native/DriverLinq fallback parity for a grouped-aggregate Distinct with a bare-parameter
-        // Where. Counts: US 3, UK 2, FR 1.
-        var seed = SeedOrders();
-        var result = NativeModeAssert.DeclinesCleanly(mode =>
-        {
-            using var db = CreateContext(seed, mode, nameof(Grouped_count_Distinct_then_Where_on_bare_parameter_declines_with_fallback_parity) + mode);
-            return db.Entities.GroupBy(o => o.Country).Select(g => g.Count()).Distinct().Where(c => c > 1).ToList()
-                .OrderBy(c => c).ToList();
-        });
+        // Counts: US 3, UK 2, FR 1.
+        var result = RunDistinct(nameof(Grouped_count_Distinct_then_Where_on_bare_parameter_goes_native),
+            db => db.Entities.GroupBy(o => o.Country).Select(g => g.Count()).Distinct().Where(c => c > 1).ToList()
+                .OrderBy(c => c).ToList());
 
         Assert.Equal([2, 3], result);
     }

@@ -254,19 +254,15 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
         Assert.Equal([2], result.Select(i => i.Value).OrderBy(v => v));
     }
 
-    public static IEnumerable<object[]> IntersectComposedOps() => new[]
+    [Fact]
+    public void Intersect_then_GroupBy_goes_native()
     {
-        new object[] { "GroupBy", (Func<IQueryable<Item>, object>)(q => q.GroupBy(i => i.Value).Select(g => g.Key).ToList()) },
-    };
-
-    [Theory]
-    [MemberData(nameof(IntersectComposedOps))]
-    public void Intersect_then_op_hard_fails_under_native(string name, Func<IQueryable<Item>, object> compose)
-    {
-        var collection = SeedCollection(nameof(Intersect_then_op_hard_fails_under_native) + name);
-        using var db = Make(collection, MongoQueryProvider.Native);
-        var q = db.Entities.Where(i => i.Value <= 3).Intersect(db.Entities.Where(i => i.Value >= 3));
-        Assert.ThrowsAny<Exception>(() => compose(q));
+        var collection = SeedCollection(nameof(Intersect_then_GroupBy_goes_native));
+        using var db = Make(collection, MongoQueryProvider.NativeOnly);
+        // {1,2,3} Intersect {3,4,5} = {3}
+        var result = db.Entities.Where(i => i.Value <= 3).Intersect(db.Entities.Where(i => i.Value >= 3))
+            .GroupBy(i => i.Value).Select(g => g.Key).ToList();
+        Assert.Equal([3], result);
     }
 
     [Fact]

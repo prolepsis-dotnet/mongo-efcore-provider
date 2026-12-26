@@ -521,6 +521,10 @@ internal sealed partial class MongoExpressionTranslator
         if (projection.Expression is MongoElementRefExpression { ThrowsOnNull: true })
             return false;
 
+        // Nor a value computed from one.
+        if (projection is { ThrowsOnNull: true, Expression: not MongoElementRefExpression })
+            return false;
+
         // The lambda's view must agree with the projection's read up to nullability; the nullable side is kept so
         // the null-ordering guard still fires.
         var readType = projection.Expression.Type;

@@ -118,7 +118,6 @@ public class ConvertedNestedPropertyTests(TemporaryDatabaseFixture database) : I
         "Max scaled",
         "Sum scaled",
         "second Select computed",
-        "GroupBy",
         "Concat plain",
         "computed",
         "conditional",

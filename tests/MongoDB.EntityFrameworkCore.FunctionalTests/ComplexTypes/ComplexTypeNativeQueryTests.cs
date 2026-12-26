@@ -928,8 +928,39 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
                 .Where(x => x.V > -1).ToList().Select(x => x.Key + ":" + x.V),
             ["order_by"] = q => q.GroupBy(c => c.Name).OrderBy(g => g.Max(x => x.Address!.Location.Lat)).Select(g => g.Key),
             ["nested"] = q => q.GroupBy(c => c.Name).Select(g => new { g.Key, N = new { V = g.Min(x => x.Address!.Location.Lat) } })
-                .ToList().Select(x => x.Key + ":" + x.N.V)
+                .ToList().Select(x => x.Key + ":" + x.N.V),
+            // A computed member of the result may read the accumulator only where its null reaches the member, which is then read strictly.
+            ["nested_twice"] = q => q.GroupBy(c => c.Name).Select(g => new { g.Key, N = new { M = new { V = g.Max(x => x.Address!.Location.Lat) } } })
+                .ToList().Select(x => x.Key + ":" + x.N.M.V),
+            ["array"] = q => q.GroupBy(c => c.Name).Select(g => new { g.Key, A = new[] { g.Min(x => x.Address!.Location.Lat) } })
+                .ToList().Select(x => x.Key + ":" + x.A[0]),
+            ["compared"] = q => q.GroupBy(c => c.Name).Select(g => new { g.Key, V = g.Min(x => x.Address!.Location.Lat) > -1 })
+                .ToList().Select(x => x.Key + ":" + x.V),
+            ["tested"] = q => q.GroupBy(c => c.Name).Select(g => new { g.Key, V = g.Min(x => x.Address!.Location.Lat) > 2 ? 1 : 2 })
+                .ToList().Select(x => x.Key + ":" + x.V),
+            ["tested_and_read"] = q => q.GroupBy(c => c.Name)
+                .Select(g => new { g.Key, V = g.Min(x => x.Address!.Location.Lat) > 2 ? g.Min(x => x.Address!.Location.Lat) : 0 })
+                .ToList().Select(x => x.Key + ":" + x.V),
+            ["over_the_elements"] = q => q.GroupBy(c => c.Name)
+                .Select(g => new { g.Key, N = new { V = g.OrderBy(y => y.Name).Select(x => x.Address!.Location.Lat).First() } })
+                .ToList().Select(x => x.Key + ":" + x.N.V),
+            ["over_a_page_of_the_elements"] = q => q.GroupBy(c => c.Name)
+                .Select(g => new { g.Key, N = new { V = g.OrderBy(y => y.Name).Take(5).Min(x => x.Address!.Location.Lat) } })
+                .ToList().Select(x => x.Key + ":" + x.N.V),
+            ["computed_then_filtered"] = q => q.GroupBy(c => c.Name)
+                .Select(g => new { g.Key, V = g.Min(x => x.Address!.Location.Lat) + 1 }).Where(x => x.V > -1)
+                .ToList().Select(x => x.Key + ":" + x.V),
+            ["computed_then_paged"] = q => q.GroupBy(c => c.Name)
+                .Select(g => new { g.Key, V = g.Min(x => x.Address!.Location.Lat) + 1 }).OrderByDescending(x => x.V).Take(2)
+                .ToList().Select(x => x.Key + ":" + x.V),
+            ["formatted"] = q => q.GroupBy(c => c.Name).Select(g => new { g.Key, V = g.Key + g.Min(x => x.Address!.Location.Lat) })
+                .ToList().Select(x => x.V)
         };
+
+        // The user's own nullable cast reads the null, here as in a plain member.
+        Assert.Equal(["A:1", "D:3", "Missing:9", "Null:9"], Optional(collection, mode,
+            q => q.GroupBy(c => c.Name).Select(g => new { g.Key, V = (double?)g.Min(x => x.Address!.Location.Lat) ?? 9 })
+                .ToList().Select(x => x.Key + ":" + x.V).OrderBy(x => x)));
 
         foreach (var (shape, query) in shapes)
         {

@@ -106,15 +106,18 @@ public class NativeGroupKeyAccumulatorTests(TemporaryDatabaseFixture database) :
     }
 
     [Fact]
-    public void Ordering_by_a_name_that_is_not_an_output_alias_declines()
+    public void Ordering_by_a_computation_over_the_output_goes_native()
     {
         var collection = Seed();
         using var db = Create(collection, MongoQueryProvider.NativeOnly);
 
-        // `t.N * 2` is a computed key over the output, which has no alias: refused rather than resolved against the entity.
-        Assert.Throws<NativeTranslationNotSupportedException>(
-            () => db.Entities.GroupBy(r => r.K).Select(g => new { g.Key, N = g.Count() })
-                .OrderBy(t => t.N * 2).ToList());
+        // `t.N * 2` has no alias of its own: it is computed from the output, never resolved against the entity.
+        // Counts: y 3, x 2, null 1, z 1.
+        Assert.Equal(
+            ["y:3", "x:2", "-:1", "z:1"],
+            db.Entities.GroupBy(r => r.K).Select(g => new { g.Key, N = g.Count() })
+                .OrderByDescending(t => t.N * 2).ThenBy(t => t.Key)
+                .AsEnumerable().Select(t => $"{t.Key ?? "-"}:{t.N}").ToList());
     }
 
     private static SingleEntityDbContext<Row> Create(TestCollection<Row> collection, MongoQueryProvider mode)

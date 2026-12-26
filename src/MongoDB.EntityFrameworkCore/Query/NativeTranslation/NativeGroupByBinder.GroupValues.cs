@@ -188,12 +188,14 @@ internal static partial class NativeGroupByBinder
     {
         private bool _failed;
         private GroupElementList? _elements;
+        // The reads that have to throw for a group, where the value of the result is read.
+        private readonly HashSet<Expression> _throwingReads = new(ReferenceEqualityComparer.Instance);
 
         /// <summary><see langword="false"/> if something else reads the group, or an aggregate that has to throw for a group is only compared or sorted by.</summary>
         internal bool TryRewrite(Expression body, [NotNullWhen(true)] out Expression? result)
         {
             result = Visit(body);
-            if (!_failed && !result.ReferencesParameter(scope.GroupingParameter))
+            if (!_failed && !result.ReferencesParameter(scope.GroupingParameter) && !SwallowsNullFinder.Finds(result, _throwingReads))
             {
                 _elements?.Complete(accumulators);
                 return true;
@@ -205,9 +207,29 @@ internal static partial class NativeGroupByBinder
 
         protected override Expression VisitMember(MemberExpression node)
             => TryResolveKeyAccess(node, scope, out var path, out var source) && !IsKeyConstruction(source, out _) && source is not NewExpression { Arguments.Count: 0 }
-                // The rows with a null key are still read when the key is, which throws for them.
-                ? new MongoGroupValueExpression(ReadKeyPart(path, node.Type, scope, throwsOnNull: readsValue), node.Type)
+                ? ReadKey(path, node.Type)
                 : base.VisitMember(node);
+
+        // The rows with a null key are still read when the key is, which throws for them.
+        private MongoGroupValueExpression ReadKey(string path, Type type)
+        {
+            var read = ReadKeyPart(path, type, scope, throwsOnNull: readsValue);
+            var value = new MongoGroupValueExpression(read, type);
+            if (read.ThrowsOnNull)
+                _throwingReads.Add(value);
+
+            return value;
+        }
+
+        // The user's own nullable cast reads the null, as it does in a member of the result.
+        protected override Expression VisitUnary(UnaryExpression node)
+        {
+            var operand = Visit(node.Operand);
+            if (node.NodeType == ExpressionType.Convert && Nullable.GetUnderlyingType(node.Type) == node.Operand.Type)
+                _throwingReads.Remove(operand);
+
+            return node.Update(operand);
+        }
 
         protected override Expression VisitBinary(BinaryExpression node)
             => TryFoldKeyNullCheck(node, scope) ?? base.VisitBinary(node);
@@ -232,13 +254,19 @@ internal static partial class NativeGroupByBinder
                 return new MongoGroupValueExpression(values, node.Type);
             }
 
-            // A comparison of its null would be false, and a sort would put it first, where reading it throws.
-            if (!readsValue && MongoAggregationExpressionRenderer.ReadsNullAsDefault(node.Type, read))
-                _failed = true;
+            var value = new MongoGroupValueExpression(read, node.Type);
+            if (MongoAggregationExpressionRenderer.ReadsNullAsDefault(node.Type, read))
+            {
+                // A comparison of its null would be false, and a sort would put it first, where reading it throws.
+                _failed |= !readsValue;
+                _throwingReads.Add(value);
+            }
 
             accumulators.Add(accumulator);
-            return new MongoGroupValueExpression(read, node.Type);
+            return value;
         }
+
+        internal bool HasThrowingReads => _throwingReads.Count > 0;
 
         // An operator over the elements themselves, which MongoExpressionTranslator translates as one over an array of documents.
         private Expression VisitElementOperator(MethodCallExpression node)
@@ -358,6 +386,92 @@ internal static partial class NativeGroupByBinder
                 ? Expression.GreaterThan(count, Expression.Constant(0))
                 : Expression.Equal(count, Expression.Constant(0));
             return true;
+        }
+    }
+
+    // A construction is read as a whole, so it can't throw for one of its values: `new { F = g.OrderBy(..).Select(x => x.Rank).First() }`.
+    private static bool HoldsAValueThatReadsNullAsDefault(MongoExpressionTranslator translator, Expression body)
+    {
+        var finder = new StrictlyReadValueFinder(translator);
+        finder.Visit(body);
+        return finder.Found;
+    }
+
+    private sealed class StrictlyReadValueFinder(MongoExpressionTranslator translator) : ExpressionVisitor
+    {
+        internal bool Found { get; private set; }
+
+        protected override Expression VisitNew(NewExpression node)
+        {
+            Check(node.Arguments);
+            return base.VisitNew(node);
+        }
+
+        protected override MemberAssignment VisitMemberAssignment(MemberAssignment node)
+        {
+            Check([node.Expression]);
+            return base.VisitMemberAssignment(node);
+        }
+
+        protected override Expression VisitExtension(Expression node)
+            => node;
+
+        private void Check(IEnumerable<Expression> values)
+            => Found |= values.Any(
+                value => value.Type.IsValueType
+                         && translator.TryTranslateValue(value, out var translated)
+                         && MongoAggregationExpressionRenderer.ReadsNullAsDefault(value.Type, translated));
+    }
+
+    // Whether the null of one of `reads` can be lost on its way to the value: compared, tested, replaced, or held by an object or array.
+    private sealed class SwallowsNullFinder(HashSet<Expression> reads) : ExpressionVisitor
+    {
+        private int _swallowing;
+        private bool _found;
+
+        internal static bool Finds(Expression value, HashSet<Expression> reads)
+        {
+            if (reads.Count == 0)
+                return false;
+
+            var finder = new SwallowsNullFinder(reads);
+            finder.Visit(value);
+            return finder._found;
+        }
+
+        public override Expression? Visit(Expression? node)
+        {
+            if (node is MongoGroupValueExpression)
+            {
+                _found |= _swallowing > 0 && reads.Contains(node);
+                return node;
+            }
+
+            var swallows = node is BinaryExpression
+            {
+                NodeType: not (ExpressionType.Add or ExpressionType.AddChecked or ExpressionType.Subtract or ExpressionType.SubtractChecked
+                    or ExpressionType.Multiply or ExpressionType.MultiplyChecked or ExpressionType.Divide or ExpressionType.Modulo)
+            } or TypeBinaryExpression or NewExpression or MemberInitExpression or NewArrayExpression or ListInitExpression;
+
+            if (swallows)
+                _swallowing++;
+
+            var result = base.Visit(node);
+            if (swallows)
+                _swallowing--;
+
+            return result;
+        }
+
+        // A branch is the value when it is chosen; the test is not.
+        protected override Expression VisitConditional(ConditionalExpression node)
+        {
+            _swallowing++;
+            Visit(node.Test);
+            _swallowing--;
+            Visit(node.IfTrue);
+            Visit(node.IfFalse);
+            return node;
         }
     }
 
@@ -750,8 +864,10 @@ internal static partial class NativeGroupByBinder
 
         // An accumulator of a value that is declined after all must not stay behind.
         var added = new List<MongoGroupAccumulator>();
-        if (!new GroupValueRewriter(scope, added, nextOutputField, readsValue: true).TryRewrite(value, out var body)
+        var rewriter = new GroupValueRewriter(scope, added, nextOutputField, readsValue: true);
+        if (!rewriter.TryRewrite(value, out var body)
             || !TryTranslateValue(CreateGroupValueTranslator(mongoQ), body, out var translated)
+            || HoldsAValueThatReadsNullAsDefault(CreateGroupValueTranslator(mongoQ), body)
             || NativeProjectionBinder.IsMisreadWholeValueLeaf(translated)
             || !MongoAggregationExpressionRenderer.CanRender(translated)
             || MongoExpressionTranslator.MixesCharForms(translated))
@@ -768,6 +884,10 @@ internal static partial class NativeGroupByBinder
 
             throwsOnNull = true;
         }
+
+        // Only the value itself is read strictly: a string, say, would be built from the null.
+        if (rewriter.HasThrowingReads && !throwsOnNull)
+            return false;
 
         accumulators.AddRange(added);
         result = translated;
