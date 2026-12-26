@@ -257,15 +257,16 @@ public class NativeGroupByBinderTests
     }
 
     [Fact]
-    public void Constructor_call_key_with_two_arguments_does_not_bind_as_empty_key()
+    public void Constructor_call_key_is_grouped_by_its_arguments()
     {
         // NewExpression.Members is null for every non-anonymous constructor call, not just new{}; treating this
         // as a zero-part key would silently collapse a 2-part key to one group.
         var mongoQ = TestQuery();
         Expression<Func<Order, OrderKeyDto>> key = x => new OrderKeyDto(x.Country, x.Region);
 
-        Assert.False(NativeGroupByBinder.TryBindGroupKey(mongoQ, key));
-        Assert.Null(mongoQ.Select.PendingGroupKey);
+        Assert.True(NativeGroupByBinder.TryBindGroupKey(mongoQ, key));
+        Assert.Equal(2, mongoQ.Select.PendingGroupKey!.Count);
+        Assert.Equal(["Country", "Region"], mongoQ.Select.PendingGroupKey.Select(p => Assert.IsType<MongoFieldExpression>(p.FieldRef).ElementName));
     }
 
     [Fact]
@@ -360,18 +361,21 @@ public class NativeGroupByBinderTests
     }
 
     [Fact]
-    public void Non_default_serialized_property_key_still_declines()
+    public void Non_default_serialized_property_key_is_read_back_through_the_property()
     {
-        // A key over a property with a non-default BsonRepresentation has no safe generic _id readback;
-        // TryTranslateValue's AllFieldsDefaultSerialized check must catch it.
+        // A key over a property with a non-default BsonRepresentation has no safe generic _id readback.
         using var db = SingleEntityDbContext.Create<OrderWithRepresentedKey>(builder =>
             builder.Entity<OrderWithRepresentedKey>().Property(o => o.Country).HasBsonRepresentation(BsonType.String));
         var entityType = db.Model.FindEntityType(typeof(OrderWithRepresentedKey))!;
         var mongoQ = new MongoQueryExpression(entityType);
         Expression<Func<OrderWithRepresentedKey, string>> key = x => x.Country;
 
-        Assert.False(NativeGroupByBinder.TryBindGroupKey(mongoQ, key));
-        Assert.Null(mongoQ.Select.PendingGroupKey);
+        Expression<Func<IGrouping<string, OrderWithRepresentedKey>, object>> proj = g => new { g.Key };
+
+        Assert.True(NativeGroupByBinder.TryBindGroupKey(mongoQ, key));
+        Assert.True(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
+        var keyRead = Assert.IsType<MongoElementRefExpression>(Assert.Single(mongoQ.Select.Projection).Expression);
+        Assert.Equal("Country", keyRead.ValueProperty!.Name);
     }
 
     [Fact]
@@ -443,28 +447,36 @@ public class NativeGroupByBinderTests
     }
 
     [Fact]
-    public void MemberInit_dto_key_with_renamed_element_declines()
+    public void MemberInit_dto_key_with_renamed_element_is_read_member_by_member()
     {
-        // Key parts are named after CLR members, but g.Key reads back through the DTO's class map, which honors
-        // [BsonElement]. Admitting this writes {Country: ...} where "cc" is expected (FormatException on
-        // readback), so the whole key must decline.
+        // Key parts are named after CLR members, but the DTO's class map reads the member from its [BsonElement] name, so
+        // the key can't be read back as one document.
         var mongoQ = TestQuery();
         Expression<Func<Order, RenamedElementKeyDto>> key = x => new RenamedElementKeyDto { Country = x.Country };
+        Expression<Func<IGrouping<RenamedElementKeyDto, Order>, object>> proj = g => new { g.Key, N = g.Count() };
 
-        Assert.False(NativeGroupByBinder.TryBindGroupKey(mongoQ, key));
-        Assert.Null(mongoQ.Select.PendingGroupKey);
+        Assert.True(NativeGroupByBinder.TryBindGroupKey(mongoQ, key));
+        Assert.True(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
+
+        var construction = Assert.IsType<MongoDocumentConstructionExpression>(mongoQ.Select.Projection[0].Expression);
+        var member = Assert.Single(construction.Members);
+        Assert.Equal("_id.Country", Assert.IsType<MongoElementRefExpression>(member.Value).Path);
     }
 
     [Fact]
-    public void MemberInit_dto_key_with_second_member_renamed_declines()
+    public void MemberInit_dto_key_with_second_member_renamed_is_read_member_by_member()
     {
-        // The renamed member is the second binding: the class-map check must cover every MemberAssignment.
+        // The renamed member is the second one: the check of the class map must cover all of them.
         var mongoQ = TestQuery();
         Expression<Func<Order, TwoMemberSecondRenamedKeyDto>> key =
             x => new TwoMemberSecondRenamedKeyDto { Country = x.Country, Region = x.Region };
+        Expression<Func<IGrouping<TwoMemberSecondRenamedKeyDto, Order>, object>> proj = g => new { g.Key, N = g.Count() };
 
-        Assert.False(NativeGroupByBinder.TryBindGroupKey(mongoQ, key));
-        Assert.Null(mongoQ.Select.PendingGroupKey);
+        Assert.True(NativeGroupByBinder.TryBindGroupKey(mongoQ, key));
+        Assert.True(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
+
+        var construction = Assert.IsType<MongoDocumentConstructionExpression>(mongoQ.Select.Projection[0].Expression);
+        Assert.Equal(["_id.Country", "_id.Region"], construction.Members.Select(m => Assert.IsType<MongoElementRefExpression>(m.Value).Path));
     }
 
     [Fact]
@@ -491,16 +503,13 @@ public class NativeGroupByBinderTests
     [Fact]
     public void Computed_key_part_flows_through_PriorGrouping_for_nested_GroupBy()
     {
-        // Binder-level plumbing only: a computed first-level key alongside PriorGrouping. The full nested
-        // GroupBy is covered by GroupBy_aggregate_followed_another_GroupBy_aggregate in the spec suite.
+        // The second key reads an alias of the first grouping's Select. The full nested GroupBy is covered by
+        // GroupBy_aggregate_followed_another_GroupBy_aggregate in the spec suite.
         var mongoQ = TestQuery();
-        Expression<Func<Order, object>> key = x => new { x.Country, Yr = x.OrderDate.Year };
-        Assert.True(NativeGroupByBinder.TryBindGroupKey(mongoQ, key));
+        Assert.True(BindCompositeKeyAndProjection(
+            mongoQ, x => new { x.Country, Yr = x.OrderDate.Year }, g => new { g.Key.Country, g.Key.Yr }, out _));
 
-        Expression<Func<IGrouping<object, Order>, object>> proj = g => new { g.Key };
-        Assert.True(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
-
-        mongoQ.Select.SnapshotPriorGroupingForNestedGroupBy();
+        mongoQ.Select.MoveGroupingToPriorStage();
         Assert.NotNull(mongoQ.Select.PriorGrouping);
 
         Expression<Func<Order, string>> secondKey = x => x.Country;
@@ -509,39 +518,30 @@ public class NativeGroupByBinderTests
     }
 
     [Fact]
-    public void HAVING_on_first_GroupBy_survives_nesting_a_second_GroupBy()
+    public void Filter_on_first_GroupBy_survives_nesting_a_second_GroupBy()
     {
-        // SnapshotPriorGroupingForNestedGroupBy must carry GroupHavingPredicate aside too; otherwise the outer
-        // GroupBy's TryBindGroupProjection overwrites it and the first GroupBy's HAVING is silently dropped.
-        // GroupBy(Country).Where(g => g.Count() > 1).Select(g => new{g.Key, C=g.Count()})
-        //   .GroupBy(x => x.C).Select(g => new{g.Key, N=g.Count()})
+        // GroupBy(Country).Where(g => g.Count() > 1).Select(g => new { g.Key, C = g.Count() }).GroupBy(..)
         var mongoQ = BoundScalarKeyQuery();
-        Expression<Func<IGrouping<string, Order>, bool>> firstHaving = g => g.Count() > 1;
-        Assert.True(NativeGroupByBinder.TryBindGroupWherePredicate(mongoQ, firstHaving));
+        Expression<Func<IGrouping<string, Order>, bool>> firstFilter = g => g.Count() > 1;
+        AddGroupFilter(mongoQ, firstFilter);
 
         Expression<Func<IGrouping<string, Order>, object>> firstProj =
             g => new { g.Key, C = g.Count() };
         Assert.True(NativeGroupByBinder.TryBindGroupProjection(mongoQ, firstProj, out _));
-        Assert.NotNull(mongoQ.Select.GroupHavingPredicate);
+        var filter = SingleGroupFilter(mongoQ);
+        var firstGrouping = mongoQ.Select.Grouping;
 
-        mongoQ.Select.SnapshotPriorGroupingForNestedGroupBy();
+        mongoQ.Select.MoveGroupingToPriorStage();
 
-        // The snapshot must have carried the first HAVING into PriorGroupHavingPredicate...
-        Assert.NotNull(mongoQ.Select.PriorGroupHavingPredicate);
-        // ...and cleared the live slot so the outer GroupBy doesn't inherit it.
-        Assert.Null(mongoQ.Select.GroupHavingPredicate);
-
-        Expression<Func<object, int>> secondKey = x => 0; // outer key shape is irrelevant to this regression
-        // (bind directly against PendingGroupKey to avoid needing a real "C" member on an anonymous type)
-        mongoQ.Select.PendingGroupKey = [new MongoGroupingKeyPart(null, new MongoConstantExpression(0, forSerialization: null))];
-
-        Expression<Func<IGrouping<int, object>, object>> secondProj = g => new { N = g.Count() };
-        Assert.True(NativeGroupByBinder.TryBindGroupProjection(mongoQ, secondProj, out _));
-
-        // The outer GroupBy has no HAVING of its own — GroupHavingPredicate stays null...
-        Assert.Null(mongoQ.Select.GroupHavingPredicate);
-        // ...but the first GroupBy's HAVING is still there for MongoSelectLowerer to emit with PriorGrouping.
-        Assert.NotNull(mongoQ.Select.PriorGroupHavingPredicate);
+        // Everything of the first grouping moves, and the second one starts empty.
+        var prior = mongoQ.Select.PriorStage!;
+        Assert.Same(firstGrouping, prior.Grouping);
+        Assert.Same(filter, Assert.IsType<MongoMatchOp>(Assert.Single(prior.GroupOps)).Predicate);
+        Assert.Equal(["Key", "C"], prior.Projection.Select(p => p.Alias));
+        Assert.Null(mongoQ.Select.Grouping);
+        Assert.Null(mongoQ.Select.PendingGroupKey);
+        Assert.Empty(mongoQ.Select.GroupOps);
+        Assert.Empty(mongoQ.Select.Projection);
     }
 
     [Fact]
@@ -581,6 +581,28 @@ public class NativeGroupByBinderTests
         Assert.Equal("_id", keyRef.Path);
     }
 
+    // What the visitor records for an operator on a GroupBy(key) that has no Select yet.
+    private static void AddGroupFilter(MongoQueryExpression mongoQ, LambdaExpression predicate)
+        => mongoQ.Select.PendingGroupOps.Add(new PendingGroupFilter(predicate));
+
+    private static void AddGroupSort(MongoQueryExpression mongoQ, params (bool Ascending, LambdaExpression KeySelector)[] keys)
+        => mongoQ.Select.PendingGroupOps.Add(new PendingGroupSort([..keys]));
+
+    private static MongoExpression SingleGroupFilter(MongoQueryExpression mongoQ)
+        => Assert.IsType<MongoMatchOp>(Assert.Single(mongoQ.Select.GroupOps)).Predicate;
+
+    private static IReadOnlyList<MongoOrdering> SingleGroupSort(MongoQueryExpression mongoQ)
+        => Assert.IsType<MongoSortOp>(Assert.Single(mongoQ.Select.GroupOps)).Orderings;
+
+    // The field that stands for g.Key in `g.Where(e => <condition> && g.Key == value)`.
+    private static MongoFieldExpression KeyComparedInElementCondition(MongoQueryExpression mongoQ)
+    {
+        var accumulator = Assert.Single(mongoQ.Select.Grouping!.Accumulators);
+        var test = Assert.IsType<MongoBinaryExpression>(Assert.IsType<MongoConditionalExpression>(accumulator.Operand).Test);
+        Assert.Equal(MongoBinaryOperator.AndAlso, test.Operator);
+        return Assert.IsType<MongoFieldExpression>(Assert.IsType<MongoBinaryExpression>(test.Right).Left);
+    }
+
     private static MongoQueryExpression BoundScalarKeyQuery()
     {
         var mongoQ = TestQuery();
@@ -615,7 +637,7 @@ public class NativeGroupByBinderTests
     {
         var mongoQ = BoundScalarKeyQuery();
         Expression<Func<IGrouping<string, Order>, bool>> wherePred = g => g.Count() > 4;
-        Assert.True(NativeGroupByBinder.TryBindGroupWherePredicate(mongoQ, wherePred));
+        AddGroupFilter(mongoQ, wherePred);
 
         Expression<Func<IGrouping<string, Order>, object>> proj =
             g => new { g.Key, Count = g.Count() };
@@ -626,11 +648,11 @@ public class NativeGroupByBinderTests
         Assert.Equal("__agg0", mongoQ.Select.Grouping.Accumulators[0].OutputField);
         Assert.Equal("Count", mongoQ.Select.Grouping.Accumulators[1].OutputField);
 
-        var match = Assert.IsType<MongoBinaryExpression>(mongoQ.Select.GroupHavingPredicate);
+        var match = Assert.IsType<MongoBinaryExpression>(SingleGroupFilter(mongoQ));
         Assert.Equal(MongoBinaryOperator.GreaterThan, match.Operator);
         var left = Assert.IsType<MongoElementRefExpression>(match.Left);
         Assert.Equal("__agg0", left.Path);
-        Assert.Null(mongoQ.Select.PendingGroupPredicate);
+        Assert.Empty(mongoQ.Select.PendingGroupOps);
     }
 
     [Fact]
@@ -638,7 +660,7 @@ public class NativeGroupByBinderTests
     {
         var mongoQ = BoundScalarKeyQuery();
         Expression<Func<IGrouping<string, Order>, bool>> wherePred = g => g.Key == "ALFKI";
-        Assert.True(NativeGroupByBinder.TryBindGroupWherePredicate(mongoQ, wherePred));
+        AddGroupFilter(mongoQ, wherePred);
 
         Expression<Func<IGrouping<string, Order>, object>> proj =
             g => new { g.Key, c = g.Count() };
@@ -648,23 +670,27 @@ public class NativeGroupByBinderTests
         var acc = Assert.Single(mongoQ.Select.Grouping!.Accumulators);
         Assert.Equal("c", acc.OutputField);
 
-        var match = Assert.IsType<MongoBinaryExpression>(mongoQ.Select.GroupHavingPredicate);
+        var match = Assert.IsType<MongoBinaryExpression>(SingleGroupFilter(mongoQ));
         Assert.Equal(MongoBinaryOperator.Equal, match.Operator);
         var left = Assert.IsType<MongoElementRefExpression>(match.Left);
         Assert.Equal("_id", left.Path);
     }
 
     [Fact]
-    public void Compound_HAVING_where_predicate_still_declines()
+    public void Compound_filter_on_the_groups_gets_an_accumulator_for_each_aggregate()
     {
-        // TryBindGroupPredicateComparison recognizes only a single binary comparison; an AndAlso/OrElse HAVING
-        // must decline rather than apply half the filter. Where-then-Select counterpart of
-        // Compound_predicate_returns_false.
         var mongoQ = BoundScalarKeyQuery();
-        Expression<Func<IGrouping<string, Order>, bool>> wherePred = g => g.Count() > 4 && g.Count() < 10;
+        Expression<Func<IGrouping<string, Order>, bool>> wherePred = g => g.Count() > 4 && g.Sum(o => o.Amount) < 10;
+        AddGroupFilter(mongoQ, wherePred);
 
-        Assert.False(NativeGroupByBinder.TryBindGroupWherePredicate(mongoQ, wherePred));
-        Assert.Null(mongoQ.Select.PendingGroupPredicate);
+        Expression<Func<IGrouping<string, Order>, object>> proj = g => new { g.Key };
+        Assert.True(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
+
+        Assert.Equal(["__agg0", "__agg1"], mongoQ.Select.Grouping!.Accumulators.Select(a => a.OutputField));
+        var match = Assert.IsType<MongoBinaryExpression>(SingleGroupFilter(mongoQ));
+        Assert.Equal(MongoBinaryOperator.AndAlso, match.Operator);
+        Assert.Equal("__agg0", Assert.IsType<MongoElementRefExpression>(Assert.IsType<MongoBinaryExpression>(match.Left).Left).Path);
+        Assert.Equal("__agg1", Assert.IsType<MongoElementRefExpression>(Assert.IsType<MongoBinaryExpression>(match.Right).Left).Path);
     }
 
     [Fact]
@@ -800,15 +826,14 @@ public class NativeGroupByBinderTests
     }
 
     [Fact]
-    public void Where_predicate_mixing_element_and_key_reference_declines()
+    public void Key_in_an_element_predicate_reads_what_the_key_selector_reads()
     {
-        // TryTranslateAccumulatorCondition handles a pure g.Key comparison or a pure per-element predicate, never
-        // both combined; must decline rather than crash or drop half the condition.
         var mongoQ = BoundScalarKeyQuery();
         Expression<Func<IGrouping<string, Order>, object>> proj =
             g => new { Total = g.Where(e => e.Amount > 5 && g.Key == "ALFKI").Sum(e => e.Amount) };
 
-        Assert.False(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
+        Assert.True(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
+        Assert.Equal("Country", KeyComparedInElementCondition(mongoQ).ElementName);
     }
 
     [Fact]
@@ -863,23 +888,22 @@ public class NativeGroupByBinderTests
     }
 
     [Fact]
-    public void Where_then_Count_mixing_element_and_key_reference_declines()
+    public void Key_in_a_counted_element_predicate_reads_what_the_key_selector_reads()
     {
-        // The Count/LongCount arm must route through TryTranslateAccumulatorCondition's mixed-reference guard
-        // too.
         var mongoQ = BoundScalarKeyQuery();
         Expression<Func<IGrouping<string, Order>, object>> proj =
             g => new { Filtered = g.Where(e => e.Amount > 5 && g.Key == "ALFKI").Count() };
 
-        Assert.False(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
+        Assert.True(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
+        Assert.Equal("Country", KeyComparedInElementCondition(mongoQ).ElementName);
     }
 
     [Fact]
-    public void Mixed_element_and_key_predicate_declines_even_when_entity_has_a_Key_named_member()
+    public void Key_in_an_element_predicate_is_not_taken_for_a_member_named_Key()
     {
         // The ordinary translator resolves members by name, so with an entity member named "Key",
-        // `e.Value > 0 && g.Key == "A"` would silently resolve g.Key as e.Key. Must decline. (Order has no
-        // "Key" member, so it can't exercise this.)
+        // `e.Value > 0 && g.Key == "A"` would silently resolve g.Key as e.Key. It is what the key selector reads,
+        // e.Category. (Order has no "Key" member, so it can't exercise this.)
         var mongoQ = TestQueryFor<KeyNamedFieldEntity>();
         Expression<Func<KeyNamedFieldEntity, string>> keySelector = x => x.Category;
         Assert.True(NativeGroupByBinder.TryBindGroupKey(mongoQ, keySelector));
@@ -887,7 +911,8 @@ public class NativeGroupByBinderTests
         Expression<Func<IGrouping<string, KeyNamedFieldEntity>, object>> proj =
             g => new { Total = g.Count(e => e.Value > 0 && g.Key == "A") };
 
-        Assert.False(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
+        Assert.True(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
+        Assert.Equal("Category", KeyComparedInElementCondition(mongoQ).ElementName);
     }
 
     [Fact]
@@ -959,27 +984,29 @@ public class NativeGroupByBinderTests
     }
 
     [Fact]
-    public void Where_then_Min_over_non_nullable_result_declines_to_avoid_silent_default_on_empty_group()
+    public void Where_then_Min_over_non_nullable_result_throws_for_an_empty_group()
     {
         // If every element fails the filter, $$REMOVE leaves $min/$max/$avg null and the shaper would read
         // default(T) for a non-nullable result — silently wrong (LINQ and driver-LINQ throw on an empty
-        // sequence). Must decline.
+        // sequence), so it is read strictly.
         var mongoQ = BoundScalarKeyQuery();
         Expression<Func<IGrouping<string, Order>, object>> proj =
             g => new { Min = g.Where(e => e.Amount > 999999).Min(e => e.Amount) };
 
-        Assert.False(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
+        Assert.True(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
+        Assert.True(Assert.Single(mongoQ.Select.Projection).ThrowsOnNull);
     }
 
     [Fact]
-    public void Where_then_Select_Distinct_Max_over_non_nullable_result_declines_to_avoid_silent_default_on_empty_group()
+    public void Where_then_Select_Distinct_Max_over_non_nullable_result_throws_for_an_empty_group()
     {
         // Same risk via TryBindDistinctAccumulator's $addToSet-then-reduce path.
         var mongoQ = BoundScalarKeyQuery();
         Expression<Func<IGrouping<string, Order>, object>> proj =
             g => new { Max = g.Where(e => e.Amount > 999999).Select(e => e.Amount).Distinct().Max() };
 
-        Assert.False(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
+        Assert.True(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
+        Assert.True(Assert.Single(mongoQ.Select.Projection).ThrowsOnNull);
     }
 
     [Fact]
@@ -1026,10 +1053,8 @@ public class NativeGroupByBinderTests
     }
 
     [Fact]
-    public void Ternary_leaf_referencing_an_accumulator_declines()
+    public void Ternary_leaf_reads_an_accumulator_of_its_own()
     {
-        // An accumulator inside a computed projection leaf must decline (ReferencesParameter's guard catches
-        // g.Count() like a mixed g.Key reference).
         var mongoQ = TestQuery();
         Expression<Func<Order, DateTime?>> key = x => x.ShippedDate;
         Assert.True(NativeGroupByBinder.TryBindGroupKey(mongoQ, key));
@@ -1037,26 +1062,33 @@ public class NativeGroupByBinderTests
         Expression<Func<IGrouping<DateTime?, Order>, object>> proj =
             g => new { Label = g.Key == null ? g.Count() : 0 };
 
-        Assert.False(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
+        Assert.True(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
+        var accumulator = Assert.Single(mongoQ.Select.Grouping!.Accumulators);
+        var conditional = Assert.IsType<MongoConditionalExpression>(Assert.Single(mongoQ.Select.Projection).Expression);
+        Assert.Equal(accumulator.OutputField, Assert.IsType<MongoElementRefExpression>(conditional.IfTrue).Path);
     }
 
     [Fact]
-    public void Ternary_test_mixing_element_and_key_reference_declines()
+    public void Ternary_test_asking_for_an_element_counts_the_matching_ones()
     {
-        // A per-element reference in the ternary's test must decline via ReferencesParameter.
         var mongoQ = BoundScalarKeyQuery();
         Expression<Func<IGrouping<string, Order>, object>> proj =
             g => new { Label = g.Where(o => o.Amount > 0).Any() ? g.Key : "none" };
 
-        Assert.False(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
+        Assert.True(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
+        var accumulator = Assert.Single(mongoQ.Select.Grouping!.Accumulators);
+        Assert.Equal("$sum", accumulator.Operator);
+        var conditional = Assert.IsType<MongoConditionalExpression>(Assert.Single(mongoQ.Select.Projection).Expression);
+        var test = Assert.IsType<MongoBinaryExpression>(conditional.Test);
+        Assert.Equal(MongoBinaryOperator.GreaterThan, test.Operator);
+        Assert.Equal(accumulator.OutputField, Assert.IsType<MongoElementRefExpression>(test.Left).Path);
     }
 
     [Fact]
-    public void Ternary_over_composite_key_null_comparison_admits_whole_key_read()
+    public void Ternary_over_composite_key_null_comparison_is_false()
     {
-        // allowWholeKeyRead resolves a composite key's bare g.Key to "_id"; comparing that to null is
-        // meaningless but stays structurally admitted, like the flatten loop. Hand-built because the composite
-        // key's anonymous type has no literal spelling; uses the bare-body path.
+        // A constructed key is never null. Hand-built because the composite key's anonymous type has no literal
+        // spelling; uses the bare-body path.
         var mongoQ = TestQuery();
         Expression<Func<Order, object>> key = x => new { x.Country, x.Region };
         Assert.True(NativeGroupByBinder.TryBindGroupKey(mongoQ, key));
@@ -1072,18 +1104,12 @@ public class NativeGroupByBinderTests
 
         var projection = mongoQ.Select.Projection.Single(p => p.Alias == bareAlias);
         var cond = Assert.IsType<MongoConditionalExpression>(projection.Expression);
-        var test = Assert.IsType<MongoBinaryExpression>(cond.Test);
-        var keyRef = Assert.IsType<MongoElementRefExpression>(test.Left);
-        Assert.Equal("_id", keyRef.Path);
+        Assert.Equal(false, Assert.IsType<MongoConstantExpression>(cond.Test).Value);
     }
 
     [Fact]
-    public void Ternary_over_empty_key_null_comparison_binds_without_crashing()
+    public void Ternary_over_empty_key_null_comparison_is_false()
     {
-        // Pins ResolveKeyMemberSerializationProperty's `keyParts.Count == 0` guard on the Select-projection
-        // ternary path (TryTranslateGroupProjectionConditionOrValue); the Where path is covered by
-        // Where_key_comparison_over_empty_key_binds_direct_comparison_with_no_accumulator. Without the guard,
-        // g.Key == null over a zero-part key indexes keyParts[0] and throws IndexOutOfRangeException.
         // Hand-built: the empty anonymous key has no literal spelling.
         var mongoQ = TestQuery();
         Expression<Func<Order, object>> key = x => new { };
@@ -1100,10 +1126,7 @@ public class NativeGroupByBinderTests
 
         var projection = mongoQ.Select.Projection.Single(p => p.Alias == bareAlias);
         var cond = Assert.IsType<MongoConditionalExpression>(projection.Expression);
-        var test = Assert.IsType<MongoBinaryExpression>(cond.Test);
-        var keyRef = Assert.IsType<MongoElementRefExpression>(test.Left);
-        Assert.Equal("_id", keyRef.Path);
-        Assert.Null(Assert.IsType<MongoConstantExpression>(test.Right).Value);
+        Assert.Equal(false, Assert.IsType<MongoConstantExpression>(cond.Test).Value);
     }
 
     [Fact]
@@ -1269,18 +1292,18 @@ public class NativeGroupByBinderTests
     }
 
     [Fact]
-    public void Bare_projection_body_with_no_accumulator_returns_false()
+    public void Bare_composite_key_binds_group()
     {
-        // A bare g.Key over a composite key declines in TryGetKeyMemberPath (no single field to flatten to); the
-        // scalar-key case is Bare_g_Key_with_no_aggregate_still_declines.
         var mongoQ = TestQuery();
         Expression<Func<Order, object>> key = x => new { x.Country, x.Region };
         Assert.True(NativeGroupByBinder.TryBindGroupKey(mongoQ, key));
 
         Expression<Func<IGrouping<object, Order>, object>> proj = g => g.Key;
 
-        Assert.False(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
-        Assert.Null(mongoQ.Select.Grouping);
+        Assert.True(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out var bareLeafAlias));
+        var projection = Assert.Single(mongoQ.Select.Projection);
+        Assert.Equal(bareLeafAlias, projection.Alias);
+        Assert.Equal("_id", Assert.IsType<MongoElementRefExpression>(projection.Expression).Path);
     }
 
     [Fact]
@@ -1339,28 +1362,31 @@ public class NativeGroupByBinderTests
     }
 
     [Fact]
-    public void Bare_g_Key_with_no_aggregate_still_declines()
+    public void Bare_g_Key_with_no_aggregate_binds_group()
     {
-        // A bare g.Key projection is a plain-Distinct-equivalent shape that isn't attempted.
         var mongoQ = BoundScalarKeyQuery();
         Expression<Func<IGrouping<string, Order>, object>> proj = g => g.Key;
 
-        Assert.False(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
-        Assert.Null(mongoQ.Select.Grouping);
+        Assert.True(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out var bareLeafAlias));
+
+        Assert.Empty(mongoQ.Select.Grouping!.Accumulators);
+        var projection = Assert.Single(mongoQ.Select.Projection);
+        Assert.Equal(bareLeafAlias, projection.Alias);
+        Assert.Equal("_id", Assert.IsType<MongoElementRefExpression>(projection.Expression).Path);
     }
 
     [Fact]
-    public void Wrapped_key_only_combined_with_pending_ordering_aggregate_still_declines()
+    public void Key_only_projection_of_sorted_groups_keeps_the_accumulator_of_the_sort()
     {
-        // A zero-accumulator projection combined with a pending-ordering aggregate is out of scope.
         var mongoQ = BoundScalarKeyQuery();
         Expression<Func<IGrouping<string, Order>, int>> orderKey = g => g.Count();
-        mongoQ.Select.PendingGroupOrderings = [(true, orderKey)];
+        AddGroupSort(mongoQ, (true, orderKey));
 
         Expression<Func<IGrouping<string, Order>, object>> proj = g => new KeyOnlyDto(g.Key);
 
-        Assert.False(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
-        Assert.Null(mongoQ.Select.Grouping);
+        Assert.True(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
+        Assert.Equal("_orderAgg0", Assert.Single(mongoQ.Select.Grouping!.Accumulators).OutputField);
+        Assert.Equal("_id", Assert.IsType<MongoElementRefExpression>(Assert.Single(mongoQ.Select.Projection).Expression).Path);
     }
 
     [Fact]
@@ -1390,16 +1416,20 @@ public class NativeGroupByBinderTests
     }
 
     [Fact]
-    public void Accumulator_output_field_named_id_returns_false()
+    public void Aggregate_projected_as_id_is_accumulated_under_another_name()
     {
-        // An accumulator named "_id" would duplicate the $group key element and throw at pipeline build; reject
-        // it so the shape falls back.
+        // An accumulator named "_id" would duplicate the $group's key element.
         var mongoQ = BoundScalarKeyQuery();
         Expression<Func<IGrouping<string, Order>, object>> proj =
             g => new { _id = g.Count() };
 
-        Assert.False(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
-        Assert.Null(mongoQ.Select.Grouping);
+        Assert.True(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
+
+        var accumulator = Assert.Single(mongoQ.Select.Grouping!.Accumulators);
+        Assert.NotEqual("_id", accumulator.OutputField);
+        var projection = Assert.Single(mongoQ.Select.Projection);
+        Assert.Equal("_id", projection.Alias);
+        Assert.Equal(accumulator.OutputField, Assert.IsType<MongoElementRefExpression>(projection.Expression).Path);
     }
 
     [Fact]
@@ -1433,16 +1463,16 @@ public class NativeGroupByBinderTests
     {
         var mongoQ = BoundScalarKeyQuery();
         Expression<Func<IGrouping<string, Order>, string>> orderKey = g => g.Key;
-        mongoQ.Select.PendingGroupOrderings = [(true, orderKey)];
+        AddGroupSort(mongoQ, (true, orderKey));
 
         Expression<Func<IGrouping<string, Order>, object>> proj =
             g => new { g.Key, Count = g.Count() };
         Assert.True(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
 
-        var order = Assert.Single(mongoQ.Select.GroupOrderOp!.Orderings);
+        var order = Assert.Single(SingleGroupSort(mongoQ));
         Assert.True(order.Ascending);
         Assert.Equal("_id", Assert.IsType<MongoElementRefExpression>(order.KeySelector).Path);
-        Assert.Null(mongoQ.Select.PendingGroupOrderings);
+        Assert.Empty(mongoQ.Select.PendingGroupOps);
     }
 
     [Fact]
@@ -1450,7 +1480,7 @@ public class NativeGroupByBinderTests
     {
         var mongoQ = BoundScalarKeyQuery();
         Expression<Func<IGrouping<string, Order>, int>> orderKey = g => g.Count();
-        mongoQ.Select.PendingGroupOrderings = [(true, orderKey)];
+        AddGroupSort(mongoQ, (true, orderKey));
 
         Expression<Func<IGrouping<string, Order>, object>> proj =
             g => new { g.Key, Count = g.Count() };
@@ -1461,7 +1491,7 @@ public class NativeGroupByBinderTests
         Assert.Contains(mongoQ.Select.Grouping.Accumulators, a => a.OutputField == "Count" && a.Operator == "$sum" && a.Operand == null);
         Assert.Contains(mongoQ.Select.Grouping.Accumulators, a => a.OutputField == "_orderAgg0" && a.Operator == "$sum" && a.Operand == null);
 
-        var order = Assert.Single(mongoQ.Select.GroupOrderOp!.Orderings);
+        var order = Assert.Single(SingleGroupSort(mongoQ));
         Assert.Equal("_orderAgg0", Assert.IsType<MongoElementRefExpression>(order.KeySelector).Path);
     }
 
@@ -1470,7 +1500,7 @@ public class NativeGroupByBinderTests
     {
         var mongoQ = BoundScalarKeyQuery();
         Expression<Func<IGrouping<string, Order>, int>> orderKey = g => g.Count();
-        mongoQ.Select.PendingGroupOrderings = [(true, orderKey)];
+        AddGroupSort(mongoQ, (true, orderKey));
 
         // Projects Sum, not Count — but the ordering still needs Count computed in the SAME $group.
         Expression<Func<IGrouping<string, Order>, object>> proj =
@@ -1492,13 +1522,13 @@ public class NativeGroupByBinderTests
         var mongoQ = BoundScalarKeyQuery();
         Expression<Func<IGrouping<string, Order>, string>> byKey = g => g.Key;
         Expression<Func<IGrouping<string, Order>, int>> byCount = g => g.Count();
-        mongoQ.Select.PendingGroupOrderings = [(true, byKey), (false, byCount)];
+        AddGroupSort(mongoQ, (true, byKey), (false, byCount));
 
         Expression<Func<IGrouping<string, Order>, object>> proj =
             g => new { g.Key, Count = g.Count() };
         Assert.True(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
 
-        Assert.Collection(mongoQ.Select.GroupOrderOp!.Orderings,
+        Assert.Collection(SingleGroupSort(mongoQ),
             o =>
             {
                 Assert.True(o.Ascending);
@@ -1512,16 +1542,18 @@ public class NativeGroupByBinderTests
     }
 
     [Fact]
-    public void Pending_order_by_computed_expression_declines()
+    public void Pending_order_by_computed_expression_computes_with_its_accumulator()
     {
         var mongoQ = BoundScalarKeyQuery();
         Expression<Func<IGrouping<string, Order>, int>> orderKey = g => g.Count() * 2;
-        mongoQ.Select.PendingGroupOrderings = [(true, orderKey)];
+        AddGroupSort(mongoQ, (true, orderKey));
 
         Expression<Func<IGrouping<string, Order>, object>> proj =
             g => new { g.Key, Count = g.Count() };
 
-        Assert.False(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
+        Assert.True(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
+        var sortKey = Assert.IsType<MongoBinaryExpression>(Assert.Single(SingleGroupSort(mongoQ)).KeySelector);
+        Assert.Equal("_orderAgg0", Assert.IsType<MongoElementRefExpression>(sortKey.Left).Path);
     }
 
     [Fact]
@@ -1532,7 +1564,7 @@ public class NativeGroupByBinderTests
         Assert.True(NativeGroupByBinder.TryBindGroupKey(mongoQ, key));
 
         Expression<Func<IGrouping<object, Order>, object>> orderKey = g => g.Key;
-        mongoQ.Select.PendingGroupOrderings = [(true, orderKey)];
+        AddGroupSort(mongoQ, (true, orderKey));
 
         Expression<Func<IGrouping<object, Order>, object>> proj =
             g => new { Count = g.Count() };
@@ -1541,72 +1573,88 @@ public class NativeGroupByBinderTests
     }
 
     [Fact]
-    public void Pending_order_by_g_Key_over_empty_key_goes_native()
+    public void Sort_of_the_only_group_of_an_empty_key_is_dropped()
     {
-        // OrderBy(g => g.Key) before an empty-key GroupBy resolves through the pending-ordering call site
-        // (allowWholeKeyRead: false); a zero-part key is never composite, so it sorts on "_id".
         var mongoQ = TestQuery();
         Expression<Func<Order, object>> key = x => new { };
         Assert.True(NativeGroupByBinder.TryBindGroupKey(mongoQ, key));
 
         Expression<Func<IGrouping<object, Order>, object>> orderKey = g => g.Key;
-        mongoQ.Select.PendingGroupOrderings = [(true, orderKey)];
+        AddGroupSort(mongoQ, (true, orderKey));
 
         Expression<Func<IGrouping<object, Order>, object>> proj = g => g.Sum(o => o.Amount);
 
         Assert.True(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
         Assert.NotNull(mongoQ.Select.Grouping);
-        var sortOp = Assert.IsType<MongoSortOp>(mongoQ.Select.GroupOrderOp);
-        var ordering = Assert.Single(sortOp.Orderings);
-        var orderRef = Assert.IsType<MongoElementRefExpression>(ordering.KeySelector);
-        Assert.Equal("_id", orderRef.Path);
+        Assert.Empty(mongoQ.Select.GroupOps);
     }
 
     [Fact]
-    public void Pending_paging_resolves_to_GroupPagingOps_in_arrival_order()
+    public void Operators_on_the_groups_are_resolved_in_the_order_written()
     {
         var mongoQ = BoundScalarKeyQuery();
-        mongoQ.Select.PendingGroupPaging =
-        [
-            new MongoSkipOp(new MongoConstantExpression(0, forSerialization: null)),
-            new MongoLimitOp(new MongoConstantExpression(0, forSerialization: null))
-        ];
+        Expression<Func<IGrouping<string, Order>, string>> orderKey = g => g.Key;
+        Expression<Func<IGrouping<string, Order>, bool>> filter = g => g.Count() > 1;
+        AddGroupSort(mongoQ, (true, orderKey));
+        mongoQ.Select.PendingGroupOps.Add(new PendingGroupPaging(new MongoSkipOp(new MongoConstantExpression(1, forSerialization: null))));
+        mongoQ.Select.PendingGroupOps.Add(new PendingGroupPaging(new MongoLimitOp(new MongoConstantExpression(2, forSerialization: null))));
+        AddGroupFilter(mongoQ, filter);
 
         Expression<Func<IGrouping<string, Order>, object>> proj =
             g => new { g.Key, Total = g.Count() };
         Assert.True(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
 
-        Assert.Collection(mongoQ.Select.GroupPagingOps,
-            op => Assert.Equal(0, Assert.IsType<MongoConstantExpression>(Assert.IsType<MongoSkipOp>(op).Count).Value),
-            op => Assert.Equal(0, Assert.IsType<MongoConstantExpression>(Assert.IsType<MongoLimitOp>(op).Count).Value));
-        Assert.Null(mongoQ.Select.PendingGroupPaging);
+        Assert.Collection(mongoQ.Select.GroupOps,
+            op => Assert.IsType<MongoSortOp>(op),
+            op => Assert.Equal(1, Assert.IsType<MongoConstantExpression>(Assert.IsType<MongoSkipOp>(op).Count).Value),
+            op => Assert.Equal(2, Assert.IsType<MongoConstantExpression>(Assert.IsType<MongoLimitOp>(op).Count).Value),
+            op => Assert.IsType<MongoMatchOp>(op));
+        Assert.Empty(mongoQ.Select.PendingGroupOps);
     }
 
     [Fact]
-    public void No_pending_paging_leaves_GroupPagingOps_empty()
+    public void Filter_written_after_a_sort_of_the_groups_goes_ahead_of_it_and_joins_an_earlier_filter()
+    {
+        var mongoQ = BoundScalarKeyQuery();
+        Expression<Func<IGrouping<string, Order>, bool>> first = g => g.Count() > 1;
+        Expression<Func<IGrouping<string, Order>, string>> orderKey = g => g.Key;
+        Expression<Func<IGrouping<string, Order>, bool>> second = g => g.Key != "US";
+        AddGroupFilter(mongoQ, first);
+        AddGroupSort(mongoQ, (true, orderKey));
+        AddGroupFilter(mongoQ, second);
+
+        Expression<Func<IGrouping<string, Order>, object>> proj = g => new { g.Key };
+        Assert.True(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
+
+        Assert.Collection(mongoQ.Select.GroupOps,
+            op => Assert.Equal(MongoBinaryOperator.AndAlso, Assert.IsType<MongoBinaryExpression>(Assert.IsType<MongoMatchOp>(op).Predicate).Operator),
+            op => Assert.IsType<MongoSortOp>(op));
+    }
+
+    [Fact]
+    public void No_operators_on_the_groups_leaves_GroupOps_empty()
     {
         var mongoQ = BoundScalarKeyQuery();
         Expression<Func<IGrouping<string, Order>, object>> proj =
             g => new { g.Key, Total = g.Count() };
         Assert.True(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
 
-        Assert.Empty(mongoQ.Select.GroupPagingOps);
+        Assert.Empty(mongoQ.Select.GroupOps);
     }
 
     // GroupBy(key).{Count()|LongCount()|Any()|Any(pred)|All(pred)|Count(pred)|LongCount(pred)} with no
     // intervening Select — the "GroupBy_without_aggregate" family.
 
     [Fact]
-    public void Pending_paging_declines_terminal_aggregate_instead_of_dropping_it()
+    public void Paging_of_the_groups_stays_ahead_of_a_terminal_aggregate()
     {
-        // Pending Skip/Take (GroupBy(key).Skip(1).Count()) has no flatten stage to attach to on this path, so it
-        // must decline rather than aggregate every group and drop the paging.
         var mongoQ = BoundScalarKeyQuery();
-        mongoQ.Select.PendingGroupPaging = [new MongoSkipOp(new MongoConstantExpression(1, forSerialization: null))];
+        mongoQ.Select.PendingGroupOps.Add(new PendingGroupPaging(new MongoSkipOp(new MongoConstantExpression(1, forSerialization: null))));
 
-        Assert.False(NativeGroupByBinder.TryBindGroupTerminalAggregate(
+        Assert.True(NativeGroupByBinder.TryBindGroupTerminalAggregate(
             mongoQ, MongoAggregateOperator.Count, null, typeof(int)));
-        Assert.Null(mongoQ.Select.Grouping);
+        Assert.IsType<MongoSkipOp>(Assert.Single(mongoQ.Select.GroupOps));
+        Assert.Equal(MongoAggregateOperator.Count, mongoQ.Select.Cardinality!.Aggregate);
     }
 
     [Fact]
@@ -1619,7 +1667,7 @@ public class NativeGroupByBinderTests
 
         Assert.NotNull(mongoQ.Select.Grouping);
         Assert.Empty(mongoQ.Select.Grouping!.Accumulators);
-        Assert.Null(mongoQ.Select.PostGroupPredicate);
+        Assert.Empty(mongoQ.Select.GroupOps);
         Assert.Equal(MongoAggregateOperator.Count, mongoQ.Select.Cardinality!.Aggregate);
     }
 
@@ -1633,7 +1681,7 @@ public class NativeGroupByBinderTests
 
         Assert.NotNull(mongoQ.Select.Grouping);
         Assert.Empty(mongoQ.Select.Grouping!.Accumulators);
-        Assert.Null(mongoQ.Select.PostGroupPredicate);
+        Assert.Empty(mongoQ.Select.GroupOps);
         Assert.True(mongoQ.Select.Cardinality!.PresenceOnly);
     }
 
@@ -1650,7 +1698,7 @@ public class NativeGroupByBinderTests
         Assert.Equal("$sum", acc.Operator);
         Assert.Null(acc.Operand);
 
-        var match = Assert.IsType<MongoBinaryExpression>(mongoQ.Select.PostGroupPredicate);
+        var match = Assert.IsType<MongoBinaryExpression>(SingleGroupFilter(mongoQ));
         Assert.Equal(MongoBinaryOperator.GreaterThan, match.Operator);
         var left = Assert.IsType<MongoElementRefExpression>(match.Left);
         Assert.Equal(acc.OutputField, left.Path);
@@ -1667,7 +1715,7 @@ public class NativeGroupByBinderTests
         Assert.True(NativeGroupByBinder.TryBindGroupTerminalAggregate(
             mongoQ, MongoAggregateOperator.Any, pred, typeof(bool)));
 
-        var match = Assert.IsType<MongoBinaryExpression>(mongoQ.Select.PostGroupPredicate);
+        var match = Assert.IsType<MongoBinaryExpression>(SingleGroupFilter(mongoQ));
         Assert.Equal(MongoBinaryOperator.GreaterThan, match.Operator);
     }
 
@@ -1682,7 +1730,7 @@ public class NativeGroupByBinderTests
 
         // All(pred) matches the COMPLEMENT: presence of a group failing pred means All is false. Relational
         // operators are $not-wrapped, never inverted (mirrors MongoExpressionNegator's own rule).
-        var wrapped = Assert.IsType<MongoUnaryExpression>(mongoQ.Select.PostGroupPredicate);
+        var wrapped = Assert.IsType<MongoUnaryExpression>(SingleGroupFilter(mongoQ));
         Assert.Equal(MongoUnaryOperator.Not, wrapped.Operator);
         var inner = Assert.IsType<MongoBinaryExpression>(wrapped.Operand);
         Assert.Equal(MongoBinaryOperator.GreaterThan, inner.Operator);
@@ -1690,7 +1738,7 @@ public class NativeGroupByBinderTests
     }
 
     [Fact]
-    public void Reversed_operand_order_binds_flipped_operator()
+    public void Reversed_operand_order_is_kept()
     {
         var mongoQ = BoundScalarKeyQuery();
         Expression<Func<IGrouping<string, Order>, bool>> pred = g => 1 < g.Count();
@@ -1698,21 +1746,22 @@ public class NativeGroupByBinderTests
         Assert.True(NativeGroupByBinder.TryBindGroupTerminalAggregate(
             mongoQ, MongoAggregateOperator.Any, pred, typeof(bool)));
 
-        var match = Assert.IsType<MongoBinaryExpression>(mongoQ.Select.PostGroupPredicate);
-        Assert.Equal(MongoBinaryOperator.GreaterThan, match.Operator); // flipped from < to >
-        Assert.IsType<MongoElementRefExpression>(match.Left);
-        Assert.IsType<MongoConstantExpression>(match.Right);
+        var match = Assert.IsType<MongoBinaryExpression>(SingleGroupFilter(mongoQ));
+        Assert.Equal(MongoBinaryOperator.LessThan, match.Operator);
+        Assert.IsType<MongoConstantExpression>(match.Left);
+        Assert.IsType<MongoElementRefExpression>(match.Right);
     }
 
     [Fact]
-    public void Compound_predicate_returns_false()
+    public void Compound_predicate_of_a_terminal_binds_an_accumulator_for_each_aggregate()
     {
         var mongoQ = BoundScalarKeyQuery();
         Expression<Func<IGrouping<string, Order>, bool>> pred = g => g.Count() > 1 && g.Count() < 10;
 
-        Assert.False(NativeGroupByBinder.TryBindGroupTerminalAggregate(
+        Assert.True(NativeGroupByBinder.TryBindGroupTerminalAggregate(
             mongoQ, MongoAggregateOperator.Any, pred, typeof(bool)));
-        Assert.Null(mongoQ.Select.Grouping);
+        Assert.Equal(2, mongoQ.Select.Grouping!.Accumulators.Count);
+        Assert.Equal(MongoBinaryOperator.AndAlso, Assert.IsType<MongoBinaryExpression>(SingleGroupFilter(mongoQ)).Operator);
     }
 
     [Fact]
@@ -1746,7 +1795,7 @@ public class NativeGroupByBinderTests
             mongoQ, MongoAggregateOperator.Any, pred, typeof(bool)));
 
         Assert.Empty(mongoQ.Select.Grouping!.Accumulators);
-        var match = Assert.IsType<MongoBinaryExpression>(mongoQ.Select.PostGroupPredicate);
+        var match = Assert.IsType<MongoBinaryExpression>(SingleGroupFilter(mongoQ));
         Assert.Equal(MongoBinaryOperator.Equal, match.Operator);
         var left = Assert.IsType<MongoElementRefExpression>(match.Left);
         Assert.Equal("_id", left.Path);
@@ -1757,20 +1806,17 @@ public class NativeGroupByBinderTests
     [Fact]
     public void Where_key_comparison_then_bare_Any_applies_filter_with_no_accumulator()
     {
-        // A key comparison yields a PendingGroupPredicate with a null accumulator; it must still be emitted as
-        // the $match, not discarded (which would return every group).
+        // A key comparison needs no accumulator, but must still be emitted as the $match.
         var mongoQ = BoundScalarKeyQuery();
         Expression<Func<IGrouping<string, Order>, bool>> wherePred = g => g.Key == "ALFKI";
 
-        Assert.True(NativeGroupByBinder.TryBindGroupWherePredicate(mongoQ, wherePred));
-        Assert.NotNull(mongoQ.Select.PendingGroupPredicate);
-        Assert.Null(mongoQ.Select.PendingGroupPredicate!.Value.Accumulator);
+        AddGroupFilter(mongoQ, wherePred);
 
         Assert.True(NativeGroupByBinder.TryBindGroupTerminalAggregate(
             mongoQ, MongoAggregateOperator.Any, null, typeof(bool)));
 
         Assert.Empty(mongoQ.Select.Grouping!.Accumulators);
-        var match = Assert.IsType<MongoBinaryExpression>(mongoQ.Select.PostGroupPredicate);
+        var match = Assert.IsType<MongoBinaryExpression>(SingleGroupFilter(mongoQ));
         Assert.Equal(MongoBinaryOperator.Equal, match.Operator);
     }
 
@@ -1784,29 +1830,25 @@ public class NativeGroupByBinderTests
 
         Expression<Func<IGrouping<object, Order>, bool>> wherePred = g => g.Key == new { Country = "US", Region = "West" };
 
-        Assert.False(NativeGroupByBinder.TryBindGroupWherePredicate(mongoQ, wherePred));
-        Assert.Null(mongoQ.Select.PendingGroupPredicate);
+        AddGroupFilter(mongoQ, wherePred);
+
+        Assert.False(NativeGroupByBinder.TryBindGroupTerminalAggregate(mongoQ, MongoAggregateOperator.Any, null, typeof(bool)));
+        Assert.Null(mongoQ.Select.Grouping);
     }
 
     [Fact]
-    public void Where_key_comparison_over_empty_key_binds_direct_comparison_with_no_accumulator()
+    public void Where_constructed_key_is_null_is_false_for_every_group()
     {
-        // A zero-part key's g.Key on the HAVING/terminal path (TryBindGroupSideOperand) resolves to "_id" with
-        // no backing property, rather than indexing an empty keyParts (IndexOutOfRangeException).
         var mongoQ = TestQuery();
         Expression<Func<Order, object>> key = x => new { };
         Assert.True(NativeGroupByBinder.TryBindGroupKey(mongoQ, key));
 
         Expression<Func<IGrouping<object, Order>, bool>> wherePred = g => g.Key == null;
+        AddGroupFilter(mongoQ, wherePred);
 
-        Assert.True(NativeGroupByBinder.TryBindGroupWherePredicate(mongoQ, wherePred));
-        Assert.NotNull(mongoQ.Select.PendingGroupPredicate);
-        Assert.Null(mongoQ.Select.PendingGroupPredicate!.Value.Accumulator);
-
-        var match = Assert.IsType<MongoBinaryExpression>(mongoQ.Select.PendingGroupPredicate!.Value.Comparison);
-        Assert.Equal(MongoBinaryOperator.Equal, match.Operator);
-        var left = Assert.IsType<MongoElementRefExpression>(match.Left);
-        Assert.Equal("_id", left.Path);
+        Assert.True(NativeGroupByBinder.TryBindGroupTerminalAggregate(mongoQ, MongoAggregateOperator.Any, null, typeof(bool)));
+        Assert.Empty(mongoQ.Select.Grouping!.Accumulators);
+        Assert.Equal(false, Assert.IsType<MongoConstantExpression>(SingleGroupFilter(mongoQ)).Value);
     }
 
     [Fact]
@@ -1824,8 +1866,10 @@ public class NativeGroupByBinderTests
         var wherePred = Expression.Lambda<Func<IGrouping<object, Order>, bool>>(
             Expression.Equal(keyAccess, nonNullConstant), groupParam);
 
-        Assert.False(NativeGroupByBinder.TryBindGroupWherePredicate(mongoQ, wherePred));
-        Assert.Null(mongoQ.Select.PendingGroupPredicate);
+        AddGroupFilter(mongoQ, wherePred);
+
+        Assert.False(NativeGroupByBinder.TryBindGroupTerminalAggregate(mongoQ, MongoAggregateOperator.Any, null, typeof(bool)));
+        Assert.Null(mongoQ.Select.Grouping);
     }
 
     [Fact]
@@ -1844,9 +1888,10 @@ public class NativeGroupByBinderTests
         var guidConstant = Expression.Constant(Guid.NewGuid(), typeof(Guid));
         var wherePred = Expression.Lambda<Func<IGrouping<Guid, Order>, bool>>(
             Expression.Equal(keyAccess, guidConstant), groupParam);
-        Assert.True(NativeGroupByBinder.TryBindGroupWherePredicate(mongoQ, wherePred));
+        AddGroupFilter(mongoQ, wherePred);
+        Assert.True(NativeGroupByBinder.TryBindGroupTerminalAggregate(mongoQ, MongoAggregateOperator.Any, null, typeof(bool)));
 
-        var (_, comparison) = mongoQ.Select.PendingGroupPredicate!.Value;
+        var comparison = SingleGroupFilter(mongoQ);
         var binary = Assert.IsType<MongoBinaryExpression>(comparison);
         var constant = Assert.IsType<MongoConstantExpression>(binary.Right);
         Assert.NotNull(constant.ForSerialization);

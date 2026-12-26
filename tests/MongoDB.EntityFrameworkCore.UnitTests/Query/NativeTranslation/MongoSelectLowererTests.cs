@@ -320,12 +320,12 @@ public class MongoSelectLowererTests
             [new MongoGroupAccumulator("Count", "$sum", null)]);
         query.Select.AddProjection(new MongoProjection("Key", new MongoElementRefExpression("_id", typeof(string))));
         query.Select.AddProjection(new MongoProjection("Count", new MongoElementRefExpression("Count", typeof(int))));
-        query.Select.GroupOrderOp = new MongoSortOp(
-            [new MongoOrdering(new MongoElementRefExpression("Count", typeof(int)), Ascending: true)]);
+        query.Select.SetGroupOps([new MongoSortOp(
+            [new MongoOrdering(new MongoElementRefExpression("Count", typeof(int)), Ascending: true)])]);
 
         var stages = new MongoSelectLowerer().Lower(query);
 
-        // GroupOrderOp's key names the $group's own accumulator output, already a top-level field, so a bare
+        // The sort key names the $group's own accumulator output, already a top-level field, so a bare
         // $sort is emitted with no $addFields/$unset bracket.
         Assert.Collection(stages,
             s => Assert.IsType<MongoGroupStage>(s),

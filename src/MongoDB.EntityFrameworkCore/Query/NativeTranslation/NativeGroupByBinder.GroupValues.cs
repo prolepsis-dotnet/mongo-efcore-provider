@@ -305,6 +305,10 @@ internal static partial class NativeGroupByBinder
                         ops.Insert(position, new MongoMatchOp(condition));
                     break;
 
+                // A key without parts makes one group.
+                case PendingGroupSort when scope.KeyParts.Count == 0:
+                    break;
+
                 case PendingGroupSort { Keys: var keys }:
                     var orderings = new List<MongoOrdering>();
                     foreach (var (ascending, keySelector) in keys)

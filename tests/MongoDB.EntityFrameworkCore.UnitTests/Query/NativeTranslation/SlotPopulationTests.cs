@@ -532,40 +532,40 @@ public class SlotPopulationTests
     }
 
     [Fact]
-    public void Skip_on_bare_GroupBy_result_defers_to_PendingGroupPaging_without_marking_non_native()
+    public void Skip_on_bare_GroupBy_result_is_recorded_without_marking_non_native()
     {
-        // Skip/Take on the ungrouped GroupBy(key) result must be deferred (PendingGroupPaging), not declined by
+        // Skip/Take on the ungrouped GroupBy(key) result must be recorded (PendingGroupOps), not declined by
         // the post-terminal guard. Route is Fallback either way (no terminal Select finalizes Grouping), so
-        // HasUnsupportedOperator and PendingGroupPaging are the discriminators.
+        // HasUnsupportedOperator and PendingGroupOps are the discriminators.
         var mongoQuery = TranslateToMongoQuery<Customer>(q => q.GroupBy(c => c.Age).Skip(0));
 
         Assert.False(mongoQuery.Select.HasUnsupportedOperator);
-        var op = Assert.Single(mongoQuery.Select.PendingGroupPaging!);
+        var op = Assert.IsType<PendingGroupPaging>(Assert.Single(mongoQuery.Select.PendingGroupOps)).Op;
         Assert.Equal(0, Assert.IsType<MongoConstantExpression>(Assert.IsType<MongoSkipOp>(op).Count).Value);
     }
 
     [Fact]
-    public void Where_HAVING_after_Skip_on_bare_GroupBy_result_declines_instead_of_misordering()
+    public void Where_after_Skip_on_bare_GroupBy_result_keeps_its_place()
     {
-        // A HAVING Where after a Skip already in PendingGroupPaging must decline: the lowerer always emits
-        // GroupHavingPredicate before GroupPagingOps, which would reverse the LINQ evaluation order.
         var mongoQuery = TranslateToMongoQuery<Customer>(
-            q => q.GroupBy(c => c.Age).Skip(1).Where(g => g.Count() >= 2));
+            q => q.GroupBy(c => c.Age).Skip(1).Where(g => g.Count() >= 2).Select(g => g.Key));
 
-        Assert.True(mongoQuery.Select.HasUnsupportedOperator);
-        Assert.Equal(NativeRoute.Fallback, mongoQuery.Select.Route);
+        Assert.Equal(NativeRoute.GroupBy, mongoQuery.Select.Route);
+        Assert.Collection(mongoQuery.Select.GroupOps,
+            op => Assert.IsType<MongoSkipOp>(op),
+            op => Assert.IsType<MongoMatchOp>(op));
     }
 
     [Fact]
-    public void OrderBy_after_Skip_on_bare_GroupBy_result_declines_instead_of_misordering()
+    public void OrderBy_after_Skip_on_bare_GroupBy_result_keeps_its_place()
     {
-        // An OrderBy after a recorded Skip must decline for the same reason: GroupOrderOp is always emitted
-        // before GroupPagingOps.
         var mongoQuery = TranslateToMongoQuery<Customer>(
-            q => q.GroupBy(c => c.Age).Skip(1).OrderByDescending(g => g.Key));
+            q => q.GroupBy(c => c.Age).Skip(1).OrderByDescending(g => g.Key).Select(g => g.Key));
 
-        Assert.True(mongoQuery.Select.HasUnsupportedOperator);
-        Assert.Equal(NativeRoute.Fallback, mongoQuery.Select.Route);
+        Assert.Equal(NativeRoute.GroupBy, mongoQuery.Select.Route);
+        Assert.Collection(mongoQuery.Select.GroupOps,
+            op => Assert.IsType<MongoSkipOp>(op),
+            op => Assert.IsType<MongoSortOp>(op));
     }
 
     // A nav-entity-leaf projection's emitted _id would leak into a set operation's dedup key like the owned-array
@@ -646,7 +646,6 @@ public class SlotPopulationTests
         Assert.Equal(NativeRoute.Projection, mongoQuery.Select.Route);
         Assert.Equal(["Id", "Name", "Age"], mongoQuery.Select.Projection.Select(p => p.Alias));
     }
-
 
     // The native alias reader replaces the wrapper with one raw read of the server-computed value; every other
     // reader goes through ClientExpression, which binds the whole leaf to the same member, so the mixed reader
