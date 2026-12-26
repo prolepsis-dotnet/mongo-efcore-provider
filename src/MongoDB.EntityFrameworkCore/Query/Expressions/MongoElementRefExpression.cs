@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
@@ -84,6 +85,10 @@ internal sealed class MongoElementRefExpression(
     /// <see cref="MongoSelectDefinition.HasComplexValueProjectionLeaf"/>.
     /// </summary>
     public IComplexProperty? ComplexValue { get; } = complexValue;
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => [];
 
     /// <inheritdoc />
     public override Type Type { get; } = clrType;

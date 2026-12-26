@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -31,6 +32,10 @@ internal sealed class MongoClockOffsetExpression(MongoExpression instant, MongoE
 
     /// <summary>The offset in minutes, or <see langword="null"/> for none.</summary>
     public MongoExpression? OffsetMinutes { get; } = offsetMinutes;
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => OffsetMinutes is null ? [Instant] : [Instant, OffsetMinutes];
 
     /// <inheritdoc />
     public override Type Type

@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -96,6 +97,10 @@ internal sealed class MongoRegexExpression : MongoExpression
 
     /// <summary>The regex options string (e.g. <c>"im"</c>) for <see cref="MongoRegexKind.Pattern"/>; unused otherwise.</summary>
     public string PatternOptions { get; }
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => [Field, Term];
 
     /// <inheritdoc />
     public override Type Type => typeof(bool);

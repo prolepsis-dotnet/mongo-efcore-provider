@@ -50,5 +50,9 @@ internal sealed class MongoMathExpression(
     public IReadOnlyList<MongoExpression> Operands { get; } = operands;
 
     /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => Operands;
+
+    /// <inheritdoc />
     public override Type Type { get; } = type;
 }

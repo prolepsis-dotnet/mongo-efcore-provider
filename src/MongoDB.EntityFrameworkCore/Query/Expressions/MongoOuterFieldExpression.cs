@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
@@ -52,6 +53,10 @@ internal sealed class MongoOuterFieldExpression : MongoExpression
 
     /// <summary>The document element name, relative to the outer document root.</summary>
     public string ElementName { get; }
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => [];
 
     /// <summary>The property's type, or that of an element inside its stored value when the path reads one.</summary>
     public override Type Type { get; }

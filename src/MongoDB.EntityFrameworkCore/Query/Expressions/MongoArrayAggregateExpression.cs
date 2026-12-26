@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -45,6 +46,10 @@ internal sealed class MongoArrayAggregateExpression : MongoExpression
     /// <summary>Whether an empty array reduces to null rather than to a number.</summary>
     public bool IsNullWhenEmpty
         => OperatorName is "$max" or "$min" or "$avg";
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => [Array];
 
     /// <inheritdoc />
     public override Type Type { get; }

@@ -24,7 +24,9 @@ The QMTEV populates the native IR (`MongoSelectDefinition`) via `Native*Binder`s
 placeholders); fallback rewrites `CapturedExpression` via `MongoEFToLinqTranslatingExpressionVisitor`.
 
 The template is built once at compile time; only `factory.Build(parameterValues)` runs per execution. `Select.Route` is
-the authoritative is-native signal. `MongoExpression.VisitChildren` is a no-op; every consumer hand-rolls a `switch`.
+the authoritative is-native signal. `MongoExpression.VisitChildren` is a no-op. A question about a
+whole tree walks `MongoExpression.Children` (`AnyNode`, or a `switch` with arms for the nodes that need a rule and `Children.All/Any` for the rest), and a
+check that keeps a query safe answers "unsafe" for a node it doesn't know. A renderer or rewriter is still a hand-written `switch`.
 `MongoQueryTranslationPreprocessor` lifts `VectorSearch` out before nav-expansion (which crashes on it) and re-inserts
 it after; re-check if you reorder the preprocessor.
 
@@ -730,7 +732,7 @@ Rendering (null/missing/dialect semantics):
   `MongoProjectionBindingExpressionVisitor.TranslationFailed` (set where `MatchTypes` receives a null binding and substitutes
   a default stand-in; reset per `Translate`) makes `TranslateSelect` decline (NativeOnly throws, Native falls back). Silent null rows were the
   bug class it closes.
-- **A new `MongoExpression` node must be handled in every consumer switch** (both renderers, `IsQueryDialectRenderable`,
+- **A new `MongoExpression` node must list every node it holds in `Children` and be handled in every consumer switch** (both renderers, `IsQueryDialectRenderable`,
   `CanRender`, the negator, `MongoFieldPrefixRewriter`, projection-binder gates); `MongoExpressionNodeCoverageTests` fails
   for an unhandled node (complex types added `MongoElementNullCheckExpression` and `MongoCurrentElementNullCheckExpression`).
   The read-side EF extension nodes `ComplexValueProjectionExpression` and `ComplexPropertyMaterializationExpression` are

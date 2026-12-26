@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
@@ -33,6 +34,10 @@ internal sealed class MongoConstantExpression : MongoExpression
 
     /// <summary>Property whose serializer renders the value; <see langword="null"/> for untyped constants.</summary>
     public IProperty? ForSerialization { get; }
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => [];
 
     /// <inheritdoc />
     public override Type Type

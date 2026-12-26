@@ -86,7 +86,14 @@ internal static class NativeDateTimeKindReadBack
             MongoCoalesceExpression coalesce
                 => ReferencesKindSensitiveProperty(coalesce.Left) || ReferencesKindSensitiveProperty(coalesce.Right),
             MongoElementRefExpression { ValueProperty: { } valueProperty } => IsKindSensitive(valueProperty),
-            _ => ReadsKindSensitiveArrayElement(value)
+            MongoMappedArrayReduceExpression reduce => ReferencesKindSensitiveProperty(reduce.ResultExpression ?? reduce.ElementExpression),
+            MongoArrayExpression or MongoArrayItemExpression or MongoArrayAggregateExpression or MongoCurrentElementExpression
+                => ReadsKindSensitiveArrayElement(value),
+            // No property to ask: a value of the query's own, the server's clock, a DateTimeOffset (which has no kind), or an alias of a group.
+            MongoConstantExpression or MongoParameterExpression or MongoClockExpression or MongoTimeZoneExpression
+                or MongoDateTimeOffsetLocalExpression or MongoElementRefExpression or MongoArrayReduceExpression or MongoDictionaryEntryExpression => false,
+            // Declines the query, where a wrong no would compute a date part in the wrong time zone.
+            _ => IsDateTimeTyped(value)
         };
 
     /// <summary>Whether adding <paramref name="unit"/>s is time-zone-dependent calendar arithmetic (a day is 23 or 25 hours across DST); hours and smaller are exact.</summary>

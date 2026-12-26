@@ -17,6 +17,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using MongoDB.Bson;
@@ -35,7 +37,7 @@ namespace MongoDB.EntityFrameworkCore.UnitTests.Query.NativeTranslation;
 /// Seven hand-rolled <c>switch</c> dispatchers cover the hierarchy (two dialect renderers, their two
 /// classifiers, the negator, the field-prefix rewriter, the serialization-safety predicate), with no compiler
 /// exhaustiveness check. A missing arm falls open to <c>$expr</c> in the query renderer, throws in the
-/// aggregation renderer, and falls open to <see langword="true"/> in the serialization predicate.
+/// aggregation renderer, and declines in the others.
 /// </para>
 /// <para>
 /// Every concrete subtype is discovered by reflection. A new node type fails
@@ -48,6 +50,11 @@ namespace MongoDB.EntityFrameworkCore.UnitTests.Query.NativeTranslation;
 /// <see cref="Every_node_the_query_dialect_classifier_admits_renders_in_that_dialect"/> and
 /// <see cref="Every_node_CanRender_admits_actually_renders_in_the_aggregation_dialect"/> assert the real contract:
 /// a classifier never admits a node its renderer would throw on.
+/// </para>
+/// <para>
+/// A walker that asks something of a whole tree uses <see cref="MongoExpression.Children"/>, which
+/// <see cref="Children_are_all_the_nodes_that_a_node_holds"/> checks for every node type;
+/// <see cref="A_node_type_that_a_safety_check_does_not_know_is_not_safe"/> covers the checks that also need a rule for each node.
 /// </para>
 /// </remarks>
 public class MongoExpressionNodeCoverageTests
@@ -72,8 +79,7 @@ public class MongoExpressionNodeCoverageTests
     /// <summary>
     /// Resolves a property of the owned collection-element type. With <paramref name="valueConverted"/> every
     /// scalar carries a value converter, which makes the <see cref="SerializationSafetyConverted"/> column
-    /// discriminating: a node with a recursing arm reports <c>false</c>, a node with no arm falls open to
-    /// <c>true</c>.
+    /// discriminating: a node whose value depends on how its operands are stored reports <c>false</c>.
     /// </summary>
     private static IProperty PostProperty(string propertyName, bool valueConverted)
     {
@@ -280,6 +286,133 @@ public class MongoExpressionNodeCoverageTests
         Assert.True(stale.Count == 0, $"Sample(s) for non-existent node type(s): {string.Join(", ", stale)}.");
     }
 
+    /// <summary>
+    /// A walker over <see cref="MongoExpression.Children"/> can't see a node that isn't listed there, so every field that can hold one is
+    /// either a child or named in <see cref="NotChildren"/>.
+    /// </summary>
+    [Fact]
+    public void Children_are_all_the_nodes_that_a_node_holds()
+    {
+        var wrong = new List<string>();
+        var checkedFields = 0;
+        foreach (var type in AllConcreteNodeTypes())
+        {
+            var fields = type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            foreach (var field in fields.Where(f => CanHoldNode(f.FieldType, []) && !NotChildren.Contains($"{type.Name}.{NameOf(f)}")))
+            {
+                if (HoldChild(field.FieldType) is not { } held)
+                {
+                    wrong.Add($"{type.Name}.{NameOf(field)}: a {field.FieldType.Name} can hold a node; teach {nameof(HoldChild)} to make one");
+                    continue;
+                }
+
+                // Its constructor hasn't run, so the other lists are null.
+                var node = (MongoExpression)RuntimeHelpers.GetUninitializedObject(type);
+                foreach (var list in fields)
+                {
+                    if (list.FieldType == typeof(IReadOnlyList<MongoExpression>))
+                        list.SetValue(node, Array.Empty<MongoExpression>());
+                    else if (list.FieldType == typeof(IReadOnlyList<(string MemberName, MongoExpression Value)>))
+                        list.SetValue(node, Array.Empty<(string, MongoExpression)>());
+                }
+
+                field.SetValue(node, held.Value);
+                checkedFields++;
+                if (!node.Children.Any(child => ReferenceEquals(child, held.Child)))
+                    wrong.Add($"{type.Name}.{NameOf(field)} is not in {nameof(MongoExpression.Children)}");
+            }
+        }
+
+        Assert.True(wrong.Count == 0, string.Join("\n", wrong));
+        Assert.True(checkedFields > 50, $"Only {checkedFields} fields were found.");
+        Assert.All(BuildSamples().Values, sample => Assert.DoesNotContain(null, sample.Children));
+    }
+
+    // What describes a node rather than being an operand of it.
+    private static readonly HashSet<string> NotChildren =
+    [
+        // The shape of the array's elements; the selector that makes them is the array's Argument.
+        "MongoArrayExpression.Element", "MongoArrayItemExpression.Value", "MongoCurrentElementExpression.Element",
+        // The $lookup stage that the array comes from.
+        "MongoSizeExpression.CountSource",
+        // The LINQ form.
+        "MongoDocumentConstructionExpression.OriginalExpression"
+    ];
+
+    private static string NameOf(FieldInfo field)
+        => field.Name.StartsWith('<') ? field.Name[1..field.Name.IndexOf('>')] : field.Name;
+
+    private static bool CanHoldNode(Type type, HashSet<Type> visited)
+    {
+        if (type.IsAssignableTo(typeof(MongoExpression)) || type.IsAssignableFrom(typeof(MongoExpression)) && type != typeof(object))
+            return true;
+
+        if (type.IsArray)
+            return CanHoldNode(type.GetElementType()!, visited);
+
+        if (type.IsAssignableTo(typeof(Delegate)) || type.IsEnum || !visited.Add(type))
+            return false;
+
+        return type.IsGenericType && type.GetGenericArguments().Any(argument => CanHoldNode(argument, visited))
+               || type.Assembly == typeof(MongoExpression).Assembly
+               && type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Any(f => CanHoldNode(f.FieldType, visited));
+    }
+
+    private static (object Value, MongoExpression Child)? HoldChild(Type type)
+    {
+        if (type.IsAssignableTo(typeof(MongoExpression)))
+        {
+            var child = (MongoExpression)RuntimeHelpers.GetUninitializedObject(type.IsAbstract ? typeof(MongoClockExpression) : type);
+            return (child, child);
+        }
+
+        var item = new MongoClockExpression();
+        return type == typeof(IReadOnlyList<MongoExpression>) ? (new MongoExpression[] { item }, item)
+            : type == typeof(IReadOnlyList<(string MemberName, MongoExpression Value)>) ? (new (string, MongoExpression)[] { ("A", item) }, item)
+            : null;
+    }
+
+    private sealed class UnknownExpression(Type type, params MongoExpression[] children) : MongoExpression
+    {
+        public override IEnumerable<MongoExpression> Children
+            => children;
+
+        public override Type Type
+            => type;
+    }
+
+    /// <summary>A new node type declines a query until someone has decided what it means, and hides nothing that is below it.</summary>
+    [Fact]
+    public void A_node_type_that_a_safety_check_does_not_know_is_not_safe()
+    {
+        var unknown = new UnknownExpression(typeof(DateTime));
+
+        Assert.False(MongoExpressionTranslator.AllFieldsDefaultSerialized(unknown));
+        Assert.False(NativeProjectionBinder.IsArrayFreeComputedSubtree(unknown));
+        Assert.False(MongoGroupElementTranslator.PropagatesMissingAsNull(unknown));
+        Assert.False(MongoAggregationExpressionRenderer.CanRender(unknown));
+        Assert.False(MongoQueryLanguageRenderer.IsQueryDialectRenderable(unknown));
+        Assert.True(NativeDateTimeKindReadBack.ReferencesKindSensitiveProperty(unknown));
+
+        var samples = BuildSamples();
+        foreach (var array in new[] { typeof(MongoArrayExpression), typeof(MongoArrayItemExpression), typeof(MongoArrayAggregateExpression), typeof(MongoArrayAnyExpression) })
+            Assert.True(NativeProjectionBinder.ReadsArrayValue(new UnknownExpression(typeof(int), samples[array])));
+
+        Assert.True(MongoClockExpression.IsReadBy(new UnknownExpression(typeof(int), new MongoClockExpression())));
+        Assert.False(MongoClockExpression.IsReadBy(new UnknownExpression(typeof(int), samples[typeof(MongoFieldExpression)])));
+    }
+
+    /// <summary><c>x.Stamp.UtcDateTime</c> is a field of the document that a <see cref="DateTimeOffset"/> is stored as by default.</summary>
+    [Fact]
+    public void An_element_ref_is_stored_as_its_property_is()
+    {
+        Assert.True(MongoExpressionTranslator.AllFieldsDefaultSerialized(InstantOf(valueConverted: false)));
+        Assert.False(MongoExpressionTranslator.AllFieldsDefaultSerialized(InstantOf(valueConverted: true)));
+
+        static MongoElementRefExpression InstantOf(bool valueConverted)
+            => new("Stamp.DateTime", typeof(DateTime), valueProperty: PostProperty(nameof(Post.Stamp), valueConverted));
+    }
+
     [Fact]
     public void Dispatcher_coverage_matrix_is_unchanged()
     {
@@ -448,12 +581,9 @@ public class MongoExpressionNodeCoverageTests
     /// to driver-LINQ) for nodes with no prefixing rule.
     /// </item>
     /// <item>
-    /// In the <c>(converted)</c> column only arm-bearing node kinds report <c>false</c>. Of those that fall open to
-    /// <c>true</c>, <c>In</c>, <c>Size</c> and <c>ArrayContains</c> are deliberate (see
-    /// <c>AllFieldsDefaultSerialized</c>), and <c>Constant</c>, <c>Parameter</c>, <c>ElementRef</c> and
-    /// <c>ArrayReduce</c> carry no backing <see cref="Microsoft.EntityFrameworkCore.Metadata.IProperty"/>. The
-    /// rest (<c>ComputedIn</c>, <c>FilteredSize</c>, <c>ElemMatch</c>, <c>Quantifier</c>, <c>Regex</c>,
-    /// <c>DocumentConstruction</c>) are undocumented omissions in the one dispatcher that fails open.
+    /// In the <c>(converted)</c> column a <c>true</c> is deliberate: the node reads no property (<c>Constant</c>, <c>Clock</c>, an
+    /// <c>ElementRef</c> without a value property), or it answers a bool or a count that doesn't depend on how the property is stored
+    /// (see the arms of <c>AllFieldsDefaultSerialized</c>). A node without an arm is <c>false</c>.
     /// </item>
     /// </list>
     /// </remarks>

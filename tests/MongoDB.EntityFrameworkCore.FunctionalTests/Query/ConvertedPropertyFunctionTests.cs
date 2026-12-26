@@ -52,6 +52,7 @@ public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) :
         public bool Flag { get; set; }
         public bool? NFlag { get; set; }
         public List<int> Scores { get; set; } = [];
+        public DateTimeOffset Sent { get; set; }
     }
 
     public enum Color
@@ -61,6 +62,8 @@ public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) :
     }
 
     private static readonly (int Seq, string Name, int Num)[] Rows = [(1, "abcdef", 1), (2, "ab", 2), (3, "abc", 3)];
+
+    private static readonly DateTime Cutoff = new(2024, 6, 3, 0, 0, 0, DateTimeKind.Utc);
 
     private static Color ColorOf(int seq) => seq == 2 ? Color.Green : Color.Red;
 
@@ -85,6 +88,16 @@ public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) :
         // Two operands stored differently: a default-stored list against a converted property compares the stored forms (EF-467).
         ["Where_stored_list_Contains_converted"] = q => q.Where(x => x.Scores.Contains(x.Num)).Select(x => x.Seq).ToList(),
         ["Where_stored_list_Any_equal_converted"] = q => q.Where(x => x.Scores.Any(s => s == x.Num)).Select(x => x.Seq).ToList(),
+        // The instant is in the document that a DateTimeOffset is stored as by default. A text has no such field, and a missing one sorts below every date.
+        ["Where_UtcDateTime_less"] = q => q.Where(x => x.Sent.UtcDateTime < Cutoff).Select(x => x.Seq).ToList(),
+        ["Where_UtcDateTime_greater"] = q => q.Where(x => x.Sent.UtcDateTime > Cutoff).Select(x => x.Seq).ToList(),
+        ["Where_UtcDateTime_not_equal"] = q => q.Where(x => x.Sent.UtcDateTime != Cutoff).OrderBy(x => x.Seq).Select(x => x.Seq).ToList(),
+        ["Where_UtcDateTime_Year"] = q => q.Where(x => x.Sent.UtcDateTime.Year == 2024).OrderBy(x => x.Seq).Select(x => x.Seq).ToList(),
+        ["Where_UtcDateTime_AddDays"] = q => q.Where(x => x.Sent.UtcDateTime.AddDays(1) < Cutoff).Select(x => x.Seq).ToList(),
+        ["OrderBy_UtcDateTime"] = q => q.OrderByDescending(x => x.Sent.UtcDateTime).Select(x => x.Seq).ToList(),
+        ["Max_UtcDateTime"] = q => q.Max(x => x.Sent.UtcDateTime),
+        ["GroupBy_UtcDateTime"] = q => q.GroupBy(x => x.Sent.UtcDateTime).Select(g => new { g.Key, N = g.Count() }).OrderBy(a => a.Key).ToList(),
+        ["Select_anonymous_UtcDateTime"] = q => q.OrderBy(x => x.Seq).Select(x => new { x.Seq, U = x.Sent.UtcDateTime }).ToList(),
         ["Select_Length"] = q => q.OrderBy(x => x.Seq).Select(x => x.Name.Length).ToList(),
         ["Select_plus"] = q => q.OrderBy(x => x.Seq).Select(x => x.Num + 1).ToList(),
         ["Select_concat"] = q => q.OrderBy(x => x.Seq).Select(x => x.Name + "!").ToList(),
@@ -172,7 +185,7 @@ public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) :
         }
         else
         {
-            Assert.Matches(@"Item.(Name|Num|Flag|NFlag|Scores)'", Assert.IsType<NotSupportedException>(ex).Message);
+            Assert.Matches(@"Item.(Name|Num|Flag|NFlag|Scores|Sent)'", Assert.IsType<NotSupportedException>(ex).Message);
         }
     }
 
@@ -201,27 +214,24 @@ public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) :
         Assert.DoesNotContain("value converter or a BsonRepresentation", ex.Message);
     }
 
+#if !EF8
+    [Fact]
+    public void ExecuteDelete_by_the_instant_of_a_converted_property_deletes_nothing()
+    {
+        var name = Seed(nameof(ExecuteDelete_by_the_instant_of_a_converted_property_deletes_nothing));
+
+        foreach (var mode in Modes)
+        {
+            using var db = CreateContext(database.OpenCollection<Item>(name), mode);
+            Assert.NotNull(Record.Exception(() => db.Entities.Where(x => x.Sent.UtcDateTime < Cutoff).ExecuteDelete()));
+            Assert.Equal(Rows.Length, db.Entities.Count());
+        }
+    }
+#endif
+
     private (string Oracle, Func<string> Run) Arrange(string query, Func<IQueryable<Item>, object> shape, MongoQueryProvider mode)
     {
-        var name = TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(ConvertedPropertyFunctionTests), query, mode)
-                   + Guid.NewGuid().ToString("N")[..8];
-
-        // Seeded as BsonDocument: the driver's POCO serializer ignores EF's converter.
-        database.MongoDatabase.GetCollection<BsonDocument>(name).InsertMany(
-            Rows.Select(r => new BsonDocument
-            {
-                { "_id", ObjectId.GenerateNewId() },
-                { "Seq", r.Seq },
-                { "Name", "pfx-" + r.Name },
-                { "Num", r.Num * 2 },
-                { "Color", ColorOf(r.Seq).ToString() },
-                { "Flag", r.Seq != 2 ? "1" : "0" },
-                { "NFlag", r.Seq == 3 ? BsonNull.Value : (BsonValue)(r.Seq == 1 ? "1" : "0") },
-                { "Scores", new BsonArray { r.Seq == 1 ? 9 : r.Seq == 2 ? 4 : 3 } },
-                { "Wide", (long)r.Seq }
-            }));
-
-        var collection = database.OpenCollection<Item>(name);
+        var collection = database.OpenCollection<Item>(Seed(query, mode));
 
         using var materializing = CreateContext(collection, MongoQueryProvider.Native);
         var entities = materializing.Entities.AsNoTracking().ToList();
@@ -236,6 +246,30 @@ public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) :
         });
     }
 
+    private string Seed(params object[] test)
+    {
+        var name = TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(ConvertedPropertyFunctionTests), test)
+                   + Guid.NewGuid().ToString("N")[..8];
+
+        // Seeded as BsonDocument: the driver's POCO serializer ignores EF's converter.
+        database.MongoDatabase.GetCollection<BsonDocument>(name).InsertMany(
+            Rows.Select(r => new BsonDocument
+            {
+                { "_id", ObjectId.GenerateNewId() },
+                { "Seq", r.Seq },
+                { "Name", "pfx-" + r.Name },
+                { "Num", r.Num * 2 },
+                { "Color", ColorOf(r.Seq).ToString() },
+                { "Flag", r.Seq != 2 ? "1" : "0" },
+                { "NFlag", r.Seq == 3 ? BsonNull.Value : (BsonValue)(r.Seq == 1 ? "1" : "0") },
+                { "Scores", new BsonArray { r.Seq == 1 ? 9 : r.Seq == 2 ? 4 : 3 } },
+                { "Wide", (long)r.Seq },
+                { "Sent", $"2024-06-0{r.Seq + 1} 00:00:00+00:00" }
+            }));
+
+        return name;
+    }
+
     private static SingleEntityDbContext<Item> CreateContext(TestCollection<Item> collection, MongoQueryProvider mode)
         => SingleEntityDbContext.Create(
             collection,
@@ -247,6 +281,7 @@ public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) :
                 mb.Entity<Item>().Property(e => e.Wide).HasConversion<long>();
                 mb.Entity<Item>().Property(e => e.Flag).HasConversion<string>();
                 mb.Entity<Item>().Property(e => e.NFlag).HasConversion<string>();
+                mb.Entity<Item>().Property(e => e.Sent).HasConversion<string>();
             },
             optionsBuilderAction: b =>
             {

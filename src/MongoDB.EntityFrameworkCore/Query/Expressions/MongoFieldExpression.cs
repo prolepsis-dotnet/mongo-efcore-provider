@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
@@ -43,6 +44,10 @@ internal sealed class MongoFieldExpression : MongoExpression
     /// don't treat missing as <c>null</c>. Set only for <c>==</c>/<c>!=</c> null comparisons.
     /// </summary>
     public bool NullSafe { get; }
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => [];
 
     /// <inheritdoc />
     public override Type Type

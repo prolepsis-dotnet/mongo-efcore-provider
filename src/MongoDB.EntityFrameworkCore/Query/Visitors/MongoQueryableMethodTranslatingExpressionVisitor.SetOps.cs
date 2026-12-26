@@ -274,6 +274,9 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         => mongo.Select.Route == NativeRoute.GroupBy
            && mongo.Select.Grouping != null
            && mongo.Select.PriorGrouping == null
+           // Grouped or distinct whole-entity set operation: the lowerer goes by the first link, so a further link would be
+           // combined before the $group instead of after it.
+           && mongo.Select.SetOperation is not { OperandsProjected: false }
            && mongo.Select.Cardinality == null
            && mongo.Select.UnwindSource == null
            && !mongo.IsJoinQuery

@@ -37,5 +37,9 @@ internal sealed class MongoTupleExpression : MongoExpression
     public IReadOnlyList<MongoExpression> Elements { get; }
 
     /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => Elements;
+
+    /// <inheritdoc />
     public override Type Type => typeof(object);
 }
