@@ -383,6 +383,18 @@ public class NativeServerClockTests(TemporaryDatabaseFixture database) : IClassF
     }
 
     [Fact]
+    public void ExecuteDelete_compared_with_a_function_of_the_clock_keeps_documents_without_the_field()
+    {
+        var collection = Seed();
+        Documents(collection).UpdateOne(
+            Builders<BsonDocument>.Filter.Eq("_id", 1), Builders<BsonDocument>.Update.Unset("Days"));
+        using var db = CreateContext(collection);
+
+        Assert.Equal(4, db.Entities.Where(x => x.Days < Math.Max(DateTime.UtcNow.Year, 2000)).ExecuteDelete());
+        Assert.Equal(1, Documents(collection).CountDocuments(FilterDefinition<BsonDocument>.Empty));
+    }
+
+    [Fact]
     public void ExecuteUpdate_stores_the_clock_of_the_server()
     {
         using var db = CreateContext(Seed());

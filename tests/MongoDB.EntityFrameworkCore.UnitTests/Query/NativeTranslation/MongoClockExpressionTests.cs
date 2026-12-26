@@ -17,6 +17,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
@@ -101,6 +103,97 @@ public class MongoClockExpressionTests
     {
         Assert.IsType<MongoQuantifierExpression>(Translate(r => r.Items.Any(i => i.At < DateTime.UtcNow)));
         Assert.DoesNotContain("$elemMatch", Render(r => r.Items.All(i => i.At < DateTime.UtcNow)));
+    }
+
+    // A comparison that isn't seen to read the clock loses its guard, and ExecuteDelete then removes documents without the field.
+    [Fact]
+    public void Clock_in_a_math_function_leaves_out_documents_without_the_field()
+        => Assert.StartsWith(
+            "{ '$expr' : { '$and' : [{ '$gt' : ['$Days', null] }",
+            Render(r => r.Days < Math.Max(DateTime.UtcNow.Year - 5, 2000)));
+
+    // Every place a node can hold an expression, so that a new node type can't be forgotten.
+    [Fact]
+    public void Clock_is_found_wherever_a_node_holds_it()
+    {
+        var missed = new List<string>();
+        foreach (var type in typeof(MongoExpression).Assembly.GetTypes()
+                     .Where(t => !t.IsAbstract && t.IsSubclassOf(typeof(MongoExpression))))
+        {
+            foreach (var property in type.GetProperties())
+            {
+                if (ClockValue(property.PropertyType) is not { } value
+                    || type.GetField($"<{property.Name}>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic) is not { } field)
+                {
+                    continue;
+                }
+
+                var node = (MongoExpression)RuntimeHelpers.GetUninitializedObject(type);
+                EmptyLists(node);
+                field.SetValue(node, value);
+                if (!MongoClockExpression.IsReadBy(node))
+                {
+                    missed.Add($"{type.Name}.{property.Name}");
+                }
+            }
+        }
+
+        Assert.Empty(missed);
+    }
+
+    // The node's constructor hasn't run, so its other lists are null.
+    private static void EmptyLists(MongoExpression node)
+    {
+        foreach (var field in node.GetType().GetFields(BindingFlags.Instance | BindingFlags.NonPublic))
+        {
+            if (field.FieldType == typeof(IReadOnlyList<MongoExpression>))
+            {
+                field.SetValue(node, Array.Empty<MongoExpression>());
+            }
+            else if (field.FieldType == typeof(IReadOnlyList<(string MemberName, MongoExpression Value)>))
+            {
+                field.SetValue(node, Array.Empty<(string, MongoExpression)>());
+            }
+        }
+    }
+
+    /// <summary>A value of the property type that reads the clock, or null if the type can't hold an expression that does.</summary>
+    private static object? ClockValue(Type type)
+    {
+        var clock = new MongoClockExpression();
+        if (typeof(MongoExpression).IsAssignableFrom(type) && type.IsInstanceOfType(clock))
+        {
+            return clock;
+        }
+
+        if (type == typeof(IReadOnlyList<MongoExpression>))
+        {
+            return new MongoExpression[] { clock };
+        }
+
+        if (type == typeof(IReadOnlyList<(string MemberName, MongoExpression Value)>))
+        {
+            return new (string, MongoExpression)[] { ("A", clock) };
+        }
+
+        // An array, or an item of one, reads the clock if the items of the array do.
+        if (type == typeof(MongoArrayExpression))
+        {
+            var array = (MongoArrayExpression)RuntimeHelpers.GetUninitializedObject(type);
+            type.GetField("<Items>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(array, new MongoExpression[] { clock });
+            return array;
+        }
+
+        if (type == typeof(MongoArrayItemExpression))
+        {
+            var item = (MongoArrayItemExpression)RuntimeHelpers.GetUninitializedObject(type);
+            type.GetField("<Array>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(item, ClockValue(typeof(MongoArrayExpression)));
+            return item;
+        }
+
+        return null;
     }
 
     [Fact]
