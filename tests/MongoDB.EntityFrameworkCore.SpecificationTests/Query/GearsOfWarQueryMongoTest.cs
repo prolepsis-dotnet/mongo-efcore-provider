@@ -4558,7 +4558,7 @@ Weapons.{ "$lookup" : { "from" : "Weapons", "localField" : "SynergyWithId", "for
 
         AssertMql(
             """
-Missions.{ "$match" : { "$expr" : { "$gte" : [{ "$dateTrunc" : { "date" : { "$dateAdd" : { "startDate" : "$Timeline.DateTime", "unit" : "minute", "amount" : "$Timeline.Offset" } }, "unit" : "day" } }, { "$date" : { "$numberLong" : "-62098963200000" } }] } } }
+Missions.{ "$match" : { "$expr" : { "$and" : [{ "$gt" : [{ "$literal" : 366336000000000 }, null] }, { "$gte" : [{ "$subtract" : ["$Timeline.Ticks", { "$mod" : ["$Timeline.Ticks", 864000000000] }] }, { "$literal" : 366336000000000 }] }] } } }
 """);
     }
 

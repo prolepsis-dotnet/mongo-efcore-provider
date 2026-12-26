@@ -293,9 +293,14 @@ internal sealed partial class MongoExpressionTranslator
         Expression value, DateTimeOffsetBoundKind kind, Type? rawElementType = null)
     {
         var bound = Expression.Call(BoundValueMethod, Expression.Convert(value, typeof(object)), Expression.Constant(kind));
+        // Ticks are null only for a null value, which the renderer guards an ordering against.
+        var valueType = kind is DateTimeOffsetBoundKind.Instant or DateTimeOffsetBoundKind.ClockTicks
+            ? value.Type.IsValueType && Nullable.GetUnderlyingType(value.Type) is null ? typeof(long) : typeof(long?)
+            : null;
         return new MongoParameterExpression(
             NativeQueryParameter.CreateSyntheticName("runtime", Interlocked.Increment(ref _runtimeParameterSeed)),
-            forSerialization: null, rawElementType: rawElementType, runtimeEvaluator: RuntimeClock.CompileEvaluator(bound));
+            forSerialization: null, rawElementType: rawElementType, valueType: valueType,
+            runtimeEvaluator: RuntimeClock.CompileEvaluator(bound));
     }
 
     // Computed for each execution from the value, or the list of values, that is compared with the field. A null value is in the range of null

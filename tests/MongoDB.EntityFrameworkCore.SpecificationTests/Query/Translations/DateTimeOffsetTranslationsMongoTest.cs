@@ -89,8 +89,8 @@ public class DateTimeOffsetTranslationsMongoTest : DateTimeOffsetTranslationsTes
 
         AssertMql(
     """
-    BasicTypesEntities.{ "$match" : { "$expr" : { "$gt" : [{ "$dateTrunc" : { "date" : { "$dateAdd" : { "startDate" : "$DateTimeOffset.DateTime", "unit" : "minute", "amount" : "$DateTimeOffset.Offset" } }, "unit" : "day" } }, { "$date" : { "$numberLong" : "-62135596800000" } }] } } }
-    """);
+BasicTypesEntities.{ "$match" : { "$expr" : { "$and" : [{ "$gt" : [{ "$literal" : 0 }, null] }, { "$gt" : [{ "$subtract" : ["$DateTimeOffset.Ticks", { "$mod" : ["$DateTimeOffset.Ticks", 864000000000] }] }, { "$literal" : 0 }] }] } } }
+""");
     }
 
     public override async Task Day()
@@ -143,7 +143,7 @@ public class DateTimeOffsetTranslationsMongoTest : DateTimeOffsetTranslationsTes
 
         AssertMql(
     """
-BasicTypesEntities.{ "$match" : { "DateTimeOffset" : { "$eq" : { "DateTime" : { "$date" : { "$numberLong" : "-2145799799876" } }, "Ticks" : 599898024001234567, "Offset" : 90 } } } }, { "$count" : "v" }
+BasicTypesEntities.{ "$match" : { "$and" : [{ "DateTimeOffset" : { "$gte" : { "DateTime" : { "$date" : { "$numberLong" : "-2145799799876" } } }, "$lte" : { "DateTime" : { "$date" : { "$numberLong" : "-2145799799876" } }, "Ticks" : { "$maxKey" : 1 } } } }, { "$expr" : { "$eq" : [{ "$subtract" : ["$DateTimeOffset.Ticks", { "$multiply" : ["$DateTimeOffset.Offset", 600000000] }] }, { "$literal" : 599897970001234567 }] } }] } }, { "$count" : "v" }
 """);
     }
 

@@ -422,11 +422,11 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     }
 
     [Fact]
-    public void TimeOfDay_projection_ordered_by_it_declines()
+    public void TimeOfDay_projection_ordered_by_it_matches_the_driver()
     {
-        var collection = SeedTimeRows(nameof(TimeOfDay_projection_ordered_by_it_declines));
+        var collection = SeedTimeRows(nameof(TimeOfDay_projection_ordered_by_it_matches_the_driver));
 
-        var result = NativeModeAssert.DeclinesCleanly(mode =>
+        var result = NativeModeAssert.NativeAndParity(mode =>
         {
             using var db = CreateTimeContext(collection, mode);
             return db.Entities.AsNoTracking().Select(x => new { x.Label, T = x.When.TimeOfDay }).OrderBy(a => a.T)
@@ -436,16 +436,15 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
         Assert.Equal(["b", "d", "e", "a", "c"], result);
     }
 
-    // Outside a projection leaf TimeOfDay is not translated: a filter would compare the server's milliseconds with a
-    // TimeSpan rendered in its own representation, and a group key or accumulator would read the milliseconds back
-    // through the generic TimeSpan serializer (as ticks).
+    // A filter or a sort key compares the time of day in ticks. A group key or accumulator is not translated: it would read the server's
+    // milliseconds back through the generic TimeSpan serializer (as ticks).
     [Fact]
-    public void TimeOfDay_in_a_filter_declines()
+    public void TimeOfDay_in_a_filter_matches_the_driver()
     {
-        var collection = SeedTimeRows(nameof(TimeOfDay_in_a_filter_declines));
+        var collection = SeedTimeRows(nameof(TimeOfDay_in_a_filter_matches_the_driver));
         var noon = TimeSpan.FromHours(12);
 
-        var result = NativeModeAssert.DeclinesCleanly(mode =>
+        var result = NativeModeAssert.NativeAndParity(mode =>
         {
             using var db = CreateTimeContext(collection, mode);
             return db.Entities.AsNoTracking().Where(x => x.When.TimeOfDay > noon).OrderBy(x => x.Label).Select(x => x.Label).ToList();
