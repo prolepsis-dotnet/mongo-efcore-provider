@@ -231,8 +231,9 @@ internal static class NativeSelectManyBinder
                 rewritten, level1Source.InnerEntityType, level1Param, root.EntityType, requireEmbedded: false, out var navigation))
             return false;
 
-        var scope2 = LookupExpression.GetLookupAlias(navigation);
-        var lookup2 = new LookupExpression(navigation, forceUnwind: true) { PreserveNullAndEmptyArrays = false };
+        // Both levels can go through navigations of one name (a self-reference), and AddLookup drops a second lookup under a used alias.
+        var scope2 = mongoQ.GetUnusedLookupAlias(LookupExpression.GetLookupAlias(navigation));
+        var lookup2 = new LookupExpression(navigation, forceUnwind: true) { PreserveNullAndEmptyArrays = false, As = scope2 };
         lookup2.ReadLocalFieldThrough(level1Source.InnerScopePath, mayBeMissing: false);
         mongoQ.AddLookup(lookup2);
         mongoQ.Select.AddUnwindSource(MongoUnwindSource.Reference(scope2, navigation.TargetEntityType, lookup2));
