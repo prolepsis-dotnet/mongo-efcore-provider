@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -46,6 +47,10 @@ internal sealed class MongoCurrentElementNullCheckExpression(bool isNotNull) : M
     /// <summary>The exact complement.</summary>
     public MongoCurrentElementNullCheckExpression Negate()
         => new(!IsNotNull);
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => [];
 
     /// <inheritdoc />
     public override Type Type => typeof(bool);

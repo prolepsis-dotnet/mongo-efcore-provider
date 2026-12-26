@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
@@ -39,6 +40,10 @@ internal sealed class MongoDictionaryEntryExpression : MongoExpression
     public IProperty DictionaryProperty { get; }
 
     public string Path { get; }
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => [];
 
     /// <inheritdoc />
     public override Type Type { get; }

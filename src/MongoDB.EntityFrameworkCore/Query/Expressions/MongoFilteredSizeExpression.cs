@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -44,6 +45,10 @@ internal sealed class MongoFilteredSizeExpression : MongoExpression
 
     /// <summary>The per-element predicate, with element-relative field paths.</summary>
     public MongoExpression ElementPredicate { get; }
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => [ElementPredicate];
 
     /// <inheritdoc />
     public override Type Type { get; }

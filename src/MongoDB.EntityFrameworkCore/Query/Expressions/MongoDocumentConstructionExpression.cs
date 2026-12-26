@@ -15,6 +15,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Linq.Expressions;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
@@ -43,6 +44,10 @@ internal sealed class MongoDocumentConstructionExpression : MongoExpression
 
     /// <summary>Member names paired with their translated values, in declaration order.</summary>
     public IReadOnlyList<(string MemberName, MongoExpression Value)> Members { get; }
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => Members.Select(member => member.Value);
 
     /// <inheritdoc />
     public override Type Type
