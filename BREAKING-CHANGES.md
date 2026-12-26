@@ -8,6 +8,53 @@ In order to evolve the provider as we introduce new features, we will be using t
 
 These changes are not in a released version yet. They apply to every query provider, unless an entry says otherwise.
 
+### `DateTimeOffset` values are compared by their instants
+
+#### Old behavior
+
+A comparison with a `DateTimeOffset` property compared the whole stored value, `{ DateTime, Ticks, Offset }`. Two values for the same instant with different offsets were not equal, although they are in .NET:
+
+```csharp
+// One row holds 23:30 +05:00, which is the same instant as 18:30 +00:00
+db.Events.Where(e => e.At == new DateTimeOffset(2024, 3, 15, 18, 30, 0, TimeSpan.Zero)); // did not find it
+```
+
+`!=`, `<`, `>`, `Equals` and `Contains` were wrong in the same way.
+
+#### New behavior
+
+They compare the instants, to the tick, as .NET does.
+
+A query with such a comparison can still use an index on the property: it first selects a range of the stored values.
+
+Unchanged: `Contains` and element comparisons on a stored *array* of `DateTimeOffset` values, and sorting, grouping, `Distinct` and set operations on the value itself.
+
+#### Why
+
+The previous results were wrong.
+
+#### Mitigations
+
+To match the offset too, compare it as well, for example with `e.At == value && e.At.DateTime == value.DateTime`.
+
+### `DateTimeOffset.DateTime`, `.Date` and `TimeOfDay` are read from the stored ticks
+
+#### Old behavior
+
+A filter that compared `.DateTime` or `.Date` with a `DateTime` value, and a filter or sort on `TimeOfDay`, used the driver LINQ provider. It computed the value from the stored date, to the millisecond.
+
+#### New behavior
+
+They are translated natively and compare to the tick. `e.At.DateTime == value` no longer matches a value that differs below a millisecond, and `.Value.DateTime < value` no longer matches rows where the property is null or missing.
+
+#### Why
+
+The previous results were wrong, and the driver LINQ fallback is being removed.
+
+#### Mitigations
+
+To compare to the millisecond, give a range.
+
 ### An `Include` of a collection no longer ignores filters, ordering, paging and owned types
 
 #### Old behavior
