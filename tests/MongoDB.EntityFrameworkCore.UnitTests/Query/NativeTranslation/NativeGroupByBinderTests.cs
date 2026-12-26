@@ -1962,10 +1962,9 @@ public class NativeGroupByBinderTests
     }
 
     [Fact]
-    public void Nested_construction_member_referencing_per_element_value_declines_whole_projection()
+    public void Nested_construction_with_a_value_of_the_first_element_binds_group()
     {
-        // A per-element reference (g.First()) mixed into a nested construction with an accumulator must decline
-        // the whole projection, never produce a partial read.
+        // A value of one element (g.First()) beside an accumulator in the same nested construction: each member reads an accumulator.
         var mongoQ = BoundScalarKeyQuery();
         Expression<Func<IGrouping<string, Order>, object>> proj =
             g => new NestedWrapper
@@ -1973,8 +1972,16 @@ public class NativeGroupByBinderTests
                 Container = new NestedContainer { Name = g.First().Country, Value = g.Sum(o => o.Amount) }
             };
 
-        Assert.False(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
-        Assert.Null(mongoQ.Select.Grouping);
+        Assert.True(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
+
+        var projection = mongoQ.Select.Projection.Single(p => p.Alias == "Container");
+        var construction = Assert.IsType<MongoDocumentConstructionExpression>(projection.Expression);
+        Assert.Equal(["Name", "Value"], construction.Members.Select(m => m.MemberName));
+
+        var firstValue = Assert.IsType<MongoArrayItemExpression>(construction.Members[0].Value);
+        Assert.Equal("Country", firstValue.MemberPath);
+        var sum = Assert.IsType<MongoElementRefExpression>(construction.Members[1].Value);
+        Assert.Contains(mongoQ.Select.Grouping!.Accumulators, a => a.OutputField == sum.Path);
     }
 
     [Fact]
