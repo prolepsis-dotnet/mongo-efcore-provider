@@ -34,4 +34,12 @@
     <NuGetAuditSuppress Include="https://github.com/advisories/GHSA-mggc-4xg6-vcxf" />
     <NuGetAuditSuppress Include="https://github.com/advisories/GHSA-q939-rpr3-3284" />
   </ItemGroup>
+
+  <!-- Microsoft.EntityFrameworkCore.Design 8 and 9 bring in Microsoft.CodeAnalysis.Analyzers, rules for people who write analyzers. Nothing here
+       does, and on the large tables of test queries they took EF8 and EF9 builds from under a minute to ten. -->
+  <Target Name="RemoveAnalyzerAuthorRules" BeforeTargets="CoreCompile">
+    <ItemGroup>
+      <Analyzer Remove="@(Analyzer)" Condition="'%(Analyzer.NuGetPackageId)' == 'Microsoft.CodeAnalysis.Analyzers'" />
+    </ItemGroup>
+  </Target>
 </Project>
