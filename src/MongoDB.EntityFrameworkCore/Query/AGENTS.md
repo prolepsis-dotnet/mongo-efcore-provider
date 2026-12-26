@@ -526,11 +526,21 @@ Scope, joins, grouping:
 - **GroupBy over a join scope** needs a `TransparentIdentifier` key parameter and is confirmed only at the binder's
   commit point. Key parts/accumulators/conditions that may read an unmatched left-outer side decline unless every
   operator propagates missing as null (`MongoGroupElementTranslator.PropagatesMissingAsNull`).
-- **Post-group operators resolve by the Select's output alias** (`MongoProjectedAliasScope`), never key-part name or
-  entity property. `Where`, `OrderBy`/`ThenBy` (bare alias key only) and `Skip`/`Take` are native, in `PostGroupOps`
-  after the flatten `$project`; over a join they decline. An accumulator whose operand is the key itself
-  (`g.Max(e => g.Key)`) reads the key part's raw per-document expression, never `_id`. A `$push` list is null-safe for
-  nullable/reference elements; entity elements decline.
+- **A lambda over a group** (`g => ..` in a `Select`, or in an operator directly on the `GroupBy`) is rewritten first: each key and aggregate becomes a
+  `MongoGroupValueExpression` naming what the `$group` outputs, with an accumulator for each aggregate (`GroupValueRewriter`); the ordinary translator
+  does the rest. In a lambda over the group's elements `g.Key` is the key selector applied to the element. A list or an element of the group that no
+  accumulator can give (`g.Select(..).ToList()`, `g.OrderBy(..).Take(2)`, `g.OrderBy(..).Select(..).First()`) reads the pushed elements as an array.
+- **Operators directly on a group** (`Where`/`OrderBy`/`Skip`/`Take` over `IGrouping`) wait in `PendingGroupOps` until the `Select` or terminal
+  finalizes the grouping (`TryResolveGroupOps`). If one can't be resolved, the query is marked non-native but the `Select` is still bound: the
+  fallback reads its rows with that shaper, and without one the placeholder `GroupByShaperExpression` crashes the compiler. Not for a client
+  conditional, whose reads the fallback's rows don't have.
+- **Operators after a grouped `Select` resolve by its output alias** (`MongoProjectedAliasScope`), never key-part name or entity property, and are
+  recorded in `PostGroupOps` after the flatten `$project`, also over a join.
+- **A grouping can be grouped once more** (`PriorStage`); a third level declines.
+- **A null has to stay distinguishable.** A value read as non-nullable that the server can make null is flagged `ThrowsOnNull` and read strictly, as
+  LINQ throws; where a filter or sort would answer instead of throwing, or where only an outer value is read strictly, it declines. A pushed list
+  keeps a missing value as null.
+- **A `bool` computed by a grouping or projection** used as a condition is compared with `true`, so a null is not true.
 - **Set ops form a tree; each `Union`'s dedup belongs to its own link**, never hoisted or flattened
   (`A.Concat(B.Union(C))` differs from a left chain). Ops recorded between links go to `TrailingOps`, then move to the new
   link's `PrecedingOps` (`AppendSetOperation`). Whole-entity `Intersect`/`Except` never nest; projected operands nest and chain with all

@@ -1,4 +1,4 @@
-/* Copyright 2023-present MongoDB Inc.
+﻿/* Copyright 2023-present MongoDB Inc.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -198,8 +198,15 @@ internal static partial class NativeGroupByBinder
         }
 
         // The operators on the groups may read aggregates the Select doesn't project, which get accumulators of their own (also if the Select projects the same one).
-        if (!TryResolveGroupOps(mongoQ, scope, select.PendingGroupOps, out var groupOps, out var opAccumulators))
-            return false;
+        // An operator that isn't understood leaves the query to the fallback, which runs the operators itself but still reads its rows with the shaper the Select
+        // gets here (without one the placeholder GroupByShaperExpression would reach the compiler).
+        var groupOpsResolved = TryResolveGroupOps(mongoQ, scope, select.PendingGroupOps, out var groupOps, out var opAccumulators);
+        if (!groupOpsResolved)
+        {
+            groupOps = [];
+            opAccumulators = [];
+            select.MarkNotNativelyRepresentable();
+        }
 
         // Each result member maps to a top-level output alias (key members read "_id" / "_id.<Name>", accumulators their own field), emitted as a trailing $project after $group so the shaper never reads a nested _id.
         var accumulators = new List<MongoGroupAccumulator>();
@@ -245,6 +252,10 @@ internal static partial class NativeGroupByBinder
         if (!groupsToWholeDocument
             && accumulators.Concat(opAccumulators).Any(
                 a => a is { Operator: "$first", Operand: MongoElementRefExpression { Path: MongoElementRefExpression.WholeRootDocumentPath } }))
+            return false;
+
+        // The fallback's rows don't have the values that a client conditional reads.
+        if (!groupOpsResolved && clientMembers.Count > 0)
             return false;
 
         select.Grouping = new MongoGrouping(scope.KeyParts, [..opAccumulators, ..accumulators]);

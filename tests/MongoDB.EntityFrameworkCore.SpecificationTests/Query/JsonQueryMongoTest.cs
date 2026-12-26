@@ -1300,8 +1300,15 @@ JsonEntitiesBasic.{ "$group" : { "_id" : { "$ifNull" : [{ "$let" : { "vars" : { 
     }
 
     // Fails: InvalidOperationException while translating or materializing the query EF-X526
-    public override Task Group_by_json_scalar_Skip_First_project_json_scalar(bool async)
-        => SpecFails.ThrowsAsync(() => base.Group_by_json_scalar_Skip_First_project_json_scalar(async));
+    public override async Task Group_by_json_scalar_Skip_First_project_json_scalar(bool async)
+    {
+        await base.Group_by_json_scalar_Skip_First_project_json_scalar(async);
+
+        AssertMql(
+            """
+JsonEntitiesBasic.{ "$group" : { "_id" : "$OwnedReferenceRoot.Name", "_v" : { "$first" : "$OwnedReferenceRoot.OwnedReferenceBranch.Enum" } } }, { "$project" : { "_v" : "$_v", "_id" : 0 } }
+""");
+    }
 
     public override async Task Json_with_include_on_json_entity(bool async)
     {

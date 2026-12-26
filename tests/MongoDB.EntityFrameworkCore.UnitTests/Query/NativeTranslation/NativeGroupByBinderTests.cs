@@ -1557,7 +1557,7 @@ public class NativeGroupByBinderTests
     }
 
     [Fact]
-    public void Pending_order_by_bare_key_over_composite_key_declines()
+    public void Pending_order_by_bare_key_over_composite_key_leaves_the_query_to_the_fallback()
     {
         var mongoQ = TestQuery();
         Expression<Func<Order, object>> key = x => new { x.Country, x.Region };
@@ -1569,7 +1569,9 @@ public class NativeGroupByBinderTests
         Expression<Func<IGrouping<object, Order>, object>> proj =
             g => new { Count = g.Count() };
 
-        Assert.False(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
+        // The Select is still bound, for the shaper that reads the fallback's rows.
+        Assert.True(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
+        Assert.True(mongoQ.Select.HasUnsupportedOperator);
     }
 
     [Fact]

@@ -407,20 +407,12 @@ Orders.{ "$group" : { "_id" : { "Name" : { "$literal" : "CustomerID" }, "Value" 
 
     public override async Task GroupBy_aggregate_projecting_conditional_expression(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.GroupBy_aggregate_projecting_conditional_expression(async));
+        await base.GroupBy_aggregate_projecting_conditional_expression(async);
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Orders.{ "$group" : { "_id" : "$OrderDate", "__agg0" : { "$sum" : 1 }, "__agg1" : { "$sum" : { "$cond" : { "if" : { "$eq" : [{ "$mod" : ["$_id", 2] }, 0] }, "then" : 1, "else" : 0 } } } } }, { "$project" : { "Key" : "$_id", "SomeValue" : { "$cond" : { "if" : { "$eq" : ["$__agg0", 0] }, "then" : 1, "else" : { "$divide" : ["$__agg1", "$__agg0"] } } }, "_id" : 0 } }
-            """);
-        }
+        AssertMql(
+            """
+Orders.{ "$group" : { "_id" : "$OrderDate", "_nestedAgg0" : { "$sum" : 1 }, "_nestedAgg1" : { "$sum" : { "$cond" : { "if" : { "$eq" : [{ "$mod" : ["$_id", 2] }, 0] }, "then" : { "$literal" : 1 }, "else" : { "$literal" : 0 } } } }, "_nestedAgg2" : { "$sum" : 1 } } }, { "$project" : { "Key" : "$_id", "SomeValue" : { "$cond" : { "if" : { "$eq" : ["$_nestedAgg0", 0] }, "then" : { "$literal" : 1 }, "else" : { "$trunc" : { "$divide" : ["$_nestedAgg1", "$_nestedAgg2"] } } } }, "_id" : 0 } }
+""");
     }
 
     public override async Task GroupBy_aggregate_projecting_conditional_expression_based_on_group_key(bool async)
@@ -1456,11 +1448,12 @@ Orders.{ "$group" : { "_id" : "$CustomerID", "_orderAgg0" : { "$sum" : 1 }, "Sum
 
     public override async Task GroupBy_aggregate_Pushdown(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.GroupBy_aggregate_Pushdown(async));
+        await base.GroupBy_aggregate_Pushdown(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$group" : { "_id" : "$CustomerID", "__agg0" : { "$sum" : 1 } } }, { "$match" : { "$expr" : { "$gt" : ["$__agg0", 10] } } }, { "$project" : { "_v" : "$_id", "_id" : 0 } }, { "$sort" : { "_v" : 1 } }, { "$limit" : 20 }, { "$skip" : 4 }
+""");
     }
 
     public override async Task GroupBy_aggregate_using_grouping_key_Pushdown(bool async)
@@ -1701,11 +1694,12 @@ Orders.{ "$group" : { "_id" : "$CustomerID" } }, { "$match" : { "$expr" : { "$ne
 
     public override async Task GroupBy_Where_Average(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.GroupBy_Where_Average(async));
+        await base.GroupBy_Where_Average(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$group" : { "_id" : { "CustomerID" : { "$ifNull" : ["$CustomerID", null] } }, "_nestedAgg1" : { "$push" : { "$cond" : { "if" : { "$lt" : ["$_id", 10300] }, "then" : { "$ifNull" : ["$_id", null] }, "else" : "$$REMOVE" } } } } }, { "$project" : { "_v" : { "$avg" : { "$ifNull" : ["$_nestedAgg1", []] } }, "_id" : 0 } }
+""");
     }
 
     public override async Task GroupBy_Where_Count(bool async)
@@ -1730,65 +1724,72 @@ Orders.{ "$group" : { "_id" : { "CustomerID" : { "$ifNull" : ["$CustomerID", nul
 
     public override async Task GroupBy_Where_Max(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.GroupBy_Where_Max(async));
+        await base.GroupBy_Where_Max(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$group" : { "_id" : { "CustomerID" : { "$ifNull" : ["$CustomerID", null] } }, "_nestedAgg1" : { "$push" : { "$cond" : { "if" : { "$lt" : ["$_id", 10300] }, "then" : { "$ifNull" : ["$_id", null] }, "else" : "$$REMOVE" } } } } }, { "$project" : { "_v" : { "$max" : { "$ifNull" : ["$_nestedAgg1", []] } }, "_id" : 0 } }
+""");
     }
 
     public override async Task GroupBy_Where_Min(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.GroupBy_Where_Min(async));
+        await base.GroupBy_Where_Min(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$group" : { "_id" : { "CustomerID" : { "$ifNull" : ["$CustomerID", null] } }, "_nestedAgg1" : { "$push" : { "$cond" : { "if" : { "$lt" : ["$_id", 10300] }, "then" : { "$ifNull" : ["$_id", null] }, "else" : "$$REMOVE" } } } } }, { "$project" : { "_v" : { "$min" : { "$ifNull" : ["$_nestedAgg1", []] } }, "_id" : 0 } }
+""");
     }
 
     public override async Task GroupBy_Where_Sum(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.GroupBy_Where_Sum(async));
+        await base.GroupBy_Where_Sum(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$group" : { "_id" : { "CustomerID" : { "$ifNull" : ["$CustomerID", null] } }, "_nestedAgg1" : { "$push" : { "$cond" : { "if" : { "$lt" : ["$_id", 10300] }, "then" : "$_id", "else" : "$$REMOVE" } } } } }, { "$project" : { "_v" : { "$sum" : { "$ifNull" : ["$_nestedAgg1", []] } }, "_id" : 0 } }
+""");
     }
 
     public override async Task GroupBy_Where_Count_with_predicate(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.GroupBy_Where_Count_with_predicate(async));
+        await base.GroupBy_Where_Count_with_predicate(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$group" : { "_id" : { "CustomerID" : { "$ifNull" : ["$CustomerID", null] } }, "_nestedAgg3" : { "$push" : { "OrderDate" : "$OrderDate", "_id" : "$_id" } } } }, { "$project" : { "_v" : { "$size" : { "$filter" : { "input" : { "$filter" : { "input" : { "$ifNull" : ["$_nestedAgg3", []] }, "as" : "e", "cond" : { "$and" : [{ "$gt" : [{ "$ifNull" : ["$$e._id", null] }, null] }, { "$lt" : [{ "$ifNull" : ["$$e._id", null] }, 10300] }] } } }, "as" : "e", "cond" : { "$and" : [{ "$ne" : [{ "$ifNull" : ["$$e.OrderDate", null] }, null] }, { "$eq" : [{ "$year" : { "$ifNull" : ["$$e.OrderDate", null] } }, 1997] }] } } } }, "_id" : 0 } }
+""");
     }
 
     public override async Task GroupBy_Where_Where_Count(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.GroupBy_Where_Where_Count(async));
+        await base.GroupBy_Where_Where_Count(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$group" : { "_id" : { "CustomerID" : { "$ifNull" : ["$CustomerID", null] } }, "_nestedAgg4" : { "$push" : { "OrderDate" : "$OrderDate", "_id" : "$_id" } } } }, { "$project" : { "_v" : { "$size" : { "$filter" : { "input" : { "$filter" : { "input" : { "$ifNull" : ["$_nestedAgg4", []] }, "as" : "e", "cond" : { "$and" : [{ "$gt" : [{ "$ifNull" : ["$$e._id", null] }, null] }, { "$lt" : [{ "$ifNull" : ["$$e._id", null] }, 10300] }] } } }, "as" : "e", "cond" : { "$and" : [{ "$ne" : [{ "$ifNull" : ["$$e.OrderDate", null] }, null] }, { "$eq" : [{ "$year" : { "$ifNull" : ["$$e.OrderDate", null] } }, 1997] }] } } } }, "_id" : 0 } }
+""");
     }
 
     public override async Task GroupBy_Where_Select_Where_Count(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.GroupBy_Where_Select_Where_Count(async));
+        await base.GroupBy_Where_Select_Where_Count(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$group" : { "_id" : { "CustomerID" : { "$ifNull" : ["$CustomerID", null] } }, "_nestedAgg4" : { "$push" : { "OrderDate" : "$OrderDate", "_id" : "$_id" } } } }, { "$project" : { "_v" : { "$size" : { "$filter" : { "input" : { "$filter" : { "input" : { "$ifNull" : ["$_nestedAgg4", []] }, "as" : "e", "cond" : { "$and" : [{ "$gt" : [{ "$ifNull" : ["$$e._id", null] }, null] }, { "$lt" : [{ "$ifNull" : ["$$e._id", null] }, 10300] }] } } }, "as" : "e", "cond" : { "$and" : [{ "$ne" : [{ "$ifNull" : ["$$e.OrderDate", null] }, null] }, { "$eq" : [{ "$year" : { "$ifNull" : ["$$e.OrderDate", null] } }, 1997] }] } } } }, "_id" : 0 } }
+""");
     }
 
     public override async Task GroupBy_Where_Select_Where_Select_Min(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.GroupBy_Where_Select_Where_Select_Min(async));
+        await base.GroupBy_Where_Select_Where_Select_Min(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$group" : { "_id" : { "CustomerID" : { "$ifNull" : ["$CustomerID", null] } }, "_nestedAgg1" : { "$push" : { "$cond" : { "if" : { "$and" : [{ "$lt" : ["$_id", 10300] }, { "$and" : [{ "$ne" : [{ "$ifNull" : ["$OrderDate", null] }, null] }, { "$eq" : [{ "$year" : "$OrderDate" }, 1997] }] }] }, "then" : { "$ifNull" : ["$_id", null] }, "else" : "$$REMOVE" } } } } }, { "$project" : { "_v" : { "$min" : { "$ifNull" : ["$_nestedAgg1", []] } }, "_id" : 0 } }
+""");
     }
 
     public override async Task GroupBy_multiple_Count_with_predicate(bool async)
@@ -1870,11 +1871,12 @@ Orders.{ "$group" : { "_id" : { "OrderID" : "$_id", "CustomerID" : { "$ifNull" :
 
     public override async Task GroupBy_Shadow(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.GroupBy_Shadow(async));
+        await base.GroupBy_Shadow(async);
 
         AssertMql(
-        );
+            """
+Employees.{ "$match" : { "Title" : { "$eq" : "Sales Representative" }, "_id" : { "$eq" : 1 } } }, { "$group" : { "_id" : "$Title", "_v" : { "$first" : { "$ifNull" : ["$Title", null] } } } }, { "$project" : { "_v" : "$_v", "_id" : 0 } }
+""");
     }
 
     // Fails under DriverLinq: System.InvalidOperationException : Document element is missing for required non-nullable property 'X EF-X909
@@ -1883,11 +1885,12 @@ Orders.{ "$group" : { "_id" : { "OrderID" : "$_id", "CustomerID" : { "$ifNull" :
 
     public override async Task GroupBy_Shadow3(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.GroupBy_Shadow3(async));
+        await base.GroupBy_Shadow3(async);
 
         AssertMql(
-        );
+            """
+Employees.{ "$match" : { "_id" : { "$eq" : 1 } } }, { "$group" : { "_id" : "$_id", "_v" : { "$first" : { "$ifNull" : ["$Title", null] } } } }, { "$project" : { "_v" : "$_v", "_id" : 0 } }
+""");
     }
 
     public override async Task GroupBy_select_grouping_list(bool async)
@@ -2007,7 +2010,7 @@ Orders.{ "$group" : { "_id" : { "CustomerID" : { "$ifNull" : ["$CustomerID", nul
 
         AssertMql(
             """
-Orders.{ "$group" : { "_id" : "$CustomerID", "Average" : { "$addToSet" : "$_id" }, "Count" : { "$addToSet" : "$EmployeeID" }, "LongCount" : { "$addToSet" : "$EmployeeID" }, "Max" : { "$addToSet" : "$OrderDate" }, "Min" : { "$addToSet" : "$OrderDate" }, "Sum" : { "$addToSet" : "$_id" } } }, { "$project" : { "Key" : "$_id", "Average" : { "$avg" : "$Average" }, "Count" : { "$size" : "$Count" }, "LongCount" : { "$size" : "$LongCount" }, "Max" : { "$max" : "$Max" }, "Min" : { "$min" : "$Min" }, "Sum" : { "$sum" : "$Sum" }, "_id" : 0 } }
+Orders.{ "$group" : { "_id" : "$CustomerID", "Average" : { "$addToSet" : "$_id" }, "Count" : { "$addToSet" : { "$ifNull" : ["$EmployeeID", null] } }, "LongCount" : { "$addToSet" : { "$ifNull" : ["$EmployeeID", null] } }, "Max" : { "$addToSet" : "$OrderDate" }, "Min" : { "$addToSet" : "$OrderDate" }, "Sum" : { "$addToSet" : "$_id" } } }, { "$project" : { "Key" : "$_id", "Average" : { "$avg" : "$Average" }, "Count" : { "$size" : "$Count" }, "LongCount" : { "$size" : "$LongCount" }, "Max" : { "$max" : "$Max" }, "Min" : { "$min" : "$Min" }, "Sum" : { "$sum" : "$Sum" }, "_id" : 0 } }
 """);
     }
 
@@ -2141,7 +2144,7 @@ Orders.{ "$group" : { "_id" : "$CustomerID", "__agg0" : { "$sum" : 1 } } }, { "$
 
         AssertMql(
             """
-Orders.{ "$group" : { "_id" : "$CustomerID", "__agg0" : { "$sum" : 1 } } }, { "$match" : { "$expr" : { "$not" : [{ "$gt" : ["$__agg0", 1] }] } } }, { "$limit" : 1 }, { "$project" : { "_v" : { "$literal" : null }, "_id" : 0 } }
+Orders.{ "$group" : { "_id" : "$CustomerID", "__allAgg0" : { "$sum" : 1 } } }, { "$match" : { "$expr" : { "$not" : [{ "$gt" : ["$__allAgg0", 1] }] } } }, { "$limit" : 1 }, { "$project" : { "_v" : { "$literal" : null }, "_id" : 0 } }
 """);
     }
 
@@ -2581,11 +2584,12 @@ Orders.{ "$match" : { "CustomerID" : { "$regularExpression" : { "pattern" : "^A"
 
     public override async Task Key_plus_key_in_projection(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.Key_plus_key_in_projection(async));
+        await base.Key_plus_key_in_projection(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$lookup" : { "from" : "Customers", "localField" : "CustomerID", "foreignField" : "_id", "as" : "_lookup_Customer" } }, { "$set" : { "_lookup_Customer" : { "$arrayElemAt" : ["$_lookup_Customer", 0] } } }, { "$group" : { "_id" : "$_id", "Average" : { "$avg" : "$_id" } } }, { "$project" : { "Value" : { "$add" : ["$_id", "$_id"] }, "Average" : "$Average", "_id" : 0 } }
+""");
     }
 
     public override async Task Group_by_with_arithmetic_operation_inside_aggregate(bool async)

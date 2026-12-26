@@ -1358,6 +1358,13 @@ internal sealed partial class MongoExpressionTranslator
                         : ScopeField(boolProp, boolPath!);
                 }
 
+                // A bool that a grouping or a projection has computed (g.Key, x.Flag over a Select's output): compared, so a null is not true.
+                if (node.Type == typeof(bool) && TryResolveFlattenedAlias(node, out var boolAlias) && boolAlias.Type == typeof(bool))
+                {
+                    return new MongoBinaryExpression(
+                        MongoBinaryOperator.Equal, boolAlias, new MongoConstantExpression(true, forSerialization: null));
+                }
+
                 // A bool read from an array (x.Flags[0], x.Flags.Any(f => f)): compared, so an item the array doesn't have is not true.
                 if (node.Type == typeof(bool) && TranslateArrayValue(node) is { } arrayValue)
                 {

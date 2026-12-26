@@ -1043,7 +1043,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "let" : { "localField" : "$_id" }, "
 
         AssertMql(
             """
-LevelOne.{ "$match" : { "Name" : { "$in" : ["L1 01", "L1 02"] } } }, { "$group" : { "_id" : "$Date", "__agg0" : { "$push" : "$_id" } } }, { "$project" : { "Key" : "$_id", "Ids" : "$__agg0", "_id" : 0 } }
+LevelOne.{ "$match" : { "Name" : { "$in" : ["L1 01", "L1 02"] } } }, { "$group" : { "_id" : "$Date", "_nestedAgg0" : { "$push" : "$_id" } } }, { "$project" : { "Key" : "$_id", "Ids" : { "$ifNull" : ["$_nestedAgg0", []] }, "_id" : 0 } }
 """);
     }
 #else
