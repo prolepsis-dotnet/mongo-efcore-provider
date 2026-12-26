@@ -207,6 +207,9 @@ internal static partial class NativeGroupByBinder
         var hasCaseMappedMember = false;
         var nestedAccumulatorCounter = 0;
         string NextOutputField() => $"_nestedAgg{nestedAccumulatorCounter++}";
+        var clientMembers = new List<(string MemberName, Dictionary<Expression, string> Reads)>();
+        var clientReadCounter = 0;
+        string NextClientRead() => $"_cr{clientReadCounter++}";
         foreach (var (memberName, projectedValue) in bindings)
         {
             // A client case mapping (`g.Key.ToUpper()`) stages only its receiver; the shaper re-applies the call (BindGroupMember), since $toUpper/$toLower are ASCII-only.
@@ -215,7 +218,14 @@ internal static partial class NativeGroupByBinder
 
             if (!TryBindGroupMemberValue(
                     mongoQ, valueExpr, memberName, scope, accumulators, NextOutputField, out var memberValue, out var throwsOnNull))
-                return false;
+            {
+                if (!TryBindClientConditional(
+                        mongoQ, valueExpr, memberName, scope, accumulators, NextOutputField, NextClientRead, flatten, out var reads))
+                    return false;
+
+                clientMembers.Add((memberName, reads));
+                continue;
+            }
 
             flatten.Add(new MongoProjection(memberName, memberValue, ThrowsOnNull: throwsOnNull));
         }
@@ -249,6 +259,9 @@ internal static partial class NativeGroupByBinder
                 select.AddProjection(projection);
         }
 
+        foreach (var (memberName, reads) in clientMembers)
+            select.AddJoinedClientMember(memberName, reads);
+
         if (hasCaseMappedMember)
             select.HasClientCaseMappingProjectionLeaf = true;
         if (isBareBody && !groupsToWholeDocument)
@@ -275,6 +288,64 @@ internal static partial class NativeGroupByBinder
 
         return new MongoDocumentConstructionExpression(
             source, members.Select(m => (m.MemberName, ReadKeyMember(select, path + "." + m.MemberName, m.Value, scope))).ToList());
+    }
+
+    // A conditional over constructions that can't be read back whole (a class map reads `Id` from `_id`): the shaper evaluates it. Its test is projected
+    // under the member's name, and each key or aggregate a branch reads under a `_cr<N>` name. Every row projects them, whichever branch it takes,
+    // so a branch may read nothing that is computed on the server or that can throw.
+    private static bool TryBindClientConditional(
+        MongoQueryExpression mongoQ,
+        Expression value,
+        string memberName,
+        GroupBindingScope scope,
+        List<MongoGroupAccumulator> accumulators,
+        Func<string> nextOutputField,
+        Func<string> nextClientRead,
+        List<MongoProjection> flatten,
+        [NotNullWhen(true)] out Dictionary<Expression, string>? reads)
+    {
+        reads = null;
+        if (MongoExpressionTranslator.Unwrap(value) is not ConditionalExpression conditional)
+            return false;
+
+        if (!TryBindGroupMemberValue(mongoQ, conditional.Test, memberName, scope, accumulators, nextOutputField, out var test, out var testThrows)
+            || testThrows)
+            return false;
+
+        var staged = new Dictionary<Expression, string>(ReferenceEqualityComparer.Instance) { [conditional.Test] = memberName };
+        var projections = new List<MongoProjection> { new(memberName, test) };
+        if (!TryStage(conditional.IfTrue) || !TryStage(conditional.IfFalse))
+            return false;
+
+        flatten.AddRange(projections);
+        reads = staged;
+        return true;
+
+        bool TryStage(Expression node)
+        {
+            if (!node.ReferencesParameter(scope.GroupingParameter))
+                return true;
+
+            switch (node)
+            {
+                case NewExpression { Members: not null } anonymous:
+                    return anonymous.Arguments.All(TryStage);
+
+                case MemberInitExpression { NewExpression: var construction, Bindings: var bindings }
+                    when !construction.ReferencesParameter(scope.GroupingParameter):
+                    return bindings.All(b => b is MemberAssignment assignment && TryStage(assignment.Expression));
+            }
+
+            var alias = nextClientRead();
+            if (!TryBindGroupMemberValue(mongoQ, node, alias, scope, accumulators, nextOutputField, out var read, out var throws)
+                || throws
+                || read is not MongoElementRefExpression)
+                return false;
+
+            projections.Add(new MongoProjection(alias, read));
+            staged.TryAdd(node, alias);
+            return true;
+        }
     }
 
     // One grouped result member's value, tried in order as: a key read ("_id" / "_id.<Name>"); an accumulator (field `accumulatorOutputField`, added to `accumulators`);

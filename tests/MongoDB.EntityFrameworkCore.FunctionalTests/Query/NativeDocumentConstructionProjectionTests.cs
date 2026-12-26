@@ -704,13 +704,13 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
         Assert.Equal(["Alpha:Pay", "Beta:Receive", "Delta:Receive", "Gamma:Receive"], results);
     }
 
-    // A GroupBy result member ternary over constructions is read back whole by alias too (NativeGroupByBinder).
+    // A GroupBy result member ternary over constructions the class map would misread is evaluated by the shaper.
     [Fact]
-    public void Grouped_ternary_over_constructions_the_class_map_misreads_declines()
+    public void Grouped_ternary_over_constructions_the_class_map_misreads_is_evaluated_by_the_shaper()
     {
-        var collection = SeedPlaces(nameof(Grouped_ternary_over_constructions_the_class_map_misreads_declines));
+        var collection = SeedPlaces(nameof(Grouped_ternary_over_constructions_the_class_map_misreads_is_evaluated_by_the_shaper));
 
-        var results = NativeModeAssert.DeclinesCleanly(mode =>
+        var results = NativeModeAssert.NativeAndParity(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.AsNoTracking()
@@ -729,6 +729,57 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
         });
 
         Assert.Equal(["DE:REC|Receive", "FR:REC|Receive", "UK:REC|Receive", "USA:PAY|Pay"], results);
+    }
+
+    [Fact]
+    public void Grouped_ternary_over_constructions_that_read_the_group_is_evaluated_by_the_shaper()
+    {
+        var collection = SeedPlaces(nameof(Grouped_ternary_over_constructions_that_read_the_group_is_evaluated_by_the_shaper));
+        var suffix = "!";
+
+        var results = NativeModeAssert.NativeAndParity(mode =>
+        {
+            using var db = CreateContext(collection, mode);
+            return db.Entities.AsNoTracking()
+                .GroupBy(p => p.Country)
+                .Select(g => g.Count() > 0 && g.Key == "USA"
+                    ? new IdName { Id = g.Key!, Name = suffix }
+                    : new IdName { Id = "REC", Name = g.Key! })
+                .AsEnumerable()
+                .Select(Show)
+                .OrderBy(s => s)
+                .ToList();
+        });
+
+        Assert.Equal(["REC|DE", "REC|FR", "REC|UK", "USA|!"], results);
+    }
+
+    // The ternary's value is not in the server document.
+    [Fact]
+    public void Operators_after_a_grouped_ternary_the_shaper_evaluates_are_refused()
+    {
+        using var db = CreateContext(
+            SeedPlaces(nameof(Operators_after_a_grouped_ternary_the_shaper_evaluates_are_refused)), MongoQueryProvider.NativeOnly);
+        var grouped = db.Entities.AsNoTracking()
+            .GroupBy(p => p.Country)
+            .Select(g => new
+            {
+                g.Key,
+                X = g.Key == "USA" ? new IdName { Id = "PAY", Name = "Pay" } : new IdName { Id = "REC", Name = "Receive" }
+            });
+
+        Assert.Throws<NativeTranslationNotSupportedException>(() => grouped.Distinct().ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(() => grouped.Where(x => x.X.Name == "Pay").ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(() => grouped.OrderBy(x => x.X.Id).ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(() => grouped.GroupBy(x => x.X.Name).Select(g => g.Key).ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(() => grouped.Concat(grouped).ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(() => grouped.Union(grouped).ToList());
+
+        // Nor what the shaper does to a key: the combined rows are read through the first operand's.
+        var plain = db.Entities.GroupBy(p => p.Country).Select(g => new { Name = g.Key! });
+        var upper = db.Entities.GroupBy(p => p.Country).Select(g => new { Name = g.Key!.ToLower() });
+        Assert.Throws<NativeTranslationNotSupportedException>(() => plain.Concat(upper).ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(() => upper.Concat(plain).ToList());
     }
 
     // A later operator reading the ternary's value (it is not in the server document) declines.

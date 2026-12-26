@@ -917,7 +917,7 @@ internal sealed class MongoSelectDefinition
     private Dictionary<string, IReadOnlyDictionary<Expression, string>>? _joinedClientMembers;
 
     /// <summary>
-    /// Records that <paramref name="memberName"/>'s leaf over a join scope is constructed by the shaper
+    /// Records that <paramref name="memberName"/>'s leaf over a join scope or a group is constructed by the shaper
     /// (<c>o.Customer == null ? null : new Dto { Id = o.Customer.Id }</c>) from <paramref name="reads"/>: the nodes of that leaf that read the
     /// row, by reference, each with the alias it is projected under. There are none if the leaf is the same for every row.
     /// </summary>

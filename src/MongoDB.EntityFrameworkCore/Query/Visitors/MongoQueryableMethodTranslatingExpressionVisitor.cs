@@ -1136,6 +1136,11 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
     // receiver, which is read and the call re-applied client-side, null propagated.
     private static Expression BindGroupMember(MongoQueryExpression mongoQueryExpression, string alias, Expression valueExpression)
     {
+        if (TryBindJoinedClientMember(mongoQueryExpression, alias, valueExpression, out var clientMember))
+        {
+            return clientMember;
+        }
+
         if (TryBindDocumentConstruction(mongoQueryExpression, alias, valueExpression, out var boundConstruction))
         {
             return boundConstruction;

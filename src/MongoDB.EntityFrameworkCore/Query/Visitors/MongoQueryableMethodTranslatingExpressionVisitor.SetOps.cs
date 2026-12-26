@@ -257,6 +257,9 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
     private static bool IsPlainGroupBySelect(MongoQueryExpression mongo, bool allowPreCombineLookups = false)
         => IsPlainGroupedOperandSelect(mongo, allowPreCombineLookups)
            && mongo.Select.IsGroupBy
+           // Every combined row is read through source1's shaper, which evaluates its own conditional or case mapping over source2's rows.
+           && !mongo.Select.HasClientEvaluatedProjectionLeaf
+           && !mongo.Select.HasClientCaseMappingProjectionLeaf
            // Operand lowering emits only the operand's $group + flattening $project, so post-group Skip/Take, HAVING, or OrderBy
            // would be silently dropped; such operands fall through to the out-of-scope decline.
            && mongo.Select.GroupOps.Count == 0;
