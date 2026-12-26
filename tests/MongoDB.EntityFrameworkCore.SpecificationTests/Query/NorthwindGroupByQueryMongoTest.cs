@@ -143,24 +143,12 @@ Orders.{ "$group" : { "_id" : "$_id", "_v" : { "$first" : "$$ROOT" } } }, { "$re
 
     public override async Task GroupBy_Select_Entire_Entity_GroupBy(bool async)
     {
-#if EF11
         await base.GroupBy_Select_Entire_Entity_GroupBy(async);
 
         AssertMql(
             """
 Orders.{ "$group" : { "_id" : { "CustomerID" : { "$ifNull" : ["$CustomerID", null] }, "EmployeeID" : { "$ifNull" : ["$EmployeeID", null] } }, "_v" : { "$first" : "$$ROOT" } } }, { "$replaceRoot" : { "newRoot" : "$_v" } }, { "$group" : { "_id" : "$EmployeeID", "Count" : { "$sum" : 1 } } }, { "$project" : { "Key" : "$_id", "Count" : "$Count", "_id" : 0 } }
 """);
-#else
-        // Fails: a GroupBy over a group of whole documents is not supported natively; the driver-LINQ fallback answers it. https://github.com/prolepsis-dotnet/mongo-efcore-provider/issues/16
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            await AssertTranslationFailed(() => base.GroupBy_Select_Entire_Entity_GroupBy(async));
-        }
-        else
-        {
-            await base.GroupBy_Select_Entire_Entity_GroupBy(async);
-        }
-#endif
     }
 
     public override async Task GroupBy_Select_Entire_Entity_composite_key_Select(bool async)
