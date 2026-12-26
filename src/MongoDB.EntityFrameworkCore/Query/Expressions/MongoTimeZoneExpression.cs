@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -44,6 +45,10 @@ internal sealed class MongoTimeZoneExpression(MongoExpression operand, MongoTime
 
     /// <summary>The time zone, as the server knows it (<c>ClientTimeZone</c>).</summary>
     public string TimeZone { get; } = timeZone;
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => [Operand];
 
     /// <inheritdoc />
     public override Type Type

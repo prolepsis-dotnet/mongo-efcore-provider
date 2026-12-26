@@ -14,6 +14,8 @@
  */
 
 using System;
+using System.Collections.Generic;
+using System.Linq;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -42,6 +44,10 @@ internal sealed class MongoArrayAnyExpression : MongoExpression
     public MongoExpression? Predicate { get; }
 
     public bool Negated { get; }
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => new[] { Array, Item, Predicate }.OfType<MongoExpression>();
 
     /// <inheritdoc />
     public override Type Type

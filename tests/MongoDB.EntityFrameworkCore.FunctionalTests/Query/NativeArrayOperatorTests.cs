@@ -535,6 +535,10 @@ public class NativeArrayOperatorTests(TemporaryDatabaseFixture database) : IClas
         ["owned_select_firstordefault"] = Projects(
             x => x.Addresses.Select(a => a.Zip).FirstOrDefault(), x => x.Addresses.Select(a => a.Zip).FirstOrDefault()),
         ["owned_where_count"] = Projects(x => x.Addresses.Where(a => a.City == "Oslo").Count(), x => x.Addresses.Count(a => a.City == "Oslo")),
+        ["owned_any_item"] = Projects(
+            x => new { x.Name, Any = x.Addresses.Any(a => a.Codes[0] > 5) }, x => new { x.Name, Any = x.Addresses.Any(a => At(a.Codes, 0) > 5) }),
+        ["owned_count_item"] = Projects(
+            x => new { x.Name, N = x.Addresses.Count(a => a.Codes[0] > 5) }, x => new { x.Name, N = x.Addresses.Count(a => At(a.Codes, 0) > 5) }),
         ["order_by_index"] = (entities, rows) => Assert.Equal(
             rows.OrderBy(x => At(x.Nums, 0)).ThenBy(x => x.Name, StringComparer.Ordinal).Select(x => x.Name),
             entities.OrderBy(x => x.Nums[0]).ThenBy(x => x.Name).Select(x => x.Name).ToList()),

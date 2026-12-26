@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -29,6 +30,10 @@ internal sealed class MongoStringCompareExpression(MongoExpression left, MongoEx
 {
     public MongoExpression Left { get; } = left;
     public MongoExpression Right { get; } = right;
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => [Left, Right];
 
     /// <inheritdoc />
     public override Type Type => typeof(int);

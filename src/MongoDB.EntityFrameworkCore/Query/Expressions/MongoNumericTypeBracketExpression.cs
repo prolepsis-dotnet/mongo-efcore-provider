@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -31,6 +32,10 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 internal sealed class MongoNumericTypeBracketExpression(MongoFieldExpression field) : MongoExpression
 {
     public new MongoFieldExpression Field { get; } = field;
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => [Field];
 
     /// <inheritdoc />
     public override Type Type => typeof(bool);

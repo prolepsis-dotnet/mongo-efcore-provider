@@ -429,17 +429,10 @@ internal sealed class MongoSelectLowerer
             MongoElementNullCheckExpression check => IsAtOrUnder(check.Path, alias),
             MongoLookupNullCheckExpression check => IsAtOrUnder(check.LookupAlias, alias),
             MongoSizeExpression size => IsAtOrUnder(size.FieldName, alias),
-            MongoUnaryExpression unary => MayRead(unary.Operand, alias),
-            MongoConvertExpression convert => MayRead(convert.Operand, alias),
-            MongoBinaryExpression binary => MayRead(binary.Left, alias) || MayRead(binary.Right, alias),
-            MongoCoalesceExpression coalesce => MayRead(coalesce.Left, alias) || MayRead(coalesce.Right, alias),
-            MongoConditionalExpression conditional => MayRead(conditional.Test, alias)
-                                                      || MayRead(conditional.IfTrue, alias)
-                                                      || MayRead(conditional.IfFalse, alias),
-            MongoInExpression contains => MayRead(contains.Field, alias) || MayRead(contains.Values, alias),
-            MongoValueListExpression list => list.Elements.Any(element => MayRead(element, alias)),
-            MongoRegexExpression regex => MayRead(regex.Field, alias) || MayRead(regex.Term, alias),
-            MongoStringCompareExpression compare => MayRead(compare.Left, alias) || MayRead(compare.Right, alias),
+            // These read nothing but what their operands do.
+            MongoUnaryExpression or MongoConvertExpression or MongoBinaryExpression or MongoCoalesceExpression or MongoConditionalExpression
+                or MongoInExpression or MongoValueListExpression or MongoRegexExpression or MongoStringCompareExpression
+                => expression.Children.Any(child => MayRead(child, alias)),
             _ => true
         };
 

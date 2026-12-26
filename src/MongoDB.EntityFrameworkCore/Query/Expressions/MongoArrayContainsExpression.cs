@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -44,6 +45,10 @@ internal sealed class MongoArrayContainsExpression : MongoExpression
 
     /// <summary><see langword="true"/> for "not an element".</summary>
     public bool Negated { get; }
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => [Field, Value];
 
     /// <inheritdoc />
     public override Type Type => typeof(bool);

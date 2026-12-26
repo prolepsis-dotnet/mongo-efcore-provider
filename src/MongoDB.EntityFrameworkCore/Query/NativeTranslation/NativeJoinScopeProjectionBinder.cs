@@ -732,15 +732,16 @@ internal static class NativeJoinScopeProjectionBinder
     private static IEnumerable<MongoJoinScopeLevel> LevelsRead(MongoJoinScope scope, MongoExpression value)
         => value switch
         {
-            MongoFieldExpression field => scope.Levels
-                .Where(l => l.IsLeftOuter && field.ElementName.StartsWith(l.InnerPrefix + ".", StringComparison.Ordinal)).Take(1),
-            MongoMathExpression math => math.Operands.SelectMany(o => LevelsRead(scope, o)).Distinct(),
-            MongoBinaryExpression { IsArithmetic: true } arithmetic
-                => LevelsRead(scope, arithmetic.Left).Union(LevelsRead(scope, arithmetic.Right)),
-            MongoConvertExpression convert => LevelsRead(scope, convert.Operand),
-            MongoDatePartExpression datePart => LevelsRead(scope, datePart.Operand),
+            MongoFieldExpression field => LevelOf(scope, field.ElementName),
+            MongoElementRefExpression element => LevelOf(scope, element.Path),
+            MongoMathExpression or MongoBinaryExpression { IsArithmetic: true } or MongoConvertExpression
+                or MongoDatePartExpression or MongoDateAddExpression or MongoDateTimeOffsetLocalExpression
+                => value.Children.SelectMany(child => LevelsRead(scope, child)).Distinct(),
             _ => []
         };
+
+    private static IEnumerable<MongoJoinScopeLevel> LevelOf(MongoJoinScope scope, string path)
+        => scope.Levels.Where(l => l.IsLeftOuter && path.StartsWith(l.InnerPrefix + ".", StringComparison.Ordinal)).Take(1);
 
     /// <summary>The shared gate of the <c>Select</c>-over-join-scope binders: a join scope backed by a native <c>$lookup</c>, nothing projected yet, and a selector over the single transparent-identifier parameter.</summary>
     private static bool TryGetEligibleScope(
