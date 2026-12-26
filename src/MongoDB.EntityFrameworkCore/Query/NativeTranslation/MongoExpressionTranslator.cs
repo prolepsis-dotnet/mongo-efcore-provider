@@ -1521,6 +1521,9 @@ internal sealed partial class MongoExpressionTranslator
         var leftUnwrapped = Unwrap(left);
         var rightUnwrapped = Unwrap(right);
 
+        if (TryTranslateClockTimeComparison(left, right, nodeType, out var clockTimeComparison))
+            return clockTimeComparison;
+
         // A DateTimeOffset .DateTime/.Date is a UTC-labelled wall-clock value, so an Unspecified-kind DateTime on the other side
         // must be taken as-is rather than converted from the host time zone (EF-473). Only the driver-LINQ bridge does that.
         if (IsRelationalOrEquality(nodeType)

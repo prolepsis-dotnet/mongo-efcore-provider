@@ -47,7 +47,11 @@ public class NativeDateTimeOffsetComparisonTests(TemporaryDatabaseFixture databa
     ];
 
     private static Entity Row(int id, DateTimeOffset value, DateTimeOffset? optional = null)
-        => new() { Id = id, Value = value, Optional = optional };
+        // Whole milliseconds and UTC, as a DateTime is stored.
+    {
+        var when = new DateTime(value.Ticks - value.Ticks % TimeSpan.TicksPerMillisecond - id % 3 * TimeSpan.TicksPerHour, DateTimeKind.Utc);
+        return new Entity { Id = id, Value = value, Optional = optional, When = when, OptionalWhen = id % 2 == 0 ? when : null };
+    }
 
     public static TheoryData<string> Probes
         => [Base.ToString("O"), Base.ToOffset(TimeSpan.FromHours(5)).ToString("O"), Old.AddTicks(4).ToString("O")];
@@ -140,6 +144,61 @@ public class NativeDateTimeOffsetComparisonTests(TemporaryDatabaseFixture databa
                 NotLess = !(e.Optional < probe),
                 Fields = e.Value < e.Optional
             }), actual);
+    }
+
+    [Fact]
+    public void Clock_members_compare_the_clock_time_of_the_offset()
+    {
+        // Unspecified, as a literal is: it is a clock time, and no time zone applies to it.
+        var clock = new DateTime(2024, 3, 15, 23, 30, 0);
+        var date = new DateTime(2024, 3, 16);
+        var time = new TimeSpan(18, 30, 0);
+        var oneTickLater = time.Add(TimeSpan.FromTicks(1));
+        var dates = new List<DateTime> { new(2024, 3, 15), new(1931, 3, 15) };
+
+        Check(e => e.Value.DateTime == clock);
+        Check(e => e.Value.DateTime != clock);
+        Check(e => e.Value.DateTime < clock);
+        Check(e => clock <= e.Value.DateTime);
+        Check(e => e.Value.Date == date);
+        Check(e => e.Value.Date > new DateTime(2024, 3, 15));
+        Check(e => !(e.Value.Date >= date));
+        Check(e => e.Value.TimeOfDay == time);
+        Check(e => e.Value.TimeOfDay == oneTickLater);
+        Check(e => e.Value.TimeOfDay > time);
+        Check(e => !(e.Value.TimeOfDay <= time));
+        Check(e => e.Value.Date == e.Value.DateTime);
+        Check(e => dates.Contains(e.Value.Date));
+
+        Check(e => e.Optional != null && e.Optional.Value.Date == date);
+        Check(e => e.Optional == null || e.Optional.Value.TimeOfDay < time);
+        Check(e => !(e.Optional != null && e.Optional.Value.DateTime > clock));
+    }
+
+    [Fact]
+    public void TimeOfDay_of_a_DateTime_compares_in_a_filter()
+    {
+        var time = new TimeSpan(18, 30, 0);
+        Check(e => e.When.TimeOfDay == time);
+        Check(e => e.When.TimeOfDay > TimeSpan.Zero);
+        Check(e => e.When.TimeOfDay < time.Add(TimeSpan.FromTicks(1)));
+        Check(e => !(e.When.TimeOfDay >= time));
+        Check(e => e.OptionalWhen != null && e.OptionalWhen.Value.TimeOfDay < time);
+        Check(e => !(e.OptionalWhen != null && e.OptionalWhen.Value.TimeOfDay < time));
+        Check(e => e.OptionalWhen.HasValue && e.OptionalWhen.Value.TimeOfDay == time);
+    }
+
+    [Fact]
+    public void Ordering_by_TimeOfDay_is_by_the_clock()
+    {
+        using var db = CreateContext(Seed());
+
+        Assert.Equal(
+            Rows.OrderBy(e => e.When.TimeOfDay).ThenBy(e => e.Id).Select(e => e.Id),
+            db.Entities.OrderBy(e => e.When.TimeOfDay).ThenBy(e => e.Id).Select(e => e.Id).ToList());
+        Assert.Equal(
+            Rows.OrderByDescending(e => e.Value.TimeOfDay).ThenBy(e => e.Id).Select(e => e.Id),
+            db.Entities.OrderByDescending(e => e.Value.TimeOfDay).ThenBy(e => e.Id).Select(e => e.Id).ToList());
     }
 
     [Fact]
@@ -255,5 +314,7 @@ public class NativeDateTimeOffsetComparisonTests(TemporaryDatabaseFixture databa
         public int Id { get; set; }
         public DateTimeOffset Value { get; set; }
         public DateTimeOffset? Optional { get; set; }
+        public DateTime When { get; set; }
+        public DateTime? OptionalWhen { get; set; }
     }
 }

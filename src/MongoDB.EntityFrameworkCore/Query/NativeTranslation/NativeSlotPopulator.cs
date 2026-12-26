@@ -933,6 +933,14 @@ internal static class NativeSlotPopulator
     {
         result = null;
 
+        // A TimeOfDay sorts by its ticks, which nothing reads back.
+        if (keySelectorBody is MemberExpression { Member.Name: nameof(DateTime.TimeOfDay) }
+            && translator.TryTranslateClockTicks(keySelectorBody) is { } ticksKey)
+        {
+            result = ticksKey;
+            return true;
+        }
+
         if (!translator.TryTranslateValue(keySelectorBody, out var translated))
             return false;
 

@@ -22,6 +22,7 @@ using System.Reflection;
 using System.Threading;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
+using Microsoft.EntityFrameworkCore;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
 
 namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
@@ -86,10 +87,100 @@ internal sealed partial class MongoExpressionTranslator
         return true;
     }
 
+    // `x.Sent.DateTime`, `.Date` and `.TimeOfDay` of a stored DateTimeOffset are its clock time, which the stored Ticks hold exactly, so they compare
+    // as ticks: no time zone applies to the value beside them, and nothing is lost below a millisecond. A DateTime's TimeOfDay compares as ticks too.
+    // Passes over unless a side is one of these and the other is one too, or a value known before the query runs.
+    private bool TryTranslateClockTimeComparison(
+        Expression left, Expression right, ExpressionType nodeType, out MongoBinaryExpression? result)
+    {
+        result = null;
+        left = UnwrapNullableRelabel(left);
+        right = UnwrapNullableRelabel(right);
+        var type = left.Type.UnwrapNullableType();
+        if ((type != typeof(DateTime) && type != typeof(TimeSpan))
+            || MapComparisonOperator(nodeType) is not { } comparison)
+        {
+            return false;
+        }
+
+        var leftTicks = TryTranslateClockTicks(left);
+        var rightTicks = TryTranslateClockTicks(right);
+        if (leftTicks == null && rightTicks == null)
+            return false;
+
+        if (leftTicks == null)
+        {
+            comparison = MapComparisonOperator(Mirror(nodeType))!.Value;
+            (leftTicks, rightTicks, right) = (rightTicks, null, left);
+        }
+
+        if (rightTicks == null)
+        {
+            // A null literal tests for presence, which the general arms do.
+            if (right is ConstantExpression { Value: null } || !RuntimeClock.IsClosed(right))
+                return false;
+
+            rightTicks = DateTimeOffsetBound(right, DateTimeOffsetBoundKind.ClockTicks);
+        }
+
+        _comparesStoredInstant = true;
+        result = new MongoBinaryExpression(comparison, leftTicks!, rightTicks);
+        return true;
+    }
+
+    /// <summary>The clock time that <paramref name="node"/> reads from a stored value, in ticks; or <see langword="null"/> if it is not one.</summary>
+    internal MongoExpression? TryTranslateClockTicks(Expression node)
+    {
+        if (node is not MemberExpression { Expression: { } receiver, Member.Name: var member }
+            || member is not (nameof(DateTimeOffset.DateTime) or nameof(DateTimeOffset.Date) or nameof(DateTimeOffset.TimeOfDay)))
+        {
+            return null;
+        }
+
+        var receiverType = receiver.Type.UnwrapNullableType();
+        if (receiverType == typeof(DateTimeOffset))
+        {
+            if (TryResolveStoredDateTimeOffset(receiver) is not { } field)
+                return null;
+
+            var ticks = StoredElement(field, "Ticks", typeof(long));
+            if (member == nameof(DateTimeOffset.DateTime))
+                return ticks;
+
+            var sinceMidnight = new MongoBinaryExpression(
+                MongoBinaryOperator.Modulo, ticks, new MongoConstantExpression(TimeSpan.TicksPerDay, forSerialization: null));
+            return member == nameof(DateTimeOffset.TimeOfDay)
+                ? sinceMidnight
+                : new MongoBinaryExpression(MongoBinaryOperator.Subtract, ticks, sinceMidnight);
+        }
+
+        // A Local-kind value reads back as local time, which the server does not have (EF-459).
+        return receiverType == typeof(DateTime)
+               && member == nameof(DateTime.TimeOfDay)
+               && TryResolveInnerField(receiver, out var dateTime)
+               && dateTime.Property.GetDateTimeKind() != DateTimeKind.Local
+               && AllFieldsDefaultSerialized(dateTime)
+            ? new MongoBinaryExpression(
+                MongoBinaryOperator.Multiply,
+                new MongoDatePartExpression(dateTime, MongoDatePart.TimeOfDay),
+                new MongoConstantExpression(TimeSpan.TicksPerMillisecond, forSerialization: null))
+            : null;
+    }
+
     // `list.Contains(x.Sent)`: the $in of the instants, narrowed by the range that the list spans.
     private bool TryTranslateDateTimeOffsetContains(Expression collection, Expression item, [NotNullWhen(true)] out MongoExpression? result)
     {
         result = null;
+        if (RuntimeClock.IsClosed(collection) && TryTranslateClockTicks(UnwrapNullableRelabel(item)) is { } clockTicks)
+        {
+            _comparesStoredInstant = true;
+            result = new MongoComputedInExpression(
+                clockTicks,
+                DateTimeOffsetBound(collection, DateTimeOffsetBoundKind.ClockTicksList, rawElementType: typeof(long?)),
+                negated: false);
+            return true;
+        }
+
         if (item.Type.UnwrapNullableType() != typeof(DateTimeOffset)
             || TryResolveStoredDateTimeOffset(UnwrapNullableRelabel(item)) is not { } field
             || !RuntimeClock.IsClosed(collection))
@@ -156,16 +247,19 @@ internal sealed partial class MongoExpressionTranslator
         }
            && field.Property.ClrType.UnwrapNullableType() == typeof(DateTimeOffset);
 
+    // The instant, or a clock time in ticks, as built here: from the stored Ticks, or a DateTime's time of day.
     private static bool IsStoredInstant(MongoExpression node)
-        => node is MongoBinaryExpression
+        => node switch
         {
-            Operator: MongoBinaryOperator.Subtract,
-            Left: MongoElementRefExpression,
-            Right: MongoBinaryExpression
+            MongoElementRefExpression { Path: var path } => path.EndsWith(".Ticks", StringComparison.Ordinal),
+            MongoBinaryExpression { Operator: MongoBinaryOperator.Subtract or MongoBinaryOperator.Modulo, Left: var left } => IsStoredInstant(left),
+            MongoBinaryExpression
             {
                 Operator: MongoBinaryOperator.Multiply,
-                Right: MongoConstantExpression { Value: TimeSpan.TicksPerMinute }
-            }
+                Left: MongoDatePartExpression { Part: MongoDatePart.TimeOfDay },
+                Right: MongoConstantExpression { Value: TimeSpan.TicksPerMillisecond }
+            } => true,
+            _ => false
         };
 
     private enum DateTimeOffsetBoundKind
@@ -177,7 +271,9 @@ internal sealed partial class MongoExpressionTranslator
         Highest,
         ListInstants,
         ListLower,
-        ListUpper
+        ListUpper,
+        ClockTicks,
+        ClockTicksList
     }
 
     private static DateTimeOffsetBoundKind LowerBound(MongoBinaryOperator comparison)
@@ -208,6 +304,15 @@ internal sealed partial class MongoExpressionTranslator
     {
         switch (kind)
         {
+            case DateTimeOffsetBoundKind.ClockTicks:
+                return (object?)ClockTicksOf(value) ?? BsonNull.Value;
+
+            case DateTimeOffsetBoundKind.ClockTicksList:
+                var clockTimes = new List<long?>();
+                foreach (var element in (IEnumerable?)value ?? Array.Empty<object>())
+                    clockTimes.Add(ClockTicksOf(element));
+                return clockTimes;
+
             case DateTimeOffsetBoundKind.Instant:
                 return value is DateTimeOffset instant ? new BsonInt64(instant.UtcTicks) : BsonNull.Value;
 
@@ -257,6 +362,14 @@ internal sealed partial class MongoExpressionTranslator
 
                 return Range(extreme, upper: !lower);
         }
+
+        static long? ClockTicksOf(object? compared)
+            => compared switch
+            {
+                DateTime dateTime => dateTime.Ticks,
+                TimeSpan timeSpan => timeSpan.Ticks,
+                _ => null
+            };
 
         static BsonValue NoMatch(object? compared)
             => compared is null ? BsonNull.Value : BsonMaxKey.Value;
