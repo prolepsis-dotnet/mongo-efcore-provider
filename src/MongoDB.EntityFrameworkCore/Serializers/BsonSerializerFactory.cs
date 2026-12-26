@@ -305,13 +305,14 @@ public sealed class BsonSerializerFactory
     // global class map for the type, as LookupClassMap would. So such a member gets the serializer this factory builds for its
     // type, as the type's own members do. A member the application configured (BsonSerializer attribute), a type with its own
     // serializer (attribute on the type, BsonValue, object), and a type that refers back to a class map still being built
-    // (a recursive DTO) are left to the registry as before.
+    // (a recursive DTO) are left to the registry as before. A Guid member (or a collection of Guids) is given the serializer of
+    // a Guid property too, unless an attribute says how it is stored: the registry's has no representation and throws.
     private static void UseOwnSerializersForClassMapMembers(BsonClassMap classMap)
     {
         foreach (var memberMap in classMap.DeclaredMemberMaps)
         {
             if (memberMap.MemberInfo.IsDefined(typeof(BsonSerializerAttribute), inherit: true)
-                || !TryGetClassMappedType(memberMap.MemberType, out _))
+                || !(TryGetClassMappedType(memberMap.MemberType, out _) || IsGuidWithoutRepresentation(memberMap)))
             {
                 continue;
             }
@@ -320,12 +321,14 @@ public sealed class BsonSerializerFactory
         }
     }
 
-    // Whether the serializer CreateTypeSerializer builds for the type reads and writes a class-mapped POCO somewhere: the type
-    // itself, or the item of an array, a collection, a dictionary or a nullable of it. classMapped is that POCO. False for a POCO
-    // whose class map this thread is still building (a recursive type), which is not asked for its serializer: that would build it again.
-    private static bool TryGetClassMappedType(Type type, out Type classMapped)
+    private static bool IsGuidWithoutRepresentation(BsonMemberMap memberMap)
+        => GetItemType(memberMap.MemberType) == typeof(Guid)
+           && !memberMap.MemberInfo.IsDefined(typeof(BsonSerializationOptionsAttribute), inherit: true)
+           && !memberMap.MemberInfo.IsDefined(typeof(BsonGuidRepresentationAttribute), inherit: true);
+
+    // The type itself, or the item of an array, a collection, a dictionary or a nullable of it, at any depth.
+    private static Type GetItemType(Type type)
     {
-        classMapped = type;
         var current = Nullable.GetUnderlyingType(type) ?? type;
 
         while (true)
@@ -344,11 +347,20 @@ public sealed class BsonSerializerFactory
             }
             else
             {
-                break;
+                return current;
             }
 
             current = Nullable.GetUnderlyingType(current) ?? current;
         }
+    }
+
+    // Whether the serializer CreateTypeSerializer builds for the type reads and writes a class-mapped POCO somewhere: the type
+    // itself, or the item of an array, a collection, a dictionary or a nullable of it. classMapped is that POCO. False for a POCO
+    // whose class map this thread is still building (a recursive type), which is not asked for its serializer: that would build it again.
+    private static bool TryGetClassMappedType(Type type, out Type classMapped)
+    {
+        classMapped = type;
+        var current = GetItemType(type);
 
         if (current == typeof(object)
             || typeof(BsonValue).IsAssignableFrom(current)
