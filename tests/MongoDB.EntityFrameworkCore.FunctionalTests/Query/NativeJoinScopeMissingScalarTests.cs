@@ -55,6 +55,7 @@ public class NativeJoinScopeMissingScalarTests(TemporaryDatabaseFixture database
         public bool Flag { get; set; }
         public Level Level { get; set; }
         public DateTime Since { get; set; }
+        public DateTimeOffset Sent { get; set; }
         public int? RegionId { get; set; }
         public Region? Region { get; set; }
     }
@@ -136,6 +137,9 @@ public class NativeJoinScopeMissingScalarTests(TemporaryDatabaseFixture database
         ["sign"] = (q => Join(q.Select(o => Math.Sign(o.Customer!.Rank))), "1", "-1"),
         ["wrapped_max"] = (q => Join(q.Select(o => new { V = Math.Max(o.Customer!.Rank, 1) }).AsEnumerable().Select(a => a.V)), "5", "1"),
         ["min_under_operator"] = (q => Join(q.Select(o => new { V = Math.Min(o.Customer!.Rank + 1, 100) * 2 }).AsEnumerable().Select(a => a.V)), "12", "200"),
+        ["max_of_computed_date"] = (q => Join(q.Select(o => new { V = Math.Max(o.Customer!.Since.AddDays(1).Year, 3) }).AsEnumerable().Select(a => a.V)), "2020", "3"),
+        ["max_of_clock_time"] = (q => Join(q.Select(o => new { V = Math.Max(o.Customer!.Sent.Year, 3) }).AsEnumerable().Select(a => a.V)), "2021", "3"),
+        ["max_of_instant"] = (q => Join(q.Select(o => new { V = Math.Max(o.Customer!.Sent.UtcDateTime.Year, 3) }).AsEnumerable().Select(a => a.V)), "2020", "3"),
         ["max_in_branch"] = (q => Join(q.Select(o => new { V = o.Id > 99 ? 0 : Math.Max(o.Customer!.Rank, 1) }).AsEnumerable().Select(a => a.V)), "5", "1"),
         ["value_of_nullable"] = (q => Join(q.Select(o => new { V = o.Customer!.RegionId!.Value }).AsEnumerable().Select(a => a.V)), "1", Throws),
         ["second_hop"] = (q => Join(q.Select(o => new { o.Id, o.Customer!.Region!.Size }).AsEnumerable().Select(a => a.Size)), "8", Unmatched),
@@ -310,6 +314,7 @@ public class NativeJoinScopeMissingScalarTests(TemporaryDatabaseFixture database
             new()
             {
                 { "_id", 1 }, { "Rank", 5 }, { "Nums", new BsonArray { 3, 4 } }, { "Flag", true }, { "Level", 1 }, { "Since", new DateTime(2020, 6, 1, 0, 0, 0, DateTimeKind.Utc) },
+                { "Sent", new BsonDocument { { "DateTime", new DateTime(2020, 12, 31, 23, 0, 0, DateTimeKind.Utc) }, { "Ticks", new DateTime(2021, 1, 1, 1, 0, 0).Ticks }, { "Offset", 120 } } },
                 { "RegionId", 1 }
             },
             new() { { "_id", 2 }, { "Rank", 7 }, { "Flag", false } },

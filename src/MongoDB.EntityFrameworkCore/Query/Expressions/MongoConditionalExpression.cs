@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -34,6 +35,10 @@ internal sealed class MongoConditionalExpression(MongoExpression test, MongoExpr
     public MongoExpression IfTrue { get; } = ifTrue;
 
     public MongoExpression IfFalse { get; } = ifFalse;
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => [Test, IfTrue, IfFalse];
 
     /// <inheritdoc />
     /// <remarks>

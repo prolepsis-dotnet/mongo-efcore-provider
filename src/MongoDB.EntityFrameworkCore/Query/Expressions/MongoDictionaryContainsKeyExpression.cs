@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -36,6 +37,10 @@ internal sealed class MongoDictionaryContainsKeyExpression : MongoExpression
     public string Path { get; }
 
     public bool Negated { get; }
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => [];
 
     /// <inheritdoc />
     public override Type Type => typeof(bool);

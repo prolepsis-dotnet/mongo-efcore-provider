@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -30,6 +31,10 @@ internal sealed class MongoCoalesceExpression(MongoExpression left, MongoExpress
     public MongoExpression Left { get; } = left;
 
     public MongoExpression Right { get; } = right;
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => [Left, Right];
 
     /// <inheritdoc />
     /// <remarks>
