@@ -433,14 +433,52 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
 
     // NativeOnly only: the Native/DriverLinq fallback for a GroupBy over a projected member crashes in EF's shaper
     // verification ("Calling 'ShapedQueryExpression.VisitChildren' is not allowed") for any member, not just TimeOfDay.
-    [Fact]
-    public void TimeOfDay_projection_then_GroupBy_over_it_declines()
+    [Theory]
+    [InlineData("Key")]
+    [InlineData("WhereOnKey")]
+    [InlineData("OrderByKey")]
+    [InlineData("MaxOfKeys")]
+    [InlineData("KeyEqualsStoredTimeSpan")]
+    [InlineData("UnionWithStoredTimeSpan")]
+    public void GroupBy_over_a_projected_TimeOfDay_is_right_or_declines(string shape)
     {
-        var collection = SeedTimeRows(nameof(TimeOfDay_projection_then_GroupBy_over_it_declines));
+        var collection = SeedTimeRows(nameof(GroupBy_over_a_projected_TimeOfDay_is_right_or_declines) + shape);
+        var noon = TimeSpan.FromHours(12);
+
+        List<string> Run(IQueryable<TimeRow> rows)
+        {
+            var projected = rows.Select(x => new { T = x.When.TimeOfDay, x.Duration });
+            var keys = projected.GroupBy(a => a.T).Select(g => g.Key);
+            var values = shape switch
+            {
+                "Key" => keys.ToList(),
+                "WhereOnKey" => projected.GroupBy(a => a.T).Where(g => g.Key > noon).Select(g => g.Key).ToList(),
+                "OrderByKey" => projected.GroupBy(a => a.T).OrderBy(g => g.Key).Select(g => g.Key).Take(3).ToList(),
+                "MaxOfKeys" => [keys.Max()],
+                "KeyEqualsStoredTimeSpan" => projected.GroupBy(a => new { a.T, a.Duration }).Where(g => g.Key.T == g.Key.Duration)
+                    .Select(g => g.Key.T).ToList(),
+                "UnionWithStoredTimeSpan" => keys.Union(rows.Select(x => x.Duration)).ToList(),
+                _ => throw new ArgumentOutOfRangeException(nameof(shape))
+            };
+            return values.Select(v => v.ToString()).Order(StringComparer.Ordinal).ToList();
+        }
+
+        var expected = Run(TimeRows.Select(r => new TimeRow
+        {
+            Label = r.Label, When = r.When, Duration = TimeSpan.FromHours(12) + TimeSpan.FromMilliseconds(1)
+        }).AsQueryable());
         using var db = CreateTimeContext(collection, MongoQueryProvider.NativeOnly);
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() => db.Entities.AsNoTracking()
-            .Select(x => new { T = x.When.TimeOfDay }).GroupBy(a => a.T).Select(g => g.Key).ToList());
+        List<string>? actual = null;
+        var exception = Record.Exception(() => actual = Run(db.Entities.AsNoTracking()));
+        if (exception is null)
+        {
+            Assert.Equal(expected, actual);
+        }
+        else
+        {
+            Assert.IsType<NativeTranslationNotSupportedException>(exception);
+        }
     }
 
     [Fact]
@@ -527,19 +565,100 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
         Assert.Equal(["a", "c", "d", "e"], result);
     }
 
-    [Fact]
-    public void TimeOfDay_group_key_declines()
+    public static TheoryData<string> TimeOfDayKeyShapes => new()
     {
-        var collection = SeedTimeRows(nameof(TimeOfDay_group_key_declines));
+        "KeyAndCount", "BareKey", "CompositeKey", "WholeCompositeKey", "WhereOnGroupKey", "WhereOnResult", "OrderByGroupKey",
+        "OrderByResult", "MaxOfKeys", "MinOfResultMember", "DistinctOfKeys", "UnionOfKeys", "NullableKey", "KeyEqualsInWhere",
+        "TakeAfterOrder"
+    };
 
-        var result = NativeModeAssert.DeclinesCleanly(mode =>
+    [Theory]
+    [MemberData(nameof(TimeOfDayKeyShapes))]
+    public void TimeOfDay_group_key_matches_LINQ(string shape)
+    {
+        var collection = SeedTimeRows(nameof(TimeOfDay_group_key_matches_LINQ) + shape);
+        var noon = TimeSpan.FromHours(12);
+        var midnight = TimeSpan.Zero;
+
+        List<string> Run(IQueryable<TimeRow> rows) => shape switch
         {
-            using var db = CreateTimeContext(collection, mode);
-            return db.Entities.AsNoTracking().GroupBy(x => x.When.TimeOfDay).Select(g => new { g.Key, C = g.Count() })
-                .AsEnumerable().OrderBy(x => x.Key).Select(x => (x.Key, x.C)).ToList();
+            "KeyAndCount" => Show(rows.GroupBy(x => x.When.TimeOfDay).Select(g => new { g.Key, C = g.Count() })),
+            "BareKey" => Show(rows.GroupBy(x => x.When.TimeOfDay).Select(g => g.Key)),
+            "CompositeKey" => Show(rows.GroupBy(x => new { T = x.When.TimeOfDay, x.Label })
+                .Select(g => new { g.Key.T, g.Key.Label, C = g.Count() })),
+            "WholeCompositeKey" => Show(rows.GroupBy(x => new { T = x.When.TimeOfDay, x.Label }).Select(g => g.Key)),
+            "WhereOnGroupKey" => Show(rows.GroupBy(x => x.When.TimeOfDay).Where(g => g.Key > noon).Select(g => new { g.Key })),
+            "WhereOnResult" => Show(rows.GroupBy(x => x.When.TimeOfDay).Select(g => new { g.Key }).Where(r => r.Key > noon)),
+            "OrderByGroupKey" => Show(rows.GroupBy(x => x.When.TimeOfDay).OrderByDescending(g => g.Key).Select(g => g.Key), ordered: true),
+            "OrderByResult" => Show(rows.GroupBy(x => x.When.TimeOfDay).Select(g => new { g.Key }).OrderBy(r => r.Key), ordered: true),
+            "MaxOfKeys" => [rows.GroupBy(x => x.When.TimeOfDay).Select(g => g.Key).Max().ToString()],
+            "MinOfResultMember" => [rows.GroupBy(x => x.When.TimeOfDay).Select(g => new { g.Key }).Min(r => r.Key).ToString()],
+            "DistinctOfKeys" => Show(rows.GroupBy(x => new { T = x.When.TimeOfDay, x.Label }).Select(g => g.Key.T).Distinct()),
+            "UnionOfKeys" => Show(rows.GroupBy(x => x.When.TimeOfDay).Select(g => g.Key)
+                .Union(rows.GroupBy(x => x.When.TimeOfDay).Select(g => g.Key))),
+            "NullableKey" => Show(rows.Where(x => x.MaybeWhen != null).GroupBy(x => x.MaybeWhen!.Value.TimeOfDay)
+                .Select(g => new { g.Key, C = g.Count() })),
+            "KeyEqualsInWhere" => Show(rows.GroupBy(x => x.When.TimeOfDay).Where(g => g.Key == midnight).Select(g => g.Count())),
+            "TakeAfterOrder" => Show(rows.GroupBy(x => x.When.TimeOfDay).OrderBy(g => g.Key).Select(g => g.Key).Take(2), ordered: true),
+            _ => throw new ArgumentOutOfRangeException(nameof(shape))
+        };
+
+        static List<string> Show<T>(IEnumerable<T> values, bool ordered = false)
+        {
+            var shown = values.ToList().Select(v => v?.ToString() ?? "null").ToList();
+            return ordered ? shown : shown.Order(StringComparer.Ordinal).ToList();
+        }
+
+        var expected = Run(TimeRows.Select(r => new TimeRow { Label = r.Label, When = r.When, MaybeWhen = r.MaybeWhen }).AsQueryable());
+        using var db = CreateTimeContext(collection, MongoQueryProvider.NativeOnly);
+        Assert.Equal(expected, Run(db.Entities.AsNoTracking()));
+    }
+
+    // A group key of this kind is a number of ticks, and a stored TimeSpan is text: what would read one as the other is refused.
+    [Theory]
+    [InlineData("KeyComparedInResult")]
+    [InlineData("KeyMember")]
+    [InlineData("KeyPlusTimeSpan")]
+    [InlineData("KeyEqualsStoredTimeSpan")]
+    [InlineData("UnionWithStoredTimeSpan")]
+    [InlineData("MaxOfElements")]
+    public void TimeOfDay_group_key_use_that_is_not_translated_declines(string shape)
+    {
+        var collection = SeedTimeRows(nameof(TimeOfDay_group_key_use_that_is_not_translated_declines) + shape);
+        using var db = CreateTimeContext(collection, MongoQueryProvider.NativeOnly);
+        var rows = db.Entities.AsNoTracking();
+        var noon = TimeSpan.FromHours(12);
+
+        Action run = shape switch
+        {
+            "KeyComparedInResult" => () => rows.GroupBy(x => x.When.TimeOfDay).Select(g => new { Late = g.Key > noon }).ToList(),
+            "KeyMember" => () => rows.GroupBy(x => x.When.TimeOfDay).Select(g => g.Key.Hours).ToList(),
+            "KeyPlusTimeSpan" => () => rows.GroupBy(x => x.When.TimeOfDay).Select(g => g.Key + noon).ToList(),
+            "KeyEqualsStoredTimeSpan" => () => rows.GroupBy(x => new { T = x.When.TimeOfDay, x.Duration })
+                .Where(g => g.Key.T == g.Key.Duration).Select(g => g.Count()).ToList(),
+            "UnionWithStoredTimeSpan" => () => rows.GroupBy(x => x.When.TimeOfDay).Select(g => g.Key)
+                .Union(rows.Select(x => x.Duration)).ToList(),
+            "MaxOfElements" => () => rows.GroupBy(x => x.Label).Select(g => g.Max(x => x.When.TimeOfDay)).ToList(),
+            _ => throw new ArgumentOutOfRangeException(nameof(shape))
+        };
+
+        Assert.Throws<NativeTranslationNotSupportedException>(run);
+    }
+
+    [Fact]
+    public void DateTimeOffset_TimeOfDay_group_key_matches_the_driver()
+    {
+        var collection = Seed(nameof(DateTimeOffset_TimeOfDay_group_key_matches_the_driver));
+
+        var result = NativeModeAssert.NativeAndParity(mode =>
+        {
+            using var db = CreateContext(collection, mode);
+            return db.Entities.AsNoTracking().Where(x => x.OccurredOffset != null)
+                .GroupBy(x => x.OccurredOffset!.Value.TimeOfDay).Select(g => new { g.Key, C = g.Count() })
+                .ToList().Select(x => (x.Key, x.C)).OrderBy(x => x.Key).ToList();
         });
 
-        Assert.Equal(TimeRows.GroupBy(r => r.When.TimeOfDay).OrderBy(g => g.Key).Select(g => (g.Key, g.Count())).ToList(), result);
+        Assert.NotEmpty(result);
     }
 
     [Fact]

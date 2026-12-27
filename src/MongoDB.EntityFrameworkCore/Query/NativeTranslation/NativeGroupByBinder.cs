@@ -110,7 +110,7 @@ internal static partial class NativeGroupByBinder
         result = null;
         throwsOnNull = false;
 
-        if (!translator.TryTranslateValue(body, out var translated))
+        if (!translator.TryTranslateValue(body, out var translated) && !translator.TryTranslateTimeOfDay(body, out translated))
         {
             // A converted property groups by its stored values, and the key is read back through the property.
             if (!translator.TryTranslateField(body, out var stored) || ValuePropertyOf(stored, body.Type) is null)
