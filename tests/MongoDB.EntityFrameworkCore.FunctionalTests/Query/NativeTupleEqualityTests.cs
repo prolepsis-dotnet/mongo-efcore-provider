@@ -28,8 +28,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// F9: tuple equality with a <see cref="Guid"/> (or other non-<c>BsonValue.Create</c>-safe) element used to throw
 /// <see cref="ArgumentException"/> natively, because the constant/parameter element had no property to serialize
-/// through. The element is now rebound to the property at the same position on the other side. Expected values
-/// are main's (driver-LINQ) results.
+/// through. The element is now rebound to the property at the same position on the other side.
 /// </summary>
 public class NativeTupleEqualityTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -136,10 +135,10 @@ public class NativeTupleEqualityTests(TemporaryDatabaseFixture database) : IClas
     }
 
     [Fact]
-    public void Guid_element_against_computed_counterpart_declines_or_matches_driver()
+    public void Guid_element_against_computed_counterpart_declines_cleanly()
     {
         var g = G1;
-        var collection = Seed(nameof(Guid_element_against_computed_counterpart_declines_or_matches_driver));
+        var collection = Seed(nameof(Guid_element_against_computed_counterpart_declines_cleanly));
         var result = NativeModeAssert.DeclinesCleanly(mode =>
         {
             using var db = CreateContext(collection, mode);
@@ -153,7 +152,6 @@ public class NativeTupleEqualityTests(TemporaryDatabaseFixture database) : IClas
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Tuple_with_guid_equals_twice_with_different_values(MongoQueryProvider mode)
     {
         var collection = Seed(nameof(Tuple_with_guid_equals_twice_with_different_values) + mode);
@@ -173,7 +171,6 @@ public class NativeTupleEqualityTests(TemporaryDatabaseFixture database) : IClas
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Whole_tuple_parameter_twice_with_different_values(MongoQueryProvider mode)
     {
         var collection = Seed(nameof(Whole_tuple_parameter_twice_with_different_values) + mode);

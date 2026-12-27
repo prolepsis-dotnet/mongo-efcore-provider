@@ -35,13 +35,12 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Measured at the base before the structural rule (<c>b4ddcf95</c>) and at HEAD on the same seed; driver-LINQ is main's path. Rows: v (every
+/// Measured at the base before the structural rule (<c>b4ddcf95</c>) and at HEAD on the same seed. Rows: v (every
 /// value present), h (high values; <c>A</c> null, <c>B</c> 7), n (every nullable null), f (as n, <c>Flag</c> false), m (every
 /// nullable MISSING). The rows that changed are exactly those whose operand evaluates to null (n, f, m); the change
 /// removes them from <c>&lt;</c>, matching what the already-guarded shapes (a nullable-typed date-add, a conditional with a
-/// null-typed branch, a nullable coalesce) answered at the base, and moving native AWAY from the driver's rows in the
-/// SAME direction those shapes already differed from it (the driver orders missing/null below every value and has no
-/// guard: the existing relational-guard policy). The CLR answer: <c>.Value</c> throws; EF's null propagation says false.
+/// null-typed branch, a nullable coalesce) answered at the base. The CLR answer: <c>.Value</c> throws; EF's null
+/// propagation says false.
 /// </para>
 /// </remarks>
 [XUnitCollection("QueryTests")]
@@ -100,12 +99,11 @@ public class NativeRootNullPropagatingOperandGuardTests(TemporaryDatabaseFixture
     }
 
     /// <summary>
-    /// Native modes serve <paramref name="expected"/> (the guarded answer); driver-LINQ (main's path) is pinned to its own
-    /// measured rows, which include the null-operand rows. <paramref name="baseRows"/> documents what native answered at
-    /// b4ddcf95, before the structural rule (a comment-level record made assertable: it must differ from <paramref name="expected"/> exactly by
-    /// null-operand rows).
+    /// Both native modes serve <paramref name="expected"/> (the guarded answer). <paramref name="baseRows"/> documents what native
+    /// answered at b4ddcf95, before the structural rule (a comment-level record made assertable: it must differ from
+    /// <paramref name="expected"/> exactly by null-operand rows).
     /// </summary>
-    private static void Guarded(Func<MongoQueryProvider, List<string>> run, string[] expected, string[] driverRows, string[] baseRows)
+    private static void Guarded(Func<MongoQueryProvider, List<string>> run, string[] expected, string[] baseRows)
     {
         Assert.True(expected.All(baseRows.Contains), "the guard can only remove rows");
         Assert.True(baseRows.Except(expected).All(r => r is "n" or "f" or "m"), "only null-operand rows may be removed");
@@ -114,23 +112,20 @@ public class NativeRootNullPropagatingOperandGuardTests(TemporaryDatabaseFixture
             var rows = run(mode);
             Assert.True(expected.SequenceEqual(rows), $"{mode}: expected [{string.Join("; ", expected)}], got [{string.Join("; ", rows)}]");
         }
-
-        var driver = run(MongoQueryProvider.DriverLinq);
-        Assert.True(driverRows.SequenceEqual(driver), $"DriverLinq: expected [{string.Join("; ", driverRows)}], got [{string.Join("; ", driver)}]");
     }
 
     [Fact]
     public void Date_add_over_a_null_operand_at_the_root_gets_the_relational_guard()
     {
-        // Already guarded at the base (the date-add's CLR type is DateTime?): unchanged by the structural rule; the driver includes n, f, m.
-        Guarded(Readings(x => x.NullableDate!.Value.AddDays(1) < Cutoff), ["v"], ["f", "m", "n", "v"], ["v"]);
-        Guarded(Readings(x => x.NullableDate!.Value.AddDays(1) <= Cutoff), ["v"], ["f", "m", "n", "v"], ["v"]);
-        // CHANGED by the structural rule: a non-nullable start date with a nullable AMOUNT. Base native [f, m, n, v]; now [v]; the driver [f, m, n, v].
-        Guarded(Readings(x => x.Date.AddDays(x.Amount!.Value) < Cutoff), ["v"], ["f", "m", "n", "v"], ["f", "m", "n", "v"]);
+        // Already guarded at the base (the date-add's CLR type is DateTime?): unchanged by the structural rule.
+        Guarded(Readings(x => x.NullableDate!.Value.AddDays(1) < Cutoff), ["v"], ["v"]);
+        Guarded(Readings(x => x.NullableDate!.Value.AddDays(1) <= Cutoff), ["v"], ["v"]);
+        // CHANGED by the structural rule: a non-nullable start date with a nullable AMOUNT. Base native [f, m, n, v]; now [v].
+        Guarded(Readings(x => x.Date.AddDays(x.Amount!.Value) < Cutoff), ["v"], ["f", "m", "n", "v"]);
         // CHANGED: the amount is a conditional whose false branch is nullable (f takes it). Base [f, h, m, n, v]; now [h, m, n, v].
-        Guarded(Readings(x => x.Date.AddDays(x.Flag ? 1 : x.Amount!.Value) < Cutoff), ["h", "m", "n", "v"], ["f", "h", "m", "n", "v"], ["f", "h", "m", "n", "v"]);
+        Guarded(Readings(x => x.Date.AddDays(x.Flag ? 1 : x.Amount!.Value) < Cutoff), ["h", "m", "n", "v"], ["f", "h", "m", "n", "v"]);
         // CHANGED: the START date is a conditional whose false branch is nullable. Base [f, h, m, n, v]; now [h, m, n, v].
-        Guarded(Readings(x => (x.Flag ? x.Date : x.NullableDate!.Value).AddDays(1) < Cutoff), ["h", "m", "n", "v"], ["f", "h", "m", "n", "v"], ["f", "h", "m", "n", "v"]);
+        Guarded(Readings(x => (x.Flag ? x.Date : x.NullableDate!.Value).AddDays(1) < Cutoff), ["h", "m", "n", "v"], ["f", "h", "m", "n", "v"]);
         // `>` never matched a null operand (null is below every value): unchanged in every mode.
         Native(Readings(x => x.NullableDate!.Value.AddDays(1) > May), "h", "v");
         Native(Readings(x => x.Date.AddDays(x.Amount!.Value) > May), "h", "v");
@@ -141,27 +136,27 @@ public class NativeRootNullPropagatingOperandGuardTests(TemporaryDatabaseFixture
     {
         // Already guarded at the base when the TRUE branch is the nullable read (`.Value` is peeled, so the branch stays int?-typed
         // and the conditional takes its type): v takes Score 2; f takes the constant/Rank; h takes 7; n and m take a null Score.
-        // Unchanged by the structural rule; the driver includes m and n.
-        Guarded(Readings(x => (x.Flag ? x.Score!.Value : 0) < 5), ["f", "v"], ["f", "m", "n", "v"], ["f", "v"]);
-        Guarded(Readings(x => (x.Flag ? x.Score!.Value : x.Rank) < 5), ["f", "v"], ["f", "m", "n", "v"], ["f", "v"]);
-        Guarded(Readings(x => (x.Flag ? x.Score : 0) < 5), ["f", "v"], ["f", "m", "n", "v"], ["f", "v"]);
+        // Unchanged by the structural rule.
+        Guarded(Readings(x => (x.Flag ? x.Score!.Value : 0) < 5), ["f", "v"], ["f", "v"]);
+        Guarded(Readings(x => (x.Flag ? x.Score!.Value : x.Rank) < 5), ["f", "v"], ["f", "v"]);
+        Guarded(Readings(x => (x.Flag ? x.Score : 0) < 5), ["f", "v"], ["f", "v"]);
         // CHANGED by the structural rule: the FALSE branch is the nullable read (only f takes it, with a null Score). Base [f, h, m, n, v]; now
-        // [h, m, n, v] (h, m, n, v take the constant 0 / Rank 2). The driver includes f.
-        Guarded(Readings(x => (x.Flag ? 0 : x.Score!.Value) < 5), ["h", "m", "n", "v"], ["f", "h", "m", "n", "v"], ["f", "h", "m", "n", "v"]);
-        Guarded(Readings(x => (x.Flag ? x.Rank : x.Score!.Value) < 5), ["h", "m", "n", "v"], ["f", "h", "m", "n", "v"], ["f", "h", "m", "n", "v"]);
+        // [h, m, n, v] (h, m, n, v take the constant 0 / Rank 2).
+        Guarded(Readings(x => (x.Flag ? 0 : x.Score!.Value) < 5), ["h", "m", "n", "v"], ["f", "h", "m", "n", "v"]);
+        Guarded(Readings(x => (x.Flag ? x.Rank : x.Score!.Value) < 5), ["h", "m", "n", "v"], ["f", "h", "m", "n", "v"]);
     }
 
     [Fact]
     public void Coalesce_whose_both_sides_may_be_null_at_the_root_gets_the_relational_guard()
     {
-        // Already guarded at the base (`A ?? B` is int?-typed): unchanged; the driver includes f, m, n.
-        Guarded(Readings(x => (x.A ?? x.B) < 5), ["v"], ["f", "m", "n", "v"], ["v"]);
-        Guarded(Readings(x => (x.A ?? x.B!.Value) < 5), ["v"], ["f", "m", "n", "v"], ["v"]);
+        // Already guarded at the base (`A ?? B` is int?-typed): unchanged.
+        Guarded(Readings(x => (x.A ?? x.B) < 5), ["v"], ["v"]);
+        Guarded(Readings(x => (x.A ?? x.B!.Value) < 5), ["v"], ["v"]);
         // CHANGED by the structural rule: the fallback is a null-guarded `Length` over a nullable string (int-typed; null when Label is null).
-        // Base native [f, m, n, v]; now [v]. The driver's $strLenCP over a null/missing string is a server error (loud).
-        PerMode(Readings(x => (x.A ?? x.Label!.Length) < 5), ["v"], Serves, Serves, Throws<MongoDB.Driver.MongoCommandException>("$strLenCP requires a string argument"));
+        // Base native [f, m, n, v]; now [v].
+        Guarded(Readings(x => (x.A ?? x.Label!.Length) < 5), ["v"], ["f", "m", "n", "v"]);
         // CHANGED: the fallback is a conditional with a nullable false branch. Base [f, h, m, n, v]; now [h, m, n, v].
-        Guarded(Readings(x => (x.A ?? (x.Flag ? 0 : x.B!.Value)) < 5), ["h", "m", "n", "v"], ["f", "h", "m", "n", "v"], ["f", "h", "m", "n", "v"]);
+        Guarded(Readings(x => (x.A ?? (x.Flag ? 0 : x.B!.Value)) < 5), ["h", "m", "n", "v"], ["f", "h", "m", "n", "v"]);
         // A non-nullable fallback (`Rank`) is never null: no guard, unchanged, every row matches in every mode.
         Native(Readings(x => (x.A ?? x.Rank) < 5), "f", "h", "m", "n", "v");
         // `>`: unchanged in every mode.

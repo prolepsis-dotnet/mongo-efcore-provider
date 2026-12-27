@@ -52,7 +52,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
         });
     }
 
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly), InlineData(MongoQueryProvider.DriverLinq)]
+    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly)]
     public void Random_in_predicate_throws_rather_than_being_evaluated_once(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode, $"rp_{mode}");
@@ -61,7 +61,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
         Assert.Contains("Next", ex.Message);
     }
 
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly), InlineData(MongoQueryProvider.DriverLinq)]
+    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly)]
     public void EF_Functions_Random_in_predicate_throws(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode, $"rf_{mode}");
@@ -70,7 +70,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
         Assert.Contains("Random", ex.Message);
     }
 
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly), InlineData(MongoQueryProvider.DriverLinq)]
+    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly)]
     public void Random_compared_to_column_in_predicate_throws(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode, $"rc_{mode}");
@@ -78,7 +78,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
             () => db.Entities.Where(o => o.Foo > Random.Shared.Next()).ToList());
     }
 
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly), InlineData(MongoQueryProvider.DriverLinq)]
+    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly)]
     public void Random_in_ordering_throws(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode, $"ro_{mode}");
@@ -86,7 +86,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
             () => db.Entities.OrderBy(o => o.Foo + Random.Shared.Next()).ToList());
     }
 
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly), InlineData(MongoQueryProvider.DriverLinq)]
+    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly)]
     public void Guid_NewGuid_in_predicate_throws(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode, $"gp_{mode}");
@@ -97,7 +97,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
     // EF leaves Guid.NewGuid() in the tree, so a closed DateTime receiver of a native $dateAdd that contains one reaches
     // MongoExpressionTranslator.TryEvaluateClosedSubtree, which would otherwise evaluate it once at translation time.
     // The central non-deterministic-call scan refuses it in every mode, before the native/fallback decision.
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.DriverLinq), InlineData(MongoQueryProvider.NativeOnly)]
+    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly)]
     public void Guid_NewGuid_in_closed_date_add_receiver_throws(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode, $"gd_{mode}");
@@ -110,28 +110,28 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
         Assert.Contains("Guid.NewGuid", Assert.Throws<InvalidOperationException>(query).Message);
     }
 
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly), InlineData(MongoQueryProvider.DriverLinq)]
+    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly)]
     public void UtcNow_in_predicate_still_works(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode, $"un_{mode}");
         Assert.Equal(2, db.Entities.Where(o => o.Created < DateTime.UtcNow).Count());
     }
 
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly), InlineData(MongoQueryProvider.DriverLinq)]
+    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly)]
     public void Now_in_predicate_still_works(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode, $"nw_{mode}");
         Assert.Equal(2, db.Entities.Where(o => o.Created < DateTime.Now).Count());
     }
 
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly), InlineData(MongoQueryProvider.DriverLinq)]
+    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly)]
     public void Today_add_days_in_predicate_works(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode, $"td_{mode}");
         Assert.Equal(2, db.Entities.Where(o => o.Created < DateTime.Today.AddDays(-1)).Count());
     }
 
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly), InlineData(MongoQueryProvider.DriverLinq)]
+    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly)]
     public void DateTimeOffset_UtcNow_add_days_in_predicate_works(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode, $"do_{mode}");
@@ -144,7 +144,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
     private static int CountRecent(SingleEntityDbContext<Row> db)
         => db.Entities.Count(r => r.Created <= DateTime.UtcNow.AddMilliseconds(0));
 
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly), InlineData(MongoQueryProvider.DriverLinq)]
+    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly)]
     public async Task UtcNow_add_receiver_is_evaluated_per_execution_not_baked_into_the_cached_plan(MongoQueryProvider mode)
     {
         var collection = database.NewCollection<Row>($"st_{mode}");
@@ -169,7 +169,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
     // The correct answer is time-zone independent: only the past row. Relabelling Local `Now` as UTC (rather than
     // converting it) answers wrongly whenever the host's |UTC offset| exceeds 30 minutes. Run under
     // TZ=Pacific/Auckland and TZ=America/Los_Angeles to exercise it (TZ is read at process start).
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly), InlineData(MongoQueryProvider.DriverLinq)]
+    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly)]
     public void Local_Now_add_receiver_compares_instants_in_any_time_zone(MongoQueryProvider mode)
     {
         var collection = database.NewCollection<Row>($"lz_{mode}");
@@ -190,7 +190,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
 
     // A row-independent predicate holding a clock (the spec Where_datetime_* shape) is evaluated by the server, from
     // its own clock, on the cached plan's second execution too.
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly), InlineData(MongoQueryProvider.DriverLinq)]
+    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly)]
     public async Task Closed_clock_predicate_is_evaluated_per_execution(MongoQueryProvider mode)
     {
         var collection = database.NewCollection<Row>($"cp_{mode}");
@@ -212,13 +212,12 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
             => db.Entities.Count(r => DateTime.UtcNow > threshold);
     }
 
-    // A projected clock is a per-execution value too. It round-trips as a BSON date, which the native reader converts back to a local time for `Now`;
-    // driver LINQ returns the UTC instant.
+    // A projected clock is a per-execution value too. It round-trips as a BSON date, which the native reader converts back to a local time for `Now`.
     private static (DateTime Shifted, DateTime Now) ProjectClock(SingleEntityDbContext<Row> db)
         => db.Entities.Select(r => new { r.Foo, Shifted = DateTime.UtcNow.AddDays(1), Now = DateTime.Now })
             .AsEnumerable().Select(x => (x.Shifted, x.Now)).Single();
 
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly), InlineData(MongoQueryProvider.DriverLinq)]
+    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly)]
     public void Projected_clock_is_evaluated_per_execution(MongoQueryProvider mode)
     {
         var collection = database.NewCollection<Row>($"pj_{mode}");
@@ -236,11 +235,11 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
         Assert.Equal(1, compilations);
         Assert.True(second.Shifted - first.Shifted >= TimeSpan.FromSeconds(1), $"{first.Shifted:o} -> {second.Shifted:o}");
         Assert.InRange(first.Shifted, before.AddDays(1).AddMilliseconds(-1), after.AddDays(1));
-        Assert.Equal(mode == MongoQueryProvider.DriverLinq ? DateTimeKind.Utc : DateTimeKind.Local, first.Now.Kind);
+        Assert.Equal(DateTimeKind.Local, first.Now.Kind);
         Assert.InRange(second.Now.ToUniversalTime(), before.AddMilliseconds(-1), after.AddMilliseconds(1));
     }
 
-    // The clock is the server's (the client's under DriverLinq), so it cannot be faked. Instead of fixed sleeps, the tests re-execute until the real clock passes a point
+    // The clock is the server's, so it cannot be faked. Instead of fixed sleeps, the tests re-execute until the real clock passes a point
     // FutureSeconds ahead (typically ~FutureSeconds of wall time), and only assert the "not yet" state when the
     // clock was provably still before that point after the query returned (a slow machine skips that half rather than
     // flaking). A baked plan never changes its answer, so the poll times out and the test fails.
@@ -283,7 +282,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
         => db.Entities.Where(r => candidates.Where(d => d < DateTime.UtcNow).Contains(r.Created))
             .OrderBy(r => r.Foo).Select(r => r.Foo).ToList();
 
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly), InlineData(MongoQueryProvider.DriverLinq)]
+    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly)]
     public async Task Folded_local_collection_filter_reading_the_clock_is_evaluated_per_execution(MongoQueryProvider mode)
     {
         static DateTime Ms(DateTime d) => new(d.Ticks - d.Ticks % TimeSpan.TicksPerMillisecond, DateTimeKind.Utc);
@@ -329,7 +328,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
         return db.Entities.Where(Expression.Lambda<Func<Row, bool>>(contains, row));
     }
 
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly), InlineData(MongoQueryProvider.DriverLinq)]
+    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly)]
     public async Task Folded_constant_local_collection_filter_reading_the_clock_is_evaluated_per_execution(MongoQueryProvider mode)
     {
         // The constant array is part of the query tree, so there is no warm-up: the compile happens on the first
@@ -356,7 +355,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
 
     // A non-deterministic call in a folded predicate must not be evaluated once at compile time: it reaches the same
     // EF-255 guard as without folding.
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly), InlineData(MongoQueryProvider.DriverLinq)]
+    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly)]
     public void Folded_local_collection_filter_with_Guid_NewGuid_is_not_evaluated_once(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode, $"fg_{mode}");
@@ -370,7 +369,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
 
     // Pinned: before EF-255 a Random call in a projection was also evaluated once and returned the same value for every
     // row (the driver folds it into a constant), so it was never a working per-row client evaluation. It now fails loudly.
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly), InlineData(MongoQueryProvider.DriverLinq)]
+    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly)]
     public void Random_in_projection_throws_rather_than_repeating_one_value(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode, $"rj_{mode}");
@@ -380,7 +379,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
 
     // EF-464: EF parameterizes these calls before the provider sees the tree, so the per-call check never fires and the
     // one value read per execution is used for every row.
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly), InlineData(MongoQueryProvider.DriverLinq)]
+    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly)]
     public void Random_NextDouble_in_projection_throws(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode, $"nd_{mode}");
@@ -388,7 +387,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
             () => db.Entities.Select(o => new { o.Foo, R = Random.Shared.NextDouble() }).ToList());
     }
 
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly), InlineData(MongoQueryProvider.DriverLinq)]
+    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly)]
     public void Random_NextDouble_in_predicate_throws(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode, $"np_{mode}");
@@ -396,7 +395,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
             () => db.Entities.Where(o => o.Foo > Random.Shared.NextDouble()).ToList());
     }
 
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly), InlineData(MongoQueryProvider.DriverLinq)]
+    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly)]
     public void Random_NextSingle_in_projection_throws(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode, $"ns_{mode}");
@@ -404,7 +403,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
             () => db.Entities.Select(o => new { o.Foo, R = Random.Shared.NextSingle() }).ToList());
     }
 
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly), InlineData(MongoQueryProvider.DriverLinq)]
+    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly)]
     public void Random_NextInt64_in_ordering_throws(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode, $"ni_{mode}");
@@ -413,7 +412,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
     }
 
 #if !EF8 && !EF9
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly), InlineData(MongoQueryProvider.DriverLinq)]
+    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly)]
     public void Guid_CreateVersion7_in_projection_throws(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode, $"g7_{mode}");
@@ -422,7 +421,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
     }
 #endif
 
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly), InlineData(MongoQueryProvider.DriverLinq)]
+    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly)]
     public void Random_evaluated_client_side_before_the_query_works(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode, $"rv_{mode}");

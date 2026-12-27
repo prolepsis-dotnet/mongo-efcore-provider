@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Internal;
 using MongoDB.Bson;
 using MongoDB.Driver;
-using MongoDB.Driver.Linq;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Entities.Guides;
 using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
@@ -84,17 +83,6 @@ public sealed class UnsupportedQueriesTests(ReadOnlySampleGuidesFixture database
 
         var result = db.Clients.Select(p => p.Company).ToList();
         Assert.NotNull(result);
-    }
-
-    [Fact]
-    public void Cast_to_child_not_supported_in_driver()
-    {
-        // The exception type is the driver's, so this pins the mode it is about.
-        using var db = GuidesDbContext.Create(database.MongoDatabase, queryProvider: MongoQueryProvider.DriverLinq);
-
-        var ex = Assert.Throws<ExpressionNotSupportedException>(() => db.Planets.Cast<SuperPlanet>().ToList());
-
-        Assert.Contains(".As", ex.Message);
     }
 
     [Fact]

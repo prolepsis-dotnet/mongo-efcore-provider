@@ -35,7 +35,6 @@ public class PrincipalSideReferenceIncludeTests(TemporaryDatabaseFixture databas
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Include_principal_side_reference_with_required_dependent_fk_keeps_principals_without_a_dependent(MongoQueryProvider mode)
     {
         using var db = Setup(mode);
@@ -47,7 +46,6 @@ public class PrincipalSideReferenceIncludeTests(TemporaryDatabaseFixture databas
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Include_principal_side_reference_AsNoTracking_keeps_principals_without_a_dependent(MongoQueryProvider mode)
     {
         using var db = Setup(mode);
@@ -60,7 +58,6 @@ public class PrincipalSideReferenceIncludeTests(TemporaryDatabaseFixture databas
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Include_dependent_side_reference_with_required_fk_drops_dangling_dependent(MongoQueryProvider mode)
     {
         using var db = Setup(mode);
@@ -73,7 +70,6 @@ public class PrincipalSideReferenceIncludeTests(TemporaryDatabaseFixture databas
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Include_dependent_side_reference_with_optional_fk_keeps_dangling_dependent(MongoQueryProvider mode)
     {
         using var db = Setup(mode);
@@ -86,7 +82,6 @@ public class PrincipalSideReferenceIncludeTests(TemporaryDatabaseFixture databas
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Neighbouring_navigation_shapes_keep_principals_without_a_dependent(MongoQueryProvider mode)
     {
         using var db = Setup(mode);

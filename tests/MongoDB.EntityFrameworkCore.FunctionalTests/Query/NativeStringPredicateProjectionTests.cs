@@ -218,11 +218,11 @@ public class NativeStringPredicateProjectionTests(TemporaryDatabaseFixture datab
         }
     }
 
-    // The binder stages native leaves in every query provider (including DriverLinq), and a late decline can hand the
+    // The binder stages native leaves in every query provider, and a late decline can hand the
     // native projection to the mixed shaper, so each leaf's client-side form must stay correct off the native
-    // alias reader: whole-entity mixed projections, driver-LINQ push-down, and Enumerable-over-string analysis.
+    // alias reader: whole-entity mixed projections, fallback push-down, and Enumerable-over-string analysis.
     public static TheoryData<string> AllModes
-        => [nameof(MongoQueryProvider.DriverLinq), nameof(MongoQueryProvider.Native), nameof(MongoQueryProvider.NativeOnly)];
+        => [nameof(MongoQueryProvider.Native), nameof(MongoQueryProvider.NativeOnly)];
 
     [Theory]
     [MemberData(nameof(AllModes))]
@@ -286,7 +286,6 @@ public class NativeStringPredicateProjectionTests(TemporaryDatabaseFixture datab
     // (A nested anonymous type isn't native today, so NativeOnly isn't exercised; the structural match itself is
     // pinned by SlotPopulationTests.Only_the_exact_staged_subtree_is_wrapped.)
     [Theory]
-    [InlineData(nameof(MongoQueryProvider.DriverLinq))]
     [InlineData(nameof(MongoQueryProvider.Native))]
     public void Nested_members_sharing_a_name_each_keep_their_own_computation(string mode)
     {

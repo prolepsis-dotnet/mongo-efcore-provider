@@ -59,9 +59,6 @@ public class OwnerBesideOwnedArrayLeafTests(TemporaryDatabaseFixture database) :
     [InlineData(MongoQueryProvider.Native, QueryTrackingBehavior.NoTracking)]
     [InlineData(MongoQueryProvider.Native, QueryTrackingBehavior.NoTrackingWithIdentityResolution)]
     [InlineData(MongoQueryProvider.Native, QueryTrackingBehavior.TrackAll)]
-    [InlineData(MongoQueryProvider.DriverLinq, QueryTrackingBehavior.NoTracking)]
-    [InlineData(MongoQueryProvider.DriverLinq, QueryTrackingBehavior.NoTrackingWithIdentityResolution)]
-    [InlineData(MongoQueryProvider.DriverLinq, QueryTrackingBehavior.TrackAll)]
     public void Owner_beside_owned_select_leaf_reads_both(MongoQueryProvider mode, QueryTrackingBehavior tracking)
     {
         using var db = Create(Seed(), mode, tracking);
@@ -81,9 +78,6 @@ public class OwnerBesideOwnedArrayLeafTests(TemporaryDatabaseFixture database) :
     [InlineData(MongoQueryProvider.Native, QueryTrackingBehavior.NoTracking)]
     [InlineData(MongoQueryProvider.Native, QueryTrackingBehavior.NoTrackingWithIdentityResolution)]
     [InlineData(MongoQueryProvider.Native, QueryTrackingBehavior.TrackAll)]
-    [InlineData(MongoQueryProvider.DriverLinq, QueryTrackingBehavior.NoTracking)]
-    [InlineData(MongoQueryProvider.DriverLinq, QueryTrackingBehavior.NoTrackingWithIdentityResolution)]
-    [InlineData(MongoQueryProvider.DriverLinq, QueryTrackingBehavior.TrackAll)]
     public void Owner_beside_owned_collection_reads_both(MongoQueryProvider mode, QueryTrackingBehavior tracking)
     {
         using var db = Create(Seed(), mode, tracking);
@@ -145,16 +139,10 @@ public class OwnerBesideOwnedArrayLeafTests(TemporaryDatabaseFixture database) :
     [InlineData(MongoQueryProvider.Native, QueryTrackingBehavior.NoTracking, true)]
     [InlineData(MongoQueryProvider.Native, QueryTrackingBehavior.NoTrackingWithIdentityResolution, true)]
     [InlineData(MongoQueryProvider.Native, QueryTrackingBehavior.TrackAll, true)]
-    [InlineData(MongoQueryProvider.DriverLinq, QueryTrackingBehavior.NoTracking, true)]
-    [InlineData(MongoQueryProvider.DriverLinq, QueryTrackingBehavior.NoTrackingWithIdentityResolution, true)]
-    [InlineData(MongoQueryProvider.DriverLinq, QueryTrackingBehavior.TrackAll, true)]
     [InlineData(MongoQueryProvider.NativeOnly, QueryTrackingBehavior.NoTracking, false)]
     [InlineData(MongoQueryProvider.NativeOnly, QueryTrackingBehavior.TrackAll, false)]
     [InlineData(MongoQueryProvider.Native, QueryTrackingBehavior.NoTracking, false)]
     [InlineData(MongoQueryProvider.Native, QueryTrackingBehavior.TrackAll, false)]
-    [InlineData(MongoQueryProvider.DriverLinq, QueryTrackingBehavior.NoTracking, false)]
-    [InlineData(MongoQueryProvider.DriverLinq, QueryTrackingBehavior.NoTrackingWithIdentityResolution, false)]
-    [InlineData(MongoQueryProvider.DriverLinq, QueryTrackingBehavior.TrackAll, false)]
     public void Owned_reference_beside_the_whole_root_in_either_order_reads_both(
         MongoQueryProvider mode, QueryTrackingBehavior tracking, bool ownedReferenceFirst)
     {
@@ -195,7 +183,6 @@ public class OwnerBesideOwnedArrayLeafTests(TemporaryDatabaseFixture database) :
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Owner_beside_owned_select_leaf_tracks_owner_and_owned_graph(MongoQueryProvider mode)
     {
         using var db = Create(Seed(), mode, QueryTrackingBehavior.TrackAll);
@@ -245,7 +232,7 @@ public class OwnerBesideOwnedArrayLeafTests(TemporaryDatabaseFixture database) :
     {
         var collection = database.OpenCollection<Root>(
             TemporaryDatabaseFixtureBase.CreateCollectionName("ownerBesideLeaf") + Guid.NewGuid().ToString("N")[..8]);
-        using var db = Create(collection, MongoQueryProvider.DriverLinq);
+        using var db = Create(collection, MongoQueryProvider.NativeOnly);
         db.Entities.Add(new Root { Id = 1, Name = "x", Kids = [new Kid { W = 1, Label = "a" }, new Kid { W = 2, Label = "b" }], Address = new Spot { City = "Oslo" } });
         db.SaveChanges();
         return collection;

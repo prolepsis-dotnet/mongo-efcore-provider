@@ -40,7 +40,7 @@ public class NativeStringCaseMappingTests(TemporaryDatabaseFixture database) : I
     }
 
     public static TheoryData<string> AllModes
-        => [nameof(MongoQueryProvider.DriverLinq), nameof(MongoQueryProvider.Native), nameof(MongoQueryProvider.NativeOnly)];
+        => [nameof(MongoQueryProvider.Native), nameof(MongoQueryProvider.NativeOnly)];
 
     [Theory]
     [MemberData(nameof(AllModes))]
@@ -156,41 +156,27 @@ public class NativeStringCaseMappingTests(TemporaryDatabaseFixture database) : I
         }
     }
 
-    // The native projection holds the raw receiver, so operators that read projected values decline (driver-LINQ
-    // fallback, and a throw under NativeOnly). ASCII case variants only: the fallback's $toUpper/$toLower is
-    // ASCII-only, and null rows are excluded because it maps null to "".
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Value_reading_operators_over_a_projected_case_mapping_decline(string mode)
+    // The native projection holds the raw receiver, so operators that read projected values are refused.
+    [Fact]
+    public void Value_reading_operators_over_a_projected_case_mapping_decline()
     {
-        var (context, rows) = SeedCaseVariants(nameof(Value_reading_operators_over_a_projected_case_mapping_decline) + mode, mode);
+        var (context, _) = SeedCaseVariants(
+            nameof(Value_reading_operators_over_a_projected_case_mapping_decline), nameof(MongoQueryProvider.NativeOnly));
         using (context)
         {
-            var source = rows.Where(r => r.Text != null).ToList();
-            var queries = new (object Expected, Func<object> Actual)[]
+            var queries = new Func<object>[]
             {
-                // A Distinct is finished by the client (see Distinct_over_a_projected_case_mapping_is_finished_by_the_client), so nothing can follow it
-                // on the server: the rows it would count are not yet distinct.
-                (source.Select(r => r.Text!.ToUpper()).Distinct().Count(),
-                    () => context.Entities.Where(x => x.Text != null).Select(x => x.Text!.ToUpper()).Distinct().Count()),
-                (source.Select(r => r.Text!.ToLower()).OrderBy(s => s, StringComparer.Ordinal).ToList(),
-                    () => context.Entities.Where(x => x.Text != null).Select(x => x.Text!.ToLower()).OrderBy(s => s).ToList()),
-                (source.Select(r => r.Text!.ToLower()).Max(StringComparer.Ordinal)!,
-                    () => context.Entities.Where(x => x.Text != null).Select(x => x.Text!.ToLower()).Max()!),
+                // A Distinct is finished by the client (see Distinct_over_a_projected_case_mapping_is_finished_by_the_client), so nothing
+                // can follow it on the server: the rows it would count are not yet distinct.
+                () => context.Entities.Where(x => x.Text != null).Select(x => x.Text!.ToUpper()).Distinct().Count(),
+                () => context.Entities.Where(x => x.Text != null).Select(x => x.Text!.ToLower()).OrderBy(s => s).ToList(),
+                () => context.Entities.Where(x => x.Text != null).Select(x => x.Text!.ToLower()).Max()!,
             };
 
             for (var i = 0; i < queries.Length; i++)
             {
-                var (expected, actual) = queries[i];
-                if (mode == nameof(MongoQueryProvider.NativeOnly))
-                {
-                    var thrown = Record.Exception(actual);
-                    Assert.True(thrown is NativeTranslationNotSupportedException, $"Query {i}: {thrown?.GetType().Name ?? "no exception"}");
-                }
-                else
-                {
-                    Assert.Equal(expected, actual());
-                }
+                var thrown = Record.Exception(queries[i]);
+                Assert.True(thrown is NativeTranslationNotSupportedException, $"Query {i}: {thrown?.GetType().Name ?? "no exception"}");
             }
         }
     }
