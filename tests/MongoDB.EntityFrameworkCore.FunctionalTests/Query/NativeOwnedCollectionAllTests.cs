@@ -217,8 +217,8 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
                       EmptyPostsRow(), MissingPostsRow(), NullPostsRow());
 
     // Rows whose Posts is a real, non-null array. The driver's All translation ($allElementsTrue over $map) only
-    // aborts on an array-level missing/null Posts, so element-level missing/null Rank rows belong here and get an
-    // independent driver cross-check where a wrong complement would show up.
+    // aborts on an array-level missing/null Posts, so element-level missing/null Rank rows belong here and get a
+    // parity cross-check where a wrong complement would show up.
     private TestCollection<Blog> SeedWellFormed(string name)
         => Seed(name, AllPassRow(), OneFailsRow(), MissingFieldRow(), NullFieldRow(), EmptyPostsRow());
 
@@ -233,13 +233,13 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
         TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
         => NativeModeAssert.NativeAndParity(mode => RunTitles(collection, query, mode));
 
-    // Asserts a clean decline under NativeOnly and that the fallback is correct (Native == DriverLinq); returns
-    // the rows for a hand-verified expectation.
+    // Asserts a clean decline under NativeOnly and that the fallback is correct; returns the rows for a
+    // hand-verified expectation.
     private List<string> AssertDeclinesCleanly(
         TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
         => NativeModeAssert.DeclinesCleanly(mode => RunTitles(collection, query, mode));
 
-    // NativeOnly-only (no driver oracle), for seeds whose missing/null Posts rows abort the driver's
+    // NativeOnly-only (no parity check), for seeds whose missing/null Posts rows abort the driver's
     // $allElementsTrue translation.
     private List<string> AssertNativeOnlyMatches(
         TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
@@ -256,9 +256,9 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
     }
 
     [Fact]
-    public void Owned_collection_All_matches_driver_linq_on_well_formed_rows()
+    public void Owned_collection_All_is_correct_on_well_formed_rows()
     {
-        var collection = SeedWellFormed(nameof(Owned_collection_All_matches_driver_linq_on_well_formed_rows));
+        var collection = SeedWellFormed(nameof(Owned_collection_All_is_correct_on_well_formed_rows));
         var titles = AssertNativeAndParity(collection, q => q.Where(b => b.Posts.All(p => p.Rank > 5)));
         Assert.Equal(new[] { "allpass", "empty" }, titles);
     }
@@ -460,14 +460,6 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
                 .ToList().Select(b => b.Title).OrderBy(t => t).ToList();
         }
 
-        List<string> driver;
-        using (var db = CreateContext(collection, MongoQueryProvider.DriverLinq, BlogModel))
-        {
-            driver = db.Entities.AsNoTracking().Where(b => b.Tags.All(t => t != "x"))
-                .ToList().Select(b => b.Title).OrderBy(t => t).ToList();
-        }
-
-        Assert.Equal(driver, native);
         Assert.Equal(new[] { "emptyTags", "noX" }, native);
 
         using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
@@ -495,9 +487,8 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
 
     // Differential matrix — the primary correctness bar for the negator
     //
-    // A mis-negated element predicate returns wrong rows rather than declining, and the driver oracle aborts on
-    // missing/null arrays. So the oracle is in-memory LINQ: the same expression is sent to the server and
-    // compiled client-side.
+    // A mis-negated element predicate returns wrong rows rather than declining. The oracle is in-memory LINQ: the
+    // same expression is sent to the server and compiled client-side.
 
     public static TheoryData<string, Expression<Func<Blog, bool>>> AllMatrixCases() => new()
     {
@@ -552,8 +543,7 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
     // goes native as { Posts: { $not: { $elemMatch: { Rank: { $nin: [7, 9] } } } } }. A missing or null Rank
     // matches $nin, excluding the row, which matches LINQ's All.
     //
-    // Uses SeedWellFormed because DriverLinq's $allElementsTrue translation throws on a missing/null Posts array;
-    // see the next test for those states.
+    // Over the well-formed rows; see the next test for the missing/null Posts array states.
     //
     // Expected: allpass (9,7 both in {7,9}) true; onefails excluded; missingfield/nullfield excluded; empty true.
     [Fact]
@@ -567,11 +557,10 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
         Assert.Equal(new[] { "allpass", "empty" }, titles);
     }
 
-    // Covers the missing/null Posts array states the test above excludes. Driver LINQ throws on these
-    // ($allElementsTrue on a null argument); natively, $not/$elemMatch matches them vacuously and they are
-    // correctly included, as LINQ's All over an empty sequence.
+    // Covers the missing/null Posts array states the test above excludes. $not/$elemMatch matches them vacuously
+    // and they are correctly included, as LINQ's All over an empty sequence.
     //
-    // No driver oracle is possible, so this uses AssertNativeOnlyMatches with a hand-verified expectation:
+    // Hand-verified expectation:
     // allpass included; onefails excluded; missingfield/nullfield ($nin matches missing/null Rank) excluded;
     // empty/missing/null included. Same as Owned_collection_All_goes_native, which is the cross-check.
     [Fact]
@@ -647,7 +636,7 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
             UniqueCollectionName(nameof(Quantifier_element_predicate_through_nested_owned_reference_hop_goes_native)));
         var collection = database.OpenCollection<NestedRefBlog>(raw.CollectionNamespace.CollectionName);
 
-        using (var seedDb = CreateNestedRefContext(collection, MongoQueryProvider.DriverLinq))
+        using (var seedDb = CreateNestedRefContext(collection, MongoQueryProvider.NativeOnly))
         {
             seedDb.Entities.Add(new NestedRefBlog
             {
@@ -717,7 +706,7 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
             UniqueCollectionName(nameof(Quantifier_element_predicate_through_nested_owned_reference_composite_key_leaf_goes_native)));
         var collection = database.OpenCollection<NestedRefKeyedBlog>(raw.CollectionNamespace.CollectionName);
 
-        using (var seedDb = CreateNestedRefKeyedContext(collection, MongoQueryProvider.DriverLinq))
+        using (var seedDb = CreateNestedRefKeyedContext(collection, MongoQueryProvider.NativeOnly))
         {
             seedDb.Entities.Add(new NestedRefKeyedBlog
             {

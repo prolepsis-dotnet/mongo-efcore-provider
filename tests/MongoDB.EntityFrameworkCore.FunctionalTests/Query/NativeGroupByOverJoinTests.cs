@@ -29,7 +29,7 @@ using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
-/// Native GroupBy composed on a join scope (join-then-group). Each shape asserts NativeOnly == DriverLinq == a
+/// Native GroupBy composed on a join scope (join-then-group). Each shape asserts a
 /// hand-computed expectation. Group-then-join is still hard-declined (see NativeGroupByTests).
 /// </summary>
 public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
@@ -108,9 +108,8 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     {
         // EF nav-expands `o.Owner.Rank` inside the aggregate as a correlated Join over the group's elements
         // (g.AsQueryable().Join(Owners, ...).Max(e => e.Inner.Rank)), not through the GroupBy's own join, so the
-        // accumulator isn't a translatable operand and join mode must not half-confirm. Native only: the driver-LINQ
-        // fallback can't translate that nested Join either (ExpressionNotSupportedException, pre-existing), so
-        // there is no oracle for DeclinesCleanly.
+        // accumulator isn't a translatable operand and join mode must not half-confirm. NativeOnly only: the fallback
+        // can't translate that nested Join either, so DeclinesCleanly doesn't apply.
         var seed = CreateSeed();
         Assert.Throws<NativeTranslationNotSupportedException>(() =>
         {
@@ -169,7 +168,7 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     public void Non_nullable_accumulator_over_an_unmatched_left_join_side_does_not_answer_default()
     {
         // Dora has no orders, so her group's only element is the DefaultIfEmpty null: Max over x.Total has no value.
-        // LINQ-to-Objects throws (NullReferenceException) and driver-LINQ fails to deserialize null into decimal. A
+        // LINQ-to-Objects throws (NullReferenceException). A
         // native $max would answer null, read back as 0m: a plausible, wrong value. Native must decline instead.
         var seed = CreateSeed();
         var dora = new Owner { Id = ObjectId.GenerateNewId(), Name = "Dora", Region = "West", Rank = 1 };
@@ -218,8 +217,8 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     public void Non_nullable_key_over_an_unmatched_left_join_side_declines()
     {
         // Dora has no orders, so her row's o is the DefaultIfEmpty null and o.Total has no value: its $group _id would
-        // be missing and read back as 0m, a plausible, wrong group. LINQ-to-Objects throws (NullReferenceException) and
-        // driver-LINQ fails to deserialize the null key (FormatException). Native must decline, never answer 0.
+        // be missing and read back as 0m, a plausible, wrong group. LINQ-to-Objects throws (NullReferenceException).
+        // Native must decline, never answer 0.
         var seed = CreateSeedWithOrderlessOwner();
 
         List<(decimal, int)> Run(MongoQueryProvider mode)
@@ -240,8 +239,7 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     [Fact]
     public void Composite_key_with_a_non_nullable_unmatched_left_join_part_declines()
     {
-        // As above, for one part of a composite key. Native-only: driver-LINQ answers (Dora, 0) for the unmatched row
-        // (pre-existing), so it is no oracle here.
+        // As above, for one part of a composite key.
         var seed = CreateSeedWithOrderlessOwner();
         Assert.Throws<NativeTranslationNotSupportedException>(() =>
         {
@@ -298,8 +296,7 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     // A condition over a left join's possibly-unmatched inner side: for Dora (no orders) x is the DefaultIfEmpty null,
     // and EF's null semantics make `x.Total < 15` false, so the hand answer for Dora is 0 (Alice: o1 10 -> 1; Bob: o3
     // 30 -> 0; Cara: o4 5 -> 1). In $expr, null orders below every value, so `null < 15` is TRUE and a native $cond
-    // would count Dora as 1. Native must decline. Driver-LINQ is no oracle: it also answers 1 on EF10 and throws on
-    // EF8/EF9.
+    // would count Dora as 1. Native must decline.
     [Theory]
     [InlineData("Count(pred)")]
     [InlineData("Count(flipped pred)")]
@@ -694,8 +691,7 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     [Fact]
     public void Having_less_than_over_a_nullable_accumulator_of_an_unmatched_side_excludes_the_group()
     {
-        // The P04 shape. Dora's Max is null (no orders): null < 100 is false. Hand oracle only: driver-LINQ can't
-        // translate this left join on any version.
+        // The P04 shape. Dora's Max is null (no orders): null < 100 is false.
         var seed = CreateSeedWithOrderlessOwner();
         using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
             nameof(Having_less_than_over_a_nullable_accumulator_of_an_unmatched_side_excludes_the_group));
@@ -754,7 +750,6 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     public void Accumulator_condition_over_a_nullable_outer_property_of_a_left_join_does_not_count_null()
     {
         // North: Alice x2 (7), Cara (3) -> 1. South: Bob (null) -> 0 (null < 5 is false). West: Dora (1) -> 1.
-        // Hand oracle only: EF10's driver-LINQ counts Bob (South 1), and EF8/EF9's can't translate the join.
         var seed = CreateSeedWithOrderlessOwner();
         using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
             nameof(Accumulator_condition_over_a_nullable_outer_property_of_a_left_join_does_not_count_null));
@@ -772,7 +767,6 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     [Fact]
     public void Projection_ternary_over_a_nullable_key_of_an_unmatched_side_treats_null_as_not_less()
     {
-        // Hand oracle only: EF10's driver-LINQ answers 1 for the null key, and EF8/EF9's can't translate the join.
         var seed = CreateSeedWithOrderlessOwner();
         using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
             nameof(Projection_ternary_over_a_nullable_key_of_an_unmatched_side_treats_null_as_not_less));
@@ -791,8 +785,6 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     public void Composite_key_with_a_nullable_part_of_an_unmatched_side_treats_the_missing_part_as_null()
     {
         // Probe 4b. Dora's (decimal?)o.Total is missing, so $group omits it from _id; C# reads it as null.
-        // Hand oracle only: EF8/EF9 driver-LINQ can't translate the join, and it can't translate the projection
-        // on any version.
         var seed = CreateSeedWithOrderlessOwner();
         var name = nameof(Composite_key_with_a_nullable_part_of_an_unmatched_side_treats_the_missing_part_as_null);
 
@@ -852,8 +844,7 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     {
         // Dora has no orders, so her group's only element is the DefaultIfEmpty null, and C#'s (decimal?)x.Total is
         // null for it. The translated field is the non-nullable Total, missing for Dora's row, which a bare $push would
-        // skip ([] instead of [null]); the element is read null-safe from the LINQ type. Driver-LINQ answers [] for Dora
-        // on EF10 (and can't translate the left join on EF8/EF9), so the hand oracle is the only check.
+        // skip ([] instead of [null]); the element is read null-safe from the LINQ type.
         var seed = CreateSeedWithOrderlessOwner();
         List<(string, string)> Run(MongoQueryProvider mode)
         {
@@ -916,7 +907,7 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     // (no orders) o is the DefaultIfEmpty null, so EF's answer for (decimal?)Math.Max(o.Total, 7m) is a null key. On
     // the server the side is missing, and an operator that doesn't propagate missing answers a plausible, wrong value:
     // $max ignores it (Dora merges into the 7 group), Math.Sign's $switch orders it below 0 (-1). Native must decline.
-    // NativeOnly only: driver-LINQ answers the same wrong values, so it is no oracle. (String operators are
+    // (String operators are
     // null-guarded at render instead; see Null_guarded_string_key_over_an_unmatched_left_join_side_stays_native.)
     [Theory]
     [InlineData("Math.Max")]
@@ -942,8 +933,7 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     }
 
     // $substrCP/$strLenCP over the missing side are null-guarded and $concat coalesces it to "" at render, so a key or
-    // accumulator operand over Dora's unmatched row gets EF's value and stays native. NativeOnly against a hand oracle:
-    // driver-LINQ answers "" for the Substring (and null for the Concat), so it is no oracle. Rows (owner, region):
+    // accumulator operand over Dora's unmatched row gets EF's value and stays native. Rows (owner, region):
     // Alice North, Alice North, Bob South, Cara North, Dora <unmatched>.
     [Theory]
     [InlineData("Substring", "<null>:1|N:3|S:1")]
@@ -981,7 +971,7 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     public void Null_guarded_string_key_over_an_optional_navigation_stays_native()
     {
         // Nav-expansion's left join: o2/o5 have no reviewer and o4's dangles, so EF's key for all three is null; o1's
-        // reviewer is Bob, o3's Alice. Hand oracle: driver-LINQ answers "" for the three.
+        // reviewer is Bob, o3's Alice.
         var seed = CreateSeed();
         using var db = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(Null_guarded_string_key_over_an_optional_navigation_stays_native));
         var result = db.Orders
@@ -1024,7 +1014,7 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     }
 
     // Not grouped: a left join's projection over the unmatched side. EF's answer for Dora is null for a member-style
-    // call and "" + "x" for a concatenation. Hand oracle: driver-LINQ answers "" and null.
+    // call and "" + "x" for a concatenation.
     [Theory]
     [InlineData("Substring", "Alice:N|Alice:N|Bob:S|Cara:N|Dora:<null>")]
     [InlineData("Concat", "Alice:Northx|Alice:Northx|Bob:Southx|Cara:Northx|Dora:x")]
@@ -1185,8 +1175,7 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
         Assert.Equal(["Alice", "Alice", "North", "North", "South"], result);
     }
 
-    // Intersect/Except have no driver-LINQ oracle (they hard-fail on the fallback), so these check NativeOnly against
-    // the hand oracle alone. Alice's orders: {10, 20}; grouped operand: {1, 20, 30}. A dropped $match would make source1
+    // Intersect/Except hard-fail on the fallback, so these check NativeOnly only. Alice's orders: {10, 20}; grouped operand: {1, 20, 30}. A dropped $match would make source1
     // every joined row, {5, 10, 20, 30}, giving [20, 30] and [5, 10].
     private List<decimal> RunJoinScopeSetDifferenceNativeOnly(
         string name, Func<GroupByOverJoinDbContext, IEnumerable<decimal>> query)
@@ -1248,21 +1237,13 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     [Fact]
     public void Union_with_a_join_scope_second_operand_declines()
     {
-        // Operand lowering has no lookup plumbing, so a join on the second operand stays out of scope. There is no
-        // driver-LINQ oracle (the fallback rejects the cross-DbSet operand, pre-existing), so pin the decline and that
-        // Native reaches the same fallback error rather than returning rows. The pinned cross-DbSet error is a known
-        // existing limitation of the driver-LINQ fallback, not intended behaviour; update this test if it is lifted.
-        List<decimal> Run(MongoQueryProvider mode)
-        {
-            using var db = CreateContext(CreateSeed(), mode, nameof(Union_with_a_join_scope_second_operand_declines) + mode);
-            return db.Orders.GroupBy(o => o.Region).Select(g => new { Total = g.Max(o => o.Total) })
+        // Operand lowering has no lookup plumbing, so a join on the second operand stays out of scope.
+        using var db = CreateContext(CreateSeed(), MongoQueryProvider.NativeOnly,
+            nameof(Union_with_a_join_scope_second_operand_declines));
+        Assert.Throws<NativeTranslationNotSupportedException>(
+            () => db.Orders.GroupBy(o => o.Region).Select(g => new { Total = g.Max(o => o.Total) })
                 .Union(db.Orders.Where(o => o.Owner!.Name == "Alice").Select(o => new { o.Total }))
-                .AsEnumerable().Select(x => x.Total).ToList();
-        }
-
-        Assert.Throws<NativeTranslationNotSupportedException>(() => Run(MongoQueryProvider.NativeOnly));
-        Assert.Contains("cross-DbSet", Assert.Throws<InvalidOperationException>(() => Run(MongoQueryProvider.Native)).Message);
-        Assert.Contains("cross-DbSet", Assert.Throws<InvalidOperationException>(() => Run(MongoQueryProvider.DriverLinq)).Message);
+                .AsEnumerable().Select(x => x.Total).ToList());
     }
 
     [Fact]
@@ -1279,15 +1260,10 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
                     .OrderBy(v => v).ToList();
             }));
 
-    // EF8/EF9 nav-expand these left joins to a shape that explicit DriverLinq can't translate under a GroupBy (the
-    // driver's Join translator throws ExpressionNotSupportedException). With no driver-LINQ oracle there, NativeOnly is checked against the hand-computed expectation alone.
+    // On EF8/EF9 NativeOnly is checked against the hand-computed expectation alone.
     private static List<T> LeftJoinNativeAndParity<T>(Func<MongoQueryProvider, List<T>> run)
 #if EF8 || EF9
-    {
-        // Pinned, so a driver/EF change that makes DriverLinq work here is noticed and this can use full parity.
-        Assert.ThrowsAny<Exception>(() => run(MongoQueryProvider.DriverLinq));
-        return run(MongoQueryProvider.NativeOnly);
-    }
+        => run(MongoQueryProvider.NativeOnly);
 #else
         => NativeModeAssert.NativeAndParity(run);
 #endif

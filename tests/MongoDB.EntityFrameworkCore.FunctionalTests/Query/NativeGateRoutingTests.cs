@@ -29,8 +29,8 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
 /// Native-gate parity tests for mis-routing: the gate claiming a query is native-eligible when the native
-/// pipeline can't reproduce driver-LINQ semantics. Each shape gets a parity test (same results under
-/// <see cref="MongoQueryProvider.Native"/> and <see cref="MongoQueryProvider.DriverLinq"/>) and a routing test under
+/// pipeline can't reproduce LINQ semantics. Each shape gets a results test (hand-written expectations under
+/// <see cref="MongoQueryProvider.Native"/>) and a routing test under
 /// <see cref="MongoQueryProvider.NativeOnly"/>, the only reliable routing signal (MQL shape can't prove it).
 /// </summary>
 public class NativeGateRoutingTests(TemporaryDatabaseFixture database)
@@ -48,22 +48,16 @@ public class NativeGateRoutingTests(TemporaryDatabaseFixture database)
                 new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
-    /// <summary>Asserts <paramref name="query"/> returns equal (order-sensitive) results under Native and DriverLinq.</summary>
-    private void AssertParity<T, TResult>(
+    /// <summary>Asserts <paramref name="query"/> returns <paramref name="expected"/> (order-sensitive) under Native.</summary>
+    private void AssertResults<T, TResult>(
         TestCollection<T> collection,
         Func<IQueryable<T>, IEnumerable<TResult>> query,
+        IEnumerable<TResult> expected,
         Action<ModelBuilder>? modelBuilderAction = null)
         where T : class
     {
-        List<TResult> native;
-        using (var db = CreateContext(collection, MongoQueryProvider.Native, modelBuilderAction))
-            native = query(db.Entities).ToList();
-
-        List<TResult> driver;
-        using (var db = CreateContext(collection, MongoQueryProvider.DriverLinq, modelBuilderAction))
-            driver = query(db.Entities).ToList();
-
-        Assert.Equal(driver, native);
+        using var db = CreateContext(collection, MongoQueryProvider.Native, modelBuilderAction);
+        Assert.Equal(expected, query(db.Entities).ToList());
     }
 
     /// <summary>Whether <paramref name="query"/> runs under NativeOnly (false on <see cref="NativeTranslationNotSupportedException"/>).</summary>
@@ -114,10 +108,10 @@ public class NativeGateRoutingTests(TemporaryDatabaseFixture database)
         mb.Entity<StringIdEntity>().Property(e => e.StringId).HasBsonRepresentation(BsonType.ObjectId);
 
     [Fact]
-    public void A_string_as_objectId_where_equals_parity()
+    public void A_string_as_objectId_where_equals_results()
     {
-        var collection = SeedStringId(nameof(A_string_as_objectId_where_equals_parity), out var target);
-        AssertParity(collection, q => q.Where(e => e.StringId == target).Select(e => e.Name), StringIdModel);
+        var collection = SeedStringId(nameof(A_string_as_objectId_where_equals_results), out var target);
+        AssertResults(collection, q => q.Where(e => e.StringId == target).Select(e => e.Name), ["Alice"], StringIdModel);
     }
 
     [Fact]
@@ -154,32 +148,22 @@ public class NativeGateRoutingTests(TemporaryDatabaseFixture database)
         mb.Entity<EnumEntity>().Property(e => e.Status).HasConversion<string>();
 
     [Fact]
-    public void A_enum_as_string_where_equals_parity()
+    public void A_enum_as_string_where_equals_results()
     {
-        var collection = SeedEnum(nameof(A_enum_as_string_where_equals_parity));
-        AssertParity(collection,
-            q => q.Where(e => e.Status == Status.Active).OrderBy(e => e.Name).Select(e => e.Name), EnumModel);
+        var collection = SeedEnum(nameof(A_enum_as_string_where_equals_results));
+        AssertResults(collection,
+            q => q.Where(e => e.Status == Status.Active).OrderBy(e => e.Name).Select(e => e.Name), ["Alice", "Dave"], EnumModel);
     }
 
     // Sorting an enum stored as its name would order alphabetically ("Active" < "Closed" < "Suspended"), not by the
-    // enum's value as C# does, so it is refused on every path (EF-337, StoredOrdering); equality above still works.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void A_enum_as_string_order_by_is_refused(MongoQueryProvider mode)
+    // enum's value as C# does, so it is refused (EF-337, StoredOrdering); equality above still works.
+    [Fact]
+    public void A_enum_as_string_order_by_is_refused()
     {
-        var collection = SeedEnum(nameof(A_enum_as_string_order_by_is_refused) + mode);
-        using var db = CreateContext(collection, mode, EnumModel);
-        var ex = Record.Exception(() => db.Entities.OrderBy(e => e.Status).ThenBy(e => e.Name).Select(e => e.Name).ToList());
-        if (mode == MongoQueryProvider.NativeOnly)
-        {
-            Assert.IsType<NativeTranslationNotSupportedException>(ex);
-        }
-        else
-        {
-            Assert.Contains("EnumEntity.Status'", Assert.IsType<NotSupportedException>(ex).Message);
-        }
+        var collection = SeedEnum(nameof(A_enum_as_string_order_by_is_refused));
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, EnumModel);
+        Assert.Throws<NativeTranslationNotSupportedException>(
+            () => db.Entities.OrderBy(e => e.Status).ThenBy(e => e.Name).Select(e => e.Name).ToList());
     }
 
     [Fact]
@@ -233,19 +217,19 @@ public class NativeGateRoutingTests(TemporaryDatabaseFixture database)
         mb.Entity<PersonWithAddress>().OwnsOne(p => p.Address);
 
     [Fact]
-    public void B_owned_subproperty_where_equals_parity()
+    public void B_owned_subproperty_where_equals_results()
     {
-        var collection = SeedAddress(nameof(B_owned_subproperty_where_equals_parity));
-        AssertParity(collection,
-            q => q.Where(e => e.Address.City == "NYC").OrderBy(e => e.Name).Select(e => e.Name), AddressModel);
+        var collection = SeedAddress(nameof(B_owned_subproperty_where_equals_results));
+        AssertResults(collection,
+            q => q.Where(e => e.Address.City == "NYC").OrderBy(e => e.Name).Select(e => e.Name), ["Alice", "Carol"], AddressModel);
     }
 
     [Fact]
-    public void B_owned_subproperty_order_by_parity()
+    public void B_owned_subproperty_order_by_results()
     {
-        var collection = SeedAddress(nameof(B_owned_subproperty_order_by_parity));
-        AssertParity(collection,
-            q => q.OrderBy(e => e.Address.City).ThenBy(e => e.Name).Select(e => e.Name), AddressModel);
+        var collection = SeedAddress(nameof(B_owned_subproperty_order_by_results));
+        AssertResults(collection,
+            q => q.OrderBy(e => e.Address.City).ThenBy(e => e.Name).Select(e => e.Name), ["Bob", "Alice", "Carol"], AddressModel);
     }
 
     [Fact]
@@ -268,7 +252,7 @@ public class NativeGateRoutingTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedAddress(nameof(B_owned_subproperty_projection_now_goes_native));
         // A single owned-scalar leaf (e.Address.City) goes native through the shared TryResolveMember gate that
-        // NativeProjectionBinder.TryTranslateLeaf uses; see the parity test below.
+        // NativeProjectionBinder.TryTranslateLeaf uses; see the results test below.
         Assert.True(WentNative(collection, q => q.Select(e => new { e.Address.City }), AddressModel));
     }
 
@@ -294,11 +278,13 @@ public class NativeGateRoutingTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void B_owned_subproperty_projection_parity()
+    public void B_owned_subproperty_projection_results()
     {
-        var collection = SeedAddress(nameof(B_owned_subproperty_projection_parity));
-        AssertParity(collection,
-            q => q.OrderBy(e => e.Name).Select(e => new { e.Name, e.Address.City }), AddressModel);
+        var collection = SeedAddress(nameof(B_owned_subproperty_projection_results));
+        AssertResults(collection,
+            q => q.OrderBy(e => e.Name).Select(e => new { e.Name, e.Address.City }),
+            [new { Name = "Alice", City = "NYC" }, new { Name = "Bob", City = "LA" }, new { Name = "Carol", City = "NYC" }],
+            AddressModel);
     }
 
     // Highest mis-routing risk: dropping the implicit discriminator $match for a derived-type query returns sibling rows.
@@ -342,14 +328,15 @@ public class NativeGateRoutingTests(TemporaryDatabaseFixture database)
     };
 
     [Fact]
-    public void C_tph_base_predicate_parity()
+    public void C_tph_base_predicate_results()
     {
-        var collection = SeedTph(nameof(C_tph_base_predicate_parity));
-        // The base set has no implicit discriminator, so both "Felix" rows (Cat and Dog) return in the same order.
-        // Type tags are computed client-side (GetType() isn't server-translatable on either path).
-        AssertParity(collection,
+        var collection = SeedTph(nameof(C_tph_base_predicate_results));
+        // The base set has no implicit discriminator, so both "Felix" rows (Cat and Dog) return, in insertion order.
+        // Type tags are computed client-side (GetType() isn't server-translatable).
+        AssertResults(collection,
             q => q.Where(b => b.Name == "Felix").OrderBy(b => b.Id).AsEnumerable()
                 .Select(b => b.Name + ":" + b.GetType().Name),
+            ["Felix:Cat", "Felix:Dog"],
             TphModel);
     }
 
@@ -362,13 +349,14 @@ public class NativeGateRoutingTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void C_tph_oftype_derived_parity()
+    public void C_tph_oftype_derived_results()
     {
-        var collection = SeedTph(nameof(C_tph_oftype_derived_parity));
+        var collection = SeedTph(nameof(C_tph_oftype_derived_results));
         // OfType<Cat>() adds the implicit discriminator predicate; dropping it would return Dog rows. Projection is
         // client-side so the test probes discriminator correctness only.
-        AssertParity(collection,
+        AssertResults(collection,
             q => q.OfType<Cat>().OrderBy(c => c.Name).AsEnumerable().Select(c => c.Name + ":" + c.Whiskers),
+            ["Felix:12", "Whiskers:8"],
             TphModel);
     }
 
@@ -420,7 +408,8 @@ public class NativeGateRoutingTests(TemporaryDatabaseFixture database)
 
         Assert.True(WentNative(collection, q => q.Select(c => new { c.Name, Doubled = c.Age * 2 })));
 
-        AssertParity(collection, q => q.OrderBy(c => c.Name).Select(c => new { c.Name, Doubled = c.Age * 2 }));
+        AssertResults(collection, q => q.OrderBy(c => c.Name).Select(c => new { c.Name, Doubled = c.Age * 2 }),
+            [new { Name = "Alice", Doubled = 60 }, new { Name = "Bob", Doubled = 34 }, new { Name = "Carol", Doubled = 90 }]);
 
         using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
         var results = db.Entities.OrderBy(c => c.Name).Select(c => new { c.Name, Doubled = c.Age * 2 }).ToList();
@@ -521,9 +510,10 @@ public class NativeGateRoutingTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void E_projected_id_member_parity()
+    public void E_projected_id_member_results()
     {
-        var collection = SeedKeyedDoc(nameof(E_projected_id_member_parity), out _);
-        AssertParity(collection, q => q.OrderBy(e => e.Name).Select(e => new { e._id, e.Name }));
+        var collection = SeedKeyedDoc(nameof(E_projected_id_member_results), out var ids);
+        AssertResults(collection, q => q.OrderBy(e => e.Name).Select(e => new { e._id, e.Name }),
+            [new { _id = ids[0], Name = "Alpha" }, new { _id = ids[1], Name = "Beta" }]);
     }
 }

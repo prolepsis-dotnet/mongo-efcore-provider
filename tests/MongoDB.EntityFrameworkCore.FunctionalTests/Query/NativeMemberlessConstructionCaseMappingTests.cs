@@ -20,7 +20,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
-using MongoDB.Driver.Linq;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
@@ -44,7 +43,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// A construction whose constructor parameters each name a member of the type (<c>KeyValuePair</c>, <c>Tuple</c>, a
 /// positional record) is read from whole documents in every mode, argument by argument, so it isn't native and
 /// NativeOnly throws. A constructor-only DTO whose parameters name no member stays native, re-applying the call over
-/// the projected receiver; on driver-LINQ it is pushed down, where the driver rejects it.
+/// the projected receiver.
 /// </para>
 /// </remarks>
 public class NativeMemberlessConstructionCaseMappingTests(TemporaryDatabaseFixture database)
@@ -87,7 +86,7 @@ public class NativeMemberlessConstructionCaseMappingTests(TemporaryDatabaseFixtu
     }
 
     public static TheoryData<string> AllModes
-        => [nameof(MongoQueryProvider.DriverLinq), nameof(MongoQueryProvider.Native), nameof(MongoQueryProvider.NativeOnly)];
+        => [nameof(MongoQueryProvider.Native), nameof(MongoQueryProvider.NativeOnly)];
 
     [Theory]
     [MemberData(nameof(AllModes))]
@@ -128,14 +127,13 @@ public class NativeMemberlessConstructionCaseMappingTests(TemporaryDatabaseFixtu
             ["ABC:b", "<null>:<null>", "<null>:<null>", "ÉCOLE:é"]);
     }
 
-    // Parameters that name no member: native in Native/NativeOnly; driver-LINQ pushes it down and the driver rejects
-    // it.
+    // Parameters that name no member: native in Native/NativeOnly.
     [Theory]
     [MemberData(nameof(AllModes))]
     public void Constructor_only_dto_with_a_case_mapped_argument(string mode)
         => AssertRows(mode, q => q.Select(x => new CDto(x.S!.ToUpper(), x.N * 2))
                 .AsEnumerable().Select(x => Show(x.Upper) + ":" + x.Doubled),
-            ["ABC:6", "<null>:6", "<null>:6", "ÉCOLE:6"], driverLinqThrows: true);
+            ["ABC:6", "<null>:6", "<null>:6", "ÉCOLE:6"]);
 
     // As above, with only nullable arguments: read off a whole document by their synthetic aliases, they would all
     // silently answer null.
@@ -145,10 +143,10 @@ public class NativeMemberlessConstructionCaseMappingTests(TemporaryDatabaseFixtu
     {
         AssertRows(mode, q => q.Select(x => new CDto2(x.S!.ToUpper(), x.T))
                 .AsEnumerable().Select(x => Show(x.A) + ":" + Show(x.B)),
-            ["ABC:b", "<null>:<null>", "<null>:<null>", "ÉCOLE:é"], driverLinqThrows: true);
+            ["ABC:b", "<null>:<null>", "<null>:<null>", "ÉCOLE:é"]);
         AssertRows(mode, q => q.Select(x => new CDto2(x.T, x.S!.ToLower().ToUpperInvariant()))
                 .AsEnumerable().Select(x => Show(x.A) + ":" + Show(x.B)),
-            ["b:ABC", "<null>:<null>", "<null>:<null>", "é:ÉCOLE"], driverLinqThrows: true);
+            ["b:ABC", "<null>:<null>", "<null>:<null>", "é:ÉCOLE"]);
     }
 
     [Theory]
@@ -186,13 +184,11 @@ public class NativeMemberlessConstructionCaseMappingTests(TemporaryDatabaseFixtu
 
     private static string Show(string? value) => value ?? "<null>";
 
-    // Each row answers the oracle, or, where the mode is expected to throw, every row throws that mode's exception:
-    // NativeOnly's decline, or the driver's rejection of a constructor it can't match to properties.
+    // Each row answers the oracle, or throws NativeOnly's decline.
     private void AssertRows(
         string mode,
         Func<IQueryable<Row>, IEnumerable<string>> query,
         string[] expected,
-        bool driverLinqThrows = false,
         [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
         var collection = Seed(name + mode);
@@ -209,16 +205,9 @@ public class NativeMemberlessConstructionCaseMappingTests(TemporaryDatabaseFixtu
             {
                 actual.Add(Throws);
             }
-            catch (ExpressionNotSupportedException exception)
-                when (mode == nameof(MongoQueryProvider.DriverLinq)
-                      && exception.Message.Contains("couldn't find matching properties for constructor parameters"))
-            {
-                actual.Add(Throws);
-            }
         }
 
-        var throws = driverLinqThrows && mode == nameof(MongoQueryProvider.DriverLinq);
-        Assert.Equal(throws ? labels.Select(_ => Throws) : expected, actual);
+        Assert.Equal(expected, actual);
     }
 
     private TestCollection<Row> Seed(string name)

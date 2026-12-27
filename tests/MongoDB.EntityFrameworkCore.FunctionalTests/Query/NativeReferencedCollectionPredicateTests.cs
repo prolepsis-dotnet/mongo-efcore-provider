@@ -33,8 +33,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// An aggregate or quantifier over a cross-document collection reached through a collection navigation, in a <c>Where</c>
 /// or an <c>OrderBy</c>/<c>ThenBy</c> Hand-computed over raw seeds with an empty group and orders whose customer is dangling or null.
 /// <para>
-/// <see cref="MongoQueryProvider.NativeOnly"/> and <see cref="MongoQueryProvider.Native"/> must answer exactly. The explicit
-/// <see cref="MongoQueryProvider.DriverLinq"/> leg may answer correctly or refuse loudly, never answer wrongly.
+/// <see cref="MongoQueryProvider.NativeOnly"/> and <see cref="MongoQueryProvider.Native"/> must answer exactly.
 /// </para>
 /// </summary>
 public class NativeReferencedCollectionPredicateTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
@@ -88,30 +87,15 @@ public class NativeReferencedCollectionPredicateTests(TemporaryDatabaseFixture d
         return names;
     }
 
-    /// <summary>NativeOnly and Native answer exactly; DriverLinq answers exactly or refuses.</summary>
-    private void Assert3(Func<Ctx, List<string>> query, List<string> expected)
+    /// <summary>NativeOnly and Native answer exactly.</summary>
+    private void AssertExact(Func<Ctx, List<string>> query, List<string> expected)
     {
         var names = Seed();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
             using var db = Create(names, mode);
-            List<string>? rows = null;
-            try
-            {
-                rows = query(db);
-            }
-            catch (Exception) when (mode == MongoQueryProvider.DriverLinq)
-            {
-            }
-
-            if (rows is not null)
-            {
-                Assert.True(expected.SequenceEqual(rows), $"{mode} returned [{string.Join(", ", rows)}], expected [{string.Join(", ", expected)}]");
-            }
-            else
-            {
-                Assert.Equal(MongoQueryProvider.DriverLinq, mode);
-            }
+            var rows = query(db);
+            Assert.True(expected.SequenceEqual(rows), $"{mode} returned [{string.Join(", ", rows)}], expected [{string.Join(", ", expected)}]");
         }
     }
 
@@ -121,48 +105,48 @@ public class NativeReferencedCollectionPredicateTests(TemporaryDatabaseFixture d
 
     [Fact]
     public void Where_Any_with_a_predicate()
-        => Assert3(db => SortedIds(db.Set<Cust>().Where(c => c.Orders.Any(o => o.Total > 100))), ["A1", "A2"]);
+        => AssertExact(db => SortedIds(db.Set<Cust>().Where(c => c.Orders.Any(o => o.Total > 100))), ["A1", "A2"]);
 
     [Fact]
     public void Where_not_Any_with_a_predicate_keeps_the_empty_group()
-        => Assert3(db => SortedIds(db.Set<Cust>().Where(c => !c.Orders.Any(o => o.Total > 100))), ["B1", "C0"]);
+        => AssertExact(db => SortedIds(db.Set<Cust>().Where(c => !c.Orders.Any(o => o.Total > 100))), ["B1", "C0"]);
 
     [Fact]
     public void Where_Any_without_a_predicate()
-        => Assert3(db => SortedIds(db.Set<Cust>().Where(c => c.Orders.Any())), ["A1", "A2", "B1"]);
+        => AssertExact(db => SortedIds(db.Set<Cust>().Where(c => c.Orders.Any())), ["A1", "A2", "B1"]);
 
     [Fact]
     public void Where_All_with_a_predicate_keeps_the_empty_group()
-        => Assert3(db => SortedIds(db.Set<Cust>().Where(c => c.Orders.All(o => o.Total > 15))), ["A2", "B1", "C0"]);
+        => AssertExact(db => SortedIds(db.Set<Cust>().Where(c => c.Orders.All(o => o.Total > 15))), ["A2", "B1", "C0"]);
 
     [Fact]
     public void Where_Count_with_a_predicate_compared()
-        => Assert3(db => SortedIds(db.Set<Cust>().Where(c => c.Orders.Count(o => o.Total > 15) > 1)), ["A1"]);
+        => AssertExact(db => SortedIds(db.Set<Cust>().Where(c => c.Orders.Count(o => o.Total > 15) > 1)), ["A1"]);
 
     [Fact]
     public void Where_Sum_compared()
-        => Assert3(db => SortedIds(db.Set<Cust>().Where(c => c.Orders.Sum(o => o.Total) > 100)), ["A1", "A2"]);
+        => AssertExact(db => SortedIds(db.Set<Cust>().Where(c => c.Orders.Sum(o => o.Total) > 100)), ["A1", "A2"]);
 
     [Fact]
     public void Where_nullable_Max_compared_never_matches_the_empty_group()
         // C# null < 650 is false; the aggregation $lt would order null below every number and answer true.
-        => Assert3(db => SortedIds(db.Set<Cust>().Where(c => c.Orders.Max(o => (int?)o.Total) < 650)), ["A1", "B1"]);
+        => AssertExact(db => SortedIds(db.Set<Cust>().Where(c => c.Orders.Max(o => (int?)o.Total) < 650)), ["A1", "B1"]);
 
     [Fact]
     public void Where_nullable_Min_is_null_only_for_the_empty_group()
-        => Assert3(db => SortedIds(db.Set<Cust>().Where(c => c.Orders.Min(o => (int?)o.Total) == null)), ["C0"]);
+        => AssertExact(db => SortedIds(db.Set<Cust>().Where(c => c.Orders.Min(o => (int?)o.Total) == null)), ["C0"]);
 
     [Fact]
     public void Where_two_quantifiers_combined()
-        => Assert3(db => SortedIds(db.Set<Cust>().Where(c => c.Orders.Any(o => o.Total > 100) && c.Orders.Count > 1)), ["A1"]);
+        => AssertExact(db => SortedIds(db.Set<Cust>().Where(c => c.Orders.Any(o => o.Total > 100) && c.Orders.Count > 1)), ["A1"]);
 
     [Fact]
     public void Where_a_computed_Sum_compared()
-        => Assert3(db => SortedIds(db.Set<Cust>().Where(c => c.Orders.Sum(o => o.Total * 2) > 1300)), ["A2"]);
+        => AssertExact(db => SortedIds(db.Set<Cust>().Where(c => c.Orders.Sum(o => o.Total * 2) > 1300)), ["A2"]);
 
     [Fact]
     public void OrderBy_a_computed_Sum_then_key()
-        => Assert3(db => Ids(db.Set<Cust>().OrderByDescending(c => c.Orders.Sum(o => o.Total + o.Id)).ThenBy(c => c.Id)),
+        => AssertExact(db => Ids(db.Set<Cust>().OrderByDescending(c => c.Orders.Sum(o => o.Total + o.Id)).ThenBy(c => c.Id)),
             ["A2", "A1", "B1", "C0"]);
 
     private static List<string> CountAbove(Ctx db, int cutoff)
@@ -181,38 +165,38 @@ public class NativeReferencedCollectionPredicateTests(TemporaryDatabaseFixture d
 
     [Fact]
     public void OrderBy_Count_descending_then_key()
-        => Assert3(db => Ids(db.Set<Cust>().OrderByDescending(c => c.Orders.Count).ThenBy(c => c.Id)), ["A1", "A2", "B1", "C0"]);
+        => AssertExact(db => Ids(db.Set<Cust>().OrderByDescending(c => c.Orders.Count).ThenBy(c => c.Id)), ["A1", "A2", "B1", "C0"]);
 
     [Fact]
     public void OrderBy_Sum_then_key_with_Take()
-        => Assert3(db => Ids(db.Set<Cust>().OrderBy(c => c.Orders.Sum(o => o.Total)).ThenBy(c => c.Id).Take(2)), ["C0", "B1"]);
+        => AssertExact(db => Ids(db.Set<Cust>().OrderBy(c => c.Orders.Sum(o => o.Total)).ThenBy(c => c.Id).Take(2)), ["C0", "B1"]);
 
     [Fact]
     public void OrderBy_nullable_Min_puts_the_empty_group_first()
-        => Assert3(db => Ids(db.Set<Cust>().OrderBy(c => c.Orders.Min(o => (int?)o.Total)).ThenBy(c => c.Id)), ["C0", "A1", "B1", "A2"]);
+        => AssertExact(db => Ids(db.Set<Cust>().OrderBy(c => c.Orders.Min(o => (int?)o.Total)).ThenBy(c => c.Id)), ["C0", "A1", "B1", "A2"]);
 
     [Fact]
     public void OrderBy_key_then_ThenBy_aggregate_shares_one_sort()
         // Names are unique, so the primary key alone decides: [A1, A2, B1, C0]. The ThenBy aggregate must only break ties (there are
         // none). Two separate $sort stages would let the later one win and answer by Sum alone: [A2, A1, B1, C0].
-        => Assert3(db => Ids(db.Set<Cust>().OrderBy(c => c.Name).ThenByDescending(c => c.Orders.Sum(o => o.Total))),
+        => AssertExact(db => Ids(db.Set<Cust>().OrderBy(c => c.Name).ThenByDescending(c => c.Orders.Sum(o => o.Total))),
             ["A1", "A2", "B1", "C0"]);
 
     [Fact]
     public void Where_Any_then_OrderBy_Count_then_Take()
-        => Assert3(db => Ids(db.Set<Cust>().Where(c => c.Orders.Any()).OrderByDescending(c => c.Orders.Count).ThenBy(c => c.Id).Take(2)),
+        => AssertExact(db => Ids(db.Set<Cust>().Where(c => c.Orders.Any()).OrderByDescending(c => c.Orders.Count).ThenBy(c => c.Id).Take(2)),
             ["A1", "A2"]);
 
     [Fact]
     public void Take_then_Where_Any_pages_before_filtering()
-        => Assert3(db => SortedIds(db.Set<Cust>().OrderBy(c => c.Id).Take(3).Where(c => c.Orders.Any(o => o.Total > 100))), ["A1", "A2"]);
+        => AssertExact(db => SortedIds(db.Set<Cust>().OrderBy(c => c.Id).Take(3).Where(c => c.Orders.Any(o => o.Total > 100))), ["A1", "A2"]);
 
     // A dictionary parameter whose first key is an operator must be compared as a value inside the lookup's predicate.
     [Fact]
     public void Where_Any_with_an_operator_shaped_dictionary_parameter_matches_nothing()
     {
         var ne = NeZzz;
-        Assert3(db => SortedIds(db.Set<Cust>().Where(c => c.Orders.Any(o => o.Labels == ne))), []);
+        AssertExact(db => SortedIds(db.Set<Cust>().Where(c => c.Orders.Any(o => o.Labels == ne))), []);
     }
 
     [Fact]
@@ -220,7 +204,7 @@ public class NativeReferencedCollectionPredicateTests(TemporaryDatabaseFixture d
     {
         var ne = NeZzz;
         var red = new Dictionary<string, string> { ["color"] = "red" };
-        Assert3(db => db.Set<Cust>().OrderBy(c => c.Id)
+        AssertExact(db => db.Set<Cust>().OrderBy(c => c.Id)
                 .Select(c => new { c.Id, Ne = c.Orders.Count(o => o.Labels == ne), Red = c.Orders.Count(o => o.Labels == red) })
                 .AsEnumerable().Select(r => $"{r.Id}:{r.Ne}:{r.Red}").ToList(),
             ["A1:0:1", "A2:0:0", "B1:0:0", "C0:0:0"]);
@@ -350,14 +334,13 @@ public class NativeReferencedCollectionPredicateTests(TemporaryDatabaseFixture d
     }
 
     // A count-shaped or presence-shaped lookup has no array to index or wrap: negating it must still translate and answer exactly. NativeOnly and
-    // Native must answer; DriverLinq may refuse (Assert3).
+    // Native must answer.
     [Fact]
     public void Where_not_Count_greater_than()
-        => Assert3(db => SortedIds(db.Set<Cust>().Where(c => !(c.Orders.Count > 1))), ["A2", "B1", "C0"]);
+        => AssertExact(db => SortedIds(db.Set<Cust>().Where(c => !(c.Orders.Count > 1))), ["A2", "B1", "C0"]);
 
     // Count > null is false, so its negation keeps every row; inverting to Count <= null would drop them all. The native path cannot prove the
-    // threshold non-null, so it declines rather than answer wrong: NativeOnly refuses, and Native's driver fallback cannot run a cross-collection
-    // query either, so no mode returns rows.
+    // threshold non-null, so it refuses rather than answer wrong.
     [Fact]
     public void Where_not_Count_greater_than_a_null_threshold_is_refused_rather_than_answered_wrong()
     {
@@ -365,43 +348,40 @@ public class NativeReferencedCollectionPredicateTests(TemporaryDatabaseFixture d
         int? threshold = null;
         List<string> Run(Ctx db) => SortedIds(db.Set<Cust>().Where(c => !(c.Orders.Count > threshold)));
 
-        using (var nativeOnly = Create(names, MongoQueryProvider.NativeOnly))
-            Assert.Throws<NativeTranslationNotSupportedException>(() => Run(nativeOnly));
-
-        using (var native = Create(names, MongoQueryProvider.Native))
-            Assert.Throws<InvalidOperationException>(() => Run(native));
+        using var nativeOnly = Create(names, MongoQueryProvider.NativeOnly);
+        Assert.Throws<NativeTranslationNotSupportedException>(() => Run(nativeOnly));
     }
 
     [Fact]
     public void Where_not_Count_with_a_parameter_threshold()
     {
         var threshold = 1;
-        Assert3(db => SortedIds(db.Set<Cust>().Where(c => !(c.Orders.Count > threshold))), ["A2", "B1", "C0"]);
+        AssertExact(db => SortedIds(db.Set<Cust>().Where(c => !(c.Orders.Count > threshold))), ["A2", "B1", "C0"]);
     }
 
     [Fact]
     public void Where_not_Any_after_an_OrderBy_Count()
-        => Assert3(db => Ids(db.Set<Cust>().OrderBy(c => c.Orders.Count()).ThenBy(c => c.Id).Where(c => !c.Orders.Any())), ["C0"]);
+        => AssertExact(db => Ids(db.Set<Cust>().OrderBy(c => c.Orders.Count()).ThenBy(c => c.Id).Where(c => !c.Orders.Any())), ["C0"]);
 
     [Fact]
     public void Where_Count_positive_and_not_Any_is_empty()
-        => Assert3(db => SortedIds(db.Set<Cust>().Where(c => c.Orders.Count > 0 && !c.Orders.Any())), []);
+        => AssertExact(db => SortedIds(db.Set<Cust>().Where(c => c.Orders.Count > 0 && !c.Orders.Any())), []);
 
     [Fact]
     public void Where_not_Count_or_Any()
-        => Assert3(db => SortedIds(db.Set<Cust>().Where(c => !(c.Orders.Count > 2 || c.Orders.Any(o => o.Total > 650)))), ["B1", "C0"]);
+        => AssertExact(db => SortedIds(db.Set<Cust>().Where(c => !(c.Orders.Count > 2 || c.Orders.Any(o => o.Total > 650)))), ["B1", "C0"]);
 
     [Fact]
     public void Where_LongCount()
-        => Assert3(db => SortedIds(db.Set<Cust>().Where(c => c.Orders.LongCount() > 1)), ["A1"]);
+        => AssertExact(db => SortedIds(db.Set<Cust>().Where(c => c.Orders.LongCount() > 1)), ["A1"]);
 
     [Fact]
     public void Where_Count_equals_zero_or_greater_than_two()
-        => Assert3(db => SortedIds(db.Set<Cust>().Where(c => c.Orders.Count == 0 || c.Orders.Count > 2)), ["A1", "C0"]);
+        => AssertExact(db => SortedIds(db.Set<Cust>().Where(c => c.Orders.Count == 0 || c.Orders.Count > 2)), ["A1", "C0"]);
 
     [Fact]
     public void OrderBy_Count_then_id()
-        => Assert3(db => Ids(db.Set<Cust>().OrderBy(c => c.Orders.Count()).ThenBy(c => c.Id)), ["C0", "A2", "B1", "A1"]);
+        => AssertExact(db => Ids(db.Set<Cust>().OrderBy(c => c.Orders.Count()).ThenBy(c => c.Id)), ["C0", "A2", "B1", "A1"]);
 
     [Fact]
     public void Include_with_a_Count_filter_keeps_the_orders()

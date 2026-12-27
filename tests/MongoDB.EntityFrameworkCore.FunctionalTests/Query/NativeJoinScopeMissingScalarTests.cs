@@ -28,9 +28,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// A non-nullable value of an optional reference navigation (<c>o.Customer!.Rank</c>). When the reference isn't there, there is no value, so the query
 /// throws like <see cref="Nullable{T}.Value"/> of a null, as relational providers do (#244). A customer that is there but omits the field is a different case: it reads
-/// <c>default</c>, as driver-LINQ's <c>$project</c> push-down did (D-F10); an explicit null throws, except a <c>bool</c>, which the driver's
-/// <c>BooleanSerializer</c> reads as false. The expectations for driver-LINQ, which answers <c>default</c> in both cases, were checked against canonical
-/// main (upstream/main dec7e26f, EF10 probe).
+/// <c>default</c> (D-F10); an explicit null throws, except a <c>bool</c>, which the driver's <c>BooleanSerializer</c> reads as false.
 /// </summary>
 public class NativeJoinScopeMissingScalarTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
@@ -78,21 +76,20 @@ public class NativeJoinScopeMissingScalarTests(TemporaryDatabaseFixture database
     // Row sets: unmatched (12: null FK), matched explicit null (13), matched missing (14), well-formed + unmatched.
     private static readonly int[][] RowSets = [[12], [13], [14], [10, 11, 12]];
 
-    private static readonly Dictionary<string, (Func<IQueryable<Order>, string> Run, string[] Native, string[] DriverLinq)> MissingElementShapes = new()
+    private static readonly Dictionary<string, (Func<IQueryable<Order>, string> Run, string[] Expected)> MissingElementShapes = new()
     {
         ["bare_rank"] = (q => Join(q.OrderBy(o => o.Id).Select(o => o.Customer!.Rank)),
-            [Unmatched, Unmatched, "0", Unmatched], ["0", Throws, "0", "5,7,0"]),
+            [Unmatched, Unmatched, "0", Unmatched]),
         ["anon_rank"] = (q => Join(q.OrderBy(o => o.Id).Select(o => new { o.Id, R = o.Customer!.Rank }).AsEnumerable()
-            .Select(a => $"{a.Id}:{a.R}")), [Unmatched, Unmatched, "14:0", Unmatched], ["12:0", Throws, "14:0", "10:5,11:7,12:0"]),
+            .Select(a => $"{a.Id}:{a.R}")), [Unmatched, Unmatched, "14:0", Unmatched]),
         ["bare_flag"] = (q => Join(q.OrderBy(o => o.Id).Select(o => o.Customer!.Flag)),
-            [Unmatched, "False", "False", Unmatched], ["False", "False", "False", "True,False,False"]),
+            [Unmatched, "False", "False", Unmatched]),
         ["anon_flag"] = (q => Join(q.OrderBy(o => o.Id).Select(o => new { o.Id, F = o.Customer!.Flag }).AsEnumerable()
-            .Select(a => $"{a.Id}:{a.F}")), [Unmatched, "13:False", "14:False", Unmatched],
-            ["12:False", "13:False", "14:False", "10:True,11:False,12:False"]),
+            .Select(a => $"{a.Id}:{a.F}")), [Unmatched, "13:False", "14:False", Unmatched]),
         // An order without a customer is skipped, as by SQL's MIN and MAX.
-        ["select_min"] = (q => q.Select(o => o.Customer!.Rank).Min().ToString(), [Unmatched, Unmatched, "0", "5"], ["0", Throws, "0", "0"]),
-        ["select_max"] = (q => q.Select(o => o.Customer!.Rank).Max().ToString(), [Unmatched, Unmatched, "0", "7"], ["0", Throws, "0", "7"]),
-        ["distinct_min"] = (q => q.Select(o => o.Customer!.Rank).Distinct().Min().ToString(), [Unmatched, Unmatched, "0", "5"], ["0", Throws, "0", "0"]),
+        ["select_min"] = (q => q.Select(o => o.Customer!.Rank).Min().ToString(), [Unmatched, Unmatched, "0", "5"]),
+        ["select_max"] = (q => q.Select(o => o.Customer!.Rank).Max().ToString(), [Unmatched, Unmatched, "0", "7"]),
+        ["distinct_min"] = (q => q.Select(o => o.Customer!.Rank).Distinct().Min().ToString(), [Unmatched, Unmatched, "0", "5"]),
     };
 
     public static TheoryData<string> MissingElementShapeNames => [.. MissingElementShapes.Keys];
@@ -101,12 +98,11 @@ public class NativeJoinScopeMissingScalarTests(TemporaryDatabaseFixture database
     [MemberData(nameof(MissingElementShapeNames))]
     public void Join_scope_scalar_over_a_missing_or_null_element(string shape)
     {
-        var (run, native, driverLinq) = MissingElementShapes[shape];
+        var (run, expected) = MissingElementShapes[shape];
         var prefix = Seed();
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
-            var expected = mode == MongoQueryProvider.DriverLinq ? driverLinq : native;
             var actual = RowSets.Select(ids => Run(prefix, mode, run, ids)).ToList();
 
             Assert.True(expected.SequenceEqual(actual), $"{mode}: expected [{string.Join("; ", expected)}], got [{string.Join("; ", actual)}]");
@@ -203,12 +199,8 @@ public class NativeJoinScopeMissingScalarTests(TemporaryDatabaseFixture database
         var (run, expected) = NullableShapes[shape];
         var prefix = Seed();
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
-            // Driver-LINQ translates neither Math.Max nor Math.Sign, nor the sum on EF8 and EF9.
-            if (shape is "sum" or "sign_of_null_checked" or "max_compared" && mode == MongoQueryProvider.DriverLinq)
-                continue;
-
             Assert.Equal(expected, Run(prefix, mode, q => run(q.OrderBy(o => o.Id)), 10, 12, 15));
         }
     }
@@ -230,10 +222,9 @@ public class NativeJoinScopeMissingScalarTests(TemporaryDatabaseFixture database
         Assert.Equal("12,15", Query(q => Join(q.Where(o => o.Customer!.Nums[1] != 4).Select(o => o.Id))));
     }
 
-    // Reads whole documents: driver-LINQ, also as the fallback of the default mode.
+    // Reads whole documents, through the default mode's driver-LINQ fallback.
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Value_beside_the_included_reference_throws_when_it_is_not_there(MongoQueryProvider mode)
     {
         var prefix = Seed();
@@ -246,11 +237,8 @@ public class NativeJoinScopeMissingScalarTests(TemporaryDatabaseFixture database
         foreach (var run in shapes)
         {
             Assert.Equal("5", Run(prefix, mode, run, 10));
-
-            // Driver-LINQ can report the missing element instead.
-            string[] refusals = mode == MongoQueryProvider.DriverLinq ? [Unmatched, Throws] : [Unmatched];
-            Assert.Contains(Run(prefix, mode, run, 12), refusals);
-            Assert.Contains(Run(prefix, mode, run, 15), refusals);
+            Assert.Equal(Unmatched, Run(prefix, mode, run, 12));
+            Assert.Equal(Unmatched, Run(prefix, mode, run, 15));
         }
     }
 

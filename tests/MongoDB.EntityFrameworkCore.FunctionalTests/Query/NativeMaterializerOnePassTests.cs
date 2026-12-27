@@ -30,7 +30,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// serializer is a custom <c>IBsonSerializer&lt;TEntity&gt;</c>, so the cursor yields finished (and, when tracked,
 /// tracked) entities in a single reader pass.
 /// <para>
-/// Covers no-track parity with the DOM path, tracked round-trips, owned reference + collection values, wide
+/// Covers no-track round-trips, tracked round-trips, owned reference + collection values, wide
 /// mixed-type rows, IDisposable entities, and the required-but-missing exception.
 /// </para>
 /// </summary>
@@ -84,22 +84,17 @@ public class NativeMaterializerOnePassTests(TemporaryDatabaseFixture database)
             });
 
     [Fact]
-    public void Whole_entity_no_track_streamed_equals_DOM_and_succeeds_under_NativeOnly()
+    public void Whole_entity_no_track_streamed_equals_seeded_values_and_succeeds_under_NativeOnly()
     {
         var collection = database.NewCollection<SimpleItem>();
-        collection.Seed(Enumerable.Range(0, 25).Select(i => new SimpleItem
+        var seeded = Enumerable.Range(0, 25).Select(i => new SimpleItem
         {
             Id = ObjectId.GenerateNewId(),
             Name = "item-" + i,
             Count = i,
             Active = i % 2 == 0
-        }));
-
-        List<SimpleItem> driver;
-        using (var ctx = CreateContext(collection, MongoQueryProvider.DriverLinq))
-        {
-            driver = ctx.Entities.AsNoTracking().OrderBy(e => e.Count).ToList();
-        }
+        }).ToList();
+        collection.Seed(seeded);
 
         List<SimpleItem> native;
         using (var ctx = CreateContext(collection, MongoQueryProvider.Native))
@@ -107,8 +102,8 @@ public class NativeMaterializerOnePassTests(TemporaryDatabaseFixture database)
             native = ctx.Entities.AsNoTracking().OrderBy(e => e.Count).ToList();
         }
 
-        Assert.Equal(driver.Count, native.Count);
-        foreach (var (d, n) in driver.Zip(native))
+        Assert.Equal(seeded.Count, native.Count);
+        foreach (var (d, n) in seeded.Zip(native))
         {
             Assert.Equal(d.Id, n.Id);
             Assert.Equal(d.Name, n.Name);
@@ -158,8 +153,8 @@ public class NativeMaterializerOnePassTests(TemporaryDatabaseFixture database)
         }
     }
 
-    // Mixes an owned reference (ShipTo) with an owned collection (Lines); asserts Native == DriverLinq nested values
-    // and that the shape routes native.
+    // Mixes an owned reference (ShipTo) with an owned collection (Lines); asserts the nested values and that the
+    // shape routes native.
 
     [Fact]
     public void Owned_reference_and_owned_collection_materialize_correct_nested_values()
@@ -176,7 +171,7 @@ public class NativeMaterializerOnePassTests(TemporaryDatabaseFixture database)
         var id2 = ObjectId.GenerateNewId();
 
         // Seed via a DbContext so the owned nested shapes are written with the EF-configured element names.
-        using (var seed = CreateContext(collection, MongoQueryProvider.DriverLinq, model))
+        using (var seed = CreateContext(collection, MongoQueryProvider.NativeOnly, model))
         {
             seed.Entities.AddRange(
                 new OrderRoot
@@ -218,11 +213,6 @@ public class NativeMaterializerOnePassTests(TemporaryDatabaseFixture database)
             Assert.Single(globex.Lines);
             Assert.Equal("C3", globex.Lines[0].Sku);
             Assert.Equal(1, globex.Lines[0].Qty);
-        }
-
-        using (var ctx = CreateContext(collection, MongoQueryProvider.DriverLinq, model))
-        {
-            AssertNesting(ctx.Entities.AsNoTracking().OrderBy(o => o.Customer).ToList(), id1);
         }
 
         using (var ctx = CreateContext(collection, MongoQueryProvider.Native, model))
@@ -290,7 +280,7 @@ public class NativeMaterializerOnePassTests(TemporaryDatabaseFixture database)
             }
         };
 
-        using (var seed = CreateContext(collection, MongoQueryProvider.DriverLinq, model))
+        using (var seed = CreateContext(collection, MongoQueryProvider.NativeOnly, model))
         {
             seed.Entities.AddRange(rows);
             seed.SaveChanges();
@@ -321,18 +311,11 @@ public class NativeMaterializerOnePassTests(TemporaryDatabaseFixture database)
             native = ctx.Entities.AsNoTracking().OrderBy(e => e.StrVal).ToList();
         }
 
-        List<WideEntity> driver;
-        using (var ctx = CreateContext(collection, MongoQueryProvider.DriverLinq, model))
-        {
-            driver = ctx.Entities.AsNoTracking().OrderBy(e => e.StrVal).ToList();
-        }
-
         Assert.Equal(2, native.Count);
         var expected = rows.OrderBy(e => e.StrVal).ToList();
         for (var i = 0; i < expected.Count; i++)
         {
             AssertEqualRow(expected[i], native[i]);
-            AssertEqualRow(driver[i], native[i]);
         }
 
         using (var ctx = CreateContext(collection, MongoQueryProvider.NativeOnly, model))
@@ -409,30 +392,25 @@ public class NativeMaterializerOnePassTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Missing_required_field_throws_same_as_DOM()
+    public void Missing_required_field_throws()
     {
         var collection = database.NewCollection<RequiredScalar>();
         var raw = collection.Raw;
         // Document is MISSING the required "Score" element entirely.
         raw.InsertOne(new BsonDocument { { "_id", ObjectId.GenerateNewId() } });
 
-        InvalidOperationException driverEx;
-        using (var driver = CreateContext(collection, MongoQueryProvider.DriverLinq))
-        {
-            driverEx = Assert.Throws<InvalidOperationException>(() => driver.Entities.AsNoTracking().ToList());
-        }
+        const string expected = "Document element is missing for required non-nullable property 'Score'.";
 
-        InvalidOperationException nativeEx;
         using (var native = CreateContext(collection, MongoQueryProvider.Native))
         {
-            nativeEx = Assert.Throws<InvalidOperationException>(() => native.Entities.AsNoTracking().ToList());
+            var exception = Assert.Throws<InvalidOperationException>(() => native.Entities.AsNoTracking().ToList());
+            Assert.Equal(expected, exception.Message);
         }
-
-        Assert.Equal(driverEx.Message, nativeEx.Message);
 
         using (var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly))
         {
-            Assert.Throws<InvalidOperationException>(() => nativeOnly.Entities.AsNoTracking().ToList());
+            var exception = Assert.Throws<InvalidOperationException>(() => nativeOnly.Entities.AsNoTracking().ToList());
+            Assert.Equal(expected, exception.Message);
         }
     }
 }
