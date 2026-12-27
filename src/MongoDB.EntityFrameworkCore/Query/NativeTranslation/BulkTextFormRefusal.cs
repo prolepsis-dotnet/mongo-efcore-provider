@@ -142,57 +142,16 @@ internal static class BulkTextFormRefusal
         }
 
         private bool IsStoredMember(Expression value)
-            => ReadsRow(value) && TryGetMember(value, out _, out _);
+            => ReadsRow(value) && BulkStoredFormRefusal.FindProperties(model, value).Any();
 
         // The stored form of an enum stored as a string is its name, which is what ToString() gives.
         private bool IsStoredAsString(Expression value)
         {
-            if (!TryGetMember(value, out var declaringType, out var name))
-            {
-                return false;
-            }
-
-            var properties = AllTypes(model)
-                .Where(t => t.ClrType == declaringType)
-                .Select(t => t.FindProperty(name))
-                .OfType<IReadOnlyProperty>()
-                .ToList();
+            var properties = BulkStoredFormRefusal.FindProperties(model, value).ToList();
 
             return properties.Count > 0
                    && properties.All(p => (p.FindTypeMapping()?.Converter?.ProviderClrType ?? p.GetProviderClrType()) == typeof(string)
                                           || p.GetBsonRepresentation()?.BsonType == BsonType.String);
-        }
-
-        private static bool TryGetMember(Expression value, out Type declaringType, out string name)
-        {
-            switch (value)
-            {
-                case MemberExpression { Expression: { } instance } member:
-                    (declaringType, name) = (instance.Type, member.Member.Name);
-                    return true;
-                case MethodCallExpression call when call.Method.IsEFPropertyMethod()
-                                                    && call.Arguments[1] is ConstantExpression { Value: string propertyName }:
-                    (declaringType, name) = (Unbox(call.Arguments[0]).Type, propertyName);
-                    return true;
-                default:
-                    (declaringType, name) = (typeof(object), "");
-                    return false;
-            }
-        }
-
-        private static IEnumerable<IReadOnlyTypeBase> AllTypes(IReadOnlyModel model)
-        {
-            var pending = new Stack<IReadOnlyTypeBase>(model.GetEntityTypes());
-            while (pending.TryPop(out var type))
-            {
-                yield return type;
-#if !EF8 && !EF9
-                foreach (var complexProperty in type.GetComplexProperties())
-                {
-                    pending.Push(complexProperty.ComplexType);
-                }
-#endif
-            }
         }
 
         private static Expression Unbox(Expression expression)
