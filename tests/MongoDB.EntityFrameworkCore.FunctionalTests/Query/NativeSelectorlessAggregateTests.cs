@@ -174,4 +174,79 @@ public class NativeSelectorlessAggregateTests(TemporaryDatabaseFixture database)
         else
             Assert.IsType<NativeTranslationNotSupportedException>(ex);
     }
+
+    public enum Level
+    {
+        Low,
+        Middle,
+        High
+    }
+
+    public class Kind
+    {
+        public ObjectId Id { get; set; }
+        public Level Level { get; set; }
+        public Level? NullableLevel { get; set; }
+        public char Letter { get; set; }
+        public TimeSpan Span { get; set; }
+    }
+
+    // What Max and Min of a distinct or grouped value read back is the stored value, so it needs the property's serializer (#183).
+    public static TheoryData<string> DistinctAggregates => new()
+    {
+        "Max", "Min", "NullableMax", "NullableMin", "CharMax", "GroupedMax", "GroupedMin"
+    };
+
+    [Theory]
+    [MemberData(nameof(DistinctAggregates))]
+    public void Aggregate_over_distinct_or_grouped_values_reads_the_stored_type(string shape)
+    {
+        Kind[] rows =
+        [
+            new() { Id = ObjectId.GenerateNewId(), Level = Level.Low, NullableLevel = null, Letter = 'a' },
+            new() { Id = ObjectId.GenerateNewId(), Level = Level.High, NullableLevel = Level.Middle, Letter = 'z' },
+            new() { Id = ObjectId.GenerateNewId(), Level = Level.High, NullableLevel = Level.High, Letter = 'm' }
+        ];
+        var collection = database.OpenCollection<Kind>(
+            TemporaryDatabaseFixtureBase.CreateCollectionName("distinct") + Guid.NewGuid().ToString("N")[..8]);
+        collection.Seed(rows);
+
+        object? Run(IQueryable<Kind> source) => shape switch
+        {
+            "Max" => source.Select(x => x.Level).Distinct().Max(),
+            "Min" => source.Select(x => x.Level).Distinct().Min(),
+            "NullableMax" => source.Select(x => x.NullableLevel).Distinct().Max(),
+            "NullableMin" => source.Select(x => x.NullableLevel).Distinct().Min(),
+            "CharMax" => source.Select(x => x.Letter).Distinct().Max(),
+            "GroupedMax" => source.GroupBy(x => x.Letter).Select(g => g.Max(x => x.Level)).Max(),
+            "GroupedMin" => source.GroupBy(x => x.Letter).Select(g => g.Min(x => x.Level)).Min(),
+            _ => throw new ArgumentOutOfRangeException(nameof(shape))
+        };
+
+        using var db = SingleEntityDbContext.Create(collection, optionsBuilderAction: b =>
+        {
+            b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
+            new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
+        });
+
+        Assert.Equal(Run(rows.AsQueryable()), Run(db.Entities));
+    }
+
+    // A TimeSpan is stored as text, which does not order as it does, so a later Max over the groups' maxima is refused like Max itself.
+    [Fact]
+    public void Max_over_grouped_TimeSpan_maxima_is_refused()
+    {
+        var collection = database.OpenCollection<Kind>(
+            TemporaryDatabaseFixtureBase.CreateCollectionName("spans") + Guid.NewGuid().ToString("N")[..8]);
+        collection.Seed([new Kind { Id = ObjectId.GenerateNewId(), Letter = 'a', Span = TimeSpan.FromHours(23) }]);
+
+        using var db = SingleEntityDbContext.Create(collection, optionsBuilderAction: b =>
+        {
+            b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
+            new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
+        });
+
+        Assert.Throws<NativeTranslationNotSupportedException>(
+            () => db.Entities.GroupBy(x => x.Letter).Select(g => g.Max(x => x.Span)).Max());
+    }
 }
