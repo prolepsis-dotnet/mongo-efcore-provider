@@ -151,7 +151,8 @@ internal static class MongoBulkPlanBuilder
 
     /// <summary>
     /// Refuses, before any document is written, the shapes a bulk operation would get wrong: text the server forms differently from .NET
-    /// (<see cref="BulkTextFormRefusal"/>), a case change that the driver would render, and a read of a complex collection's element that the driver evaluates differently from a
+    /// (<see cref="BulkTextFormRefusal"/>), a case change that the driver would render, a value that the driver would write in another form
+    /// than the target stores (<see cref="BulkStoredFormRefusal"/>), and a read of a complex collection's element that the driver evaluates differently from a
     /// query (the strict allow-list of <c>ComplexElementNullGuardRefusal</c>; a no-op on EF9, which has no complex collections). Runs
     /// in <c>BuildFilter</c> and <c>BuildTargetIdQuery</c>, one of which <c>MongoBulkOperationExecutor</c> calls before anything else
     /// for every plan (and before <c>BuildUpdate</c>), with this execution's parameter values. A no-op under explicit
@@ -182,6 +183,11 @@ internal static class MongoBulkPlanBuilder
         if (driverRendered && BulkTextFormRefusal.FindCaseChange(expressions, entityType.Model) is { } caseChange)
         {
             throw new NativeTranslationNotSupportedException(BulkTextFormRefusal.CaseChangeMessage(caseChange));
+        }
+
+        if (driverRendered && BulkStoredFormRefusal.Find(nonQuery.Setters, entityType.Model) is { } target)
+        {
+            throw new NativeTranslationNotSupportedException(BulkStoredFormRefusal.Message(target));
         }
 
 #if !EF8 && !EF9

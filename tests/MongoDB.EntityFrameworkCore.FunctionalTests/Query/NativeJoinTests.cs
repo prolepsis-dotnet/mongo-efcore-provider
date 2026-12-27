@@ -784,6 +784,8 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     [InlineData(MongoQueryProvider.DriverLinq, "Replace")]
     [InlineData(MongoQueryProvider.Native, "ToString")]
     [InlineData(MongoQueryProvider.DriverLinq, "ToString")]
+    // A decimal's ToString() is translated natively, unlike the other shapes here.
+    [InlineData(MongoQueryProvider.NativeOnly, "ToString")]
     [InlineData(MongoQueryProvider.Native, "Substring")]
     [InlineData(MongoQueryProvider.DriverLinq, "Substring")]
     [InlineData(MongoQueryProvider.Native, "Split")]
@@ -802,7 +804,6 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     [Theory]
-    [InlineData("ToString")]
     [InlineData("Split")]
     public void Inner_side_Where_that_declines_natively_throws_under_NativeOnly(string shape)
     {

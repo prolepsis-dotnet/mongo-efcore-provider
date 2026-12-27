@@ -801,6 +801,10 @@ internal sealed partial class MongoExpressionTranslator
             case BinaryExpression caseMapping when TryTranslateCaseMappingComparison(caseMapping, out var caseMappingResult):
                 return caseMappingResult;
 
+            // x.S[0] == 'c' and !=; see MongoExpressionTranslator.FirstCharacter.cs.
+            case BinaryExpression firstCharacter when TryTranslateFirstCharacterComparison(firstCharacter, out var firstCharacterResult):
+                return firstCharacterResult;
+
             case BinaryExpression be when IsComparison(be.NodeType):
                 return TranslateComparison(be);
 
@@ -2225,8 +2229,8 @@ internal sealed partial class MongoExpressionTranslator
         if (TryTranslateStringJoin(node, out var joinResult))
             return joinResult;
 
-        // Integral x.ToString() → $toString (see TryMatchIntegralToString for the admissible receivers).
-        if (TryMatchIntegralToString(node, out var toStringReceiver))
+        // x.ToString() of a number or a Guid → $toString (see TryMatchServerTextToString).
+        if (TryMatchServerTextToString(node, out var toStringReceiver))
         {
             var toStringOperand = TranslateOperand(toStringReceiver, allowNumericWidening);
             return toStringOperand is null || !AllFieldsDefaultSerialized(toStringOperand)

@@ -603,7 +603,8 @@ internal static partial class NativeGroupByBinder
         if (!TryTranslateAccumulatorOperand(ref selector, scope, out var operand))
             return false; // untranslatable selector shape (e.g. a correlated method call) — fall back
 
-        if (ReducesPossiblyUnmatchedJoinSideToDefault(op, call.Method.ReturnType, selector.Body, operand, scope.Translator, out var readsStrictly))
+        if (ReducesPossiblyUnmatchedJoinSideToDefault(op, call.Method.ReturnType, selector.Body, operand, scope.Translator, out var readsStrictly)
+            || op is "$min" or "$max" && StoredOrdering.IsTimeSpanText(operand))
             return false;
 
         accumulator = new MongoGroupAccumulator(outputField, op, operand);
@@ -920,7 +921,8 @@ internal static partial class NativeGroupByBinder
         if (selectCall.Arguments[1].UnwrapLambdaFromQuote() is not { Body: MemberExpression } selector
             || !scope.Translator.TryTranslateField(selector.Body, out var selectorField)
             || (!isSize && !StoredSerialization.HasDefaultKeySerialization(selectorField.Property)
-                && !MongoExpressionTranslator.IsStoredNumberField(selectorField)))
+                && !MongoExpressionTranslator.IsStoredNumberField(selectorField))
+            || (!isSize && StoredOrdering.IsTimeSpanText(selectorField)))
             return false;
 
         MongoExpression operand = !isSize && MongoExpressionTranslator.IsStoredNumberField(selectorField)
@@ -979,7 +981,8 @@ internal static partial class NativeGroupByBinder
             || !TryTranslateAccumulatorOperand(ref selector, scope, out var operand))
             return false;
 
-        if (ReducesPossiblyUnmatchedJoinSideToDefault(reduceOp, call.Method.ReturnType, selector.Body, operand, scope.Translator, out var readsStrictly))
+        if (ReducesPossiblyUnmatchedJoinSideToDefault(reduceOp, call.Method.ReturnType, selector.Body, operand, scope.Translator, out var readsStrictly)
+            || reduceOp is "$min" or "$max" && StoredOrdering.IsTimeSpanText(operand))
             return false;
 
         accumulator = new MongoGroupAccumulator(outputField, reduceOp, operand);
@@ -1042,7 +1045,8 @@ internal static partial class NativeGroupByBinder
             || !TryTranslateAccumulatorOperand(ref selector, scope, out var operand))
             return false;
 
-        if (ReducesPossiblyUnmatchedJoinSideToDefault(op, call.Method.ReturnType, selector.Body, operand, scope.Translator, out var readsStrictly))
+        if (ReducesPossiblyUnmatchedJoinSideToDefault(op, call.Method.ReturnType, selector.Body, operand, scope.Translator, out var readsStrictly)
+            || op is "$min" or "$max" && StoredOrdering.IsTimeSpanText(operand))
             return false;
 
         accumulator = new MongoGroupAccumulator(outputField, op,
@@ -1359,6 +1363,9 @@ internal static partial class NativeGroupByBinder
         // A number stored as a string is converted.
         var convertsStoredNumber = MongoExpressionTranslator.IsStoredNumberField(keyPart.FieldRef);
         if (keyPart.FieldRef is MongoFieldExpression keyField && !convertsStoredNumber && !StoredSerialization.HasDefaultKeySerialization(keyField.Property))
+            return false;
+
+        if (op is MongoAggregateOperator.Min or MongoAggregateOperator.Max && StoredOrdering.IsTimeSpanText(keyPart.FieldRef))
             return false;
 
         // Min/Max answer one of the key's stored values, read back through its property's serializer (an enum is stored as a number).

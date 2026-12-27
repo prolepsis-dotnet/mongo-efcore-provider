@@ -8,6 +8,24 @@ In order to evolve the provider as we introduce new features, we will be using t
 
 These changes are not in a released version yet. They apply to every query provider, unless an entry says otherwise.
 
+### Ordering a `TimeSpan` stored as text is now refused
+
+#### Old behavior
+
+A `TimeSpan` is stored as text by default (`"1.02:03:04"`). `OrderBy`, `<`, `<=`, `>`, `>=` and `Max`/`Min` over groups compared the text, so they returned wrong results: `"2.00:00:00"` is greater than `"11.00:00:00"`, and `"-01:00:00"` is less than `"-02:00:00"`.
+
+#### New behavior
+
+These queries throw, with every query provider. That includes a comparison with `TimeSpan.Zero`, which the text did answer correctly: the value reaches the server as a parameter, so it cannot be told apart from any other. Equality is unaffected.
+
+#### Why
+
+The server can only compare what is stored.
+
+#### Mitigations
+
+Store the value as a number, with `HasConversion<long>()` on the property. Existing documents hold text, so convert them first. Or evaluate the operation on the client, for example after `AsEnumerable()`. If every value you store does order as text (all non-negative and under a day, say), declare it with `HasOrderPreservingStorage()`.
+
 ### `Contains` over objects after `Distinct` or a set operation finds them
 
 #### Old behavior
@@ -625,12 +643,14 @@ db.Items.Where(i => i.Flag.ToString() != "True").ExecuteDelete();               
 
 The operation throws `InvalidOperationException` before anything is written. This covers:
 
-* a `bool`, `char`, `float`, `DateTime`, `DateOnly` or `TimeOnly` value
+* a `bool`, `char`, `DateTime`, `DateOnly` or `TimeOnly` value
 * an enum that is not stored as a string
 * `ToString()` of a nullable value, which gave `null` where .NET gives an empty string
 * `ToUpper`, `ToLower` and their `Invariant` forms in a value lambda, which changed only ASCII letters (`é` stayed `é` under `ToUpper`). In a filter they still work against a known value, as in `i.Name.ToUpper() == name` or `StartsWith`. Other forms, such as a comparison of two properties, throw
 
 Concatenation is covered also when the value in it is a variable or a constant, such as `i.Name + flag`.
+
+A number is not covered. The server writes it in its own format, which each database does differently: `1e+16` where .NET writes `1E+16`, and a `float` as the `double` it is stored as, so `0.1f` is `0.10000000149011612`.
 
 #### Why
 
@@ -639,6 +659,56 @@ The stored data or the deleted documents were wrong.
 #### Mitigations
 
 Compare the value itself (`i.Flag == true`), turn a variable into text before concatenating it (`i.Name + flag.ToString()`), change the case of a value before the operation, or load the entities, change them and call `SaveChanges`.
+
+### A bulk update that would store a value in another form than its property throws
+
+This applies to `ExecuteUpdate` with the `Native` (default) and `NativeOnly` query providers.
+
+#### Old behavior
+
+A value computed from the document was written as the server holds it, also where the target property is stored in another form, with no error:
+
+```csharp
+// Total has HasBsonRepresentation(BsonType.String), and so does KindName
+db.Items.ExecuteUpdate(u => u.SetProperty(i => i.Total, i => i.Count));   // stored the number 7, not the text "7"
+db.Items.ExecuteUpdate(u => u.SetProperty(i => i.Kind, i => i.KindName)); // stored the text "First" in an enum stored as a number
+```
+
+A filter on the property then no longer matched the document, and in the second case the entity could not be read.
+
+#### New behavior
+
+The operation throws `InvalidOperationException` before anything is written. A plain copy between two properties that are stored the same way, a number written into a property stored as another type of number, and a value that the native translator converts still work.
+
+#### Why
+
+The stored data was wrong.
+
+#### Mitigations
+
+Pass a constant or a captured value, which is written in the property's own form, or load the entities, change them and call `SaveChanges`.
+
+### A test of the first character of a string no longer matches an empty or null string
+
+#### Old behavior
+
+`x.Name[0] != 'A'` ran through the driver's LINQ provider and also matched a document whose `Name` was empty, `null` or missing, so `ExecuteDelete` deleted those documents too:
+
+```csharp
+db.Items.Where(i => i.Name[0] != 'A').ExecuteDelete(); // also deleted the items with no name
+```
+
+#### New behavior
+
+The native translator runs `x.Name[0] == 'A'` and `!=`, also under `NativeOnly`. An empty, `null` or missing string has no first character, and matches neither, nor `!(x.Name[0] == 'A')`.
+
+#### Why
+
+Over objects the same code throws for such a value.
+
+#### Mitigations
+
+To include them, say so: `i.Name == null || i.Name == "" || i.Name[0] != 'A'`.
 
 ## Breaking changes in 8.5.0 / 9.2.0 / 10.1.0
 

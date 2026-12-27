@@ -32,7 +32,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// (an enum, <c>DateOnly</c>, <c>char</c> are not the generic mapped BSON value), and a terminal <c>Sum</c> whose server
 /// result doesn't fit the CLR result type throws <see cref="OverflowException"/> like LINQ's checked <c>Sum</c>
 /// instead of wrapping. A default (string-stored) <c>TimeSpan</c> has no server ordering that matches the CLR one, so
-/// <c>Min</c>/<c>Max</c> over it declines.
+/// <c>Min</c>/<c>Max</c> over it is refused.
 /// </summary>
 public class NativeAggregateReadBackTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -111,40 +111,26 @@ public class NativeAggregateReadBackTests(TemporaryDatabaseFixture database) : I
             [expected]);
     }
 
-    [Fact]
-    public void Max_over_default_TimeSpan_declines()
+    [Theory]
+    [InlineData(MongoQueryProvider.NativeOnly, "Max")]
+    [InlineData(MongoQueryProvider.NativeOnly, "Min")]
+    [InlineData(MongoQueryProvider.NativeOnly, "Select_Max")]
+    [InlineData(MongoQueryProvider.Native, "Max")]
+    [InlineData(MongoQueryProvider.Native, "Min")]
+    [InlineData(MongoQueryProvider.Native, "Select_Max")]
+    public void MinMax_over_default_TimeSpan_is_refused(MongoQueryProvider mode, string shape)
     {
         var collection = SeedValues();
-        var result = NativeModeAssert.DeclinesCleanly(mode =>
-        {
-            using var db = Create(collection, mode);
-            return new List<string> { db.Entities.Max(e => e.Span).ToString() };
-        });
-        Assert.Equal(["00:01:00"], result);
-    }
+        using var db = Create(collection, mode);
 
-    [Fact]
-    public void Min_over_default_TimeSpan_declines()
-    {
-        var collection = SeedValues();
-        var result = NativeModeAssert.DeclinesCleanly(mode =>
+        var exception = Assert.ThrowsAny<Exception>(() => shape switch
         {
-            using var db = Create(collection, mode);
-            return new List<string> { db.Entities.Min(e => e.Span).ToString() };
+            "Max" => db.Entities.Max(e => e.Span),
+            "Min" => db.Entities.Min(e => e.Span),
+            _ => db.Entities.Select(e => e.Span).Max()
         });
-        Assert.Equal(["00:00:05"], result);
-    }
 
-    [Fact]
-    public void Select_Max_over_default_TimeSpan_declines()
-    {
-        var collection = SeedValues();
-        var result = NativeModeAssert.DeclinesCleanly(mode =>
-        {
-            using var db = Create(collection, mode);
-            return new List<string> { db.Entities.Select(e => e.Span).Max().ToString() };
-        });
-        Assert.Equal(["00:01:00"], result);
+        Assert.Contains("a TimeSpan is stored as text", exception.Message);
     }
 
     private TestCollection<AggDoc> SeedOverflow()

@@ -29,8 +29,9 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// <summary>
 /// Finds where <c>ExecuteUpdate</c>/<c>ExecuteDelete</c> would turn a value into text, with <c>ToString()</c> or string concatenation,
 /// on a server whose text for it is not .NET's (#298): <c>true</c> for <c>True</c>, the number for an enum name or a <c>char</c>, an ISO
-/// form for a date, stored ticks for a <c>TimeOnly</c>, the binary expansion of a <c>float</c>, and null for the empty text of an empty
-/// nullable. A query that only reads shows the wrong text; a bulk write stores it, or deletes the wrong documents.
+/// form for a date, stored ticks for a <c>TimeOnly</c>, and null for the empty text of an empty nullable. A query that only reads shows
+/// the wrong text; a bulk write stores it, or deletes the wrong documents. A number is not refused: each database formats numbers its
+/// own way.
 /// </summary>
 internal static class BulkTextFormRefusal
 {
@@ -137,23 +138,23 @@ internal static class BulkTextFormRefusal
                 return !IsStoredAsString(value);
             }
 
-            return type == typeof(bool) || type == typeof(char) || type == typeof(float)
+            return type == typeof(bool) || type == typeof(char)
                    || type == typeof(DateTime) || type == typeof(DateOnly) || type == typeof(TimeOnly);
         }
 
         private bool IsStoredMember(Expression value)
-            => ReadsRow(value) && TryGetMember(value, out _, out _);
+            => ReadsRow(value) && BulkStoredFormRefusal.TryGetMember(value, out _, out _);
 
         // The stored form of an enum stored as a string is its name, which is what ToString() gives.
         private bool IsStoredAsString(Expression value)
         {
-            if (!TryGetMember(value, out var declaringType, out var name))
+            if (!BulkStoredFormRefusal.TryGetMember(value, out var instance, out var name))
             {
                 return false;
             }
 
             var properties = AllTypes(model)
-                .Where(t => t.ClrType == declaringType)
+                .Where(t => t.ClrType == instance.Type)
                 .Select(t => t.FindProperty(name))
                 .OfType<IReadOnlyProperty>()
                 .ToList();
@@ -161,23 +162,6 @@ internal static class BulkTextFormRefusal
             return properties.Count > 0
                    && properties.All(p => (p.FindTypeMapping()?.Converter?.ProviderClrType ?? p.GetProviderClrType()) == typeof(string)
                                           || p.GetBsonRepresentation()?.BsonType == BsonType.String);
-        }
-
-        private static bool TryGetMember(Expression value, out Type declaringType, out string name)
-        {
-            switch (value)
-            {
-                case MemberExpression { Expression: { } instance } member:
-                    (declaringType, name) = (instance.Type, member.Member.Name);
-                    return true;
-                case MethodCallExpression call when call.Method.IsEFPropertyMethod()
-                                                    && call.Arguments[1] is ConstantExpression { Value: string propertyName }:
-                    (declaringType, name) = (Unbox(call.Arguments[0]).Type, propertyName);
-                    return true;
-                default:
-                    (declaringType, name) = (typeof(object), "");
-                    return false;
-            }
         }
 
         private static IEnumerable<IReadOnlyTypeBase> AllTypes(IReadOnlyModel model)
@@ -205,13 +189,14 @@ internal static class BulkTextFormRefusal
 
             return expression;
         }
+    }
 
-        private static bool ReadsRow(Expression expression)
-        {
-            var finder = new RowFinder();
-            finder.Visit(expression);
-            return finder.Found;
-        }
+    /// <summary>Whether <paramref name="expression"/> reads the document, and so isn't a value that the client has.</summary>
+    internal static bool ReadsRow(Expression expression)
+    {
+        var finder = new RowFinder();
+        finder.Visit(expression);
+        return finder.Found;
     }
 
     private sealed class RowFinder : System.Linq.Expressions.ExpressionVisitor

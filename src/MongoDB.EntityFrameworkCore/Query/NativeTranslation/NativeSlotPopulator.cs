@@ -134,6 +134,7 @@ internal static class NativeSlotPopulator
             if (translator.TryTranslateValue(postGroupKeySelector.Body, out var postGroupKey)
                 && (postGroupRowsAreEntities ? postGroupKey is MongoFieldExpression
                     : postGroupKey is MongoElementRefExpression || isPostSetOpSlot && postGroupKey is MongoFieldExpression)
+                    && !StoredOrdering.IsTimeSpanText(postGroupKey)
                 || !postGroupRowsAreEntities && TryTranslateAliasSortKey(translator, postGroupKeySelector.Body, out postGroupKey))
             {
                 // A sort already orders a missing value as null.
@@ -951,7 +952,8 @@ internal static class NativeSlotPopulator
         if (!MongoAggregationExpressionRenderer.CanRender(translated) || MongoExpressionTranslator.MixesCharForms(translated))
             return false;
 
-        if (!TryProbeBareValueRenders(translated, UnwrapBoxingToObjectType(keySelectorBody)))
+        if (!TryProbeBareValueRenders(translated, UnwrapBoxingToObjectType(keySelectorBody))
+            || StoredOrdering.IsTimeSpanText(translated))
             return false;
 
         result = translated;

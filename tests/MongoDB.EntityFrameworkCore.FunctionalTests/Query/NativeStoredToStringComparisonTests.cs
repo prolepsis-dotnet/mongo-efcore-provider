@@ -88,12 +88,18 @@ public class NativeStoredToStringComparisonTests(TemporaryDatabaseFixture databa
     [Fact]
     public void ToString_over_a_default_stored_guid_is_not_the_stored_string_comparison()
     {
+        if (!database.TestServer.SupportsBinDataToStringConversion)
+        {
+            return;
+        }
+
         var collection = Seed();
         using var db = Create(collection, MongoQueryProvider.NativeOnly);
         var guid = FirstGuid.ToString();
 
-        // The default Guid representation is binary: ToString() cannot be the stored value, so this must not match.
-        Assert.ThrowsAny<Exception>(() => db.Entities.Where(x => x.Plain.ToString() == guid).Select(x => x.Id).ToList());
+        // The default Guid representation is binary, so comparing the stored value with the text would match nothing: the server
+        // turns it into text first.
+        Assert.Single(db.Entities.Where(x => x.Plain.ToString() == guid).Select(x => x.Id).ToList());
     }
 
     private static SingleEntityDbContext<Row> Create(TestCollection<Row> collection, MongoQueryProvider mode)

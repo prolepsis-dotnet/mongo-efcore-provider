@@ -42,6 +42,15 @@ internal static class MongoRegexPatternBuilder
             : "s";
 
     /// <summary>
+    /// The kind and polarity to render. "The first character is not X" is a pattern of its own: a negated match of "it is X" would also
+    /// select an empty or missing string.
+    /// </summary>
+    public static (MongoRegexKind Kind, bool Negated) Polarity(MongoRegexExpression regex)
+        => regex is { Kind: MongoRegexKind.FirstCharacter, Negated: true }
+            ? (MongoRegexKind.OtherFirstCharacter, false)
+            : (regex.Kind, regex.Negated);
+
+    /// <summary>
     /// Escapes <paramref name="term"/> and anchors it per <paramref name="kind"/>, matching driver-LINQ v3's
     /// <c>StartsWith</c>/<c>EndsWith</c>/<c>Contains</c> patterns. <see cref="MongoRegexKind.Pattern"/> is returned
     /// unescaped and unanchored: it is already a live .NET regex.
@@ -55,10 +64,18 @@ internal static class MongoRegexPatternBuilder
         if (kind == MongoRegexKind.Pattern)
             return term;
 
+        // A captured char, which is only seen now. Half of a surrogate pair can't be written in a pattern.
+        if (kind is MongoRegexKind.FirstCharacter or MongoRegexKind.OtherFirstCharacter && term is [var first] && char.IsSurrogate(first))
+        {
+            throw new NativeTranslationNotSupportedException(
+                "The first character of a string can't be compared with half of a surrogate pair.");
+        }
+
         var escaped = Escape(term);
         return kind switch
         {
-            MongoRegexKind.StartsWith => "^" + escaped,
+            MongoRegexKind.StartsWith or MongoRegexKind.FirstCharacter => "^" + escaped,
+            MongoRegexKind.OtherFirstCharacter => "^(?!" + escaped + ")[\\s\\S]",
             // "\z", not "$": "$" also matches before a trailing "\n", so "a\n" would end with "a".
             MongoRegexKind.EndsWith => escaped + "\\z",
             MongoRegexKind.Contains => escaped,
