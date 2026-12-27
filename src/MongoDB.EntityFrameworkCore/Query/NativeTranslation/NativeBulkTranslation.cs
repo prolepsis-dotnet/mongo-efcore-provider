@@ -19,6 +19,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Infrastructure;
@@ -104,6 +106,13 @@ internal sealed class NativeBulkTranslation
                 // The server computes the CLR value, which is not what a converted property stores ("9" for 9).
                 if (setter.Property is IProperty property && !StoredOrdering.PreservesClrValueForComputation(property))
                 {
+                    // A property stored the same way, copied as it is, is already in the target's form.
+                    if (TryGetCopiedField(entityType, setter.ValueExpression, property) is { } copied)
+                    {
+                        fields[setter.StoredPath] = new MongoProjection(setter.StoredPath, copied);
+                        continue;
+                    }
+
                     declined = $"the property '{setter.Property.Name}' is stored in another form than the value the server computes for it";
                     return null;
                 }
@@ -124,6 +133,24 @@ internal sealed class NativeBulkTranslation
         }
 
         return new NativeBulkTranslation(filter, targets, values);
+    }
+
+    private static MongoFieldExpression? TryGetCopiedField(IReadOnlyEntityType entityType, Expression value, IProperty target)
+    {
+        var name = value switch
+        {
+            MemberExpression { Expression: ParameterExpression } member => member.Member.Name,
+            MethodCallExpression { Arguments: [ParameterExpression, ConstantExpression { Value: string property }] } call
+                when call.Method.IsEFPropertyMethod() => property,
+            _ => null
+        };
+
+        return name != null
+               && entityType.FindProperty(name) is IProperty source
+               && !(source.IsPrimaryKey() && source.FindContainingPrimaryKey()!.Properties.Count > 1)
+               && BulkStoredFormRefusal.IsStoredAsTargetIs(source, target)
+            ? new MongoFieldExpression(source, source.GetElementName())
+            : null;
     }
 
     // The single-command filter is the AND of every Where's predicate. The stages left out change no document's membership in the

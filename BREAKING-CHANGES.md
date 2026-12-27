@@ -26,6 +26,25 @@ The server can only compare what is stored.
 
 Store the value as a number, with `HasConversion<long>()` on the property. Existing documents hold text, so convert them first. Or evaluate the operation on the client, for example after `AsEnumerable()`. If every value you store does order as text (all non-negative and under a day, say), declare it with `HasOrderPreservingStorage()`.
 
+### `Contains` over objects after `Distinct` or a set operation finds them
+
+#### Old behavior
+
+```csharp
+db.Orders.Select(o => new { o.Country }).Distinct().Contains(new { Country = "US" }); // false, although an order is from the US
+```
+
+The same was true of tuples and records, and after `Concat` and `Union`.
+
+#### New behavior
+
+The item is found, as in LINQ over the loaded rows: the rows are read from the server and compared on the client with their own
+`Equals`. Where this can't be done, the query now throws a `NotSupportedException` instead of returning `false`.
+
+#### Why
+
+The previous result was wrong.
+
 ### A non-nullable `Max` or `Min` over a computed value that is null in some row now throws
 
 #### Old behavior
@@ -638,6 +657,34 @@ The stored data or the deleted documents were wrong.
 #### Mitigations
 
 Compare the value itself (`i.Flag == true`), turn a variable into text before concatenating it (`i.Name + flag.ToString()`), change the case of a value before the operation, or load the entities, change them and call `SaveChanges`.
+
+### A bulk update that would store a value in another form than its property throws
+
+This applies to `ExecuteUpdate` with the `Native` (default) and `NativeOnly` query providers.
+
+#### Old behavior
+
+A value computed from the document was written as the server holds it, also where the target property is stored in another form, with no error:
+
+```csharp
+// Total has HasBsonRepresentation(BsonType.String), and so does KindName
+db.Items.ExecuteUpdate(u => u.SetProperty(i => i.Total, i => i.Count));   // stored the number 7, not the text "7"
+db.Items.ExecuteUpdate(u => u.SetProperty(i => i.Kind, i => i.KindName)); // stored the text "First" in an enum stored as a number
+```
+
+A filter on the property then no longer matched the document, and in the second case the entity could not be read.
+
+#### New behavior
+
+The operation throws `InvalidOperationException` before anything is written. A plain copy between two properties that are stored the same way, a number written into a property stored as another type of number, and a value that the native translator converts still work.
+
+#### Why
+
+The stored data was wrong.
+
+#### Mitigations
+
+Pass a constant or a captured value, which is written in the property's own form, or load the entities, change them and call `SaveChanges`.
 
 ## Breaking changes in 8.5.0 / 9.2.0 / 10.1.0
 

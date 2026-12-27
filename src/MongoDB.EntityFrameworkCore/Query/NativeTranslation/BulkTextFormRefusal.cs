@@ -142,18 +142,18 @@ internal static class BulkTextFormRefusal
         }
 
         private bool IsStoredMember(Expression value)
-            => ReadsRow(value) && TryGetMember(value, out _, out _);
+            => ReadsRow(value) && BulkStoredFormRefusal.TryGetMember(value, out _, out _);
 
         // The stored form of an enum stored as a string is its name, which is what ToString() gives.
         private bool IsStoredAsString(Expression value)
         {
-            if (!TryGetMember(value, out var declaringType, out var name))
+            if (!BulkStoredFormRefusal.TryGetMember(value, out var instance, out var name))
             {
                 return false;
             }
 
             var properties = AllTypes(model)
-                .Where(t => t.ClrType == declaringType)
+                .Where(t => t.ClrType == instance.Type)
                 .Select(t => t.FindProperty(name))
                 .OfType<IReadOnlyProperty>()
                 .ToList();
@@ -161,23 +161,6 @@ internal static class BulkTextFormRefusal
             return properties.Count > 0
                    && properties.All(p => (p.FindTypeMapping()?.Converter?.ProviderClrType ?? p.GetProviderClrType()) == typeof(string)
                                           || p.GetBsonRepresentation()?.BsonType == BsonType.String);
-        }
-
-        private static bool TryGetMember(Expression value, out Type declaringType, out string name)
-        {
-            switch (value)
-            {
-                case MemberExpression { Expression: { } instance } member:
-                    (declaringType, name) = (instance.Type, member.Member.Name);
-                    return true;
-                case MethodCallExpression call when call.Method.IsEFPropertyMethod()
-                                                    && call.Arguments[1] is ConstantExpression { Value: string propertyName }:
-                    (declaringType, name) = (Unbox(call.Arguments[0]).Type, propertyName);
-                    return true;
-                default:
-                    (declaringType, name) = (typeof(object), "");
-                    return false;
-            }
         }
 
         private static IEnumerable<IReadOnlyTypeBase> AllTypes(IReadOnlyModel model)
@@ -205,13 +188,14 @@ internal static class BulkTextFormRefusal
 
             return expression;
         }
+    }
 
-        private static bool ReadsRow(Expression expression)
-        {
-            var finder = new RowFinder();
-            finder.Visit(expression);
-            return finder.Found;
-        }
+    /// <summary>Whether <paramref name="expression"/> reads the document, and so isn't a value that the client has.</summary>
+    internal static bool ReadsRow(Expression expression)
+    {
+        var finder = new RowFinder();
+        finder.Visit(expression);
+        return finder.Found;
     }
 
     private sealed class RowFinder : System.Linq.Expressions.ExpressionVisitor
