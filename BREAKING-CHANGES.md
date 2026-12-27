@@ -70,6 +70,31 @@ The query asks for a value that cannot be null, and some rows have none.
 
 To skip those rows, filter them out (`Where(o => o.Shipped != null)`) or select a nullable value: `Max(o => (DateTime?)o.Shipped!.Value.Date)`.
 
+### A count compared with `null` is false
+
+This applies to the native query provider, which is the default.
+
+#### Old behavior
+
+Released versions matched every document with `Count > limit` when `limit` was `null`, and from 10.1.0 `ExecuteDelete` with such a
+filter deleted them all. Inside `Any` or `All` over an owned collection the same happened:
+
+```csharp
+int? limit = null;
+db.Orders.Where(o => o.Lines.Count > limit);                        // every order
+db.Orders.Where(o => o.Lines.Any(l => l.Parts.Count > limit));      // every order with a part
+db.Orders.Where(o => !o.Lines.Any(l => l.Parts.Count > o.Limit));   // left out the orders whose Limit is null
+```
+
+#### New behavior
+
+A comparison with `null` is false, and true under `!`, as in C#: the first two queries return nothing, and the third returns the
+orders whose `Limit` is `null` too.
+
+#### Mitigations
+
+To treat a missing limit as no limit, say so: `Where(o => limit == null || o.Lines.Count > limit)`.
+
 ### A missing member counts as null
 
 This applies to the native query provider, which is the default.
