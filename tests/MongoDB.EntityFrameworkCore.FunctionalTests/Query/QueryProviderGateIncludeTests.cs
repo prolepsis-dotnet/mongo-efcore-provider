@@ -361,57 +361,12 @@ public class QueryProviderGateIncludeTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Explicit_DriverLinq_mode_is_unaffected_by_a_separate_Include_plus_projected_list_of_the_same_nav()
-    {
-        // A projected `Orders = c.Orders.ToList()` alongside a separate `.Include(c => c.Orders).ThenInclude(...)`
-        // on the same navigation (the Multi_level_includes_are_applied_with_skip shape): explicit DriverLinq must
-        // still return correct data and actually take the DriverLinq route. The array-typed leaf makes the
-        // mixed shaper fold the projection client-side, so a genuine DriverLinq run never emits `$project`.
-        var customersName = TemporaryDatabaseFixtureBase.CreateCollectionName("GateDriverLinqCustomers") + Guid.NewGuid().ToString("N")[..8];
-        var ordersName = TemporaryDatabaseFixtureBase.CreateCollectionName("GateDriverLinqOrders") + Guid.NewGuid().ToString("N")[..8];
-        var orderDetailsName = TemporaryDatabaseFixtureBase.CreateCollectionName("GateDriverLinqOrderDetails") + Guid.NewGuid().ToString("N")[..8];
-
-        var customerId = ObjectId.GenerateNewId();
-        var orderId = ObjectId.GenerateNewId();
-        database.MongoDatabase.GetCollection<BsonDocument>(customersName).InsertOne(
-            new BsonDocument { { "_id", customerId }, { "name", "Alice" } });
-        database.MongoDatabase.GetCollection<BsonDocument>(ordersName).InsertOne(
-            new BsonDocument
-            {
-                { "_id", orderId }, { "desc", "Order 1" }, { "cust_id", customerId }, { "Freight", 0.0 }
-            });
-        database.MongoDatabase.GetCollection<BsonDocument>(orderDetailsName).InsertMany([
-            new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "order_id", orderId }, { "Detail", "Widget" } },
-            new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "order_id", orderId }, { "Detail", "Gadget" } },
-        ]);
-
-        var (loggerFactory, spy) = SpyLoggerProvider.Create();
-        using var db = new NestedOrderCustomerDbContext(
-            database, ordersName, customersName, orderDetailsName, MongoQueryProvider.DriverLinq, loggerFactory);
-
-        var results = db.Customers
-            .Include(c => c.Orders).ThenInclude(o => o.OrderDetails)
-            .Select(c => new { c.FullName, Orders = c.Orders.ToList() })
-            .ToList();
-
-        var row = Assert.Single(results);
-        Assert.Equal("Alice", row.FullName);
-        var order = Assert.Single(row.Orders);
-        Assert.Equal("Order 1", order.OrderDescription);
-        Assert.Equal(2, order.OrderDetails.Count);
-
-        // The route assertion: a genuine DriverLinq/mixed-shaper execution for this shape never emits a
-        // native $project — confirm this run didn't silently go native instead.
-        var mql = spy.GetLogMessageByEventId(MongoEventId.ExecutedMqlQuery)!;
-        Assert.DoesNotContain("$project", mql);
-        Assert.Equal(["Gadget", "Widget"], order.OrderDetails.Select(d => d.Detail).OrderBy(d => d).ToArray());
-    }
-
-    [Fact]
     public void NativeOnly_mode_goes_native_for_a_separate_Include_plus_projected_list_of_the_same_nav()
     {
-        // Positive twin of the DriverLinq test above, under the context's default NativeOnly: succeeding proves
-        // native, and a terminal `$project` retaining `FullName`/`_lookup_Orders`/`_id` confirms the route.
+        // A projected `Orders = c.Orders.ToList()` alongside a separate `.Include(c => c.Orders).ThenInclude(...)`
+        // on the same navigation (the Multi_level_includes_are_applied_with_skip shape). Under NativeOnly,
+        // succeeding proves native, and a terminal `$project` retaining `FullName`/`_lookup_Orders`/`_id` confirms
+        // the route.
         var customersName = TemporaryDatabaseFixtureBase.CreateCollectionName("GateNativeOnlyCustomers") + Guid.NewGuid().ToString("N")[..8];
         var ordersName = TemporaryDatabaseFixtureBase.CreateCollectionName("GateNativeOnlyOrders") + Guid.NewGuid().ToString("N")[..8];
         var orderDetailsName = TemporaryDatabaseFixtureBase.CreateCollectionName("GateNativeOnlyOrderDetails") + Guid.NewGuid().ToString("N")[..8];

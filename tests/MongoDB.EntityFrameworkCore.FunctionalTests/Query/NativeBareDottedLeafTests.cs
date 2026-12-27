@@ -29,7 +29,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// Bare projections of a stored field at a DOTTED path (owned-reference hops, a composite-key component under
 /// <c>_id</c>), which go native under the synthetic <c>_v</c> alias (<c>NativeProjectionBinder.TryDeriveSyntheticAlias</c>
-/// gate 1f; formerly the EF-362 decline). Every row is NativeOnly + Native + DriverLinq against a hand-written answer.
+/// gate 1f; formerly the EF-362 decline). Every row is NativeOnly + Native against a hand-written answer.
 /// </summary>
 [XUnitCollection("QueryTests")]
 public class NativeBareDottedLeafTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
@@ -227,7 +227,7 @@ public class NativeBareDottedLeafTests(TemporaryDatabaseFixture database) : ICla
     }
 
     // A leaf under a missing owned parent is MISSING: a reference-typed leaf reads null and a value-typed one reads default
-    // (D-F10, as driver-LINQ's $project push-down did), in every spelling. Hand-written answers, all three modes.
+    // (D-F10), in every spelling. Hand-written answers.
     public static readonly Dictionary<string, (Func<IQueryable<Blog>, IEnumerable<string>> Run, string[] Expected)> MissingParentSpellings = new()
     {
         ["member_bare_city"] = (q => q.OrderBy(b => b.Title).Select(b => b.Home.City).ToList().Select(x => x ?? "<null>"), ["Bristol", "<null>"]),
@@ -247,10 +247,10 @@ public class NativeBareDottedLeafTests(TemporaryDatabaseFixture database) : ICla
     [Fact]
     public void Widening_cast_of_a_hop_leaf_under_a_missing_owned_parent_throws_in_every_mode()
     {
-        // `(long)…Floor` is a $toLong cast, read strictly (Query AGENTS.md: a `$toX` cast over a missing field throws, as
-        // driver-LINQ's deserializer does), so the missing parent throws rather than reading 0. Exception type is not contract.
+        // `(long)…Floor` is a $toLong cast, read strictly (Query AGENTS.md: a `$toX` cast over a missing field throws),
+        // so the missing parent throws rather than reading 0. Exception type is not contract.
         var collection = SeedWithMissingHome(nameof(Widening_cast_of_a_hop_leaf_under_a_missing_owned_parent_throws_in_every_mode));
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
             var ex = Assert.ThrowsAny<Exception>(() => RunBlogs(collection, mode, q => q.OrderBy(b => b.Title)
                 .Select(b => new { F = (long)EF.Property<int>(EF.Property<Home>(b, "Home"), "Floor") }).ToList().Select(x => x.F.ToString())));
@@ -276,8 +276,7 @@ public class NativeBareDottedLeafTests(TemporaryDatabaseFixture database) : ICla
     [Fact]
     public void Entity_beside_an_EF_Property_owned_hop_leaf()
     {
-        // Mixed shaper (whole entity + hop leaf). Before the fix: native null rows, driver-LINQ FormatException (the
-        // shared shaper misbound the leaf).
+        // Mixed shaper (whole entity + hop leaf): the shared shaper must bind the leaf.
         var collection = SeedBlogs(nameof(Entity_beside_an_EF_Property_owned_hop_leaf));
         NativeModeAssert.NativeAndExpected(m => RunBlogs(collection, m, q => q.OrderBy(b => b.Title)
                 .Select(b => new { b, C = EF.Property<string>(EF.Property<Home>(b, "Home"), "City") }).ToList().Select(x => x.b.Title + ":" + x.C)),

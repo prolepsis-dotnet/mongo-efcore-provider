@@ -30,7 +30,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// Native <c>OfType&lt;TDerived&gt;()</c> as a discriminator predicate: <c>$eq</c> for a leaf type, <c>$in</c>
 /// over the subtree for an intermediate type, across real and shadow discriminator mappings.
-/// <see cref="MongoQueryProvider.NativeOnly"/> is the "went native" signal, since the MQL matches driver-LINQ's.
+/// <see cref="MongoQueryProvider.NativeOnly"/> is the "went native" signal.
 /// </summary>
 public class NativeOfTypeTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -82,40 +82,34 @@ public class NativeOfTypeTests(TemporaryDatabaseFixture database) : IClassFixtur
     [InlineData(MappingMode.RealProperty)]
     [InlineData(MappingMode.ShadowPropertyWithValues)]
     [InlineData(MappingMode.ShadowPropertyDefaults)]
-    public void OfType_matches_driver_linq_for_intermediate_type(MappingMode mode)
+    public void OfType_returns_expected_rows_for_intermediate_type(MappingMode mode)
     {
         var mapping = GetMapping(mode);
         var collection = database.NewCollection<BaseEntity>(values: [mode]);
         SetupTestData(Make(collection, MongoQueryProvider.Native, mapping));
 
-        using var nativeDb = Make(collection, MongoQueryProvider.Native, mapping);
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq, mapping);
+        using var db = Make(collection, MongoQueryProvider.Native, mapping);
 
-        var nativeIds = nativeDb.Entities.OfType<Customer>().OrderBy(e => e._id).Select(e => e._id).ToList();
-        var driverIds = driverDb.Entities.OfType<Customer>().OrderBy(e => e._id).Select(e => e._id).ToList();
+        var sequences = db.Entities.OfType<Customer>().OrderBy(e => e._id).Select(e => e.Sequence).ToList();
 
-        Assert.Equal(driverIds, nativeIds);
-        Assert.Equal(4, nativeIds.Count);
+        Assert.Equal([1, 2, 3, 5], sequences);
     }
 
     [Theory]
     [InlineData(MappingMode.RealProperty)]
     [InlineData(MappingMode.ShadowPropertyWithValues)]
     [InlineData(MappingMode.ShadowPropertyDefaults)]
-    public void OfType_matches_driver_linq_for_leaf_type(MappingMode mode)
+    public void OfType_returns_expected_rows_for_leaf_type(MappingMode mode)
     {
         var mapping = GetMapping(mode);
         var collection = database.NewCollection<BaseEntity>(values: [mode]);
         SetupTestData(Make(collection, MongoQueryProvider.Native, mapping));
 
-        using var nativeDb = Make(collection, MongoQueryProvider.Native, mapping);
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq, mapping);
+        using var db = Make(collection, MongoQueryProvider.Native, mapping);
 
-        var nativeIds = nativeDb.Entities.OfType<SubCustomer>().OrderBy(e => e._id).Select(e => e._id).ToList();
-        var driverIds = driverDb.Entities.OfType<SubCustomer>().OrderBy(e => e._id).Select(e => e._id).ToList();
+        var sequences = db.Entities.OfType<SubCustomer>().OrderBy(e => e._id).Select(e => e.Sequence).ToList();
 
-        Assert.Equal(driverIds, nativeIds);
-        Assert.Single(nativeIds);
+        Assert.Equal([5], sequences);
     }
 
     [Fact]
@@ -151,13 +145,10 @@ public class NativeOfTypeTests(TemporaryDatabaseFixture database) : IClassFixtur
         SetupTestData(Make(collection, MongoQueryProvider.Native, model));
 
         using (var nativeDb = Make(collection, MongoQueryProvider.Native, model))
-        using (var driverDb = Make(collection, MongoQueryProvider.DriverLinq, model))
         {
-            var nativeIds = nativeDb.Entities.OfType<Customer>().OrderBy(e => e._id).Select(e => e._id).ToList();
-            var driverIds = driverDb.Entities.OfType<Customer>().OrderBy(e => e._id).Select(e => e._id).ToList();
+            var sequences = nativeDb.Entities.OfType<Customer>().OrderBy(e => e._id).Select(e => e.Sequence).ToList();
 
-            Assert.Equal(driverIds, nativeIds);
-            Assert.Equal(4, nativeIds.Count);
+            Assert.Equal([1, 2, 3, 5], sequences);
         }
 
         using var nativeOnlyDb = Make(collection, MongoQueryProvider.NativeOnly, model);
@@ -175,7 +166,7 @@ public class NativeOfTypeTests(TemporaryDatabaseFixture database) : IClassFixtur
 
         // Sequence 1 and 2 share ("Customer 1", "123 Main St"), so Distinct is observable (3 pairs overall). Name and
         // ShippingAddress are Customer-only: they resolve against the OfType-narrowed parameter type, not the root.
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
             using var db = Make(collection, mode, mapping);
             var result = db.Entities.OfType<Customer>()
@@ -212,30 +203,6 @@ public class NativeOfTypeTests(TemporaryDatabaseFixture database) : IClassFixtur
     }
 
     [Fact]
-    public void OfType_composed_with_Distinct_matches_driver_linq()
-    {
-        var mapping = GetMapping(MappingMode.RealProperty);
-        var collection = database.NewCollection<BaseEntity>();
-        SetupTestData(Make(collection, MongoQueryProvider.Native, mapping));
-
-        using var nativeDb = Make(collection, MongoQueryProvider.Native, mapping);
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq, mapping);
-
-        (string Name, string ShippingAddress)[] Run(SingleEntityDbContext<BaseEntity> db) =>
-            db.Entities.OfType<Customer>()
-                .Select(x => new { x.Name, x.ShippingAddress })
-                .Distinct()
-                .AsEnumerable()
-                .OrderBy(r => r.Name)
-                .Select(r => (r.Name, r.ShippingAddress))
-                .ToArray();
-
-        var native = Run(nativeDb);
-        Assert.Equal(3, native.Length);
-        Assert.Equal(Run(driverDb), native);
-    }
-
-    [Fact]
     public void Non_TPH_OfType_falls_back_gracefully_and_works_across_modes()
     {
         // No discriminator property, so TryBuildDiscriminatorPredicate declines; pins that OfType still returns
@@ -261,13 +228,6 @@ public class NativeOfTypeTests(TemporaryDatabaseFixture database) : IClassFixtur
             Assert.Equal("Cat 1", cats[0].Name);
         }
 
-        using (var driverDb = MakeAnimalContext(collection, MongoQueryProvider.DriverLinq, NoDiscriminatorModel))
-        {
-            var cats = RunOfTypeQuery(driverDb);
-            Assert.Single(cats);
-            Assert.Equal("Cat 1", cats[0].Name);
-        }
-
         using (var nativeOnlyDb = MakeAnimalContext(collection, MongoQueryProvider.NativeOnly, NoDiscriminatorModel))
         {
             var cats = RunOfTypeQuery(nativeOnlyDb);
@@ -284,7 +244,6 @@ public class NativeOfTypeTests(TemporaryDatabaseFixture database) : IClassFixtur
         SetupTestData(Make(collection, MongoQueryProvider.Native, mapping));
 
         using var nativeDb = Make(collection, MongoQueryProvider.Native, mapping);
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq, mapping);
 
         // Subtree by Sequence is {1, 2, 3, 5}; Skip(1).Take(2) must return {2, 3}. Result-correctness
         // complement to NativeGateRoutingTests.C_tph_oftype_derived_routing.
@@ -292,9 +251,7 @@ public class NativeOfTypeTests(TemporaryDatabaseFixture database) : IClassFixtur
             db.Entities.OfType<Customer>().OrderBy(e => e.Sequence).Skip(1).Take(2)
                 .Select(e => e.Sequence).ToList();
 
-        var native = Run(nativeDb);
-        Assert.Equal(new[] { 2, 3 }, native);
-        Assert.Equal(Run(driverDb), native);
+        Assert.Equal(new[] { 2, 3 }, Run(nativeDb));
 
         using var nativeOnlyDb = Make(collection, MongoQueryProvider.NativeOnly, mapping);
         var nativeOnlyResult = nativeOnlyDb.Entities.OfType<Customer>().OrderBy(e => e.Sequence).Skip(1).Take(2).ToList();

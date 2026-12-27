@@ -173,9 +173,9 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
         ["Include: derived target through a cast"] = (z => z.Visits.Include(v => ((LongVisit)v).Helper).AsEnumerable().Select(v => v.Id + Show((v as LongVisit)?.Helper)), "1null,2Puppy3,3null"),
     };
 
-    // The driver's LINQ provider throws for these, or answers them wrongly: it compares a missing member as less than any number, reads
-    // the element a sibling type stores under the same name, and reports an absent joined row as an entity.
-    private static readonly Dictionary<string, (Func<Zoo, IEnumerable> Query, string Expected)> NativeOnly = new()
+    // Comparisons with a missing member (not less than any number), elements a sibling type stores under the same name, and absent
+    // joined rows (not entities).
+    private static readonly Dictionary<string, (Func<Zoo, IEnumerable> Query, string Expected)> EdgeCases = new()
     {
         ["filter: less than a field"] = (z => z.Animals.Where(a => ((Dog)a).Bark < a.Id), "Puppy3"),
         ["filter: owned collection"] = (z => z.Animals.Where(a => ((Dog)a).Tags.Any(t => t.Text == "t1")), "Dog1"),
@@ -217,7 +217,7 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
     };
 
     public static readonly TheoryData<string> SharedNames = new(Shared.Keys);
-    public static readonly TheoryData<string> NativeOnlyNames = new(NativeOnly.Keys);
+    public static readonly TheoryData<string> EdgeCaseNames = new(EdgeCases.Keys);
 
     [Theory]
     [MemberData(nameof(SharedNames))]
@@ -226,14 +226,13 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
         var (query, expected) = Shared[name];
         Assert.Equal(expected, Run(query, MongoQueryProvider.NativeOnly));
         Assert.Equal(expected, Run(query, MongoQueryProvider.Native));
-        Assert.Equal(expected, Run(query, MongoQueryProvider.DriverLinq));
     }
 
     [Theory]
-    [MemberData(nameof(NativeOnlyNames))]
-    public void Reads_a_derived_type_where_driver_LINQ_does_not(string name)
+    [MemberData(nameof(EdgeCaseNames))]
+    public void Reads_a_derived_type_in_edge_cases(string name)
     {
-        var (query, expected) = NativeOnly[name];
+        var (query, expected) = EdgeCases[name];
         Assert.Equal(expected, Run(query, MongoQueryProvider.NativeOnly));
         Assert.Equal(expected, Run(query, MongoQueryProvider.Native));
     }
@@ -258,7 +257,7 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
     {
         Assert.Throws<NativeTranslationNotSupportedException>(() => Run(
             z => z.Animals.Join(z.Set<Visit>(), a => ((Fox)a).HomeId, v => (int?)v.Id, (a, v) => new { A = a.Id, V = v.Id }), MongoQueryProvider.NativeOnly));
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
             Assert.ThrowsAny<InvalidOperationException>(() => Run(
                 z => z.Set<Place>().Include(p => p.Natives.OrderByDescending(a => (a as Fox)!.Lives).Take(1)), mode));
@@ -269,7 +268,7 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
     [Fact]
     public void The_fallback_refuses_a_reference_chain_with_a_query_filter()
     {
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
             using var zoo = fixture.CreateFilteredContext(mode);
             Assert.Throws<NativeTranslationNotSupportedException>(() => zoo.Visits.Include(v => v.Guide!.Kennel).ToList());

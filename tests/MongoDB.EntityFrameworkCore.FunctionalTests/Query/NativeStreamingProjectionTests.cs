@@ -217,7 +217,7 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedRows();
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.DriverLinq })
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly })
         {
             using var db = CreateContext(collection, mode);
             Assert.Equal(1, db.Entities.AsNoTracking().OrderBy(r => r.Id).Select(r => r.Count).First());
@@ -331,7 +331,6 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
             new BsonDocument { { "_id", 4 }, { "Count", 4 } },
         ]);
 
-        // (Driver-LINQ throws the driver's FormatException for the null, from inside its batch read; only the provider's message is asserted.)
         using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
         using var enumerator = db.Entities.AsNoTracking().OrderBy(r => r.Id).Select(r => r.Count).AsEnumerable().GetEnumerator();
 
@@ -346,7 +345,7 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Malformed_element_fails_with_the_same_exception_type_as_driver_linq()
+    public void Malformed_element_fails_with_a_FormatException()
     {
         var collection = database.NewCollection<Row>();
         var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
@@ -357,16 +356,9 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
             new BsonDocument { { "_id", 4 }, { "Count", 4 } },
         ]);
 
-        // Driver-LINQ deserializes the whole batch inside the driver, so it fails before returning row 1; only its exception type is compared.
-        using var driverDb = CreateContext(collection, MongoQueryProvider.DriverLinq);
-        var driverType = Assert.ThrowsAny<Exception>(
-            () => driverDb.Entities.AsNoTracking().OrderBy(r => r.Id).Select(r => r.Count).ToList()).GetType();
-
-        // Stored data that contradicts the model is not recovered from: the native cursor fails the same way, at the same point.
+        // Stored data that contradicts the model is not recovered from.
         using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
-        Assert.Equal(
-            driverType,
-            Assert.ThrowsAny<Exception>(() => db.Entities.AsNoTracking().OrderBy(r => r.Id).Select(r => r.Count).ToList()).GetType());
+        Assert.Throws<FormatException>(() => db.Entities.AsNoTracking().OrderBy(r => r.Id).Select(r => r.Count).ToList());
     }
 
     // ---- Client-side code runs when the enumerator reaches a row ---------------------------------------

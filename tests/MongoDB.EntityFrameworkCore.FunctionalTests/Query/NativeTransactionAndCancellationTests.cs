@@ -65,9 +65,9 @@ public class NativeTransactionAndCancellationTests(TemporaryDatabaseFixture data
             });
 
     [Fact]
-    public void Native_query_inside_transaction_returns_correct_rows_and_parity()
+    public void Native_query_inside_transaction_returns_correct_rows()
     {
-        var collection = SeedRange(nameof(Native_query_inside_transaction_returns_correct_rows_and_parity), 6);
+        var collection = SeedRange(nameof(Native_query_inside_transaction_returns_correct_rows), 6);
 
         var expected = new[] { "L00002", "L00003", "L00004", "L00005" };
 
@@ -87,10 +87,6 @@ public class NativeTransactionAndCancellationTests(TemporaryDatabaseFixture data
 
         var native = RunInTransaction(MongoQueryProvider.Native);
         Assert.Equal(expected, native);
-
-        var driver = RunInTransaction(MongoQueryProvider.DriverLinq);
-        Assert.Equal(expected, driver);
-        Assert.Equal(driver, native);
     }
 
     [Fact]

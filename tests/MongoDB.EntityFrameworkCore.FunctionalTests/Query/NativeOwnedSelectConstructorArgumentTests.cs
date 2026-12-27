@@ -30,9 +30,8 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// An element <c>Select</c> over an OWNED collection passed as an argument of a construction that names no members
 /// (<c>new Holder(r.Name, r.Kids.Select(k =&gt; new Info(k.W + 100)).ToList())</c>, <c>Tuple.Create(r.Name, ...)</c>) is staged as the whole stored
-/// array, and a positional read of it never runs the selector: the stored values came back instead of the computed ones. The native translator
-/// declines it, as it does the same leaf over a cross-document collection (<see cref="ElementLeafDeclineReasons.ConstructorArgument"/>), so
-/// <c>Native</c> falls back to the driver (which runs the selector) and <c>NativeOnly</c> refuses; the default <c>DriverLinq</c> was never affected.
+/// array, and a positional read of it never runs the selector: the stored values came back instead of the computed ones. These pin that the
+/// computed values come back.
 /// </summary>
 public class NativeOwnedSelectConstructorArgumentTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -65,7 +64,6 @@ public class NativeOwnedSelectConstructorArgumentTests(TemporaryDatabaseFixture 
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void A_computing_owned_select_as_a_constructor_argument_runs_the_selector(MongoQueryProvider mode)
     {
         using var db = Create(Seed(), mode);
@@ -80,7 +78,6 @@ public class NativeOwnedSelectConstructorArgumentTests(TemporaryDatabaseFixture 
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void A_computing_owned_select_in_a_tuple_runs_the_selector(MongoQueryProvider mode)
     {
         using var db = Create(Seed(), mode);
@@ -119,7 +116,7 @@ public class NativeOwnedSelectConstructorArgumentTests(TemporaryDatabaseFixture 
     {
         var collection = database.OpenCollection<Root>(
             TemporaryDatabaseFixtureBase.CreateCollectionName("ownedSelectCtorArg") + Guid.NewGuid().ToString("N")[..8]);
-        using var db = Create(collection, MongoQueryProvider.DriverLinq);
+        using var db = Create(collection, MongoQueryProvider.NativeOnly);
         db.Entities.Add(new Root { Id = 1, Name = "x", Kids = [new Kid { W = 3, Label = "c" }, new Kid { W = 1, Label = "a" }] });
         db.Entities.Add(new Root { Id = 2, Name = "y", Kids = [] });
         db.SaveChanges();

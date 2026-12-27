@@ -33,9 +33,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// slice 1. Hand-computed over raw seeds, including a customer with no orders (the empty group) and orders whose
 /// customer is dangling or null (never counted).
 /// <para>
-/// <see cref="MongoQueryProvider.NativeOnly"/> and <see cref="MongoQueryProvider.Native"/> must answer exactly. The explicit
-/// <see cref="MongoQueryProvider.DriverLinq"/> leg may answer correctly or refuse loudly, never answer wrongly: the driver-LINQ
-/// bridge does not implement these leaves yet.
+/// <see cref="MongoQueryProvider.NativeOnly"/> and <see cref="MongoQueryProvider.Native"/> must answer exactly.
 /// </para>
 /// </summary>
 public class NativeReferencedCollectionAggregateTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
@@ -88,27 +86,11 @@ public class NativeReferencedCollectionAggregateTests(TemporaryDatabaseFixture d
     private void Assert3<T>(Func<Ctx, IQueryable<T>> query, Func<T, string> format, List<string> expected)
     {
         var names = Seed();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
             using var db = Create(names, mode);
-            List<string>? rows = null;
-            try
-            {
-                rows = query(db).AsEnumerable().Select(format).OrderBy(s => s).ToList();
-            }
-            catch (Exception) when (mode == MongoQueryProvider.DriverLinq)
-            {
-                // The bridge may refuse these leaves for now (never answer wrongly).
-            }
-
-            if (rows is not null)
-            {
-                Assert.True(expected.SequenceEqual(rows), $"{mode} returned [{string.Join(", ", rows)}], expected [{string.Join(", ", expected)}]");
-            }
-            else
-            {
-                Assert.Equal(MongoQueryProvider.DriverLinq, mode);
-            }
+            var rows = query(db).AsEnumerable().Select(format).OrderBy(s => s).ToList();
+            Assert.True(expected.SequenceEqual(rows), $"{mode} returned [{string.Join(", ", rows)}], expected [{string.Join(", ", expected)}]");
         }
     }
 

@@ -19,6 +19,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 using MongoDB.EntityFrameworkCore.Infrastructure;
+using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -236,27 +237,6 @@ public class ComputedValueBesideEntityTests(TemporaryDatabaseFixture database) :
     }
 
     [Theory]
-    [MemberData(nameof(ShapeNames))]
-    public void DriverLinq_throws_rather_than_return_other_rows(string shape)
-    {
-        var (query, expected) = Shapes[shape];
-        var (orders, customers) = Data(linked: true);
-        using var db = Create(MongoQueryProvider.DriverLinq, Seed(), QueryTrackingBehavior.NoTracking);
-
-        List<string> rows;
-        try
-        {
-            rows = query(db).ToList();
-        }
-        catch (Exception e) when (e is InvalidOperationException or NotSupportedException)
-        {
-            return;
-        }
-
-        Assert.Equal(expected(orders, customers), rows);
-    }
-
-    [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
     public void An_operator_that_needs_the_fallback_is_refused(MongoQueryProvider mode)
@@ -269,18 +249,17 @@ public class ComputedValueBesideEntityTests(TemporaryDatabaseFixture database) :
         Assert.ThrowsAny<Exception>(() => db.Orders.Select(o => new { o, V = o.Customer!.Rank > 1 }).Distinct().ToList());
     }
 
-    // The filter isn't translated natively, so the driver runs the query and the shaper computes the value from the whole document, as before.
+    // Neither the string.IsNullOrWhiteSpace filter nor Distinct over a collection and its count is translated.
     [Fact]
-    public void An_operator_ahead_of_the_Select_or_one_that_reads_its_rows_can_still_need_the_fallback()
+    public void A_computed_value_beside_an_entity_is_refused_where_the_query_is_not_translated()
     {
-        using var db = Create(MongoQueryProvider.Native, Seed(), QueryTrackingBehavior.NoTracking);
+        using var db = Create(MongoQueryProvider.NativeOnly, Seed(), QueryTrackingBehavior.NoTracking);
         var orders = db.Orders.Where(o => !string.IsNullOrWhiteSpace(o.Label)).OrderBy(o => o.Id);
 
-        Assert.Equal(["[a2,b3]2", "[c4]1", "[]0", "[]0", "[]0"], orders.Select(o => new { o.Lines, N = o.Lines.Count }).ToList().Select(x => Show(x.Lines) + x.N));
-        Assert.Equal(["Rome120", "null40", "Bern260", "null80", "null100"],
-            orders.Select(o => new { o.Ship, Twice = o.Total * 2 }).ToList().Select(x => Show(x.Ship) + x.Twice));
-        Assert.Equal(["[]0", "[a2,b3]2", "[c4]1"],
-            db.Orders.Where(o => o.Id < 4).Select(o => new { o.Lines, N = o.Lines.Count }).Distinct().ToList().Select(x => Show(x.Lines) + x.N).Order(StringComparer.Ordinal));
+        Assert.Throws<NativeTranslationNotSupportedException>(() => orders.Select(o => new { o.Lines, N = o.Lines.Count }).ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(() => orders.Select(o => new { o.Ship, Twice = o.Total * 2 }).ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(
+            () => db.Orders.Where(o => o.Id < 4).Select(o => new { o.Lines, N = o.Lines.Count }).Distinct().ToList());
     }
 
     private Db Create(MongoQueryProvider mode, string suffix, QueryTrackingBehavior tracking = QueryTrackingBehavior.TrackAll)

@@ -181,14 +181,12 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
         Assert.Equal(reference, native);
     }
 
-    // Server-side date arithmetic over a Local-kind property (EF-459): NativeOnly declines, and Native / DriverLinq both
-    // fail loudly (the driver-LINQ fallback refuses it too) rather than return a UTC-evaluated, wrong answer.
+    // Server-side date arithmetic over a Local-kind property (EF-459) is refused rather than answered with a
+    // UTC-evaluated, wrong value.
     private void AssertDeclinesLoudly(Func<IQueryable<Order>, IQueryable<Owner>, List<string>> query)
     {
         var seed = Seed();
         Assert.Throws<NativeTranslationNotSupportedException>(() => Execute(seed, MongoQueryProvider.NativeOnly, query));
-        Assert.Contains("Local", Assert.Throws<InvalidOperationException>(() => Execute(seed, MongoQueryProvider.Native, query)).Message);
-        Assert.Contains("Local", Assert.Throws<InvalidOperationException>(() => Execute(seed, MongoQueryProvider.DriverLinq, query)).Message);
     }
 
     // The same in a final Select: the client evaluates it over the Local-kind value.
@@ -199,7 +197,6 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
         Assert.NotEmpty(reference);
         Assert.Equal(reference, Execute(seed, MongoQueryProvider.NativeOnly, query));
         Assert.Equal(reference, Execute(seed, MongoQueryProvider.Native, query));
-        Assert.Contains("Local", Assert.Throws<InvalidOperationException>(() => Execute(seed, MongoQueryProvider.DriverLinq, query)).Message);
     }
 
     private void AssertDeclines(Func<IQueryable<Order>, IQueryable<Owner>, List<string>> query)
@@ -457,8 +454,7 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
     [Fact]
     public void Correlated_reducer_leaf_reads_back_with_the_property_kind()
     {
-        // No driver-LINQ oracle for a correlated reducer leaf (it hard-fails there), so NativeOnly is compared with the
-        // tracked-entity reference only.
+        // NativeOnly is compared with the tracked-entity reference.
         Func<IQueryable<Order>, IQueryable<Owner>, List<string>> query = (_, w) =>
         [
             ..w.Select(x => new { x.Name, D = x.Orders.OrderByDescending(o => o.LocalDate).FirstOrDefault()!.LocalDate })
@@ -528,7 +524,7 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
         => AssertEvaluatedOnTheClient((q, _) => q.Select(o => new { D = o.LocalDate.Date }).AsEnumerable().Select(x => F(x.D)).ToList());
 
     // The server computes TimeOfDay from the UTC instant, where C# reads the Local-kind value's local time of day
-    // (EF-459): the client evaluates it, and driver-LINQ refuses it like the other Local-kind date parts.
+    // (EF-459): the client evaluates it, like the other Local-kind date parts.
     [Fact]
     public void TimeOfDay_projection_over_a_local_kind_property_is_local()
         => AssertEvaluatedOnTheClient((q, _) => q.Select(o => new { T = o.LocalDate.TimeOfDay }).AsEnumerable().Select(x => x.T.Ticks.ToString()).ToList());
@@ -607,7 +603,6 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
                 .AsEnumerable().Select(x => x.Name).ToList();
 
         Assert.Throws<NativeTranslationNotSupportedException>(() => Execute(seed, MongoQueryProvider.NativeOnly, query));
-        Assert.Throws<InvalidOperationException>(() => Execute(seed, MongoQueryProvider.Native, query));
     }
 
     [Fact]
@@ -689,25 +684,21 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
     private static Func<IQueryable<Order>, List<string>> LocalShape(string name)
         => DatePartShapes.Single(s => s.Name == name).Local;
 
-    // Correct answer or a loud InvalidOperationException, never a wrong answer; and the chosen outcome is pinned to a throw.
+    // Correct answer or a loud refusal, never a wrong answer.
     [Theory]
     [MemberData(nameof(LocalShapeNames))]
-    public void Date_part_over_a_local_kind_property_is_correct_or_loud_in_every_mode(string shape)
+    public void Date_part_over_a_local_kind_property_is_correct_or_loud(string shape)
     {
-        // AddDays in a projection already declines to driver-LINQ, which has its own (separate) behaviour.
         var seed = Seed();
         var query = LocalShape(shape);
         var reference = Sorted(Reference(seed, (o, _) => query(o)));
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        try
         {
-            try
-            {
-                Assert.Equal(reference, Execute(seed, mode, (o, _) => query(o)));
-            }
-            catch (InvalidOperationException)
-            {
-            }
+            Assert.Equal(reference, Execute(seed, MongoQueryProvider.NativeOnly, (o, _) => query(o)));
+        }
+        catch (NativeTranslationNotSupportedException)
+        {
         }
     }
 
@@ -715,7 +706,7 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
     private static readonly HashSet<string> EvaluatedOnTheClient =
         ["Select_Hour", "Select_Date", "Select_Year_Month_Day", "Select_AddDays", "Nullable_Hour", "Navigation_Hour", "Anonymous_Select_Hour", "Owned_Hour"];
 
-    // The outcome this fix chooses (D2): decline, not render. The client evaluates a final Select; for the others, Native falls back to driver-LINQ, which throws.
+    // The outcome this fix chooses (D2): decline, not render. The client evaluates a final Select; the others are refused.
     [Theory]
     [MemberData(nameof(LocalShapeNames))]
     public void Date_part_over_a_local_kind_property_is_local_in_a_final_Select_and_throws_elsewhere(string shape)
@@ -728,10 +719,6 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
             return;
         }
 
-        var ex = Assert.Throws<InvalidOperationException>(() => Execute(seed, MongoQueryProvider.Native, (o, _) => query(o)));
-        Assert.Contains("Local", ex.Message);
-        ex = Assert.Throws<InvalidOperationException>(() => Execute(seed, MongoQueryProvider.DriverLinq, (o, _) => query(o)));
-        Assert.Contains("Local", ex.Message);
         Assert.Throws<NativeTranslationNotSupportedException>(() => Execute(seed, MongoQueryProvider.NativeOnly, (o, _) => query(o)));
     }
 
@@ -773,29 +760,25 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
         var seed = Seed();
         var query = ServerSideDateParts[name];
         var reference = Reference(seed, query);
-        var outcomes = new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq }.Select(mode =>
+        string outcome;
+        try
         {
-            try
-            {
-                var rows = Execute(seed, mode, query);
-                return rows.SequenceEqual(reference) ? "answered" : $"WRONG [{string.Join(",", rows)}] expected [{string.Join(",", reference)}]";
-            }
-            catch (Exception e)
-            {
-                return e is NativeTranslationNotSupportedException or InvalidOperationException ? "refused" : e.GetType().Name + ": " + e.Message;
-            }
-        }).ToList();
+            var rows = Execute(seed, MongoQueryProvider.NativeOnly, query);
+            outcome = rows.SequenceEqual(reference) ? "answered" : $"WRONG [{string.Join(",", rows)}] expected [{string.Join(",", reference)}]";
+        }
+        catch (Exception e)
+        {
+            outcome = e is NativeTranslationNotSupportedException or InvalidOperationException ? "refused" : e.GetType().Name + ": " + e.Message;
+        }
 
         // Only a value of the final Select can be left to the client.
-        string[] expected = name == "conditional on the part" ? ["answered", "answered", "refused"] : ["refused", "refused", "refused"];
-        Assert.Equal(expected, outcomes);
+        Assert.Equal(name == "conditional on the part" ? "answered" : "refused", outcome);
     }
 
 #if !EF8
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Bulk_operations_refuse_a_date_part_over_a_local_kind_property(MongoQueryProvider mode)
     {
         var seed = Seed();
@@ -819,15 +802,14 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
         Assert.Equal(reference, native);
     }
 
-    // A grouped Hour projection is driver-LINQ only (never native); it must still work for a Utc-kind key.
+    // A grouped Hour projection has no native translation, even over a Utc-kind key.
     [Fact]
-    public void Group_key_date_part_over_a_utc_kind_property_still_works()
+    public void Group_key_date_part_over_a_utc_kind_property_is_refused()
     {
         var seed = Seed();
         var query = DatePartShapes.Single(s => s.Name == "GroupKey_Hour").Utc;
-        var reference = Reference(seed, (o, _) => query(o));
-        Assert.Equal(reference, Execute(seed, MongoQueryProvider.Native, (o, _) => query(o)));
-        Assert.Equal(reference, Execute(seed, MongoQueryProvider.DriverLinq, (o, _) => query(o)));
+        Assert.Throws<NativeTranslationNotSupportedException>(
+            () => Execute(seed, MongoQueryProvider.NativeOnly, (o, _) => query(o)));
     }
 
     [Fact]

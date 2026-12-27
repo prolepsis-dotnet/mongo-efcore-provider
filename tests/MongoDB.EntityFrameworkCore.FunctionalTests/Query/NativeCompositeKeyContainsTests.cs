@@ -92,7 +92,7 @@ public class NativeCompositeKeyContainsTests(TemporaryDatabaseFixture database) 
     public void One_compiled_plan_serves_lists_of_different_lengths()
     {
         var collection = Seed();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
             // ONE context: both runs must hit the same compiled query for the clause array to be built per execution.
             using var db = Create(collection, mode);
@@ -121,7 +121,7 @@ public class NativeCompositeKeyContainsTests(TemporaryDatabaseFixture database) 
         var typed = database.OpenCollection<WideDoc>(name);
         var g1 = Guid.NewGuid();
         var g2 = Guid.NewGuid();
-        using (var seed = CreateWide(typed, MongoQueryProvider.DriverLinq))
+        using (var seed = CreateWide(typed, MongoQueryProvider.NativeOnly))
         {
             seed.Entities.AddRange(
                 new WideDoc { Key1 = g1, Key2 = Tier.Low, Label = "g1-low" },
@@ -168,7 +168,7 @@ public class NativeCompositeKeyContainsTests(TemporaryDatabaseFixture database) 
     {
         var name = TemporaryDatabaseFixtureBase.CreateCollectionName("compkeys") + Guid.NewGuid().ToString("N")[..8];
         var typed = database.OpenCollection<Doc>(name);
-        using var db = Create(typed, MongoQueryProvider.DriverLinq);
+        using var db = Create(typed, MongoQueryProvider.NativeOnly);
         db.Entities.AddRange(
             new Doc { Key1 = "one", Key2 = 1, Label = "one" },
             new Doc { Key1 = "two", Key2 = 2, Label = "two2" },

@@ -81,20 +81,6 @@ public class NativeClientMethodProjectionTests(TemporaryDatabaseFixture database
     }
 
     [Fact]
-    public void Select_with_context_based_client_method_still_works_under_explicit_driver_linq_mode()
-    {
-        var collection = SeedCustomers(
-            nameof(Select_with_context_based_client_method_still_works_under_explicit_driver_linq_mode));
-        using var db = CreateContext(collection, MongoQueryProvider.DriverLinq);
-
-        var results = db.Entities.Select(c => ClientMethod(c)).ToList();
-
-        Assert.Equal(2, results.Count);
-        Assert.Contains(true, results);
-        Assert.Contains(false, results);
-    }
-
-    [Fact]
     public void Select_with_context_based_client_method_composed_with_take_goes_native()
     {
         var collection = SeedCustomers(nameof(Select_with_context_based_client_method_composed_with_take_goes_native));

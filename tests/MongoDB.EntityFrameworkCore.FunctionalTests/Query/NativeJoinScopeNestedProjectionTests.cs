@@ -86,7 +86,7 @@ public class NativeJoinScopeNestedProjectionTests(TemporaryDatabaseFixture datab
         // A dangling FK: never inserted, so the $lookup runs and finds no match (unlike a null CustomerId).
         var danglingCustomerId = ObjectId.GenerateNewId();
 
-        using (var seed = new JoinScopeDbContext(database, ordersName, customersName, MongoQueryProvider.DriverLinq))
+        using (var seed = new JoinScopeDbContext(database, ordersName, customersName, MongoQueryProvider.NativeOnly))
         {
             seed.Set<Customer>().Add(new Customer { Id = matchedCustomerId, Name = "Alfreds" });
             seed.Set<Order>().AddRange(
@@ -228,7 +228,7 @@ public class NativeJoinScopeNestedProjectionTests(TemporaryDatabaseFixture datab
     {
         var (ordersName, customersName) = CreateCollectionNames(testName);
         var customerId = ObjectId.GenerateNewId();
-        using var seed = new JoinScopeDbContext(database, ordersName, customersName, MongoQueryProvider.DriverLinq);
+        using var seed = new JoinScopeDbContext(database, ordersName, customersName, MongoQueryProvider.NativeOnly);
         seed.Set<Customer>().Add(new Customer { Id = customerId, Name = "Alfreds", Rank = 7 });
         seed.Set<Order>().AddRange(
             new Order { Id = ObjectId.GenerateNewId(), OrderNo = 1, CustomerId = customerId },

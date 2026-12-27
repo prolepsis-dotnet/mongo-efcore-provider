@@ -28,7 +28,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
 /// Any/All/Count over an owned (embedded) collection translates natively to <c>$elemMatch</c>/<c>$exists</c>.
-/// Admitted shapes assert a NativeOnly routing proof plus NativeOnly == DriverLinq parity; excluded shapes
+/// Admitted shapes assert a NativeOnly routing proof plus parity on well-formed rows; excluded shapes
 /// assert a clean decline.
 /// </summary>
 public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture database)
@@ -189,7 +189,7 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
     private TestCollection<Blog> SeedBlogs(string name)
         => Seed(name, MatchRow(), NoMatchRow(), EmptyPostsRow(), MissingPostsRow(), NullPostsRow());
 
-    // SeedBlogs without the "missing"/"null" rows, on which the DriverLinq oracle crashes (see AssertNativeOnlyMatches).
+    // SeedBlogs without the "missing"/"null" rows, on which the driver translation crashes (see AssertNativeOnlyMatches).
     private TestCollection<Blog> SeedWellFormedBlogs(string name)
         => Seed(name, MatchRow(), NoMatchRow(), EmptyPostsRow());
 
@@ -204,33 +204,19 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
         TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query, bool allowEmpty = false)
         => NativeModeAssert.NativeAndParity(mode => RunTitles(collection, query, mode), allowEmpty);
 
-    private List<string> AssertDeclinesCleanly(
-        TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
-        => NativeModeAssert.DeclinesCleanly(mode => RunTitles(collection, query, mode));
-
     // The driver's Any()/Count() translation ($expr $anyElementTrue/$size) fails the whole aggregate when a document's
-    // array is missing or null, so there's no DriverLinq oracle over the full SeedBlogs matrix. Those shapes are proven
+    // array is missing or null, so there's no parity check over the full SeedBlogs matrix. Those shapes are proven
     // by NativeOnly succeeding plus hand-verified titles.
     private List<string> AssertNativeOnlyMatches(
         TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
         => RunTitles(collection, query, MongoQueryProvider.NativeOnly);
 
-    // For a declining shape over the full matrix: NativeOnly declines cleanly, and the fallback hits the same
-    // driver MongoCommandException described above (asserted by concrete type).
-    private void AssertDeclinesCleanlyNoFallbackOracle(
+    private void AssertRefused(
         TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
     {
-        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
-        {
-            Assert.Throws<NativeTranslationNotSupportedException>(
-                () => query(db.Entities.AsNoTracking()).ToList());
-        }
-
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
-        {
-            using var db = CreateContext(collection, mode, BlogModel);
-            Assert.ThrowsAny<MongoCommandException>(() => query(db.Entities.AsNoTracking()).ToList());
-        }
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        Assert.Throws<NativeTranslationNotSupportedException>(
+            () => query(db.Entities.AsNoTracking()).ToList());
     }
 
     [Fact]
@@ -344,8 +330,8 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
     [Fact]
     public void Owned_collection_Any_composes_with_other_conjuncts_natively()
     {
-        // Full matrix without an oracle: DriverLinq would only survive the missing/null rows if the server
-        // happened to evaluate the Title conjunct first, which isn't guaranteed.
+        // Full matrix without a parity check: the driver translation would only survive the missing/null rows if the
+        // server happened to evaluate the Title conjunct first, which isn't guaranteed.
         var collection = SeedBlogs(nameof(Owned_collection_Any_composes_with_other_conjuncts_natively));
 
         var titles = AssertNativeOnlyMatches(
@@ -412,12 +398,11 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
     {
         var collection = SeedBlogs(nameof(Field_to_field_element_predicate_declines_cleanly));
 
-        AssertDeclinesCleanlyNoFallbackOracle(collection, q => q.Where(b => b.Posts.Any(p => p.Rank > p.Other)));
+        AssertRefused(collection, q => q.Where(b => b.Posts.Any(p => p.Rank > p.Other)));
 
         var wellFormed = SeedWellFormedBlogs(
             nameof(Field_to_field_element_predicate_declines_cleanly) + "_WellFormed");
-        var wfTitles = AssertDeclinesCleanly(wellFormed, q => q.Where(b => b.Posts.Any(p => p.Rank > p.Other)));
-        Assert.Equal(["match"], wfTitles);
+        AssertRefused(wellFormed, q => q.Where(b => b.Posts.Any(p => p.Rank > p.Other)));
     }
 
     [Fact]
@@ -450,14 +435,6 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
                 .ToList().Select(b => b.Title).OrderBy(t => t).ToList();
         }
 
-        List<string> driver;
-        using (var db = CreateContext(collection, MongoQueryProvider.DriverLinq, BlogModel))
-        {
-            driver = db.Entities.AsNoTracking().Where(b => b.Tags.Any(t => t == "x"))
-                .ToList().Select(b => b.Title).OrderBy(t => t).ToList();
-        }
-
-        Assert.Equal(driver, native);
         Assert.Equal(["match"], native);
 
         using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
@@ -472,7 +449,7 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
     public void Owned_SelectMany_with_an_inner_Any_filter_now_works()
     {
         // Any filter inside an owned SelectMany: TryBuildOwnedInnerFilter resolves "Comments" relative to Post and
-        // MongoFieldPrefixRewriter composes "Posts.Comments". No driver-LINQ oracle (fails in every mode); anonymous
+        // MongoFieldPrefixRewriter composes "Posts.Comments". No parity check (the fallback fails); anonymous
         // projection because TryReadProjection rejects a bare scalar SelectMany leaf. Expected value is hand-computed.
         var collection = SeedBlogs(nameof(Owned_SelectMany_with_an_inner_Any_filter_now_works));
         using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);

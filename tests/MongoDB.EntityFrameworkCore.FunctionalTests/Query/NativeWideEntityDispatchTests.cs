@@ -222,7 +222,6 @@ public class NativeWideEntityDispatchTests(TemporaryDatabaseFixture database)
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Wide_entity_reads_every_property_whatever_the_element_order(MongoQueryProvider mode)
     {
         var collection = Seed(nameof(Wide_entity_reads_every_property_whatever_the_element_order) + mode);

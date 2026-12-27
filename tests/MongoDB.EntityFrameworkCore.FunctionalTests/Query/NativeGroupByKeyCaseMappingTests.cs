@@ -50,7 +50,7 @@ public class NativeGroupByKeyCaseMappingTests(TemporaryDatabaseFixture database)
     }
 
     public static TheoryData<string> AllModes
-        => [nameof(MongoQueryProvider.DriverLinq), nameof(MongoQueryProvider.Native), nameof(MongoQueryProvider.NativeOnly)];
+        => [nameof(MongoQueryProvider.Native), nameof(MongoQueryProvider.NativeOnly)];
 
     private static readonly string[] UpperKeyCounts = ["<null>:2", "ABC:1", "ÉCOLE:1"];
 
@@ -59,7 +59,7 @@ public class NativeGroupByKeyCaseMappingTests(TemporaryDatabaseFixture database)
     public void KeyValuePair_over_a_case_mapped_key(string mode)
         => AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new KeyValuePair<string, int>(g.Key!.ToUpper(), g.Count()))
                 .AsEnumerable().Select(x => Show(x.Key) + ":" + x.Value),
-            UpperKeyCounts, Native);
+            UpperKeyCounts, Everywhere);
 
     [Theory]
     [MemberData(nameof(AllModes))]
@@ -67,10 +67,10 @@ public class NativeGroupByKeyCaseMappingTests(TemporaryDatabaseFixture database)
     {
         AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToUpper(), C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.C),
-            UpperKeyCounts, Native);
+            UpperKeyCounts, Everywhere);
         AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new GroupDto { K = g.Key!.ToUpper(), C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.C),
-            UpperKeyCounts, Native);
+            UpperKeyCounts, Everywhere);
     }
 
     // Only nullable members: read off anything but the $group output (whole documents), each would silently be null.
@@ -79,7 +79,7 @@ public class NativeGroupByKeyCaseMappingTests(TemporaryDatabaseFixture database)
     public void Only_nullable_members_beside_a_case_mapped_key(string mode)
         => AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToUpper(), M = g.Max(x => x.S) })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + Show(x.M)),
-            ["<null>:<null>", "ABC:Abc", "ÉCOLE:école"], Native);
+            ["<null>:<null>", "ABC:Abc", "ÉCOLE:école"], Everywhere);
 
     [Theory]
     [MemberData(nameof(AllModes))]
@@ -87,16 +87,16 @@ public class NativeGroupByKeyCaseMappingTests(TemporaryDatabaseFixture database)
     {
         AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToLower(), C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.C),
-            ["<null>:2", "abc:1", "école:1"], Native);
+            ["<null>:2", "abc:1", "école:1"], Everywhere);
         AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToUpperInvariant(), C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.C),
-            UpperKeyCounts, Native);
+            UpperKeyCounts, Everywhere);
         AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToLowerInvariant(), C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.C),
-            ["<null>:2", "abc:1", "école:1"], Native);
+            ["<null>:2", "abc:1", "école:1"], Everywhere);
         AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToLower().ToUpper(), R = g.Key, C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + Show(x.R) + ":" + x.C),
-            ["<null>:<null>:2", "ABC:Abc:1", "ÉCOLE:école:1"], Native);
+            ["<null>:<null>:2", "ABC:Abc:1", "ÉCOLE:école:1"], Everywhere);
     }
 
     [Theory]
@@ -104,7 +104,7 @@ public class NativeGroupByKeyCaseMappingTests(TemporaryDatabaseFixture database)
     public void Case_mapped_composite_key_member(string mode)
         => AssertGroups(mode, q => q.GroupBy(x => new { A = x.S, x.N }).Select(g => new { K = g.Key.A!.ToUpper(), g.Key.N, C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.N + ":" + x.C),
-            ["<null>:2:2", "ABC:1:1", "ÉCOLE:1:1"], Native);
+            ["<null>:2:2", "ABC:1:1", "ÉCOLE:1:1"], Everywhere);
 
     [Theory]
     [MemberData(nameof(AllModes))]
@@ -112,10 +112,10 @@ public class NativeGroupByKeyCaseMappingTests(TemporaryDatabaseFixture database)
     {
         AssertGroups(mode, q => q.GroupBy(x => x.N).Select(g => new { g.Key, M = g.Max(x => x.S)!.ToUpper() })
                 .AsEnumerable().Select(x => x.Key + ":" + Show(x.M)),
-            ["1:ÉCOLE", "2:<null>"], Native);
+            ["1:ÉCOLE", "2:<null>"], Everywhere);
         AssertGroups(mode, q => q.GroupBy(x => x.N).Select(g => g.Min(x => x.S)!.ToLower())
                 .AsEnumerable().Select(Show),
-            ["<null>", "abc"], Native);
+            ["<null>", "abc"], Everywhere);
     }
 
     [Theory]
@@ -123,7 +123,7 @@ public class NativeGroupByKeyCaseMappingTests(TemporaryDatabaseFixture database)
     public void Element_selector_overload(string mode)
         => AssertGroups(mode, q => q.GroupBy(x => x.S, x => x.N).Select(g => new { K = g.Key!.ToUpper(), T = g.Sum() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.T),
-            ["<null>:4", "ABC:1", "ÉCOLE:1"], Native);
+            ["<null>:4", "ABC:1", "ÉCOLE:1"], Everywhere);
 
     // Not native (TranslateGroupBy declines a result selector), so loud; without a case mapping this overload fails
     // translation in every mode anyway.
@@ -139,13 +139,13 @@ public class NativeGroupByKeyCaseMappingTests(TemporaryDatabaseFixture database)
     public void After_a_Where(string mode)
         => AssertGroups(mode, q => q.Where(x => x.Label != "value").GroupBy(x => x.S).Select(g => new { K = g.Key!.ToUpper(), C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.C),
-            ["<null>:2", "ÉCOLE:1"], Native);
+            ["<null>:2", "ÉCOLE:1"], Everywhere);
 
     [Theory]
     [MemberData(nameof(AllModes))]
     public void Bare_mapped_key(string mode)
         => AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => g.Key!.ToUpper()).AsEnumerable().Select(Show),
-            ["<null>", "ABC", "ÉCOLE"], Native);
+            ["<null>", "ABC", "ÉCOLE"], Everywhere);
 
     // Loud in every mode: nothing can read the mapped value server-side, and the driver would compute it with $toUpper.
     [Theory]
@@ -163,16 +163,16 @@ public class NativeGroupByKeyCaseMappingTests(TemporaryDatabaseFixture database)
     }
 
     // A case mapping that isn't the whole projected member: native declines (it never emits $toUpper/$toLower) and
-    // driver-LINQ would compute it on the server, so every mode throws. The oracle is what C# answers.
+    // the fallback would compute it on the server, so both modes throw. The oracle is what C# answers.
     [Theory]
     [MemberData(nameof(AllModes))]
     public void Case_mapping_elsewhere_in_a_grouped_query_throws(string mode)
     {
-        // A concatenation with a literal is a step of the client chain: native modes answer, with the mapping run client-side and a null key
-        // staying null (the same composition NullSourceStringFunctionTests pins); DriverLinq would compute it on the server and throws.
+        // A concatenation with a literal is a step of the client chain: both modes answer, with the mapping run client-side and a null key
+        // staying null (the same composition NullSourceStringFunctionTests pins).
         AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToUpper() + "!", C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.C),
-            ["<null>:2", "ABC!:1", "ÉCOLE!:1"], Native);
+            ["<null>:2", "ABC!:1", "ÉCOLE!:1"], Everywhere);
         // In the key selector.
         AssertGroups(mode, q => q.GroupBy(x => x.S!.ToUpper()).Select(g => new { g.Key, C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.Key) + ":" + x.C),
@@ -214,11 +214,10 @@ public class NativeGroupByKeyCaseMappingTests(TemporaryDatabaseFixture database)
         AssertGroups(mode, q => q.Where(x => x.S!.ToUpper() == x.T).GroupBy(x => x.S).Select(g => new { g.Key, C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.Key) + ":" + x.C),
             ["Abc:1", "école:1"], Loud);
-        // ...or a constant: native (a case-insensitive regex); driver-LINQ would answer it correctly too, but is declined
-        // all the same.
+        // ...or a constant: native (a case-insensitive regex).
         AssertGroups(mode, q => q.Where(x => x.S!.ToUpper() == "ÉCOLE").GroupBy(x => x.S).Select(g => new { g.Key, C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.Key) + ":" + x.C),
-            ["école:1"], Native);
+            ["école:1"], Everywhere);
         // In a Where on the ungrouped side a grouped result is combined with.
         AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new { K = g.Key })
                 .Concat(q.Where(x => x.S!.ToUpper() == x.T).Select(x => new { K = x.S }))
@@ -246,8 +245,8 @@ public class NativeGroupByKeyCaseMappingTests(TemporaryDatabaseFixture database)
         AssertGroups(mode, q => q.Where(x => x.S!.ToUpper() == "ÉCOLE").AsEnumerable().Select(x => x.Label),
             ["accent"], Everywhere);
 
-        // An ungrouped set op over a case-mapped Select isn't declined by the grouped-query gate (a known gap: on
-        // driver-LINQ it still runs $toUpper).
+        // An ungrouped set op over a case-mapped Select isn't declined by the grouped-query gate (a known gap: the
+        // driver-LINQ fallback still runs $toUpper).
         using var db = CreateContext(Seed(nameof(Ungrouped_case_mapping_is_unaffected) + mode + "SetOp"), Enum.Parse<MongoQueryProvider>(mode));
         var exception = Record.Exception(() => db.Entities.AsNoTracking().Select(x => new { K = x.S })
             .Concat(db.Entities.AsNoTracking().Select(x => new { K = (string?)x.S!.ToUpper() })).ToList());
@@ -262,11 +261,9 @@ public class NativeGroupByKeyCaseMappingTests(TemporaryDatabaseFixture database)
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.C),
             ["<null>:2", "Abc:1", "école:1"], Everywhere);
 
-    // Everywhere: every mode answers. Native: native modes answer; DriverLinq throws the case-mapping decline. Loud:
-    // DriverLinq and Native throw the case-mapping decline, NativeOnly its own.
+    // Everywhere: both modes answer. Loud: Native throws the case-mapping decline, NativeOnly its own.
     private const int Everywhere = 0;
-    private const int Native = 1;
-    private const int Loud = 2;
+    private const int Loud = 1;
 
     private static string Show(string? value) => value ?? "<null>";
 
@@ -287,7 +284,7 @@ public class NativeGroupByKeyCaseMappingTests(TemporaryDatabaseFixture database)
             return;
         }
 
-        if ((reach == Native && mode == nameof(MongoQueryProvider.DriverLinq)) || reach == Loud)
+        if (reach == Loud)
         {
             var exception = Assert.Throws<InvalidOperationException>(() => query(source).ToList());
             Assert.Contains("$toUpper/$toLower", exception.Message);

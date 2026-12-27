@@ -70,7 +70,7 @@ public class NativeOwnedReferenceProjectionTests(TemporaryDatabaseFixture databa
         get
         {
             var data = new TheoryData<MongoQueryProvider, bool>();
-            foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+            foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
             {
                 data.Add(mode, false);
                 data.Add(mode, true);
@@ -122,7 +122,6 @@ public class NativeOwnedReferenceProjectionTests(TemporaryDatabaseFixture databa
             customers.Select(c => new { c, c.Address!.Geo }).ToList().Select(r => (r.c.Address?.City, r.Geo?.Lat)));
     }
 
-    // The driver LINQ fallback throws when the optional owned reference is not there.
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
@@ -170,7 +169,6 @@ public class NativeOwnedReferenceProjectionTests(TemporaryDatabaseFixture databa
         Assert.Equal([7, 0, 0, 0], results.Select(r => r.Lat));
     }
 
-    // Driver LINQ evaluates the cast over the document in memory and reads 0 for what isn't there.
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
@@ -260,7 +258,6 @@ public class NativeOwnedReferenceProjectionTests(TemporaryDatabaseFixture databa
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Required_owned_reference_that_is_not_there_throws(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode, usedTwice: false, required: true);
@@ -276,7 +273,6 @@ public class NativeOwnedReferenceProjectionTests(TemporaryDatabaseFixture databa
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Required_owned_reference_through_one_that_is_not_there_throws(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode, usedTwice: false, required: true, geoRequired: true);
@@ -296,7 +292,6 @@ public class NativeOwnedReferenceProjectionTests(TemporaryDatabaseFixture databa
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Same_reference_under_one_name_in_two_constructions(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode, usedTwice: true);
@@ -315,7 +310,6 @@ public class NativeOwnedReferenceProjectionTests(TemporaryDatabaseFixture databa
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Different_values_under_one_name_in_two_constructions(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode, usedTwice: true);

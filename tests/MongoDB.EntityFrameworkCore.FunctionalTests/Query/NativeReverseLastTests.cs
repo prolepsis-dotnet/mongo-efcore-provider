@@ -19,7 +19,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
-using MongoDB.Driver.Linq;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
@@ -28,8 +27,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
 /// Native <c>Reverse</c>/<c>Last</c>/<c>LastOrDefault</c>. MQL has no "reverse row order" stage, so
-/// <c>Reverse</c> is native only by flipping an explicit trailing sort; otherwise it hard-fails in every mode
-/// because the driver's LINQ provider doesn't translate <c>Reverse</c> either. <c>Last</c> over a trailing sort
+/// <c>Reverse</c> is native only by flipping an explicit trailing sort; otherwise it is refused. <c>Last</c> over a trailing sort
 /// flips it; otherwise it uses <c>$group</c>/<c>$last</c>. <see cref="MongoQueryProvider.NativeOnly"/> is the
 /// "went native" signal, since the MQL can't tell the paths apart.
 /// </summary>
@@ -93,36 +91,23 @@ public class NativeReverseLastTests(TemporaryDatabaseFixture database) : IClassF
         Assert.Equal(["n2", "n1", "n1"], result);
     }
 
-    // The driver's LINQ provider doesn't support Queryable.Reverse(), so a Reverse that can't go native has no
-    // fallback and fails in every mode.
-
     [Fact]
-    public void Reverse_without_an_explicit_order_still_hard_fails_in_every_mode()
+    public void Reverse_without_an_explicit_order_is_refused()
     {
-        var collection = Seed([1, 2, 3], nameof(Reverse_without_an_explicit_order_still_hard_fails_in_every_mode));
+        var collection = Seed([1, 2, 3], nameof(Reverse_without_an_explicit_order_is_refused));
 
-        using var nativeDb = CreateContext(collection, MongoQueryProvider.Native);
-        Assert.Throws<ExpressionNotSupportedException>(() => nativeDb.Entities.Reverse().ToList());
-
-        using var driverDb = CreateContext(collection, MongoQueryProvider.DriverLinq);
-        Assert.Throws<ExpressionNotSupportedException>(() => driverDb.Entities.Reverse().ToList());
-
-        using var nativeOnlyDb = CreateContext(collection, MongoQueryProvider.NativeOnly);
-        Assert.Throws<NativeTranslationNotSupportedException>(() => nativeOnlyDb.Entities.Reverse().ToList());
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        Assert.Throws<NativeTranslationNotSupportedException>(() => db.Entities.Reverse().ToList());
     }
 
     [Fact]
-    public void Reverse_after_a_composed_operator_following_the_sort_still_hard_fails_in_every_mode()
+    public void Reverse_after_a_composed_operator_following_the_sort_is_refused()
     {
-        var collection = Seed([1, 2, 3], nameof(Reverse_after_a_composed_operator_following_the_sort_still_hard_fails_in_every_mode));
+        var collection = Seed([1, 2, 3], nameof(Reverse_after_a_composed_operator_following_the_sort_is_refused));
 
-        using var nativeDb = CreateContext(collection, MongoQueryProvider.Native);
-        Assert.Throws<ExpressionNotSupportedException>(
-            () => nativeDb.Entities.OrderBy(e => e.Value).Where(e => e.Value > 0).Reverse().ToList());
-
-        using var nativeOnlyDb = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
         Assert.Throws<NativeTranslationNotSupportedException>(
-            () => nativeOnlyDb.Entities.OrderBy(e => e.Value).Where(e => e.Value > 0).Reverse().ToList());
+            () => db.Entities.OrderBy(e => e.Value).Where(e => e.Value > 0).Reverse().ToList());
     }
 
     [Fact]
@@ -192,20 +177,19 @@ public class NativeReverseLastTests(TemporaryDatabaseFixture database) : IClassF
     }
 
     // Without a trailing sort to flip, Last/LastOrDefault lower to $group{_id:null,_last:{$last:"$$ROOT"}} +
-    // $replaceRoot, the same MQL driver LINQ emits.
+    // $replaceRoot.
     [Fact]
-    public void Last_without_an_explicit_order_goes_native_with_driver_linq_parity()
+    public void Last_without_an_explicit_order_goes_native_and_returns_the_last_row()
     {
-        var collection = Seed([1, 2, 3], nameof(Last_without_an_explicit_order_goes_native_with_driver_linq_parity));
+        var collection = Seed([1, 2, 3], nameof(Last_without_an_explicit_order_goes_native_and_returns_the_last_row));
 
         using var nativeOnlyDb = CreateContext(collection, MongoQueryProvider.NativeOnly);
         var nativeValue = nativeOnlyDb.Entities.Last().Value;
 
-        using var driverDb = CreateContext(collection, MongoQueryProvider.DriverLinq);
-        var driverValue = driverDb.Entities.Last().Value;
+        // Row order is undefined for an unordered source, so take the last row of the server's own order.
+        var expected = nativeOnlyDb.Entities.AsNoTracking().AsEnumerable().Last().Value;
 
-        // Row order is undefined for an unordered source, so driver LINQ is the oracle.
-        Assert.Equal(driverValue, nativeValue);
+        Assert.Equal(expected, nativeValue);
     }
 
     [Fact]

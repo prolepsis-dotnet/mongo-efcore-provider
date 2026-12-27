@@ -33,7 +33,6 @@ public class NativeEntityCastTests(TemporaryDatabaseFixture database) : IClassFi
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public async Task FindAsync_by_type(MongoQueryProvider mode)
     {
         await using var db = CreateContext(mode);
@@ -50,7 +49,6 @@ public class NativeEntityCastTests(TemporaryDatabaseFixture database) : IClassFi
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Upcast_loads_the_whole_entity(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode);
@@ -67,7 +65,6 @@ public class NativeEntityCastTests(TemporaryDatabaseFixture database) : IClassFi
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Downcast_is_applied_to_each_row(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode);
@@ -81,7 +78,6 @@ public class NativeEntityCastTests(TemporaryDatabaseFixture database) : IClassFi
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Cast_after_a_set_operator(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode);
@@ -96,7 +92,6 @@ public class NativeEntityCastTests(TemporaryDatabaseFixture database) : IClassFi
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Set_operator_after_a_cast_does_not_return_partial_entities(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode);
@@ -114,14 +109,11 @@ public class NativeEntityCastTests(TemporaryDatabaseFixture database) : IClassFi
         }
     }
 
-    // The fallback answers these, though a joined entity comes back once for each row: the cast must not change how it reads them.
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void Set_operator_after_a_cast_of_a_joined_entity(MongoQueryProvider mode)
+    // The set operators over a cast joined entity are refused; the cast alone reads the entity once for each row.
+    [Fact]
+    public void Set_operator_after_a_cast_of_a_joined_entity()
     {
-        using var db = CreateContext(mode);
+        using var db = CreateContext(MongoQueryProvider.NativeOnly);
         var joined = db.Set<Pet>().Join(db.Set<City>(), p => p.CityId, c => c.Id, (p, c) => new { p, c });
 
         IQueryable<object>[] queries =
@@ -132,14 +124,7 @@ public class NativeEntityCastTests(TemporaryDatabaseFixture database) : IClassFi
 
         foreach (var query in queries)
         {
-            if (mode == MongoQueryProvider.NativeOnly)
-            {
-                Assert.Throws<NativeTranslationNotSupportedException>(() => query.ToList());
-            }
-            else
-            {
-                Assert.All(query.ToList(), Assert.NotNull);
-            }
+            Assert.Throws<NativeTranslationNotSupportedException>(() => query.ToList());
         }
 
         Assert.Equal(["Oslo", "Oslo"], joined.Select(x => (object)x.c).ToList().Select(c => ((City)c).Name));
@@ -149,7 +134,6 @@ public class NativeEntityCastTests(TemporaryDatabaseFixture database) : IClassFi
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public async Task Query_filter_applies_before_the_cast(MongoQueryProvider mode)
     {
         await using (var db = CreateContext(mode, b => b.HasQueryFilter(c => c.Name != "a")))

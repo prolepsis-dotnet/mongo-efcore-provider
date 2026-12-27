@@ -28,7 +28,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
 /// Leaf spellings over an owned-then-complex chain (owned <c>Home</c> holding a <c>[ComplexType]</c> struct
-/// <c>Spot</c>). Each runs NativeOnly + Native + DriverLinq against a hand-written answer, or, where the projection
+/// <c>Spot</c>). Each runs NativeOnly + Native against a hand-written answer, or, where the projection
 /// binder can't bind a leaf (<c>MongoProjectionBindingExpressionVisitor.TranslationFailed</c>), must DECLINE (NativeOnly
 /// throws, Native falls back with the right rows): a binder failure used to become a <c>default(T)</c> read, i.e. silent
 /// null rows.
@@ -122,15 +122,13 @@ public class NativeUntranslatableLeafDeclineTests(TemporaryDatabaseFixture datab
     [Fact]
     public void Narrowing_cast_over_an_EF_Property_chain_is_evaluated_on_the_client()
     {
-        // `(float)EF.Property<double>(...)`: the server doesn't do a narrowing cast, so the client does; driver-LINQ refuses the expression.
+        // `(float)EF.Property<double>(...)`: the server doesn't do a narrowing cast, so the client does.
         var collection = Seed(nameof(Narrowing_cast_over_an_EF_Property_chain_is_evaluated_on_the_client));
         Func<IQueryable<House>, IEnumerable<float>> run = q => q.OrderBy(h => h.Title)
             .Select(h => new { V = (float)EF.Property<double>(EF.Property<Spot>(EF.Property<Home>(h, "Home"), "Spot"), "Lat") }).ToList()
             .Select(x => x.V);
         Assert.Equal([1.5f, 2.5f], Run(collection, MongoQueryProvider.NativeOnly, run));
         Assert.Equal([1.5f, 2.5f], Run(collection, MongoQueryProvider.Native, run));
-        var ex = Assert.ThrowsAny<Exception>(() => Run(collection, MongoQueryProvider.DriverLinq, run));
-        Assert.Contains("Expression not supported", ex.Message);
     }
     [Fact]
     public void EF_Property_of_an_unmapped_member_declines_and_falls_back_to_driver_linq()

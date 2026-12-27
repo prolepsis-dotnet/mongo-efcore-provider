@@ -134,7 +134,7 @@ public class ProjectedCollectionNormalizationTests(TemporaryDatabaseFixture data
     {
         var collection = Seed(nameof(Bare_count_projection_returns_zero_for_a_missing_or_null_array));
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        foreach (var mode in new[] { MongoQueryProvider.Native })
         {
             using var db = CreateContext(collection, mode, BlogModel);
 
@@ -249,7 +249,7 @@ public class ProjectedCollectionNormalizationTests(TemporaryDatabaseFixture data
     public void Projected_collection_equals_the_whole_entity_oracle_for_every_array_state()
     {
         // Cross-path agreement: the expected leg materializes whole entities and evaluates the selector client-side; the
-        // actual legs run the projection in Native and DriverLinq. Not an independent oracle (this fixture's POCOs
+        // actual leg runs the projection. Not an independent oracle (this fixture's POCOs
         // initialize collections to `[]`), so don't turn the expected leg into a projection query. The bare
         // Select(b => b.Posts) is used because Select(b => new { b.Title, b.Posts }) throws ArgumentException here: Post's
         // Comments navigation auto-include fails MatchTypes at shaper build (EF-360).
@@ -263,17 +263,14 @@ public class ProjectedCollectionNormalizationTests(TemporaryDatabaseFixture data
                 .OrderBy(b => b.Title).Select(b => b.Posts.Count).ToList();
         }
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        List<int> actual;
+        using (var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
         {
-            List<int> actual;
-            using (var db = CreateContext(collection, mode, BlogModel))
-            {
-                actual = db.Entities.AsNoTracking().OrderBy(b => b.Title)
-                    .Select(b => b.Posts).ToList()
-                    .Select(posts => posts.Count).ToList();
-            }
-
-            Assert.Equal(expected, actual);
+            actual = db.Entities.AsNoTracking().OrderBy(b => b.Title)
+                .Select(b => b.Posts).ToList()
+                .Select(posts => posts.Count).ToList();
         }
+
+        Assert.Equal(expected, actual);
     }
 }

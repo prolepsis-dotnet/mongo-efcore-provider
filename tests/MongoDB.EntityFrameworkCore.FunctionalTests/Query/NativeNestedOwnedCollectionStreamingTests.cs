@@ -30,8 +30,8 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// An owned collection whose elements own further navigations (<c>Order.Lines</c> -> <c>Meta</c> reference and <c>Discounts</c>
 /// collection) on the streaming materializer: populated, empty, null and missing arrays at each level, a missing owned reference,
-/// the synthesized ordinal keys of the nested owned entities, and tracking modes. Native and DriverLinq must agree, and the
-/// native results are also checked against hand-computed values over raw documents.
+/// the synthesized ordinal keys of the nested owned entities, and tracking modes. Results are checked against
+/// hand-computed values over raw documents.
 /// </summary>
 public class NativeNestedOwnedCollectionStreamingTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
@@ -174,23 +174,18 @@ public class NativeNestedOwnedCollectionStreamingTests(TemporaryDatabaseFixture 
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Nested_owned_collection_elements_read_every_level(MongoQueryProvider mode)
     {
         var collection = Seed(nameof(Nested_owned_collection_elements_read_every_level) + mode);
 
         using var db = CreateContext(collection, mode);
-        if (mode != MongoQueryProvider.DriverLinq)
-        {
-            AssertStreamingEligible(db);
-        }
+        AssertStreamingEligible(db);
 
         Assert.Equal(Expected, db.Entities.AsNoTracking().OrderBy(o => o.Name).ToList().Select(Describe).ToArray());
     }
 
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Nested_owned_collection_elements_read_when_tracked(MongoQueryProvider mode)
     {
         var collection = Seed(nameof(Nested_owned_collection_elements_read_when_tracked) + mode);
@@ -212,7 +207,7 @@ public class NativeNestedOwnedCollectionStreamingTests(TemporaryDatabaseFixture 
             db.Entities.AsNoTrackingWithIdentityResolution().OrderBy(o => o.Name).ToList().Select(Describe).ToArray());
     }
 
-    // The tracked owned entities' primary keys, rendered "<type>=<key values>", must be the same whichever path materialized them.
+    // The tracked owned entities' primary keys, rendered "<type>=<key values>".
     private static string[] TrackedKeys(DbContext db)
         => db.ChangeTracker.Entries()
             .Where(e => e.Metadata.IsOwned())
@@ -226,27 +221,18 @@ public class NativeNestedOwnedCollectionStreamingTests(TemporaryDatabaseFixture 
     {
         var collection = Seed(nameof(Nested_owned_entities_get_the_synthesized_ordinal_keys_of_every_enclosing_collection));
 
-        string[] native;
-        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly))
-        {
-            _ = db.Entities.Where(o => o.Name == "a-full").ToList();
-            native = TrackedKeys(db);
-        }
-
-        string[] oracle;
-        using (var db = CreateContext(collection, MongoQueryProvider.DriverLinq))
-        {
-            _ = db.Entities.Where(o => o.Name == "a-full").ToList();
-            oracle = TrackedKeys(db);
-        }
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        _ = db.Entities.Where(o => o.Name == "a-full").ToList();
 
         // s1 owns discounts 1 and 2, s2 owns discount 1, s3 owns none: a discount's key carries its line's ordinal.
-        Assert.Contains("Discount=<id>,1,1", native);
-        Assert.Contains("Discount=<id>,1,2", native);
-        Assert.Contains("Discount=<id>,2,1", native);
-        Assert.DoesNotContain("Discount=<id>,3,1", native);
-        Assert.Equal(3, native.Count(k => k.StartsWith("LineItem=", StringComparison.Ordinal)));
-        Assert.Equal(oracle, native);
+        Assert.Equal(
+            [
+                "Discount=<id>,1,1", "Discount=<id>,1,2", "Discount=<id>,2,1",
+                "LineItem=<id>,1", "LineItem=<id>,2", "LineItem=<id>,3",
+                "LineMeta=<id>,1", "LineMeta=<id>,2", "LineMeta=<id>,3",
+                "Shipping=<id>"
+            ],
+            TrackedKeys(db));
     }
 
     [Fact]
@@ -263,10 +249,9 @@ public class NativeNestedOwnedCollectionStreamingTests(TemporaryDatabaseFixture 
 
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void A_required_owned_reference_missing_from_a_collection_element_throws(MongoQueryProvider mode)
     {
-        // Pins the existing behavior of the default model (Meta required): the same InvalidOperationException from both paths.
+        // The default model has Meta required.
         var coll = database.MongoDatabase.GetCollection<BsonDocument>(UniqueCollectionName(nameof(A_required_owned_reference_missing_from_a_collection_element_throws) + mode));
         coll.InsertOne(Row("req", new BsonArray { Line("r1", 1, meta: null, discounts: new BsonArray()) }));
 
@@ -289,7 +274,6 @@ public class NativeNestedOwnedCollectionStreamingTests(TemporaryDatabaseFixture 
 
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void An_element_does_not_inherit_the_previous_elements_owned_reference_or_scalar(MongoQueryProvider mode)
     {
         // Element state is reused across iterations: a later element without Meta/Sku must not read the earlier element's values.

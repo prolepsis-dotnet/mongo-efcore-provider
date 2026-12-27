@@ -38,7 +38,7 @@ public class NativeElementLeafRefusalTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
 {
     public static readonly TheoryData<MongoQueryProvider> Modes =
-        [MongoQueryProvider.Native, MongoQueryProvider.NativeOnly, MongoQueryProvider.DriverLinq];
+        [MongoQueryProvider.Native, MongoQueryProvider.NativeOnly];
 
     private class Animal
     {

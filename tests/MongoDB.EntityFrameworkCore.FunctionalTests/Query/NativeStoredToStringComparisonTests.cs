@@ -115,7 +115,7 @@ public class NativeStoredToStringComparisonTests(TemporaryDatabaseFixture databa
     {
         var name = TemporaryDatabaseFixtureBase.CreateCollectionName("tostring") + Guid.NewGuid().ToString("N")[..8];
         var collection = database.OpenCollection<Row>(name);
-        using var db = Create(collection, MongoQueryProvider.DriverLinq);
+        using var db = Create(collection, MongoQueryProvider.NativeOnly);
         db.Entities.AddRange(
             new Row { Id = 1, G = FirstGuid, D = 1.5, E = Color.Red, Plain = FirstGuid },
             new Row { Id = 2, G = SecondGuid, D = 2.5, E = Color.Green, Plain = SecondGuid });

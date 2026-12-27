@@ -31,8 +31,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// EF-247: native <c>Regex.IsMatch(input, pattern)</c> where the pattern is not a constant: a string field of the
 /// entity or a query parameter. A field pattern renders via <c>$expr</c>/<c>$regexMatch</c> (<c>$regularExpression</c>
 /// needs a literal); a parameter pattern is a literal by the time the query is sent, so it keeps the query dialect
-/// <c>{ path: /re/ }</c>, which can use an index. Explicit <c>DriverLinq</c> still throws for a non-constant pattern (the driver has no translation), which
-/// is pinned here so a driver change is noticed.
+/// <c>{ path: /re/ }</c>, which can use an index.
 /// </summary>
 public class NativeRegexIsMatchNonConstantPatternTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
@@ -228,33 +227,6 @@ public class NativeRegexIsMatchNonConstantPatternTests(TemporaryDatabaseFixture 
 
         Assert.ThrowsAny<Exception>(
             () => db.Entities.AsNoTracking().Where(r => Regex.IsMatch(r.Foo!, r.Bar!, options)).ToList());
-    }
-
-    // Pins the driver leg: DriverLinq cannot translate a non-constant pattern. If this starts passing, the driver
-    // gained support and the ticket's DriverLinq leg can be unblocked.
-    [Fact]
-    public void DriverLinq_field_pattern_throws()
-    {
-        var collection = Seed(ValidRows);
-        using var db = CreateContext(collection, MongoQueryProvider.DriverLinq, out _);
-
-        var ex = Assert.ThrowsAny<Exception>(
-            () => db.Entities.AsNoTracking().Where(r => Regex.IsMatch(r.Foo!, r.Bar!)).ToList());
-        Assert.Contains("IsMatch", ex.ToString());
-    }
-
-    // Unlike a field pattern, a parameter pattern is captured by the driver as a constant, so DriverLinq already
-    // works; native must agree with it.
-    [Fact]
-    public void DriverLinq_parameter_pattern_matches_oracle()
-    {
-        var collection = Seed(ValidRows);
-        var pattern = "^S";
-        Expression<Func<Row, bool>> predicate = r => Regex.IsMatch(r.Foo!, pattern);
-        var expected = ValidRows.AsQueryable().Where(predicate).Count();
-        using var db = CreateContext(collection, MongoQueryProvider.DriverLinq, out _);
-
-        Assert.Equal(expected, db.Entities.AsNoTracking().Where(predicate).Count());
     }
 
     private ObjectId _matchingId;

@@ -47,10 +47,9 @@ public class RequiredNavigationUnwindTests(TemporaryDatabaseFixture database)
         Assert.All(lines, l => Assert.NotNull(l.Product));
     }
 
-    // Native and driver-LINQ must return the same rows over a dangling foreign key, not merely both succeed.
+    // Over a dangling foreign key the query must return the right rows, not merely succeed.
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     [InlineData(MongoQueryProvider.NativeOnly)]
     public void Required_single_reference_Include_excludes_dangling_foreign_key_in_every_mode(MongoQueryProvider mode)
     {

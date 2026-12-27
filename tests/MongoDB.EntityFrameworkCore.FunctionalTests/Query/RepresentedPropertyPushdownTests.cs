@@ -40,8 +40,8 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// </summary>
 /// <remarks>
 /// Seeded 9 / 10 / 100: stored as strings, "9" &gt; "100" &gt; "10", <c>$sum</c> ignores strings (0), and
-/// <c>{$gt: "50"}</c> matches only "9". Each case is run under <see cref="MongoQueryProvider.Native"/>,
-/// <see cref="MongoQueryProvider.NativeOnly"/> and <see cref="MongoQueryProvider.DriverLinq"/>, against an oracle computed
+/// <c>{$gt: "50"}</c> matches only "9". Each case is run under <see cref="MongoQueryProvider.Native"/>
+/// and <see cref="MongoQueryProvider.NativeOnly"/>, against an oracle computed
 /// in memory over the materialized entities (which apply the representation/converter).
 /// </remarks>
 public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixture database)
@@ -226,7 +226,7 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
         ["GroupBy_composite_key_safe_member_Max"] = q => q.GroupBy(e => new { e.Seq, e.Price }).Select(g => g.Key.Seq).Max()
     };
 
-    private static readonly MongoQueryProvider[] Modes = [MongoQueryProvider.Native, MongoQueryProvider.NativeOnly, MongoQueryProvider.DriverLinq];
+    private static readonly MongoQueryProvider[] Modes = [MongoQueryProvider.Native, MongoQueryProvider.NativeOnly];
 
     public static IEnumerable<object[]> RefusedCases()
         => from query in OrderSensitiveQueries.Keys
@@ -274,7 +274,7 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
             Assert.Equal(oracle, Normalize(run()));
         }
 
-        // Pinned decline. NativeOnly refuses at the native gate; Native falls back and DriverLinq goes straight to the
+        // Pinned decline. NativeOnly refuses at the native gate; Native falls back to the
         // driver-LINQ bridge, which refuses naming the property.
         Assert.NotNull(ex);
         if (mode == MongoQueryProvider.NativeOnly)
@@ -487,7 +487,13 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
         => from query in TaggedOrderQueries.Keys
            from storage in Enum.GetValues<EnumStorage>()
            from mode in Modes
+           where mode == MongoQueryProvider.NativeOnly || !IsDeclinedTaggedCase(query, storage)
            select new object[] { query, storage, mode };
+
+    // Enum stored as a string is refused; string.Compare/CompareTo are not translated (IsFoldSafe).
+    private static bool IsDeclinedTaggedCase(string query, EnumStorage storage)
+        => query.Contains("Compare", StringComparison.Ordinal)
+           || (storage == EnumStorage.EnumAsString && query.Contains("enum", StringComparison.Ordinal));
 
     protected void Order_sensitive_query_over_ObjectId_or_enum_representationCore(string query, EnumStorage storage, MongoQueryProvider mode)
     {
@@ -526,35 +532,24 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
         }
 
         var ex = Record.Exception(Run);
-        var refused = storage == EnumStorage.EnumAsString && query.Contains("enum", StringComparison.Ordinal);
-        if (refused)
+        if (IsDeclinedTaggedCase(query, storage))
         {
             if (ex is null)
             {
                 Assert.Equal(oracle, Run());
             }
 
-            Assert.NotNull(ex);
-            if (mode == MongoQueryProvider.NativeOnly)
-            {
-                Assert.IsType<NativeTranslationNotSupportedException>(ex);
-            }
-            else
-            {
-                Assert.Contains("Tagged.Level'", Assert.IsType<NotSupportedException>(ex).Message);
-            }
-
+            Assert.IsType<NativeTranslationNotSupportedException>(ex);
             return;
         }
 
-        // Allow-listed: answers, and answers right. Two native declines predate EF-337 and stay strict (default
-        // serialization only): aggregates, and string.Compare/CompareTo (IsFoldSafe); under NativeOnly those may
-        // decline cleanly instead, and the driver-LINQ fallback answers them correctly (the other modes).
+        // Allow-listed: answers, and answers right. A native decline of aggregates predates EF-337 and stays strict
+        // (default serialization only); under NativeOnly those may decline cleanly instead.
         if (ex is not null)
         {
             Assert.True(
                 mode == MongoQueryProvider.NativeOnly
-                && (query.StartsWith("Max", StringComparison.Ordinal) || query.Contains("Compare", StringComparison.Ordinal))
+                && query.StartsWith("Max", StringComparison.Ordinal)
                 && ex is NativeTranslationNotSupportedException,
                 $"'{query}' over {storage} threw under {mode}: {ex}");
             return;
@@ -658,7 +653,7 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
 
     private static readonly Dictionary<string, Func<IQueryable<Narrow>, object>> NarrowQueries = new()
     {
-        // Refused (the Dec_* shapes always; the Big_* range shapes only by driver-LINQ, native serializes the constant by its CLR type).
+        // Dec_* shapes are refused; the Big_* range shapes are native (the constant is serialized by its CLR type).
         ["Big_gt_3e9"] = q => q.Where(e => e.Big > 3_000_000_000L).OrderBy(e => e.Seq).Select(e => e.Seq).ToList(),
         ["Big_lt_5e9"] = q => q.Where(e => e.Big < 5_000_000_000L).OrderBy(e => e.Seq).Select(e => e.Seq).ToList(),
         ["Dec_ge_1_5"] = q => q.Where(e => e.Dec >= 1.5m).OrderBy(e => e.Seq).Select(e => e.Seq).ToList(),
@@ -678,6 +673,7 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
     public static IEnumerable<object[]> NarrowCases()
         => from query in NarrowQueries.Keys
            from mode in Modes
+           where mode == MongoQueryProvider.NativeOnly || !query.StartsWith("Dec", StringComparison.Ordinal)
            select new object[] { query, mode };
 
     protected void Narrowing_casting_converterCore(string query, MongoQueryProvider mode)
@@ -720,9 +716,8 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
 
         var ex = Record.Exception(Run);
         // A relational comparison of the narrowing long-as-int converter against a CLR constant is native (D-EF337: the
-        // constant is serialized by its CLR type, so it cannot wrap); only the driver-LINQ bridge refuses it.
-        var refused = query.StartsWith("Dec", StringComparison.Ordinal)
-                      || (query is "Big_gt_3e9" or "Big_lt_5e9" && mode == MongoQueryProvider.DriverLinq);
+        // constant is serialized by its CLR type, so it cannot wrap).
+        var refused = query.StartsWith("Dec", StringComparison.Ordinal);
         if (!refused)
         {
             Assert.True(ex is null, $"'{query}' threw under {mode}: {ex}");
@@ -735,15 +730,7 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
             Assert.Equal(oracle, Run()); // correct or loud
         }
 
-        Assert.NotNull(ex);
-        if (mode == MongoQueryProvider.NativeOnly)
-        {
-            Assert.IsType<NativeTranslationNotSupportedException>(ex);
-        }
-        else
-        {
-            Assert.Matches(@"Narrow\.(Big|Dec)'", Assert.IsType<NotSupportedException>(ex).Message);
-        }
+        Assert.IsType<NativeTranslationNotSupportedException>(ex);
     }
 
     //

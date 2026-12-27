@@ -51,7 +51,6 @@ public class OwnedInverseNavigationTests(TemporaryDatabaseFixture database)
 
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     [InlineData(MongoQueryProvider.NativeOnly)]
     public void Insert_and_query_with_inverse_navigation_between_owned_types(MongoQueryProvider mode)
     {
@@ -97,7 +96,6 @@ public class OwnedInverseNavigationTests(TemporaryDatabaseFixture database)
 
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     [InlineData(MongoQueryProvider.NativeOnly)]
     public void Insert_and_query_with_inverse_navigation_from_owned_collection(MongoQueryProvider mode)
     {

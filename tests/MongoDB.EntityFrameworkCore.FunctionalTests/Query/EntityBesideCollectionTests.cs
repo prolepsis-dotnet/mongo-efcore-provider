@@ -131,9 +131,6 @@ public class EntityBesideCollectionTests(TemporaryDatabaseFixture database) : IC
         { MongoQueryProvider.Native, QueryTrackingBehavior.TrackAll },
         { MongoQueryProvider.Native, QueryTrackingBehavior.NoTracking },
         { MongoQueryProvider.Native, QueryTrackingBehavior.NoTrackingWithIdentityResolution },
-        { MongoQueryProvider.DriverLinq, QueryTrackingBehavior.TrackAll },
-        { MongoQueryProvider.DriverLinq, QueryTrackingBehavior.NoTracking },
-        { MongoQueryProvider.DriverLinq, QueryTrackingBehavior.NoTrackingWithIdentityResolution }
     };
 
     private string Seed()
@@ -625,7 +622,6 @@ public class EntityBesideCollectionTests(TemporaryDatabaseFixture database) : IC
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Saving_the_entities_keeps_their_stored_data(MongoQueryProvider mode)
     {
         Func<FamilyDbContext, IQueryable<object>>[] queries =

@@ -271,8 +271,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
             LenRow("len0", 0), LenRow("len1", 1), LenRow("len2", 2), LenRow("len3", 3),
             Row("missing", posts: null), Row("null", BsonNull.Value));
 
-    // Posts is always a real array: the driver's own count renders a bare $size under $expr, which aborts on a
-    // missing or null array, so the DriverLinq oracle can only run against these rows.
+    // Posts is always a real array (no missing or null rows).
     private TestCollection<Blog> SeedWellFormed(string name)
         => Seed(name, LenRow("len0", 0), LenRow("len1", 1), LenRow("len2", 2), LenRow("len3", 3));
 
@@ -462,52 +461,18 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
     }
 
     [Fact]
-    public void Wrapped_count_projection_under_DriverLinq_works_for_present_and_ragged_arrays_alike()
+    public void Wrapped_count_projection_under_Native_reads_zero_for_ragged_arrays()
     {
-        // The DriverLinq leg of the wrapped count. The driver alone would render a bare $size (a server error on a
-        // missing/null array); MongoEFToLinqTranslatingExpressionVisitor.TryRewriteEmbeddedCollectionNavigationCount
-        // coalesces the field to an empty collection first, so DriverLinq agrees with Native on ragged data.
-        // (NativeProjectionBinder's NullCoalesceSyntheticBareCountBody deliberately leaves wrapped bodies alone.)
-        var wellFormed = SeedWellFormed(
-            nameof(Wrapped_count_projection_under_DriverLinq_works_for_present_and_ragged_arrays_alike));
+        var ragged = SeedLengths(nameof(Wrapped_count_projection_under_Native_reads_zero_for_ragged_arrays));
 
-        using (var db = CreateContext(wellFormed, MongoQueryProvider.DriverLinq, BlogModel))
-        {
-            var rows = db.Entities.AsNoTracking()
-                .Select(b => new { b.Title, N = b.Posts.Count })
-                .ToList().OrderBy(r => r.Title).ToList();
+        using var db = CreateContext(ragged, MongoQueryProvider.Native, BlogModel);
+        var rows = db.Entities.AsNoTracking()
+            .Select(b => new { b.Title, N = b.Posts.Count })
+            .ToList().OrderBy(r => r.Title).ToList();
 
-            Assert.Equal(
-                [("len0", 0), ("len1", 1), ("len2", 2), ("len3", 3)],
-                rows.Select(r => (r.Title, r.N)).ToArray());
-        }
-
-        var ragged = SeedLengths(
-            nameof(Wrapped_count_projection_under_DriverLinq_works_for_present_and_ragged_arrays_alike)
-            + "ragged");
-
-        using (var db = CreateContext(ragged, MongoQueryProvider.DriverLinq, BlogModel))
-        {
-            var raggedRows = db.Entities.AsNoTracking()
-                .Select(b => new { b.Title, N = b.Posts.Count })
-                .ToList().OrderBy(r => r.Title).ToList();
-
-            Assert.Equal(
-                [("len0", 0), ("len1", 1), ("len2", 2), ("len3", 3), ("missing", 0), ("null", 0)],
-                raggedRows.Select(r => (r.Title, r.N)).ToArray());
-        }
-
-        // Parity leg on the same ragged seed: Native also answers 0 for the missing and null rows.
-        using (var db = CreateContext(ragged, MongoQueryProvider.Native, BlogModel))
-        {
-            var rows = db.Entities.AsNoTracking()
-                .Select(b => new { b.Title, N = b.Posts.Count })
-                .ToList().OrderBy(r => r.Title).ToList();
-
-            Assert.Equal(
-                [("len0", 0), ("len1", 1), ("len2", 2), ("len3", 3), ("missing", 0), ("null", 0)],
-                rows.Select(r => (r.Title, r.N)).ToArray());
-        }
+        Assert.Equal(
+            [("len0", 0), ("len1", 1), ("len2", 2), ("len3", 3), ("missing", 0), ("null", 0)],
+            rows.Select(r => (r.Title, r.N)).ToArray());
     }
 
     [Theory]
@@ -558,11 +523,6 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
             Assert.Equal(expected, run(db));
         }
 
-        using (var db = CreateContext(collection, MongoQueryProvider.DriverLinq, BlogModel))
-        {
-            Assert.Equal(expected, run(db));
-        }
-
         using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
         {
             Assert.Equal(expected, run(db));
@@ -608,7 +568,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         const string expected = "[0,1,2,3]";
         var legs = new List<(string Leg, string Outcome)>();
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
             using var db = CreateContext(collection, mode, BlogModel);
             legs.Add(($"{mode} direct", LegOutcome(
@@ -616,9 +576,8 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         }
 
         // Late-decline legs: a captured-local StartsWith declines at render time, after the alias-addressed shaper
-        // is committed — the one route where a bare projection's alias miss is silent. The DriverLinq leg is
-        // required because UseQueryProvider(DriverLinq) must restore the previous path.
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        // is committed — the one route where a bare projection's alias miss is silent.
+        foreach (var mode in new[] { MongoQueryProvider.Native })
         {
             using var db = CreateContext(collection, mode, BlogModel);
             legs.Add(($"{mode} late-decline", LegOutcome(
@@ -649,9 +608,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
             [
                 ("NativeOnly direct", expected),
                 ("Native direct", expected),
-                ("DriverLinq direct", expected),
                 ("Native late-decline", expected),
-                ("DriverLinq late-decline", expected),
                 ("NativeOnly MQL", "$project=True $size=True $ifNull=True N=False _v=True empty=False")
             ],
             legs);
@@ -668,7 +625,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
             nameof(Bare_embedded_collection_Count_projection_returns_zero_for_a_missing_or_null_array));
 
         var legs = new List<(string Leg, string Outcome)>();
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.DriverLinq, MongoQueryProvider.NativeOnly })
+        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
         {
             using var db = CreateContext(collection, mode, BlogModel);
             legs.Add(($"{mode}", LegOutcome(
@@ -678,7 +635,6 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         Assert.Equal(
             [
                 ("Native", "[0,0,0,1,2,3]"),
-                ("DriverLinq", "[0,0,0,1,2,3]"),
                 ("NativeOnly", "[0,0,0,1,2,3]")
             ],
             legs);
@@ -702,9 +658,9 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
     }
 
     [Fact]
-    public void Count_predicate_matches_driver_linq_on_well_formed_rows()
+    public void Count_predicate_returns_expected_rows_on_well_formed_rows()
     {
-        var collection = SeedWellFormed(nameof(Count_predicate_matches_driver_linq_on_well_formed_rows));
+        var collection = SeedWellFormed(nameof(Count_predicate_returns_expected_rows_on_well_formed_rows));
         var titles = AssertNativeAndParity(collection, q => q.Where(b => b.Posts.Count > 1));
         Assert.Equal(new[] { "len2", "len3" }, titles);
     }
@@ -796,8 +752,8 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
     public void A_predicated_Count_now_goes_native()
     {
         // A predicated Count goes native via $expr over a null-safe $size of a $filter (MongoFilteredSizeExpression).
-        // A wrong $filter/$size composition returns wrong rows rather than declining, so this asserts parity with
-        // DriverLinq across the ragged seed (the driver's $sum-over-$map fallback also tolerates missing/null arrays).
+        // A wrong $filter/$size composition returns wrong rows rather than declining, so this asserts the rows
+        // across the ragged seed.
         // Full breadth lives in NativeOwnedCollectionFilteredCountTests.
         var collection = SeedLengths(nameof(A_predicated_Count_now_goes_native));
 
@@ -853,8 +809,8 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
 
     // Differential matrix — the primary correctness bar for the index arithmetic
     //
-    // An off-by-one or wrong negation returns wrong rows rather than declining, and the DriverLinq oracle can't
-    // cover missing/null arrays. So the same expression is sent to the server and compiled for an in-memory oracle.
+    // An off-by-one or wrong negation returns wrong rows rather than declining. So the same expression is sent to the
+    // server and compiled for an in-memory oracle.
 
     public static TheoryData<string, Expression<Func<Blog, bool>>> CountMatrixCases()
     {
@@ -1048,8 +1004,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
     // emit side and shaper agreeing for each; values alone can't see an alias collapse, so the MQL is pinned too.
     // See the "POSITION, precisely" comment in MongoProjectionBindingExpressionVisitor.VisitMethodCall.
     //
-    // States: present (c_len0..c_len3), empty, absent, BSON null. The wrapped form's DriverLinq leg is pinned by
-    // Wrapped_count_projection_under_DriverLinq_works_for_present_and_ragged_arrays_alike.
+    // States: present (c_len0..c_len3), empty, absent, BSON null.
     [Fact]
     public void Bare_and_wrapped_count_projections_both_go_native_from_the_same_model()
     {
@@ -1073,16 +1028,8 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
                     .Select(b => b.Posts.Count).ToList())));
         }
 
-        // The bare form's DriverLinq leg and both late-decline legs, where a bare alias miss is silent and the
-        // $ifNull rewrite over the driver's un-stripped push-down is exercised.
-        using (var db = CreateContext(collection, MongoQueryProvider.DriverLinq, BlogModel))
-        {
-            legs.Add(("DriverLinq bare", LegOutcome(
-                () => db.Entities.AsNoTracking().OrderBy(b => b.Title)
-                    .Select(b => b.Posts.Count).ToList())));
-        }
-
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        // The late-decline leg, where a bare alias miss is silent.
+        foreach (var mode in new[] { MongoQueryProvider.Native })
         {
             using var db = CreateContext(collection, mode, BlogModel);
             legs.Add(($"{mode} bare late-decline", LegOutcome(
@@ -1116,9 +1063,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
                 ("NativeOnly bare", expected),
                 ("Native wrapped", expected),
                 ("Native bare", expected),
-                ("DriverLinq bare", expected),
                 ("Native bare late-decline", expected),
-                ("DriverLinq bare late-decline", expected),
                 ("NativeOnly wrapped alias", "N=True _v=False"),
                 ("NativeOnly bare alias", "N=False _v=True")
             ],

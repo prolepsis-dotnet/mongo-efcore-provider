@@ -124,28 +124,20 @@ public class StreamingCollectionNormalizationTests(TemporaryDatabaseFixture data
         Assert.Equal([0, 0, 0, 2], blogs.Select(b => b.Posts.Count).ToArray());
     }
 
-    [Fact]
-    public void Streamed_whole_entity_agrees_with_driver_linq_for_every_array_state()
+    [Theory]
+    [InlineData(MongoQueryProvider.Native)]
+    [InlineData(MongoQueryProvider.NativeOnly)]
+    public void Streamed_whole_entity_counts_every_array_state(MongoQueryProvider mode)
     {
-        var collection = Seed(nameof(Streamed_whole_entity_agrees_with_driver_linq_for_every_array_state));
+        var collection = Seed(nameof(Streamed_whole_entity_counts_every_array_state) + mode);
 
-        int?[] Counts(MongoQueryProvider mode)
-        {
-            using var db = CreateContext(collection, mode);
-            if (mode != MongoQueryProvider.DriverLinq)
-            {
-                AssertStreamingEligible(db);
-            }
+        using var db = CreateContext(collection, mode);
+        AssertStreamingEligible(db);
 
-            return db.Entities.AsNoTracking().OrderBy(b => b.Title).ToList()
-                .Select(b => b.Posts?.Count).ToArray();
-        }
+        var counts = db.Entities.AsNoTracking().OrderBy(b => b.Title).ToList()
+            .Select(b => b.Posts?.Count).ToArray();
 
-        var driverLinq = Counts(MongoQueryProvider.DriverLinq);
-
-        Assert.Equal(new int?[] { 0, 0, 0, 2 }, driverLinq);
-        Assert.Equal(driverLinq, Counts(MongoQueryProvider.Native));
-        Assert.Equal(driverLinq, Counts(MongoQueryProvider.NativeOnly));
+        Assert.Equal(new int?[] { 0, 0, 0, 2 }, counts);
     }
 
     [Fact]

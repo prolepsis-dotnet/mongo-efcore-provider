@@ -220,7 +220,6 @@ public class CollectionIncludeFilterTests(TemporaryDatabaseFixture database) : I
     {
         { MongoQueryProvider.NativeOnly, true }, { MongoQueryProvider.NativeOnly, false },
         { MongoQueryProvider.Native, true }, { MongoQueryProvider.Native, false },
-        { MongoQueryProvider.DriverLinq, true }, { MongoQueryProvider.DriverLinq, false }
     };
 
     private string Run<T>(MongoQueryProvider mode, bool tracked, FilterModel model, Func<FilterDbContext, IQueryable<T>> query)
@@ -242,19 +241,11 @@ public class CollectionIncludeFilterTests(TemporaryDatabaseFixture database) : I
         Assert.Contains("could not be translated", exception!.Message);
     }
 
-    // The native translator applies a filter. Driver LINQ can't, and has to refuse the query.
     private void AssertFiltered<T>(
         string expected, MongoQueryProvider mode, bool tracked, FilterModel model, Func<FilterDbContext, IQueryable<T>> query)
         where T : class
     {
-        if (mode == MongoQueryProvider.DriverLinq)
-        {
-            AssertRefused(mode, tracked, model, query);
-        }
-        else
-        {
-            Assert.Equal(expected, Run(mode, tracked, model, query));
-        }
+        Assert.Equal(expected, Run(mode, tracked, model, query));
     }
 
     [Theory]
@@ -349,12 +340,6 @@ public class CollectionIncludeFilterTests(TemporaryDatabaseFixture database) : I
         var count = 1;
 
         // The count is read on each execution, which only the native renderer does.
-        if (mode == MongoQueryProvider.DriverLinq)
-        {
-            AssertRefused(mode, tracked, FilterModel.Unfiltered, db => db.Owners.Include(o => o.Kids.OrderBy(k => k.Id).Take(count)));
-            return;
-        }
-
         Assert.Equal(
             Run(mode, tracked, FilterModel.Unfiltered, db => db.Owners.Include(o => o.Kids.OrderBy(k => k.Id).Take(1))),
             Run(mode, tracked, FilterModel.Unfiltered, db => db.Owners.Include(o => o.Kids.OrderBy(k => k.Id).Take(count))));

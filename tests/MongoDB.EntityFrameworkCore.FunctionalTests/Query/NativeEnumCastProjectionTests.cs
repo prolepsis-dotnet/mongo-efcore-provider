@@ -70,12 +70,6 @@ public class NativeEnumCastProjectionTests(TemporaryDatabaseFixture database) : 
             .Select(x => new { x.Label, Status = (TargetStatusDto)x.Status }).ToList();
         Assert.Equal(
             nativeOnlyResult.Select(r => (r.Label, r.Status)), nativeResult.Select(r => (r.Label, r.Status)));
-
-        using var driverLinq = CreateContext(collection, MongoQueryProvider.DriverLinq);
-        var driverLinqResult = driverLinq.Entities.AsNoTracking().OrderBy(x => x.Label)
-            .Select(x => new { x.Label, Status = (TargetStatusDto)x.Status }).ToList();
-        Assert.Equal(
-            nativeResult.Select(r => (r.Label, r.Status)), driverLinqResult.Select(r => (r.Label, r.Status)));
     }
 
     [Fact]

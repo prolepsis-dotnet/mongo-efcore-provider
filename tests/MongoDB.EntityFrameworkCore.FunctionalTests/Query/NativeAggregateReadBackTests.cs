@@ -54,7 +54,7 @@ public class NativeAggregateReadBackTests(TemporaryDatabaseFixture database) : I
     {
         var name = TemporaryDatabaseFixtureBase.CreateCollectionName("agg") + Guid.NewGuid().ToString("N")[..8];
         var collection = database.OpenCollection<AggDoc>(name);
-        using var db = Create(collection, MongoQueryProvider.DriverLinq);
+        using var db = Create(collection, MongoQueryProvider.NativeOnly);
         db.Entities.AddRange(docs);
         db.SaveChanges();
         return collection;
@@ -127,22 +127,24 @@ public class NativeAggregateReadBackTests(TemporaryDatabaseFixture database) : I
     public void Min_over_default_TimeSpan_declines()
     {
         var collection = SeedValues();
-        NativeModeAssert.DeclinesCleanly(mode =>
+        var result = NativeModeAssert.DeclinesCleanly(mode =>
         {
             using var db = Create(collection, mode);
             return new List<string> { db.Entities.Min(e => e.Span).ToString() };
         });
+        Assert.Equal(["00:00:05"], result);
     }
 
     [Fact]
     public void Select_Max_over_default_TimeSpan_declines()
     {
         var collection = SeedValues();
-        NativeModeAssert.DeclinesCleanly(mode =>
+        var result = NativeModeAssert.DeclinesCleanly(mode =>
         {
             using var db = Create(collection, mode);
             return new List<string> { db.Entities.Select(e => e.Span).Max().ToString() };
         });
+        Assert.Equal(["00:01:00"], result);
     }
 
     private TestCollection<AggDoc> SeedOverflow()
@@ -154,7 +156,6 @@ public class NativeAggregateReadBackTests(TemporaryDatabaseFixture database) : I
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Sum_int_overflow_throws_OverflowException(MongoQueryProvider mode)
     {
         var collection = SeedOverflow();
@@ -165,7 +166,6 @@ public class NativeAggregateReadBackTests(TemporaryDatabaseFixture database) : I
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Sum_nullable_int_overflow_throws_OverflowException(MongoQueryProvider mode)
     {
         var collection = SeedOverflow();
@@ -176,7 +176,6 @@ public class NativeAggregateReadBackTests(TemporaryDatabaseFixture database) : I
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Select_Sum_int_overflow_throws_OverflowException(MongoQueryProvider mode)
     {
         var collection = SeedOverflow();
@@ -187,7 +186,6 @@ public class NativeAggregateReadBackTests(TemporaryDatabaseFixture database) : I
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Sum_long_overflow_throws_OverflowException(MongoQueryProvider mode)
     {
         var collection = SeedOverflow();
