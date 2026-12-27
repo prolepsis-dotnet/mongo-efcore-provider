@@ -326,7 +326,7 @@ public class NativeClientEvaluatedProjectionTests(TemporaryDatabaseFixture datab
     }
 
     // What the driver's join reads stays as it was: it applies the call to the value it reads.
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.DriverLinq), InlineData(MongoQueryProvider.NativeOnly)]
+    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly)]
     public void ToString_of_a_referenced_value_beside_an_owned_object(MongoQueryProvider mode)
     {
         using var db = CreateSquadContext(mode);
@@ -337,13 +337,14 @@ public class NativeClientEvaluatedProjectionTests(TemporaryDatabaseFixture datab
         Assert.Equal("a" + SomeKey, soldiers.Select(s => new { s.Home, C = "a" + s.Squad.Code.ToString() }).Single().C);
     }
 
-    // Distinct leaves the query to the driver in Native mode, which reads the value and applies the call to it.
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.DriverLinq)]
-    public void ToString_of_a_null_value_under_Distinct(MongoQueryProvider mode)
+    // The server can't apply the call, and Distinct needs its result there, so this is refused.
+    [Fact]
+    public void ToString_of_a_null_value_under_Distinct_is_refused()
     {
-        using var db = CreateSquadContext(mode);
+        using var db = CreateSquadContext(MongoQueryProvider.NativeOnly);
 
-        Assert.Equal("", db.Soldiers.AsNoTracking().Select(s => new { s.Home, A = s.Active.ToString() }).Distinct().Single().A);
+        Assert.Throws<NativeTranslationNotSupportedException>(
+            () => db.Soldiers.AsNoTracking().Select(s => new { s.Home, A = s.Active.ToString() }).Distinct().Single());
     }
 
     // The current date and time is the server's (#281), so what the server can't compute from it is refused, not evaluated here.

@@ -318,7 +318,6 @@ public class NativeElementLeafStoredValueKindsTests(TemporaryDatabaseFixture dat
     [InlineData(MongoQueryProvider.NativeOnly, true)]
     [InlineData(MongoQueryProvider.NativeOnly, false)]
     [InlineData(MongoQueryProvider.Native, true)]
-    [InlineData(MongoQueryProvider.DriverLinq, false)]
     public void Owned_collection_operators_in_selector(MongoQueryProvider mode, bool tracked)
     {
         using var db = CreateContext(nameof(Owned_collection_operators_in_selector) + mode + tracked, out var owner, mode);
@@ -377,14 +376,12 @@ public class NativeElementLeafStoredValueKindsTests(TemporaryDatabaseFixture dat
     }
 
     /// <summary>
-    /// The owned-member selectors and the elements with their owned graph are answered by the element leaf's own lookup, which has no driver-LINQ
+    /// The owned-member selectors and the elements with their owned graph are answered by the element leaf's own lookup, which has no
     /// fallback, so they give the same rows in every query mode.
     /// </summary>
     [Theory]
     [InlineData(MongoQueryProvider.Native, true)]
     [InlineData(MongoQueryProvider.Native, false)]
-    [InlineData(MongoQueryProvider.DriverLinq, true)]
-    [InlineData(MongoQueryProvider.DriverLinq, false)]
     public void Owned_members_in_selector_in_every_query_mode(MongoQueryProvider mode, bool tracked)
     {
         using var db = CreateContext(nameof(Owned_members_in_selector_in_every_query_mode) + mode + tracked, out var owner, mode);

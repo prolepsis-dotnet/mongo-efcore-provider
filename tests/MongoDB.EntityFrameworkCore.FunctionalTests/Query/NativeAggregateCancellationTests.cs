@@ -64,7 +64,6 @@ public class NativeAggregateCancellationTests(TemporaryDatabaseFixture database)
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public async Task CountAsync_with_cancelled_token_throws(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode, nameof(CountAsync_with_cancelled_token_throws) + mode);
@@ -75,7 +74,6 @@ public class NativeAggregateCancellationTests(TemporaryDatabaseFixture database)
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public async Task SumAsync_with_cancelled_token_throws(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode, nameof(SumAsync_with_cancelled_token_throws) + mode);
@@ -85,7 +83,6 @@ public class NativeAggregateCancellationTests(TemporaryDatabaseFixture database)
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public async Task AnyAsync_with_cancelled_token_throws(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode, nameof(AnyAsync_with_cancelled_token_throws) + mode);
@@ -96,7 +93,6 @@ public class NativeAggregateCancellationTests(TemporaryDatabaseFixture database)
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public async Task MaxAsync_with_cancelled_token_throws(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode, nameof(MaxAsync_with_cancelled_token_throws) + mode);
@@ -106,7 +102,6 @@ public class NativeAggregateCancellationTests(TemporaryDatabaseFixture database)
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public async Task Aggregates_with_live_token_return_values(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode, nameof(Aggregates_with_live_token_return_values) + mode);
@@ -121,7 +116,6 @@ public class NativeAggregateCancellationTests(TemporaryDatabaseFixture database)
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Sync_aggregates_return_values(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode, nameof(Sync_aggregates_return_values) + mode);

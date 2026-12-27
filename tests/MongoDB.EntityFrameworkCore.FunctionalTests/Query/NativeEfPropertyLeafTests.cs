@@ -27,8 +27,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
 /// A top-level <c>EF.Property&lt;T&gt;(param, "Name")</c> leaf resolves as a field in predicate, sort-key and
-/// projection positions. Routing is proven via <see cref="MongoQueryProvider.NativeOnly"/>, not MQL (both paths emit
-/// identical pipelines here).
+/// projection positions. Routing is proven via <see cref="MongoQueryProvider.NativeOnly"/>.
 /// </summary>
 public class NativeEfPropertyLeafTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -168,23 +167,20 @@ public class NativeEfPropertyLeafTests(TemporaryDatabaseFixture database) : ICla
     }
 
     [Fact]
-    public void Parity_with_driver_linq()
+    public void Predicate_sort_and_projection_combine()
     {
-        var collection = Seed(nameof(Parity_with_driver_linq));
+        var collection = Seed(nameof(Predicate_sort_and_projection_combine));
 
-        static object Run(SingleEntityDbContext<Item> db)
-            => db.Entities.AsNoTracking()
-                .Where(c => EF.Property<int>(c, "Rank") > 1)
-                .OrderBy(c => EF.Property<string>(c, "Title"))
-                .Select(c => new {c.Title, R = EF.Property<int>(c, "Rank")})
-                .ToList()
-                .Select(r => (r.Title, r.R))
-                .ToList();
+        using var db = CreateContext(collection, MongoQueryProvider.Native);
 
-        using var native = CreateContext(collection, MongoQueryProvider.Native);
-        using var driverLinq = CreateContext(collection, MongoQueryProvider.DriverLinq);
+        var results = db.Entities.AsNoTracking()
+            .Where(c => EF.Property<int>(c, "Rank") > 1)
+            .OrderBy(c => EF.Property<string>(c, "Title"))
+            .Select(c => new {c.Title, R = EF.Property<int>(c, "Rank")})
+            .ToList()
+            .Select(r => (r.Title, r.R));
 
-        Assert.Equal(Run(driverLinq), Run(native));
+        Assert.Equal([("b_two", 2), ("c_three", 3)], results);
     }
 
     [Fact]
@@ -224,7 +220,7 @@ public class NativeEfPropertyLeafTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedComposite(nameof(Composite_key_component_resolves_natively));
 
-        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.DriverLinq, MongoQueryProvider.NativeOnly})
+        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.NativeOnly})
         {
             using var db = CreateCompositeContext(collection, mode);
 

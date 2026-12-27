@@ -30,7 +30,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// A constructed (non-navigation) sub-entity leaf in a projection —
 /// <c>Select(b => new { Copy = new BookCopy { Id = b.Id, Title = b.Title }, b.Rank })</c> — mixed with a
-/// sibling leaf, across NativeOnly, Native and DriverLinq. See also <c>NativeOwnedReferenceWholeEntityTests</c>.
+/// sibling leaf, across NativeOnly and Native. See also <c>NativeOwnedReferenceWholeEntityTests</c>.
 /// </summary>
 public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
@@ -163,19 +163,9 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     }
 
     [Fact]
-    public void Document_construction_leaf_parity_between_native_and_driver_linq()
+    public void Document_construction_leaf_under_an_OrderBy_reads_the_seeded_values()
     {
-        var collection = SeedBooks(nameof(Document_construction_leaf_parity_between_native_and_driver_linq));
-
-        List<(string Title, string Author, int Rank)> driver;
-        using (var db = CreateContext(collection, MongoQueryProvider.DriverLinq))
-        {
-            driver = db.Entities.AsNoTracking()
-                .Select(b => new { Copy = new BookCopy { Id = b.Id, Title = b.Title, Author = b.Author }, b.Rank })
-                .OrderBy(r => r.Copy.Title)
-                .ToList()
-                .Select(r => (r.Copy.Title, r.Copy.Author, r.Rank)).ToList();
-        }
+        var collection = SeedBooks(nameof(Document_construction_leaf_under_an_OrderBy_reads_the_seeded_values));
 
         List<(string Title, string Author, int Rank)> native;
         using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly))
@@ -187,12 +177,9 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
                 .Select(r => (r.Copy.Title, r.Copy.Author, r.Rank)).ToList();
         }
 
-        Assert.Equal(driver, native);
+        Assert.Equal([("Alpha", "Ada", 3), ("Beta", "Bea", 5)], native);
     }
 
-    // The DriverLinq leg hands the shaper whole, un-projected documents, so each member must be read at its
-    // natural root-relative path, not the $project alias (see
-    // MongoMixedProjectionBindingRemovingExpressionVisitor.ReadDocumentConstructionMember).
     [Fact]
     public void Document_construction_leaf_behind_a_parameterized_where_reads_correct_values()
     {
@@ -224,19 +211,6 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
             Assert.Equal("Ada", row.Copy.Author);
             Assert.Equal(3, row.Rank);
         }
-
-        using (var driver = CreateContext(collection, MongoQueryProvider.DriverLinq))
-        {
-            var results = driver.Entities.AsNoTracking()
-                .Where(b => b.Title.StartsWith(titlePrefix))
-                .Select(b => new { Copy = new BookCopy { Id = b.Id, Title = b.Title, Author = b.Author }, b.Rank })
-                .ToList();
-
-            var row = Assert.Single(results);
-            Assert.Equal("Alpha", row.Copy.Title);
-            Assert.Equal("Ada", row.Copy.Author);
-            Assert.Equal(3, row.Rank);
-        }
     }
 
     // A computed member inside the construction means it is not a sub-document leaf: it is flattened into the enclosing
@@ -248,7 +222,7 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     {
         var collection = SeedBooks(nameof(Document_construction_leaf_with_computed_member_is_flattened_and_reads_correct_values));
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
             using var db = CreateContext(collection, mode);
             var results = db.Entities.AsNoTracking()
@@ -560,8 +534,7 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
         Assert.Equal(["USA:PAY|Alpha", "UK:REC|Receive", "DE:REC|Receive", "FR:REC|Receive"], results);
     }
 
-    // A whole-entity sibling sends explicit DriverLinq to the mixed shaper over whole documents, which reads this
-    // shaper too: the test re-evaluated client-side, the branch member read at its natural path.
+    // A wrapped ternary beside the whole entity.
     [Fact]
     public void Wrapped_ternary_beside_the_whole_entity_goes_native_with_parity()
     {

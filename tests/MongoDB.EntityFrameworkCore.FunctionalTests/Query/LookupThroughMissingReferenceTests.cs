@@ -33,7 +33,7 @@ public class LookupThroughMissingReferenceTests(TemporaryDatabaseFixture databas
     : IClassFixture<TemporaryDatabaseFixture>
 {
     public static TheoryData<MongoQueryProvider> Modes
-        => new() { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly, MongoQueryProvider.DriverLinq };
+        => new() { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly };
 
     [Theory, MemberData(nameof(Modes))]
     public void Select_reference_of_reference(MongoQueryProvider mode)
@@ -147,11 +147,11 @@ public class LookupThroughMissingReferenceTests(TemporaryDatabaseFixture databas
             .OrderBy(x => x.o.Id).Select(x => $"{x.o.Id}:{Show(x.c?.Id)}:{string.Join(",", x.Notes.Select(n => n.Id).Order())}"));
     }
 
-    // These have no translation in any mode. One that is added has to return the same rows as the navigations above.
-    [Theory, MemberData(nameof(Modes))]
-    public void Shapes_that_are_refused(MongoQueryProvider mode)
+    // These have no translation. One that is added has to return the same rows as the navigations above.
+    [Fact]
+    public void Shapes_that_are_refused()
     {
-        using var db = Setup(mode);
+        using var db = Setup(MongoQueryProvider.NativeOnly);
         AssertRefused(() => db.Orders.SelectMany(o => o.Customer!.Notes, (o, n) => new { OrderId = o.Id, NoteId = n.Id }).ToList());
         AssertRefused(() => db.Orders.Select(o => new { o.Id, o.Customer, o.Customer!.Notes }).ToList());
         AssertRefused(() => db.Orders.Select(o => new { o.Id, Count = o.Customer!.Notes.Count() }).ToList());

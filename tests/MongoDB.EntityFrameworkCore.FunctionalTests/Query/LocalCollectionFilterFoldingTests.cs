@@ -109,9 +109,6 @@ public class LocalCollectionFilterFoldingTests(TemporaryDatabaseFixture database
     [InlineData(MongoQueryProvider.NativeOnly, Source.InlineLiteral)]
     [InlineData(MongoQueryProvider.NativeOnly, Source.Captured)]
     [InlineData(MongoQueryProvider.NativeOnly, Source.ExpressionConstant)]
-    [InlineData(MongoQueryProvider.DriverLinq, Source.InlineLiteral)]
-    [InlineData(MongoQueryProvider.DriverLinq, Source.Captured)]
-    [InlineData(MongoQueryProvider.DriverLinq, Source.ExpressionConstant)]
     public void Filter_calling_user_code_over_mutable_state_is_evaluated_per_execution(MongoQueryProvider mode, Source source)
     {
         var (db, compilations) = CreateContext(mode, $"uc_{source}_{mode}");
@@ -132,7 +129,7 @@ public class LocalCollectionFilterFoldingTests(TemporaryDatabaseFixture database
         }
     }
 
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly), InlineData(MongoQueryProvider.DriverLinq)]
+    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly)]
     public void Filter_over_a_constant_collection_selects_the_matching_rows(MongoQueryProvider mode)
     {
         var (db, _) = CreateContext(mode, $"cf_{mode}");
@@ -142,7 +139,7 @@ public class LocalCollectionFilterFoldingTests(TemporaryDatabaseFixture database
         }
     }
 
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly), InlineData(MongoQueryProvider.DriverLinq)]
+    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly)]
     public void Filter_over_a_constant_collection_that_removes_everything_matches_nothing(MongoQueryProvider mode)
     {
         var (db, _) = CreateContext(mode, $"ce_{mode}");
@@ -152,7 +149,7 @@ public class LocalCollectionFilterFoldingTests(TemporaryDatabaseFixture database
         }
     }
 
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly), InlineData(MongoQueryProvider.DriverLinq)]
+    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly)]
     public void Negated_filter_over_a_constant_collection_selects_the_other_rows(MongoQueryProvider mode)
     {
         var (db, _) = CreateContext(mode, $"cn_{mode}");

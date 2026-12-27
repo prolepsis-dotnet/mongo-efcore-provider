@@ -68,9 +68,9 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
             });
 
     [Fact]
-    public void Conditional_null_check_over_DateTimeOffset_matches_across_all_three_modes()
+    public void Conditional_null_check_over_DateTimeOffset_matches_in_memory_LINQ()
     {
-        var collection = Seed(nameof(Conditional_null_check_over_DateTimeOffset_matches_across_all_three_modes));
+        var collection = Seed(nameof(Conditional_null_check_over_DateTimeOffset_matches_in_memory_LINQ));
 
         using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
         var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().OrderBy(x => x.Label)
@@ -82,18 +82,12 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
             .Select(x => new { x.Label, DT = x.OccurredOffset == null ? (DateTime?)null : x.OccurredOffset.Value.DateTime.Date })
             .ToList();
 
-        using var driverLinq = CreateContext(collection, MongoQueryProvider.DriverLinq);
-        var driverLinqResult = driverLinq.Entities.AsNoTracking().OrderBy(x => x.Label)
-            .Select(x => new { x.Label, DT = x.OccurredOffset == null ? (DateTime?)null : x.OccurredOffset.Value.DateTime.Date })
-            .ToList();
-
         var inMemoryResult = Rows.OrderBy(r => r.Label)
             .Select(r => (r.Label, DT: r.OccurredOffset == null ? (DateTime?)null : r.OccurredOffset.Value.DateTime.Date))
             .ToList();
 
         Assert.Equal(inMemoryResult, nativeOnlyResult.Select(r => (r.Label, r.DT)));
         Assert.Equal(nativeOnlyResult.Select(r => (r.Label, r.DT)), nativeResult.Select(r => (r.Label, r.DT)));
-        Assert.Equal(nativeResult.Select(r => (r.Label, r.DT)), driverLinqResult.Select(r => (r.Label, r.DT)));
     }
 
     [Theory]
@@ -194,9 +188,9 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
 
     // A literal built in the query (`new DateTime(...)`) can reach the translator un-evaluated; it is a value like any constant.
     [Fact]
-    public void A_DateTime_literal_built_in_the_predicate_goes_native_and_matches_the_driver()
+    public void A_DateTime_literal_built_in_the_predicate_goes_native_and_matches_LINQ()
     {
-        var collection = SeedTimeRows(nameof(A_DateTime_literal_built_in_the_predicate_goes_native_and_matches_the_driver));
+        var collection = SeedTimeRows(nameof(A_DateTime_literal_built_in_the_predicate_goes_native_and_matches_LINQ));
 
         var native = NativeModeAssert.NativeAndParity(mode =>
         {
@@ -214,9 +208,9 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     }
 
     [Fact]
-    public void TimeOfDay_bare_projection_goes_native_and_matches_the_driver()
+    public void TimeOfDay_bare_projection_goes_native_and_matches_LINQ()
     {
-        var collection = SeedTimeRows(nameof(TimeOfDay_bare_projection_goes_native_and_matches_the_driver));
+        var collection = SeedTimeRows(nameof(TimeOfDay_bare_projection_goes_native_and_matches_LINQ));
 
         var native = NativeModeAssert.NativeAndParity(mode =>
         {
@@ -233,9 +227,9 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     }
 
     [Fact]
-    public void TimeOfDay_member_projection_goes_native_and_matches_the_driver()
+    public void TimeOfDay_member_projection_goes_native_and_matches_LINQ()
     {
-        var collection = SeedTimeRows(nameof(TimeOfDay_member_projection_goes_native_and_matches_the_driver));
+        var collection = SeedTimeRows(nameof(TimeOfDay_member_projection_goes_native_and_matches_LINQ));
 
         var native = NativeModeAssert.NativeAndParity(mode =>
         {
@@ -266,7 +260,7 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     }
 
     // C# (and EF) throw "Nullable object must have a value." for `.Value` over a null; the null row must not read as
-    // 00:00. Hand oracle (C#'s behaviour), not driver-LINQ.
+    // 00:00.
     [Fact]
     public void TimeOfDay_over_a_null_date_throws_like_CSharp()
     {
@@ -353,9 +347,9 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     private static List<TimeSpan> WhenTimes() => TimeRows.Select(r => r.When.TimeOfDay).ToList();
 
     [Fact]
-    public void TimeOfDay_projection_then_Distinct_matches_the_driver()
+    public void TimeOfDay_projection_then_Distinct_matches_LINQ()
     {
-        var collection = SeedTimeRows(nameof(TimeOfDay_projection_then_Distinct_matches_the_driver));
+        var collection = SeedTimeRows(nameof(TimeOfDay_projection_then_Distinct_matches_LINQ));
 
         var result = NativeModeAssert.NativeAndParity(mode =>
         {
@@ -367,9 +361,9 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     }
 
     [Fact]
-    public void TimeOfDay_projection_then_terminal_Max_matches_the_driver()
+    public void TimeOfDay_projection_then_terminal_Max_matches_LINQ()
     {
-        var collection = SeedTimeRows(nameof(TimeOfDay_projection_then_terminal_Max_matches_the_driver));
+        var collection = SeedTimeRows(nameof(TimeOfDay_projection_then_terminal_Max_matches_LINQ));
 
         var result = NativeModeAssert.NativeAndParity(mode =>
         {
@@ -382,9 +376,9 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
 
     // Operators over the values of a projected Distinct read the server's milliseconds, not a TimeSpan's stored text.
     [Fact]
-    public void TimeOfDay_Distinct_then_Max_and_Min_match_the_driver()
+    public void TimeOfDay_Distinct_then_Max_and_Min_match_LINQ()
     {
-        var collection = SeedTimeRows(nameof(TimeOfDay_Distinct_then_Max_and_Min_match_the_driver));
+        var collection = SeedTimeRows(nameof(TimeOfDay_Distinct_then_Max_and_Min_match_LINQ));
 
         var result = NativeModeAssert.NativeAndParity(mode =>
         {
@@ -400,9 +394,9 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     }
 
     [Fact]
-    public void TimeOfDay_member_Distinct_then_ordered_matches_the_driver()
+    public void TimeOfDay_member_Distinct_then_ordered_matches_LINQ()
     {
-        var collection = SeedTimeRows(nameof(TimeOfDay_member_Distinct_then_ordered_matches_the_driver));
+        var collection = SeedTimeRows(nameof(TimeOfDay_member_Distinct_then_ordered_matches_LINQ));
 
         var result = NativeModeAssert.NativeAndParity(mode =>
         {
@@ -416,9 +410,9 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
 
     // A filter on the distinct values compares ticks with ticks, not with a TimeSpan's stored text.
     [Fact]
-    public void TimeOfDay_member_Distinct_then_filtered_matches_the_driver()
+    public void TimeOfDay_member_Distinct_then_filtered_matches_LINQ()
     {
-        var collection = SeedTimeRows(nameof(TimeOfDay_member_Distinct_then_filtered_matches_the_driver));
+        var collection = SeedTimeRows(nameof(TimeOfDay_member_Distinct_then_filtered_matches_LINQ));
         var noon = TimeSpan.FromHours(12);
 
         var result = NativeModeAssert.NativeAndParity(mode =>
@@ -431,7 +425,7 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
         Assert.Equal(WhenTimes().Where(t => t > noon).Distinct().Order().ToList(), result);
     }
 
-    // NativeOnly only: the Native/DriverLinq fallback for a GroupBy over a projected member crashes in EF's shaper
+    // NativeOnly only: the Native fallback for a GroupBy over a projected member crashes in EF's shaper
     // verification ("Calling 'ShapedQueryExpression.VisitChildren' is not allowed") for any member, not just TimeOfDay.
     [Theory]
     [InlineData("Key")]
@@ -482,9 +476,9 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     }
 
     [Fact]
-    public void TimeOfDay_projections_combined_by_Union_match_the_driver()
+    public void TimeOfDay_projections_combined_by_Union_match_LINQ()
     {
-        var collection = SeedTimeRows(nameof(TimeOfDay_projections_combined_by_Union_match_the_driver));
+        var collection = SeedTimeRows(nameof(TimeOfDay_projections_combined_by_Union_match_LINQ));
 
         var result = NativeModeAssert.NativeAndParity(mode =>
         {
@@ -498,9 +492,9 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     }
 
     [Fact]
-    public void TimeOfDay_projections_combined_by_Union_then_Max_match_the_driver()
+    public void TimeOfDay_projections_combined_by_Union_then_Max_match_LINQ()
     {
-        var collection = SeedTimeRows(nameof(TimeOfDay_projections_combined_by_Union_then_Max_match_the_driver));
+        var collection = SeedTimeRows(nameof(TimeOfDay_projections_combined_by_Union_then_Max_match_LINQ));
 
         var result = NativeModeAssert.NativeAndParity(mode =>
         {
@@ -534,9 +528,9 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     }
 
     [Fact]
-    public void TimeOfDay_projection_ordered_by_it_matches_the_driver()
+    public void TimeOfDay_projection_ordered_by_it_matches_LINQ()
     {
-        var collection = SeedTimeRows(nameof(TimeOfDay_projection_ordered_by_it_matches_the_driver));
+        var collection = SeedTimeRows(nameof(TimeOfDay_projection_ordered_by_it_matches_LINQ));
 
         var result = NativeModeAssert.NativeAndParity(mode =>
         {
@@ -551,9 +545,9 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     // A filter or a sort key compares the time of day in ticks. A group key or accumulator is not translated: it would read the server's
     // milliseconds back through the generic TimeSpan serializer (as ticks).
     [Fact]
-    public void TimeOfDay_in_a_filter_matches_the_driver()
+    public void TimeOfDay_in_a_filter_matches_LINQ()
     {
-        var collection = SeedTimeRows(nameof(TimeOfDay_in_a_filter_matches_the_driver));
+        var collection = SeedTimeRows(nameof(TimeOfDay_in_a_filter_matches_LINQ));
         var noon = TimeSpan.FromHours(12);
 
         var result = NativeModeAssert.NativeAndParity(mode =>
@@ -646,9 +640,9 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     }
 
     [Fact]
-    public void DateTimeOffset_TimeOfDay_group_key_matches_the_driver()
+    public void DateTimeOffset_TimeOfDay_group_key_matches_LINQ()
     {
-        var collection = Seed(nameof(DateTimeOffset_TimeOfDay_group_key_matches_the_driver));
+        var collection = Seed(nameof(DateTimeOffset_TimeOfDay_group_key_matches_LINQ));
 
         var result = NativeModeAssert.NativeAndParity(mode =>
         {
@@ -658,13 +652,16 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
                 .ToList().Select(x => (x.Key, x.C)).OrderBy(x => x.Key).ToList();
         });
 
-        Assert.NotEmpty(result);
+        Assert.Equal(
+            Rows.Where(r => r.OccurredOffset != null).GroupBy(r => r.OccurredOffset!.Value.TimeOfDay)
+                .Select(g => (g.Key, C: g.Count())).OrderBy(x => x.Key).ToList(),
+            result);
     }
 
     [Fact]
-    public void DateTimeOffset_TimeOfDay_projection_goes_native_and_matches_the_driver()
+    public void DateTimeOffset_TimeOfDay_projection_goes_native_and_matches_LINQ()
     {
-        var collection = Seed(nameof(DateTimeOffset_TimeOfDay_projection_goes_native_and_matches_the_driver));
+        var collection = Seed(nameof(DateTimeOffset_TimeOfDay_projection_goes_native_and_matches_LINQ));
 
         var result = NativeModeAssert.NativeAndParity(mode =>
         {
@@ -673,14 +670,16 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
                 .Select(x => x.OccurredOffset!.Value.TimeOfDay).ToList().OrderBy(t => t).ToList();
         });
 
-        Assert.NotEmpty(result);
+        Assert.Equal(
+            Rows.Where(r => r.OccurredOffset != null).Select(r => r.OccurredOffset!.Value.TimeOfDay).Order().ToList(),
+            result);
     }
 
     // Every reader shape the leaf can land in must read the milliseconds, not the generic TimeSpan serializer's ticks.
     [Fact]
-    public void TimeOfDay_in_a_positional_container_matches_the_driver()
+    public void TimeOfDay_in_a_positional_container_matches_LINQ()
     {
-        var collection = SeedTimeRows(nameof(TimeOfDay_in_a_positional_container_matches_the_driver));
+        var collection = SeedTimeRows(nameof(TimeOfDay_in_a_positional_container_matches_LINQ));
 
         var result = NativeModeAssert.NativeAndParity(mode =>
         {
@@ -693,11 +692,11 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     }
 
     // A TimeOfDay leaf inside a nested anonymous construction is flattened into the enclosing projection and read back
-    // through the milliseconds serializer, matching the driver.
+    // through the milliseconds serializer.
     [Fact]
-    public void TimeOfDay_in_a_nested_construction_goes_native_and_matches_the_driver()
+    public void TimeOfDay_in_a_nested_construction_goes_native_and_matches_LINQ()
     {
-        var collection = SeedTimeRows(nameof(TimeOfDay_in_a_nested_construction_goes_native_and_matches_the_driver));
+        var collection = SeedTimeRows(nameof(TimeOfDay_in_a_nested_construction_goes_native_and_matches_LINQ));
 
         var result = NativeModeAssert.NativeAndParity(mode =>
         {
@@ -710,9 +709,9 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     }
 
     [Fact]
-    public void TimeOfDay_beside_the_whole_entity_matches_the_driver()
+    public void TimeOfDay_beside_the_whole_entity_matches_LINQ()
     {
-        var collection = SeedTimeRows(nameof(TimeOfDay_beside_the_whole_entity_matches_the_driver));
+        var collection = SeedTimeRows(nameof(TimeOfDay_beside_the_whole_entity_matches_LINQ));
 
         var result = NativeModeAssert.NativeAndParity(mode =>
         {
@@ -737,12 +736,8 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     }
 
     // A projected member set op must not combine a TimeOfDay leaf (milliseconds) with a TimeSpan property (its string
-    // form): the server would dedup a long against a string, and only source1's reader applies. The decline falls back
-    // to driver-LINQ, so Native returns exactly what explicit DriverLinq returns. That shared answer is itself WRONG
-    // (TimeOfDay-first returns 12:00:00.001 twice; Duration-first reads the milliseconds as ticks): driver-LINQ has
-    // the same mismatch, a pre-existing released behaviour, not this path's. The equality pins the decline and that
-    // the fallback is the driver's own answer, not the correctness of that answer. Sorted client-side: Union order
-    // is unspecified.
+    // form): the server would dedup a long against a string, and only source1's reader applies. Sorted client-side:
+    // Union order is unspecified.
     [Fact]
     public void TimeOfDay_member_Union_with_a_TimeSpan_property_declines()
     {
@@ -773,12 +768,10 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
         });
     }
 
-    // Intersect has no driver-LINQ oracle: a declined Intersect is a translation failure in every mode (NativeOnly,
-    // Native, whose fallback has nothing to fall back to, and explicit DriverLinq).
+    // A declined Intersect is a translation failure in both modes: Native's fallback has nothing to fall back to.
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void TimeOfDay_member_Intersect_with_a_TimeSpan_property_declines(MongoQueryProvider mode)
     {
         var collection = SeedTimeRows(nameof(TimeOfDay_member_Intersect_with_a_TimeSpan_property_declines) + mode);
@@ -792,7 +785,6 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void TimeSpan_property_member_Intersect_with_TimeOfDay_declines(MongoQueryProvider mode)
     {
         var collection = SeedTimeRows(nameof(TimeSpan_property_member_Intersect_with_TimeOfDay_declines) + mode);
@@ -804,9 +796,9 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     }
 
     [Fact]
-    public void TimeOfDay_member_Union_with_TimeOfDay_matches_the_driver()
+    public void TimeOfDay_member_Union_with_TimeOfDay_matches_LINQ()
     {
-        var collection = SeedTimeRows(nameof(TimeOfDay_member_Union_with_TimeOfDay_matches_the_driver));
+        var collection = SeedTimeRows(nameof(TimeOfDay_member_Union_with_TimeOfDay_matches_LINQ));
 
         var result = NativeModeAssert.NativeAndParity(mode =>
         {

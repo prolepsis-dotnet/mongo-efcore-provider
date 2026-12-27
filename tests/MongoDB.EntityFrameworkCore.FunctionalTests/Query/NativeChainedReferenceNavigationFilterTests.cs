@@ -31,8 +31,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// Real-database tests for filters through a multi-hop reference navigation (<c>o.Customer.Region.Name</c>,
 /// <c>e.Manager.Manager</c>). Nav-expansion turns these into a chained join scope, filtered by
 /// <c>NativeSlotPopulator</c>'s chained Where arm and confirmed by <c>TranslateSelect</c>'s chained root-leaf arm.
-/// Each test asserts NativeOnly equals driver-LINQ AND equals hand-computed rows, over missing, null and dangling
-/// references at each hop.
+/// Each test asserts hand-computed rows, over missing, null and dangling references at each hop.
 /// </summary>
 public class NativeChainedReferenceNavigationFilterTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
@@ -144,7 +143,6 @@ public class NativeChainedReferenceNavigationFilterTests(TemporaryDatabaseFixtur
         }
 
         Assert.Equal([2, 3], Run(MongoQueryProvider.Native));
-        Assert.Equal([2, 3], Run(MongoQueryProvider.DriverLinq));
     }
 
     // a self-referencing chain must test the SECOND level's own $lookup alias.
@@ -162,8 +160,7 @@ public class NativeChainedReferenceNavigationFilterTests(TemporaryDatabaseFixtur
         var (orders, customers, regions, employees) = CreateCollectionNames(testName);
         SeedOrders(orders, customers, regions, employees);
 
-        // NativeOnly proves it went native; parity with DriverLinq plus the explicit expected rows (in the caller)
-        // prove it's correct. Whole entities are materialized and projected client-side: a server-side scalar
+        // NativeOnly proves it went native; the explicit expected rows (in the caller) prove it's correct. Whole entities are materialized and projected client-side: a server-side scalar
         // Select over a chained scope is a different (still depth-1-only) arm, and would decline regardless of the
         // filter under test. Sorted client-side so the comparison doesn't depend on pipeline order.
         return NativeModeAssert.NativeAndParity(mode =>
@@ -177,7 +174,7 @@ public class NativeChainedReferenceNavigationFilterTests(TemporaryDatabaseFixtur
     {
         var (orders, customers, regions, employees) = CreateCollectionNames(testName);
 
-        using (var seed = new ChainDbContext(database, orders, customers, regions, employees, MongoQueryProvider.DriverLinq))
+        using (var seed = new ChainDbContext(database, orders, customers, regions, employees, MongoQueryProvider.NativeOnly))
         {
             var boss = new Employee { Id = ObjectId.GenerateNewId(), Name = "Boss" };
             var mid = new Employee { Id = ObjectId.GenerateNewId(), Name = "Mid", ManagerId = boss.Id };
@@ -196,7 +193,7 @@ public class NativeChainedReferenceNavigationFilterTests(TemporaryDatabaseFixtur
 
     private void SeedOrders(string orders, string customers, string regions, string employees)
     {
-        using var seed = new ChainDbContext(database, orders, customers, regions, employees, MongoQueryProvider.DriverLinq);
+        using var seed = new ChainDbContext(database, orders, customers, regions, employees, MongoQueryProvider.NativeOnly);
 
         var north = new Region { Id = ObjectId.GenerateNewId(), Name = "North" };
         var cA = new Customer { Id = ObjectId.GenerateNewId(), Name = "North", RegionId = north.Id };

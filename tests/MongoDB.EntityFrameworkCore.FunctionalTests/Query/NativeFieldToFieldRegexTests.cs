@@ -28,9 +28,8 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
 /// Native field-to-field <c>StartsWith</c>/<c>Contains</c>/<c>EndsWith</c> (<c>c.A.StartsWith(c.B)</c>), the shape
-/// behind Northwind's <c>All_top_level_column</c>. Renders via <c>$indexOfCP</c>/<c>$strLenCP</c>, matching
-/// driver-LINQ for the un-negated form; negation renders as <c>$expr:{$not:[...]}</c> rather than the fallback's
-/// <c>$nor:[{$expr:...}]</c> (logically identical).
+/// behind Northwind's <c>All_top_level_column</c>. Renders via <c>$indexOfCP</c>/<c>$strLenCP</c>; negation renders
+/// as <c>$expr:{$not:[...]}</c>.
 /// </summary>
 public class NativeFieldToFieldRegexTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -43,39 +42,38 @@ public class NativeFieldToFieldRegexTests(TemporaryDatabaseFixture database) : I
 
     [Fact]
     public void StartsWith_with_matching_prefix_column()
-        => AssertMatchesOracleAndDriverLinq(
+        => AssertMatchesOracle(
             [new Row { A = "Hello world", B = "Hello" }, new Row { A = "Hello world", B = "world" }],
             r => r.A.StartsWith(r.B));
 
     [Fact]
     public void StartsWith_with_same_column_on_both_sides()
-        => AssertMatchesOracleAndDriverLinq(
+        => AssertMatchesOracle(
             [new Row { A = "Hello" }, new Row { A = "" }],
             r => r.A.StartsWith(r.A));
 
     [Fact]
     public void Contains_with_column_term()
-        => AssertMatchesOracleAndDriverLinq(
+        => AssertMatchesOracle(
             [new Row { A = "Hello world", B = "lo wo" }, new Row { A = "Hello world", B = "xyz" }],
             r => r.A.Contains(r.B));
 
     [Fact]
     public void EndsWith_with_column_term()
-        => AssertMatchesOracleAndDriverLinq(
+        => AssertMatchesOracle(
             [new Row { A = "Hello world", B = "world" }, new Row { A = "Hello world", B = "Hello" }],
             r => r.A.EndsWith(r.B));
 
     [Fact]
     public void Negated_starts_with_column_term()
-        => AssertMatchesOracleAndDriverLinq(
+        => AssertMatchesOracle(
             [new Row { A = "Hello world", B = "Hello" }, new Row { A = "Hello world", B = "xyz" }],
             r => !r.A.StartsWith(r.B));
 
-    // Pins current behavior for a missing/null term column (the term is deliberately not $ifNull-guarded, for driver
-    // parity; see RenderRegexAsExpr). The CLR oracle can't referee (StartsWith(null) throws), so compare against
-    // driver-LINQ only: both throw the same server exception, neither returns wrong rows.
+    // Pins current behavior for a missing/null term column (the term is deliberately not $ifNull-guarded; see
+    // RenderRegexAsExpr): the server throws rather than returning wrong rows.
     [Fact]
-    public void StartsWith_with_null_term_column_matches_driver_linq()
+    public void StartsWith_with_null_term_column_throws_a_server_error()
     {
         var collection = Seed([new Row { A = "Hello world", B = null! }]);
         Expression<Func<Row, bool>> predicate = r => r.A.StartsWith(r.B);
@@ -84,15 +82,8 @@ public class NativeFieldToFieldRegexTests(TemporaryDatabaseFixture database) : I
         var nativeEx = Record.Exception(
             () => nativeOnly.Entities.AsNoTracking().Where(predicate).Select(r => r.Id).ToList());
 
-        using var driverLinq = CreateContext(collection, MongoQueryProvider.DriverLinq);
-        var driverLinqEx = Record.Exception(
-            () => driverLinq.Entities.AsNoTracking().Where(predicate).Select(r => r.Id).ToList());
-
-        Assert.NotNull(nativeEx);
-        Assert.NotNull(driverLinqEx);
         Assert.IsType<MongoCommandException>(nativeEx);
-        Assert.IsType<MongoCommandException>(driverLinqEx);
-        Assert.Equal(driverLinqEx.Message, nativeEx.Message);
+        Assert.Contains("found: null", nativeEx.Message);
     }
 
     // All(pred): the consumer of MongoExpressionNegator.TryNegate's field-to-field-regex exemption. Lowers to a
@@ -113,14 +104,10 @@ public class NativeFieldToFieldRegexTests(TemporaryDatabaseFixture database) : I
         using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
         var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().All(predicate);
         Assert.Equal(oracle, nativeOnlyResult);
-
-        using var driverLinq = CreateContext(collection, MongoQueryProvider.DriverLinq);
-        var driverLinqResult = driverLinq.Entities.AsNoTracking().All(predicate);
-        Assert.Equal(oracle, driverLinqResult);
     }
 
     // `predicate` must be an Expression, not a Func, or it binds to Enumerable.Where and never runs natively.
-    private void AssertMatchesOracleAndDriverLinq(Row[] rows, Expression<Func<Row, bool>> predicate)
+    private void AssertMatchesOracle(Row[] rows, Expression<Func<Row, bool>> predicate)
     {
         var collection = Seed(rows);
 
@@ -130,10 +117,6 @@ public class NativeFieldToFieldRegexTests(TemporaryDatabaseFixture database) : I
         using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
         var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().Where(predicate).Select(r => r.Id).ToList();
         Assert.Equal(oracle.OrderBy(x => x), nativeOnlyResult.OrderBy(x => x));
-
-        using var driverLinq = CreateContext(collection, MongoQueryProvider.DriverLinq);
-        var driverLinqResult = driverLinq.Entities.AsNoTracking().Where(predicate).Select(r => r.Id).ToList();
-        Assert.Equal(oracle.OrderBy(x => x), driverLinqResult.OrderBy(x => x));
     }
 
     private TestCollection<Row> Seed(Row[] rows)
@@ -191,9 +174,8 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
     public void StartsWith_over_coalesce_receiver()
         => AssertWhere(x => (x.S ?? "z").StartsWith("a"));
 
-    // `x.S + "q"` over a null S: C# gives "q", and so does native ($concat coalesces each operand to ""), but
-    // driver-LINQ's bare $concat yields null and its EndsWith then fails server-side ("$strLenCP requires a string
-    // argument, found: null"). Driver-LINQ is no oracle here, so these compare NativeOnly with the CLR oracle.
+    // `x.S + "q"` over a null S: C# gives "q", and so does native ($concat coalesces each operand to ""), so these
+    // compare NativeOnly with the CLR oracle.
     [Fact]
     public void Negated_EndsWith_over_concat_receiver()
         => AssertWhereAgainstClrOracle(x => !(x.S + "q").EndsWith("q1"));
@@ -240,9 +222,8 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
     }
 
     // Null receiver: `x.S + x.S2` with both null is "" in C# and in native ($concat coalesces each operand to ""),
-    // so it never matches, like the existing field receiver over a null field (x.S.StartsWith("a"), below). Driver-
-    // LINQ is no oracle: its bare $concat is null when either operand is null, so it also drops "abc" + null and
-    // null + "ab", which C# matches. NativeOnly is compared with the CLR oracle instead.
+    // so it never matches, like the existing field receiver over a null field (x.S.StartsWith("a"), below).
+    // NativeOnly is compared with the CLR oracle.
     [Fact]
     public void StartsWith_over_concat_of_null_fields()
     {
@@ -260,7 +241,7 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
 
     // A receiver that really is null (`x.S ?? x.S2`, both null; C# would throw). $regexMatch over a null input is
     // false, as the query-dialect regex is over a null field, and the negated form is true, as
-    // { S: { $not: /^a/ } } is for a null S. Pinned against the field receiver and driver-LINQ.
+    // { S: { $not: /^a/ } } is for a null S. Pinned against the field receiver.
     [Fact]
     public void Null_valued_computed_receiver_matches_field_receiver_over_a_null_field()
     {

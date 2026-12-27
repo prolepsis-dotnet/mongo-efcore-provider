@@ -36,7 +36,6 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// EF-436: a navigation-less <c>Join</c>/left join whose key is an anonymous type of simple properties
 /// (<c>new { s.Region, s.Zone } equals new { r.Region, r.Zone }</c>) goes native as a <c>$lookup</c> matching every
 /// member pair (<c>let</c> + <c>$expr</c> <c>$and</c> for two or more, <c>localField</c>/<c>foreignField</c> for one).
-/// Before this, every mode threw (the driver can't translate an anonymous join key).
 /// </summary>
 /// <remarks>
 /// Anonymous-type equality is member-wise, so a null part equals a null part (EF Core relational compensates to
@@ -255,7 +254,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
     ];
 
     public static IEnumerable<object[]> AllModes()
-        => [[MongoQueryProvider.NativeOnly], [MongoQueryProvider.Native], [MongoQueryProvider.DriverLinq]];
+        => [[MongoQueryProvider.NativeOnly], [MongoQueryProvider.Native]];
 
     [Theory]
     [MemberData(nameof(AllModes))]
@@ -391,9 +390,8 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
         Assert.Equal(expected, actual);
     }
 
-    // Non-simple keys keep declining, loudly: NativeOnly refuses with NativeTranslationNotSupportedException, and the
-    // driver-LINQ fallback (Native, DriverLinq) throws ExpressionNotSupportedException as before EF-436 (the driver
-    // can't translate an anonymous join key). The oracle pins what a wrong native answer would have differed from.
+    // Non-simple keys keep declining, loudly, with NativeTranslationNotSupportedException. The oracle pins what a wrong
+    // native answer would have differed from.
     [Theory]
     [InlineData("ConstantMember")]
     [InlineData("MixedHops")]
@@ -413,7 +411,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
         var (tagPs, tagQs, kindPs, kindQs, _) = MaterializeStorageShapes();
         List<ConvP> convPs;
         List<ConvQ> convQs;
-        using (var seed = CreateContext(MongoQueryProvider.DriverLinq, out _))
+        using (var seed = CreateContext(MongoQueryProvider.NativeOnly, out _))
         {
             convPs = seed.ConvPs.ToList();
             convQs = seed.ConvQs.ToList();
@@ -513,26 +511,6 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
         {
             Assert.Throws<NativeTranslationNotSupportedException>(() => Run(nativeOnly));
         }
-
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
-        {
-            using var db = CreateContext(mode, out _);
-            var ex = Assert.ThrowsAny<Exception>(() => Run(db));
-            if (shape == "MixedHops")
-            {
-                // The second hop has no join-replacing lookup, so the translator refuses the chain (EF's translation failure) before the
-                // driver sees it. The exception type for an unsupported shape is not contract; the query must not run.
-                Assert.True(
-                    ex is MongoDB.Driver.Linq.ExpressionNotSupportedException
-                    || (ex is InvalidOperationException && ex.Message.Contains("could not be translated", StringComparison.Ordinal)),
-                    ex.ToString());
-            }
-            else
-            {
-                Assert.IsType<MongoDB.Driver.Linq.ExpressionNotSupportedException>(ex);
-                Assert.Contains("Expression not supported", ex.Message);
-            }
-        }
     }
 
     [Theory]
@@ -584,7 +562,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
     {
         List<ConvP> convPs;
         List<ConvQ> convQs;
-        using (var seed = CreateContext(MongoQueryProvider.DriverLinq, out _))
+        using (var seed = CreateContext(MongoQueryProvider.NativeOnly, out _))
         {
             convPs = seed.ConvPs.ToList();
             convQs = seed.ConvQs.ToList();
@@ -608,7 +586,6 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void GroupJoin_with_Sum_over_the_grouping_matches_the_in_memory_oracle(MongoQueryProvider mode)
     {
         var (shipments, rates, _) = Materialize();
@@ -842,7 +819,6 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
     // An equality in the correlation that is not between an outer and an inner property is a condition on ONE side. On the element alone
     // (`r.Zone == 1`, `r.Zone + 1 == 2`, `r.Zone == p`) it is an element filter. On the outer row alone (`s.Zone == 1`) it is constant per
     // outer row, so it gates the group: empty when it is false. Only equalities are admitted: any other conjunct is still never dropped.
-    // The driver-LINQ translation answers the element filters; a condition on the outer row alone is refused there, never answered empty.
 
     [Theory]
     [MemberData(nameof(AllModes))]
@@ -949,16 +925,6 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
         }
 
         Assert.NotEqual(answers[0], answers[1]);
-    }
-
-    [Fact]
-    public void A_condition_on_the_outer_row_is_refused_by_the_driver_translation_not_answered_empty()
-    {
-        using var db = CreateContext(MongoQueryProvider.DriverLinq, out _);
-
-        Assert.ThrowsAny<Exception>(() => db.Shipments
-            .Select(s => new { s.Id, N = db.Rates.Where(r => r.Region == s.Region && s.Zone == 1).Count() })
-            .AsEnumerable().ToList());
     }
 
     [Theory]
@@ -1078,12 +1044,12 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
 
     private (List<Shipment> Shipments, List<Rate> Rates, List<Slot> Slots) Materialize()
     {
-        using var db = CreateContext(MongoQueryProvider.DriverLinq, out _);
+        using var db = CreateContext(MongoQueryProvider.NativeOnly, out _);
         return (db.Shipments.ToList(), db.Rates.ToList(), db.Slots.ToList());
     }
 
     public static IEnumerable<object[]> AllModesByObjectIdConfiguration()
-        => from mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq }
+        => from mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native }
            from explicitInstances in new[] { false, true }
            select new object[] { mode, explicitInstances };
 
@@ -1094,7 +1060,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
     {
         List<OidP> oidPs;
         List<OidQ> oidQs;
-        using (var seed = CreateContext(MongoQueryProvider.DriverLinq, out _))
+        using (var seed = CreateContext(MongoQueryProvider.NativeOnly, out _))
         {
             oidPs = seed.OidPs.ToList();
             oidQs = seed.OidQs.ToList();
@@ -1118,7 +1084,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
 
     private (List<TagP>, List<TagQ>, List<KindP>, List<KindQ>, List<KindR>) MaterializeStorageShapes()
     {
-        using var db = CreateContext(MongoQueryProvider.DriverLinq, out _);
+        using var db = CreateContext(MongoQueryProvider.NativeOnly, out _);
         return (db.TagPs.ToList(), db.TagQs.ToList(), db.KindPs.ToList(), db.KindQs.ToList(), db.KindRs.ToList());
     }
 
