@@ -736,7 +736,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                     {
                         sawFkCorrelation = true;
                     }
-                    else if (!readsParent && NativeTranslation.NativeIncludeFilterTranslator.Translate(scopes, predicate, methodCall.Arguments[0]) is { } match)
+                    else if (!readsParent && scopes.TranslateFilter(predicate, methodCall.Arguments[0]) is { } match)
                     {
                         stages.Add(new LookupFilterStage(match, predicate));
                     }

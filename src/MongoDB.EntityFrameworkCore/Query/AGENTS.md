@@ -148,11 +148,9 @@ Scope, joins, grouping:
   - **A filter is a `LookupFilterStage` of `LookupExpression.PipelineStages`, not BSON (#228).** `MongoPipelineFactory` renders it through the
     placeholder table, so a parameter is read per execution. Whatever else reads the stages must check `HasNativeOnlyStages` and refuse (the
     driver-LINQ bridge's constructor does, and `ToLookupStageDocument` throws without a renderer).
-  - **`NativeIncludeFilterTranslator` decides null handling, and matches the in-memory provider**: it asks of each part whether it is true, false,
-    not true or not false, instead of negating a rendered predicate. A bare bool or a string method over something missing is null, and so is
-    its negation. The root translator differs there (`!x.Name.StartsWith(..)` matches a null `Name`), so don't swap one for the other. Its
-    translators set `ReadsMissingAsNull`: in `$expr` a missing value sorts below every number, so `k.Badge.Level < k.Age` would let through an
-    element with no badge.
+  - **A filter has the root's null handling (#183)**: `NativeIncludeScopes.TranslateFilter` gives the predicate to `MongoExpressionTranslator`,
+    with a joined scope for each reference it reads. So `!x.Name.StartsWith(..)` matches a null `Name`, unlike EF's in-memory provider. Don't
+    add a null rule that applies only here: a query filter must keep the same entities at the root and in an `Include`.
   - **`NativeIncludeScopes` resolves `ti.Outer`/`ti.Inner` from the shape of the source**, and builds a joined reference's `$lookup`. The join runs
     where nav-expansion put it, only if a filter reads it or the referenced type has a query filter; otherwise a ThenInclude adds its own
     (`AddReferenceLookupStages`, which skips a reference that is already there: a second, unfiltered `$lookup` under the same alias would undo the
