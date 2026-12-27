@@ -132,7 +132,7 @@ public class IncludeReferenceOnOwnedTypeTests(TemporaryDatabaseFixture database)
         string[] expected, Func<OwnerContext, IQueryable<Owner>> query, MongoQueryProvider[] mustLoad)
     {
         var suffix = Seed();
-        foreach (var mode in new[] { MongoQueryProvider.DriverLinq, MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
+        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
         {
             foreach (var tracking in new[] { QueryTrackingBehavior.TrackAll, QueryTrackingBehavior.NoTracking })
             {
@@ -153,7 +153,7 @@ public class IncludeReferenceOnOwnedTypeTests(TemporaryDatabaseFixture database)
         }
     }
 
-    private static readonly MongoQueryProvider[] FallbackModes = [MongoQueryProvider.DriverLinq, MongoQueryProvider.Native];
+    private static readonly MongoQueryProvider[] FallbackModes = [MongoQueryProvider.Native];
 
     [Fact]
     public void Include_through_the_owned_reference()
@@ -204,5 +204,5 @@ public class IncludeReferenceOnOwnedTypeTests(TemporaryDatabaseFixture database)
         => AssertLoadedOrRefused(
             ["ann|Oslo:-|b1:-|mon:-,tue:-", .. AllWithRegion[1..]],
             db => db.Owners.Include(o => o.Address).OrderBy(o => o.Id),
-            [MongoQueryProvider.DriverLinq, MongoQueryProvider.Native, MongoQueryProvider.NativeOnly]);
+            [MongoQueryProvider.Native, MongoQueryProvider.NativeOnly]);
 }

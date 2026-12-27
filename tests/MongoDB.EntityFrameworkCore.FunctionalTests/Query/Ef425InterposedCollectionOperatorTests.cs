@@ -56,7 +56,7 @@ public class Ef425InterposedCollectionOperatorTests(TemporaryDatabaseFixture dat
     private static readonly Action<ModelBuilder> BlogModel = mb => mb.Entity<Blog>().OwnsMany(b => b.Posts);
 
     private static readonly MongoQueryProvider[] AllModes =
-        [MongoQueryProvider.Native, MongoQueryProvider.DriverLinq, MongoQueryProvider.NativeOnly];
+        [MongoQueryProvider.Native, MongoQueryProvider.NativeOnly];
 
     private static SingleEntityDbContext<Blog> CreateContext(TestCollection<Blog> collection, MongoQueryProvider mode)
         => SingleEntityDbContext.Create(
@@ -202,7 +202,7 @@ public class Ef425InterposedCollectionOperatorTests(TemporaryDatabaseFixture dat
         // fix would pass this while the shapes above silently returned wrong data. Native as a bare body (#122).
         var collection = Seed(nameof(Owned_collection_Select_with_no_interposed_operator_still_works));
 
-        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
+        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native})
         {
             using var db = CreateContext(collection, mode);
 

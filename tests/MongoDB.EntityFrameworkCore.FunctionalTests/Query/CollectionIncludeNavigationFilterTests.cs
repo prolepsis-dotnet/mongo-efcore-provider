@@ -579,7 +579,6 @@ public class CollectionIncludeNavigationFilterTests(TemporaryDatabaseFixture dat
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Filter_that_cannot_be_translated_is_refused(MongoQueryProvider mode)
     {
         void AssertRefused(Filters model, Func<NavDbContext, IQueryable<Owner>> query)
@@ -604,12 +603,6 @@ public class CollectionIncludeNavigationFilterTests(TemporaryDatabaseFixture dat
         // The region's own query filter joined the country, inside the region's $lookup.
         AssertRefused(Filters.RegionCountry, db => db.Owners.Include(o => o.Kids.Where(k => k.Region!.Country!.Size == 5)));
 
-        if (mode == MongoQueryProvider.DriverLinq)
-        {
-            AssertRefused(Filters.Plain, db => db.Owners.Include(o => o.Kids.Where(k => k.Region!.Zone == 1)));
-            AssertRefused(Filters.KidZone, db => db.Owners.Include(o => o.Kids));
-            AssertRefused(Filters.RegionActive, db => db.Owners.Include(o => o.Kids).ThenInclude(k => k.Region));
-        }
     }
 
     private static bool IsWanted(int value) => value > 1;

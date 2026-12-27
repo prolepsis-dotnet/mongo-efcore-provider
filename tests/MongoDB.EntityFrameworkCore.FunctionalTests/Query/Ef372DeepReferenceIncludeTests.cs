@@ -46,7 +46,6 @@ public class Ef372DeepReferenceIncludeTests(TemporaryDatabaseFixture database)
 
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Three_hop_reference_ThenInclude_returns_every_row(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode, nameof(Three_hop_reference_ThenInclude_returns_every_row));
@@ -106,7 +105,6 @@ public class Ef372DeepReferenceIncludeTests(TemporaryDatabaseFixture database)
 
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Three_level_user_authored_chained_Join_returns_every_row(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode, nameof(Three_level_user_authored_chained_Join_returns_every_row),
@@ -215,7 +213,6 @@ public class Ef372DeepReferenceIncludeTests(TemporaryDatabaseFixture database)
 
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Two_same_typed_navigations_single_branch_ThenInclude_returns_correct_rows(MongoQueryProvider mode)
     {
         using var db = CreateAmbiguousContext(
@@ -238,7 +235,6 @@ public class Ef372DeepReferenceIncludeTests(TemporaryDatabaseFixture database)
 
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Two_same_typed_navigations_sibling_ThenIncludes_return_both_branches(MongoQueryProvider mode)
     {
         using var db = CreateAmbiguousContext(
@@ -271,7 +267,6 @@ public class Ef372DeepReferenceIncludeTests(TemporaryDatabaseFixture database)
 
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Two_same_typed_navigations_second_branch_only_returns_the_second_branch(MongoQueryProvider mode)
     {
         using var db = CreateAmbiguousContext(
@@ -327,7 +322,6 @@ public class Ef372DeepReferenceIncludeTests(TemporaryDatabaseFixture database)
 
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Join_chain_with_no_model_navigation_returns_every_row(MongoQueryProvider mode)
     {
         using var db = CreateNavlessContext(
@@ -356,7 +350,6 @@ public class Ef372DeepReferenceIncludeTests(TemporaryDatabaseFixture database)
 
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Optional_two_same_typed_navigations_sibling_ThenIncludes_return_both_branches(MongoQueryProvider mode)
     {
         using var db = CreateOptionalAmbiguousContext(
@@ -383,23 +376,14 @@ public class Ef372DeepReferenceIncludeTests(TemporaryDatabaseFixture database)
         Assert.Contains("\"localField\" : \"_lookup_SecondaryMid.LeafId\"", mql);
         Assert.Contains("\"as\" : \"_lookup_Leaf\"", mql);
         Assert.Contains("\"as\" : \"_lookup_Leaf_1\"", mql);
-        if (mode == MongoQueryProvider.DriverLinq)
-        {
-            Assert.Contains("\"preserveNullAndEmptyArrays\" : true", mql);
-            Assert.DoesNotContain("\"preserveNullAndEmptyArrays\" : false", mql);
-        }
-        else
-        {
-            // Native lowers the single-match unwind to $set (left-outer) or $match + $set (inner).
-            Assert.Contains("\"$set\" : { \"_lookup_Leaf_1\" : { \"$arrayElemAt\"", mql);
-            Assert.DoesNotContain("\"$exists\" : true", mql);
-        }
+        // Native lowers the single-match unwind to $set (left-outer) or $match + $set (inner).
+        Assert.Contains("\"$set\" : { \"_lookup_Leaf_1\" : { \"$arrayElemAt\"", mql);
+        Assert.DoesNotContain("\"$exists\" : true", mql);
     }
 
     // Same optional model, one branch (the first same-typed navigation), on the left-outer route.
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Optional_two_same_typed_navigations_single_branch_ThenInclude_returns_correct_rows(MongoQueryProvider mode)
     {
         using var db = CreateOptionalAmbiguousContext(

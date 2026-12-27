@@ -52,7 +52,6 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
 
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Colliding_fk_name_transitive_hop_reads_the_intermediate_not_the_root(MongoQueryProvider mode)
     {
         using var db = CreateCollidingContext(
@@ -110,7 +109,6 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
 
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Renamed_fk_transitive_hop_reads_the_intermediate_not_the_root(MongoQueryProvider mode)
     {
         using var db = CreateRenamedContext(
@@ -168,7 +166,6 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
 
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void No_intermediate_navigation_transitive_hop_still_skips_the_root_tiers(MongoQueryProvider mode)
     {
         using var db = CreateNoNavContext(
@@ -195,7 +192,6 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
 
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Sibling_root_reference_Includes_stay_root_scoped(MongoQueryProvider mode)
     {
         using var db = CreateSiblingContext(nameof(Sibling_root_reference_Includes_stay_root_scoped), mode);
@@ -234,7 +230,6 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
 
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Self_referencing_two_hop_chain_now_returns_the_correct_chain(MongoQueryProvider mode)
     {
         using var db = CreateSelfRefContext(nameof(Self_referencing_two_hop_chain_now_returns_the_correct_chain), mode);
@@ -276,7 +271,6 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Owned_SelectMany_then_join_off_the_unwound_element_still_works(MongoQueryProvider mode)
     {
         using var db = CreateOwnedJoinContext(

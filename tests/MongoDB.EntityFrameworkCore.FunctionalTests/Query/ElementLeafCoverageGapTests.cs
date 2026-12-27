@@ -33,7 +33,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 public class ElementLeafCoverageGapTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
     public static readonly TheoryData<MongoQueryProvider> Modes
-        = [MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq];
+        = [MongoQueryProvider.NativeOnly, MongoQueryProvider.Native];
 
     // ---- Owned array: stored-value Select on a client-shaped (whole-document) projection ----------------------------------------------------------
 
@@ -77,16 +77,13 @@ public class ElementLeafCoverageGapTests(TemporaryDatabaseFixture database) : IC
     [Theory]
     [InlineData(MongoQueryProvider.Native, "Method", QueryTrackingBehavior.NoTracking)]
     [InlineData(MongoQueryProvider.Native, "Method", QueryTrackingBehavior.TrackAll)]
-    [InlineData(MongoQueryProvider.DriverLinq, "Method", QueryTrackingBehavior.NoTracking)]
-    [InlineData(MongoQueryProvider.DriverLinq, "Method", QueryTrackingBehavior.TrackAll)]
     [InlineData(MongoQueryProvider.Native, "Init", QueryTrackingBehavior.TrackAll)]
-    [InlineData(MongoQueryProvider.DriverLinq, "Init", QueryTrackingBehavior.TrackAll)]
     public void A_client_shaped_projection_reads_the_stored_values_of_an_owned_Select(
         MongoQueryProvider mode, string form, QueryTrackingBehavior tracking)
     {
         var name = TemporaryDatabaseFixtureBase.CreateCollectionName("gapWholeDoc") + Guid.NewGuid().ToString("N")[..8];
         var collection = database.OpenCollection<Owner>(name);
-        using (var seed = CreateOwners(collection, MongoQueryProvider.DriverLinq, QueryTrackingBehavior.TrackAll))
+        using (var seed = CreateOwners(collection, MongoQueryProvider.NativeOnly, QueryTrackingBehavior.TrackAll))
         {
             seed.Entities.Add(new Owner { Id = 1, Name = "x", Kids = [new Kid { W = 1 }, new Kid { W = 2 }] });
             seed.SaveChanges();
@@ -187,11 +184,10 @@ public class ElementLeafCoverageGapTests(TemporaryDatabaseFixture database) : IC
     }
 
     /// <summary>
-    /// <c>Admitted_terminals_as_operands</c> runs only in NativeOnly; the other modes (DriverLinq is the product default) must read the same values.
+    /// <c>Admitted_terminals_as_operands</c> runs only in NativeOnly; <c>Native</c> must read the same values.
     /// </summary>
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Admitted_terminals_as_operands_read_the_same_values_in_the_other_modes(MongoQueryProvider mode)
     {
         using var db = CreateAnimals(mode, nameof(Admitted_terminals_as_operands_read_the_same_values_in_the_other_modes), out var rex, out _);
@@ -212,32 +208,12 @@ public class ElementLeafCoverageGapTests(TemporaryDatabaseFixture database) : IC
         Assert.Equal("Rex:Chip", row.Beside);
     }
 
-    /// <summary>
-    /// A short-circuit operator whose other operand reads the row (<c>Any()</c>) over an element leaf works in Native and NativeOnly
-    /// (<c>Short_circuit_operators_over_an_element_leaf</c>) but, under the DriverLinq default, fails at compile time because the operand's
-    /// <c>_cr&lt;N&gt;</c> alias is not in the driver's output. Nothing pins that outcome; this asserts only that it fails with an
-    /// <see cref="InvalidOperationException"/> rather than returning a wrong result. Tracked as #131; if the default ever supports it, flip the assertion.
-    /// </summary>
-    [Fact]
-    public void A_short_circuit_with_a_row_read_operand_over_an_element_leaf_fails_under_DriverLinq()
-    {
-        using var db = CreateAnimals(
-            MongoQueryProvider.DriverLinq, nameof(A_short_circuit_with_a_row_read_operand_over_an_element_leaf_fails_under_DriverLinq), out _, out _);
-
-        Assert.Throws<InvalidOperationException>(
-            () => db.Animals
-                .Select(a => new { a.Name, B = a.Methods.Any() && a.Methods.OrderBy(m => m.Rank).First().Rank > 0 })
-                .ToList());
-    }
-
     /// <summary>Every <c>OrDefault</c> terminal under an operator is refused with the named reason, not just First/LastOrDefault.</summary>
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly, "SingleOrDefault")]
     [InlineData(MongoQueryProvider.Native, "SingleOrDefault")]
-    [InlineData(MongoQueryProvider.DriverLinq, "SingleOrDefault")]
     [InlineData(MongoQueryProvider.NativeOnly, "ElementAtOrDefault")]
     [InlineData(MongoQueryProvider.Native, "ElementAtOrDefault")]
-    [InlineData(MongoQueryProvider.DriverLinq, "ElementAtOrDefault")]
     public void Every_OrDefault_terminal_under_an_operator_is_refused(MongoQueryProvider mode, string terminal)
     {
         using var db = CreateAnimals(mode, nameof(Every_OrDefault_terminal_under_an_operator_is_refused) + terminal, out var rex, out _);

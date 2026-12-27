@@ -221,7 +221,6 @@ public class CollectionIncludeOwnedDataTests(TemporaryDatabaseFixture database) 
     {
         { MongoQueryProvider.NativeOnly, true }, { MongoQueryProvider.NativeOnly, false },
         { MongoQueryProvider.Native, true }, { MongoQueryProvider.Native, false },
-        { MongoQueryProvider.DriverLinq, true }, { MongoQueryProvider.DriverLinq, false }
     };
 
     private string Run(MongoQueryProvider mode, bool tracked, Func<OwnedDataDbContext, IQueryable<Parent>> query)
@@ -262,7 +261,6 @@ public class CollectionIncludeOwnedDataTests(TemporaryDatabaseFixture database) 
 
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Saving_included_entities_keeps_their_stored_owned_data(MongoQueryProvider mode)
     {
         Func<OwnedDataDbContext, IQueryable<object>>[] queries =
@@ -330,7 +328,6 @@ public class CollectionIncludeOwnedDataTests(TemporaryDatabaseFixture database) 
     {
         { MongoQueryProvider.NativeOnly, true }, { MongoQueryProvider.NativeOnly, false },
         { MongoQueryProvider.Native, true }, { MongoQueryProvider.Native, false },
-        { MongoQueryProvider.DriverLinq, true }, { MongoQueryProvider.DriverLinq, false }
     };
 
     private OwnedDataDbContext CreateContext(MongoQueryProvider mode, bool tracked, Action<ModelBuilder>? configure = null)
@@ -414,15 +411,7 @@ public class CollectionIncludeOwnedDataTests(TemporaryDatabaseFixture database) 
         });
         var query = db.Parents.Select(p => new { p.Id, Kids = p.Kids.ToList() });
 
-        // Driver LINQ can't apply the filter, and has to refuse the query.
-        if (mode == MongoQueryProvider.DriverLinq)
-        {
-            Assert.Contains("could not be translated", Assert.Throws<InvalidOperationException>(() => query.ToList()).Message);
-        }
-        else
-        {
-            Assert.Equal("ann[high/may|n1,n2|-|car:red] bob[-/-||-|] cat[low/-||-|]gold", DescribeAll(query.ToList().Single().Kids));
-        }
+        Assert.Equal("ann[high/may|n1,n2|-|car:red] bob[-/-||-|] cat[low/-||-|]gold", DescribeAll(query.ToList().Single().Kids));
     }
 
     [Theory]

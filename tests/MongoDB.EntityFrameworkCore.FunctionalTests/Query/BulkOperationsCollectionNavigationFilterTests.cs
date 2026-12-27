@@ -101,7 +101,7 @@ public class BulkOperationsCollectionNavigationFilterTests(TemporaryDatabaseFixt
     public static TheoryData<MongoQueryProvider, string> FilterCases()
     {
         var data = new TheoryData<MongoQueryProvider, string>();
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly, MongoQueryProvider.DriverLinq })
+        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
         {
             foreach (var name in Filters.Keys)
             {
