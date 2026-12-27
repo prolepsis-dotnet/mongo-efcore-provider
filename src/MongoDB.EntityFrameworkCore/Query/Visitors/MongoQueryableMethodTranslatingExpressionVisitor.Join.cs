@@ -88,20 +88,23 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
 
         var alias = query.GetUnusedLookupAlias($"_lookup_{innerType.ShortName()}");
         var collectionType = innerQuery.CollectionExpression.EntityType;
-        var parentGuard = missingSource is null
-            ? null
-            : LookupParentGuard.Create(
-                missingSource.InnerScopePath, keys.Select(k => (k.OuterMayBeNull, k.Pair.ForeignField, k.InnerMayBeNull)).ToList());
+        var parentPath = missingSource?.InnerScopePath ?? "";
+        var keyGuard = !TryGetAnonymousJoinKeyMembers(outerKeySelector, innerKeySelector, out _, out _)
+            ? LookupKeyGuard.ForSingleKey(
+                parentPath, keys[0].OuterMayBeNull || missingSource is not null, keys[0].Pair.ForeignField, keys[0].InnerMayBeNull)
+            : missingSource is null
+                ? null
+                : LookupKeyGuard.Create(parentPath, keys.Select(k => (k.OuterMayBeNull, k.Pair.ForeignField, k.InnerMayBeNull)).ToList());
         var lookup = keys.Count == 1
             ? new LookupExpression(
                 collectionType, collectionType.GetCollectionName(), keys[0].Pair.LocalField, keys[0].Pair.ForeignField, alias, forceUnwind: true)
             {
-                PreserveNullAndEmptyArrays = isLeftOuter, ParentGuard = parentGuard
+                PreserveNullAndEmptyArrays = isLeftOuter, KeyGuard = keyGuard
             }
             : new LookupExpression(
                 collectionType, collectionType.GetCollectionName(), keys.Select(k => k.Pair).ToList(), alias, forceUnwind: true)
             {
-                PreserveNullAndEmptyArrays = isLeftOuter, ParentGuard = parentGuard
+                PreserveNullAndEmptyArrays = isLeftOuter, KeyGuard = keyGuard
             };
 
         if (innerQuery.Select.IsFilterOnlyCollectionScan && !TryCarryInnerFilterOnLookup(innerQuery.Select, collectionType, lookup))
@@ -502,9 +505,11 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             return false;
         }
 
-        // A key read directly isn't checked for how both sides are stored. One inside an owned or complex object is.
-        if (!(IsDirectKeyRead(outerKeySelector) && IsDirectKeyRead(innerKeySelector))
-            && !IsStoredEqualityFaithfulKeyPair(outer.Property, inner.Property))
+        // A key read directly may be of any type that the $lookup compares, but both sides must be stored the same way. One inside an owned or
+        // complex object must be a scalar too.
+        if (IsDirectKeyRead(outerKeySelector) && IsDirectKeyRead(innerKeySelector)
+                ? !IsStoredAlikeKeyPair(outer.Property, inner.Property)
+                : !IsStoredEqualityFaithfulKeyPair(outer.Property, inner.Property))
         {
             return false;
         }
@@ -701,7 +706,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         IEntityType innerEntityType,
         IReadOnlyList<(JoinKeyField Outer, JoinKeyField Inner)> pairs,
         JoinInfo? throughJoin,
-        JoinInfo joinInfo)
+        JoinInfo joinInfo,
+        bool isAnonymousKey)
     {
         var keyPairs = pairs
             .Select(p => new LookupKeyPair(
@@ -710,24 +716,26 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
                 p.Outer.MayBeNull || p.Inner.MayBeNull))
             .ToList();
 
-        // The key can be null in a document that is there, and then it still matches null (#243).
-        var parentGuard = throughJoin is { IsLeftOuter: true }
-            ? LookupParentGuard.Create(
-                throughJoin.Alias,
-                pairs.Select(p => (p.Outer.MayBeNull, p.Inner.Path, p.Inner.MayBeNull)).ToList())
-            : null;
+        // A null member of an anonymous key in a document that is there still matches null (#243). A single null key matches nothing.
+        var parentPath = throughJoin?.Alias ?? "";
+        var keyGuard = !isAnonymousKey
+            ? LookupKeyGuard.ForSingleKey(
+                parentPath, pairs[0].Outer.MayBeNull || throughJoin is { IsLeftOuter: true }, pairs[0].Inner.Path, pairs[0].Inner.MayBeNull)
+            : throughJoin is { IsLeftOuter: true }
+                ? LookupKeyGuard.Create(parentPath, pairs.Select(p => (p.Outer.MayBeNull, p.Inner.Path, p.Inner.MayBeNull)).ToList())
+                : null;
 
         return keyPairs.Count == 1
             ? new LookupExpression(
                 innerEntityType, innerEntityType.GetCollectionName(), keyPairs[0].LocalField, keyPairs[0].ForeignField,
                 joinInfo.Alias, forceUnwind: true)
             {
-                PreserveNullAndEmptyArrays = joinInfo.IsLeftOuter, ParentGuard = parentGuard
+                PreserveNullAndEmptyArrays = joinInfo.IsLeftOuter, KeyGuard = keyGuard
             }
             : new LookupExpression(
                 innerEntityType, innerEntityType.GetCollectionName(), keyPairs, joinInfo.Alias, forceUnwind: true)
             {
-                PreserveNullAndEmptyArrays = joinInfo.IsLeftOuter, ParentGuard = parentGuard
+                PreserveNullAndEmptyArrays = joinInfo.IsLeftOuter, KeyGuard = keyGuard
             };
     }
 
@@ -789,6 +797,12 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         return true;
     }
 
+    // An enum stored as a string on one side and an int on the other never matches. A collection would match by the elements it shares.
+    private static bool IsStoredAlikeKeyPair(IProperty outerProperty, IProperty innerProperty)
+        => !outerProperty.IsPrimitiveCollection
+           && !innerProperty.IsPrimitiveCollection
+           && StoredSerialization.StoredAlike(outerProperty, innerProperty);
+
     /// <summary>
     /// Whether stored-value equality of an anonymous-key pair agrees with the member-wise C# equality.
     /// </summary>
@@ -797,15 +811,13 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
     /// other reference types (<c>byte[]</c>, lists) compare by reference in C#. Both sides must be stored alike
     /// (<see cref="StoredSerialization.StoredAlike"/>, shared with the projected set op): an enum stored as a string on one side
     /// and an int on the other never matches, nor do <c>BoolToStringConverter</c>s with different constants. Stricter than the
-    /// single-key path, which isn't gated.
+    /// single-key path, which doesn't require a scalar.
     /// </remarks>
     private static bool IsStoredEqualityFaithfulKeyPair(IProperty outerProperty, IProperty innerProperty)
     {
         return IsScalarKeyType(outerProperty.ClrType)
                && IsScalarKeyType(innerProperty.ClrType)
-               && !outerProperty.IsPrimitiveCollection
-               && !innerProperty.IsPrimitiveCollection
-               && StoredSerialization.StoredAlike(outerProperty, innerProperty);
+               && IsStoredAlikeKeyPair(outerProperty, innerProperty);
 
         static bool IsScalarKeyType(Type type)
         {
@@ -986,7 +998,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         }
         else if (anonymousKeyPairs != null)
         {
-            joinInfo.Lookup = BuildRawKeyJoinLookup(innerEntityType, anonymousKeyPairs, anonymousKeyThroughJoin, joinInfo);
+            joinInfo.Lookup = BuildRawKeyJoinLookup(innerEntityType, anonymousKeyPairs, anonymousKeyThroughJoin, joinInfo, isAnonymousKey: true);
         }
         else if (fkPropertyName != null)
         {
@@ -995,7 +1007,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             if (TryResolveRawKeyJoinFields(
                     anchorEntityType ?? outerEntityType, innerEntityType, outerKeySelector, innerKeySelector, out var keyPair))
             {
-                joinInfo.Lookup = BuildRawKeyJoinLookup(innerEntityType, [keyPair], throughJoin, joinInfo);
+                joinInfo.Lookup = BuildRawKeyJoinLookup(innerEntityType, [keyPair], throughJoin, joinInfo, isAnonymousKey: false);
             }
         }
 

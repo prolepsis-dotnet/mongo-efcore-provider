@@ -88,7 +88,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
 
         var mql = Mql(logs);
         Assert.Contains("$expr", mql);
-        Assert.Contains("\"$eq\" : [\"$Age\", \"$Score\"]", mql);
+        Assert.Contains("\"$eq\" : [{ \"$ifNull\" : [\"$Age\", null] }, { \"$ifNull\" : [\"$Score\", null] }]", mql);
     }
 
     [Fact]

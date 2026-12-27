@@ -101,9 +101,9 @@ public class ComplexTypeJoinCompositionTests(TemporaryDatabaseFixture database) 
     {
         // Shipping.Code is stored as a string ("2"), Order.Rank as an int (2): C# would match Bob|1, Ann|2, Cid|3, Hid|4. The
         // native path declines (hop key); the driver's $lookup compares the STORED forms and matches nothing. PRE-EXISTING,
-        // not complex-specific: a root scalar key with a converter (`c.Code` HasConversion<string>() vs `o.Rank`) answers []
-        // in every mode, NativeOnly included (the single-key join isn't gated on StoredSerialization.StoredAlike, unlike the
-        // anonymous key). Jira candidate (not filed). Pinned so a fix is noticed.
+        // not complex-specific. A root scalar key with a converter (`c.Code` HasConversion<string>() vs `o.Rank`) is refused
+        // by the native translator too, as an anonymous key is (StoredSerialization.StoredAlike), and the fallback answers []
+        // in the same way. Pinned so a change is noticed.
         Func<ShopContext, IEnumerable<string>> query = db => [.. db.Clients.Join(db.Orders, c => c.Shipping.Code, o => o.Rank, (c, o) => new { c.Name, o.Rank })
             .OrderBy(x => x.Rank).ToList().Select(x => $"{x.Name}|{x.Rank}")];
         PerMode(Shop(query), [], NotNative, Serves, Serves);

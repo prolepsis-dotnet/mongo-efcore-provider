@@ -474,7 +474,9 @@ internal sealed partial class MongoExpressionTranslator
         {
             // Carry ThrowsOnNull so a null-propagated non-nullable key (`e.Label.Length`) keeps its null guard and the
             // GroupBy-key / accumulator declines.
-            fieldRef = new MongoElementRefExpression(computedKeyPart.Name!, node.Type, throwsOnNull: computedKeyPart.ThrowsOnNull);
+            fieldRef = new MongoElementRefExpression(
+                computedKeyPart.Name!, node.Type, throwsOnNull: computedKeyPart.ThrowsOnNull,
+                isTimeOfDay: MongoDatePartExpression.IsTimeOfDay(computedKeyPart.FieldRef));
             return true;
         }
 
@@ -485,7 +487,9 @@ internal sealed partial class MongoExpressionTranslator
         {
             if (part.Name == me.Member.Name && part.FieldRef is not MongoFieldExpression)
             {
-                fieldRef = new MongoElementRefExpression(part.Name!, part.FieldRef.Type, throwsOnNull: part.ThrowsOnNull);
+                fieldRef = new MongoElementRefExpression(
+                    part.Name!, part.FieldRef.Type, throwsOnNull: part.ThrowsOnNull,
+                    isTimeOfDay: MongoDatePartExpression.IsTimeOfDay(part.FieldRef));
                 return true;
             }
         }

@@ -293,7 +293,6 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
         ["anon_coalesce"] = (q => Text(q.Select(x => new { V = x.Score ?? x.Rank }).AsEnumerable().Select(a => a.V)), ["5", "2", "0", "throws"]),
         ["anon_castint"] = (q => Text(q.Select(x => new { V = (int)x.Rank }).AsEnumerable().Select(a => a.V)), ["1", "2", "0", "throws"]),
         ["first_condtitle"] = (q => [q.Select(x => x.Title == "c" ? x.Rank : 0).FirstOrDefault().ToString()], ["0", "0", "0", "0"]),
-        ["where_condelse"] = (q => Text(q.Select(x => x.Rank > 1 ? -1 : x.Rank).Where(v => v < 100)), ["1", "-1", "0", "throws"]),
         ["orderby_condelse"] = (q => Text(q.Select(x => x.Rank > 1 ? -1 : x.Rank).OrderBy(v => v)), ["1", "-1", "0", "throws"]),
         ["skiptake_condelse"] = (q => Text(q.Select(x => x.Rank > 1 ? -1 : x.Rank).Skip(0).Take(5)), ["1", "-1", "0", "throws"]),
         ["concat_condelse"] = (q => Text(q.Select(x => x.Rank > 1 ? -1 : x.Rank).Concat(q.Select(x => x.Rank > 1 ? -1 : x.Rank))), ["1,1", "-1,-1", "0,0", "throws"]),
@@ -348,6 +347,22 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
             }
 
             Assert.True(main.SequenceEqual(perRow), $"{mode}: expected [{string.Join("; ", main)}], got [{string.Join("; ", perRow)}]");
+        }
+    }
+
+    // A filter over the projected value reads a missing Rank as null, as Where(x => x.Rank < 100) does: neither the row that
+    // omits Rank nor the one storing null is returned. Main read the first as 0 and threw on the second.
+    [Fact]
+    public void A_filter_after_the_projection_leaves_out_a_missing_or_null_required_element()
+    {
+        var collection = Seed(nameof(A_filter_after_the_projection_leaves_out_a_missing_or_null_required_element), nullRow: true);
+
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
+        {
+            using var db = CreateContext(collection, mode);
+            var values = Text(db.Entities.AsNoTracking().OrderBy(x => x.Title).Select(x => x.Rank > 1 ? -1 : x.Rank).Where(v => v < 100));
+
+            Assert.Equal(["1", "-1"], values);
         }
     }
 

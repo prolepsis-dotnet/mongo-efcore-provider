@@ -367,13 +367,16 @@ internal static partial class MongoAggregationExpressionRenderer
             // A DateOnly is stored as midnight UTC.
             MongoDatePart.Date or MongoDatePart.CalendarDate
                 => new BsonDocument("$dateTrunc", new BsonDocument { { "date", operand }, { "unit", "day" } }),
-            // The driver's shape: milliseconds since midnight, read back through
-            // BsonSerializerFactory.TimeOfDayMillisecondsSerializer.
-            MongoDatePart.TimeOfDay => new BsonDocument("$dateDiff", new BsonDocument
+            // Ticks since midnight, which is what the default TimeSpan serializer reads a number as.
+            MongoDatePart.TimeOfDay => new BsonDocument("$multiply", new BsonArray
             {
-                { "startDate", new BsonDocument("$dateTrunc", new BsonDocument { { "date", operand }, { "unit", "day" } }) },
-                { "endDate", operand },
-                { "unit", "millisecond" }
+                new BsonDocument("$dateDiff", new BsonDocument
+                {
+                    { "startDate", new BsonDocument("$dateTrunc", new BsonDocument { { "date", operand }, { "unit", "day" } }) },
+                    { "endDate", operand },
+                    { "unit", "millisecond" }
+                }),
+                new BsonInt64(TimeSpan.TicksPerMillisecond)
             }),
             _ => throw new NativeTranslationNotSupportedException($"Unhandled {nameof(MongoDatePart)} '{node.Part}'.")
         };
@@ -948,6 +951,9 @@ internal static partial class MongoAggregationExpressionRenderer
         // Through Render, so a NullSafe field (a complex element scope) is $ifNull'd like every other read:
         // aggregation $in doesn't equate MISSING with a null list member. A plain field renders the same FieldRef.
         var needle = Render(inExpr.Field, placeholders, elementVariable);
+        if (MayContainNull(inExpr.Values))
+            needle = MissingAsNull(inExpr.Field, needle);
+
         var haystack = new BsonDocument("$literal", MongoValueRenderer.RenderInValues(inExpr.Values, placeholders));
         return NotIf(inExpr.Negated, new BsonDocument("$in", new BsonArray { needle, haystack }));
     }
@@ -965,11 +971,22 @@ internal static partial class MongoAggregationExpressionRenderer
         return NotIf(contains.Negated, new BsonDocument("$in", new BsonArray { value, array }));
     }
 
+    // Only a null in the list tells a missing needle from a null one. A captured list's items are only known per execution.
+    private static bool MayContainNull(MongoExpression values)
+        => values switch
+        {
+            MongoConstantExpression { Value: System.Collections.IEnumerable items } => items.Cast<object?>().Any(item => item is null),
+            _ => true
+        };
+
     // Computed-needle variant of RenderIn.
     private static BsonValue RenderComputedIn(
         MongoComputedInExpression computedIn, PlaceholderTable placeholders, string? elementVariable)
     {
         var needle = Render(computedIn.Needle, placeholders, elementVariable);
+        if (MayContainNull(computedIn.Values))
+            needle = MissingAsNull(computedIn.Needle, needle);
+
         var haystack = new BsonDocument("$literal", MongoValueRenderer.RenderInValues(computedIn.Values, placeholders));
         return NotIf(computedIn.Negated, new BsonDocument("$in", new BsonArray { needle, haystack }));
     }
@@ -1045,19 +1062,19 @@ internal static partial class MongoAggregationExpressionRenderer
             ? RenderComparisonOperand(binary.Right, placeholders, elementVariable)
             : Render(binary.Right, placeholders, elementVariable);
 
-        // Document root only: inside a $filter/$map element scope, missing-vs-null stays distinguished, matching
-        // driver-LINQ (pinned by NativeOwnedCollectionFilteredCountTests).
-        if (binary.Operator is MongoBinaryOperator.Equal or MongoBinaryOperator.NotEqual && elementVariable is null)
+        // A missing member is null, at the root and in an element scope alike.
+        if (binary.Operator is MongoBinaryOperator.Equal or MongoBinaryOperator.NotEqual)
         {
-            left = MissingAsNullWhenComparedToNull(binary.Left, binary.Right, left);
-            right = MissingAsNullWhenComparedToNull(binary.Right, binary.Left, right);
+            left = MissingAsNullWhenOtherMayBeNull(binary.Left, binary.Right, left);
+            right = MissingAsNullWhenOtherMayBeNull(binary.Right, binary.Left, right);
         }
 
         var rendered = new BsonDocument(op, new BsonArray { left, right });
 
         // Relational null-ordering guard (see LowerRelationalOperand), also applied in element scopes. Reuses the
         // operand's rendered value (cloned) rather than re-rendering, so a parameter keeps a single placeholder entry.
-        return LowerRelationalOperand(binary) is { } lower && (MayBeNull(lower) || MissingComparesWithClock(binary, lower))
+        return LowerRelationalOperand(binary) is { } lower
+               && (MayBeNull(lower) || MayReadMissing(lower) || MissingComparesWithClock(binary, lower))
             ? new BsonDocument("$and", new BsonArray
             {
                 new BsonDocument("$gt", new BsonArray
@@ -1077,23 +1094,68 @@ internal static partial class MongoAggregationExpressionRenderer
             ? RenderStringFirstOrLast(firstOrLast, placeholders, elementVariable, nullForNullSource: true)
             : RenderOperand(node, placeholders, elementVariable);
 
-    // $eq/$ne don't equate a missing field with null (the query dialect and .NET do), so `x.S == null` would be false
-    // for a missing S. Wrap a bare stored field in $ifNull against a null constant or a parameter (null only known
-    // per execution). Computed operands already yield null for a missing input.
-    private static BsonValue MissingAsNullWhenComparedToNull(MongoExpression operand, MongoExpression other, BsonValue rendered)
+    // $eq/$ne/$cmp don't equate a missing field with null (the query dialect and .NET do), so a value that can be MISSING is read
+    // as null unless the other side is a value that is never null. A comparison with a non-null constant is left bare: the answer
+    // is the same, and an index can serve it. So is the root key, which every document has.
+    private static BsonValue MissingAsNullWhenOtherMayBeNull(MongoExpression operand, MongoExpression other, BsonValue rendered)
         => other is MongoConstantExpression { Value: null } or MongoParameterExpression
+           || (!IsRootPrimaryKey(operand) && (MayBeNull(other) || MayReadMissing(other)))
             ? MissingAsNull(operand, rendered)
             : rendered;
 
-    // $cmp counterpart: missing and null only compare differently against an operand that may itself be null.
-    private static BsonValue MissingAsNullWhenOtherMayBeNull(MongoExpression operand, MongoExpression other, BsonValue rendered)
-        => MayBeNull(other) ? MissingAsNull(operand, rendered) : rendered;
-
     private static BsonValue MissingAsNull(MongoExpression operand, BsonValue rendered)
-        => operand is MongoFieldExpression { NullSafe: false } or MongoOuterFieldExpression { NullSafe: false }
-               or MongoElementRefExpression { NullSafe: false, Path: not MongoElementRefExpression.WholeRootDocumentPath }
-            ? IfNull(rendered, BsonNull.Value)
+        => CanAnswerMissing(operand) ? IfNull(rendered, BsonNull.Value) : rendered;
+
+    /// <summary>
+    /// Whether the rendered <paramref name="node"/> can itself be MISSING: a stored value, or an operator that hands one on.
+    /// </summary>
+    private static bool CanAnswerMissing(MongoExpression node)
+        => node switch
+        {
+            MongoFieldExpression { NullSafe: false } or MongoOuterFieldExpression { NullSafe: false } => true,
+            MongoElementRefExpression { NullSafe: false, Path: not MongoElementRefExpression.WholeRootDocumentPath } => true,
+            MongoConditionalExpression conditional => CanAnswerMissing(conditional.IfTrue) || CanAnswerMissing(conditional.IfFalse),
+            MongoCoalesceExpression coalesce => CanAnswerMissing(coalesce.Right),
+            MongoArrayItemExpression => true,
+            _ => false
+        };
+
+    /// <summary>
+    /// <paramref name="rendered"/>, read as null where it is MISSING, for a value that documents are compared by (a set-operation
+    /// operand). Left alone for the root key, which every document has, and for a non-nullable member of the document itself, where
+    /// a document without it is malformed and the read side tells it from a null one. A member under a parent is wrapped whatever
+    /// its type: the parent may be an absent optional value. Left alone too where a Distinct removed the member on purpose
+    /// (<c>$$REMOVE</c>), so it reads as the Distinct's own result does.
+    /// </summary>
+    internal static BsonValue ComparedMissingAsNull(MongoExpression node, BsonValue rendered)
+        => !IsRootPrimaryKey(node) && !RemovesMissing(node) && (IsNullableClrType(node.Type) || IsUnderParent(node))
+            ? MissingAsNull(node, rendered)
             : rendered;
+
+    private static bool RemovesMissing(MongoExpression node)
+        => node is MongoConditionalExpression { IfTrue: MongoElementRefExpression { Path: MongoElementRefExpression.RemoveSentinelPath } };
+
+    private static bool IsUnderParent(MongoExpression node)
+        => node is MongoFieldExpression { ElementName: var name } && name.Contains('.');
+
+    // Whether node is null because a stored value under it is missing, which MayBeNull, judging by CLR type, doesn't see for a
+    // non-nullable member (one under an absent optional owned value, say).
+    private static bool MayReadMissing(MongoExpression node)
+        => !IsRootPrimaryKey(node) && node switch
+        {
+            MongoFieldExpression or MongoOuterFieldExpression => true,
+            MongoElementRefExpression elementRef => elementRef.Path != MongoElementRefExpression.WholeRootDocumentPath,
+            MongoBinaryExpression { IsArithmetic: true } arithmetic
+                => MayReadMissing(arithmetic.Left) || MayReadMissing(arithmetic.Right),
+            MongoConvertExpression convert => MayReadMissing(convert.Operand),
+            MongoMathExpression math => math.Operands.Any(MayReadMissing),
+            MongoDatePartExpression datePart => MayReadMissing(datePart.Operand),
+            MongoDateTimeOffsetLocalExpression local => MayReadMissing(local.Operand),
+            MongoDateAddExpression dateAdd => MayReadMissing(dateAdd.StartDate) || MayReadMissing(dateAdd.Amount),
+            MongoConditionalExpression conditional => MayReadMissing(conditional.IfTrue) || MayReadMissing(conditional.IfFalse),
+            MongoCoalesceExpression coalesce => MayReadMissing(coalesce.Right),
+            _ => false
+        };
 
     // A document without the field sorts below every date, also where the property is required. The query dialect, which compares a field with any
     // other value, leaves such a document out; a comparison with the clock has to do so itself, or `x.Created < DateTime.UtcNow` would delete it.

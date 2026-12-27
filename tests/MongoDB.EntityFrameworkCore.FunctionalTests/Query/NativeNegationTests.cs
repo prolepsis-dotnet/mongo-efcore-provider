@@ -81,7 +81,7 @@ public class NativeNegationTests(TemporaryDatabaseFixture database) : IClassFixt
         var mql = Mql(logs);
         Assert.Contains("$expr", mql);
         Assert.Contains("\"$not\"", mql);
-        Assert.Contains("\"$eq\" : [\"$A\", \"$B\"]", mql);
+        Assert.Contains("\"$eq\" : [{ \"$ifNull\" : [\"$A\", null] }, { \"$ifNull\" : [\"$B\", null] }]", mql);
     }
 
     [Fact]

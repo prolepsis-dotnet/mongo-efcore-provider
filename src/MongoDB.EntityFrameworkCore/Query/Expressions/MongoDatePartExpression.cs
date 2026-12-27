@@ -20,13 +20,10 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
 /// <summary>The date-part components translated natively.</summary>
 /// <remarks>
-/// <see cref="TimeOfDay"/> is produced only as a whole projection leaf (<c>TryTranslateTimeOfDayLeaf</c>), never by
-/// the general value translator: it renders as milliseconds since midnight, so only a read through
-/// <c>BsonSerializerFactory.TimeOfDayMillisecondsSerializer</c> gives the right <see cref="TimeSpan"/>; a filter, group
-/// key or accumulator would misread those milliseconds. <see cref="TimeOfDayTicks"/> is the same leaf for a
-/// <see cref="DateTimeOffset"/>, computed from the stored <c>Ticks</c> field as ticks since midnight: the stored
+/// <see cref="TimeOfDay"/> and <see cref="TimeOfDayTicks"/> are a number of ticks since midnight. A <c>TimeSpan</c> is stored as text
+/// by default, so neither is produced by the general value translator (see <see cref="MongoDatePartExpression.IsTimeOfDay"/>).
+/// <see cref="TimeOfDayTicks"/> is a <see cref="DateTimeOffset"/>'s, computed from the stored <c>Ticks</c> field: the stored
 /// <c>DateTime</c> is a BSON date, which keeps whole milliseconds only (and rounds a pre-1970 value the wrong way).
-/// Read through <c>BsonSerializerFactory.TimeOfDayTicksSerializer</c>.
 /// </remarks>
 internal enum MongoDatePart
 {
@@ -59,11 +56,12 @@ internal sealed class MongoDatePartExpression(MongoExpression operand, MongoDate
     public MongoDatePart Part { get; } = part;
 
     /// <summary>
-    /// Whether <paramref name="node"/> is a <see cref="MongoDatePart.TimeOfDay"/> leaf (milliseconds, not a
-    /// <see cref="TimeSpan"/>'s default stored form). The one predicate the emit-side declines and the read side share.
+    /// Whether <paramref name="node"/> is a <c>TimeOfDay</c>: computed here, or read from an earlier stage's output. It is
+    /// a number of ticks, so it can't be compared or combined with a <see cref="TimeSpan"/> stored in its default form.
     /// </summary>
     internal static bool IsTimeOfDay(MongoExpression node)
-        => node is MongoDatePartExpression { Part: MongoDatePart.TimeOfDay or MongoDatePart.TimeOfDayTicks };
+        => node is MongoDatePartExpression { Part: MongoDatePart.TimeOfDay or MongoDatePart.TimeOfDayTicks }
+            or MongoElementRefExpression { IsTimeOfDay: true };
 
     /// <inheritdoc />
     public override IEnumerable<MongoExpression> Children
