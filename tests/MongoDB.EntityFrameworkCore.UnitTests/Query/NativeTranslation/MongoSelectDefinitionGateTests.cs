@@ -80,7 +80,7 @@ public class MongoSelectDefinitionGateTests
     {
         var declined = new MongoSelectDefinition();
         declined.AddPredicateConjunct(Const(1));
-        declined.MarkNotNativelyRepresentable();
+        declined.MarkNotNativelyRepresentable("test");
         Assert.False(declined.IsFilterOnlyCollectionScan);
 
         var nonBare = new MongoSelectDefinition();

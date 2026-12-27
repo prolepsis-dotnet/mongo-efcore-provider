@@ -252,7 +252,7 @@ public class MongoSelectDefinitionTests
     {
         var select = TestSelect();
         select.AddProjection(new MongoProjection("a", new MongoConstantExpression(1, null)));
-        select.MarkNotNativelyRepresentable();
+        select.MarkNotNativelyRepresentable("test");
 
         Assert.Equal(NativeRoute.Fallback, select.Route);
     }
@@ -294,7 +294,7 @@ public class MongoSelectDefinitionTests
         select.Grouping = new MongoGrouping(
             new[] { new MongoGroupingKeyPart(null, new MongoFieldExpression(property: null!, elementName: "country")) },
             new[] { new MongoGroupAccumulator("Count", "$sum", null) });
-        select.MarkNotNativelyRepresentable();
+        select.MarkNotNativelyRepresentable("test");
 
         Assert.Equal(NativeRoute.Fallback, select.Route);
     }

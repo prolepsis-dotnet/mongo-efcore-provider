@@ -364,7 +364,7 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
                 if (_refusesUnresolvedLeaves && fieldAccess.Property == null)
                 {
                     throw new NativeTranslationNotSupportedException(
-                        $"The projected value '{sourceExpression?.Print()}' can't be read from a whole document.");
+                        $"The projected value '{(sourceExpression is null ? null : ExpressionShapePrinter.Print(sourceExpression))}' can't be read from a whole document.");
                 }
 
                 ThrowIfComputedMember(sourceExpression);

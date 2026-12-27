@@ -92,7 +92,7 @@ internal static class MongoBulkPlanBuilder
             {
                 throw NonQueryTranslationFailed(
                     ExpressionShapePrinter.PrintQuery(nonQuery.SourceQuery.CapturedExpression),
-                    $"{declined}, and MongoQueryProvider.NativeOnly forbids the driver-LINQ fallback.");
+                    $"{declined!.TrimEnd('.')}, and MongoQueryProvider.NativeOnly forbids the driver-LINQ fallback.");
             }
         }
 
@@ -169,14 +169,15 @@ internal static class MongoBulkPlanBuilder
 
     // Bulk filter/update are translated at execution time. A shape that slipped past compile-time validation makes the driver throw a raw
     // ExpressionNotSupportedException/ArgumentException: convert those to EF's non-query translation failure. InvalidOperationException
-    // is left as-is (it already carries that message or the cross-DbSet rejection).
-    private static T TranslateBulkOrThrow<T>(MongoNonQueryExpression nonQuery, QueryContext queryContext, Func<T> translate)
+    // is left as-is (it already carries that message or the cross-DbSet rejection), except the native translator's own, which doesn't
+    // say for which operation.
+    internal static T TranslateBulkOrThrow<T>(MongoNonQueryExpression nonQuery, QueryContext queryContext, Func<T> translate)
     {
         try
         {
             return translate();
         }
-        catch (Exception exception) when (exception is not InvalidOperationException)
+        catch (Exception exception) when (exception is not InvalidOperationException or NativeTranslationNotSupportedException)
         {
             throw TranslationFailedFrom(nonQuery, exception, queryContext);
         }

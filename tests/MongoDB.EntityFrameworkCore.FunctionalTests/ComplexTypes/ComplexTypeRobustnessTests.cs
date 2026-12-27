@@ -543,9 +543,15 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
         }
         catch (Exception e)
         {
-            return $"{e.GetType().Name}: {e.Message}";
+            return Describe(e);
         }
     }
+
+    // A refusal prints the query, which differs between the spellings that are compared here.
+    private static string Describe(Exception e)
+        => e is MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException
+            ? e.GetType().Name
+            : $"{e.GetType().Name}: {e.Message}";
 
     public static TheoryData<string> WrongTypeShapes => ["leaf", "nested-leaf", "nested-value"];
 
@@ -1398,7 +1404,7 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
     }
 
     private const string NativeOnlyDecline =
-        "NativeOnly=NativeTranslationNotSupportedException: Query projects a non-entity result and MongoQueryProvider.NativeOnly forbids the driver-LINQ fallback.";
+        "NativeOnly=NativeTranslationNotSupportedException";
 
     // Measured exceptions to "native and right in every mode". Each is IDENTICAL for the same root scalar (asserted
     // above), so none is complex-specific: native gaps (the fallback serves the right rows; list Count and array Length are
@@ -1685,7 +1691,7 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
                 error = e;
             }
 
-            outcomes.Add($"{mode}={(error == null ? string.Join(";", rows!) : error.GetType().Name + ": " + error.Message)}");
+            outcomes.Add($"{mode}={(error == null ? string.Join(";", rows!) : Describe(error))}");
             if (error == null)
             {
                 Assert.True(expected.SequenceEqual(rows!), $"{shape} [{mode}] served wrong rows [{string.Join(";", rows!)}], expected [{string.Join(";", expected)}]");

@@ -205,7 +205,8 @@ internal static partial class NativeGroupByBinder
         {
             groupOps = [];
             opAccumulators = [];
-            select.MarkNotNativelyRepresentable();
+            select.MarkNotNativelyRepresentable(
+                    "An operator applied to the groups after the GroupBy projection can't be translated.");
         }
 
         // Each result member maps to a top-level output alias (key members read "_id" / "_id.<Name>", accumulators their own field), emitted as a trailing $project after $group so the shaper never reads a nested _id.
