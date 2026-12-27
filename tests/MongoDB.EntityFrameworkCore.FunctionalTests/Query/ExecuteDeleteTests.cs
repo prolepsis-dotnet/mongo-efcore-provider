@@ -1,4 +1,4 @@
-/* Copyright 2023-present MongoDB Inc.
+﻿/* Copyright 2023-present MongoDB Inc.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -23,6 +23,7 @@ using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
+using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 using MongoDB.EntityFrameworkCore.Diagnostics;
@@ -477,12 +478,17 @@ public class ExecuteDeleteTests(TemporaryDatabaseFixture database)
         }
     }
 
-    // With sensitive-data logging on the driver's description is kept, as it is in the bulk Command.
+    // With sensitive-data logging on the driver's description is kept, as it is in the bulk Command. Only explicit DriverLinq hands a
+    // bulk operation to the driver.
     [Fact]
     public void ExecuteDelete_two_phase_translation_failure_keeps_the_driver_detail_with_sensitive_logging()
     {
         var collection = database.NewCollection<Order>();
-        using var db = SingleEntityDbContext.Create(collection, ConfigureModel, optionsBuilderAction: o => o.EnableSensitiveDataLogging());
+        using var db = SingleEntityDbContext.Create(collection, ConfigureModel, optionsBuilderAction: o =>
+        {
+            o.EnableSensitiveDataLogging();
+            new MongoDbContextOptionsBuilder(o).UseQueryProvider(MongoQueryProvider.DriverLinq);
+        });
         var source = db.Entities
             .Where(o => db.Entities.Where(x => x.Status == "VISIBLE-LITERAL").GroupBy(x => x.Status).Count() > 1)
             .OrderBy(o => o.Quantity).Take(1);
@@ -493,16 +499,6 @@ public class ExecuteDeleteTests(TemporaryDatabaseFixture database)
         for (Exception? e = ex; e != null; e = e.InnerException)
         {
             all.AppendLine(e.Message);
-        }
-
-        if (MongoDB.EntityFrameworkCore.FunctionalTests.Utilities.TestQueryProvider.IsNativeOnly)
-        {
-            // No driver is involved, so there is no driver description to keep: the refusal is the provider's own, which prints the
-            // shape with its constants masked.
-            Assert.Contains("could not be translated", all.ToString());
-            Assert.Contains("NativeOnly forbids the driver-LINQ fallback", all.ToString());
-            Assert.DoesNotContain("VISIBLE-LITERAL", all.ToString());
-            return;
         }
 
         Assert.Contains("VISIBLE-LITERAL", all.ToString());

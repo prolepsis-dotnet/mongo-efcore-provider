@@ -159,6 +159,18 @@ internal static class StoredOrdering
     }
 
     /// <summary>
+    /// Whether the stored value is the CLR value: <see cref="PreservesClrValueForComputation"/>, or a number stored as another type of
+    /// number.
+    /// </summary>
+    internal static bool StoresClrValue(IProperty property)
+        => PreservesClrValueForComputation(property)
+           || (property.GetBsonRepresentation()?.BsonType is BsonType.Int32 or BsonType.Int64 or BsonType.Double or BsonType.Decimal128
+               && property.GetValueConverter() == null
+               && property.GetTypeMapping().Converter == null
+               && property.ClrType.UnwrapNullableType() is var type
+               && (type.IsPrimitive && type != typeof(bool) && type != typeof(char) || type == typeof(decimal) || type.IsEnum));
+
+    /// <summary>
     /// Whether the stored value is exactly what <c>ToString()</c> of the CLR value produces: a non-nullable property with EF's built-in
     /// Guid/Number/EnumToStringConverter and no <c>BsonRepresentation</c>. So <c>x.P.ToString()</c> is the stored field itself. (A floating-point
     /// number is formatted by the converter with the invariant culture where <c>ToString()</c> uses the current one; the stored form is what the

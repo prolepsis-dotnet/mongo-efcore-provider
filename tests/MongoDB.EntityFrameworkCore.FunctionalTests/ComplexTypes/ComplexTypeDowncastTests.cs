@@ -1,4 +1,4 @@
-/* Copyright 2023-present MongoDB Inc.
+﻿/* Copyright 2023-present MongoDB Inc.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -310,10 +310,16 @@ public partial class ComplexTypeDowncastTests(TemporaryDatabaseFixture database)
 
     private const string BulkRefusal = "ExecuteUpdate and ExecuteDelete run their filter and SetProperty values on driver-LINQ";
 
+    // Refused either when the query is compiled, for a shape with no native translation, or by the element check before any write.
     private static void AssertBulkRefused(Func<int> operation, string shape)
     {
         var ex = Assert.Throws<InvalidOperationException>(() => operation());
-        var refusal = Assert.IsType<NativeTranslationNotSupportedException>(ex.InnerException);
+        if (ex.InnerException is not NativeTranslationNotSupportedException refusal)
+        {
+            Assert.Contains("don't fall back to the driver's LINQ provider", ex.FullMessage());
+            return;
+        }
+
         Assert.Contains(BulkRefusal, refusal.FullMessage());
         Assert.Contains(shape, refusal.FullMessage());
         Assert.Contains("No document was modified", refusal.FullMessage());

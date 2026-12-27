@@ -49,20 +49,21 @@ Gate and fallback:
   `ExpressionShapePrinter`. `NativeTranslationNotSupportedException` is an `InvalidOperationException`, so a `catch` for that
   type around the lowerer or a renderer would swallow a refusal.
 - **Bulk `ExecuteUpdate`/`ExecuteDelete` (EF9+) are rendered natively under `Native`/`NativeOnly`, and by the driver-LINQ bridge
-  (`MongoEFToLinqTranslatingExpressionVisitor`) under `DriverLinq` and, for what the translator declines, `Native`.**
+  (`MongoEFToLinqTranslatingExpressionVisitor`) under `DriverLinq` only. Under `Native` a bulk operation does NOT fall back: what the
+  translator declines is refused, because the driver answers differently and a bulk write would lose data (#374).**
   `NativeBulkTranslation` lowers the source query (the same native IR a read uses) once at compile time: the single-command filter is the AND of
   the `$match` stages (ordering, whole-entity `Distinct` and lookups are dropped: they change no document's membership; a predicate that reads a
   dropped lookup's field, `!c.Orders.Any()`, declines (`MongoPipelineFactory.MayReadField`), or it would match every document), the two-phase phase-1 query is the whole pipeline plus a last `{ $project: { _id: 1 } }`
-  (run by `MongoBulkOperationExecutor` with `Aggregate`), and a self-referencing `SetProperty` value is `TryTranslateValue` rendered into one
-  `$set` stage. All or nothing (`MongoBulkPlan.IsNative`): any declined part sends the whole plan to the bridge under `Native` and fails
-  the translation under `NativeOnly`; `DriverLinq` never tries. `MongoBulkUpdate`/`MongoBulkTargetQuery` are plain data, so the plan holds no
-  driver update or LINQ type. The refusals below still run before a native render (a deliberately conservative net), and the bridge's stored-value
-  refusals (EF-337/465/466/467) are covered by the translator's own declines (`StoredOrdering`, `AllFieldsDefaultSerialized`).
+  (run by `MongoBulkOperationExecutor` with `Aggregate`), and a self-referencing `SetProperty` value is rendered into one
+  `$set` stage. A value for a property stored in another form than the server computes (converter, representation) must already be in
+  that form: constants, captured values and copies of properties stored alike, under conditionals and `??`
+  (`TryTranslateInStoredForm`); only a number stored as another type of number takes a computed value. All or nothing
+  (`MongoBulkPlan.IsNative`): any declined part fails the translation; `DriverLinq` never tries. `MongoBulkUpdate`/`MongoBulkTargetQuery` are plain data, so the plan holds no
+  driver update or LINQ type. The refusals below still run before a native render (a deliberately conservative net).
   A bulk operation refuses text the server forms differently from .NET (`BulkTextFormRefusal`, #298), in the native render too:
-  `ToString()`/concatenation over `bool`, numeric enum, `char`, `float`, dates and empty nullables, and, where the driver renders the
-  operation, `ToUpper`/`ToLower` over stored data.
-  The rest of this bullet is the bridge's guard. Its filter and `SetProperty` values run on the driver, so over a
-  complex collection's elements (EF10) it is guarded by a POSITIVE list, not the query net's deny-list: every element read must be an
+  `ToString()`/concatenation over `bool`, numeric enum, `char`, dates and empty nullables.
+  The rest of this bullet is a guard from when the driver rendered these operations. Over a
+  complex collection's elements (EF10) a bulk operation is still guarded by a POSITIVE list, not the query net's deny-list: every element read must be an
   atom the driver answers like the native null-element rule (`member ==/!= v` with `v` non-null and not a `false` bool; a bare non-nullable, default-serialized bool member
   and `!`; a list that can't hold null `.Contains(member)`; `&&`/`||`/`!` over those) under `Any`/`All`/`Count`/`LongCount`/
   `Where`/`Skip`/`Take` over a REQUIRED collection whose CLR type a `List<T>` fits (`IsNormalizableToEmptyList`, the bridge's own
@@ -76,7 +77,7 @@ Gate and fallback:
   hop (the server's `$set` of a dotted path under a null parent errors mid-operation), a leaf whose element name is empty (not stored),
   a required leaf set to null, a computed value that reads through an optional complex hop unless null-coalesced (a missing value would
   remove or null the target), a whole complex value read from the row,
-  a self-referencing value for a BsonRepresentation leaf (root scalars keep their pre-existing behaviour), and two setters
+  a self-referencing value for a BsonRepresentation leaf, and two setters
   whose stored paths contain one another (`ThrowIfSetterPathsOverlap`: the server rejects such a `$set`), and a value LAMBDA containing a
   non-deterministic call (`NonDeterministicCalls.FindFirst` in `BuildSetter`, #70: it reads as per-document but is evaluated once per
   execution and written to every document). A non-lambda value (`SetProperty(o => o.X, Guid.NewGuid())`) is deliberately not checked: on

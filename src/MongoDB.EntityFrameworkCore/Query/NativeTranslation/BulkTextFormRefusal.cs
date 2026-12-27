@@ -15,6 +15,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
@@ -47,26 +48,6 @@ internal static class BulkTextFormRefusal
         return finder.Found;
     }
 
-    /// <summary>
-    /// The first <c>ToUpper</c>/<c>ToLower</c> over stored data in <paramref name="expressions"/>, or <see langword="null"/>. The
-    /// server's <c>$toUpper</c>/<c>$toLower</c> change ASCII letters only. The native translator never uses them (it matches a case
-    /// change against a known value without regard to case), so this is for an operation that the driver renders.
-    /// </summary>
-    public static string? FindCaseChange(IEnumerable<Expression?> expressions, IReadOnlyModel model)
-    {
-        var finder = new Finder(model);
-        foreach (var expression in expressions)
-        {
-            finder.Visit(expression);
-        }
-
-        return finder.CaseChange;
-    }
-
-    public static string CaseChangeMessage(string method)
-        => $"{method}() would run on the server, which changes the case of only ASCII letters, so it can't be used here in "
-           + "ExecuteUpdate or ExecuteDelete. Load the entities and use SaveChanges.";
-
     public static string Message(string conversion)
         => $"{conversion} gives different text on the server than in .NET, so it can't be used in ExecuteUpdate or ExecuteDelete. "
            + "Compare the value itself, or load the entities and use SaveChanges.";
@@ -75,15 +56,8 @@ internal static class BulkTextFormRefusal
     {
         public string? Found { get; private set; }
 
-        public string? CaseChange { get; private set; }
-
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
-            if (NativeCaseMapping.IsCaseMappingCall(node) && ReadsRow(node))
-            {
-                CaseChange ??= node.Method.Name;
-            }
-
             // A value the client has is turned into text by .NET before the query runs.
             if (node.Method.Name == nameof(ToString) && node.Object is { } receiver && ReadsRow(receiver))
             {
@@ -143,12 +117,12 @@ internal static class BulkTextFormRefusal
         }
 
         private bool IsStoredMember(Expression value)
-            => ReadsRow(value) && BulkStoredFormRefusal.TryGetMember(value, out _, out _);
+            => ReadsRow(value) && TryGetMember(value, out _, out _);
 
         // The stored form of an enum stored as a string is its name, which is what ToString() gives.
         private bool IsStoredAsString(Expression value)
         {
-            if (!BulkStoredFormRefusal.TryGetMember(value, out var instance, out var name))
+            if (!TryGetMember(value, out var instance, out var name))
             {
                 return false;
             }
@@ -188,6 +162,30 @@ internal static class BulkTextFormRefusal
             }
 
             return expression;
+        }
+    }
+
+    // Whether value is a member or EF.Property read, and of what.
+    private static bool TryGetMember(Expression value, [NotNullWhen(true)] out Expression? instance, out string name)
+    {
+        switch (value)
+        {
+            case MemberExpression { Expression: { } target } member:
+                (instance, name) = (target, member.Member.Name);
+                return true;
+            case MethodCallExpression call when call.Method.IsEFPropertyMethod()
+                                                && call.Arguments[1] is ConstantExpression { Value: string propertyName }:
+                var boxed = call.Arguments[0];
+                while (boxed is UnaryExpression { NodeType: ExpressionType.Convert } boxing && boxing.Type == typeof(object))
+                {
+                    boxed = boxing.Operand;
+                }
+
+                (instance, name) = (boxed, propertyName);
+                return true;
+            default:
+                (instance, name) = (null, "");
+                return false;
         }
     }
 

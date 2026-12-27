@@ -649,6 +649,33 @@ All clients of a database get the same time, whatever their own clocks say. EF C
 
 To use the time of the client, read the date and time into a variable before the query. Do the same if an `ExecuteUpdate` throws.
 
+### `ExecuteUpdate` and `ExecuteDelete` no longer run through the driver's LINQ provider
+
+This applies to the `Native` (default) query provider. `NativeOnly` already refused these operations, and `MongoQueryProvider.DriverLinq` is unchanged.
+
+#### Old behavior
+
+An `ExecuteUpdate` or `ExecuteDelete` whose filter or value lambda the provider's own translator couldn't translate ran through the driver's LINQ provider, which can answer differently from .NET with no error. A `null` in a string concatenation made the whole text `null`:
+
+```csharp
+var items = db.Items.Where(i => i.Name.Split(' ')[0] == "a");              // Split sends the whole operation to the driver
+
+items.Where(i => i.Name + i.Nickname != "a b").ExecuteDelete();            // deleted "a b" with no nickname
+items.ExecuteUpdate(s => s.SetProperty(i => i.Label, i => i.Name + i.Nickname)); // stored null
+```
+
+#### New behavior
+
+The operation throws `InvalidOperationException` before anything is written, and says what couldn't be translated. This also covers operations that the driver ran correctly.
+
+#### Why
+
+The stored data or the deleted documents could be wrong.
+
+#### Mitigations
+
+Write the filter or value with operations that translate, compute values before the call and pass them in, or load the entities, change them and call `SaveChanges`.
+
 ### A bulk operation that would write or match the wrong text throws
 
 This applies to `ExecuteUpdate` and `ExecuteDelete` with the `Native` (default) and `NativeOnly` query providers.

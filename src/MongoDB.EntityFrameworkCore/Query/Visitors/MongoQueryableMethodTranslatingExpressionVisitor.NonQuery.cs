@@ -298,7 +298,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
 
         // A self-referencing value for a complex LEAF stored with a BsonRepresentation would be written in the value's own
         // BSON type (an int into a field stored as a string), then miss every equality filter on the stored form. Refused for
-        // complex leaves only, here: a root scalar is refused at execution, where the driver would render it (BulkStoredFormRefusal).
+        // complex leaves only, here: a root scalar is left to the native translator, which refuses it (NativeBulkTranslation).
         if (isSelfReferencing && complexElementPath is not null && property is IProperty representedLeaf
             && representedLeaf.GetBsonRepresentation() is not null)
         {

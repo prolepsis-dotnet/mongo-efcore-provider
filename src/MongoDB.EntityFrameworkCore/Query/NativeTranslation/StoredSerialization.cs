@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 
+using System;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Query;
@@ -49,6 +50,10 @@ internal static class StoredSerialization
     internal static bool StoredAlike(IProperty property1, IProperty property2)
         => property1.GetBsonRepresentation() == property2.GetBsonRepresentation()
            && ConvertersEquivalent(EffectiveConverter(property1), EffectiveConverter(property2));
+
+    /// <summary>Whether <paramref name="source"/>'s stored value is also <paramref name="target"/>'s stored form of it.</summary>
+    internal static bool StoredAsTargetIs(IProperty source, IProperty target)
+        => source.ClrType.UnwrapNullableType() == target.ClrType.UnwrapNullableType() && StoredAlike(source, target);
 
     /// <summary>
     /// The converter <see cref="Serializers.BsonSerializerFactory"/> wraps: the type mapping's, which also covers one derived
