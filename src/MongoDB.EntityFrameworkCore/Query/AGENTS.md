@@ -43,8 +43,11 @@ Gate and fallback:
   bypasses the shared gates and must replicate the check.
 - **Structural classification beats metadata/depth/CLR-type shortcuts** (query filters, join-hop depth,
   self-referencing types defeat them). `DriverLinq` is no escape hatch for a misclassification.
-- **Unsupported shapes call `MarkNotNativelyRepresentable()`** so `Route` becomes `Fallback` instead of emitting a
-  pipeline that drops the operator.
+- **Unsupported shapes call `MarkNotNativelyRepresentable(reason)`** so `Route` becomes `Fallback` instead of emitting a
+  pipeline that drops the operator. The reason goes into the message of the refusal (`QueryRefusal`, the one place that writes
+  it), so it names operators and members and never holds a constant or a parameter's value: print an expression with
+  `ExpressionShapePrinter`. `NativeTranslationNotSupportedException` is an `InvalidOperationException`, so a `catch` for that
+  type around the lowerer or a renderer would swallow a refusal.
 - **Bulk `ExecuteUpdate`/`ExecuteDelete` (EF9+) are rendered natively under `Native`/`NativeOnly`, and by the driver-LINQ bridge
   (`MongoEFToLinqTranslatingExpressionVisitor`) under `DriverLinq` and, for what the translator declines, `Native`.**
   `NativeBulkTranslation` lowers the source query (the same native IR a read uses) once at compile time: the single-command filter is the AND of

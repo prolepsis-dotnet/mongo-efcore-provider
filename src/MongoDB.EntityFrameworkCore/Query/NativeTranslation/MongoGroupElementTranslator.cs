@@ -177,6 +177,15 @@ internal sealed class MongoGroupElementTranslator
     internal bool TryTranslateValue(Expression body, [NotNullWhen(true)] out MongoExpression? result)
         => TryTranslateCore(body, valueMode: true, out result);
 
+    /// <summary>A <c>TimeOfDay</c> of a grouped row, which only a group key may hold (<see cref="MongoDatePartExpression.IsTimeOfDay"/>).</summary>
+    internal bool TryTranslateTimeOfDay(Expression body, [NotNullWhen(true)] out MongoExpression? result)
+    {
+        result = null;
+        return (_joinScope == null || FreeParameters.Of(body).Count == 0)
+               && TryEnterPriorGroups(body)
+               && _rootTranslator.TryTranslateTimeOfDayLeaf(body, out result);
+    }
+
     internal bool TryTranslate(Expression body, [NotNullWhen(true)] out MongoExpression? result)
         => TryTranslateCore(body, valueMode: false, out result);
 

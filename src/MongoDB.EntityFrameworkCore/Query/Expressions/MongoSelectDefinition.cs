@@ -1167,7 +1167,7 @@ internal sealed class MongoSelectDefinition
     internal void MarkGroupByFallbackUnsafe()
     {
         _isGroupByFallbackUnsafe = true;
-        _hasUnsupportedOperator = true;
+        MarkNotNativelyRepresentable("A GroupBy is combined with a Join.");
     }
 
     /// <summary>The driver-LINQ fallback is known to return wrong rows (currently only <see cref="IsGroupByFallbackUnsafe"/>); the gate hard-declines.</summary>
@@ -1185,8 +1185,31 @@ internal sealed class MongoSelectDefinition
     private bool _hasUnsupportedOperator;
 
     /// <summary>Records a shape the native path cannot handle, forcing <see cref="Route"/> to <see cref="NativeRoute.Fallback"/>. Never unset.</summary>
-    internal void MarkNotNativelyRepresentable()
-        => _hasUnsupportedOperator = true;
+    /// <param name="reason">
+    /// What can't be translated, as a sentence for the refusal's message. The first one is kept. It may name members and operators,
+    /// never a constant or a parameter's value (print an expression with <see cref="ExpressionShapePrinter"/>).
+    /// </param>
+    internal void MarkNotNativelyRepresentable(string reason)
+    {
+        _hasUnsupportedOperator = true;
+        _declineReason ??= reason;
+    }
+
+    private string? _declineReason;
+
+    /// <summary>Why <see cref="Route"/> is <see cref="NativeRoute.Fallback"/>, as far as it is known.</summary>
+    internal string? DeclineReason
+        => _declineReason
+           ?? (HasUnconfirmedCandidateJoin ? "A join in the query can't be translated."
+               : _referenceCollectionCountPredicateConfirmed && (SetOperation != null || Grouping != null || _unwindSources.Count > 0)
+                   ? "A filter on a collection navigation can't be combined with a set operation, GroupBy or SelectMany."
+                   : PendingGroupKey != null && Grouping == null
+                       ? "A 'GroupBy' needs a projection of its key and aggregates that the server can compute."
+                       : null);
+
+    /// <summary>Keeps why a query that is combined with this one was declined, in case this one is refused because of it.</summary>
+    internal void InheritDeclineReasonFrom(MongoSelectDefinition inner)
+        => _declineReason ??= inner._declineReason;
 
     /// <summary>
     /// Whether <see cref="MarkNotNativelyRepresentable"/> was called. Not the same as <c>Route == Fallback</c>, which is

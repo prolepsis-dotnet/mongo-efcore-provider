@@ -87,7 +87,8 @@ internal static class NativeSlotPopulator
         if (mongoQ.Select.HasTerminalOperator && !mongoQ.Select.IsSetOpTerminalOnly
             && IsSevenSlotOperator(methodDefinition) && !isPostDistinctSlot && !isPostGroupWhere && !isPostGroupOrdering)
         {
-            mongoQ.Select.MarkNotNativelyRepresentable();
+            mongoQ.Select.MarkNotNativelyRepresentable(
+                    $"'{call.Method.Name}' can't be applied after a GroupBy, Distinct, set operation or aggregate here.");
             return;
         }
 
@@ -103,7 +104,8 @@ internal static class NativeSlotPopulator
         if (mongoQ.Select.HasConfirmedJoinLookup && IsSevenSlotOperator(methodDefinition) && !isPostGroupWhere && !isPostGroupOrdering
             && !isPostSetOpSlot)
         {
-            mongoQ.Select.MarkNotNativelyRepresentable();
+            mongoQ.Select.MarkNotNativelyRepresentable(
+                    $"'{call.Method.Name}' can't be applied after this join.");
             return;
         }
 
@@ -146,7 +148,8 @@ internal static class NativeSlotPopulator
             }
             else
             {
-                mongoQ.Select.MarkNotNativelyRepresentable();
+                mongoQ.Select.MarkNotNativelyRepresentable(
+                    QueryRefusal.Key(call.Method.Name, call.Arguments[1]));
             }
 
             return;
@@ -166,7 +169,8 @@ internal static class NativeSlotPopulator
             if (translator.TryTranslate(postGroupPredicate.Body, out var postGroupNode))
                 mongoQ.Select.AddPredicateConjunct(postGroupNode);
             else
-                mongoQ.Select.MarkNotNativelyRepresentable();
+                mongoQ.Select.MarkNotNativelyRepresentable(
+                    QueryRefusal.Predicate("Where", postGroupPredicate));
         }
         else if (methodDefinition == QueryableMethods.Where)
         {
@@ -285,7 +289,8 @@ internal static class NativeSlotPopulator
                 mongoQ.Select.AddPredicateConjunct(referencedPredicateNode);
             }
             else
-                mongoQ.Select.MarkNotNativelyRepresentable();
+                mongoQ.Select.MarkNotNativelyRepresentable(
+                    QueryRefusal.Predicate("Where", predicate));
         }
         else if (methodDefinition == QueryableMethods.OrderBy || methodDefinition == QueryableMethods.OrderByDescending)
         {
@@ -315,14 +320,16 @@ internal static class NativeSlotPopulator
             // MQL has no "reverse row order" stage. The only sound native form is inverting an explicit trailing sort (TryFlipTrailingSortDirection); Reverse() over an
             // unordered source has undefined order, so decline rather than invent an unreliable $natural sort.
             if (NativeCardinalityBinder.IsSortAheadOfRowChangingJoins(mongoQ) || !mongoQ.Select.TryFlipTrailingSortDirection())
-                mongoQ.Select.MarkNotNativelyRepresentable();
+                mongoQ.Select.MarkNotNativelyRepresentable(
+                    "'Reverse' needs an explicit order to reverse, which must not come before a join: add an OrderBy before it.");
         }
         else if (TryGetReducerKind(methodDefinition, out var reducerKind))
         {
             // No-predicate First/Single only (EF normalizes predicate overloads to Where(pred) + the no-arg terminal). Synthesizes a $limit and records the reducer
             // kind; EF's base cardinality reduction applies the actual First/Single throws.
             if (!NativeCardinalityBinder.TryBindReducer(mongoQ, reducerKind, call.Method.ReturnType))
-                mongoQ.Select.MarkNotNativelyRepresentable();
+                mongoQ.Select.MarkNotNativelyRepresentable(
+                    $"'{call.Method.Name}' can't be applied to this query.");
         }
         else if (methodDefinition == QueryableMethods.Join
                  || methodDefinition == QueryableMethods.GroupJoin
@@ -349,13 +356,15 @@ internal static class NativeSlotPopulator
             // are the only exits. Handled here (not IsNativeRepresentableSlotOperator) because VectorSearch has no QueryableMethods constant.
             if (!NativeVectorSearchBinder.TryBind(mongoQ, call))
             {
-                mongoQ.Select.MarkNotNativelyRepresentable();
+                mongoQ.Select.MarkNotNativelyRepresentable(
+                    "The 'VectorSearch' call can't be translated.");
             }
         }
         else if (!IsNativeRepresentableSlotOperator(methodDefinition))
         {
             // Any other operator isn't lowered into a slot; staying native would silently drop it (e.g. Distinct run as a bare scan). Select/OfType set the flag in their own overrides.
-            mongoQ.Select.MarkNotNativelyRepresentable();
+            mongoQ.Select.MarkNotNativelyRepresentable(
+                    $"'{call.Method.Name}' has no native translation.");
         }
     }
 
@@ -367,7 +376,8 @@ internal static class NativeSlotPopulator
                 select.PendingGroupOps.Add(
                     new PendingGroupPaging(methodDefinition == QueryableMethods.Skip ? new MongoSkipOp(count) : new MongoLimitOp(count)));
             else
-                select.MarkNotNativelyRepresentable();
+                select.MarkNotNativelyRepresentable(
+                    QueryRefusal.RowCount(call.Method.Name));
 
             return;
         }
@@ -406,7 +416,8 @@ internal static class NativeSlotPopulator
             }
             else
             {
-                mongoQ.Select.MarkNotNativelyRepresentable();
+                mongoQ.Select.MarkNotNativelyRepresentable(
+                    $"The predicate of 'Where' over the joined rows ({ExpressionShapePrinter.Print(lambda)}) can't be translated.");
             }
 
             return;
@@ -414,7 +425,8 @@ internal static class NativeSlotPopulator
 
         if (!TryTranslateJoinedSortKey(mongoQ, lambda.Parameters[0], lambda.Body, out var key, needsJoined: false))
         {
-            mongoQ.Select.MarkNotNativelyRepresentable();
+            mongoQ.Select.MarkNotNativelyRepresentable(
+                    QueryRefusal.Key(methodDefinition.Name, lambda));
             return;
         }
 
@@ -628,7 +640,8 @@ internal static class NativeSlotPopulator
                 else if (StoredOrdering.SortKeyPreservesClrOrdering(distinctKey))
                     record(new MongoOrdering(distinctKey, ascending));
                 else
-                    mongoQ.Select.MarkNotNativelyRepresentable();
+                    mongoQ.Select.MarkNotNativelyRepresentable(
+                    "A sort key is stored in a form whose order differs from that of its .NET value.");
                 return;
             }
 
@@ -715,7 +728,8 @@ internal static class NativeSlotPopulator
                      mongoQ, keySelector.Parameters[0], keySelector.Body, out var referencedSortKey))
             record(new MongoOrdering(referencedSortKey, ascending));
         else
-            mongoQ.Select.MarkNotNativelyRepresentable();
+            mongoQ.Select.MarkNotNativelyRepresentable(
+                    QueryRefusal.Key(ascending ? "OrderBy" : "OrderByDescending", keySelector));
     }
 
     /// <summary>
@@ -787,7 +801,8 @@ internal static class NativeSlotPopulator
     {
         var count = NativeQueryParameter.TranslateConstantOrParameter(call.Arguments[1], forSerialization: null);
         if (count is null)
-            mongoQ.Select.MarkNotNativelyRepresentable();
+            mongoQ.Select.MarkNotNativelyRepresentable(
+                    QueryRefusal.RowCount(call.Method.Name));
         else
             record(count);
 
@@ -922,7 +937,8 @@ internal static class NativeSlotPopulator
         result = null;
 
         // A TimeOfDay sorts by its ticks, which nothing reads back.
-        if (keySelectorBody is MemberExpression { Member.Name: nameof(DateTime.TimeOfDay) }
+        if ((keySelectorBody is MemberExpression { Member.Name: nameof(DateTime.TimeOfDay) }
+             || keySelectorBody.Type.UnwrapNullableType() == typeof(TimeSpan))
             && translator.TryTranslateClockTicks(keySelectorBody) is { } ticksKey)
         {
             result = ticksKey;

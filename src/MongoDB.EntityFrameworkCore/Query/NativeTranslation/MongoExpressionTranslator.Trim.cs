@@ -15,6 +15,7 @@
 
 using System.Linq;
 using System.Linq.Expressions;
+using MongoDB.Bson.Serialization.Serializers;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
 
 namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
@@ -60,18 +61,25 @@ internal sealed partial class MongoExpressionTranslator
                 case ConstantExpression { Value: char ch }:
                     chars = new MongoConstantExpression(ch.ToString(), forSerialization: null);
                     break;
-                case ConstantExpression { Value: char[] chArray }:
-                    chars = new MongoConstantExpression(new string(chArray), forSerialization: null);
+                case ConstantExpression { Value: char[] or null } constant:
+                    chars = TrimChars((char[]?)constant.Value);
                     break;
                 case NewArrayExpression { Expressions: var elements }
                     when elements.All(e => e is ConstantExpression { Value: char }):
-                    chars = new MongoConstantExpression(
-                        new string(elements.Select(e => (char)((ConstantExpression)e).Value!).ToArray()),
-                        forSerialization: null);
+                    chars = TrimChars(elements.Select(e => (char)((ConstantExpression)e).Value!).ToArray());
+                    break;
+                case var argument when NativeQueryParameter.TryGetQueryParameterName(argument, out var name):
+                    chars = new MongoParameterExpression(
+                        $"{name}__mongo_trim", forSerialization: null, valueType: typeof(string),
+                        explicitSerializer: StringSerializer.Instance,
+                        runtimeEvaluator: values => values[name] switch
+                        {
+                            char c => c.ToString(),
+                            char[] { Length: > 0 } several => new string(several),
+                            _ => MongoAggregationExpressionRenderer.DotNetWhitespaceChars
+                        });
                     break;
                 default:
-                    // A parameterized/computed char[] has no compile-time string, and there is no
-                    // placeholder-substitution path for the `chars` operand.
                     return false;
             }
         }
@@ -83,4 +91,8 @@ internal sealed partial class MongoExpressionTranslator
         result = new MongoTrimExpression(source, side, chars);
         return true;
     }
+
+    // Null or no characters trim white space, as in .NET; a null node says that.
+    private static MongoConstantExpression? TrimChars(char[]? chars)
+        => chars is { Length: > 0 } ? new MongoConstantExpression(new string(chars), forSerialization: null) : null;
 }

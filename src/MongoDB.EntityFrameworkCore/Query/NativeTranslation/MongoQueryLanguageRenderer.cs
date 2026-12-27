@@ -282,8 +282,11 @@ internal sealed partial class MongoQueryLanguageRenderer
                 break;
 
             case MongoParameterExpression parameter:
+                if (parameter.RuntimeEvaluator is { } evaluator)
+                    placeholders.RegisterRuntimeEvaluator(parameter.Name, evaluator);
+
                 body = placeholders.CreateRegexPlaceholder(
-                    parameter.Name, regex.Kind, MongoRegexPatternBuilder.GetOptions(regex));
+                    parameter.Name, regex.Kind, MongoRegexPatternBuilder.GetOptions(regex), regex.NullOperand is not null);
                 break;
 
             default:
@@ -292,6 +295,11 @@ internal sealed partial class MongoQueryLanguageRenderer
         }
 
         var fieldPath = GetRegexFieldPath(regex.Field);
+
+        // The placeholder's value is a regex or, for a captured null, BsonNull. $not takes only the first; $nor negates either.
+        if (regex.Negated && regex.NullOperand is not null)
+            return new BsonDocument("$nor", new BsonArray { new BsonDocument(fieldPath, body) });
+
         return regex.Negated
             ? new BsonDocument(fieldPath, new BsonDocument("$not", body))
             : new BsonDocument(fieldPath, body);

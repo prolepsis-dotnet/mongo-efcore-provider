@@ -25,6 +25,7 @@ using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
+using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 using MongoDB.EntityFrameworkCore.Query.Visitors;
 using MongoDB.EntityFrameworkCore.Serializers;
 using MongoDB.EntityFrameworkCore.Storage;
@@ -111,7 +112,7 @@ public class MongoBulkPlanBuilderTests
         MongoNonQueryExpression Declined()
         {
             var source = new MongoQueryExpression(entityType);
-            source.Select.MarkNotNativelyRepresentable();
+            source.Select.MarkNotNativelyRepresentable("test");
             return new MongoNonQueryExpression(source, MongoNonQueryExpression.BulkStrategy.SingleCommand);
         }
 
@@ -125,6 +126,22 @@ public class MongoBulkPlanBuilderTests
         var all = refused.Message + " " + refused.InnerException?.Message;
         Assert.Contains("could not be translated", all);
         Assert.Contains("NativeOnly forbids the driver-LINQ fallback", all);
+    }
+
+    [Fact]
+    public void A_refusal_of_the_translator_at_execution_says_for_which_operation()
+    {
+        using var db = new BulkDbContext();
+        var source = new MongoQueryExpression(db.Model.FindEntityType(typeof(Product))!);
+        var nonQuery = new MongoNonQueryExpression(source, MongoNonQueryExpression.BulkStrategy.SingleCommand);
+
+        var refused = Assert.Throws<InvalidOperationException>(
+            () => MongoBulkPlanBuilder.TranslateBulkOrThrow<int>(
+                nonQuery, null!, () => throw new NativeTranslationNotSupportedException("The reason.")));
+
+        var all = refused.Message + " " + refused.InnerException?.Message;
+        Assert.Contains("could not be translated", all);
+        Assert.Contains("The reason.", all);
     }
 
     [Fact]

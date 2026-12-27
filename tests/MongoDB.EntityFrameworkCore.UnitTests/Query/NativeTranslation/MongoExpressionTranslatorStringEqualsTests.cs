@@ -92,11 +92,11 @@ public class MongoExpressionTranslatorStringEqualsTests
         Assert.False(BuildTranslator().TryTranslate(predicate.Body, out _));
     }
 
-    // A parameter may be null per execution, which has no regex form; driver-LINQ answers it correctly.
+    // A captured term may be null on some executions, which the node carries for the renderers.
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void Parameterized_OrdinalIgnoreCase_declines(bool isStatic)
+    public void Parameterized_OrdinalIgnoreCase_keeps_the_value_to_test_for_null(bool isStatic)
     {
         var w = Expression.Parameter(typeof(Widget), "w");
 #if EF8 || EF9
@@ -114,15 +114,19 @@ public class MongoExpressionTranslatorStringEqualsTests
                 text, typeof(string).GetMethod(nameof(string.Equals), [typeof(string), typeof(StringComparison)])!,
                 term, ignoreCase);
 
-        Assert.False(BuildTranslator().TryTranslate(body, out _));
+        Assert.True(BuildTranslator().TryTranslate(body, out var result));
+        var regex = Assert.IsType<MongoRegexExpression>(result);
+        Assert.Equal(MongoRegexKind.Exact, regex.Kind);
+        Assert.IsType<MongoParameterExpression>(regex.NullOperand);
     }
 
     [Fact]
-    public void Null_constant_OrdinalIgnoreCase_declines()
+    public void Null_constant_OrdinalIgnoreCase_is_a_null_comparison()
     {
         Expression<Func<Widget, bool>> predicate = w => w.Text.Equals(null, StringComparison.OrdinalIgnoreCase);
 
-        Assert.False(BuildTranslator().TryTranslate(predicate.Body, out _));
+        Assert.True(BuildTranslator().TryTranslate(predicate.Body, out var result));
+        Assert.Equal(MongoBinaryOperator.Equal, Assert.IsType<MongoBinaryExpression>(result).Operator);
     }
 
     [Theory]

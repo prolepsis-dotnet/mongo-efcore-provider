@@ -120,6 +120,21 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
     /// <inheritdoc/>
     protected override Expression VisitShapedQuery(ShapedQueryExpression shapedQueryExpression)
     {
+        try
+        {
+            return VisitShapedQueryOrDecline(shapedQueryExpression);
+        }
+        catch (NativeTranslationNotSupportedException exception) when (!exception.IsRefusal)
+        {
+            // Lowering, rendering or binding the shaper found what it can't do: say for which query.
+            var compilationContext = (MongoQueryCompilationContext)QueryCompilationContext;
+            throw QueryRefusal.Create(
+                compilationContext.OriginalExpression, exception.Message, compilationContext.QueryProvider, exception);
+        }
+    }
+
+    private Expression VisitShapedQueryOrDecline(ShapedQueryExpression shapedQueryExpression)
+    {
         if (shapedQueryExpression.QueryExpression is not MongoQueryExpression { Select: { ClientDistinct: true } or { ClientContains: not null } } clientFinished)
         {
             return VisitNativeShapedQuery(shapedQueryExpression);
@@ -222,7 +237,8 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
                     + "driver-LINQ fallback returns incorrect results");
             }
             Debug.Assert(causes.Count > 0, "HardDecline implies at least one wrong-data cause is set.");
-            throw new NativeTranslationNotSupportedException(
+            throw QueryRefusal.Explicit(
+                ((MongoQueryCompilationContext)QueryCompilationContext).OriginalExpression,
                 string.Join(". ", causes) + "; use MongoQueryProvider.DriverLinq to opt in to the driver-LINQ execution of this query.");
         }
 
@@ -283,7 +299,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         if (mongoQueryExpression.Select.Route == NativeRoute.Fallback
             && shapedQueryExpression.ShaperExpression is GroupByShaperExpression)
         {
-            ThrowIfNativeOnlyForbidsFallback(queryProvider, "Query groups without a supported aggregate projection");
+            ThrowIfNativeOnlyForbidsFallback(queryProvider, mongoQueryExpression, "The query groups without a supported aggregate projection.");
             ThrowIfDriverLinqCaseMapsGroupedResult(mongoQueryExpression.CapturedExpression);
             ThrowIfDriverLinqMisreads(mongoQueryExpression, queryProvider);
         }
@@ -425,7 +441,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
 
         // Any other projected query runs through driver-LINQ push-down or the mixed client-side shaper, so it is
         // a coverage failure under NativeOnly.
-        ThrowIfNativeOnlyForbidsFallback(queryProvider, "Query projects a non-entity result");
+        ThrowIfNativeOnlyForbidsFallback(queryProvider, mongoQueryExpression, "The projection can't be computed by the server or read from the documents.");
         ThrowIfComputedLeafNeedsNativePipeline(mongoQueryExpression);
         ThrowIfDriverLinqCaseMapsGroupedResult(mongoQueryExpression.CapturedExpression);
         ThrowIfDriverLinqMisreads(mongoQueryExpression, queryProvider);
@@ -1140,7 +1156,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
     /// or <see langword="null"/> for driver-LINQ (always under DriverLinq; on a lowering failure under Native).
     /// Under NativeOnly a lowering failure throws.
     /// </summary>
-    private static MongoPipelineFactory? TryBuildNativeFactory(
+    private MongoPipelineFactory? TryBuildNativeFactory(
         MongoQueryProvider mode,
         MongoQueryExpression mongoQueryExpression)
     {
@@ -1154,7 +1170,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         if (ClassifyNativeDisposition(mongoQueryExpression, mode) != NativeDisposition.Native
             || mongoQueryExpression.Select.Route == NativeRoute.ScalarAggregate)
         {
-            ThrowIfNativeOnlyForbidsFallback(mode, "Query is not natively representable");
+            ThrowIfNativeOnlyForbidsFallback(mode, mongoQueryExpression, QueryRefusal.NoNativeTranslation);
             return null;
         }
 
@@ -1405,12 +1421,15 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         _ => Convert.ChangeType(mapped, targetType)
     };
 
-    private static void ThrowIfNativeOnlyForbidsFallback(MongoQueryProvider mode, string reason)
+    private void ThrowIfNativeOnlyForbidsFallback(
+        MongoQueryProvider mode, MongoQueryExpression mongoQueryExpression, string otherwise)
     {
         if (mode == MongoQueryProvider.NativeOnly)
         {
-            throw new NativeTranslationNotSupportedException(
-                $"{reason} and MongoQueryProvider.NativeOnly forbids the driver-LINQ fallback.");
+            throw QueryRefusal.Create(
+                ((MongoQueryCompilationContext)QueryCompilationContext).OriginalExpression,
+                mongoQueryExpression.Select.DeclineReason ?? otherwise,
+                mode);
         }
     }
 

@@ -316,7 +316,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             if ((sourceHasCaseMappingLeaf && !finishedByClient || sourceHasComplexValueLeaf || sourceIsEvaluatedOnClient) && !IsProjectedValueFreeOperator(methodDefinition)
                 || translatedSelect.ClientDistinct && !finishedByClient)
             {
-                translatedSelect.MarkNotNativelyRepresentable();
+                translatedSelect.MarkNotNativelyRepresentable(
+                    "An operator can't read values that the client computes, or that are read in their stored form, such as a projected whole complex value or ToUpper/ToLower.");
             }
 
             // A client-evaluated leaf is never projected, so value-reading operators would read a missing field. Distinct is
@@ -327,7 +328,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
                 && (methodDefinition != QueryableMethods.Distinct || sourceHasClientConditionalLeaf)
                 && !IsSetOperation(methodDefinition))
             {
-                ((MongoQueryExpression)shapedQueryExpression.QueryExpression).Select.MarkNotNativelyRepresentable();
+                ((MongoQueryExpression)shapedQueryExpression.QueryExpression).Select.MarkNotNativelyRepresentable(
+                    "An operator can't read values that the client computes.");
             }
 
             // Operates on the already-visited source; never re-traverse.
@@ -736,7 +738,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             if (!NativeGroupByBinder.TryBindGroupProjection(mongoQueryExpression, selector, out var bareGroupLeafAlias)
                 || ReadsWholeKeyWithLocalTime(selector, grouped.KeySelector))
             {
-                mongoQueryExpression.Select.MarkNotNativelyRepresentable();
+                mongoQueryExpression.Select.MarkNotNativelyRepresentable(
+                    "The projection over the groups can't be translated: " + QueryRefusal.Selector("Select", selector));
             }
 
             // Keyed on the binder's answer so the shaper can't disagree with what was bound: a bare result selector is
@@ -773,7 +776,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             // collection is registered later, when the projection is bound (MongoProjectionBindingExpressionVisitor's IncludeExpression case).
             if (!TryConfirmJoinedIncludes(mongoQueryExpression, joinedIncludes))
             {
-                mongoQueryExpression.Select.MarkNotNativelyRepresentable();
+                mongoQueryExpression.Select.MarkNotNativelyRepresentable(
+                    "An Include of a joined entity can't be translated.");
             }
         }
         else if (IsSingleLevelCollectionIncludeSelector(selector) && mongoQueryExpression.Select.HasTerminalOperator
@@ -783,7 +787,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         // combinator (Union(A, B).Select(x => Include(x))). A set-op-only terminal is exempt because MongoSelectLowerer defers
         // the lookup block until after the set-op stage and TrailingOps; this gate and that emission must move together.
         // Includes over a join are handled above.
-            mongoQueryExpression.Select.MarkNotNativelyRepresentable();
+            mongoQueryExpression.Select.MarkNotNativelyRepresentable(
+                    "A collection Include can't follow a GroupBy, Distinct or aggregate.");
         }
         // A bare `x.Outer`/`x.Inner` selector over an eligible single-level join, recorded as an unconfirmed candidate.
         // Confirming here rather than in TranslateJoinCore defers AddLookup until the consuming Select is known; registering
@@ -932,7 +937,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             if (mongoQueryExpression.Select.HasTerminalOperator && !mongoQueryExpression.Select.IsSetOpTerminalOnly
                 && !mongoQueryExpression.Select.GroupsToWholeDocument)
             {
-                mongoQueryExpression.Select.MarkNotNativelyRepresentable();
+                mongoQueryExpression.Select.MarkNotNativelyRepresentable(
+                    "A 'Select' can't follow a GroupBy or Distinct projection here.");
             }
             // A constructor argument with a change of case: the shaper has to apply that, and can read each argument from the whole document.
             else if (CanEvaluateProjectionOnClient(mongoQueryExpression, selector)
@@ -957,7 +963,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
                 }
                 else
                 {
-                    mongoQueryExpression.Select.MarkNotNativelyRepresentable();
+                    mongoQueryExpression.Select.MarkNotNativelyRepresentable(
+                    QueryRefusal.Selector("Select", selector));
                 }
             }
             // A positional-ctor DTO needs the index-based shaper (HasPositionalCtorProjectionShaper), unless it holds a client
@@ -1021,7 +1028,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             }
             else
             {
-                mongoQueryExpression.Select.MarkNotNativelyRepresentable();
+                mongoQueryExpression.Select.MarkNotNativelyRepresentable(
+                    QueryRefusal.Selector("SelectMany", selector));
             }
         }
 
@@ -1039,7 +1047,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         // read default (null rows). Decline so the query takes the driver-LINQ path (NativeOnly throws).
         if (_projectionBindingExpressionVisitor.TranslationFailed)
         {
-            mongoQueryExpression.Select.MarkNotNativelyRepresentable();
+            mongoQueryExpression.Select.MarkNotNativelyRepresentable(
+                    QueryRefusal.Selector("Select", selector));
         }
 
         return source.UpdateShaperExpression(newShaper);
@@ -1310,7 +1319,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         }
 
         mongoQueryExpression.Select.HasPositionalCtorProjectionShaper = false;
-        mongoQueryExpression.Select.MarkNotNativelyRepresentable();
+        mongoQueryExpression.Select.MarkNotNativelyRepresentable(
+                    "A projection that calls ToUpper or ToLower in a constructor argument can't be translated.");
         return true;
     }
 
@@ -1552,7 +1562,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
                 {
                     // After a terminal (set op, GroupBy, Distinct) the conjunct would land in the outer select's
                     // $match ahead of $unionWith/$group, leaving operand/grouped rows unfiltered.
-                    mongoQueryExpression.Select.MarkNotNativelyRepresentable();
+                    mongoQueryExpression.Select.MarkNotNativelyRepresentable(
+                    "'OfType' can't follow a GroupBy, Distinct or set operation.");
                     return source.UpdateShaperExpression(entityShaperExpression.WithType(resultEntityType));
                 }
 
@@ -1562,7 +1573,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
                 }
                 else
                 {
-                    mongoQueryExpression.Select.MarkNotNativelyRepresentable();
+                    mongoQueryExpression.Select.MarkNotNativelyRepresentable(
+                    $"'OfType<{resultType.Name}>' can't be translated: the discriminator filter for the type can't be built.");
                 }
 
                 return source.UpdateShaperExpression(entityShaperExpression.WithType(resultEntityType));
@@ -1584,7 +1596,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
 
         var mongoQ = (MongoQueryExpression)source.QueryExpression;
         if (!NativeGroupByBinder.TryBindDistinctFromProjection(mongoQ) && !TryBindWholeEntityDistinct(mongoQ))
-            mongoQ.Select.MarkNotNativelyRepresentable();
+            mongoQ.Select.MarkNotNativelyRepresentable(
+                    "'Distinct' can't be applied to these values.");
         return source; // shaper unchanged: either path leaves the existing shaper (projection or entity) valid
     }
 
@@ -1693,7 +1706,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         }
 
         if (!NativeCardinalityBinder.TryBindContains(mongoQ, source.ShaperExpression, item))
-            mongoQ.Select.MarkNotNativelyRepresentable();
+            mongoQ.Select.MarkNotNativelyRepresentable(
+                    "'Contains' can't be translated for this item.");
         return ReshapeShaperExpression(source, typeof(bool));
     }
 
@@ -1739,7 +1753,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         var reshaped = ReshapeShaperExpression(source, resultType);
         if (!NativeCardinalityBinder.TryBindAggregate(mongoQ, op, selector, predicate, resultType, bareSource))
         {
-            mongoQ.Select.MarkNotNativelyRepresentable();
+            mongoQ.Select.MarkNotNativelyRepresentable(
+                    $"'{op}' can't be translated" + ((selector ?? predicate) is { } lambda ? $" ({ExpressionShapePrinter.Print(lambda)})." : " over these values."));
         }
         // The greatest or least of local times is read back as one.
         else if (op is MongoAggregateOperator.Max or MongoAggregateOperator.Min
@@ -1822,7 +1837,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             // A third grouping level isn't supported (#280).
             || hasFinalizedPriorGrouping && select.PriorStage != null)
         {
-            select.MarkNotNativelyRepresentable();
+            select.MarkNotNativelyRepresentable(
+                    "'GroupBy' can't be applied to these grouped rows.");
         }
         else
         {
@@ -1843,7 +1859,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             if (resultSelector != null
                 || !NativeGroupByBinder.TryBindGroupKey(mongoQueryExpression, keySelector))
             {
-                select.MarkNotNativelyRepresentable();
+                select.MarkNotNativelyRepresentable(
+                    QueryRefusal.Key("GroupBy", keySelector));
             }
         }
 

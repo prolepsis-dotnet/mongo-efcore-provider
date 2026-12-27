@@ -110,7 +110,7 @@ internal static partial class NativeGroupByBinder
         result = null;
         throwsOnNull = false;
 
-        if (!translator.TryTranslateValue(body, out var translated))
+        if (!translator.TryTranslateValue(body, out var translated) && !translator.TryTranslateTimeOfDay(body, out translated))
         {
             // A converted property groups by its stored values, and the key is read back through the property.
             if (!translator.TryTranslateField(body, out var stored) || ValuePropertyOf(stored, body.Type) is null)
@@ -205,7 +205,8 @@ internal static partial class NativeGroupByBinder
         {
             groupOps = [];
             opAccumulators = [];
-            select.MarkNotNativelyRepresentable();
+            select.MarkNotNativelyRepresentable(
+                    "An operator applied to the groups after the GroupBy projection can't be translated.");
         }
 
         // Each result member maps to a top-level output alias (key members read "_id" / "_id.<Name>", accumulators their own field), emitted as a trailing $project after $group so the shaper never reads a nested _id.
@@ -606,7 +607,11 @@ internal static partial class NativeGroupByBinder
             return false;
 
         accumulator = new MongoGroupAccumulator(outputField, op, operand);
-        flattenRead = new MongoElementRefExpression(outputField, call.Method.ReturnType, throwsOnNull: readsStrictly);
+        // $min/$max pass a stored value on, so what reads it, a later Max included, needs the property's serializer (an enum).
+        flattenRead = new MongoElementRefExpression(
+            outputField, call.Method.ReturnType,
+            valueProperty: op is "$min" or "$max" ? ValuePropertyOf(operand, call.Method.ReturnType) : null,
+            throwsOnNull: readsStrictly);
         return true;
     }
 
@@ -1356,9 +1361,10 @@ internal static partial class NativeGroupByBinder
         if (keyPart.FieldRef is MongoFieldExpression keyField && !convertsStoredNumber && !StoredSerialization.HasDefaultKeySerialization(keyField.Property))
             return false;
 
+        // Min/Max answer one of the key's stored values, read back through its property's serializer (an enum is stored as a number).
         MongoExpression operand = new MongoElementRefExpression(
-            keyPart.Name, keyPart.FieldRef.Type, throwsOnNull: keyPart.ThrowsOnNull,
-            isTimeOfDay: MongoDatePartExpression.IsTimeOfDay(keyPart.FieldRef));
+            keyPart.Name, keyPart.FieldRef.Type, valueProperty: ValuePropertyOf(keyPart.FieldRef, keyPart.FieldRef.Type),
+            throwsOnNull: keyPart.ThrowsOnNull, isTimeOfDay: MongoDatePartExpression.IsTimeOfDay(keyPart.FieldRef));
         if (convertsStoredNumber)
             operand = new MongoConvertExpression(operand, keyPart.FieldRef.Type);
 
