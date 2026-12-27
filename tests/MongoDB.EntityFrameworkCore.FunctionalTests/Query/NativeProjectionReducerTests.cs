@@ -176,14 +176,6 @@ public class NativeProjectionReducerTests(TemporaryDatabaseFixture database) : I
             Assert.Equal(expected, results);
         }
 
-        using (var db = CreateContext(collection, MongoQueryProvider.DriverLinq, BlogModel))
-        {
-            var results = db.Entities.AsNoTracking().OrderBy(b => b.Title)
-                .Select(b => b.Posts.Count(p => p.Rank > 0) * 2)
-                .ToList();
-            Assert.Equal(expected, results);
-        }
-
         using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
         {
             var results = db.Entities.AsNoTracking().OrderBy(b => b.Title)

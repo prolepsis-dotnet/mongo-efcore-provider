@@ -74,7 +74,7 @@ public class NativeOwnedArraySelectLeafTests(TemporaryDatabaseFixture database) 
         public string Breed { get; set; } = "";
     }
 
-    private static readonly MongoQueryProvider[] AllModes = [MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq];
+    private static readonly MongoQueryProvider[] AllModes = [MongoQueryProvider.NativeOnly, MongoQueryProvider.Native];
 
     [Fact]
     public void Select_leaf_beside_the_whole_array_reads_through_the_owned_serializer()
@@ -270,7 +270,7 @@ public class NativeOwnedArraySelectLeafTests(TemporaryDatabaseFixture database) 
         var collection = Seed();
         // Not native: EF drops the identity Select, leaving `ToList(AsQueryable(EF.Property(e, "Kids")))`, which no projection leaf arm
         // matches (neither the bare owned collection nor the element Select), so the provider's mixed shaper serves it.
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        foreach (var mode in new[] { MongoQueryProvider.Native })
         {
             using var db = CreateWithUnsavedChange(collection, mode);
 
@@ -468,8 +468,6 @@ public class NativeOwnedArraySelectLeafTests(TemporaryDatabaseFixture database) 
     [InlineData(MongoQueryProvider.NativeOnly, QueryTrackingBehavior.TrackAll)]
     [InlineData(MongoQueryProvider.NativeOnly, QueryTrackingBehavior.NoTracking)]
     [InlineData(MongoQueryProvider.Native, QueryTrackingBehavior.TrackAll)]
-    [InlineData(MongoQueryProvider.DriverLinq, QueryTrackingBehavior.TrackAll)]
-    [InlineData(MongoQueryProvider.DriverLinq, QueryTrackingBehavior.NoTracking)]
     public void Captured_variable_in_selector_reads_per_execution(MongoQueryProvider mode, QueryTrackingBehavior tracking)
     {
         var collection = Seed();
@@ -546,7 +544,7 @@ public class NativeOwnedArraySelectLeafTests(TemporaryDatabaseFixture database) 
     {
         var name = TemporaryDatabaseFixtureBase.CreateCollectionName("kids") + Guid.NewGuid().ToString("N")[..8];
         var collection = database.OpenCollection<Owner>(name);
-        using var db = Create(collection, MongoQueryProvider.DriverLinq);
+        using var db = Create(collection, MongoQueryProvider.NativeOnly);
         db.Entities.AddRange(
             new Owner
             {
@@ -594,7 +592,7 @@ public class NativeOwnedArraySelectLeafTests(TemporaryDatabaseFixture database) 
     {
         var name = TemporaryDatabaseFixtureBase.CreateCollectionName("animals") + Guid.NewGuid().ToString("N")[..8];
         var collection = database.OpenCollection<Animal>(name);
-        using var db = CreateAnimals(collection, MongoQueryProvider.DriverLinq);
+        using var db = CreateAnimals(collection, MongoQueryProvider.NativeOnly);
         db.Entities.Add(new Dog { Id = 1, Name = "rex", Breed = "lab", Kids = [new Kid { Label = "a", W = 1 }, new Kid { Label = "b", W = 2 }] });
         db.SaveChanges();
         return collection;

@@ -85,18 +85,18 @@ public class NativeNegationTests(TemporaryDatabaseFixture database) : IClassFixt
     }
 
     [Fact]
-    public void Not_over_field_to_field_comparison_matches_driver_linq_results()
+    public void Not_over_field_to_field_comparison_matches_linq_to_objects()
     {
-        var (collection, logs) = Seed(nameof(Not_over_field_to_field_comparison_matches_driver_linq_results));
+        var (collection, logs) = Seed(nameof(Not_over_field_to_field_comparison_matches_linq_to_objects));
         using var native = CreateContext(collection, logs, MongoQueryProvider.Native);
-        using var driver = CreateContext(collection, [], MongoQueryProvider.DriverLinq);
 
         var nativeIds = native.Entities.AsNoTracking().Where(x => !(x.A == x.B))
             .Select(x => x.Id).OrderBy(id => id).ToList();
-        var driverIds = driver.Entities.AsNoTracking().Where(x => !(x.A == x.B))
+        var expectedIds = native.Entities.AsNoTracking().ToList().Where(x => !(x.A == x.B))
             .Select(x => x.Id).OrderBy(id => id).ToList();
 
-        Assert.Equal(driverIds, nativeIds);
+        Assert.Equal(2, nativeIds.Count);
+        Assert.Equal(expectedIds, nativeIds);
     }
 
     [Fact]
@@ -128,18 +128,18 @@ public class NativeNegationTests(TemporaryDatabaseFixture database) : IClassFixt
     }
 
     [Fact]
-    public void Not_over_boolean_ternary_matches_driver_linq_results()
+    public void Not_over_boolean_ternary_matches_linq_to_objects()
     {
-        var (collection, logs) = Seed(nameof(Not_over_boolean_ternary_matches_driver_linq_results));
+        var (collection, logs) = Seed(nameof(Not_over_boolean_ternary_matches_linq_to_objects));
         using var native = CreateContext(collection, logs, MongoQueryProvider.Native);
-        using var driver = CreateContext(collection, [], MongoQueryProvider.DriverLinq);
 
         var nativeIds = native.Entities.AsNoTracking().Where(x => !(x.A >= 2 ? false : true))
             .Select(x => x.Id).OrderBy(id => id).ToList();
-        var driverIds = driver.Entities.AsNoTracking().Where(x => !(x.A >= 2 ? false : true))
+        var expectedIds = native.Entities.AsNoTracking().ToList().Where(x => !(x.A >= 2 ? false : true))
             .Select(x => x.Id).OrderBy(id => id).ToList();
 
-        Assert.Equal(driverIds, nativeIds);
+        Assert.Single(nativeIds);
+        Assert.Equal(expectedIds, nativeIds);
     }
 
     // Not over $and/$or of bare fields: one $expr truthiness test would be unsafe for a value-converted bool stored as
@@ -202,14 +202,10 @@ public class NativeNegationTests(TemporaryDatabaseFixture database) : IClassFixt
         }
 
         using (var native = CreateLogicalFlagContext(collection, [], MongoQueryProvider.Native))
-        using (var driver = CreateLogicalFlagContext(collection, [], MongoQueryProvider.DriverLinq))
         {
             var nativeLabels = native.Entities.AsNoTracking().Where(x => !(x.Flag && x.Other))
                 .ToList().Select(x => x.Label).OrderBy(l => l).ToList();
-            var driverLabels = driver.Entities.AsNoTracking().Where(x => !(x.Flag && x.Other))
-                .ToList().Select(x => x.Label).OrderBy(l => l).ToList();
 
-            Assert.Equal(driverLabels, nativeLabels);
             Assert.Equal(["p2", "p3"], nativeLabels);
         }
     }
@@ -233,14 +229,10 @@ public class NativeNegationTests(TemporaryDatabaseFixture database) : IClassFixt
         }
 
         using (var native = CreateLogicalFlagContext(collection, [], MongoQueryProvider.Native))
-        using (var driver = CreateLogicalFlagContext(collection, [], MongoQueryProvider.DriverLinq))
         {
             var nativeLabels = native.Entities.AsNoTracking().Where(x => !(x.Flag || x.Other))
                 .ToList().Select(x => x.Label).OrderBy(l => l).ToList();
-            var driverLabels = driver.Entities.AsNoTracking().Where(x => !(x.Flag || x.Other))
-                .ToList().Select(x => x.Label).OrderBy(l => l).ToList();
 
-            Assert.Equal(driverLabels, nativeLabels);
             Assert.Equal(["p3"], nativeLabels);
         }
     }

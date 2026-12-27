@@ -34,8 +34,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// Hand-computed over raw seeds, including a customer with no orders (the empty group: <c>FirstOrDefault</c> is null,
 /// <c>ToList</c> is empty) and orders whose customer is dangling or null (never in any group).
 /// <para>
-/// Every mode must answer exactly, including the explicit <see cref="MongoQueryProvider.DriverLinq"/> one. A shape the bridge
-/// cannot answer must fail loudly, never come back empty.
+/// Each mode must answer exactly. A shape that cannot be answered must fail loudly, never come back empty.
 /// </para>
 /// </summary>
 public class NativeReferencedCollectionElementTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
@@ -85,10 +84,10 @@ public class NativeReferencedCollectionElementTests(TemporaryDatabaseFixture dat
         return names;
     }
 
-    private void Strict3<T>(bool withNavigation, Func<Ctx, IQueryable<T>> query, Func<T, string> format, List<string> expected)
+    private void Strict<T>(bool withNavigation, Func<Ctx, IQueryable<T>> query, Func<T, string> format, List<string> expected)
     {
         var names = Seed();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
             using var db = Create(names, mode, withNavigation);
             var rows = query(db).AsEnumerable().Select(format).OrderBy(s => s).ToList();
@@ -104,44 +103,42 @@ public class NativeReferencedCollectionElementTests(TemporaryDatabaseFixture dat
 
     [Fact]
     public void Navigation_FirstOrDefault_of_an_ordered_group()
-        => Strict3(true, db => db.Set<Cust>().Select(c => new { c.Id, F = c.Orders.OrderBy(o => o.Id).FirstOrDefault() }),
+        => Strict(true, db => db.Set<Cust>().Select(c => new { c.Id, F = c.Orders.OrderBy(o => o.Id).FirstOrDefault() }),
             z => z.Id + ":" + Id(z.F), ["A1:1", "A2:4", "B1:5", "C0:null"]);
 
     [Fact]
     public void Navigation_FirstOrDefault_descending_is_the_last_by_the_ordering()
-        => Strict3(true, db => db.Set<Cust>().Select(c => new { c.Id, F = c.Orders.OrderByDescending(o => o.Total).FirstOrDefault() }),
+        => Strict(true, db => db.Set<Cust>().Select(c => new { c.Id, F = c.Orders.OrderByDescending(o => o.Total).FirstOrDefault() }),
             z => z.Id + ":" + Id(z.F), ["A1:3", "A2:4", "B1:5", "C0:null"]);
 
     [Fact]
     public void Navigation_FirstOrDefault_with_a_predicate()
-        => Strict3(true, db => db.Set<Cust>().Select(c => new { c.Id, F = c.Orders.OrderBy(o => o.Id).FirstOrDefault(o => o.Total > 15) }),
+        => Strict(true, db => db.Set<Cust>().Select(c => new { c.Id, F = c.Orders.OrderBy(o => o.Id).FirstOrDefault(o => o.Total > 15) }),
             z => z.Id + ":" + Id(z.F), ["A1:2", "A2:4", "B1:5", "C0:null"]);
 
     [Fact]
     public void Navigation_FirstOrDefault_is_null_when_the_predicate_matches_nothing()
-        => Strict3(true, db => db.Set<Cust>().Select(c => new { c.Id, F = c.Orders.OrderBy(o => o.Id).FirstOrDefault(o => o.Total > 650) }),
+        => Strict(true, db => db.Set<Cust>().Select(c => new { c.Id, F = c.Orders.OrderBy(o => o.Id).FirstOrDefault(o => o.Total > 650) }),
             z => z.Id + ":" + Id(z.F), ["A1:null", "A2:4", "B1:null", "C0:null"]);
 
     [Fact]
     public void Navigation_ToList_of_a_filtered_ordered_group()
-        => Strict3(true, db => db.Set<Cust>().Select(c => new { c.Id, Os = c.Orders.Where(o => o.Total > 15).OrderBy(o => o.Id).ToList() }),
+        => Strict(true, db => db.Set<Cust>().Select(c => new { c.Id, Os = c.Orders.Where(o => o.Total > 15).OrderBy(o => o.Id).ToList() }),
             z => z.Id + ":" + Ids(z.Os), ["A1:2,3", "A2:4", "B1:5", "C0:"]);
 
     [Fact]
     public void Navigation_ToList_of_the_ordered_group_keeps_the_ordering()
-        => Strict3(true, db => db.Set<Cust>().Select(c => new { c.Id, Os = c.Orders.OrderByDescending(o => o.Id).ToList() }),
+        => Strict(true, db => db.Set<Cust>().Select(c => new { c.Id, Os = c.Orders.OrderByDescending(o => o.Id).ToList() }),
             z => z.Id + ":" + Ids(z.Os), ["A1:3,2,1", "A2:4", "B1:5", "C0:"]);
 
     [Fact]
     public void Navigation_ToList_of_a_scalar_projection()
-        => Strict3(true, db => db.Set<Cust>().Select(c => new { c.Id, Ts = c.Orders.OrderBy(o => o.Id).Select(o => o.Total).ToList() }),
+        => Strict(true, db => db.Set<Cust>().Select(c => new { c.Id, Ts = c.Orders.OrderBy(o => o.Id).Select(o => o.Total).ToList() }),
             z => z.Id + ":" + string.Join(",", z.Ts), ["A1:10,20,600", "A2:700", "B1:30", "C0:"]);
 
     [Fact]
     public void Navigation_ToList_with_an_aggregate_beside_it()
     {
-        // The driver-LINQ shaper reads whole documents, so a computed sibling leaf (the Count) cannot be read there: it fails loudly at
-        // compile time rather than answering. The native modes answer.
         var names = Seed();
         foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
@@ -150,46 +147,41 @@ public class NativeReferencedCollectionElementTests(TemporaryDatabaseFixture dat
                 .AsEnumerable().Select(z => z.Id + ":" + z.N + ":" + Ids(z.Os)).OrderBy(s => s).ToList();
             Assert.Equal(["A1:3:1,2,3", "A2:1:4", "B1:1:5", "C0:0:"], rows);
         }
-
-        using var driver = Create(names, MongoQueryProvider.DriverLinq, withNavigation: true);
-        Assert.ThrowsAny<Exception>(() => driver.Set<Cust>()
-            .Select(c => new { c.Id, N = c.Orders.Count, Os = c.Orders.OrderBy(o => o.Id).ToList() })
-            .AsEnumerable().ToList());
     }
 
     // ---- a GroupJoin on a model with no navigation (G12, G13)
 
     [Fact]
     public void GroupJoin_FirstOrDefault_of_an_ordered_group()
-        => Strict3(false,
+        => Strict(false,
             db => db.Set<Cust>().GroupJoin(db.Set<Ord>(), c => c.Id, o => o.CustId,
                 (c, g) => new { c.Id, F = g.OrderBy(o => o.Id).FirstOrDefault() }),
             z => z.Id + ":" + Id(z.F), ["A1:1", "A2:4", "B1:5", "C0:null"]);
 
     [Fact]
     public void GroupJoin_FirstOrDefault_with_a_predicate()
-        => Strict3(false,
+        => Strict(false,
             db => db.Set<Cust>().GroupJoin(db.Set<Ord>(), c => c.Id, o => o.CustId,
                 (c, g) => new { c.Id, F = g.OrderBy(o => o.Id).FirstOrDefault(o => o.Total > 15) }),
             z => z.Id + ":" + Id(z.F), ["A1:2", "A2:4", "B1:5", "C0:null"]);
 
     [Fact]
     public void GroupJoin_ToList_of_the_ordered_group()
-        => Strict3(false,
+        => Strict(false,
             db => db.Set<Cust>().GroupJoin(db.Set<Ord>(), c => c.Id, o => o.CustId,
                 (c, g) => new { c.Id, Os = g.OrderBy(o => o.Id).ToList() }),
             z => z.Id + ":" + Ids(z.Os), ["A1:1,2,3", "A2:4", "B1:5", "C0:"]);
 
     [Fact]
     public void GroupJoin_ToList_of_a_filtered_group()
-        => Strict3(false,
+        => Strict(false,
             db => db.Set<Cust>().GroupJoin(db.Set<Ord>(), c => c.Id, o => o.CustId,
                 (c, g) => new { c.Id, Os = g.Where(o => o.Total > 15).OrderBy(o => o.Id).ToList() }),
             z => z.Id + ":" + Ids(z.Os), ["A1:2,3", "A2:4", "B1:5", "C0:"]);
 
     [Fact]
     public void Two_entity_leaves_over_the_same_group_in_one_projection()
-        => Strict3(true,
+        => Strict(true,
             db => db.Set<Cust>().Select(c => new
             {
                 c.Id,
@@ -202,27 +194,27 @@ public class NativeReferencedCollectionElementTests(TemporaryDatabaseFixture dat
 
     [Fact]
     public void Navigation_ToList_with_Take()
-        => Strict3(true, db => db.Set<Cust>().Select(c => new { c.Id, Os = c.Orders.OrderBy(o => o.Id).Take(2).ToList() }),
+        => Strict(true, db => db.Set<Cust>().Select(c => new { c.Id, Os = c.Orders.OrderBy(o => o.Id).Take(2).ToList() }),
             z => z.Id + ":" + Ids(z.Os), ["A1:1,2", "A2:4", "B1:5", "C0:"]);
 
     [Fact]
     public void Navigation_ToList_with_Skip_and_Take()
-        => Strict3(true, db => db.Set<Cust>().Select(c => new { c.Id, Os = c.Orders.OrderBy(o => o.Id).Skip(1).Take(1).ToList() }),
+        => Strict(true, db => db.Set<Cust>().Select(c => new { c.Id, Os = c.Orders.OrderBy(o => o.Id).Skip(1).Take(1).ToList() }),
             z => z.Id + ":" + Ids(z.Os), ["A1:2", "A2:", "B1:", "C0:"]);
 
     [Fact]
     public void Navigation_ToList_with_a_filter_before_the_paging()
-        => Strict3(true, db => db.Set<Cust>().Select(c => new { c.Id, Os = c.Orders.Where(o => o.Total > 15).OrderBy(o => o.Id).Skip(1).ToList() }),
+        => Strict(true, db => db.Set<Cust>().Select(c => new { c.Id, Os = c.Orders.Where(o => o.Total > 15).OrderBy(o => o.Id).Skip(1).ToList() }),
             z => z.Id + ":" + Ids(z.Os), ["A1:3", "A2:", "B1:", "C0:"]);
 
     [Fact]
     public void Navigation_FirstOrDefault_after_Skip()
-        => Strict3(true, db => db.Set<Cust>().Select(c => new { c.Id, F = c.Orders.OrderBy(o => o.Id).Skip(1).FirstOrDefault() }),
+        => Strict(true, db => db.Set<Cust>().Select(c => new { c.Id, F = c.Orders.OrderBy(o => o.Id).Skip(1).FirstOrDefault() }),
             z => z.Id + ":" + Id(z.F), ["A1:2", "A2:null", "B1:null", "C0:null"]);
 
     [Fact]
     public void GroupJoin_ToList_with_Take()
-        => Strict3(false,
+        => Strict(false,
             db => db.Set<Cust>().GroupJoin(db.Set<Ord>(), c => c.Id, o => o.CustId,
                 (c, g) => new { c.Id, Os = g.OrderByDescending(o => o.Id).Take(2).ToList() }),
             z => z.Id + ":" + Ids(z.Os), ["A1:3,2", "A2:4", "B1:5", "C0:"]);
@@ -240,25 +232,18 @@ public class NativeReferencedCollectionElementTests(TemporaryDatabaseFixture dat
             .AsEnumerable().ToList());
     }
 
-    // ---- shapes the driver-LINQ bridge declines
+    // ---- a member named like a stored field
 
     [Fact]
-    public void A_member_named_like_a_stored_field_is_refused_by_the_bridge_not_overwritten()
+    public void A_member_named_like_a_stored_field_is_projected_under_the_alias()
     {
-        // The driver-LINQ translation copies the group's array to the member's alias in the whole document; `Name` is also a stored field of
-        // the customer, so that would clobber it. The native modes project under the alias and are unaffected.
+        // `Name` is also a stored field of the customer.
         var names = Seed();
-        using (var native = Create(names, MongoQueryProvider.NativeOnly, withNavigation: true))
-        {
-            var rows = native.Set<Cust>().Select(c => new { c.Id, Name = c.Orders.OrderBy(o => o.Id).ToList() })
-                .AsEnumerable().Select(z => z.Id + ":" + Ids(z.Name)).OrderBy(s => s).ToList();
-            Assert.Equal(["A1:1,2,3", "A2:4", "B1:5", "C0:"], rows);
-        }
+        using var db = Create(names, MongoQueryProvider.NativeOnly, withNavigation: true);
 
-        using var driver = Create(names, MongoQueryProvider.DriverLinq, withNavigation: true);
-        Assert.ThrowsAny<Exception>(() => driver.Set<Cust>()
-            .Select(c => new { c.Id, Name = c.Orders.OrderBy(o => o.Id).ToList() })
-            .AsEnumerable().ToList());
+        var rows = db.Set<Cust>().Select(c => new { c.Id, Name = c.Orders.OrderBy(o => o.Id).ToList() })
+            .AsEnumerable().Select(z => z.Id + ":" + Ids(z.Name)).OrderBy(s => s).ToList();
+        Assert.Equal(["A1:1,2,3", "A2:4", "B1:5", "C0:"], rows);
     }
 
     // ---- per-execution parameters
@@ -270,7 +255,6 @@ public class NativeReferencedCollectionElementTests(TemporaryDatabaseFixture dat
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Parameterized_FirstOrDefault_predicate_is_read_per_execution(MongoQueryProvider mode)
     {
         var names = Seed();
@@ -297,7 +281,6 @@ public class NativeReferencedCollectionElementTests(TemporaryDatabaseFixture dat
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Parameterized_Take_is_read_per_execution(MongoQueryProvider mode)
     {
         var names = Seed();
@@ -317,7 +300,6 @@ public class NativeReferencedCollectionElementTests(TemporaryDatabaseFixture dat
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Parameterized_Skip_is_read_per_execution(MongoQueryProvider mode)
     {
         var names = Seed();
@@ -333,7 +315,6 @@ public class NativeReferencedCollectionElementTests(TemporaryDatabaseFixture dat
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Parameterized_Skip_with_a_constant_Take_is_read_per_execution(MongoQueryProvider mode)
     {
         var names = Seed();

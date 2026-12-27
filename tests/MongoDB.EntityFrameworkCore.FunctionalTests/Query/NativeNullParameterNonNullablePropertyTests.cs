@@ -29,8 +29,8 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// A null parameter / list element compared with a non-nullable value-type property used to reach the property's
 /// serializer as null and throw <see cref="NullReferenceException"/> natively. Native now serializes it as BSON null,
-/// matching driver-LINQ (<c>{field: null}</c> matches a missing/null field). Expected values are driver-LINQ's
-/// results, not C# semantics. The seed's row "c" is deliberately ill-formed for the non-nullable
+/// so <c>{field: null}</c> matches a missing/null field. Expected values follow those MQL semantics,
+/// not C# semantics. The seed's row "c" is deliberately ill-formed for the non-nullable
 /// Rank/Gid/When/Flag properties (they are missing).
 /// </summary>
 public class NativeNullParameterNonNullablePropertyTests(TemporaryDatabaseFixture database)
@@ -220,7 +220,6 @@ public class NativeNullParameterNonNullablePropertyTests(TemporaryDatabaseFixtur
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Rank_equals_parameter_twice_with_different_values(MongoQueryProvider mode)
     {
         var collection = Seed(nameof(Rank_equals_parameter_twice_with_different_values) + mode);
@@ -246,7 +245,6 @@ public class NativeNullParameterNonNullablePropertyTests(TemporaryDatabaseFixtur
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Rank_in_list_parameter_twice_with_different_values(MongoQueryProvider mode)
     {
         var collection = Seed(nameof(Rank_in_list_parameter_twice_with_different_values) + mode);

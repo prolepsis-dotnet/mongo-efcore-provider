@@ -27,7 +27,6 @@ using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
-using MongoDB.Driver.Linq;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -52,16 +51,9 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
             .Join(nativeOnlyDb.Buyers, o => o.BuyerId, b => b.Id, (o, b) => new { o, b })
             .ToList();
 
-        using var driverDb = CreateContext(MongoQueryProvider.DriverLinq,
-            nameof(User_join_projecting_both_whole_entities_goes_native_with_inner_join_results) + "_DriverLinq");
-        var driverResults = driverDb.Orders
-            .Join(driverDb.Buyers, o => o.BuyerId, b => b.Id, (o, b) => new { o, b })
-            .ToList();
-
         Assert.Equal(3, nativeResults.Count);
-        Assert.Equal(driverResults.Count, nativeResults.Count);
         Assert.Equal(
-            driverResults.Select(r => (r.o.Total, r.b.Name)).OrderBy(t => t),
+            [(5m, "Alice"), (15m, "Bob"), (35m, "Alice")],
             nativeResults.Select(r => (r.o.Total, r.b.Name)).OrderBy(t => t));
     }
 
@@ -77,17 +69,7 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
             .Join(nativeOnlyDb.Buyers, o => o.BuyerId, b => b.Id, (o, b) => o)
             .ToList();
 
-        using var driverDb = CreateContext(MongoQueryProvider.DriverLinq,
-            nameof(User_join_projecting_the_whole_outer_entity_goes_native_with_correct_results) + "_DriverLinq");
-        var driverResults = driverDb.Orders
-            .Join(driverDb.Buyers, o => o.BuyerId, b => b.Id, (o, b) => o)
-            .ToList();
-
-        Assert.Equal(driverResults.Count, nativeResults.Count);
-        Assert.Equal(3, nativeResults.Count);
-        Assert.Equal(
-            driverResults.Select(o => o.Total).OrderBy(t => t),
-            nativeResults.Select(o => o.Total).OrderBy(t => t));
+        Assert.Equal([5m, 15m, 35m], nativeResults.Select(o => o.Total).OrderBy(t => t));
     }
 
     [Fact]
@@ -142,7 +124,7 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Sibling_reference_Includes_go_native_with_correct_data()
     {
-        // Sibling Includes with different target types. NativeOnly proves native; Native == DriverLinq proves
+        // Sibling Includes with different target types. NativeOnly proves native; the Native rows show
         // the two independently-scoped $lookups return the right rows.
         using var nativeOnly = CreateContext(MongoQueryProvider.NativeOnly,
             nameof(Sibling_reference_Includes_go_native_with_correct_data) + "_NativeOnly");
@@ -157,13 +139,9 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
             nameof(Sibling_reference_Includes_go_native_with_correct_data) + "_Native");
         var nativeResults = nativeDb.Lines.Include(l => l.Order).Include(l => l.Product).ToList();
 
-        using var driverDb = CreateContext(MongoQueryProvider.DriverLinq,
-            nameof(Sibling_reference_Includes_go_native_with_correct_data) + "_DriverLinq");
-        var driverResults = driverDb.Lines.Include(l => l.Order).Include(l => l.Product).ToList();
-
-        Assert.Equal(driverResults.Count, nativeResults.Count);
-        Assert.All(nativeResults, l => Assert.NotNull(l.Order));
-        Assert.All(nativeResults, l => Assert.NotNull(l.Product));
+        Assert.Equal(
+            [(2, 5m, "Widget"), (3, 15m, "Widget")],
+            nativeResults.Select(l => (l.Quantity, l.Order.Total, l.Product.Name)).OrderBy(x => x.Quantity));
     }
 
     [Fact]
@@ -187,12 +165,9 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
             nameof(Same_target_sibling_reference_Includes_go_native_with_correct_data) + "_Native");
         var nativeResults = nativeDb.Docs.Include(d => d.Author).Include(d => d.Editor).ToList();
 
-        using var driverDb = CreateContext(MongoQueryProvider.DriverLinq,
-            nameof(Same_target_sibling_reference_Includes_go_native_with_correct_data) + "_DriverLinq");
-        var driverResults = driverDb.Docs.Include(d => d.Author).Include(d => d.Editor).ToList();
-
-        Assert.Equal(driverResults.Count, nativeResults.Count);
-        Assert.All(nativeResults, d => Assert.NotEqual(d.Author.Id, d.Editor.Id));
+        Assert.Equal(
+            [("Doc1", "Alice", "Bob")],
+            nativeResults.Select(d => (d.Title, d.Author.Name, d.Editor.Name)));
     }
 
     [Fact]
@@ -216,15 +191,10 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
             nameof(Reference_and_collection_Include_combo_goes_native_with_correct_data) + "_Native");
         var nativeResults = nativeDb.Orders.Include(o => o.Buyer).Include(o => o.Lines).ToList();
 
-        using var driverDb = CreateContext(MongoQueryProvider.DriverLinq,
-            nameof(Reference_and_collection_Include_combo_goes_native_with_correct_data) + "_DriverLinq");
-        var driverResults = driverDb.Orders.Include(o => o.Buyer).Include(o => o.Lines).ToList();
-
-        Assert.Equal(driverResults.Count, nativeResults.Count);
         Assert.All(nativeResults, o => Assert.NotNull(o.Buyer));
         Assert.Equal(
-            driverResults.OrderBy(o => o.Total).Select(o => o.Lines.Count),
-            nativeResults.OrderBy(o => o.Total).Select(o => o.Lines.Count));
+            [(5m, 2), (15m, 1), (35m, 0)],
+            nativeResults.OrderBy(o => o.Total).Select(o => (o.Total, o.Lines.Count)));
     }
 
     [Fact]
@@ -241,11 +211,7 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
             nameof(Reference_ThenInclude_chain_goes_native_with_correct_data) + "_Native");
         var nativeResults = nativeDb.Lines.Include(l => l.Order).ThenInclude(o => o.Buyer).ToList();
 
-        using var driverDb = CreateContext(MongoQueryProvider.DriverLinq,
-            nameof(Reference_ThenInclude_chain_goes_native_with_correct_data) + "_DriverLinq");
-        var driverResults = driverDb.Lines.Include(l => l.Order).ThenInclude(o => o.Buyer).ToList();
-
-        Assert.Equal(driverResults.Count, nativeResults.Count);
+        Assert.Equal([1, 2, 3], nativeResults.Select(l => l.Quantity).OrderBy(q => q));
         Assert.All(nativeResults, l => Assert.NotNull(l.Order));
         Assert.All(nativeResults, l => Assert.NotNull(l.Order.Buyer));
     }
@@ -254,7 +220,6 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void First_over_a_ThenInclude_looks_past_a_row_whose_second_reference_is_missing(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode, nameof(First_over_a_ThenInclude_looks_past_a_row_whose_second_reference_is_missing) + "_" + mode);
@@ -288,11 +253,9 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Deep_ThenInclude_through_embedded_hop_returns_correct_data(MongoQueryProvider mode)
     {
-        // The second $lookup reads its key in the owned type of the first one's document (`_lookup_Buyer.Address.RegionId`). On EF8/EF9 the
-        // driver's path relies on the LeftJoin shim being admitted (see IsEf8Ef9LeftJoinShim).
+        // The second $lookup reads its key in the owned type of the first one's document (`_lookup_Buyer.Address.RegionId`).
         using var db = CreateContext(mode, nameof(Deep_ThenInclude_through_embedded_hop_returns_correct_data) + "_" + mode);
         var results = db.Orders.Include(o => o.Buyer).ThenInclude(b => b.Address).ThenInclude(a => a.Region).ToList();
 
@@ -319,38 +282,29 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
             nameof(Distinct_then_Include_goes_native_with_correct_data) + "_Native");
         var nativeResults = nativeDb.Orders.Distinct().Include(o => o.Buyer).ToList();
 
-        using var driverDb = CreateContext(MongoQueryProvider.DriverLinq,
-            nameof(Distinct_then_Include_goes_native_with_correct_data) + "_DriverLinq");
-        var driverResults = driverDb.Orders.Distinct().Include(o => o.Buyer).ToList();
-
         var nativeCanonical = nativeResults.Select(o => (o.Total, o.Buyer?.Name)).OrderBy(x => x.Total).ToList();
-        var driverCanonical = driverResults.Select(o => (o.Total, o.Buyer?.Name)).OrderBy(x => x.Total).ToList();
-        Assert.Equal(driverCanonical, nativeCanonical);
-        Assert.NotEmpty(nativeCanonical);
+        Assert.Equal([(5m, "Alice"), (15m, "Bob"), (35m, "Alice")], nativeCanonical);
     }
 
     /// <summary>
-    /// Composite FK/PK Include declines. Driver LINQ can't translate a composite-key Join/Include either
+    /// Composite FK/PK Include declines. The fallback can't translate a composite-key Join/Include either
     /// ("cannot be translated to a dotted field name"), so the claim is that every mode throws rather than
     /// returning rows with a dropped FK correlation.
     /// </summary>
     [Fact]
-    public void Composite_FK_and_PK_still_declines_and_has_no_driver_linq_oracle()
+    public void Composite_FK_and_PK_still_declines()
     {
         using (var nativeOnly = CreateContext(MongoQueryProvider.NativeOnly,
-                   nameof(Composite_FK_and_PK_still_declines_and_has_no_driver_linq_oracle) + "_NativeOnly"))
+                   nameof(Composite_FK_and_PK_still_declines) + "_NativeOnly"))
         {
             Assert.Throws<NativeTranslationNotSupportedException>(
                 () => nativeOnly.CompositeLines.Include(l => l.Order).ToList());
         }
 
         using var native = CreateContext(MongoQueryProvider.Native,
-            nameof(Composite_FK_and_PK_still_declines_and_has_no_driver_linq_oracle) + "_Native");
+            nameof(Composite_FK_and_PK_still_declines) + "_Native");
         Assert.ThrowsAny<Exception>(() => native.CompositeLines.Include(l => l.Order).ToList());
 
-        using var driverLinq = CreateContext(MongoQueryProvider.DriverLinq,
-            nameof(Composite_FK_and_PK_still_declines_and_has_no_driver_linq_oracle) + "_DriverLinq");
-        Assert.ThrowsAny<Exception>(() => driverLinq.CompositeLines.Include(l => l.Order).ToList());
     }
 
     /// <summary>
@@ -368,16 +322,6 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
                 () => nativeOnly.Orders.Include(o => o.Buyer).ToList());
         }
 
-        // Driver 3.11 rejects a join over a filtered inner sub-query, so the fallback modes throw rather than
-        // return a countable row set. What's pinned: no route returns unfiltered rows.
-        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
-        {
-            using var db = CreateContext(mode,
-                nameof(Query_filter_on_the_included_target_still_declines) + "_" + mode, buyerQueryFilter: true);
-
-            Assert.Throws<ExpressionNotSupportedException>(() => db.Orders.Include(o => o.Buyer).ToList());
-        }
-
         // Non-vacuity control: without the filter the same Include runs natively, so the failure is filter-specific.
         using var unfiltered = CreateContext(MongoQueryProvider.NativeOnly,
             nameof(Query_filter_on_the_included_target_still_declines) + "_Unfiltered", buyerQueryFilter: false);
@@ -387,10 +331,8 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
     // Query-filter routes a metadata check (`TargetEntityType.GetQueryFilter() != null`) misses:
     //   (a) a filter inherited from a TPH root when the Include target is derived (GetQueryFilter() is null);
     //   (b) an EF10 named filter, which lives in GetDeclaredQueryFilters().
-    // Admitting either returns unfiltered rows in every mode — the ForceUnwind lookup is registered at
-    // translation time, so StripJoinForLookup drops the filter's Where on the fallback path too. Both are
-    // closed structurally by MongoSelectDefinition.IsBareCollectionScan on the join's inner select in
-    // TranslateJoinCore: EF applies any filter as a Where on the inner, so a filtered inner declines.
+    // Admitting either returns unfiltered rows. Both are closed structurally by
+    // MongoSelectDefinition.IsBareCollectionScan on the join's inner select in TranslateJoinCore: EF applies any filter as a Where on the inner, so a filtered inner declines.
 
     [Fact]
     public void Query_filter_inherited_from_a_TPH_root_on_the_included_target_declines()
@@ -399,14 +341,7 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
             nameof(Query_filter_inherited_from_a_TPH_root_on_the_included_target_declines));
         SeedTphFilterModel(tickets, parties);
 
-        // Driver 3.11 throws on the fallback modes (see Query_filter_on_the_included_target_still_declines);
-        // pins that a TPH-root-inherited filter is never silently dropped.
-        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
-        {
-            using var db = new TphFilterDbContext(database, tickets, parties, mode);
-            Assert.Throws<ExpressionNotSupportedException>(() => db.Tickets.Include(t => t.Owner).ToList());
-        }
-
+        // A TPH-root-inherited filter is never silently dropped.
         using var nativeOnly = new TphFilterDbContext(database, tickets, parties, MongoQueryProvider.NativeOnly);
         Assert.Throws<NativeTranslationNotSupportedException>(
             () => nativeOnly.Tickets.Include(t => t.Owner).ToList());
@@ -420,12 +355,6 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
         SeedNamedFilterModel(cards, members);
 
         // As the TPH test above, for an EF10 named filter (GetDeclaredQueryFilters(), not GetQueryFilter()).
-        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
-        {
-            using var db = new NamedFilterDbContext(database, cards, members, mode);
-            Assert.Throws<ExpressionNotSupportedException>(() => db.Cards.Include(c => c.Member).ToList());
-        }
-
         using var nativeOnly = new NamedFilterDbContext(database, cards, members, MongoQueryProvider.NativeOnly);
         Assert.Throws<NativeTranslationNotSupportedException>(
             () => nativeOnly.Cards.Include(c => c.Member).ToList());
@@ -443,7 +372,7 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
     // so the soft-deleted party is stored too.
     private void SeedTphFilterModel(string ticketsCollection, string partiesCollection)
     {
-        using var seed = new TphFilterDbContext(database, ticketsCollection, partiesCollection, MongoQueryProvider.DriverLinq);
+        using var seed = new TphFilterDbContext(database, ticketsCollection, partiesCollection, MongoQueryProvider.NativeOnly);
         var live = new VipParty { Id = ObjectId.GenerateNewId(), Name = "Live", IsDeleted = false };
         var deleted = new VipParty { Id = ObjectId.GenerateNewId(), Name = "Gone", IsDeleted = true };
         seed.Parties.AddRange(live, deleted);
@@ -456,7 +385,7 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
 #if !EF8 && !EF9
     private void SeedNamedFilterModel(string cardsCollection, string membersCollection)
     {
-        using var seed = new NamedFilterDbContext(database, cardsCollection, membersCollection, MongoQueryProvider.DriverLinq);
+        using var seed = new NamedFilterDbContext(database, cardsCollection, membersCollection, MongoQueryProvider.NativeOnly);
         var live = new Member { Id = ObjectId.GenerateNewId(), Name = "Live", IsDeleted = false };
         var deleted = new Member { Id = ObjectId.GenerateNewId(), Name = "Gone", IsDeleted = true };
         seed.Members.AddRange(live, deleted);
@@ -697,22 +626,18 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Plain_bool_null_check_sort_key_over_optional_join_inner_matches_oracle()
+    public void Plain_bool_null_check_sort_key_over_optional_join_inner_sorts_missing_first()
     {
         // `o.Carrier.Name != null` over a left-outer inner must sort missing/dangling Carriers first (false <
         // true). A bare aggregation `{$ne: ["$_lookup_Carrier.Name", null]}` answers true for a missing operand
         // (unlike query-dialect `{field: null}`), so every row would look non-null and the sort would silently
         // degrade to the ThenBy key (see NativeSlotPopulator's innerSortScope arm).
         using var nativeOnlyDb = CreateContext(MongoQueryProvider.NativeOnly,
-            nameof(Plain_bool_null_check_sort_key_over_optional_join_inner_matches_oracle) + "_NativeOnly");
+            nameof(Plain_bool_null_check_sort_key_over_optional_join_inner_sorts_missing_first) + "_NativeOnly");
         var nativeResults = nativeOnlyDb.Orders.OrderBy(o => o.Carrier!.Name != null).ThenBy(o => o.Total).ToList();
 
-        using var oracleDb = CreateContext(MongoQueryProvider.DriverLinq,
-            nameof(Plain_bool_null_check_sort_key_over_optional_join_inner_matches_oracle) + "_Oracle");
-        var oracle = oracleDb.Orders.Include(o => o.Carrier).AsEnumerable()
-            .OrderBy(o => o.Carrier?.Name != null).ThenBy(o => o.Total).Select(o => o.Total).ToList();
-
-        Assert.Equal(oracle, nativeResults.Select(o => o.Total).ToList());
+        // Only the order with a total of 5 has a Carrier.
+        Assert.Equal([15m, 25m, 35m, 5m], nativeResults.Select(o => o.Total).ToList());
     }
 
     [Theory]
@@ -722,8 +647,7 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
     [InlineData(MongoQueryProvider.Native, false)]
     public void Join_and_Include_onto_the_same_target(MongoQueryProvider mode, bool includeFirst)
     {
-        // Two joins onto Buyer: the query's own, and the Include's. There is no DriverLinq oracle: the driver renders the second $lookup of two
-        // chained joins with the wrong localField.
+        // Two joins onto Buyer: the query's own, and the Include's.
         using var db = CreateContext(mode, $"{nameof(Join_and_Include_onto_the_same_target)}_{mode}_{includeFirst}");
         var buyers = db.Buyers.AsNoTracking().ToDictionary(b => b.Id, b => b.Name);
         var expected = db.Orders.AsNoTracking().AsEnumerable()
@@ -759,24 +683,6 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
             "{ \"$set\" : { \"_lookup_Carrier\" : { \"$arrayElemAt\" : [\"$_lookup_Carrier\", 0] } } }, " +
             "{ \"$match\" : { \"_lookup_Carrier\" : { \"$eq\" : null } } }, " +
             "{ \"$limit\" : 1 }");
-    }
-
-    [Fact]
-    public void Native_and_DriverLinq_agree_on_reference_Include_with_a_reducer_and_a_navigation_null_predicate()
-    {
-        // Same shape as above; Native must agree with DriverLinq (compared by shape — separately seeded).
-        using var nativeDb = CreateContext(MongoQueryProvider.Native,
-            nameof(Native_and_DriverLinq_agree_on_reference_Include_with_a_reducer_and_a_navigation_null_predicate)
-            + "_Native");
-        var nativeResult = nativeDb.Orders.Include(o => o.Carrier).First(o => o.Carrier == null);
-
-        using var driverDb = CreateContext(MongoQueryProvider.DriverLinq,
-            nameof(Native_and_DriverLinq_agree_on_reference_Include_with_a_reducer_and_a_navigation_null_predicate)
-            + "_DriverLinq");
-        var driverResult = driverDb.Orders.Include(o => o.Carrier).First(o => o.Carrier == null);
-
-        Assert.Null(nativeResult.Carrier);
-        Assert.Null(driverResult.Carrier);
     }
 
     private ReferenceIncludeDbContext CreateContext(
