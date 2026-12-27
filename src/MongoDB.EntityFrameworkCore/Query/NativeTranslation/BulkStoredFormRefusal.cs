@@ -15,6 +15,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
@@ -36,8 +37,16 @@ internal static class BulkStoredFormRefusal
     /// <summary>The first target of such a setter, or <see langword="null"/>.</summary>
     public static IPropertyBase? Find(IEnumerable<MongoNonQueryExpression.Setter> setters, IReadOnlyModel model)
         => setters.FirstOrDefault(
-            s => s is { IsSelfReferencing: true, Property: IProperty target }
-                 && !Values(s.ValueExpression).All(value => IsWrittenInTheFormOf(value, target, model)))?.Property;
+            s => s is { IsSelfReferencing: true, Property: IProperty target } && !IsWritten(s.ValueExpression, target, model))?.Property;
+
+    // The driver writes a value that doesn't read the document in the target's form where another branch reads a property that has it
+    // (`x ? 3 : i.AsText` stores "3"), and as it is otherwise (`x ? 3 : 4` stores 3).
+    private static bool IsWritten(Expression value, IProperty target, IReadOnlyModel model)
+    {
+        var reads = Values(value).Where(BulkTextFormRefusal.ReadsRow).ToList();
+
+        return reads.All(read => IsWrittenInTheFormOf(read, target, model)) && (reads.Count > 0 || HoldsClrValue(target));
+    }
 
     public static string Message(IPropertyBase target)
         => $"The value for '{target.DeclaringType.DisplayName()}.{target.Name}' would be written in another form than the one the "
@@ -62,10 +71,43 @@ internal static class BulkStoredFormRefusal
             case MemberExpression { Member.Name: "Value", Expression: { } nullable }
                 when Nullable.GetUnderlyingType(nullable.Type) != null:
                 return Values(nullable);
+            case MethodCallExpression call when TryGetElementValue(call, out var element):
+                return Values(element);
             default:
                 return [expression];
         }
     }
+
+    // First, Single, Last and ElementAt over a projected collection give one of the projected values as it is.
+    private static bool TryGetElementValue(MethodCallExpression call, [NotNullWhen(true)] out Expression? value)
+    {
+        value = null;
+        if (!IsOperator(call)
+            || call.Method.Name is not (nameof(Enumerable.First) or nameof(Enumerable.FirstOrDefault) or nameof(Enumerable.Single)
+                or nameof(Enumerable.SingleOrDefault) or nameof(Enumerable.Last) or nameof(Enumerable.LastOrDefault)
+                or nameof(Enumerable.ElementAt) or nameof(Enumerable.ElementAtOrDefault)))
+        {
+            return false;
+        }
+
+        // Filtering, ordering and paging in between don't change the values.
+        for (var source = call.Arguments[0];
+             source is MethodCallExpression inner && IsOperator(inner);
+             source = inner.Arguments[0])
+        {
+            if (inner.Method.Name == nameof(Enumerable.Select))
+            {
+                value = inner.Arguments[1].UnwrapLambdaFromQuote().Body;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsOperator(MethodCallExpression call)
+        => call.Arguments.Count > 0
+           && (call.Method.DeclaringType == typeof(Enumerable) || call.Method.DeclaringType == typeof(Queryable));
 
     private static bool IsWrittenInTheFormOf(Expression value, IProperty target, IReadOnlyModel model)
     {
@@ -86,39 +128,65 @@ internal static class BulkStoredFormRefusal
                && property.ClrType.UnwrapNullableType() is var type
                && (type.IsPrimitive && type != typeof(bool) && type != typeof(char) || type == typeof(decimal) || type.IsEnum));
 
-    /// <summary>The properties that <paramref name="value"/> may be a read of; none if it isn't a member or <c>EF.Property</c> read.</summary>
-    public static IEnumerable<IProperty> FindProperties(IReadOnlyModel model, Expression value)
+    /// <summary>
+    /// The properties that <paramref name="value"/> may be a read of; none if it isn't a member or <c>EF.Property</c> read. One, where
+    /// the path to it can be followed from an entity type; otherwise every mapping of a type with that CLR type.
+    /// </summary>
+    private static IEnumerable<IProperty> FindProperties(IReadOnlyModel model, Expression value)
     {
-        if (!TryGetMember(value, out var declaringType, out var name))
+        if (!TryGetMember(value, out var instance, out var name))
         {
             return [];
         }
 
+        if (FindType(model, instance)?.FindProperty(name) is IProperty property)
+        {
+            return [property];
+        }
+
         return AllTypes(model)
-            .Where(t => t.ClrType == declaringType)
+            .Where(t => t.ClrType == instance.Type)
             .Select(t => t.FindProperty(name))
             .OfType<IProperty>();
     }
 
-    private static bool TryGetMember(Expression value, out Type declaringType, out string name)
+    // The type that an expression's value is mapped as, following navigations and complex properties from the entity it starts at.
+    private static IReadOnlyTypeBase? FindType(IReadOnlyModel model, Expression expression)
+    {
+        if (expression is ParameterExpression)
+        {
+            return model.FindEntityType(expression.Type);
+        }
+
+        if (!TryGetMember(expression, out var instance, out var name) || FindType(model, instance) is not { } parent)
+        {
+            return null;
+        }
+
+        return (parent as IReadOnlyEntityType)?.FindNavigation(name)?.TargetEntityType
+               ?? (IReadOnlyTypeBase?)parent.FindComplexProperty(name)?.ComplexType;
+    }
+
+    /// <summary>Whether <paramref name="value"/> is a member or <c>EF.Property</c> read, and of what.</summary>
+    public static bool TryGetMember(Expression value, [NotNullWhen(true)] out Expression? instance, out string name)
     {
         switch (value)
         {
-            case MemberExpression { Expression: { } instance } member:
-                (declaringType, name) = (instance.Type, member.Member.Name);
+            case MemberExpression { Expression: { } target } member:
+                (instance, name) = (target, member.Member.Name);
                 return true;
             case MethodCallExpression call when call.Method.IsEFPropertyMethod()
                                                 && call.Arguments[1] is ConstantExpression { Value: string propertyName }:
-                var target = call.Arguments[0];
-                while (target is UnaryExpression { NodeType: ExpressionType.Convert } boxing && boxing.Type == typeof(object))
+                var boxed = call.Arguments[0];
+                while (boxed is UnaryExpression { NodeType: ExpressionType.Convert } boxing && boxing.Type == typeof(object))
                 {
-                    target = boxing.Operand;
+                    boxed = boxing.Operand;
                 }
 
-                (declaringType, name) = (target.Type, propertyName);
+                (instance, name) = (boxed, propertyName);
                 return true;
             default:
-                (declaringType, name) = (typeof(object), "");
+                (instance, name) = (null, "");
                 return false;
         }
     }
@@ -129,12 +197,10 @@ internal static class BulkStoredFormRefusal
         while (pending.TryPop(out var type))
         {
             yield return type;
-#if !EF8 && !EF9
             foreach (var complexProperty in type.GetComplexProperties())
             {
                 pending.Push(complexProperty.ComplexType);
             }
-#endif
         }
     }
 }

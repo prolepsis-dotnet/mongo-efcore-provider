@@ -142,16 +142,40 @@ internal static class BulkTextFormRefusal
         }
 
         private bool IsStoredMember(Expression value)
-            => ReadsRow(value) && BulkStoredFormRefusal.FindProperties(model, value).Any();
+            => ReadsRow(value) && BulkStoredFormRefusal.TryGetMember(value, out _, out _);
 
         // The stored form of an enum stored as a string is its name, which is what ToString() gives.
         private bool IsStoredAsString(Expression value)
         {
-            var properties = BulkStoredFormRefusal.FindProperties(model, value).ToList();
+            if (!BulkStoredFormRefusal.TryGetMember(value, out var instance, out var name))
+            {
+                return false;
+            }
+
+            var properties = AllTypes(model)
+                .Where(t => t.ClrType == instance.Type)
+                .Select(t => t.FindProperty(name))
+                .OfType<IReadOnlyProperty>()
+                .ToList();
 
             return properties.Count > 0
                    && properties.All(p => (p.FindTypeMapping()?.Converter?.ProviderClrType ?? p.GetProviderClrType()) == typeof(string)
                                           || p.GetBsonRepresentation()?.BsonType == BsonType.String);
+        }
+
+        private static IEnumerable<IReadOnlyTypeBase> AllTypes(IReadOnlyModel model)
+        {
+            var pending = new Stack<IReadOnlyTypeBase>(model.GetEntityTypes());
+            while (pending.TryPop(out var type))
+            {
+                yield return type;
+#if !EF8 && !EF9
+                foreach (var complexProperty in type.GetComplexProperties())
+                {
+                    pending.Push(complexProperty.ComplexType);
+                }
+#endif
+            }
         }
 
         private static Expression Unbox(Expression expression)
@@ -164,13 +188,14 @@ internal static class BulkTextFormRefusal
 
             return expression;
         }
+    }
 
-        private static bool ReadsRow(Expression expression)
-        {
-            var finder = new RowFinder();
-            finder.Visit(expression);
-            return finder.Found;
-        }
+    /// <summary>Whether <paramref name="expression"/> reads the document, and so isn't a value that the client has.</summary>
+    internal static bool ReadsRow(Expression expression)
+    {
+        var finder = new RowFinder();
+        finder.Visit(expression);
+        return finder.Found;
     }
 
     private sealed class RowFinder : System.Linq.Expressions.ExpressionVisitor

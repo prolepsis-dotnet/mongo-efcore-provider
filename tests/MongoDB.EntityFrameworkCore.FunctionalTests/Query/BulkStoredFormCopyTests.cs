@@ -16,6 +16,7 @@
 #if !EF8
 
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
@@ -33,8 +34,33 @@ public class BulkStoredFormCopyTests(TemporaryDatabaseFixture database) : IClass
         Second
     }
 
-    private class Item
+    private class Address
     {
+        public int Zip { get; set; }
+        public int Scaled { get; set; }
+        public char Initial { get; set; }
+    }
+
+    private class Kid
+    {
+        public int Scaled { get; set; }
+    }
+
+    private interface IRanked
+    {
+        int Scaled { get; }
+    }
+
+    private class Item : IRanked
+    {
+        public Address Shipping { get; set; } = null!;
+        public Address Billing { get; set; } = null!;
+        public List<Kid> Kids { get; set; } = [];
+        public Kind? MaybeKindName { get; set; }
+        public int? MaybeScaled { get; set; }
+        public int? MaybeAsText { get; set; }
+        public string Name { get; set; } = "";
+        public string Title { get; set; } = "";
         public ObjectId Id { get; set; }
         public int Rank { get; set; }
         public long Wide { get; set; }
@@ -60,6 +86,17 @@ public class BulkStoredFormCopyTests(TemporaryDatabaseFixture database) : IClass
         item.Property(i => i.KindName).HasBsonRepresentation(BsonType.String);
         item.Property(i => i.WhenText).HasBsonRepresentation(BsonType.String);
         item.Property(i => i.Wide).HasBsonRepresentation(BsonType.Int32);
+        item.Property(i => i.MaybeKindName).HasBsonRepresentation(BsonType.String);
+        item.Property(i => i.MaybeAsText).HasBsonRepresentation(BsonType.String);
+        item.Property(i => i.MaybeScaled).HasConversion(new ValueConverter<int, int>(v => v * 100, v => v / 100));
+        // One CLR type, two mappings: only Shipping's Zip is text.
+        item.ComplexProperty(i => i.Shipping, a =>
+        {
+            a.Property(x => x.Zip).Metadata.SetBsonRepresentation(BsonType.String, null, null);
+            a.Property(x => x.Scaled).HasConversion(v => v * 100, v => v / 100);
+        });
+        item.ComplexProperty(i => i.Billing, a => a.Property(x => x.Scaled).HasConversion(v => v * 100, v => v / 100));
+        item.OwnsMany(i => i.Kids, k => k.Property(x => x.Scaled).HasConversion(v => v * 100, v => v / 100));
     }
 
     private (SingleEntityDbContext<Item>, IMongoCollection<BsonDocument>) Seed(MongoQueryProvider mode)
@@ -70,7 +107,9 @@ public class BulkStoredFormCopyTests(TemporaryDatabaseFixture database) : IClass
         db.Add(new Item
         {
             Id = ObjectId.GenerateNewId(), Rank = 7, Wide = 3, AsText = 1, OtherAsText = 5, Converted = 9, Scaled = 4, Kind = Kind.Second,
-            KindName = Kind.First, When = When.ToUniversalTime(), WhenText = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+            KindName = Kind.First, When = When.ToUniversalTime(), WhenText = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            Shipping = new Address { Zip = 11, Scaled = 2, Initial = 'S' }, Billing = new Address { Zip = 12, Scaled = 3, Initial = 'B' },
+            Kids = [new Kid { Scaled = 6 }], MaybeKindName = Kind.Second, MaybeScaled = 8, MaybeAsText = 13, Name = "n"
         });
         db.SaveChanges();
         return (db, collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName));
@@ -78,6 +117,11 @@ public class BulkStoredFormCopyTests(TemporaryDatabaseFixture database) : IClass
 
     private static BsonDocument Stored(IMongoCollection<BsonDocument> raw)
         => raw.Find(FilterDefinition<BsonDocument>.Empty).Single();
+
+    private static int Captured => 3;
+
+    private static int CopyThroughInterface<T>(IQueryable<T> items) where T : class, IRanked
+        => items.ExecuteUpdate(s => s.SetProperty(i => EF.Property<int>(i, "Rank"), i => i.Scaled));
 
     private static int Update(IQueryable<Item> items, string setter)
         => setter switch
@@ -101,6 +145,27 @@ public class BulkStoredFormCopyTests(TemporaryDatabaseFixture database) : IClass
             "Rank=Scaled" => items.ExecuteUpdate(s => s.SetProperty(i => i.Rank, i => i.Scaled)),
             "Rank=?Scaled" => items.ExecuteUpdate(s => s.SetProperty(i => i.Rank, i => i.Rank > 0 ? i.Scaled : i.Rank)),
             "AsText=Scaled" => items.ExecuteUpdate(s => s.SetProperty(i => i.AsText, i => i.Scaled)),
+            "Rank=Billing.Scaled" => items.ExecuteUpdate(s => s.SetProperty(i => i.Rank, i => i.Billing.Scaled)),
+            "Rank=Kids.First" => items.ExecuteUpdate(s => s.SetProperty(i => i.Rank, i => i.Kids.Select(k => k.Scaled).First())),
+            "Rank=Kids.ElementAt" => items.ExecuteUpdate(
+                s => s.SetProperty(i => i.Rank, i => i.Kids.Select(k => k.Scaled).ElementAt(0))),
+            "Rank=IRanked.Scaled" => CopyThroughInterface(items),
+            "Title=Name+Initial" => items.ExecuteUpdate(s => s.SetProperty(i => i.Title, i => i.Name + i.Billing.Initial)),
+            "AsText=?captured" => items.ExecuteUpdate(s => s.SetProperty(i => i.AsText, i => i.Rank > 0 ? Captured : i.AsText)),
+            "AsText=?3:Other" => items.ExecuteUpdate(s => s.SetProperty(i => i.AsText, i => i.Rank > 0 ? 3 : i.OtherAsText)),
+            "AsText=?Other:3" => items.ExecuteUpdate(s => s.SetProperty(i => i.AsText, i => i.Rank < 0 ? i.OtherAsText : 3)),
+            "AsText=?3:4" => items.ExecuteUpdate(s => s.SetProperty(i => i.AsText, i => i.Rank > 0 ? 3 : 4)),
+            "KindName=?Second" => items.ExecuteUpdate(
+                s => s.SetProperty(i => i.KindName, i => i.Rank > 0 ? Kind.Second : i.KindName)),
+            "MaybeAsText=?null" => items.ExecuteUpdate(
+                s => s.SetProperty(i => i.MaybeAsText, i => i.Rank > 0 ? null : i.MaybeAsText)),
+            "AsText=MaybeAsText??0" => items.ExecuteUpdate(s => s.SetProperty(i => i.AsText, i => i.MaybeAsText ?? 0)),
+            "AsText=Shipping.Zip" => items.ExecuteUpdate(s => s.SetProperty(i => i.AsText, i => i.Shipping.Zip)),
+            "Rank=Billing.Zip" => items.ExecuteUpdate(s => s.SetProperty(i => i.Rank, i => i.Billing.Zip)),
+            "AsText=?(?3:4):AsText" => items.ExecuteUpdate(
+                s => s.SetProperty(i => i.AsText, i => i.Rank > 0 ? (i.Rank > 1 ? 3 : 4) : i.AsText)),
+            "AsText=?AsText:(?3:4)" => items.ExecuteUpdate(
+                s => s.SetProperty(i => i.AsText, i => i.Rank < 0 ? i.AsText : (i.Rank > 1 ? 3 : 4))),
             _ => throw new ArgumentOutOfRangeException(nameof(setter))
         };
 
@@ -125,6 +190,12 @@ public class BulkStoredFormCopyTests(TemporaryDatabaseFixture database) : IClass
     [InlineData(MongoQueryProvider.Native, "Rank=?Scaled", "Rank")]
     [InlineData(MongoQueryProvider.NativeOnly, "Rank=?Scaled", "Rank")]
     [InlineData(MongoQueryProvider.NativeOnly, "AsText=Scaled", "AsText")]
+    [InlineData(MongoQueryProvider.Native, "Rank=Billing.Scaled", "Rank")]
+    [InlineData(MongoQueryProvider.Native, "Rank=Kids.First", "Rank")]
+    [InlineData(MongoQueryProvider.Native, "Rank=Kids.ElementAt", "Rank")]
+    [InlineData(MongoQueryProvider.Native, "Rank=IRanked.Scaled", "Rank")]
+    [InlineData(MongoQueryProvider.Native, "Title=Name+Initial", "Title")]
+    [InlineData(MongoQueryProvider.Native, "AsText=?3:4", "AsText")]
     public void A_value_in_another_form_is_refused_and_nothing_is_written(MongoQueryProvider mode, string setter, string target)
     {
         var (db, raw) = Seed(mode);
@@ -134,7 +205,9 @@ public class BulkStoredFormCopyTests(TemporaryDatabaseFixture database) : IClass
 
             var exception = Assert.ThrowsAny<InvalidOperationException>(() => Update(db.Entities, setter));
 
-            Assert.Matches($"'(Item\\.)?{target}'", exception.Message + exception.InnerException?.Message);
+            // The refusal of text in another form speaks of the conversion, not of the target.
+            var expected = target == "Title" ? "String concatenation with a Char value" : $"'(Item\\.)?{target}'";
+            Assert.Matches(expected, exception.Message + exception.InnerException?.Message);
             Assert.Equal(before, Stored(raw));
         }
     }
@@ -147,6 +220,16 @@ public class BulkStoredFormCopyTests(TemporaryDatabaseFixture database) : IClass
     [InlineData(MongoQueryProvider.NativeOnly, "AsText=EF.Property", "AsText", "\"5\"")]
     [InlineData(MongoQueryProvider.Native, "AsText=?OtherAsText", "AsText", "\"5\"")]
     [InlineData(MongoQueryProvider.Native, "Wide=Rank", "Wide", "7")]
+    [InlineData(MongoQueryProvider.Native, "AsText=?captured", "AsText", "\"3\"")]
+    [InlineData(MongoQueryProvider.Native, "AsText=?(?3:4):AsText", "AsText", "\"3\"")]
+    [InlineData(MongoQueryProvider.Native, "AsText=?AsText:(?3:4)", "AsText", "\"3\"")]
+    [InlineData(MongoQueryProvider.Native, "AsText=?3:Other", "AsText", "\"3\"")]
+    [InlineData(MongoQueryProvider.Native, "AsText=?Other:3", "AsText", "\"3\"")]
+    [InlineData(MongoQueryProvider.Native, "KindName=?Second", "KindName", "\"Second\"")]
+    [InlineData(MongoQueryProvider.Native, "MaybeAsText=?null", "MaybeAsText", "null")]
+    [InlineData(MongoQueryProvider.Native, "AsText=MaybeAsText??0", "AsText", "\"13\"")]
+    [InlineData(MongoQueryProvider.Native, "AsText=Shipping.Zip", "AsText", "\"11\"")]
+    [InlineData(MongoQueryProvider.Native, "Rank=Billing.Zip", "Rank", "12")]
     public void A_value_in_the_targets_form_is_written(MongoQueryProvider mode, string setter, string target, string expected)
     {
         var (db, raw) = Seed(mode);
