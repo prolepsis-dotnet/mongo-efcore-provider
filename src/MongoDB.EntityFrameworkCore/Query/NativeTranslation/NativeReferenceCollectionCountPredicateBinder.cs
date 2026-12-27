@@ -91,7 +91,7 @@ internal static class NativeReferenceCollectionCountPredicateBinder
 
         // PipelineOps are lowered before AppendLookupStages, so a $match reading the $lookup array would run before it exists:
         // this flips ActiveOps to PostJoinOps. A dedicated flag (not JoinInnerAccessConfirmed) so Route declines a later set op,
-        // projected Distinct/keyed GroupBy or Join, whose lowering does not flush PostJoinOps.
+        // whose lowering does not flush PostJoinOps, and so a later join's alias doesn't take this $lookup's.
         mongoQ.Select.MarkReferenceCollectionCountPredicateConfirmed();
 
         var leftNode = ReferenceEquals(countSide, binary.Left) ? (MongoExpression)sizeExpression : otherNode;

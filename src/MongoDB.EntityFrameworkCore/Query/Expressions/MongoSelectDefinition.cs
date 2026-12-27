@@ -1309,12 +1309,12 @@ internal sealed class MongoSelectDefinition
     /// The authoritative slot/projection representability decision; the gate's <c>ClassifyNativeDisposition</c> layers
     /// vector search and <see cref="IsGroupByFallbackUnsafe"/> on top. Fallback is forced by an unsupported operator, an
     /// unconfirmed candidate join, or a <see cref="ReferenceCollectionCountPredicateConfirmed"/> predicate combined with a set
-    /// op, grouping, join scope or unwind (a SelectMany's <c>$lookup</c> can land on the same path, corrupting the read side).
+    /// op, join scope or unwind (a SelectMany's <c>$lookup</c> can land on the same path, corrupting the read side).
     /// </summary>
     internal NativeRoute Route
         => _hasUnsupportedOperator || HasUnconfirmedCandidateJoin
             || (_referenceCollectionCountPredicateConfirmed
-                && (SetOperation != null || Grouping != null || _unwindSources.Count > 0))
+                && (SetOperation != null || _unwindSources.Count > 0))
             ? NativeRoute.Fallback
             // A GroupBy key was bound but no aggregate Select finalized it: fall back rather than emit an ungrouped scan.
             : PendingGroupKey != null && Grouping == null ? NativeRoute.Fallback
