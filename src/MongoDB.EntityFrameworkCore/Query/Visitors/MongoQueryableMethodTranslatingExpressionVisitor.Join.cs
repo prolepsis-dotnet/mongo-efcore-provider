@@ -171,6 +171,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
     {
         var outerQueryExpression = (MongoQueryExpression)outer.QueryExpression;
         var innerQueryExpression = (MongoQueryExpression)inner.QueryExpression;
+        ((MongoQueryExpression)outer.QueryExpression).Select.InheritDeclineReasonFrom(innerQueryExpression.Select);
 
         // A join over a grouped source can't be native, and its driver-LINQ fallback silently returns empty joined
         // entities, so mark it fallback-unsafe to fail cleanly.
@@ -182,7 +183,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         // join), but its fallback is correct, so just mark non-native. See MongoSelectDefinition.IsDistinct.
         else if (outerQueryExpression.Select.IsDistinct || innerQueryExpression.Select.IsDistinct)
         {
-            outerQueryExpression.Select.MarkNotNativelyRepresentable();
+            outerQueryExpression.Select.MarkNotNativelyRepresentable(
+                    "A join can't follow a projected 'Distinct'.");
         }
 
         // The gate only reads the outermost MongoQueryExpression, so propagate a wrong-data verdict from an inner
@@ -224,7 +226,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             // Not after a Distinct: over a bare join leaf it narrows the row to one document, which this join's key path doesn't know.
             if (joinInfo.Lookup is null || outerQueryExpression.Select.HasPostJoinDistinct)
             {
-                outerQueryExpression.Select.MarkNotNativelyRepresentable();
+                outerQueryExpression.Select.MarkNotNativelyRepresentable(
+                    "A join can't follow this operator, such as Skip, Take or Distinct.");
             }
             else
             {

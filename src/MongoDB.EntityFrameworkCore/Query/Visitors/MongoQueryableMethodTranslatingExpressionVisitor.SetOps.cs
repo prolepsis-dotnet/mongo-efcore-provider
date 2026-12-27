@@ -130,7 +130,9 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             return null;
         }
 
-        mongo1.Select.MarkNotNativelyRepresentable();
+        mongo1.Select.InheritDeclineReasonFrom(mongo2.Select);
+        mongo1.Select.MarkNotNativelyRepresentable(
+                    $"'{kind}' of these two queries can't be translated.");
         return source1;
     }
 

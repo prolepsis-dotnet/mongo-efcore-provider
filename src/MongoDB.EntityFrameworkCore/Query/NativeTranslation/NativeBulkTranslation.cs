@@ -66,7 +66,8 @@ internal sealed class NativeBulkTranslation
 
         if (MongoShapedQueryCompilingExpressionVisitor.ClassifyNativeDisposition(query, mode) != NativeDisposition.Native)
         {
-            declined = "the source query is not natively representable";
+            declined = "the source query is not natively representable"
+                       + (query.Select.DeclineReason is { } reason ? $": {reason}" : "");
             return null;
         }
 
