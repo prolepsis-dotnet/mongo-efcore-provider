@@ -93,6 +93,13 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
     {
         var entityType = nonQueryExpression.SourceQuery.CollectionExpression.EntityType;
 
+        // As for a query. Only the filter: a setter's value is evaluated once, which a new Guid is meant to be, and a lambda for one is
+        // checked where the setter is built.
+        if (nonQueryExpression.SourceQuery.CapturedExpression is { } captured)
+        {
+            NonDeterministicCalls.ThrowIfAnyNonDeterministic(MongoNonQueryExpression.UnwrapBulkOperator(captured));
+        }
+
         if (nonQueryExpression.Strategy == MongoNonQueryExpression.BulkStrategy.TwoPhase)
         {
             // Two-phase needs the entity's _id key to project phase-1 targets and act by { _id: $in }.
@@ -128,8 +135,10 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         {
             // Lowering, rendering or binding the shaper found what it can't do: say for which query.
             var compilationContext = (MongoQueryCompilationContext)QueryCompilationContext;
-            throw QueryRefusal.Create(
-                compilationContext.OriginalExpression, exception.Message, compilationContext.QueryProvider, exception);
+            var reason = shapedQueryExpression.QueryExpression is MongoQueryExpression query
+                ? QueryLimitations.Explain(query, exception.Message, compilationContext.OriginalExpression)
+                : exception.Message;
+            throw QueryRefusal.Create(compilationContext.OriginalExpression, reason, compilationContext.QueryProvider, exception);
         }
     }
 
@@ -1428,7 +1437,8 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         {
             throw QueryRefusal.Create(
                 ((MongoQueryCompilationContext)QueryCompilationContext).OriginalExpression,
-                mongoQueryExpression.Select.DeclineReason ?? otherwise,
+                QueryLimitations.Explain(
+                    mongoQueryExpression, otherwise, ((MongoQueryCompilationContext)QueryCompilationContext).OriginalExpression),
                 mode);
         }
     }
@@ -1438,9 +1448,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
     {
         if (mongoQueryExpression.Select.HasComputedLeafBesideDocument)
         {
-            throw new InvalidOperationException(
-                "The query selects a computed value beside an entity, an owned object or a collection, and applies an operator that can't be translated "
-                + "over them. Apply the operator before the Select, or after AsEnumerable().");
+            throw new InvalidOperationException(QueryLimitations.ComputedValueBesideDocument);
         }
     }
 
