@@ -118,6 +118,21 @@ public class NativeDateTimeOffsetComparisonTests(TemporaryDatabaseFixture databa
     }
 
     [Fact]
+    public void TimeOfDay_is_the_clock_time_after_Distinct_and_in_Max_and_Min()
+    {
+        var times = Rows.Select(r => r.Value.TimeOfDay).ToList();
+        using var db = CreateContext(Seed());
+
+        Assert.Equal(times.Distinct().Order(), db.Entities.Select(e => e.Value.TimeOfDay).Distinct().AsEnumerable().Order());
+        Assert.Equal(
+            times.Distinct().Where(t => t > TimeSpan.FromHours(12)).Order(),
+            db.Entities.Select(e => new { T = e.Value.TimeOfDay }).Distinct().Where(a => a.T > TimeSpan.FromHours(12))
+                .AsEnumerable().Select(a => a.T).Order());
+        Assert.Equal(times.Max(), db.Entities.Select(e => e.Value.TimeOfDay).Max());
+        Assert.Equal(times.Min(), db.Entities.Select(e => e.Value.TimeOfDay).Distinct().Min());
+    }
+
+    [Fact]
     public void Comparisons_in_a_projection_use_the_instant()
     {
         var probe = Base.ToOffset(TimeSpan.FromHours(9));

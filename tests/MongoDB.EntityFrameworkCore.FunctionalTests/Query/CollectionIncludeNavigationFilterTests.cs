@@ -26,8 +26,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
 /// A filter on an included collection that reads a navigation of the element (#228): a nested <c>$lookup</c> and <c>$unwind</c> in the
-/// collection's own <c>$lookup</c>, with the referenced type's query filter, and then the <c>$match</c>. The expected ids are what EF Core's
-/// in-memory provider returns for the same data.
+/// collection's own <c>$lookup</c>, with the referenced type's query filter, and then the <c>$match</c>. Null is treated as by a <c>Where</c> on the query root (#183).
 /// </summary>
 [XUnitCollection("QueryTests")]
 public class CollectionIncludeNavigationFilterTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
@@ -261,7 +260,7 @@ public class CollectionIncludeNavigationFilterTests(TemporaryDatabaseFixture dat
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Null_handling_of_a_navigation_matches_the_in_memory_provider(MongoQueryProvider mode, bool tracked)
+    public void Null_handling_of_a_navigation_is_that_of_the_root(MongoQueryProvider mode, bool tracked)
     {
         var one = 1;
         var two = 2;
@@ -282,7 +281,7 @@ public class CollectionIncludeNavigationFilterTests(TemporaryDatabaseFixture dat
             ("3 4 5", k => !(k.Region!.Zone < k.Age)),
             ("1 2 3 4 5", k => k.Region!.Zone != k.Age),
             ("1 3", k => k.Region!.Active),
-            ("2", k => !k.Region!.Active),
+            ("2 4 5", k => !k.Region!.Active),
             ("2", k => k.Region!.Active == false),
             ("2 4 5", k => k.Region!.Active != true),
             ("2 4 5", k => k.Region!.Name == null),
@@ -293,7 +292,7 @@ public class CollectionIncludeNavigationFilterTests(TemporaryDatabaseFixture dat
             ("1 2 4", k => k.Region!.Name == k.Name),
             ("3 5", k => k.Region!.Name != k.Name),
             ("1", k => k.Region!.Name!.StartsWith("n")),
-            ("3", k => !k.Region!.Name!.StartsWith("n")),
+            ("2 3 4 5", k => !k.Region!.Name!.StartsWith("n")),
             ("1 3", k => k.Region!.Name!.Length > 4),
             ("2 4 5", k => k.Region!.Rank == null),
             ("2 4 5", k => k.Region!.Rank == noRank),
@@ -308,20 +307,25 @@ public class CollectionIncludeNavigationFilterTests(TemporaryDatabaseFixture dat
             ("1 3 4 5", k => k.Region == null || k.Region.Active),
             ("2 4 5", k => !(k.Region != null && k.Region.Active)),
             ("1 2 4 5", k => !(k.Region!.Active && k.Age > 6)),
-            ("", k => !(k.Region!.Active || k.Age > 6)),
+            ("4 5", k => !(k.Region!.Active || k.Age > 6)),
             ("1 2 3", k => k.Region!.Active || k.Age == 9),
             ("1 2 3", k => k.Age > 4 || k.Region!.Zone == 1),
             ("1 4 5", k => k.Region!.Zone == 1 ? k.Age > 4 : k.Age < 4),
             ("1 2", k => k.Region!.Zone + 1 < 5),
             ("1", k => k.Region!.Zone + k.Age < 9),
-            ("2 3", k => !k.Region!.Zone.ToString().StartsWith("1")),
+            ("2 3 4 5", k => !k.Region!.Zone.ToString().StartsWith("1")),
             ("1", k => k.Region!.Id == 1),
             ("1", k => EF.Property<int>(k.Region!, "Zone") == 1),
             ("1 3", k => k.Region!.Country!.Name == "land"),
             ("2 4 5", k => k.Region!.Country!.Name != "land"),
             ("2 4 5", k => k.Region!.Country == null),
             ("1 3", k => k.Region!.Country!.Size < 9),
-            ("3", k => k.Region!.Country!.Size < 9 && k.Region.Zone == 9)
+            ("3", k => k.Region!.Country!.Size < 9 && k.Region.Zone == 9),
+
+            // Two references, and a reference with an owned type.
+            ("4 5", k => k.Region!.Zone == k.Mentor!.Age),
+            ("1 2", k => k.Badge!.Level <= k.Region!.Zone),
+            ("", k => k.Badge!.Level + 1 < k.Region!.Zone)
         ];
 
         var mismatches = new List<string>();
@@ -337,6 +341,19 @@ public class CollectionIncludeNavigationFilterTests(TemporaryDatabaseFixture dat
             {
                 actual = e.GetType().Name + ": " + e.Message.Split('\n')[0];
             }
+
+            string root;
+            try
+            {
+                using var db = new NavDbContext(database, SharedData(), mode);
+                root = string.Join(" ", db.Kids.AsNoTracking().Where(k => k.OwnerId == 1).Where(filter).ToList().Select(k => k.Id).Order());
+            }
+            catch (Exception e)
+            {
+                root = e.GetType().Name + ": " + e.Message.Split('\n')[0];
+            }
+
+            if (actual != root) mismatches.Add($"{filter.Body}: the Include got [{actual}] but the root got [{root}]");
 
             if (actual != expected)
             {
@@ -576,9 +593,6 @@ public class CollectionIncludeNavigationFilterTests(TemporaryDatabaseFixture dat
 
         AssertRefused(Filters.Plain, db => db.Owners.Include(o => o.Kids.Where(k => IsWanted(k.Region!.Zone))));
         AssertRefused(Filters.Plain, db => db.Owners.Include(o => o.Kids.Where(k => k.Region!.Active && IsWanted(k.Age))));
-        AssertRefused(Filters.Plain, db => db.Owners.Include(o => o.Kids.Where(k => k.Region!.Zone == k.Mentor!.Age)));
-        AssertRefused(Filters.Plain, db => db.Owners.Include(o => o.Kids.Where(k => k.Badge!.Level <= k.Region!.Zone)));
-        AssertRefused(Filters.Plain, db => db.Owners.Include(o => o.Kids.Where(k => k.Badge!.Level + 1 < k.Region!.Zone)));
         AssertRefused(Filters.Plain, db => db.Owners.Include(o => o.Kids.OrderBy(k => k.Region!.Zone)));
 
         AssertRefused(Filters.Plain, db => db.Owners.Include(o => o.Kids.Where(k => k.Toys.Any(t => t.Maker!.Zone == 1))));

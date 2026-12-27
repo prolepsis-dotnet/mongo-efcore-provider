@@ -720,8 +720,7 @@ internal static class BsonBinding
     internal static T? GetElementValue<T>(BsonDocument document, string elementName)
         => ReadElementValue<T>(document, elementName, TypeSerializer<T>.Instance);
 
-    // `serializer` is built at compile time: BsonSerializerFactory.CreateTypeSerializer(typeof(T), dateTimeKindSource),
-    // or BsonSerializerFactory.CreateTimeOfDaySerializer for a native TimeOfDay leaf.
+    // `serializer` is built at compile time: BsonSerializerFactory.CreateTypeSerializer(typeof(T), dateTimeKindSource).
     internal static T? GetKindAwareElementValue<T>(BsonDocument document, string elementName, IBsonSerializer serializer)
         => ReadElementValue<T>(document, elementName, serializer);
 

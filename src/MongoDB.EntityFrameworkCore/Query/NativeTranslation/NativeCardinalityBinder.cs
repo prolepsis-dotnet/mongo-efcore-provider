@@ -347,12 +347,16 @@ internal static class NativeCardinalityBinder
                 // compares it lexicographically), as TryTranslateValue does for a selector.
                 // A number stored as a string is converted.
                 var convertsStoredNumber = MongoExpressionTranslator.IsStoredNumberField(bareSource.Expression);
-                if (!convertsStoredNumber && !MongoExpressionTranslator.AllFieldsDefaultSerialized(bareSource.Expression))
+                // A TimeOfDay is a number of ticks: its least and greatest are those of the values.
+                var reducesTimeOfDay = op is MongoAggregateOperator.Min or MongoAggregateOperator.Max
+                    && MongoDatePartExpression.IsTimeOfDay(bareSource.Expression);
+                if (!convertsStoredNumber && !reducesTimeOfDay
+                    && !MongoExpressionTranslator.AllFieldsDefaultSerialized(bareSource.Expression))
                     return false;
 
                 // The rows of every operand are reduced, so each has to have a value that this aggregate can read.
                 if (isPostSetOpAggregate && !MongoProjectedAliasScope.CanReduce(
-                        select, bareSource.Alias, resultType, convertsStoredNumber,
+                        select, bareSource.Alias, resultType, convertsStoredNumber, reducesTimeOfDay,
                         orThrowsOnNull: op is MongoAggregateOperator.Min or MongoAggregateOperator.Max))
                     return false;
 
@@ -360,7 +364,8 @@ internal static class NativeCardinalityBinder
                 // read side uses (incl. projected set-op operands), so the null-behind-non-nullable guard below sees the flag through the reference.
                 operand = new MongoElementRefExpression(
                     bareSource.Alias, bareSource.Expression.Type,
-                    throwsOnNull: select.FindThrowOnNullProjection(bareSource.Alias) is not null);
+                    throwsOnNull: select.FindThrowOnNullProjection(bareSource.Alias) is not null,
+                    isTimeOfDay: reducesTimeOfDay);
                 if (convertsStoredNumber)
                     operand = new MongoConvertExpression(operand, bareSource.Expression.Type);
             }

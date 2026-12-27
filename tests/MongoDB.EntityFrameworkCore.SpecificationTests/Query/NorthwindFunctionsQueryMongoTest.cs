@@ -1191,7 +1191,7 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "
 
         AssertMql(
             """
-OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 }, "Discount" : { "$gt" : 0.0 } }, { "$expr" : { "$lt" : [{ "$log10" : "$Discount" }, 0.0] } }] } }
+OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 }, "Discount" : { "$gt" : 0.0 } }, { "$expr" : { "$and" : [{ "$gt" : [{ "$log10" : "$Discount" }, null] }, { "$lt" : [{ "$log10" : "$Discount" }, 0.0] }] } }] } }
 """);
     }
 
@@ -1201,7 +1201,7 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 }, "Disc
 
         AssertMql(
             """
-OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 }, "Discount" : { "$gt" : 0.0 } }, { "$expr" : { "$lt" : [{ "$ln" : "$Discount" }, 0.0] } }] } }
+OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 }, "Discount" : { "$gt" : 0.0 } }, { "$expr" : { "$and" : [{ "$gt" : [{ "$ln" : "$Discount" }, null] }, { "$lt" : [{ "$ln" : "$Discount" }, 0.0] }] } }] } }
 """);
     }
 
@@ -1212,12 +1212,12 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 }, "Disc
 #if EF9
         AssertMql(
             """
-OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 }, "Discount" : { "$gt" : 0.0 } }, { "$expr" : { "$lt" : [{ "$log" : ["$Discount", 7.0] }, -1.0] } }] } }
+OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 }, "Discount" : { "$gt" : 0.0 } }, { "$expr" : { "$and" : [{ "$gt" : [{ "$log" : ["$Discount", 7.0] }, null] }, { "$lt" : [{ "$log" : ["$Discount", 7.0] }, -1.0] }] } }] } }
 """);
 #else
         AssertMql(
             """
-OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 }, "Discount" : { "$gt" : 0.0 } }, { "$expr" : { "$lt" : [{ "$log" : ["$Discount", 7.0] }, 0.0] } }] } }
+OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 }, "Discount" : { "$gt" : 0.0 } }, { "$expr" : { "$and" : [{ "$gt" : [{ "$log" : ["$Discount", 7.0] }, null] }, { "$lt" : [{ "$log" : ["$Discount", 7.0] }, 0.0] }] } }] } }
 """);
 #endif
     }
@@ -1332,7 +1332,7 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "
 
         AssertMql(
 """
-OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "$expr" : { "$eq" : [{ "$min" : ["$_id.OrderID", "$_id.ProductID"] }, "$_id.ProductID"] } }] } }
+OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "$expr" : { "$eq" : [{ "$min" : ["$_id.OrderID", "$_id.ProductID"] }, { "$ifNull" : ["$_id.ProductID", null] }] } }] } }
 """);
     }
 
@@ -1350,7 +1350,7 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "
 
         AssertMql(
 """
-OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "$expr" : { "$eq" : [{ "$min" : ["$_id.OrderID", { "$min" : ["$_id.ProductID", 99999] }] }, "$_id.ProductID"] } }] } }
+OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "$expr" : { "$eq" : [{ "$min" : ["$_id.OrderID", { "$min" : ["$_id.ProductID", 99999] }] }, { "$ifNull" : ["$_id.ProductID", null] }] } }] } }
 """);
     }
 
@@ -1367,7 +1367,7 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "
 
         AssertMql(
 """
-OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "$expr" : { "$eq" : [{ "$min" : [{ "$min" : [99999, { "$min" : ["$_id.OrderID", 99998] }] }, "$_id.ProductID"] }, "$_id.ProductID"] } }] } }
+OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "$expr" : { "$eq" : [{ "$min" : [{ "$min" : [99999, { "$min" : ["$_id.OrderID", 99998] }] }, "$_id.ProductID"] }, { "$ifNull" : ["$_id.ProductID", null] }] } }] } }
 """);
     }
 
@@ -1386,7 +1386,7 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "
 
         AssertMql(
 """
-OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "$expr" : { "$eq" : [{ "$max" : ["$_id.OrderID", "$_id.ProductID"] }, "$_id.OrderID"] } }] } }
+OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "$expr" : { "$eq" : [{ "$max" : ["$_id.OrderID", "$_id.ProductID"] }, { "$ifNull" : ["$_id.OrderID", null] }] } }] } }
 """);
     }
 
@@ -1404,7 +1404,7 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "
 
         AssertMql(
 """
-OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "$expr" : { "$eq" : [{ "$max" : ["$_id.OrderID", { "$max" : ["$_id.ProductID", 1] }] }, "$_id.OrderID"] } }] } }
+OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "$expr" : { "$eq" : [{ "$max" : ["$_id.OrderID", { "$max" : ["$_id.ProductID", 1] }] }, { "$ifNull" : ["$_id.OrderID", null] }] } }] } }
 """);
     }
 
@@ -1421,7 +1421,7 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "
 
         AssertMql(
 """
-OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "$expr" : { "$eq" : [{ "$max" : [{ "$max" : [1, { "$max" : ["$_id.OrderID", 2] }] }, "$_id.ProductID"] }, "$_id.OrderID"] } }] } }
+OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "$expr" : { "$eq" : [{ "$max" : [{ "$max" : [1, { "$max" : ["$_id.OrderID", 2] }] }, "$_id.ProductID"] }, { "$ifNull" : ["$_id.OrderID", null] }] } }] } }
 """);
     }
 
@@ -1632,7 +1632,7 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "
 
         AssertMql(
 """
-OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 }, "Discount" : { "$gt" : 0.0 } }, { "$expr" : { "$lt" : [{ "$log10" : "$Discount" }, 0.0] } }] } }
+OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 }, "Discount" : { "$gt" : 0.0 } }, { "$expr" : { "$and" : [{ "$gt" : [{ "$log10" : "$Discount" }, null] }, { "$lt" : [{ "$log10" : "$Discount" }, 0.0] }] } }] } }
 """);
     }
 
@@ -1649,7 +1649,7 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 }, "Disc
 
         AssertMql(
 """
-OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 }, "Discount" : { "$gt" : 0.0 } }, { "$expr" : { "$lt" : [{ "$ln" : "$Discount" }, 0.0] } }] } }
+OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 }, "Discount" : { "$gt" : 0.0 } }, { "$expr" : { "$and" : [{ "$gt" : [{ "$ln" : "$Discount" }, null] }, { "$lt" : [{ "$ln" : "$Discount" }, 0.0] }] } }] } }
 """);
     }
 
@@ -1667,13 +1667,13 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 }, "Disc
 #if EF9
         AssertMql(
             """
-            OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 }, "Discount" : { "$gt" : 0.0 } }, { "$expr" : { "$lt" : [{ "$log" : ["$Discount", 7.0] }, -1.0] } }] } }
-            """);
+OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 }, "Discount" : { "$gt" : 0.0 } }, { "$expr" : { "$and" : [{ "$gt" : [{ "$log" : ["$Discount", 7.0] }, null] }, { "$lt" : [{ "$log" : ["$Discount", 7.0] }, -1.0] }] } }] } }
+""");
 #else
         AssertMql(
             """
-            OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 }, "Discount" : { "$gt" : 0.0 } }, { "$expr" : { "$lt" : [{ "$log" : ["$Discount", 7.0] }, 0.0] } }] } }
-            """);
+OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 }, "Discount" : { "$gt" : 0.0 } }, { "$expr" : { "$and" : [{ "$gt" : [{ "$log" : ["$Discount", 7.0] }, null] }, { "$lt" : [{ "$log" : ["$Discount", 7.0] }, 0.0] }] } }] } }
+""");
 #endif
     }
 

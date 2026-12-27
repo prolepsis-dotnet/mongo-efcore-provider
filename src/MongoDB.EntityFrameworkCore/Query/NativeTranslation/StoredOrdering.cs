@@ -192,7 +192,8 @@ internal static class StoredOrdering
         {
             MongoFieldExpression field => PreservesClrOrderingForAggregateAndSort(field.Property),
             MongoOuterFieldExpression outerField => PreservesClrOrderingForAggregateAndSort(outerField.Property),
-            _ => MongoExpressionTranslator.AllFieldsDefaultSerialized(key)
+            // A TimeOfDay's ticks order as the values do.
+            _ => MongoDatePartExpression.IsTimeOfDay(key) || MongoExpressionTranslator.AllFieldsDefaultSerialized(key)
         };
 
     /// <summary>

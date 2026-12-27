@@ -27,8 +27,8 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
 /// A filter on an included collection, the user's (<c>Include(o => o.Kids.Where(..))</c>) or the included type's <c>HasQueryFilter</c>, is a
-/// <c>$match</c> in the <c>$lookup</c>'s pipeline (#228). The expected ids of the null handling tests are what EF Core's in-memory provider
-/// returns for the same data. What is still refused is in <see cref="CollectionIncludeFilterTests"/>.
+/// <c>$match</c> in the <c>$lookup</c>'s pipeline (#228). Null is treated as by a <c>Where</c> on the query root, so the null handling tests
+/// also run each predicate there (#183). What is still refused is in <see cref="CollectionIncludeFilterTests"/>.
 /// </summary>
 [XUnitCollection("QueryTests")]
 public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
@@ -117,6 +117,11 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
                 k.OwnsMany(x => x.Stickers);
                 k.HasMany(x => x.Toys).WithOne().HasForeignKey(x => x.KidId);
                 k.HasMany(x => x.Students).WithOne(x => x.Mentor).HasForeignKey(x => x.MentorId);
+                if (model.Contains("KidName"))
+                {
+                    k.HasQueryFilter(x => !x.Name!.StartsWith("n"));
+                }
+
                 if (model.Contains("KidAge"))
                 {
                     k.HasQueryFilter(x => x.Age >= MinAge);
@@ -253,6 +258,17 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
 
         using var unfiltered = new FilterDbContext(database, suffix, mode, "KidAge") { MinAge = 9 };
         Assert.Equal("1 2 3 4 5", Ids(Load(unfiltered.Owners.IgnoreQueryFilters().Include(o => o.Kids), tracked)[0]));
+    }
+
+    [Theory]
+    [MemberData(nameof(Modes))]
+    public void Query_filter_keeps_the_same_entities_at_the_root_and_in_an_include(MongoQueryProvider mode, bool tracked)
+    {
+        using var db = new FilterDbContext(database, SharedData(), mode, "KidName");
+
+        // Kids 2 and 4 have no name.
+        Assert.Equal([2, 3, 4, 5], db.Kids.AsNoTracking().Where(k => k.OwnerId == 1).ToList().Select(k => k.Id).Order());
+        Assert.Equal("2 3 4 5", Ids(Load(db.Owners.Include(o => o.Kids.OrderBy(k => k.Id)), tracked)[0]));
     }
 
     [Theory]
@@ -446,7 +462,7 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Null_handling_of_an_own_property_matches_the_in_memory_provider(MongoQueryProvider mode, bool tracked)
+    public void Null_handling_of_an_own_property_is_that_of_the_root(MongoQueryProvider mode, bool tracked)
     {
         var suffix = SharedData();
         string? noName = null;
@@ -460,8 +476,8 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
             ("1 3 5", k => k.Name != noName),
             ("2 3 4 5", k => k.Name != "north"),
             ("1", k => k.Name!.StartsWith("n")),
-            ("3 5", k => !k.Name!.StartsWith("n")),
-            ("3 5", k => !(k.Name!.StartsWith("n") || k.Age > 100)),
+            ("2 3 4 5", k => !k.Name!.StartsWith("n")),
+            ("2 3 4 5", k => !(k.Name!.StartsWith("n") || k.Age > 100)),
             ("2 3 4 5", k => !(k.Name!.StartsWith("n") && k.Age < 100) || k.Name == null),
             ("4 5", k => !(k.Name!.StartsWith("n") || k.Age > 5)  || k.Id == 4),
             ("1", k => k.Name!.Length > 4),
@@ -481,10 +497,10 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
             ("1 2 4 5", k => !k.Stickers.Any(s => s.Text == "s3")),
             ("1 4 5", k => k.Age == 9 ? k.Active : k.Age < 6),
             ("2 3 4", k => k.Name!.StartsWith("n") ? k.Age > 100 : k.Age > 1),
-            ("1 2 3 5", k => !(k.Name!.StartsWith("n") && k.Age < 5)),
-            ("3 5", k => k.Name!.StartsWith("n") == false),
+            ("1 2 3 4 5", k => !(k.Name!.StartsWith("n") && k.Age < 5)),
+            ("2 3 4 5", k => k.Name!.StartsWith("n") == false),
             ("2 3 4 5", k => k.Name!.StartsWith("n") != true),
-            ("3 5", k => !k.Name!.Contains("o")),
+            ("2 3 4 5", k => !k.Name!.Contains("o")),
             ("2 3 4 5", k => !k.Name!.Equals("north")),
             ("2 3 4 5", k => !EF.Functions.Like(k.Name!, "n%")),
             ("1 3 5", k => !string.IsNullOrEmpty(k.Name)),
@@ -497,7 +513,7 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Null_handling_of_a_missing_owned_reference_matches_the_in_memory_provider(MongoQueryProvider mode, bool tracked)
+    public void Null_handling_of_a_missing_owned_reference_is_that_of_the_root(MongoQueryProvider mode, bool tracked)
         // Kid 4 has no badge. MongoDB sorts a missing value below every number.
         => AssertFilters(SharedData(), mode, tracked,
         [
@@ -513,7 +529,7 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
             ("1 2 3 5", k => k.Badge!.Level != k.Score),
             ("3 4", k => k.Badge!.Level > k.Score || k.Id == 4),
             ("1", k => k.Badge!.Level.ToString().StartsWith("1")),
-            ("2 3 5", k => !k.Badge!.Level.ToString().StartsWith("1"))
+            ("2 3 4 5", k => !k.Badge!.Level.ToString().StartsWith("1"))
         ]);
 
     private void AssertFilters(
@@ -535,6 +551,19 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
             {
                 actual = e.GetType().Name + ": " + e.Message.Split('\n')[0];
             }
+
+            string root;
+            try
+            {
+                using var db = new FilterDbContext(database, suffix, mode);
+                root = string.Join(" ", db.Kids.AsNoTracking().Where(k => k.OwnerId == 1).Where(filter).ToList().Select(k => k.Id).Order());
+            }
+            catch (Exception e)
+            {
+                root = e.GetType().Name + ": " + e.Message.Split('\n')[0];
+            }
+
+            if (actual != root) mismatches.Add($"{filter.Body}: the Include got [{actual}] but the root got [{root}]");
 
             if (actual != expected)
             {

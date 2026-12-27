@@ -223,16 +223,15 @@ public class ComplexTypeNullPropagationTests(TemporaryDatabaseFixture database) 
         // Complex element scope: the outer leaf is $ifNull'd like the element leaf.
         Assert.Contains("""{ "$eq" : [{ "$ifNull" : ["$$e.Street", null] }, { "$ifNull" : ["$Opt.Text", null] }] }""",
             Pipeline(q => q.Where(p => p.Addresses.Any(a => a.Street == p.Opt!.Text))));
-        // OWNED element scope: byte-identical to 5547cfa2 (no $ifNull in owned element scopes).
-        Assert.Contains("""{ "$eq" : ["$$e.Title", "$Opt.Text"] }""",
+        // An owned element scope reads them the same way.
+        Assert.Contains("""{ "$eq" : [{ "$ifNull" : ["$$e.Title", null] }, { "$ifNull" : ["$Opt.Text", null] }] }""",
             Pipeline(q => q.Where(p => p.Posts.Any(c => c.Title == p.Opt!.Text))));
     }
 
     [Fact]
-    public void Owned_element_scope_rows_are_unchanged()
-        // Control: n2's Post X equals Opt.Text X. n1's Post (Title null) vs its absent Opt: the owned scope keeps the raw
-        // compare, so it does not match (C# would answer true); unchanged by this fix.
-        => Serves(People(q => q.Where(p => p.Posts.Any(c => c.Title == p.Opt!.Text))), ["n2"], ["n2"]);
+    public void Owned_element_scope_reads_a_missing_value_as_null()
+        // n2's Post X equals Opt.Text X. n1's Post (Title null) equals its absent Opt's Text, which is null too.
+        => Serves(People(q => q.Where(p => p.Posts.Any(c => c.Title == p.Opt!.Text))), ["n1", "n2"], ["n2"]);
 
     // ── (b) CompareTo / string.Compare folds ─────────────────────────────────────────────────────────────────────
 

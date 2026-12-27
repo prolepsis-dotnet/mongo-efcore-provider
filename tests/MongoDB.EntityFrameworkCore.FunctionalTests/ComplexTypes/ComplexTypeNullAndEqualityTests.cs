@@ -1160,18 +1160,13 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
         PerMode(Items(q => q.OrderBy(h => h.Name).Select(h => h.Items.Count(i => i.Pos == new Pos { Zip = null, Tag = null })).ToList()
             .Select(x => x.ToString())), ["1", "1", "1", "0"], Serves, Serves, WholeValueRefused);
 
-        // PRE-EXISTING, characterization (not a regression of this slice): a bare scalar leaf compared with null
-        // inside a $filter scope renders `$eq: ["$$e.Pos.Zip", null]` without $ifNull (RenderBinary: missing-vs-null stays
-        // distinguished in element scopes, pinned by NativeOwnedCollectionFilteredCountTests), so a MISSING Zip is not null
-        // there, while C# (and the two complex predicates above) answer [1, 1, 1, 0]. Breaks loudly if that rule changes.
+        // A bare scalar leaf compared with null inside a $filter scope: a missing Zip is null, as C# and the two complex
+        // predicates above answer. Driver-LINQ compares MISSING with null and counts none.
         var leafCount = Items(q => q.OrderBy(h => h.Name).Select(h => h.Items.Count(i => i.Pos.Zip == null)).ToList().Select(x => x.ToString()));
-        Assert.Equal(LeafCountObserved, leafCount(MongoQueryProvider.NativeOnly));
-        Assert.Equal(LeafCountObserved, leafCount(MongoQueryProvider.Native));
-        Assert.Equal(LeafCountObserved, leafCount(MongoQueryProvider.DriverLinq));
+        Assert.Equal(["1", "1", "1", "0"], leafCount(MongoQueryProvider.NativeOnly));
+        Assert.Equal(["1", "1", "1", "0"], leafCount(MongoQueryProvider.Native));
+        Assert.Equal(["0", "0", "0", "0"], leafCount(MongoQueryProvider.DriverLinq));
     }
-
-    // The same in every mode (the element-scope leaf rule), so one array.
-    private static readonly string[] LeafCountObserved = ["0", "0", "0", "0"];
 
     [Fact]
     public void Correlated_element_equality_to_an_outer_complex_value()

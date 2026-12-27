@@ -1487,21 +1487,18 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     /// <summary>
     /// Reads a projection output by alias through the generic serializer for <paramref name="type"/>. An alias holding the
     /// unchanged value of a Local-kind DateTime property (GroupBy key, <c>$min</c>/<c>$max</c>, cast or join-scope leaf)
-    /// reads back with that kind (<see cref="NativeDateTimeKindReadBack"/>); a native <c>DateTime.TimeOfDay</c> leaf holds
-    /// milliseconds, read through <see cref="BsonSerializerFactory.TimeOfDayMillisecondsSerializer"/>.
+    /// reads back with that kind (<see cref="NativeDateTimeKindReadBack"/>).
     /// </summary>
     private Expression CreateAliasRead(string alias, Type type)
-        => type.UnwrapNullableType() == typeof(TimeSpan) && _queryExpression.Select.IsTimeOfDayProjection(alias)
-            ? BsonBinding.CreateGetElementValue(DocParameter, alias, type, BsonSerializerFactory.CreateTimeOfDaySerializer(type, _queryExpression.Select.IsTimeOfDayTicksProjection(alias)))
-            : type.UnwrapNullableType() == typeof(float)
-                ? BsonBinding.CreateGetElementValue(DocParameter, alias, type, BsonBinding.CreateNarrowingFloatSerializer(type))
-                : BsonBinding.CreateGetElementValue(
-                    DocParameter,
-                    alias,
-                    type,
-                    type.UnwrapNullableType() == typeof(DateTime)
-                        ? NativeDateTimeKindReadBack.FindForProjectionAlias(_queryExpression.Select, alias)
-                        : null);
+        => type.UnwrapNullableType() == typeof(float)
+            ? BsonBinding.CreateGetElementValue(DocParameter, alias, type, BsonBinding.CreateNarrowingFloatSerializer(type))
+            : BsonBinding.CreateGetElementValue(
+                DocParameter,
+                alias,
+                type,
+                type.UnwrapNullableType() == typeof(DateTime)
+                    ? NativeDateTimeKindReadBack.FindForProjectionAlias(_queryExpression.Select, alias)
+                    : null);
 
     /// <summary>
     /// Reads one member of a <see cref="MongoDocumentConstructionExpression"/> leaf: natively <c>"{alias}.{memberName}"</c>,

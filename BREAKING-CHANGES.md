@@ -32,6 +32,29 @@ The query asks for a value that cannot be null, and some rows have none.
 #### Mitigations
 
 To skip those rows, filter them out (`Where(o => o.Shipped != null)`) or select a nullable value: `Max(o => (DateTime?)o.Shipped!.Value.Date)`.
+### A missing member counts as null
+
+This applies to the native query provider, which is the default.
+
+#### Old behavior
+
+A document without an element, or without the optional owned value above it, often did not answer as one that stores `null`:
+
+```csharp
+db.Orders.Where(o => o.Discount == o.Coupon);        // missed an order with one of them missing and the other null
+db.Orders.Where(o => o.Address.Floor < o.Floors);    // returned an order without an Address
+db.Blogs.Select(b => b.Posts.Count(p => p.Rank == null)); // did not count a post without a Rank
+db.Orders.Select(o => o.Discount).Union(db.Orders.Select(o => o.Coupon)); // could return null twice
+```
+
+The same was true of `!=`, `Equals`, `Contains` over a list holding `null`, and ordering comparisons of computed values.
+
+#### New behavior
+
+A missing element and an element that stores `null` give the same result, at the root and inside a collection, as they do in LINQ
+over the loaded entities. An ordering comparison (`<`, `<=`, `>`, `>=`) with a missing value is false, also for a non-nullable
+property that a document does not have, so such a document is no longer matched by `Where(x => x.A < x.B)`, including in
+`ExecuteDelete` and `ExecuteUpdate`.
 
 ### `DateTimeOffset` values are compared by their instants
 
@@ -134,7 +157,7 @@ An `OrderBy` on a property of the included entity's composite key was not applie
 
 - Included entities, and the entities referenced from them, are loaded with their owned types, so saving them keeps the stored data. As for any other query, a document without a value for a required owned navigation throws.
 - `Where`, `HasQueryFilter`, `OrderBy`, and `Skip` and `Take` with a constant are applied. The filters can read a reference navigation of the included entity (`o => o.Customer.IsActive`), and the referenced type's own `HasQueryFilter` is applied to it.
-- `null` is treated as it is by EF Core's in-memory provider, also when an optional navigation is missing: `o => o.Customer.Region != "North"` includes an order without a customer, and `o => !o.Customer.IsActive` does not. When the navigation is required, an order without a customer is not included.
+- `null` is treated as by a `Where` on the query root, so a filter means the same in an `Include` as in the query. Also when an optional navigation is missing, `o => o.Customer.Region != "North"` and `o => !o.Customer.IsActive` include an order without a customer. When the navigation is required, an order without a customer is not included. A negated string method matches a `null` string, so `!o.Code.StartsWith("x")` includes an order without a `Code`; EF Core's in-memory provider leaves it out.
 - A filter that can't be translated throws `InvalidOperationException` ("could not be translated"), as do `Skip` and `Take` with a captured variable. So does every filter with `UseQueryProvider(MongoQueryProvider.DriverLinq)`, and where `MongoQueryProvider.Native` falls back to it. This includes a filter that would exclude nothing, so a query that returned the right entities can throw now.
 - An `OrderBy` on a member of an owned type is applied, and one on a member of a referenced entity throws the same exception. It was ignored, or sorted by the included entity's own property of the same name.
 - The forms of `ThenInclude` that were left `null` or empty throw the same exception. A navigation configured with `AutoInclude()` throws in the same places, so an `Include` with no `ThenInclude` can throw too.
@@ -192,7 +215,7 @@ A filter was tested against those unrelated entities, so `Where(o => o.Customer.
 
 The row is returned once, and what follows the missing reference is `null`, also in a filter. `Count`, `Skip` and `Take` after the join count each row once.
 
-An explicit join on a property that is `null` in both entities still matches them. It only stops matching when the entity itself is missing.
+An explicit join on a single property that is `null` in both entities no longer matches them either (see [A `null` join key matches nothing](#a-null-join-key-matches-nothing)).
 
 #### Why
 
@@ -201,6 +224,49 @@ The previous results were wrong.
 #### Mitigations
 
 None are needed to read the data. Remove a `Distinct`, or any other workaround, that was only there to drop the repeated rows. If your application updated or deleted entities selected by such a filter, check that they were the right ones.
+
+### A `null` join key matches nothing
+
+#### Old behavior
+
+`Join`, `LeftJoin` and `join ... on ... equals` on a single property matched an entity whose key was `null` with every entity whose key was `null` or missing:
+
+```csharp
+// One order and one card have no coupon.
+db.Orders.Join(db.Cards, o => o.Coupon, c => c.Coupon, (o, c) => new { o, c }); // included that order with that card
+```
+
+`GroupJoin` with an aggregate already gave such a key an empty group on EF Core 10 and later.
+
+#### New behavior
+
+A single `null` key matches nothing, as in LINQ to Objects. A left join returns the row without a match. An anonymous key is unchanged: `new { o.Coupon } equals new { c.Coupon }` still matches two `null` members, as anonymous objects compare in C#.
+
+#### Why
+
+The previous results differed from LINQ to Objects.
+
+#### Mitigations
+
+To match the entities without a value, use an anonymous key.
+
+### A join on keys that are stored differently is refused
+
+#### Old behavior
+
+A join on one property that is stored in another form on each side, such as an enum stored as a string on one side and as a number on the other, returned no rows.
+
+#### New behavior
+
+The query can't be translated, as with such a property in an anonymous key. With the default query provider it still falls back to the driver's LINQ provider, which returns no rows; with `NativeOnly` it throws.
+
+#### Why
+
+The server compares the stored values, which never match.
+
+#### Mitigations
+
+Store both properties the same way, with the same value converter or BSON representation.
 
 ### A collection selected in a query that joins another entity is no longer empty
 
@@ -330,6 +396,24 @@ The value could not be told from one that is stored in the database.
 #### Mitigations
 
 Cast the value to its nullable type, and supply a default if you want one: `(int?)o.Customer.Rank` or `(int?)o.Customer.Rank ?? 0`.
+
+### A filtered `Include` ordered by a key that is stored in another order throws
+
+#### Old behavior
+
+`Include(c => c.Orders.OrderBy(o => o.Level).Take(2))` sorted by the stored value. With `Level` an enum or a number stored as a string, that sorts as text, so `"10"` came before `"9"` and `Take` loaded the wrong entities.
+
+#### New behavior
+
+The query throws `InvalidOperationException`, also without `Take` or `Skip`.
+
+#### Why
+
+The loaded entities were not the ones the query asked for.
+
+#### Mitigations
+
+Store the property as a number, declare the storage order-preserving with `HasOrderPreservingStorage()` if it is, or sort and take after loading.
 
 ### An `Include` of a derived type's reference no longer drops rows
 

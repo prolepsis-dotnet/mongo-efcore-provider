@@ -58,18 +58,20 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
         => Operands.Count > 1;
 
     /// <summary>
-    /// Whether an aggregate without a selector can reduce the bare value under <paramref name="alias"/>: every operand stores it in its default form,
-    /// and none has a null that a non-nullable result would have to throw for. With <paramref name="orThrowsOnNull"/> a null is also allowed where
-    /// the operand is flagged to throw for it, which the caller's reduction then does (<c>MongoCardinality.ThrowsOnAnyNull</c>).
+    /// Whether an aggregate without a selector can reduce the bare value under <paramref name="alias"/>: every operand stores it in its default form
+    /// (or computes a <c>TimeOfDay</c>, when <paramref name="reducesTimeOfDay"/>), and none has a null that a non-nullable result would have to throw
+    /// for. With <paramref name="orThrowsOnNull"/> a null is also allowed where the operand is flagged to throw for it, which the caller's reduction
+    /// then does (<c>MongoCardinality.ThrowsOnAnyNull</c>).
     /// </summary>
     public static bool CanReduce(
-        MongoSelectDefinition select, string alias, Type resultType, bool convertsStoredNumber, bool orThrowsOnNull)
+        MongoSelectDefinition select, string alias, Type resultType, bool convertsStoredNumber, bool reducesTimeOfDay, bool orThrowsOnNull)
     {
         // A number stored as a string is converted, which every operand must need.
         var scope = For(parameter: null, select);
         return (convertsStoredNumber
                    ? scope.Values(alias).All(MongoExpressionTranslator.IsStoredNumberField)
-                   : scope.HasDefaultStorage(alias))
+                   // The operands of a set operation agree on which values are a TimeOfDay (OperandSerializationsMatch).
+                   : reducesTimeOfDay || scope.HasDefaultStorage(alias))
                && scope.HasValueInEveryRow(alias, resultType, orThrowsOnNull);
     }
 
