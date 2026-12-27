@@ -1304,7 +1304,7 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
         ["dto"] = (r => r.Leaves.Scalars.Dto > new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero), ["a"]),
         ["dateonly"] = (r => r.Leaves.Scalars.Date == new DateOnly(2024, 4, 5), ["a"]),
         ["timeonly"] = (r => r.Leaves.Scalars.Time < new TimeOnly(1, 0), ["b"]),
-        ["timespan"] = (r => r.Leaves.Scalars.Span > TimeSpan.Zero, ["a"]),
+        ["timespan"] = (r => r.Leaves.Scalars.Span == TimeSpan.FromMinutes(90), ["a"]),
         ["string-empty"] = (r => r.Leaves.Scalars.Text == "", ["b"]),
         ["string-method"] = (r => r.Leaves.Scalars.Text.StartsWith("日本"), ["a"]),
         ["string-length"] = (r => r.Leaves.Scalars.Text.Length > 20_000, ["a"]),
@@ -1356,6 +1356,20 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
             $"complex: {string.Join(" / ", complexOutcomes)}\nroot:    {string.Join(" / ", rootOutcomes)}");
         var pinned = LeafPredicateOutcomes.TryGetValue(name, out var p) ? p : null;
         Assert.Equal(pinned ?? AllModes.Select(m => $"{m}={served}").ToArray(), complexOutcomes.ToArray());
+    }
+
+    [Theory]
+    [InlineData(MongoQueryProvider.NativeOnly)]
+    [InlineData(MongoQueryProvider.Native)]
+    public void A_relational_comparison_of_a_TimeSpan_leaf_stored_as_text_is_refused(MongoQueryProvider mode)
+    {
+        var collection = SeedTyped();
+
+        var exception = Assert.ThrowsAny<Exception>(
+            () => Query(collection, ConfigureTyped, mode,
+                q => q.Where(r => r.Leaves.Scalars.Span > TimeSpan.Zero).Select(r => r.Name)));
+
+        Assert.Contains("a TimeSpan is stored as text", exception.Message);
     }
 
     // The flat oracle: every leaf of Leaves and Leaves.Scalars at the root of an entity.

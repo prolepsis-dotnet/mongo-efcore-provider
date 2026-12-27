@@ -130,8 +130,9 @@ public class MiscellaneousTranslationsMongoTest : MiscellaneousTranslationsTestB
             ? base.DateTime_Compare_to_simple_zero(compareTo)
             : SpecFails.ThrowsAsync(() => base.DateTime_Compare_to_simple_zero(compareTo));
 
+    // Fails: a TimeSpan is stored as text, which does not order as the values do, so this is refused EF-X321
     public override Task TimeSpan_Compare_to_simple_zero(bool compareTo)
-        => base.TimeSpan_Compare_to_simple_zero(compareTo);
+        => SpecFails.ThrowsAsync(() => base.TimeSpan_Compare_to_simple_zero(compareTo), "a TimeSpan is stored as text");
 
     // <generated>
     // </generated>
