@@ -26,7 +26,7 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 /// </summary>
 internal sealed class MongoElementRefExpression(
     string path, Type clrType, bool nullSafe = false, IProperty? valueProperty = null, bool throwsOnNull = false,
-    IComplexProperty? complexValue = null)
+    IComplexProperty? complexValue = null, bool isTimeOfDay = false)
     : MongoExpression
 {
     /// <summary>
@@ -85,6 +85,12 @@ internal sealed class MongoElementRefExpression(
     /// <see cref="MongoSelectDefinition.HasComplexValueProjectionLeaf"/>.
     /// </summary>
     public IComplexProperty? ComplexValue { get; } = complexValue;
+
+    /// <summary>
+    /// The element holds a <c>TimeOfDay</c> computed by an earlier stage, so it is a number of ticks, unlike a stored
+    /// <see cref="TimeSpan"/> (<see cref="MongoDatePartExpression.IsTimeOfDay"/>).
+    /// </summary>
+    public bool IsTimeOfDay { get; } = isTimeOfDay;
 
     /// <inheritdoc />
     public override IEnumerable<MongoExpression> Children

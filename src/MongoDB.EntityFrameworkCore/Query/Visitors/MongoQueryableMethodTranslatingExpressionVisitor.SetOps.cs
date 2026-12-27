@@ -395,18 +395,10 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             // MongoProjection is a struct: an absent alias is default, with a null Expression.
             var expression2 = select2.Projection.FirstOrDefault(p => p.Alias == projection1.Alias).Expression as MongoExpression;
 
-            // A DateTime.TimeOfDay leaf stores milliseconds (a long), unlike any other TimeSpan (default string form): the combine
-            // would dedup/intersect a long against a string, and the alias would be read through only source1's reader
-            // (MongoSelectDefinition.IsTimeOfDayProjection). Both sides TimeOfDay store and read the same way.
+            // A TimeOfDay is a number of ticks, unlike any other TimeSpan (default string form): the combine would never find
+            // them equal. Both sides TimeOfDay store it the same way.
             if (MongoDatePartExpression.IsTimeOfDay(projection1.Expression)
                 != (expression2 is not null && MongoDatePartExpression.IsTimeOfDay(expression2)))
-            {
-                return false;
-            }
-
-            // Milliseconds (DateTime) and ticks (DateTimeOffset) are read through different serializers.
-            if (MongoDatePartExpression.IsTimeOfDay(projection1.Expression)
-                && ((MongoDatePartExpression)projection1.Expression).Part != ((MongoDatePartExpression)expression2!).Part)
             {
                 return false;
             }

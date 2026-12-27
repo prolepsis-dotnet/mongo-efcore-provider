@@ -132,6 +132,13 @@ internal sealed partial class MongoExpressionTranslator
     /// <summary>The clock time that <paramref name="node"/> reads from a stored value, in ticks; or <see langword="null"/> if it is not one.</summary>
     internal MongoExpression? TryTranslateClockTicks(Expression node)
     {
+        // A value of a Distinct over a TimeOfDay.
+        if (DistinctAliasScope is not null && TryResolveFlattenedAlias(node, out var distinctValue)
+            && MongoDatePartExpression.IsTimeOfDay(distinctValue))
+        {
+            return distinctValue;
+        }
+
         if (node is not MemberExpression { Expression: { } receiver, Member.Name: var member }
             || member is not (nameof(DateTimeOffset.DateTime) or nameof(DateTimeOffset.Date) or nameof(DateTimeOffset.TimeOfDay)))
         {
@@ -167,14 +174,11 @@ internal sealed partial class MongoExpressionTranslator
                && TryResolveInnerField(receiver, out var dateTime)
                && dateTime.Property.GetDateTimeKind() != DateTimeKind.Local
                && AllFieldsDefaultSerialized(dateTime)
-            ? new MongoBinaryExpression(
-                MongoBinaryOperator.Multiply,
-                new MongoDatePartExpression(
-                    MayBeAbsent(dateTime.Property, dateTime.ElementName, dateTime.NullSafe)
-                        ? new MongoElementRefExpression(dateTime.ElementName, typeof(DateTime?), nullSafe: dateTime.NullSafe)
-                        : dateTime,
-                    MongoDatePart.TimeOfDay),
-                new MongoConstantExpression(TimeSpan.TicksPerMillisecond, forSerialization: null))
+            ? new MongoDatePartExpression(
+                MayBeAbsent(dateTime.Property, dateTime.ElementName, dateTime.NullSafe)
+                    ? new MongoElementRefExpression(dateTime.ElementName, typeof(DateTime?), nullSafe: dateTime.NullSafe)
+                    : dateTime,
+                MongoDatePart.TimeOfDay)
             : null;
     }
 
@@ -287,15 +291,10 @@ internal sealed partial class MongoExpressionTranslator
     private static bool IsStoredInstant(MongoExpression node)
         => node switch
         {
-            MongoElementRefExpression { Path: var path } => path.EndsWith(".Ticks", StringComparison.Ordinal),
+            MongoElementRefExpression { Path: var path, IsTimeOfDay: var isTimeOfDay } => isTimeOfDay || path.EndsWith(".Ticks", StringComparison.Ordinal),
             MongoOuterFieldExpression { ElementName: var path } => path.EndsWith(".Ticks", StringComparison.Ordinal),
             MongoBinaryExpression { Operator: MongoBinaryOperator.Subtract or MongoBinaryOperator.Modulo, Left: var left } => IsStoredInstant(left),
-            MongoBinaryExpression
-            {
-                Operator: MongoBinaryOperator.Multiply,
-                Left: MongoDatePartExpression { Part: MongoDatePart.TimeOfDay },
-                Right: MongoConstantExpression { Value: TimeSpan.TicksPerMillisecond }
-            } => true,
+            MongoDatePartExpression { Part: MongoDatePart.TimeOfDay } => true,
             _ => false
         };
 

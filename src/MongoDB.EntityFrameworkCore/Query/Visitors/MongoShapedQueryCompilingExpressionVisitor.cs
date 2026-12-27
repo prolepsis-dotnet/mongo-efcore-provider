@@ -355,7 +355,10 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
                     ? BsonSerializerFactory.CreateTypeSerializer(readProperty)
                     : dateTimeKindSource != null
                         ? BsonSerializerFactory.CreateTypeSerializer(cardinality.ResultType, dateTimeKindSource)
-                        : null;
+                        // A TimeOfDay is a number of ticks, which the default TimeSpan serializer reads.
+                        : minMaxOperand != null && MongoDatePartExpression.IsTimeOfDay(minMaxOperand)
+                            ? BsonSerializerFactory.CreateTypeSerializer(cardinality.ResultType)
+                            : null;
                 return Expression.Call(null,
                     ExecuteAggregateMethodInfo.MakeGenericMethod(rootEntityType.ClrType, cardinality.ResultType),
                     QueryCompilationContext.QueryContextParameter,
