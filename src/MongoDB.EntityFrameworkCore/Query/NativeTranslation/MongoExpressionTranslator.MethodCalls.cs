@@ -1121,18 +1121,18 @@ internal sealed partial class MongoExpressionTranslator
     }
 
     /// <summary>
-    /// Whether the expression calls <c>ToString()</c> on a number that isn't a whole one, or on a Guid. The server writes these its own way
-    /// (or, for a Guid, only from MongoDB 8.0), so a final <c>Select</c> doesn't ask it to: the client computes the value there, with
-    /// .NET's text. A filter, a sort or a bulk write has to use the server's.
+    /// Whether a final <c>Select</c> should compute this on the client, where the server would not answer as .NET does: <c>ToString()</c>
+    /// of a number that isn't a whole one, or of a Guid (the server's own format; a Guid only from MongoDB 8.0), and a test of a string's
+    /// first character (no match for an empty string, which .NET throws on). A filter, a sort or a bulk write has to use the server's.
     /// </summary>
-    internal static bool CallsServerFormattedToString(Expression expression)
+    internal static bool BelongsOnClientInSelect(Expression expression)
     {
-        var finder = new ServerFormattedToStringFinder();
+        var finder = new ClientInSelectFinder();
         finder.Visit(expression);
         return finder.Found;
     }
 
-    private sealed class ServerFormattedToStringFinder : System.Linq.Expressions.ExpressionVisitor
+    private sealed class ClientInSelectFinder : System.Linq.Expressions.ExpressionVisitor
     {
         public bool Found { get; private set; }
 
@@ -1140,6 +1140,13 @@ internal sealed partial class MongoExpressionTranslator
         {
             Found |= TryMatchServerTextToString(node, out var receiver) && !IsIntegerType(receiver.Type);
             return base.VisitMethodCall(node);
+        }
+
+        protected override Expression VisitBinary(BinaryExpression node)
+        {
+            Found |= node.NodeType is ExpressionType.Equal or ExpressionType.NotEqual
+                     && (TryMatchFirstCharacter(node.Left, out _) || TryMatchFirstCharacter(node.Right, out _));
+            return base.VisitBinary(node);
         }
 
         // EF's own nodes can't be walked into, and hold no call of the query's.

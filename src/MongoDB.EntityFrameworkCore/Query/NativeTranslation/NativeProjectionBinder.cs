@@ -1350,8 +1350,8 @@ internal static class NativeProjectionBinder
         out bool throwsOnNull,
         bool allowWholeRootEntityLeaf = false)
     {
-        // The client computes these, with .NET's text.
-        if (MongoExpressionTranslator.CallsServerFormattedToString(leafExpression))
+        // The client computes these, as .NET does.
+        if (MongoExpressionTranslator.BelongsOnClientInSelect(leafExpression))
         {
             result = null;
             isArrayLeaf = false;

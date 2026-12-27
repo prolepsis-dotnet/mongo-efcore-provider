@@ -625,12 +625,14 @@ db.Items.Where(i => i.Flag.ToString() != "True").ExecuteDelete();               
 
 The operation throws `InvalidOperationException` before anything is written. This covers:
 
-* a `bool`, `char`, `float`, `DateTime`, `DateOnly` or `TimeOnly` value
+* a `bool`, `char`, `DateTime`, `DateOnly` or `TimeOnly` value
 * an enum that is not stored as a string
 * `ToString()` of a nullable value, which gave `null` where .NET gives an empty string
 * `ToUpper`, `ToLower` and their `Invariant` forms in a value lambda, which changed only ASCII letters (`é` stayed `é` under `ToUpper`). In a filter they still work against a known value, as in `i.Name.ToUpper() == name` or `StartsWith`. Other forms, such as a comparison of two properties, throw
 
 Concatenation is covered also when the value in it is a variable or a constant, such as `i.Name + flag`.
+
+A number is not covered. The server writes it in its own format, which each database does differently: `1e+16` where .NET writes `1E+16`, and a `float` as the `double` it is stored as, so `0.1f` is `0.10000000149011612`.
 
 #### Why
 
@@ -667,6 +669,28 @@ The stored data was wrong.
 #### Mitigations
 
 Pass a constant or a captured value, which is written in the property's own form, or load the entities, change them and call `SaveChanges`.
+
+### A test of the first character of a string no longer matches an empty or null string
+
+#### Old behavior
+
+`x.Name[0] != 'A'` ran through the driver's LINQ provider and also matched a document whose `Name` was empty, `null` or missing, so `ExecuteDelete` deleted those documents too:
+
+```csharp
+db.Items.Where(i => i.Name[0] != 'A').ExecuteDelete(); // also deleted the items with no name
+```
+
+#### New behavior
+
+The native translator runs `x.Name[0] == 'A'` and `!=`, also under `NativeOnly`. An empty, `null` or missing string has no first character, and matches neither, nor `!(x.Name[0] == 'A')`.
+
+#### Why
+
+Over objects the same code throws for such a value.
+
+#### Mitigations
+
+To include them, say so: `i.Name == null || i.Name == "" || i.Name[0] != 'A'`.
 
 ## Breaking changes in 8.5.0 / 9.2.0 / 10.1.0
 

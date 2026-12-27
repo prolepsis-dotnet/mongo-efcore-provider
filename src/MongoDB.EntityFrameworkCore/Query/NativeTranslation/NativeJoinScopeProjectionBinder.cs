@@ -265,8 +265,8 @@ internal static class NativeJoinScopeProjectionBinder
                     return false; // one untranslatable leaf declines the whole projection — no partial commit
                 }
             }
-            // A number's or a Guid's ToString() is left to the client, for .NET's text.
-            else if (MongoExpressionTranslator.CallsServerFormattedToString(leafBody)
+            // What the server wouldn't answer as .NET does is left to the client.
+            else if (MongoExpressionTranslator.BelongsOnClientInSelect(leafBody)
                      || (!NativeJoinScopeTranslator.TryTranslateValue(scope, rootParam, leafBody, out computedLeaf)
                          && !TryTranslateJoinedValue(mongoQ, rootParam, leafBody, out computedLeaf)))
             {

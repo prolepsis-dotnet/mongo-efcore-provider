@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
@@ -42,6 +43,18 @@ public class NativeTextTranslationTests(TemporaryDatabaseFixture database) : ICl
         public float? MaybeRatio { get; set; }
         public double Total { get; set; }
         public decimal Price { get; set; }
+    }
+
+    private class Box
+    {
+        public ObjectId _id { get; set; }
+        public int Number { get; set; }
+        public List<Tag> Tags { get; set; } = [];
+    }
+
+    private class Tag
+    {
+        public string Name { get; set; } = "";
     }
 
     private const string Key1 = "11111111-2222-3333-4444-555555555555";
@@ -155,6 +168,39 @@ public class NativeTextTranslationTests(TemporaryDatabaseFixture database) : ICl
             [1, 3, 6, 7], Numbers(db.Entities.Where(i => i.Name != null && !(i.Number > 1 && i.Name[0] == 'a'))));
         Assert.Equal(
             [1, 2, 3, 4, 6, 7], Numbers(db.Entities.Where(i => i.Name != null && !(i.Number > 4 && i.Name[0] == 'a'))));
+    }
+
+    // The server would answer false for an empty name, which .NET throws on.
+    [Fact]
+    public void A_final_projection_tests_the_first_character_on_the_client()
+    {
+        using var db = Seed(out _);
+
+        Assert.True(db.Entities.Where(i => i.Number == 1).Select(i => i.Name![0] == 'A').Single());
+        Assert.True(db.Entities.Where(i => i.Number == 1).Select(i => new { A = i.Name![0] != 'B' }).Single().A);
+        Assert.ThrowsAny<Exception>(() => db.Entities.Where(i => i.Number == 4).Select(i => i.Name![0] == 'A').Single());
+        Assert.ThrowsAny<Exception>(() => db.Entities.Where(i => i.Number == 4).Select(i => new { A = i.Name![0] != 'A' }).Single());
+    }
+
+    // Inside an array of the document, as in a filter over its items.
+    [Fact]
+    public void Filter_on_the_first_character_of_an_item()
+    {
+        var collection = database.NewCollection<Box>(values: [Guid.NewGuid().ToString("N")]);
+        using var db = SingleEntityDbContext.Create(collection, mb => mb.Entity<Box>().OwnsMany(b => b.Tags), null, b =>
+        {
+            b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
+            new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
+        });
+        db.Add(new Box { _id = ObjectId.GenerateNewId(), Number = 1, Tags = [new Tag { Name = "apple" }] });
+        db.Add(new Box { _id = ObjectId.GenerateNewId(), Number = 2, Tags = [new Tag { Name = "pear" }, new Tag { Name = "" }] });
+        db.SaveChanges();
+
+        int[] Numbers(IQueryable<Box> query)
+            => query.AsNoTracking().OrderBy(b => b.Number).ToList().Select(b => b.Number).ToArray();
+
+        Assert.Equal([1], Numbers(db.Entities.Where(b => b.Tags.Any(t => t.Name[0] == 'a'))));
+        Assert.Equal([2], Numbers(db.Entities.Where(b => b.Tags.Any(t => t.Name[0] != 'a'))));
     }
 
     // In a final Select the client computes the text; anywhere the server has to, it is the server's.
