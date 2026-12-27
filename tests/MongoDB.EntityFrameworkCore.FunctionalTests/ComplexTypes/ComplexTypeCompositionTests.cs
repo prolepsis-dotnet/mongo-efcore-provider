@@ -83,12 +83,11 @@ public class ComplexTypeCompositionTests(TemporaryDatabaseFixture database) : IC
     {
         Native(Clients(db => Sorted(db.Clients.Select(c => c.Billing.Geo.Lat).Union(db.Clients.Select(c => c.Shipping.Geo.Lat)))),
             "1", "2", "3", "5");
-        // Billing.Zip: 75, BSON null, missing, missing; Shipping.Zip: missing, missing, 9, missing. A BSON null and a MISSING
-        // value are two distinct stored rows to the $group dedup, so null appears twice, in every mode (driver-LINQ is the
-        // oracle; a root nullable scalar answers the same: pre-existing, and the Distinct missing-marker rule of Query
-        // AGENTS.md keeps the two apart on purpose).
-        Native(Clients(db => Sorted(db.Clients.Select(c => c.Billing.Zip).Union(db.Clients.Select(c => c.Shipping.Zip)))),
-            "75", "9", "<null>", "<null>");
+        // Billing.Zip: 75, BSON null, missing, missing; Shipping.Zip: missing, missing, 9, missing. A missing value is null, so the
+        // Union holds null once. Driver-LINQ keeps the two apart.
+        Assert.Equal(["75", "9", "<null>"],
+            Clients(db => Sorted(db.Clients.Select(c => c.Billing.Zip).Union(db.Clients.Select(c => c.Shipping.Zip))))(
+                MongoQueryProvider.NativeOnly));
         Native(Clients(db => Sorted(db.Clients.Select(c => c.Billing.Zip).Concat(db.Clients.Select(c => c.Shipping.Zip)))),
             "75", "9", "<null>", "<null>", "<null>", "<null>", "<null>", "<null>");
     }

@@ -56,7 +56,7 @@ public class MongoAggregationExpressionRendererTests
 
         var rendered = MongoAggregationExpressionRenderer.Render(expr, new PlaceholderTable());
 
-        Assert.Equal(BsonValue.Create(BsonDocument.Parse("{ $eq: ['$Age', '$Score'] }")), rendered);
+        Assert.Equal(BsonValue.Create(BsonDocument.Parse("{ $eq: [{ $ifNull: ['$Age', null] }, { $ifNull: ['$Score', null] }] }")), rendered);
     }
 
     // Arithmetic operand → { $gt: [ { $add: ['$Age', '$Score'] }, 5 ] }
@@ -326,7 +326,8 @@ public class MongoAggregationExpressionRendererTests
         var placeholders = new PlaceholderTable();
         var rendered = Assert.IsType<BsonDocument>(MongoAggregationExpressionRenderer.Render(node, placeholders));
         var operands = Assert.IsType<BsonArray>(rendered["$in"]);
-        Assert.Equal("$Status", operands[0]);
+        // A captured item may be null, so a missing Status reads as null.
+        Assert.Equal(BsonDocument.Parse("{ $ifNull: ['$Status', null] }"), operands[0]);
         var inArray = Assert.IsType<BsonArray>(Assert.IsType<BsonDocument>(operands[1])["$literal"]);
         Assert.Equal(2, inArray.Count);
         Assert.True(PlaceholderTable.TryGetPlaceholderIndex(inArray[0], out var index0));
@@ -1045,7 +1046,7 @@ public class MongoAggregationExpressionRendererTests
         var result = MongoAggregationExpressionRenderer.Render(expr, new PlaceholderTable());
 
         Assert.Equal(
-            """{ "$cond" : { "if" : { "$eq" : ["$Status", "$Nickname"] }, "then" : { "$literal" : "match" }, "else" : { "$literal" : "$Year" } } }""",
+            """{ "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$Status", null] }, { "$ifNull" : ["$Nickname", null] }] }, "then" : { "$literal" : "match" }, "else" : { "$literal" : "$Year" } } }""",
             result.ToJson());
     }
 
@@ -1266,7 +1267,7 @@ public class MongoAggregationExpressionRendererTests
     }
 
     [Fact]
-    public void Relational_comparison_over_non_nullable_operands_is_not_guarded()
+    public void Relational_comparison_guards_a_stored_field_even_when_non_nullable()
     {
         var age = GetProperty<Customer>("Age");
         var expr = new MongoBinaryExpression(
@@ -1276,7 +1277,8 @@ public class MongoAggregationExpressionRendererTests
 
         var rendered = MongoAggregationExpressionRenderer.Render(expr, new PlaceholderTable());
 
-        Assert.Equal("""{ "$lte" : ["$Age", 5] }""", rendered.ToJson());
+        // A document without Age reads null, and the aggregation dialect orders null below 5.
+        Assert.Equal("""{ "$and" : [{ "$gt" : ["$Age", null] }, { "$lte" : ["$Age", 5] }] }""", rendered.ToJson());
     }
 
     [Fact]

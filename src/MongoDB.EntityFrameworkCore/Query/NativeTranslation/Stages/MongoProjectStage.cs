@@ -23,10 +23,17 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation.Stages;
 /// </summary>
 internal sealed class MongoProjectStage : MongoPipelineStage
 {
-    public MongoProjectStage(IReadOnlyList<MongoProjection> projections)
+    public MongoProjectStage(IReadOnlyList<MongoProjection> projections, bool missingAsNull = false)
     {
         Projections = projections;
+        MissingAsNull = missingAsNull;
     }
+
+    /// <summary>
+    /// Whether a member the document lacks is written as <see langword="null"/>. Set for a set-operation operand, whose documents
+    /// are compared whole: without it a missing member and a null one make two rows.
+    /// </summary>
+    public bool MissingAsNull { get; }
 
     /// <summary>
     /// The ordered output fields of the projection.

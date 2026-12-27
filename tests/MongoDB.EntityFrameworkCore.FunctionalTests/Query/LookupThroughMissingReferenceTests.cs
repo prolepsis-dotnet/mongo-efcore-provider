@@ -187,12 +187,12 @@ public class LookupThroughMissingReferenceTests(TemporaryDatabaseFixture databas
             .OrderBy(x => x.Id).Select(x => $"{x.Id}:{Show(x.Badge)}"));
     }
 
-    // Order 4's customer has a null region and matches the cards with none, as before. Orders 2 and 3 have no customer and match nothing.
+    // A single null key matches nothing, as in LINQ: order 4's customer has a null region. Orders 2 and 3 have no customer.
     [Theory, MemberData(nameof(Modes))]
-    public void Explicit_left_joins_on_a_nullable_value_keep_matching_null_to_null(MongoQueryProvider mode)
+    public void Explicit_left_joins_on_a_nullable_value_match_nothing_for_null(MongoQueryProvider mode)
     {
         using var db = Setup(mode);
-        Assert.Equal(["1:1", "2:-", "3:-", "4:2", "4:3"],
+        Assert.Equal(["1:1", "2:-", "3:-", "4:-"],
             (from o in db.Orders
                    join c in db.Customers on o.CustomerId equals c.Id into cs
                    from c in cs.DefaultIfEmpty()
@@ -202,6 +202,7 @@ public class LookupThroughMissingReferenceTests(TemporaryDatabaseFixture databas
                 .OrderBy(x => x.Id).ThenBy(x => x.Card).Select(x => $"{x.Id}:{Show(x.Card)}"));
     }
 
+    // The null members of an anonymous key match, as anonymous objects compare.
     [Theory, MemberData(nameof(Modes))]
     public void Explicit_left_joins_on_nullable_values_keep_matching_null_to_null(MongoQueryProvider mode)
     {
@@ -217,10 +218,10 @@ public class LookupThroughMissingReferenceTests(TemporaryDatabaseFixture databas
     }
 
     [Theory, MemberData(nameof(Modes))]
-    public void Join_of_the_root_on_a_nullable_value_keeps_matching_null_to_null(MongoQueryProvider mode)
+    public void Join_of_the_root_on_a_nullable_value_matches_nothing_for_null(MongoQueryProvider mode)
     {
         using var db = Setup(mode);
-        Assert.Equal(["1:1", "3:2", "3:3"],
+        Assert.Equal(["1:1"],
             db.Customers.Join(db.Cards, c => c.Region, k => k.Region, (c, k) => new { c.Id, Card = k.Id }).ToList()
                 .OrderBy(x => x.Id).ThenBy(x => x.Card).Select(x => $"{x.Id}:{x.Card}"));
     }

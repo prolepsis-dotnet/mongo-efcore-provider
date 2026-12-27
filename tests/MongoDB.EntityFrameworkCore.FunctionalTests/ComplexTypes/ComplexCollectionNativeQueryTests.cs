@@ -708,15 +708,11 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
     }
 
     [Fact]
-    public void Root_nullable_DateTimeOffset_member_comparisons_match_null_rows_PRE_EXISTING()
+    public void Root_nullable_DateTimeOffset_member_comparisons_leave_out_null_and_missing_rows()
     {
-        // CHARACTERIZATION of a PRE-EXISTING root wrong-rows case (measured identically at e8d8bafd; NOT changed by this
-        // task; Jira candidate): over a null/missing DateTimeOffset?, `.Value.Year < y` /
-        // `.Value.UtcDateTime < d` match the null and missing rows natively (the root reconstruction is judged
-        // non-nullable by its CLR type, so no null guard), where C# would throw and the absent-reads-null rule says false.
-        // Driver-LINQ is wrong for DateTime/Year too and right for UtcDateTime. Pinned so it breaks loudly when fixed.
-        // `.Value.DateTime < d` compares the stored Ticks, which are null for those rows, so it no longer matches them natively (#223).
-        var collection = database.NewCollection<Stamped>(Unique(nameof(Root_nullable_DateTimeOffset_member_comparisons_match_null_rows_PRE_EXISTING)));
+        // A null or missing DateTimeOffset? is null, so no ordering comparison over its members matches it. Driver-LINQ matches
+        // those rows for DateTime and Year.
+        var collection = database.NewCollection<Stamped>(Unique(nameof(Root_nullable_DateTimeOffset_member_comparisons_leave_out_null_and_missing_rows)));
         using (var db = Context(collection, MongoQueryProvider.Native, _ => { }))
         {
             db.Entities.AddRange(new Stamped { Name = "v", Dto = new DateTimeOffset(2024, 5, 1, 0, 0, 0, TimeSpan.Zero) }, new Stamped { Name = "n" });
@@ -728,8 +724,8 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
         Func<MongoQueryProvider, List<string>> Q(System.Linq.Expressions.Expression<Func<Stamped, bool>> predicate)
             => m => Run(collection, m, _ => { }, q => q.Where(predicate).Select(e => e.Name).ToList().Order(StringComparer.Ordinal));
         NullElement(Q(e => e.Dto!.Value.DateTime < d), ["v"], ["m", "n", "v"]);
-        PerMode(Q(e => e.Dto!.Value.Year < 2030), ["m", "n", "v"], Serves, Serves, Serves);
-        NullElement(Q(e => e.Dto!.Value.UtcDateTime < d), ["m", "n", "v"], ["v"]);
+        NullElement(Q(e => e.Dto!.Value.Year < 2030), ["v"], ["m", "n", "v"]);
+        NullElement(Q(e => e.Dto!.Value.UtcDateTime < d), ["v"]);
     }
 
     // ── Counts ──────────────────────────────────────────────────────────────────────────────────────────────────

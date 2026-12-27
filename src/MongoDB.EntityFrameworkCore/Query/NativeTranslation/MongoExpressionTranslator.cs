@@ -412,14 +412,6 @@ internal sealed partial class MongoExpressionTranslator
         if (!TryEvaluateClosedValue(node, out var value))
             return false;
 
-        // Relabel (not convert) a non-Utc DateTime literal as Utc. Otherwise BsonValue.Create calls ToUniversalTime,
-        // which depends on the host time zone and can skew the rendered $date (e.g. Europe/Dublin's pre-1916
-        // -00:25 LMT offset), diverging from the tick value the in-memory comparison uses. Only literals reach here:
-        // a clock (Local `Now`/`Today`) is declined above, since relabelling it would shift the instant by the host's
-        // UTC offset.
-        if (value is DateTime { Kind: not DateTimeKind.Utc } dateTimeValue)
-            value = DateTime.SpecifyKind(dateTimeValue, DateTimeKind.Utc);
-
         result = new MongoConstantExpression(value, forSerialization: null);
         return true;
     }

@@ -380,7 +380,7 @@ internal sealed class MongoPipelineFactory
     {
         // $project reads a bare value as an inclusion/exclusion flag, so a constant/parameter leaf
         // (Select(x => 8)) must be $literal-wrapped, or a 0/false constant aborts the aggregate.
-        var body = RenderFields(stage.Projections, placeholders);
+        var body = RenderFields(stage.Projections, placeholders, stage.MissingAsNull);
 
         // Suppress the default _id unless the projection deliberately emits an "_id" output field.
         if (!body.Contains("_id"))
@@ -398,7 +398,8 @@ internal sealed class MongoPipelineFactory
         => new("$set", RenderFields(stage.Fields, placeholders));
 
     // One "<alias>: <value>" element per field, each value $literal-wrapped if a constant/parameter (see RenderBranch).
-    private static BsonDocument RenderFields(IEnumerable<MongoProjection> fields, PlaceholderTable placeholders)
+    private static BsonDocument RenderFields(
+        IEnumerable<MongoProjection> fields, PlaceholderTable placeholders, bool missingAsNull = false)
     {
         var body = new BsonDocument();
         foreach (var field in fields)
@@ -410,10 +411,16 @@ internal sealed class MongoPipelineFactory
                 field.Alias,
                 field.PrunedElementFields is { } keptFields && field.Expression is MongoElementRefExpression arrayRef
                     ? RenderPrunedArray(arrayRef.Path, keptFields)
-                    : MongoAggregationExpressionRenderer.RenderBranch(field.ServerExpression, placeholders));
+                    : RenderField(field.ServerExpression, placeholders, missingAsNull));
         }
 
         return body;
+    }
+
+    private static BsonValue RenderField(MongoExpression expression, PlaceholderTable placeholders, bool missingAsNull)
+    {
+        var rendered = MongoAggregationExpressionRenderer.RenderBranch(expression, placeholders);
+        return missingAsNull ? MongoAggregationExpressionRenderer.ComparedMissingAsNull(expression, rendered) : rendered;
     }
 
     // A projected owned array with the sub-documents and arrays its consumer never reads left out of each element
@@ -578,7 +585,7 @@ internal sealed class MongoPipelineFactory
             stages.Add(outerGate);
 
         // The key and pipeline form without a `let` of its own adds the guard itself.
-        if (compositeLet is not null && lookup.ParentGuard is { } guard)
+        if (compositeLet is not null && lookup.KeyGuard is { } guard)
         {
             guard.AddLet(compositeLet);
             stages.Add(guard.ToMatchStage());

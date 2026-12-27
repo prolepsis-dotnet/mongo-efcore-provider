@@ -193,7 +193,7 @@ BasicTypesEntities.{ "$match" : { "FlagsEnum" : { "$bitsAllSet" : 8 } } }
 """,
             //
             """
-BasicTypesEntities.{ "$match" : { "$expr" : { "$eq" : [{ "$bitAnd" : [8, "$FlagsEnum"] }, "$FlagsEnum"] } } }
+BasicTypesEntities.{ "$match" : { "$expr" : { "$eq" : [{ "$bitAnd" : [8, "$FlagsEnum"] }, { "$ifNull" : ["$FlagsEnum", null] }] } } }
 """,
             //
             """
