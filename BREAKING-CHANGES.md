@@ -167,7 +167,7 @@ A filter was tested against those unrelated entities, so `Where(o => o.Customer.
 
 The row is returned once, and what follows the missing reference is `null`, also in a filter. `Count`, `Skip` and `Take` after the join count each row once.
 
-An explicit join on a property that is `null` in both entities still matches them. It only stops matching when the entity itself is missing.
+An explicit join on a single property that is `null` in both entities no longer matches them either (see [A `null` join key matches nothing](#a-null-join-key-matches-nothing)).
 
 #### Why
 
@@ -176,6 +176,49 @@ The previous results were wrong.
 #### Mitigations
 
 None are needed to read the data. Remove a `Distinct`, or any other workaround, that was only there to drop the repeated rows. If your application updated or deleted entities selected by such a filter, check that they were the right ones.
+
+### A `null` join key matches nothing
+
+#### Old behavior
+
+`Join`, `LeftJoin` and `join ... on ... equals` on a single property matched an entity whose key was `null` with every entity whose key was `null` or missing:
+
+```csharp
+// One order and one card have no coupon.
+db.Orders.Join(db.Cards, o => o.Coupon, c => c.Coupon, (o, c) => new { o, c }); // included that order with that card
+```
+
+`GroupJoin` with an aggregate already gave such a key an empty group on EF Core 10 and later.
+
+#### New behavior
+
+A single `null` key matches nothing, as in LINQ to Objects. A left join returns the row without a match. An anonymous key is unchanged: `new { o.Coupon } equals new { c.Coupon }` still matches two `null` members, as anonymous objects compare in C#.
+
+#### Why
+
+The previous results differed from LINQ to Objects.
+
+#### Mitigations
+
+To match the entities without a value, use an anonymous key.
+
+### A join on keys that are stored differently is refused
+
+#### Old behavior
+
+A join on one property that is stored in another form on each side, such as an enum stored as a string on one side and as a number on the other, returned no rows.
+
+#### New behavior
+
+The query can't be translated, as with such a property in an anonymous key. With the default query provider it still falls back to the driver's LINQ provider, which returns no rows; with `NativeOnly` it throws.
+
+#### Why
+
+The server compares the stored values, which never match.
+
+#### Mitigations
+
+Store both properties the same way, with the same value converter or BSON representation.
 
 ### A collection selected in a query that joins another entity is no longer empty
 

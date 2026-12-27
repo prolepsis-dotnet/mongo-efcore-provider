@@ -578,7 +578,7 @@ internal sealed class MongoPipelineFactory
             stages.Add(outerGate);
 
         // The key and pipeline form without a `let` of its own adds the guard itself.
-        if (compositeLet is not null && lookup.ParentGuard is { } guard)
+        if (compositeLet is not null && lookup.KeyGuard is { } guard)
         {
             guard.AddLet(compositeLet);
             stages.Add(guard.ToMatchStage());

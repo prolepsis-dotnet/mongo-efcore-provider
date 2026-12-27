@@ -57,12 +57,12 @@ public class LookupExpressionTests
 
     [Fact]
     public void A_key_with_a_foreign_field_that_is_never_null_needs_no_parent_guard()
-        => Assert.Null(LookupParentGuard.Create("_lookup_A", [(true, "X", true), (true, "Y", false)]));
+        => Assert.Null(LookupKeyGuard.Create("_lookup_A", [(true, "X", true), (true, "Y", false)]));
 
     [Fact]
     public void A_key_that_is_never_null_in_a_document_guards_on_the_foreign_field()
     {
-        var guard = LookupParentGuard.Create("_lookup_A", [(true, "X", true), (false, "Y", true)])!;
+        var guard = LookupKeyGuard.Create("_lookup_A", [(true, "X", true), (false, "Y", true)])!;
         var let = new BsonDocument();
         guard.AddLet(let);
 
@@ -73,7 +73,7 @@ public class LookupExpressionTests
     [Fact]
     public void A_key_that_can_be_null_in_a_document_guards_on_the_document()
     {
-        var guard = LookupParentGuard.Create("_lookup_A", [(true, "X", true)])!;
+        var guard = LookupKeyGuard.Create("_lookup_A", [(true, "X", true)])!;
         var let = new BsonDocument();
         guard.AddLet(let);
 
@@ -89,12 +89,12 @@ public class LookupExpressionTests
         // Dog's foreign key is nullable. The lookup also narrows to the discriminator of Dog.
         var lookup = new LookupExpression(GetOwnerDogsNavigation());
         var guard = BsonDocument.Parse("{ $match: { OwnerId: { $ne: null } } }");
-        Assert.Null(lookup.ParentGuard);
+        Assert.Null(lookup.KeyGuard);
 
         lookup.ReadLocalFieldThrough("_lookup_A", mayBeMissing);
 
         Assert.Equal("_lookup_A._id", lookup.LocalField);
-        Assert.Equal(mayBeMissing, lookup.ParentGuard is not null);
+        Assert.Equal(mayBeMissing, lookup.KeyGuard is not null);
         var pipeline = lookup.ToLookupStageDocument()["$lookup"]["pipeline"].AsBsonArray;
         Assert.Equal(mayBeMissing ? 1 : 0, pipeline.Count(stage => stage == guard));
     }
@@ -106,7 +106,7 @@ public class LookupExpressionTests
 
         lookup.ReadLocalFieldThrough("_lookup_A", mayBeMissing: true);
 
-        Assert.Null(lookup.ParentGuard);
+        Assert.Null(lookup.KeyGuard);
         Assert.False(lookup.ToLookupStageDocument()["$lookup"].AsBsonDocument.Contains("pipeline"));
     }
 
