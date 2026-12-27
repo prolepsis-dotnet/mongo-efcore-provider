@@ -400,22 +400,19 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
     }
 
     [Fact]
-    public void Filtered_count_nested_inside_a_quantifier_declines_and_the_unfiltered_form_still_goes_native()
+    public void Filtered_count_nested_inside_a_quantifier_goes_native()
     {
         var collection = Seed(
-            nameof(Filtered_count_nested_inside_a_quantifier_declines_and_the_unfiltered_form_still_goes_native),
+            nameof(Filtered_count_nested_inside_a_quantifier_goes_native),
             Row("x", new BsonArray { PostWithComments("h", 2) }));
 
         using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
 
-        // $expr is a server error inside $elemMatch, so a filtered count there must decline at translate time
-        // rather than throw at execution under Native.
-        Assert.Throws<NativeTranslationNotSupportedException>(
-            () => db.Entities.AsNoTracking()
-                .Where(b => b.Posts.Any(p => p.Comments.Count(c => c.Age > 0) > 1)).ToList());
+        // $expr is a server error inside $elemMatch, so the element predicate renders in the aggregation dialect.
+        Assert.Single(db.Entities.AsNoTracking().Where(b => b.Posts.Any(p => p.Comments.Count(c => c.Age > 0) > 0)).ToList());
+        Assert.Empty(db.Entities.AsNoTracking().Where(b => b.Posts.Any(p => p.Comments.Count(c => c.Age > 0) > 1)).ToList());
 
-        // Regression tripwire: the unfiltered count in the same position renders as an array-index test and must
-        // stay native.
+        // The unfiltered count against a constant keeps its array-index test.
         Assert.Single(db.Entities.AsNoTracking().Where(b => b.Posts.Any(p => p.Comments.Count > 1)).ToList());
     }
 

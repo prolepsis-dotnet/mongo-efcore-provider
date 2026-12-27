@@ -339,17 +339,14 @@ public class NativeReferencedCollectionPredicateTests(TemporaryDatabaseFixture d
     public void Where_not_Count_greater_than()
         => AssertExact(db => SortedIds(db.Set<Cust>().Where(c => !(c.Orders.Count > 1))), ["A2", "B1", "C0"]);
 
-    // Count > null is false, so its negation keeps every row; inverting to Count <= null would drop them all. The native path cannot prove the
-    // threshold non-null, so it refuses rather than answer wrong.
+    // Count > null is false, so its negation keeps every row; inverting to Count <= null would drop them all.
     [Fact]
-    public void Where_not_Count_greater_than_a_null_threshold_is_refused_rather_than_answered_wrong()
+    public void Where_not_Count_compared_with_a_null_threshold()
     {
-        var names = Seed();
         int? threshold = null;
-        List<string> Run(Ctx db) => SortedIds(db.Set<Cust>().Where(c => !(c.Orders.Count > threshold)));
-
-        using var nativeOnly = Create(names, MongoQueryProvider.NativeOnly);
-        Assert.Throws<NativeTranslationNotSupportedException>(() => Run(nativeOnly));
+        AssertExact(db => SortedIds(db.Set<Cust>().Where(c => c.Orders.Count > threshold)), []);
+        AssertExact(db => SortedIds(db.Set<Cust>().Where(c => !(c.Orders.Count > threshold))), ["A1", "A2", "B1", "C0"]);
+        AssertExact(db => SortedIds(db.Set<Cust>().Where(c => !(c.Orders.Count <= threshold))), ["A1", "A2", "B1", "C0"]);
     }
 
     [Fact]
