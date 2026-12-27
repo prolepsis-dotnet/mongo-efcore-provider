@@ -43,7 +43,8 @@ internal sealed class MongoCardinality
         bool presenceOnly,
         object? presentValue,
         bool unorderedLastRow = false,
-        bool skipsUnmatched = false)
+        bool skipsUnmatched = false,
+        bool throwsOnAnyNull = false)
     {
         Reducer = reducer;
         Aggregate = aggregate;
@@ -55,6 +56,7 @@ internal sealed class MongoCardinality
         PresentValue = presentValue;
         UnorderedLastRow = unorderedLastRow;
         SkipsUnmatched = skipsUnmatched;
+        ThrowsOnAnyNull = throwsOnAnyNull;
     }
 
     /// <summary>Reducer kind for entity reducers; null for scalar aggregates.</summary>
@@ -94,6 +96,12 @@ internal sealed class MongoCardinality
     /// </summary>
     public bool SkipsUnmatched { get; }
 
+    /// <summary>
+    /// <see langword="true"/> for a non-nullable <c>Min</c>/<c>Max</c> over a computed <see cref="Selector"/> that may be null: a null in any
+    /// row throws, as <c>.Value</c> on it does over objects (<c>NativeAggregateReadBack.CanThrowOnAnyNull</c>).
+    /// </summary>
+    public bool ThrowsOnAnyNull { get; }
+
     /// <summary>Builds the IR for an entity-reducer terminal operator (First/FirstOrDefault/Single/SingleOrDefault).</summary>
     public static MongoCardinality ForReducer(MongoReducerKind kind, Type resultType, bool unorderedLastRow = false)
         => new(kind, null, null, default, null, resultType, presenceOnly: false, presentValue: null, unorderedLastRow);
@@ -107,6 +115,8 @@ internal sealed class MongoCardinality
         Type resultType,
         bool presenceOnly,
         object? presentValue,
-        bool skipsUnmatched = false)
-        => new(null, op, selector, emptyBehavior, emptyValue, resultType, presenceOnly, presentValue, skipsUnmatched: skipsUnmatched);
+        bool skipsUnmatched = false,
+        bool throwsOnAnyNull = false)
+        => new(null, op, selector, emptyBehavior, emptyValue, resultType, presenceOnly, presentValue, skipsUnmatched: skipsUnmatched,
+            throwsOnAnyNull: throwsOnAnyNull);
 }

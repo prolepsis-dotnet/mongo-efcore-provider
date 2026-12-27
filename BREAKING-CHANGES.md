@@ -8,6 +8,31 @@ In order to evolve the provider as we introduce new features, we will be using t
 
 These changes are not in a released version yet. They apply to every query provider, unless an entry says otherwise.
 
+### A non-nullable `Max` or `Min` over a computed value that is null in some row now throws
+
+#### Old behavior
+
+```csharp
+db.Orders.Max(o => o.Shipped!.Value.Date); // some rows have no Shipped
+db.Orders.Select(o => o.Shipped!.Value.Year).Max();
+```
+
+`Max` skipped the rows without a value and returned the largest of the others. `Min` threw a `FormatException`. With the `NativeOnly` query provider, both were refused.
+
+#### New behavior
+
+Both throw `InvalidOperationException` ("Nullable object must have a value."), as the same query does over objects.
+
+Unchanged: `Max` over the property itself (`o.Shipped!.Value`), over arithmetic such as `o.Quantity!.Value + 1`, and in a `GroupBy` result still skips null rows.
+
+#### Why
+
+The query asks for a value that cannot be null, and some rows have none.
+
+#### Mitigations
+
+To skip those rows, filter them out (`Where(o => o.Shipped != null)`) or select a nullable value: `Max(o => (DateTime?)o.Shipped!.Value.Date)`.
+
 ### `DateTimeOffset` values are compared by their instants
 
 #### Old behavior
