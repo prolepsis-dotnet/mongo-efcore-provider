@@ -15,6 +15,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
@@ -54,13 +55,22 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// </remarks>
 internal static class StoredOrdering
 {
+    /// <summary>
+    /// A <c>TimeSpan</c> is stored as text by default (<c>"1.02:03:04"</c>), which does not order as the values do: <c>"2.00:00:00"</c>
+    /// is greater than <c>"11.00:00:00"</c>, and <c>"-01:00:00"</c> less than <c>"-02:00:00"</c> (#300). Equality is exact.
+    /// </summary>
+    internal static bool IsStoredAsTimeSpanText(IProperty property)
+        => property.ClrType.UnwrapNullableType() == typeof(TimeSpan)
+           && (StoredSerialization.HasDefaultKeySerialization(property)
+               || property.GetBsonRepresentation()?.BsonType == BsonType.String);
+
     /// <summary>Whether a relational comparison of <paramref name="property"/> against a (serialized) value gives the CLR answer.</summary>
     internal static bool PreservesClrOrdering(IProperty property)
         => PreservesClrOrderingByConstruction(property) || IsDeclaredOrderPreserving(property);
 
     /// <summary><see cref="PreservesClrOrdering"/> without a model declaration (<see cref="IsDeclaredOrderPreserving"/>).</summary>
     internal static bool PreservesClrOrderingByConstruction(IProperty property)
-        => StoredSerialization.HasDefaultKeySerialization(property)
+        => (StoredSerialization.HasDefaultKeySerialization(property) && !IsStoredAsTimeSpanText(property))
            || IsIdentityRepresentation(property)
            || IsExactlyOrderedRepresentation(property)
            || ClassifyNumericConversion(property) == NumericConversion.Widening;
@@ -193,8 +203,34 @@ internal static class StoredOrdering
             MongoFieldExpression field => PreservesClrOrderingForAggregateAndSort(field.Property),
             MongoOuterFieldExpression outerField => PreservesClrOrderingForAggregateAndSort(outerField.Property),
             // A TimeOfDay's ticks order as the values do.
-            _ => MongoDatePartExpression.IsTimeOfDay(key) || MongoExpressionTranslator.AllFieldsDefaultSerialized(key)
+            _ => MongoDatePartExpression.IsTimeOfDay(key)
+                 || MongoExpressionTranslator.AllFieldsDefaultSerialized(key) && !IsTimeSpanText(key)
         };
+
+    /// <summary>
+    /// Whether <paramref name="value"/> is a <c>TimeSpan</c> the server has only as text (<see cref="IsStoredAsTimeSpanText"/>), so
+    /// its <c>$sort</c>, <c>$min</c> or <c>$max</c> would answer on the text. A property declared order-preserving is excluded.
+    /// </summary>
+    internal static bool IsTimeSpanText(MongoExpression value)
+    {
+        var property = value switch
+        {
+            MongoFieldExpression field => field.Property,
+            MongoOuterFieldExpression outerField => outerField.Property,
+            MongoElementRefExpression { ValueProperty: { } valueProperty } => valueProperty,
+            _ => null
+        };
+
+        if (property != null)
+        {
+            return IsStoredAsTimeSpanText(property) && !IsDeclaredOrderPreserving(property);
+        }
+
+        // A computed TimeSpan (`x.Flag ? x.Span : TimeSpan.Zero`); a TimeOfDay is ticks.
+        return value.Type.UnwrapNullableType() == typeof(TimeSpan)
+               && !MongoDatePartExpression.IsTimeOfDay(value)
+               && value.Children.Any(IsTimeSpanText);
+    }
 
     /// <summary>
     /// A <c>BsonRepresentation</c> (no value converter) whose stored value is exactly the CLR value in a BSON type ordered the same way:

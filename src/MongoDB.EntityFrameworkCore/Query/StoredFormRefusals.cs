@@ -264,6 +264,12 @@ internal sealed class StoredFormRefusals(IModel model, bool readStoredForm)
               + "conversion, a projection that computes, another property or a constant in a Concat/Union), which the server would "
               + "compare in the stored form and return wrong results. Compare or sort by the property itself, or evaluate this "
               + "operation on the client, for example after AsEnumerable()."
+            : use != StoredOrderingUse.Computation && StoredOrdering.IsStoredAsTimeSpanText(property)
+            ? $"'{operation}' over the property '{property.DeclaringType.DisplayName()}.{property.Name}' cannot be "
+              + "translated to a MongoDB query: a TimeSpan is stored as text, which does not order as the values do "
+              + "(\"2.00:00:00\" is greater than \"11.00:00:00\"), so the server would return wrong results. Only equality "
+              + "comparisons are supported on such a property. Store it as a number, with HasConversion<long>(), or evaluate "
+              + "this operation on the client, for example after AsEnumerable()."
             : use == StoredOrderingUse.Computation
             ? $"'{operation}' over the property '{property.DeclaringType.DisplayName()}.{property.Name}' cannot be "
               + "translated to a MongoDB query: the property is stored through a value converter or a BsonRepresentation, "

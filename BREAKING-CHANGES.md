@@ -8,6 +8,24 @@ In order to evolve the provider as we introduce new features, we will be using t
 
 These changes are not in a released version yet. They apply to every query provider, unless an entry says otherwise.
 
+### Ordering a `TimeSpan` stored as text is now refused
+
+#### Old behavior
+
+A `TimeSpan` is stored as text by default (`"1.02:03:04"`). `OrderBy`, `<`, `<=`, `>`, `>=` and `Max`/`Min` over groups compared the text, so they returned wrong results: `"2.00:00:00"` is greater than `"11.00:00:00"`, and `"-01:00:00"` is less than `"-02:00:00"`.
+
+#### New behavior
+
+These queries throw, with every query provider. Equality is unaffected.
+
+#### Why
+
+The server can only compare what is stored.
+
+#### Mitigations
+
+Store the value as a number, with `HasConversion<long>()` on the property. Existing documents hold text, so convert them first. Or evaluate the operation on the client, for example after `AsEnumerable()`. If every value you store does order as text (all non-negative and under a day, say), declare it with `HasOrderPreservingStorage()`.
+
 ### A missing member counts as null
 
 This applies to the native query provider, which is the default.
