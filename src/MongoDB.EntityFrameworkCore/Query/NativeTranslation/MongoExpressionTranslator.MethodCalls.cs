@@ -1120,8 +1120,36 @@ internal sealed partial class MongoExpressionTranslator
         }
     }
 
-    // Integral receivers only: $toString formats floating-point, decimal, bool and date differently from .NET.
-    private static bool TryMatchIntegralToString(Expression node, [NotNullWhen(true)] out Expression? receiver)
+    /// <summary>
+    /// Whether the expression calls <c>ToString()</c> on a number that isn't a whole one, or on a Guid. The server writes these its own way
+    /// (or, for a Guid, only from MongoDB 8.0), so a final <c>Select</c> doesn't ask it to: the client computes the value there, with
+    /// .NET's text. A filter, a sort or a bulk write has to use the server's.
+    /// </summary>
+    internal static bool CallsServerFormattedToString(Expression expression)
+    {
+        var finder = new ServerFormattedToStringFinder();
+        finder.Visit(expression);
+        return finder.Found;
+    }
+
+    private sealed class ServerFormattedToStringFinder : System.Linq.Expressions.ExpressionVisitor
+    {
+        public bool Found { get; private set; }
+
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+        {
+            Found |= TryMatchServerTextToString(node, out var receiver) && !IsIntegerType(receiver.Type);
+            return base.VisitMethodCall(node);
+        }
+
+        // EF's own nodes can't be walked into, and hold no call of the query's.
+        protected override Expression VisitExtension(Expression node)
+            => node;
+    }
+
+    // Numbers and Guids. A server's format for a number is its own (`1e+16`, and a float as the double it is stored as), which is accepted.
+    // Its text for a bool, an enum, a char or a date is another value altogether. A Guid needs MongoDB 8.0; an older server rejects it.
+    private static bool TryMatchServerTextToString(Expression node, [NotNullWhen(true)] out Expression? receiver)
     {
         receiver = null;
         if (node is not MethodCallExpression { Method.Name: nameof(ToString), Object: { } obj, Arguments.Count: 0 })
@@ -1132,7 +1160,7 @@ internal sealed partial class MongoExpressionTranslator
         // A non-default serialization declines at the call site (AllFieldsDefaultSerialized).
         // IsIntegerType unwraps Nullable<T>, so a nullable receiver is declined explicitly.
         var type = obj.Type;
-        if (type.IsNullableValueType() || !IsIntegerType(type))
+        if (type.IsNullableValueType() || !(IsNumericType(type) || type == typeof(Guid)))
             return false;
 
         receiver = obj;

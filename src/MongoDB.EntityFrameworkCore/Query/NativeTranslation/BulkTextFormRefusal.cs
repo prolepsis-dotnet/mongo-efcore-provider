@@ -29,8 +29,9 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// <summary>
 /// Finds where <c>ExecuteUpdate</c>/<c>ExecuteDelete</c> would turn a value into text, with <c>ToString()</c> or string concatenation,
 /// on a server whose text for it is not .NET's (#298): <c>true</c> for <c>True</c>, the number for an enum name or a <c>char</c>, an ISO
-/// form for a date, stored ticks for a <c>TimeOnly</c>, the binary expansion of a <c>float</c>, and null for the empty text of an empty
-/// nullable. A query that only reads shows the wrong text; a bulk write stores it, or deletes the wrong documents.
+/// form for a date, stored ticks for a <c>TimeOnly</c>, and null for the empty text of an empty nullable. A query that only reads shows
+/// the wrong text; a bulk write stores it, or deletes the wrong documents. A number is not refused: each database formats numbers its
+/// own way.
 /// </summary>
 internal static class BulkTextFormRefusal
 {
@@ -137,7 +138,7 @@ internal static class BulkTextFormRefusal
                 return !IsStoredAsString(value);
             }
 
-            return type == typeof(bool) || type == typeof(char) || type == typeof(float)
+            return type == typeof(bool) || type == typeof(char)
                    || type == typeof(DateTime) || type == typeof(DateOnly) || type == typeof(TimeOnly);
         }
 

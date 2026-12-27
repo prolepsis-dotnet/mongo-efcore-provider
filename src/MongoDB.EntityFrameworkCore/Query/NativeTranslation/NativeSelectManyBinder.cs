@@ -573,7 +573,8 @@ internal static class NativeSelectManyBinder
             scope = 0;
         }
 
-        if (!translators[scope].TryTranslateValue(rerooted, out var computed))
+        if (MongoExpressionTranslator.CallsServerFormattedToString(rerooted)
+            || !translators[scope].TryTranslateValue(rerooted, out var computed))
             return false;
 
         if (scope == 0)

@@ -273,12 +273,13 @@ internal sealed partial class MongoQueryLanguageRenderer
     // resolved per execution.
     private BsonDocument RenderRegex(MongoRegexExpression regex, PlaceholderTable placeholders)
     {
+        var (kind, negated) = MongoRegexPatternBuilder.Polarity(regex);
         BsonValue body;
         switch (regex.Term)
         {
             case MongoConstantExpression { Value: string literal }:
                 body = new BsonRegularExpression(
-                    MongoRegexPatternBuilder.BuildPattern(literal, regex.Kind), MongoRegexPatternBuilder.GetOptions(regex));
+                    MongoRegexPatternBuilder.BuildPattern(literal, kind), MongoRegexPatternBuilder.GetOptions(regex));
                 break;
 
             case MongoParameterExpression parameter:
@@ -286,7 +287,7 @@ internal sealed partial class MongoQueryLanguageRenderer
                     placeholders.RegisterRuntimeEvaluator(parameter.Name, evaluator);
 
                 body = placeholders.CreateRegexPlaceholder(
-                    parameter.Name, regex.Kind, MongoRegexPatternBuilder.GetOptions(regex), regex.NullOperand is not null);
+                    parameter.Name, kind, MongoRegexPatternBuilder.GetOptions(regex), regex.NullOperand is not null);
                 break;
 
             default:
@@ -297,10 +298,10 @@ internal sealed partial class MongoQueryLanguageRenderer
         var fieldPath = GetRegexFieldPath(regex.Field);
 
         // The placeholder's value is a regex or, for a captured null, BsonNull. $not takes only the first; $nor negates either.
-        if (regex.Negated && regex.NullOperand is not null)
+        if (negated && regex.NullOperand is not null)
             return new BsonDocument("$nor", new BsonArray { new BsonDocument(fieldPath, body) });
 
-        return regex.Negated
+        return negated
             ? new BsonDocument(fieldPath, new BsonDocument("$not", body))
             : new BsonDocument(fieldPath, body);
     }
