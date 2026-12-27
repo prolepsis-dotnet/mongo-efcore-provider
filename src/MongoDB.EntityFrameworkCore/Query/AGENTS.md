@@ -732,7 +732,7 @@ Rendering (null/missing/dialect semantics):
   complex collection; `TryResolveSelectorLeaf` for selector-addressed keys; `IsComplexElementScope` for "is this a complex
   element scope"). Don't add another walker there or resolve a hop by simple name; a failed resolve's partial segments are
   not usable. Collection hops without a quantifier decline. Other trees have their own hop walkers, kept in step with it by
-  hand: the bridge's `FindComplexHopTypes`/`FindComplexCollectionElementTypes` (`...LinqTranslatingExpressionVisitor.StoredOrdering.cs`,
+  hand: the bridge's `FindComplexHopTypes`/`FindComplexCollectionElementTypes` (`StoredFormRefusals.cs`,
   also used by the empty-list coalesce), `MongoProjectionBindingExpressionVisitor.ResolveHopType`/`ResolveComplexHopType`,
   and `MongoProjectionBindingRemovingExpressionVisitor.TryResolveComplexPropertyDocument` (read side).
 - **A binder that can't bind a selector node fails the translation, never `default(T)`**:

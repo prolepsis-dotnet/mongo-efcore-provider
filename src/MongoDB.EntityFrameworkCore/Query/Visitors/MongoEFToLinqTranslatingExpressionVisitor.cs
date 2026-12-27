@@ -222,6 +222,10 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
     /// </summary>
     internal bool ReadStoredForm { get; init; }
 
+    private StoredFormRefusals? _storedForms;
+
+    private StoredFormRefusals StoredForms => _storedForms ??= new(_queryContext.Context.Model, ReadStoredForm);
+
     /// <summary>
     /// Translate a projected query (anonymous types with entity members).
     /// Strips joins for lookup-based queries and appends any pending $lookup stages.
@@ -256,7 +260,7 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
             expressionToTranslate = RewriteLeftJoins(efQueryExpression, convertExplicitJoins: false);
         }
 
-        SetStoredOrderingQueryRoots(efQueryExpression, expressionToTranslate);
+        StoredForms.SetQueryRoots(efQueryExpression, expressionToTranslate);
         var query = Visit(expressionToTranslate)!;
         AssertAllEarlyLookupInjectionsFired();
         return AppendLookupStages(query);
@@ -302,7 +306,7 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
             expressionToTranslate = StripOuterSelectForJoin(efQueryExpression) ?? efQueryExpression;
         }
 
-        SetStoredOrderingQueryRoots(efQueryExpression, expressionToTranslate);
+        StoredForms.SetQueryRoots(efQueryExpression, expressionToTranslate);
         var query = (MethodCallExpression)Visit(expressionToTranslate)!;
         AssertAllEarlyLookupInjectionsFired();
 
@@ -792,7 +796,7 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
 
     protected override Expression VisitMember(MemberExpression node)
     {
-        ThrowIfComputedFromStoredValue(node);
+        StoredForms.ThrowIfComputedFromStoredValue(node);
 
         // A server-side date part (Hour, Date, Year, ...) of a Local-kind DateTime property is extracted from the stored
         // UTC instant, but the entity materializes as local time, so the value would silently disagree (EF-459).
@@ -806,13 +810,13 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
 
     protected override Expression VisitUnary(UnaryExpression node)
     {
-        ThrowIfComputedFromStoredValue(node);
+        StoredForms.ThrowIfComputedFromStoredValue(node);
         return base.VisitUnary(node);
     }
 
     protected override Expression VisitConditional(ConditionalExpression node)
     {
-        ThrowIfComputedFromStoredValue(node);
+        StoredForms.ThrowIfComputedFromStoredValue(node);
         return base.VisitConditional(node);
     }
 
@@ -841,10 +845,9 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
         // single constant, giving every row the same value. Refuse rather than return silently wrong rows.
         NonDeterministicCalls.ThrowIfNonDeterministic(node);
 
-        // A sort key or aggregate over a property whose stored form orders differently (EF-337); see the StoredOrdering
-        // partial.
-        ThrowIfOrderingOrAggregateOverStoredOrdering(node);
-        ThrowIfComputedFromStoredValue(node);
+        // A sort key or aggregate over a property whose stored form orders differently (EF-337); see StoredFormRefusals.
+        StoredForms.ThrowIfOrderingOrAggregateOverStoredOrdering(node);
+        StoredForms.ThrowIfComputedFromStoredValue(node);
 
         // Calendar arithmetic (day/month/year) over a Local-kind DateTime property is evaluated by the server in UTC.
         if (QueryLimitations.IsCalendarAdd(node, out var addReceiver))
@@ -1086,7 +1089,7 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
             Expression.Quote(falsePredicate)));
     }
 
-    private static bool IsQueryableOrEnumerable(MethodInfo method)
+    internal static bool IsQueryableOrEnumerable(MethodInfo method)
         => method.DeclaringType == typeof(Queryable) || method.DeclaringType == typeof(Enumerable);
 
     private static bool IsBareQueryableCount(MethodCallExpression node)
@@ -1189,7 +1192,7 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
 
         IEnumerable<ITypeBase> owners = _queryContext.Context.Model.FindEntityTypes(owner.Type).ToList() is { Count: > 0 } ownerEntities
             ? ownerEntities
-            : FindComplexHopTypes(owner);
+            : StoredForms.FindComplexHopTypes(owner);
         var collections = owners.Select(t => t.FindComplexProperty(propertyName)).ToList();
         if (collections.Count == 0 || collections.Any(p => p is not { IsCollection: true } || p.IsOptional()))
         {
@@ -1554,8 +1557,8 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
 
     protected override Expression VisitBinary(BinaryExpression node)
     {
-        ThrowIfRelationalComparisonOverStoredOrdering(node);
-        ThrowIfComputedFromStoredValue(node);
+        StoredForms.ThrowIfRelationalComparisonOverStoredOrdering(node);
+        StoredForms.ThrowIfComputedFromStoredValue(node);
         ThrowIfDateTimeOffsetConcatenation(node);
 
         if (node.NodeType is ExpressionType.Equal or ExpressionType.NotEqual)

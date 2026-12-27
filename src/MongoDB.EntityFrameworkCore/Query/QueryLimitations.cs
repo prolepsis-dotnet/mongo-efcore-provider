@@ -182,6 +182,9 @@ internal static class QueryLimitations
             limitation = roots.Found is { } other ? OtherDbSetInLambda(other.ShortName()) : null;
         }
 
+        if (limitation is null && query.CapturedExpression is { } expression)
+            limitation = StoredFormRefusals.Find(query.CollectionExpression.EntityType.Model, expression);
+
         return limitation is null ? reason : $"{reason} {limitation}";
     }
 
