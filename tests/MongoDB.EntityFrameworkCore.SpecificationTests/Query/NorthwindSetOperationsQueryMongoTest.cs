@@ -203,7 +203,7 @@ Customers.{ "$match" : { "City" : { "$eq" : "Berlin" } } }, { "$unionWith" : { "
 
         AssertMql(
             """
-Customers.{ "$match" : { "City" : { "$eq" : "Berlin" } } }, { "$project" : { "Address" : "$Address", "_id" : 0 } }, { "$unionWith" : { "coll" : "Customers", "pipeline" : [{ "$match" : { "City" : { "$eq" : "London" } } }, { "$project" : { "Address" : "$Address", "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
+Customers.{ "$match" : { "City" : { "$eq" : "Berlin" } } }, { "$project" : { "Address" : { "$ifNull" : ["$Address", null] }, "_id" : 0 } }, { "$unionWith" : { "coll" : "Customers", "pipeline" : [{ "$match" : { "City" : { "$eq" : "London" } } }, { "$project" : { "Address" : { "$ifNull" : ["$Address", null] }, "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
 """);
     }
 
@@ -243,7 +243,7 @@ Customers.{ "$match" : { "CompanyName" : { "$regularExpression" : { "pattern" : 
 
         AssertMql(
             """
-Customers.{ "$project" : { "CompanyName" : "$CompanyName", "_id" : 0 } }, { "$unionWith" : { "coll" : "Products", "pipeline" : [{ "$project" : { "CompanyName" : "$ProductName", "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }, { "$match" : { "CompanyName" : { "$regularExpression" : { "pattern" : "^C", "options" : "s" } } } }, { "$sort" : { "CompanyName" : 1 } }
+Customers.{ "$project" : { "CompanyName" : { "$ifNull" : ["$CompanyName", null] }, "_id" : 0 } }, { "$unionWith" : { "coll" : "Products", "pipeline" : [{ "$project" : { "CompanyName" : { "$ifNull" : ["$ProductName", null] }, "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }, { "$match" : { "CompanyName" : { "$regularExpression" : { "pattern" : "^C", "options" : "s" } } } }, { "$sort" : { "CompanyName" : 1 } }
 """);
     }
 
@@ -295,7 +295,7 @@ Customers.{ "$match" : { "City" : { "$eq" : "Berlin" } } }, { "$unionWith" : { "
 
         AssertMql(
             """
-Customers.{ "$match" : { "City" : { "$eq" : "Berlin" } } }, { "$group" : { "_id" : "$_id", "Count" : { "$sum" : 1 } } }, { "$project" : { "CustomerID" : "$_id", "Count" : "$Count", "_id" : 0 } }, { "$unionWith" : { "coll" : "Customers", "pipeline" : [{ "$match" : { "City" : { "$eq" : "London" } } }, { "$group" : { "_id" : "$_id", "Count" : { "$sum" : 1 } } }, { "$project" : { "CustomerID" : "$_id", "Count" : "$Count", "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
+Customers.{ "$match" : { "City" : { "$eq" : "Berlin" } } }, { "$group" : { "_id" : "$_id", "Count" : { "$sum" : 1 } } }, { "$project" : { "CustomerID" : { "$ifNull" : ["$_id", null] }, "Count" : "$Count", "_id" : 0 } }, { "$unionWith" : { "coll" : "Customers", "pipeline" : [{ "$match" : { "City" : { "$eq" : "London" } } }, { "$group" : { "_id" : "$_id", "Count" : { "$sum" : 1 } } }, { "$project" : { "CustomerID" : { "$ifNull" : ["$_id", null] }, "Count" : "$Count", "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
 """);
     }
 
@@ -710,7 +710,7 @@ Orders.{ "$project" : { "_id" : "$_id" } }, { "$unionWith" : { "coll" : "Orders"
         await base.Concat_with_one_side_being_GroupBy_aggregate(async);
         AssertMql(
             """
-Orders.{ "$lookup" : { "from" : "Customers", "localField" : "CustomerID", "foreignField" : "_id", "as" : "_lookup_Customer" } }, { "$set" : { "_lookup_Customer" : { "$arrayElemAt" : ["$_lookup_Customer", 0] } } }, { "$match" : { "_lookup_Customer.City" : { "$eq" : "Seatte" } } }, { "$project" : { "OrderDate" : "$OrderDate", "_id" : 0 } }, { "$unionWith" : { "coll" : "Orders", "pipeline" : [{ "$group" : { "_id" : "$CustomerID", "OrderDate" : { "$max" : "$OrderDate" } } }, { "$project" : { "OrderDate" : "$OrderDate", "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
+Orders.{ "$lookup" : { "from" : "Customers", "localField" : "CustomerID", "foreignField" : "_id", "as" : "_lookup_Customer" } }, { "$set" : { "_lookup_Customer" : { "$arrayElemAt" : ["$_lookup_Customer", 0] } } }, { "$match" : { "_lookup_Customer.City" : { "$eq" : "Seatte" } } }, { "$project" : { "OrderDate" : { "$ifNull" : ["$OrderDate", null] }, "_id" : 0 } }, { "$unionWith" : { "coll" : "Orders", "pipeline" : [{ "$group" : { "_id" : "$CustomerID", "OrderDate" : { "$max" : "$OrderDate" } } }, { "$project" : { "OrderDate" : { "$ifNull" : ["$OrderDate", null] }, "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
 """);
     }
 
@@ -858,7 +858,7 @@ Customers.{ "$match" : { "City" : { "$eq" : "México D.F." } } }, { "$project" :
 
         AssertMql(
             """
-Customers.{ "$match" : { "City" : { "$eq" : "México D.F." } } }, { "$group" : { "_id" : { "CompanyName" : { "$ifNull" : ["$CompanyName", null] }, "CompanyName__isMissing" : { "$eq" : [{ "$type" : "$CompanyName" }, "missing"] } } } }, { "$project" : { "CompanyName" : { "$cond" : { "if" : "$_id.CompanyName__isMissing", "then" : "$$REMOVE", "else" : "$_id.CompanyName" } }, "_id" : 0 } }, { "$group" : { "_id" : "$$ROOT" } }, { "$project" : { "_id" : 0, "_doc" : "$_id", "_a" : { "$literal" : true }, "_b" : { "$literal" : false } } }, { "$unionWith" : { "coll" : "Customers", "pipeline" : [{ "$match" : { "ContactTitle" : { "$eq" : "Owner" } } }, { "$project" : { "CompanyName" : "$CompanyName", "_id" : 0 } }, { "$group" : { "_id" : "$$ROOT" } }, { "$project" : { "_id" : 0, "_doc" : "$_id", "_a" : { "$literal" : false }, "_b" : { "$literal" : true } } }] } }, { "$group" : { "_id" : "$_doc", "_a" : { "$max" : "$_a" }, "_b" : { "$max" : "$_b" } } }, { "$match" : { "_a" : true, "_b" : true } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
+Customers.{ "$match" : { "City" : { "$eq" : "México D.F." } } }, { "$group" : { "_id" : { "CompanyName" : { "$ifNull" : ["$CompanyName", null] }, "CompanyName__isMissing" : { "$eq" : [{ "$type" : "$CompanyName" }, "missing"] } } } }, { "$project" : { "CompanyName" : { "$cond" : { "if" : "$_id.CompanyName__isMissing", "then" : "$$REMOVE", "else" : "$_id.CompanyName" } }, "_id" : 0 } }, { "$group" : { "_id" : "$$ROOT" } }, { "$project" : { "_id" : 0, "_doc" : "$_id", "_a" : { "$literal" : true }, "_b" : { "$literal" : false } } }, { "$unionWith" : { "coll" : "Customers", "pipeline" : [{ "$match" : { "ContactTitle" : { "$eq" : "Owner" } } }, { "$project" : { "CompanyName" : { "$ifNull" : ["$CompanyName", null] }, "_id" : 0 } }, { "$group" : { "_id" : "$$ROOT" } }, { "$project" : { "_id" : 0, "_doc" : "$_id", "_a" : { "$literal" : false }, "_b" : { "$literal" : true } } }] } }, { "$group" : { "_id" : "$_doc", "_a" : { "$max" : "$_a" }, "_b" : { "$max" : "$_b" } } }, { "$match" : { "_a" : true, "_b" : true } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
 """);
     }
 
@@ -868,7 +868,7 @@ Customers.{ "$match" : { "City" : { "$eq" : "México D.F." } } }, { "$group" : {
 
         AssertMql(
             """
-Customers.{ "$match" : { "City" : { "$eq" : "México D.F." } } }, { "$group" : { "_id" : { "CompanyName" : { "$ifNull" : ["$CompanyName", null] }, "CompanyName__isMissing" : { "$eq" : [{ "$type" : "$CompanyName" }, "missing"] } } } }, { "$project" : { "CompanyName" : { "$cond" : { "if" : "$_id.CompanyName__isMissing", "then" : "$$REMOVE", "else" : "$_id.CompanyName" } }, "_id" : 0 } }, { "$unionWith" : { "coll" : "Customers", "pipeline" : [{ "$match" : { "ContactTitle" : { "$eq" : "Owner" } } }, { "$project" : { "CompanyName" : "$CompanyName", "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
+Customers.{ "$match" : { "City" : { "$eq" : "México D.F." } } }, { "$group" : { "_id" : { "CompanyName" : { "$ifNull" : ["$CompanyName", null] }, "CompanyName__isMissing" : { "$eq" : [{ "$type" : "$CompanyName" }, "missing"] } } } }, { "$project" : { "CompanyName" : { "$cond" : { "if" : "$_id.CompanyName__isMissing", "then" : "$$REMOVE", "else" : "$_id.CompanyName" } }, "_id" : 0 } }, { "$unionWith" : { "coll" : "Customers", "pipeline" : [{ "$match" : { "ContactTitle" : { "$eq" : "Owner" } } }, { "$project" : { "CompanyName" : { "$ifNull" : ["$CompanyName", null] }, "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
 """);
     }
 
@@ -888,7 +888,7 @@ Customers.{ "$match" : { "City" : { "$eq" : "México D.F." } } }, { "$group" : {
 
         AssertMql(
             """
-Customers.{ "$match" : { "City" : { "$eq" : "México D.F." } } }, { "$group" : { "_id" : { "CompanyName" : { "$ifNull" : ["$CompanyName", null] }, "CompanyName__isMissing" : { "$eq" : [{ "$type" : "$CompanyName" }, "missing"] } } } }, { "$project" : { "CompanyName" : { "$cond" : { "if" : "$_id.CompanyName__isMissing", "then" : "$$REMOVE", "else" : "$_id.CompanyName" } }, "_id" : 0 } }, { "$group" : { "_id" : "$$ROOT" } }, { "$project" : { "_id" : 0, "_doc" : "$_id", "_a" : { "$literal" : true }, "_b" : { "$literal" : false } } }, { "$unionWith" : { "coll" : "Customers", "pipeline" : [{ "$match" : { "ContactTitle" : { "$eq" : "Owner" } } }, { "$project" : { "CompanyName" : "$CompanyName", "_id" : 0 } }, { "$group" : { "_id" : "$$ROOT" } }, { "$project" : { "_id" : 0, "_doc" : "$_id", "_a" : { "$literal" : false }, "_b" : { "$literal" : true } } }] } }, { "$group" : { "_id" : "$_doc", "_a" : { "$max" : "$_a" }, "_b" : { "$max" : "$_b" } } }, { "$match" : { "_a" : true, "_b" : false } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
+Customers.{ "$match" : { "City" : { "$eq" : "México D.F." } } }, { "$group" : { "_id" : { "CompanyName" : { "$ifNull" : ["$CompanyName", null] }, "CompanyName__isMissing" : { "$eq" : [{ "$type" : "$CompanyName" }, "missing"] } } } }, { "$project" : { "CompanyName" : { "$cond" : { "if" : "$_id.CompanyName__isMissing", "then" : "$$REMOVE", "else" : "$_id.CompanyName" } }, "_id" : 0 } }, { "$group" : { "_id" : "$$ROOT" } }, { "$project" : { "_id" : 0, "_doc" : "$_id", "_a" : { "$literal" : true }, "_b" : { "$literal" : false } } }, { "$unionWith" : { "coll" : "Customers", "pipeline" : [{ "$match" : { "ContactTitle" : { "$eq" : "Owner" } } }, { "$project" : { "CompanyName" : { "$ifNull" : ["$CompanyName", null] }, "_id" : 0 } }, { "$group" : { "_id" : "$$ROOT" } }, { "$project" : { "_id" : 0, "_doc" : "$_id", "_a" : { "$literal" : false }, "_b" : { "$literal" : true } } }] } }, { "$group" : { "_id" : "$_doc", "_a" : { "$max" : "$_a" }, "_b" : { "$max" : "$_b" } } }, { "$match" : { "_a" : true, "_b" : false } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
 """);
     }
 

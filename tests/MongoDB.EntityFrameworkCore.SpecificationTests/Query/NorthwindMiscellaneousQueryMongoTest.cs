@@ -3727,7 +3727,7 @@ Orders.{ "$match" : { "_id" : { "$gt" : 690, "$lt" : 710 } } }, { "$lookup" : { 
 
         AssertMql(
             """
-Customers.{ "$set" : { "__sort0" : { "$in" : ["$_id", { "$literal" : [] }] } } }, { "$sort" : { "__sort0" : 1 } }, { "$unset" : ["__sort0"] }
+Customers.{ "$set" : { "__sort0" : { "$in" : [{ "$ifNull" : ["$_id", null] }, { "$literal" : [] }] } } }, { "$sort" : { "__sort0" : 1 } }, { "$unset" : ["__sort0"] }
 """);
     }
 
@@ -3737,7 +3737,7 @@ Customers.{ "$set" : { "__sort0" : { "$in" : ["$_id", { "$literal" : [] }] } } }
 
         AssertMql(
             """
-Customers.{ "$set" : { "__sort0" : { "$not" : [{ "$in" : ["$_id", { "$literal" : [] }] }] } } }, { "$sort" : { "__sort0" : 1 } }, { "$unset" : ["__sort0"] }
+Customers.{ "$set" : { "__sort0" : { "$not" : [{ "$in" : [{ "$ifNull" : ["$_id", null] }, { "$literal" : [] }] }] } } }, { "$sort" : { "__sort0" : 1 } }, { "$unset" : ["__sort0"] }
 """);
     }
 

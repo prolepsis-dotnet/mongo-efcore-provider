@@ -2538,7 +2538,7 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
 
         AssertMql(
             """
-Customers.{ "$group" : { "_id" : "$Country", "_v" : { "$sum" : { "$cond" : { "if" : { "$in" : ["$City", { "$literal" : ["London", "Berlin"] }] }, "then" : { "$literal" : 1 }, "else" : { "$literal" : 0 } } } } } }, { "$project" : { "_v" : "$_v", "_id" : 0 } }
+Customers.{ "$group" : { "_id" : "$Country", "_v" : { "$sum" : { "$cond" : { "if" : { "$in" : [{ "$ifNull" : ["$City", null] }, { "$literal" : ["London", "Berlin"] }] }, "then" : { "$literal" : 1 }, "else" : { "$literal" : 0 } } } } } }, { "$project" : { "_v" : "$_v", "_id" : 0 } }
 """);
     }
 
@@ -2548,7 +2548,7 @@ Customers.{ "$group" : { "_id" : "$Country", "_v" : { "$sum" : { "$cond" : { "if
 
         AssertMql(
             """
-Customers.{ "$group" : { "_id" : null, "v" : { "$avg" : { "$cond" : { "if" : { "$in" : ["$City", { "$literal" : ["London", "Berlin"] }] }, "then" : { "$literal" : 1.0 }, "else" : { "$literal" : 0.0 } } } } } }
+Customers.{ "$group" : { "_id" : null, "v" : { "$avg" : { "$cond" : { "if" : { "$in" : [{ "$ifNull" : ["$City", null] }, { "$literal" : ["London", "Berlin"] }] }, "then" : { "$literal" : 1.0 }, "else" : { "$literal" : 0.0 } } } } } }
 """);
     }
 
@@ -2558,7 +2558,7 @@ Customers.{ "$group" : { "_id" : null, "v" : { "$avg" : { "$cond" : { "if" : { "
 
         AssertMql(
             """
-Customers.{ "$group" : { "_id" : null, "v" : { "$sum" : { "$cond" : { "if" : { "$in" : ["$City", { "$literal" : ["London", "Berlin"] }] }, "then" : { "$literal" : 1 }, "else" : { "$literal" : 0 } } } } } }
+Customers.{ "$group" : { "_id" : null, "v" : { "$sum" : { "$cond" : { "if" : { "$in" : [{ "$ifNull" : ["$City", null] }, { "$literal" : ["London", "Berlin"] }] }, "then" : { "$literal" : 1 }, "else" : { "$literal" : 0 } } } } } }
 """);
     }
 
@@ -2588,7 +2588,7 @@ Customers.{ "$match" : { "City" : { "$in" : ["London", "Berlin"] } } }, { "$coun
 
         AssertMql(
             """
-Customers.{ "$group" : { "_id" : null, "v" : { "$max" : { "_v" : { "$cond" : { "if" : { "$in" : ["$City", { "$literal" : ["London", "Berlin"] }] }, "then" : { "$literal" : 1 }, "else" : { "$literal" : 0 } } } } } } }
+Customers.{ "$group" : { "_id" : null, "v" : { "$max" : { "_v" : { "$cond" : { "if" : { "$in" : [{ "$ifNull" : ["$City", null] }, { "$literal" : ["London", "Berlin"] }] }, "then" : { "$literal" : 1 }, "else" : { "$literal" : 0 } } } } } } }
 """);
     }
 
@@ -2598,7 +2598,7 @@ Customers.{ "$group" : { "_id" : null, "v" : { "$max" : { "_v" : { "$cond" : { "
 
         AssertMql(
             """
-Customers.{ "$group" : { "_id" : null, "v" : { "$min" : { "_v" : { "$cond" : { "if" : { "$in" : ["$City", { "$literal" : ["London", "Berlin"] }] }, "then" : { "$literal" : 1 }, "else" : { "$literal" : 0 } } } } } } }
+Customers.{ "$group" : { "_id" : null, "v" : { "$min" : { "_v" : { "$cond" : { "if" : { "$in" : [{ "$ifNull" : ["$City", null] }, { "$literal" : ["London", "Berlin"] }] }, "then" : { "$literal" : 1 }, "else" : { "$literal" : 0 } } } } } } }
 """);
     }
 

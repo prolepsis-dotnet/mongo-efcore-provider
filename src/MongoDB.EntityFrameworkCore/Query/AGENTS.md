@@ -570,6 +570,12 @@ Scope, joins, grouping:
 
 Rendering (null/missing/dialect semantics):
 
+- **A missing member counts as null everywhere** (#183), at the root and in element scopes. The aggregation renderer owns it:
+  `$eq`/`$ne`/`$cmp` wrap a value that `CanAnswerMissing` in `$ifNull` unless the other side is never null; a relational
+  comparison guards its less side whenever it `MayReadMissing` (any stored field, whatever its CLR type); `$in` wraps its needle
+  when the list may hold null; and a set-operation operand's `$project` writes null for a missing member
+  (`ComparedMissingAsNull`). `NativeMissingAsNullTests` compares each shape with LINQ; add new shapes there.
+
 - **Every string constant/parameter in the aggregation dialect is `$literal`-wrapped** (else `"$Field"` user input is read
   as a field path). New operand positions must go through `RenderBranch` or `RenderOperand`.
 - **Negation is exact complement or decline.** `$eq`/`$ne` may be inverted; `$lt/$lte/$gt/$gte` must be `$not`-wrapped

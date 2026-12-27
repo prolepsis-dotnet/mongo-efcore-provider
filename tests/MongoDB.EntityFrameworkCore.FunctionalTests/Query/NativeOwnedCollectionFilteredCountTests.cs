@@ -1129,40 +1129,6 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
         Assert.NotEqual(rows["multi_mixed_no_ragged"], rows["multi_mixed"]);
     }
 
-    private void AssertDivergesFromLinqOracle(
-        TestCollection<Blog> collection, Expression<Func<Blog, TitleCount>> selector, int expectedMultiMixedN)
-    {
-        List<(string, int)> linqOracle;
-        using (var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
-        {
-            linqOracle = db.Entities.AsNoTracking().ToList()
-                .Select(selector.Compile()).Select(r => (r.Title, r.N)).OrderBy(r => r.Item1).ToList();
-        }
-
-        // NativeOnly, not Native: Native would fall back silently if the shape declined.
-        List<(string, int)> nativeOnly;
-        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
-        {
-            nativeOnly = db.Entities.AsNoTracking().Select(selector).ToList()
-                .Select(r => (r.Title, r.N)).OrderBy(r => r.Item1).ToList();
-        }
-
-        List<(string, int)> driverLinq;
-        using (var db = CreateContext(collection, MongoQueryProvider.DriverLinq, BlogModel))
-        {
-            driverLinq = db.Entities.AsNoTracking().Select(selector).ToList()
-                .Select(r => (r.Title, r.N)).OrderBy(r => r.Item1).ToList();
-        }
-
-        Assert.Equal(driverLinq, nativeOnly);
-
-        // A rendering change that removes the divergence fails here.
-        Assert.NotEqual(linqOracle, nativeOnly);
-
-        // multi_mixed carries all four element states.
-        Assert.Equal(expectedMultiMixedN, nativeOnly.Single(r => r.Item1 == "multi_mixed").Item2);
-    }
-
     private void AssertMatchesLinqOracleWhileDriverLinqDiverges(
         TestCollection<Blog> collection, Expression<Func<Blog, TitleCount>> selector,
         int expectedMultiMixedN, int driverLinqMultiMixedN)
@@ -1366,21 +1332,16 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
         Assert.Equal(expected, actual);
     }
 
-    // Accepted, documented divergence, unaffected by the relational null guard because the predicate class is
-    // equality. "null_check" (p.Rank == null): LINQ N=2 on multi_mixed (null and missing both
-    // materialize as null); native/DriverLinq N=1 — only the explicit null matches `{$eq: ["$$e.Rank", null]}`.
-    //
-    // Mechanism: one BSON total order serves $eq and relational operators alike; a missing field has
-    // $cmp: [field, null] = -1, so $eq is false. The CLR collapses missing and null into one `null`, so any
-    // comparison that distinguishes them disagrees with it.
+    // p.Rank == null counts an element without a Rank and one that stores null, as LINQ does. Driver-LINQ counts only the
+    // stored null.
     [Fact]
-    public void Filtered_count_null_check_diverges_from_in_memory_linq_by_owner_ruling()
+    public void Filtered_count_null_check_counts_missing_and_null()
     {
-        var collection = Seed(
-            nameof(Filtered_count_null_check_diverges_from_in_memory_linq_by_owner_ruling), DifferentialRows());
+        var collection = Seed(nameof(Filtered_count_null_check_counts_missing_and_null), DifferentialRows());
 
-        AssertDivergesFromLinqOracle(
-            collection, b => new TitleCount { Title = b.Title, N = b.Posts.Count(p => p.Rank == null) }, expectedMultiMixedN: 1);
+        AssertMatchesLinqOracleWhileDriverLinqDiverges(
+            collection, b => new TitleCount { Title = b.Title, N = b.Posts.Count(p => p.Rank == null) },
+            expectedMultiMixedN: 2, driverLinqMultiMixedN: 1);
     }
 
     public static IEnumerable<object[]> FilteredCountPredicates() =>

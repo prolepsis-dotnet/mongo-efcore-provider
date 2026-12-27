@@ -1238,7 +1238,7 @@ PrimitiveCollectionsEntity.{ "$match" : { "Ints.999" : { "$eq" : 10 } } }
 
         AssertMql(
             """
-PrimitiveCollectionsEntity.{ "$match" : { "$expr" : { "$eq" : [{ "$ifNull" : [{ "$arrayElemAt" : ["$NullableStrings", 2] }, null] }, { "$ifNull" : ["$NullableString", null] }] } } }
+PrimitiveCollectionsEntity.{ "$match" : { "$expr" : { "$eq" : [{ "$ifNull" : [{ "$ifNull" : [{ "$arrayElemAt" : ["$NullableStrings", 2] }, null] }, null] }, { "$ifNull" : ["$NullableString", null] }] } } }
 """);
     }
 #endif
@@ -1250,7 +1250,7 @@ PrimitiveCollectionsEntity.{ "$match" : { "$expr" : { "$eq" : [{ "$ifNull" : [{ 
 
         AssertMql(
             """
-PrimitiveCollectionsEntity.{ "$match" : { "$and" : [{ "Strings.0" : { "$exists" : true } }, { "$expr" : { "$eq" : [{ "$ifNull" : [{ "$arrayElemAt" : ["$Strings", 1] }, null] }, { "$ifNull" : ["$NullableString", null] }] } }] } }
+PrimitiveCollectionsEntity.{ "$match" : { "$and" : [{ "Strings.0" : { "$exists" : true } }, { "$expr" : { "$eq" : [{ "$ifNull" : [{ "$ifNull" : [{ "$arrayElemAt" : ["$Strings", 1] }, null] }, null] }, { "$ifNull" : ["$NullableString", null] }] } }] } }
 """);
     }
 #endif
@@ -1310,7 +1310,7 @@ PrimitiveCollectionsEntity.{ "$match" : { "$expr" : { "$eq" : [{ "$ifNull" : [{ 
 
         AssertMql(
             """
-PrimitiveCollectionsEntity.{ "$match" : { "$expr" : { "$eq" : [{ "$ifNull" : [{ "$cond" : { "if" : { "$gte" : ["$Int", 0] }, "then" : { "$arrayElemAt" : [{ "$literal" : [0, 2, 3] }, "$Int"] }, "else" : null } }, null] }, { "$ifNull" : ["$Int", null] }] } } }
+PrimitiveCollectionsEntity.{ "$match" : { "$expr" : { "$eq" : [{ "$ifNull" : [{ "$ifNull" : [{ "$cond" : { "if" : { "$gte" : ["$Int", 0] }, "then" : { "$arrayElemAt" : [{ "$literal" : [0, 2, 3] }, "$Int"] }, "else" : null } }, null] }, null] }, { "$ifNull" : ["$Int", null] }] } } }
 """);
     }
 #endif
@@ -1978,7 +1978,7 @@ PrimitiveCollectionsEntity.{ "$project" : { "_ctorArg0" : "$String", "_ctorArg1"
 
         AssertMql(
             """
-PrimitiveCollectionsEntity.{ "$match" : { "$expr" : { "$in" : [{ "$cond" : { "if" : { "$in" : ["$Int", { "$literal" : [1, 2, 3] }] }, "then" : { "$literal" : "one" }, "else" : { "$literal" : "two" } } }, { "$literal" : ["one", "two", "three"] }] } } }
+PrimitiveCollectionsEntity.{ "$match" : { "$expr" : { "$in" : [{ "$cond" : { "if" : { "$in" : [{ "$ifNull" : ["$Int", null] }, { "$literal" : [1, 2, 3] }] }, "then" : { "$literal" : "one" }, "else" : { "$literal" : "two" } } }, { "$literal" : ["one", "two", "three"] }] } } }
 """);
     }
 #endif
@@ -1990,7 +1990,7 @@ PrimitiveCollectionsEntity.{ "$match" : { "$expr" : { "$in" : [{ "$cond" : { "if
 
         AssertMql(
             """
-PrimitiveCollectionsEntity.{ "$match" : { "$expr" : { "$in" : [{ "$cond" : { "if" : { "$in" : ["$Int", { "$literal" : [1, 2, 3] }] }, "then" : { "$literal" : "one" }, "else" : { "$literal" : "two" } } }, { "$literal" : ["one", "two", "three"] }] } } }
+PrimitiveCollectionsEntity.{ "$match" : { "$expr" : { "$in" : [{ "$cond" : { "if" : { "$in" : [{ "$ifNull" : ["$Int", null] }, { "$literal" : [1, 2, 3] }] }, "then" : { "$literal" : "one" }, "else" : { "$literal" : "two" } } }, { "$literal" : ["one", "two", "three"] }] } } }
 """);
     }
 #endif
@@ -2858,7 +2858,7 @@ PrimitiveCollectionsEntity.{ "$match" : { "Ints.999" : { "$eq" : 10 } } }
 
         AssertMql(
             """
-PrimitiveCollectionsEntity.{ "$match" : { "$expr" : { "$eq" : [{ "$ifNull" : [{ "$arrayElemAt" : ["$NullableStrings", 2] }, null] }, { "$ifNull" : ["$NullableString", null] }] } } }
+PrimitiveCollectionsEntity.{ "$match" : { "$expr" : { "$eq" : [{ "$ifNull" : [{ "$ifNull" : [{ "$arrayElemAt" : ["$NullableStrings", 2] }, null] }, null] }, { "$ifNull" : ["$NullableString", null] }] } } }
 """);
     }
 #endif
@@ -2870,7 +2870,7 @@ PrimitiveCollectionsEntity.{ "$match" : { "$expr" : { "$eq" : [{ "$ifNull" : [{ 
 
         AssertMql(
             """
-PrimitiveCollectionsEntity.{ "$match" : { "$and" : [{ "Strings.0" : { "$exists" : true } }, { "$expr" : { "$eq" : [{ "$ifNull" : [{ "$arrayElemAt" : ["$Strings", 1] }, null] }, { "$ifNull" : ["$NullableString", null] }] } }] } }
+PrimitiveCollectionsEntity.{ "$match" : { "$and" : [{ "Strings.0" : { "$exists" : true } }, { "$expr" : { "$eq" : [{ "$ifNull" : [{ "$ifNull" : [{ "$arrayElemAt" : ["$Strings", 1] }, null] }, null] }, { "$ifNull" : ["$NullableString", null] }] } }] } }
 """);
     }
 #endif
@@ -2918,7 +2918,7 @@ PrimitiveCollectionsEntity.{ "$match" : { "$expr" : { "$eq" : [{ "$ifNull" : [{ 
 
         AssertMql(
             """
-PrimitiveCollectionsEntity.{ "$match" : { "$expr" : { "$eq" : [{ "$ifNull" : [{ "$cond" : { "if" : { "$gte" : ["$Int", 0] }, "then" : { "$arrayElemAt" : [{ "$literal" : [0, 2, 3] }, "$Int"] }, "else" : null } }, null] }, { "$ifNull" : ["$Int", null] }] } } }
+PrimitiveCollectionsEntity.{ "$match" : { "$expr" : { "$eq" : [{ "$ifNull" : [{ "$ifNull" : [{ "$cond" : { "if" : { "$gte" : ["$Int", 0] }, "then" : { "$arrayElemAt" : [{ "$literal" : [0, 2, 3] }, "$Int"] }, "else" : null } }, null] }, null] }, { "$ifNull" : ["$Int", null] }] } } }
 """);
     }
 #endif
@@ -3576,7 +3576,7 @@ PrimitiveCollectionsEntity.{ "$project" : { "_ctorArg0" : "$String", "_ctorArg1"
 
         AssertMql(
             """
-PrimitiveCollectionsEntity.{ "$match" : { "$expr" : { "$in" : [{ "$cond" : { "if" : { "$in" : ["$Int", { "$literal" : [1, 2, 3] }] }, "then" : { "$literal" : "one" }, "else" : { "$literal" : "two" } } }, { "$literal" : ["one", "two", "three"] }] } } }
+PrimitiveCollectionsEntity.{ "$match" : { "$expr" : { "$in" : [{ "$cond" : { "if" : { "$in" : [{ "$ifNull" : ["$Int", null] }, { "$literal" : [1, 2, 3] }] }, "then" : { "$literal" : "one" }, "else" : { "$literal" : "two" } } }, { "$literal" : ["one", "two", "three"] }] } } }
 """);
     }
 #endif
@@ -3588,7 +3588,7 @@ PrimitiveCollectionsEntity.{ "$match" : { "$expr" : { "$in" : [{ "$cond" : { "if
 
         AssertMql(
             """
-PrimitiveCollectionsEntity.{ "$match" : { "$expr" : { "$in" : [{ "$cond" : { "if" : { "$in" : ["$Int", { "$literal" : [1, 2, 3] }] }, "then" : { "$literal" : "one" }, "else" : { "$literal" : "two" } } }, { "$literal" : ["one", "two", "three"] }] } } }
+PrimitiveCollectionsEntity.{ "$match" : { "$expr" : { "$in" : [{ "$cond" : { "if" : { "$in" : [{ "$ifNull" : ["$Int", null] }, { "$literal" : [1, 2, 3] }] }, "then" : { "$literal" : "one" }, "else" : { "$literal" : "two" } } }, { "$literal" : ["one", "two", "three"] }] } } }
 """);
     }
 #endif

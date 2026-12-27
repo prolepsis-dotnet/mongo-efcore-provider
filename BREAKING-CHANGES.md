@@ -8,6 +8,30 @@ In order to evolve the provider as we introduce new features, we will be using t
 
 These changes are not in a released version yet. They apply to every query provider, unless an entry says otherwise.
 
+### A missing member counts as null
+
+This applies to the native query provider, which is the default.
+
+#### Old behavior
+
+A document without an element, or without the optional owned value above it, often did not answer as one that stores `null`:
+
+```csharp
+db.Orders.Where(o => o.Discount == o.Coupon);        // missed an order with one of them missing and the other null
+db.Orders.Where(o => o.Address.Floor < o.Floors);    // returned an order without an Address
+db.Blogs.Select(b => b.Posts.Count(p => p.Rank == null)); // did not count a post without a Rank
+db.Orders.Select(o => o.Discount).Union(db.Orders.Select(o => o.Coupon)); // could return null twice
+```
+
+The same was true of `!=`, `Equals`, `Contains` over a list holding `null`, and ordering comparisons of computed values.
+
+#### New behavior
+
+A missing element and an element that stores `null` give the same result, at the root and inside a collection, as they do in LINQ
+over the loaded entities. An ordering comparison (`<`, `<=`, `>`, `>=`) with a missing value is false, also for a non-nullable
+property that a document does not have, so such a document is no longer matched by `Where(x => x.A < x.B)`, including in
+`ExecuteDelete` and `ExecuteUpdate`.
+
 ### `DateTimeOffset` values are compared by their instants
 
 #### Old behavior
