@@ -41,7 +41,6 @@ public class Ef373InterleavedPagingTests(TemporaryDatabaseFixture database)
     // {N2, N3}; paging after both joins would yield {N3}.
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Paging_between_two_joins_pages_the_rows_the_first_join_produced(MongoQueryProvider mode)
     {
         using var db = Setup(mode);
@@ -94,7 +93,6 @@ public class Ef373InterleavedPagingTests(TemporaryDatabaseFixture database)
     // over-broad.
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Paging_below_all_joins_still_emits_both_lookups_above_the_paging(MongoQueryProvider mode)
     {
         using var db = Setup(mode, out var spyLogger);
@@ -128,7 +126,6 @@ public class Ef373InterleavedPagingTests(TemporaryDatabaseFixture database)
     // Lone interleaved Skip (no Take).
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Interleaved_Skip_without_Take_pages_the_rows_the_first_join_produced(MongoQueryProvider mode)
     {
         using var db = Setup(mode);
@@ -149,19 +146,12 @@ public class Ef373InterleavedPagingTests(TemporaryDatabaseFixture database)
     // the fully joined result (N1 dropped by the second join first), giving a silently wrong page.
     [Theory]
     [InlineData(MongoQueryProvider.Native, "WrappedSkipTake")]
-    [InlineData(MongoQueryProvider.DriverLinq, "WrappedSkipTake")]
     [InlineData(MongoQueryProvider.Native, "WrappedSkip")]
-    [InlineData(MongoQueryProvider.DriverLinq, "WrappedSkip")]
     [InlineData(MongoQueryProvider.Native, "WrappedTake")]
-    [InlineData(MongoQueryProvider.DriverLinq, "WrappedTake")]
     [InlineData(MongoQueryProvider.Native, "WrappedBothScopes")]
-    [InlineData(MongoQueryProvider.DriverLinq, "WrappedBothScopes")]
     [InlineData(MongoQueryProvider.Native, "ScalarLeaf")]
-    [InlineData(MongoQueryProvider.DriverLinq, "ScalarLeaf")]
     [InlineData(MongoQueryProvider.Native, "WrappedThenTrailingSelect")]
-    [InlineData(MongoQueryProvider.DriverLinq, "WrappedThenTrailingSelect")]
     [InlineData(MongoQueryProvider.Native, "LeftFirstJoinSkipTake")]
-    [InlineData(MongoQueryProvider.DriverLinq, "LeftFirstJoinSkipTake")]
     public void Paging_between_two_transparent_identifier_joins_matches_oracle(MongoQueryProvider mode, string shape)
     {
         using var db = Setup(mode);
@@ -204,7 +194,6 @@ public class Ef373InterleavedPagingTests(TemporaryDatabaseFixture database)
     // Aggregate terminal over an interleaved chain: TryBindAggregate confirms through the same gate.
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Count_over_paging_between_two_transparent_identifier_joins_matches_oracle(MongoQueryProvider mode)
     {
         using var db = Setup(mode);
@@ -280,7 +269,6 @@ public class Ef373InterleavedPagingTests(TemporaryDatabaseFixture database)
     // (an unsorted pipeline fails) and each fans out to 3 leaves (losing the join fails).
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Sort_between_two_joins_orders_the_rows_a_one_to_many_second_join_expands(MongoQueryProvider mode)
     {
         using var db = SetupFanOut(mode, out var spyLogger);

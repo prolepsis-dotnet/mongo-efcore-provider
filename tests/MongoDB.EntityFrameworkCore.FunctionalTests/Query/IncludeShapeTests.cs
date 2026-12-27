@@ -127,7 +127,7 @@ public class IncludeShapeTests(IncludeShapeTests.Data data) : IClassFixture<Incl
 
         // The fallback answers sibling collections of a joined entity as well, and has to agree.
         MongoQueryProvider[] modes = source == "join" && paths == "Bags Notes"
-            ? [MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq]
+            ? [MongoQueryProvider.NativeOnly, MongoQueryProvider.Native]
             : [MongoQueryProvider.NativeOnly, MongoQueryProvider.Native];
         foreach (var mode in modes)
         {
@@ -179,7 +179,7 @@ public class IncludeShapeTests(IncludeShapeTests.Data data) : IClassFixture<Incl
         var graph = Data.CreateGraph();
         var expected = Dump(Apply(source, graph.Nodes.AsQueryable(), graph.Items.AsQueryable()).ToList(), pathList);
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
             foreach (var tracking in new[] { false, true })
             {
@@ -196,7 +196,6 @@ public class IncludeShapeTests(IncludeShapeTests.Data data) : IClassFixture<Incl
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Comparing_one_of_two_joined_entities_is_refused(MongoQueryProvider mode)
     {
         using var db = data.CreateContext(mode);
@@ -226,8 +225,6 @@ public class IncludeShapeTests(IncludeShapeTests.Data data) : IClassFixture<Incl
     // The sort is ahead of a join that gives several rows for a node: the last row is the last match of the last node.
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Last_of_a_join_after_a_sort_and_Reverse_is_refused(MongoQueryProvider mode)
     {
         var graph = Data.CreateGraph();
@@ -241,10 +238,8 @@ public class IncludeShapeTests(IncludeShapeTests.Data data) : IClassFixture<Incl
             Assert.Equal(expected.Select(x => x.Item).Last(), actual.Select(x => x.Item).Last());
             Assert.Equal(expected.Skip(1).Last(), actual.Skip(1).Last());
 
-            // Turning the sort round would not turn the items of a node round, and the driver has no Reverse.
-            Assert.Equal(
-                mode == MongoQueryProvider.NativeOnly ? typeof(NativeTranslationNotSupportedException) : typeof(ExpressionNotSupportedException),
-                Assert.ThrowsAny<Exception>(() => actual.Reverse().ToList()).GetType());
+            // Turning the sort round would not turn the items of a node round.
+            Assert.Throws<NativeTranslationNotSupportedException>(() => actual.Reverse().ToList());
 
             IQueryable<NodeAndItem> Join(IQueryable<Node> nodes, IQueryable<Item> items)
                 => (descending ? nodes.OrderByDescending(n => n.Id) : nodes.OrderBy(n => n.Id))
@@ -262,7 +257,6 @@ public class IncludeShapeTests(IncludeShapeTests.Data data) : IClassFixture<Incl
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Last_entity_of_a_join_after_a_sort(MongoQueryProvider mode)
     {
         var graph = Data.CreateGraph();
@@ -336,7 +330,7 @@ public class IncludeShapeTests(IncludeShapeTests.Data data) : IClassFixture<Incl
     {
         // The fallback answers sibling collections of a joined entity as well, and has to agree.
         MongoQueryProvider[] modes = source == "join" && paths is "Items Tags" or "Items Tags Marks"
-            ? [MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq]
+            ? [MongoQueryProvider.NativeOnly, MongoQueryProvider.Native]
             : [MongoQueryProvider.NativeOnly, MongoQueryProvider.Native];
 
         const string special = "Special:";

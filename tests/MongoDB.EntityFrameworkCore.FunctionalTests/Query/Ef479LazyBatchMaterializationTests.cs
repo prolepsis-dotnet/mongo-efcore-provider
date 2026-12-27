@@ -80,7 +80,6 @@ public class Ef479LazyBatchMaterializationTests(TemporaryDatabaseFixture databas
 
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Take_one_of_a_tracked_include_tracks_only_that_row_and_its_related_entity(MongoQueryProvider mode)
     {
         using var db = Seed(mode);
@@ -94,7 +93,6 @@ public class Ef479LazyBatchMaterializationTests(TemporaryDatabaseFixture databas
 
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Tracked_include_resolves_a_shared_related_entity_to_one_instance(MongoQueryProvider mode)
     {
         using var db = Seed(mode);
@@ -112,7 +110,6 @@ public class Ef479LazyBatchMaterializationTests(TemporaryDatabaseFixture databas
 
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Tracked_query_returns_an_entity_that_is_already_tracked(MongoQueryProvider mode)
     {
         using var db = Seed(mode);
@@ -130,7 +127,6 @@ public class Ef479LazyBatchMaterializationTests(TemporaryDatabaseFixture databas
 
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Tracked_include_keeps_the_shadow_foreign_key_so_saving_does_not_clear_it(MongoQueryProvider mode)
     {
         using var db = Seed(mode);
@@ -151,7 +147,6 @@ public class Ef479LazyBatchMaterializationTests(TemporaryDatabaseFixture databas
 
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Tracked_query_marks_an_include_that_found_nothing_as_loaded(MongoQueryProvider mode)
     {
         using var db = Seed(mode);
@@ -165,7 +160,6 @@ public class Ef479LazyBatchMaterializationTests(TemporaryDatabaseFixture databas
 
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void No_tracking_include_tracks_nothing_but_sets_the_navigation(MongoQueryProvider mode)
     {
         using var db = Seed(mode);
@@ -178,7 +172,6 @@ public class Ef479LazyBatchMaterializationTests(TemporaryDatabaseFixture databas
 
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void No_tracking_with_identity_resolution_shares_the_related_entity_without_tracking_it(MongoQueryProvider mode)
     {
         using var db = Seed(mode);
@@ -195,7 +188,6 @@ public class Ef479LazyBatchMaterializationTests(TemporaryDatabaseFixture databas
 
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Take_one_of_an_owned_collection_tracks_only_that_row_and_its_owned_entities(MongoQueryProvider mode)
     {
         using var db = Seed(mode);
@@ -209,7 +201,6 @@ public class Ef479LazyBatchMaterializationTests(TemporaryDatabaseFixture databas
 
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Tracked_owned_collections_are_complete_when_every_row_is_read(MongoQueryProvider mode)
     {
         using var db = Seed(mode);
@@ -225,7 +216,6 @@ public class Ef479LazyBatchMaterializationTests(TemporaryDatabaseFixture databas
 
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Plain_tracked_rows_track_lazily_and_resolve_to_already_tracked_entities(MongoQueryProvider mode)
     {
         using var db = Seed(mode);
@@ -240,7 +230,6 @@ public class Ef479LazyBatchMaterializationTests(TemporaryDatabaseFixture databas
 
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Plain_tracked_rows_of_a_hierarchy_keep_their_concrete_types(MongoQueryProvider mode)
     {
         using var db = Seed(mode);
@@ -257,7 +246,6 @@ public class Ef479LazyBatchMaterializationTests(TemporaryDatabaseFixture databas
 
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Plain_tracked_rows_with_a_composite_key_resolve_to_already_tracked_entities(MongoQueryProvider mode)
     {
         using var db = Seed(mode);
@@ -271,7 +259,6 @@ public class Ef479LazyBatchMaterializationTests(TemporaryDatabaseFixture databas
 
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Plain_tracked_rows_with_a_converted_key_resolve_to_already_tracked_entities(MongoQueryProvider mode)
     {
         using var db = Seed(mode);

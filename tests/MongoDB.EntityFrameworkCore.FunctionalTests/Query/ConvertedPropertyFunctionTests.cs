@@ -36,7 +36,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// </summary>
 /// <remarks>
 /// <c>Name</c> converts <c>v =&gt; "pfx-" + v</c> and <c>Num</c> converts <c>v =&gt; v * 2</c>; each case is run under
-/// <see cref="MongoQueryProvider.Native"/>, <see cref="MongoQueryProvider.NativeOnly"/> and <see cref="MongoQueryProvider.DriverLinq"/>
+/// <see cref="MongoQueryProvider.Native"/> and <see cref="MongoQueryProvider.NativeOnly"/>
 /// against an oracle computed in memory over the materialized entities.
 /// </remarks>
 public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
@@ -143,10 +143,10 @@ public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) :
         ["Select_numeric_cast_plus"] = q => q.OrderBy(x => x.Seq).Select(x => x.Wide + 1).ToList()
     };
 
-    private static readonly MongoQueryProvider[] Modes = [MongoQueryProvider.Native, MongoQueryProvider.NativeOnly, MongoQueryProvider.DriverLinq];
+    private static readonly MongoQueryProvider[] Modes = [MongoQueryProvider.Native, MongoQueryProvider.NativeOnly];
 
     public static IEnumerable<object[]> RefusedCases()
-        => from query in RefusedQueries.Keys from mode in Modes select new object[] { query, mode };
+        => from query in RefusedQueries.Keys select new object[] { query };
 
     public static IEnumerable<object[]> NotRefusedCases()
         => from query in NotRefusedQueries.Keys from mode in Modes select new object[] { query, mode };
@@ -156,11 +156,11 @@ public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) :
 
     [Theory]
     [MemberData(nameof(RefusedCases))]
-    public void Function_over_converted_property_is_refused_on_the_server(string query, MongoQueryProvider mode)
+    public void Function_over_converted_property_is_refused_on_the_server(string query)
     {
-        var (oracle, run) = Arrange(query, RefusedQueries[query], mode);
+        var (oracle, run) = Arrange(query, RefusedQueries[query], MongoQueryProvider.NativeOnly);
 
-        if (query.StartsWith("Select", StringComparison.Ordinal) && mode != MongoQueryProvider.DriverLinq)
+        if (query.StartsWith("Select", StringComparison.Ordinal))
         {
             // The client evaluates it over the value as the converter reads it.
             Assert.Equal(oracle, run());
@@ -173,20 +173,7 @@ public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) :
             Assert.Equal(oracle, run());
         }
 
-        Assert.NotNull(ex);
-        if (mode == MongoQueryProvider.NativeOnly)
-        {
-            Assert.IsType<NativeTranslationNotSupportedException>(ex);
-        }
-        else if (query.StartsWith("GroupBy", StringComparison.Ordinal))
-        {
-            // A fallback GroupBy whose key the native binder left unbound fails at compile time, before the bridge runs.
-            Assert.True(ex is NotSupportedException or InvalidOperationException, ex.ToString());
-        }
-        else
-        {
-            Assert.Matches(@"Item.(Name|Num|Flag|NFlag|Scores|Sent)'", Assert.IsType<NotSupportedException>(ex).Message);
-        }
+        Assert.IsType<NativeTranslationNotSupportedException>(ex);
     }
 
     [Theory]

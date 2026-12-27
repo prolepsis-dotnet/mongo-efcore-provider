@@ -34,8 +34,6 @@ public class CompositeForeignKeyIncludeTests(TemporaryDatabaseFixture database) 
             { MongoQueryProvider.NativeOnly, false },
             { MongoQueryProvider.Native, true },
             { MongoQueryProvider.Native, false },
-            { MongoQueryProvider.DriverLinq, true },
-            { MongoQueryProvider.DriverLinq, false }
         };
 
     [Theory, MemberData(nameof(Modes))]
@@ -89,13 +87,10 @@ public class CompositeForeignKeyIncludeTests(TemporaryDatabaseFixture database) 
             db.Regions.Include(r => r.Shops.OrderByDescending(s => s.Id).Take(1)).ToList()
                 .Select(r => $"{r.Id}:{Ids(r.Shops.Select(s => s.Id))}").Order());
 
-        if (mode != MongoQueryProvider.DriverLinq)
-        {
-            using var filtered = CreateContext(mode, tracking);
-            Assert.Equal(["1:2", "2:3", "3:"],
-                filtered.Regions.Include(r => r.Shops.Where(s => s.Id > 1)).ToList()
-                    .Select(r => $"{r.Id}:{Ids(r.Shops.Select(s => s.Id))}").Order());
-        }
+        using var filtered = CreateContext(mode, tracking);
+        Assert.Equal(["1:2", "2:3", "3:"],
+            filtered.Regions.Include(r => r.Shops.Where(s => s.Id > 1)).ToList()
+                .Select(r => $"{r.Id}:{Ids(r.Shops.Select(s => s.Id))}").Order());
     }
 
     [Theory, MemberData(nameof(Modes))]
