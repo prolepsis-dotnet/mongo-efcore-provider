@@ -22,19 +22,26 @@ using System.Reflection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Query;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
+using MongoDB.EntityFrameworkCore.Query.Visitors;
+using static MongoDB.EntityFrameworkCore.Query.Visitors.MongoEFToLinqTranslatingExpressionVisitor;
 
-namespace MongoDB.EntityFrameworkCore.Query.Visitors;
+namespace MongoDB.EntityFrameworkCore.Query;
 
-// EF-337: the driver compares, sorts and reduces a property's stored BSON, so over a value-converted or non-default-represented property
+// EF-337: the server compares, sorts and reduces a property's stored BSON, so over a value-converted or non-default-represented property
 // a relational comparison, OrderBy/ThenBy key or Sum/Min/Max/Average silently answers on the stored form ("9" > "100", $sum of strings is 0).
-// The native translator declines these shapes, which only moves them here, so this path refuses them loudly. The property tests are
+// The native translator declines these shapes. The driver-LINQ translator refuses them with the messages made here, and so does
+// a refusal under NativeOnly (Find). The property tests are
 // StoredOrdering.PreservesClrOrdering and PreservesClrOrderingForAggregateAndSort, shared with the native declines. Equality is exact
 // whatever the storage and is left alone.
 //
 // The whole key/operand is walked (casts, ??, ?:, arithmetic, members of a projected element, g.Key back to the GroupBy key selector,
 // Concat/Union sources). A construct the walk can't classify is refused when the query reads any such property, so an unknown shape never passes.
-internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor
+/// <remarks>
+/// <paramref name="readStoredForm"/> is set for a bulk update, which reads a number stored as a string as that string.
+/// </remarks>
+internal sealed class StoredFormRefusals(IModel model, bool readStoredForm)
 {
     private enum StoredOrderingUse
     {
@@ -54,10 +61,101 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor
     // The captured query being translated (and its rewritten form); scanned when a key/operand can't be classified.
     private Expression[] _storedOrderingQueryRoots = [];
 
-    private void SetStoredOrderingQueryRoots(params Expression?[] roots)
+    public void SetQueryRoots(params Expression?[] roots)
     {
         _storedOrderingQueryRoots = roots.OfType<Expression>().Distinct().ToArray();
         _storedOrderingParameterSources = null;
+    }
+
+    /// <summary>
+    /// Why the server can't run <paramref name="query"/> over the stored form of a property it reads, or <see langword="null"/>
+    /// if this isn't why. For wording a refusal that has already been decided.
+    /// </summary>
+    public static string? Find(IModel model, Expression query)
+    {
+        var refusals = new StoredFormRefusals(model, readStoredForm: false);
+        refusals.SetQueryRoots(query);
+        try
+        {
+            new Scanner(refusals).Visit(query);
+            return null;
+        }
+        catch (NotSupportedException exception)
+        {
+            return exception.Message;
+        }
+    }
+
+    private sealed class Scanner(StoredFormRefusals refusals) : System.Linq.Expressions.ExpressionVisitor
+    {
+        // In the lambda of a Select over the query itself, whose functions the shaper may evaluate on the client.
+        private bool _mayRunOnClient;
+
+        protected override Expression VisitExtension(Expression node)
+            => node;
+
+        protected override Expression VisitBinary(BinaryExpression node)
+        {
+            refusals.ThrowIfRelationalComparisonOverStoredOrdering(node);
+            CheckComputed(node);
+            return base.VisitBinary(node);
+        }
+
+        protected override Expression VisitUnary(UnaryExpression node)
+        {
+            CheckComputed(node);
+            return base.VisitUnary(node);
+        }
+
+        protected override Expression VisitMember(MemberExpression node)
+        {
+            CheckComputed(node);
+            return base.VisitMember(node);
+        }
+
+        protected override Expression VisitConditional(ConditionalExpression node)
+        {
+            CheckComputed(node);
+            return base.VisitConditional(node);
+        }
+
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+        {
+            refusals.ThrowIfOrderingOrAggregateOverStoredOrdering(node);
+            CheckComputed(node);
+            if (node.Method.DeclaringType != typeof(Queryable)
+                || node.Method.Name != nameof(Queryable.Select)
+                || !IsQuery(node.Arguments[0]))
+            {
+                return base.VisitMethodCall(node);
+            }
+
+            Visit(node.Arguments[0]);
+            var outer = _mayRunOnClient;
+            _mayRunOnClient = true;
+            Visit(node.Arguments[1]);
+            _mayRunOnClient = outer;
+            return node;
+        }
+
+        private void CheckComputed(Expression node)
+        {
+            if (!_mayRunOnClient)
+            {
+                refusals.ThrowIfComputedFromStoredValue(node);
+            }
+        }
+
+        // The chain of operators over the DbSet, as opposed to a collection inside an entity.
+        private static bool IsQuery(Expression expression)
+        {
+            while (expression is MethodCallExpression { Arguments: [var source, ..] })
+            {
+                expression = source;
+            }
+
+            return expression is EntityQueryRootExpression;
+        }
     }
 
     private static bool IsRelationalOperator(ExpressionType nodeType)
@@ -65,7 +163,7 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor
             or ExpressionType.GreaterThan or ExpressionType.GreaterThanOrEqual;
 
     // x.P > v (either side, any computed operand), and string.Compare(x.P, v) > 0 / x.P.CompareTo(v) > 0.
-    private void ThrowIfRelationalComparisonOverStoredOrdering(BinaryExpression node)
+    public void ThrowIfRelationalComparisonOverStoredOrdering(BinaryExpression node)
     {
         if (!IsRelationalOperator(node.NodeType))
         {
@@ -110,7 +208,7 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor
 
     // OrderBy/ThenBy keys, Sum/Min/Max/Average/MinBy/MaxBy selectors (Queryable or Enumerable, including the
     // selector-less forms, which reduce the source's element).
-    private void ThrowIfOrderingOrAggregateOverStoredOrdering(MethodCallExpression node)
+    public void ThrowIfOrderingOrAggregateOverStoredOrdering(MethodCallExpression node)
     {
         if (!IsQueryableOrEnumerable(node.Method))
         {
@@ -209,7 +307,7 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor
     private bool PreservesStoredOrdering(IProperty property, StoredOrderingUse use, bool allowDeclared)
     {
         // The $convert read is wired for entity properties only: a complex leaf is compared in its stored form, so it keeps the refusal.
-        if (!ReadStoredForm && property.DeclaringType is not IComplexType && StoredValueConversion.RequiresConversion(property))
+        if (!readStoredForm && property.DeclaringType is not IComplexType && StoredValueConversion.RequiresConversion(property))
         {
             return true;
         }
@@ -230,7 +328,7 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor
     // EF-465: a member, method or operator the server computes from a property's stored value (x.Name.Length, x.Name.Contains("x"),
     // x.Num % 2, Math.Abs(x.Num)). Reading the property itself, equality, `in` lists and ??/?: pass-throughs are exact and left alone.
     // Called for every node of the query as it is visited; the walker resolves each value operand through projections and g.Key.
-    private void ThrowIfComputedFromStoredValue(Expression node)
+    public void ThrowIfComputedFromStoredValue(Expression node)
     {
         ThrowIfStoredDifferently(node);
 
@@ -432,12 +530,12 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor
 
     // A mapped scalar property `name` of an entity type with this CLR type, or null.
     private IEnumerable<IProperty> FindMappedProperties(Type ownerType, string name)
-        => _queryContext.Context.Model.FindEntityTypes(ownerType)
+        => model.FindEntityTypes(ownerType)
             .Select(t => t.FindProperty(name))
             .OfType<IProperty>();
 
     private bool IsMappedEntityType(Type type)
-        => _queryContext.Context.Model.FindEntityTypes(type).Any();
+        => model.FindEntityTypes(type).Any();
 
     // A mapped scalar property `name` read through a chain of single complex-property hops over an entity
     // (`c.Address.City`, `c.Address.Location.Lat`), or empty when `memberOwner` is not such a chain. The leaf of a complex
@@ -451,7 +549,7 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor
     // entity, or a value that is an ELEMENT of a complex collection (a lambda parameter ranging over `c.Lines`, resolved
     // through ParameterSources), or a hop below such an element; empty otherwise. A complex collection itself is an array,
     // whose elements are reached by an operator, not a hop.
-    private IReadOnlyList<IComplexType> FindComplexHopTypes(Expression expression)
+    internal IReadOnlyList<IComplexType> FindComplexHopTypes(Expression expression)
     {
         string hopName;
         Expression hopOwner;
@@ -482,7 +580,7 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor
         // A downcast receiver (`((Cat)a).Vet`) resolves against the cast type, which declares the member.
         var ownerType = MemberOwnerType.Of(hopOwner);
         IEnumerable<ITypeBase> owners = IsMappedEntityType(ownerType)
-            ? _queryContext.Context.Model.FindEntityTypes(ownerType)
+            ? model.FindEntityTypes(ownerType)
             : FindComplexHopTypes(hopOwner);
 
         return owners
@@ -502,7 +600,7 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor
 
         var ownerType = MemberOwnerType.Of(owner);
         IEnumerable<ITypeBase> owners = IsMappedEntityType(ownerType)
-            ? _queryContext.Context.Model.FindEntityTypes(ownerType)
+            ? model.FindEntityTypes(ownerType)
             : FindComplexHopTypes(owner);
 
         return owners
@@ -701,7 +799,7 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor
     /// type's constructor argument, a member-init assignment, or a <c>GroupBy</c>'s key selector for <c>Key</c>.
     /// <paramref name="definition"/> is matched as given (it does not strip converts).
     /// </summary>
-    private static bool TryResolveConstructedMember(
+    internal static bool TryResolveConstructedMember(
         Expression definition, string name, [NotNullWhen(true)] out Expression? memberValue)
     {
         switch (definition)
@@ -733,7 +831,7 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor
     /// when its own call is visited) aren't descended into.
     /// </summary>
     private sealed class StoredOrderingWalker(
-        MongoEFToLinqTranslatingExpressionVisitor owner, StoredOrderingUse use, string operation, bool allowDeclared = true)
+        StoredFormRefusals owner, StoredOrderingUse use, string operation, bool allowDeclared = true)
     {
         private readonly HashSet<Expression> _visiting = new(ReferenceEqualityComparer.Instance);
 
@@ -1267,7 +1365,7 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor
 
     // Any mapped property that can reach a tree whose stored ordering differs for `use`: read in the tree, or in the
     // bound source of a lambda parameter used in it (the whole query for an unbound non-entity parameter).
-    private sealed class StoredOrderingPropertyFinder(MongoEFToLinqTranslatingExpressionVisitor owner, StoredOrderingUse use)
+    private sealed class StoredOrderingPropertyFinder(StoredFormRefusals owner, StoredOrderingUse use)
         : System.Linq.Expressions.ExpressionVisitor
     {
         private readonly HashSet<ParameterExpression> _followed = [];

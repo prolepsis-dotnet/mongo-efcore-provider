@@ -218,7 +218,7 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor
         }
     }
 
-    private static LambdaExpression? UnwrapLambda(Expression expression)
+    internal static LambdaExpression? UnwrapLambda(Expression expression)
         => expression switch
         {
             UnaryExpression { NodeType: ExpressionType.Quote, Operand: LambdaExpression quoted } => quoted,
@@ -333,7 +333,7 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor
                     return null;
 
                 case var construction when construction is NewExpression or MemberInitExpression:
-                    return TryResolveConstructedMember(construction, member.Member.Name, out var memberValue)
+                    return StoredFormRefusals.TryResolveConstructedMember(construction, member.Member.Name, out var memberValue)
                         ? memberValue
                         : null;
 
