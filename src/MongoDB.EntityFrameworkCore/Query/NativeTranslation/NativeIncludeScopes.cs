@@ -54,6 +54,9 @@ internal sealed class NativeIncludeScopes(IEntityType elementType)
         /// <summary>The join as a <c>$lookup</c>, whose alias is at the root of the element's document.</summary>
         public LookupExpression Lookup { get; } = lookup;
 
+        /// <summary>Whether an element can lack it, because its join is left-outer.</summary>
+        public bool IsOptional => isOptional;
+
         /// <summary>The reference this one is read from, or <see langword="null"/> if that is the element.</summary>
         public JoinedReference? Parent { get; } = parent;
 
@@ -80,6 +83,44 @@ internal sealed class NativeIncludeScopes(IEntityType elementType)
         var body = visitor.Visit(lambda.Body);
         references = visitor.References;
         return visitor.IsUnresolved ? null : body;
+    }
+
+    /// <summary>
+    /// Translates <paramref name="filter"/>, a filter on the included collection that ranges over <paramref name="source"/>, to the predicate
+    /// of a <c>$match</c> in its <c>$lookup</c>'s sub-pipeline, or returns <see langword="null"/>. Marks the references it reads. The caller
+    /// must have ruled out a filter that reads the including entity: it would be taken for the element.
+    /// </summary>
+    /// <remarks>
+    /// The translator is the one a <c>Where</c> on the query root uses, over the element and its joined references, so a predicate means the
+    /// same in an <c>Include</c> and in its query filter at the root (#183). Don't add rules here.
+    /// </remarks>
+    public MongoExpression? TranslateFilter(LambdaExpression filter, Expression source)
+    {
+        if (Rewrite(filter, source, out var references) is not { } body)
+        {
+            return null;
+        }
+
+        var translator = references.Count == 0
+            ? new MongoExpressionTranslator(ElementType, Element)
+            : new MongoExpressionTranslator(
+            [
+                new MongoExpressionTranslator.JoinedScope(Element, ElementType, Path: null, MayBeMissing: false),
+                .. references.Select(r => new MongoExpressionTranslator.JoinedScope(
+                    r.Parameter, r.Lookup.TargetEntityType, r.Lookup.As, r.IsOptional))
+            ]);
+
+        if (!translator.TryTranslate(body, out var result))
+        {
+            return null;
+        }
+
+        foreach (var reference in references)
+        {
+            reference.MarkRead();
+        }
+
+        return result;
     }
 
     /// <summary>
