@@ -338,7 +338,8 @@ internal static class NativeCardinalityBinder
                     return false;
 
                 operand = new MongoElementRefExpression(
-                    flattened.Alias, flattened.Expression.Type, valueProperty: flattenedProperty, throwsOnNull: flattened.ThrowsOnNull);
+                    flattened.Alias, flattened.Expression.Type, valueProperty: flattenedProperty, throwsOnNull: flattened.ThrowsOnNull,
+                    isTimeOfDay: MongoDatePartExpression.IsTimeOfDay(flattened.Expression));
             }
             else if (selector is null && bareSourceProjection is { } bareSource)
             {
@@ -370,6 +371,12 @@ internal static class NativeCardinalityBinder
             // TryTranslateValue accepts member access, widening/nullable Converts and numeric arithmetic and rejects anything not value-preserving.
             else if (selector is null)
                 return false;
+            // `Max(r => r.Key)` over a TimeOfDay computed by an earlier stage.
+            else if (op is MongoAggregateOperator.Min or MongoAggregateOperator.Max
+                     && translator.TryTranslateClockTicks(selector.Body) is MongoElementRefExpression { IsTimeOfDay: true } timeOfDay)
+            {
+                operand = timeOfDay;
+            }
             else if (!translator.TryTranslateValue(selector.Body, out operand))
             {
                 // A value-converted / represented field TryTranslateValue declines still reduces correctly when its stored value preserves the CLR answer.

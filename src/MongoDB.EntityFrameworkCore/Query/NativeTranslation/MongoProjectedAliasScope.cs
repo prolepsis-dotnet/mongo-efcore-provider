@@ -144,7 +144,8 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
             var partName = ownerPart is null ? name : ownerPart + "." + name;
             return Operands[0].Grouping?.Key.FirstOrDefault(part => part.Name == partName) is { } key
                 ? new MongoElementRefExpression(
-                    "_id." + partName, node.Type, valueProperty: NativeGroupByBinder.ValuePropertyOf(key.FieldRef, node.Type), throwsOnNull: key.ThrowsOnNull)
+                    "_id." + partName, node.Type, valueProperty: NativeGroupByBinder.ValuePropertyOf(key.FieldRef, node.Type), throwsOnNull: key.ThrowsOnNull,
+                    isTimeOfDay: MongoDatePartExpression.IsTimeOfDay(key.FieldRef))
                 : null;
         }
     }
