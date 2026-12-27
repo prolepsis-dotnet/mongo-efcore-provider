@@ -89,7 +89,7 @@ public class NativeStreamingSingleResultTests(TemporaryDatabaseFixture database)
         => o == null ? "<null>" : $"{o.Id}:{o.Code}:{o.Shipping?.Carrier ?? "-"}:[{string.Join(",", o.Lines.Select(l => l.Sku))}]";
 
     [Fact]
-    public void Single_result_entity_queries_match_driver_linq()
+    public void Single_result_entity_queries_return_the_seeded_rows()
     {
         var collection = SeedOrders();
 
@@ -116,7 +116,7 @@ public class NativeStreamingSingleResultTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Single_result_projections_match_driver_linq()
+    public void Single_result_projections_return_the_seeded_values()
     {
         var collection = SeedOrders();
 
@@ -146,7 +146,7 @@ public class NativeStreamingSingleResultTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedOrders();
 
-        foreach (var mode in new[] { MongoQueryProvider.DriverLinq, MongoQueryProvider.Native })
+        foreach (var mode in new[] { MongoQueryProvider.Native })
         {
             using var db = CreateContext(collection, mode, OrderModel);
 

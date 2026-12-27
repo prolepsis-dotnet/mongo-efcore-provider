@@ -32,12 +32,12 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <c>MongoProjectionBindingExpressionVisitor.Visit</c> and <c>MongoProjectionBindingRemovingExpressionVisitor</c>.
 /// </summary>
 /// <remarks>
-/// Every shape runs in all three <see cref="MongoQueryProvider"/>s. The native leaf erases the
+/// Every shape runs under <c>Native</c> and <c>NativeOnly</c>. The native leaf erases the
 /// <see cref="System.Linq.Enumerable"/> call from the shaper, which is what
 /// <c>ProjectionAnalyzer.UntranslatableProjectionFinder</c> looks for to keep this shape away from the driver's
 /// LINQ push-down. If the leaf forgets to announce itself
-/// (<c>MongoSelectDefinition.HasStringSequenceProjectionLeaf</c>), only the <see cref="MongoQueryProvider.DriverLinq"/>
-/// and mixed-shaper legs regress.
+/// (<c>MongoSelectDefinition.HasStringSequenceProjectionLeaf</c>), only the mixed-shaper
+/// legs regress.
 /// </remarks>
 public class NativeStringSequenceProjectionTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -55,7 +55,7 @@ public class NativeStringSequenceProjectionTests(TemporaryDatabaseFixture databa
     ];
 
     private static readonly MongoQueryProvider[] AllModes =
-        [MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq];
+        [MongoQueryProvider.NativeOnly, MongoQueryProvider.Native];
 
     [Fact]
     public void Wrapped_AsEnumerable_over_string_projection_goes_native()

@@ -57,7 +57,6 @@ public class VectorSearchDerivedRootTests(AtlasTemporaryDatabaseFixture database
     }
 
     [AtlasTheory]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.NativeOnly)]
     public void Vector_search_over_derived_root_is_scoped(MongoQueryProvider mode)

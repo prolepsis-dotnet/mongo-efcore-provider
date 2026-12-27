@@ -101,7 +101,7 @@ public class ReferencedCollectionCorrelationTests(TemporaryDatabaseFixture datab
     private void AssertAnswersOrRefuses(Func<Ctx, List<string>> query, List<string> expected, bool mustNotRefuse)
     {
         var names = Seed();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
             using var db = Create(names, mode);
             List<string>? rows = null;

@@ -201,7 +201,7 @@ public class NativeStreamingHierarchyTests(TemporaryDatabaseFixture database)
         var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
         raw.UpdateOne(Builders<BsonDocument>.Filter.Eq("_id", 5), Builders<BsonDocument>.Update.Unset("Breed"));
 
-        foreach (var mode in new[] { MongoQueryProvider.DriverLinq, MongoQueryProvider.Native })
+        foreach (var mode in new[] { MongoQueryProvider.Native })
         {
             using var db = CreateContext(collection, mode, AnimalModel);
 
@@ -404,7 +404,7 @@ public class NativeStreamingHierarchyTests(TemporaryDatabaseFixture database)
         var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
         raw.UpdateOne(Builders<BsonDocument>.Filter.Eq("_id", 2), Builders<BsonDocument>.Update.Unset("Bed"));
 
-        foreach (var mode in new[] { MongoQueryProvider.DriverLinq, MongoQueryProvider.Native })
+        foreach (var mode in new[] { MongoQueryProvider.Native })
         {
             using var db = CreateContext(collection, mode, mb =>
             {

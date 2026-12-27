@@ -437,7 +437,7 @@ public class ObjectsOfReferencesTests(TemporaryDatabaseFixture database) : IClas
         var suffix = Seed();
 
         Assert.Multiple(
-            new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq }.Select(mode => (Action)(() =>
+            new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native }.Select(mode => (Action)(() =>
             {
                 using var db = Create(mode, suffix);
                 Assert.Equal([mode.ToString(), .. expected(orders, customers)], [mode.ToString(), .. query(db)]);

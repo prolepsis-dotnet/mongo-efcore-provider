@@ -141,7 +141,7 @@ public class NativeStreamingCompositeKeyTests(TemporaryDatabaseFixture database)
         var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
         raw.InsertOne(new BsonDocument { { "_id", new BsonDocument { { "Region", "xx" } } }, { "Customer", "dan" } });
 
-        foreach (var mode in new[] { MongoQueryProvider.DriverLinq, MongoQueryProvider.Native })
+        foreach (var mode in new[] { MongoQueryProvider.Native })
         {
             using var db = CreateContext(collection, mode, InvoiceModel);
             Assert.Throws<InvalidOperationException>(() => db.Entities.AsNoTracking().Where(i => i.Customer == "dan").ToList());

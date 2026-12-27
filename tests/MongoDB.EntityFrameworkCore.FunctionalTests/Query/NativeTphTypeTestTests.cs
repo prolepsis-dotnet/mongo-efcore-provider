@@ -156,8 +156,7 @@ public class NativeTphTypeTestTests(TemporaryDatabaseFixture database) : IClassF
         var collection = Seed("real");
         using var db = Create(collection, MongoQueryProvider.NativeOnly, "real");
 
-        // EF-202: driver-LINQ narrows on discriminator presence rather than the comparison type, so it would answer
-        // every row.
+        // EF-202: narrowing on discriminator presence rather than the comparison type would answer every row.
         Assert.Empty(db.Entities.Where(e => e.GetType() == typeof(Unrelated)).ToList());
         Assert.Equal(7, db.Entities.Count(e => e.GetType() != typeof(Unrelated)));
     }
@@ -188,7 +187,7 @@ public class NativeTphTypeTestTests(TemporaryDatabaseFixture database) : IClassF
     {
         var name = TemporaryDatabaseFixtureBase.CreateCollectionName("tph" + mapping) + Guid.NewGuid().ToString("N")[..8];
         var collection = database.OpenCollection<Base>(name);
-        using var db = Create(collection, MongoQueryProvider.DriverLinq, mapping);
+        using var db = Create(collection, MongoQueryProvider.NativeOnly, mapping);
         db.AddRange(
             new Base { Label = "b" },
             new Customer { Label = "c1", CustomerName = "x" },
