@@ -866,11 +866,12 @@ internal static partial class MongoAggregationExpressionRenderer
     private static BsonValue RenderLiteralRegexAsExpr(MongoRegexExpression regex, BsonValue field, PlaceholderTable placeholders)
     {
         var options = MongoRegexPatternBuilder.GetOptions(regex);
+        var (kind, negated) = MongoRegexPatternBuilder.Polarity(regex);
         BsonValue regexValue = regex.Term switch
         {
             MongoConstantExpression { Value: string literal } => new BsonRegularExpression(
-                MongoRegexPatternBuilder.BuildPattern(literal, regex.Kind), options),
-            MongoParameterExpression parameter => RenderRegexParameter(parameter, regex.Kind, options, placeholders),
+                MongoRegexPatternBuilder.BuildPattern(literal, kind), options),
+            MongoParameterExpression parameter => RenderRegexParameter(parameter, kind, options, placeholders),
             _ => throw new NativeTranslationNotSupportedException(
                 $"MongoAggregationExpressionRenderer cannot render a field-to-field {nameof(MongoRegexKind)}."
                 + $"{nameof(MongoRegexKind.Exact)} term.")
@@ -892,7 +893,7 @@ internal static partial class MongoAggregationExpressionRenderer
             });
         }
 
-        return NotIf(regex.Negated, test);
+        return NotIf(negated, test);
     }
 
     private static BsonValue RenderRegexParameter(

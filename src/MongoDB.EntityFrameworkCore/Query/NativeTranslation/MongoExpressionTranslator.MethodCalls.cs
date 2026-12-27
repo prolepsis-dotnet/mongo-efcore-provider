@@ -1120,8 +1120,43 @@ internal sealed partial class MongoExpressionTranslator
         }
     }
 
-    // Integral receivers only: $toString formats floating-point, decimal, bool and date differently from .NET.
-    private static bool TryMatchIntegralToString(Expression node, [NotNullWhen(true)] out Expression? receiver)
+    /// <summary>
+    /// Whether a final <c>Select</c> should compute this on the client, where the server would not answer as .NET does: <c>ToString()</c>
+    /// of a number that isn't a whole one, or of a Guid (the server's own format; a Guid only from MongoDB 8.0), and a test of a string's
+    /// first character (no match for an empty string, which .NET throws on). A filter, a sort or a bulk write has to use the server's.
+    /// </summary>
+    internal static bool BelongsOnClientInSelect(Expression expression)
+    {
+        var finder = new ClientInSelectFinder();
+        finder.Visit(expression);
+        return finder.Found;
+    }
+
+    private sealed class ClientInSelectFinder : System.Linq.Expressions.ExpressionVisitor
+    {
+        public bool Found { get; private set; }
+
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+        {
+            Found |= TryMatchServerTextToString(node, out var receiver) && !IsIntegerType(receiver.Type);
+            return base.VisitMethodCall(node);
+        }
+
+        protected override Expression VisitBinary(BinaryExpression node)
+        {
+            Found |= node.NodeType is ExpressionType.Equal or ExpressionType.NotEqual
+                     && (TryMatchFirstCharacter(node.Left, out _) || TryMatchFirstCharacter(node.Right, out _));
+            return base.VisitBinary(node);
+        }
+
+        // EF's own nodes can't be walked into, and hold no call of the query's.
+        protected override Expression VisitExtension(Expression node)
+            => node;
+    }
+
+    // Numbers and Guids. A server's format for a number is its own (`1e+16`, and a float as the double it is stored as), which is accepted.
+    // Its text for a bool, an enum, a char or a date is another value altogether. A Guid needs MongoDB 8.0; an older server rejects it.
+    private static bool TryMatchServerTextToString(Expression node, [NotNullWhen(true)] out Expression? receiver)
     {
         receiver = null;
         if (node is not MethodCallExpression { Method.Name: nameof(ToString), Object: { } obj, Arguments.Count: 0 })
@@ -1132,7 +1167,7 @@ internal sealed partial class MongoExpressionTranslator
         // A non-default serialization declines at the call site (AllFieldsDefaultSerialized).
         // IsIntegerType unwraps Nullable<T>, so a nullable receiver is declined explicitly.
         var type = obj.Type;
-        if (type.IsNullableValueType() || !IsIntegerType(type))
+        if (type.IsNullableValueType() || !(IsNumericType(type) || type == typeof(Guid)))
             return false;
 
         receiver = obj;

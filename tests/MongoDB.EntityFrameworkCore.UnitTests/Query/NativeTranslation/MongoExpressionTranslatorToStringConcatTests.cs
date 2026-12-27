@@ -50,11 +50,12 @@ public class MongoExpressionTranslatorToStringConcatTests
     }
 
     [Fact]
-    public void Double_ToString_declines()
+    public void Double_ToString_translates_to_toString_convert()
     {
         Expression<Func<Widget, string>> selector = w => w.Ratio.ToString();
 
-        Assert.False(BuildTranslator().TryTranslateValue(selector.Body, out _));
+        Assert.True(BuildTranslator().TryTranslateValue(selector.Body, out var result));
+        Assert.Equal(typeof(string), Assert.IsType<MongoConvertExpression>(result).Type);
     }
 
     [Fact]

@@ -49,6 +49,17 @@ internal enum MongoRegexKind
     /// pattern matches nothing (.NET would throw).
     /// </summary>
     Pattern,
+
+    /// <summary>
+    /// The first character is the one-character term (<c>s[0] == 'a'</c>). Negated, it is another character
+    /// (<see cref="OtherFirstCharacter"/>), so an empty or missing string, which has none, matches neither.
+    /// </summary>
+    FirstCharacter,
+
+    /// <summary>
+    /// The pattern of a negated <see cref="FirstCharacter"/>. Only <c>MongoRegexPatternBuilder.Polarity</c> makes it, for rendering.
+    /// </summary>
+    OtherFirstCharacter,
 }
 
 /// <summary>A string prefix/suffix/substring/pattern test of a field against a term, optionally negated.</summary>
