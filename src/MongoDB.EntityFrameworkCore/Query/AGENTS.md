@@ -255,8 +255,8 @@ Scope, joins, grouping:
   `$limit 1` + `_id` sub-pipeline, and a lookup both read is count-shaped. Every reader of the array that needs elements (Include, `Sum`/`Min`/`Max`/`Average`, `MinBy`/`MaxBy`,
   `Any(pred)`, a projected list) must record `ReferencedUse.Array` or register through `AddLookup` (which sets `IsReadAsArray` and points a dropped duplicate at
   the survivor via `MergedInto`); a reader that forgets reads `[{n}]` as its elements. Uses are recorded in `PendingProjectionStaging.LookupUses` and applied at
-  commit, never on a lookup an earlier operator registered. Negation of a lookup size comparison does not depend on the query dialect (`IsNegatable`): a
-  count-shaped lookup has no `$exists` form and renders through `$expr`.
+  commit, never on a lookup an earlier operator registered. Negation of a size comparison does not depend on the query dialect (`IsNegatable`): one with
+  no `$exists` form renders through `$expr`.
 - **Lookups no shaper reads do not block streaming** (`IsUnreadLookup`): an explicit join (`ForceUnwind`) whose navigation the shaper does not include, the
   array behind a `Count` (`IsBareCountSizeSource`; count- or presence-shaped, see above) and a correlated keyed array only a predicate uses. A join lookup whose navigation IS included
   (two ThenIncludes through one type: `_lookup_Leaf`, `_lookup_Leaf_1`) is not skipped, because the reader would fill both branches from one array. A
@@ -588,6 +588,9 @@ Rendering (null/missing/dialect semantics):
 - **The aggregation dialect orders null/missing below every value**, so bare `$lt`/`$lte` (or `$gt`/`$gte` vs null) answer
   true where C# answers false. The renderer conjoins `$gt: [<lower side>, null]` when `MayBeNull`. Non-nullable values
   that may be *missing* (unmatched left-join side) get no guard; conditions over them decline.
+- **A count comparison is inverted only against a value that can't be null** (`IsInvertibleSizeComparison`), and `$not`-wrapped otherwise
+  (#365). In an element predicate, one with no query-dialect form makes the quantifier a `MongoQuantifierExpression` instead of `$elemMatch`
+  (`ComparesCountOutsideQueryDialect`): a decline there leaves it to driver LINQ, where `Count > null` matches everything (#371).
 - **`$expr` inside `$elemMatch` is a hard server error**; reject at `IsQueryDialectRenderable`. `$size` on a missing/null
   array also errors: `$ifNull` around `$size`/`$filter` is mandatory.
 - **Relational comparisons, sort keys and aggregates run on the stored form**: over a converted or non-default-represented

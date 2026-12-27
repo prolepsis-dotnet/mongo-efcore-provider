@@ -286,10 +286,6 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
         => NativeModeAssert.NativeAndParity(mode => RunTitles(collection, query, mode));
 
-    private List<string> AssertDeclinesCleanly(
-        TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
-        => NativeModeAssert.DeclinesCleanly(mode => RunTitles(collection, query, mode));
-
     private List<string> AssertNativeOnlyMatches(
         TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
         => RunTitles(collection, query, MongoQueryProvider.NativeOnly);
@@ -777,32 +773,28 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
     }
 
     [Fact]
-    public void A_parameterized_count_inside_a_quantifier_declines_and_falls_back_to_correct_rows()
+    public void A_parameterized_count_inside_a_quantifier_goes_native()
     {
-        // $expr is a server error inside $elemMatch, so the parameterized tier must decline there;
-        // IsQueryDialectRenderable handles it.
+        // $expr is a server error inside $elemMatch, so the element predicate renders in the aggregation dialect.
         var collection = Seed(
-            nameof(A_parameterized_count_inside_a_quantifier_declines_and_falls_back_to_correct_rows),
+            nameof(A_parameterized_count_inside_a_quantifier_goes_native),
             Row("few", new BsonArray { PostWithComments("a", 1) }),
             Row("many", new BsonArray { PostWithComments("a", 3) }));
         var threshold = 2;
 
-        var titles = AssertDeclinesCleanly(
+        var titles = AssertNativeAndParity(
             collection, q => q.Where(b => b.Posts.Any(p => p.Comments.Count > threshold)));
 
         Assert.Equal(new[] { "many" }, titles);
     }
 
     [Fact]
-    public void A_negated_parameterized_count_declines_and_falls_back_to_correct_rows()
+    public void A_negated_parameterized_count_goes_native()
     {
-        // Accepted asymmetry: Count <= @param is native, but !(Count > @param) declines because the negator requires
-        // query-dialect renderability. A coverage gap, not a correctness one.
-        var collection = SeedWellFormed(
-            nameof(A_negated_parameterized_count_declines_and_falls_back_to_correct_rows));
+        var collection = SeedWellFormed(nameof(A_negated_parameterized_count_goes_native));
         var threshold = 1;
 
-        var titles = AssertDeclinesCleanly(collection, q => q.Where(b => !(b.Posts.Count > threshold)));
+        var titles = AssertNativeAndParity(collection, q => q.Where(b => !(b.Posts.Count > threshold)));
 
         Assert.Equal(new[] { "len0", "len1" }, titles);
     }

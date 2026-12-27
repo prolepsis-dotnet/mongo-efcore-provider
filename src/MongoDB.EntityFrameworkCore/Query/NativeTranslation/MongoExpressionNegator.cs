@@ -109,17 +109,16 @@ internal static class MongoExpressionNegator
         return TryNegateCore(node, out negated, inAggregationContext: false);
     }
 
-    // A size comparison over a $lookup is inverted, never wrapped, and the complement of an integer comparison is exact in either dialect,
-    // so it is negatable even where it has no query-dialect form (a count-shaped lookup renders through $expr). Decided here rather than by
-    // IsQueryDialectRenderable, whose answer for such a lookup can change after the comparison is translated. An owned array's size keeps
-    // the query-dialect gate.
+    // A comparison that reads a count renders in one dialect or the other whatever it compares with, so its negation (and that of its
+    // $not, which a root All meets) is decided here rather than by IsQueryDialectRenderable. For a $lookup that answer can change after
+    // the comparison is translated.
     private static bool IsNegatable(MongoExpression node)
         => node switch
         {
             MongoBinaryExpression { Operator: MongoBinaryOperator.AndAlso or MongoBinaryOperator.OrElse } junction
                 => IsNegatable(junction.Left) && IsNegatable(junction.Right),
-            MongoBinaryExpression { Left: MongoSizeExpression { CountSource: not null } } sizeComparison
-                => IsInvertibleSizeComparison(sizeComparison),
+            MongoBinaryExpression { IsComparison: true } or MongoUnaryExpression when ReadsCount(node)
+                => MongoAggregationExpressionRenderer.CanRender(node),
             // Only the aggregation dialect reads the clock. Its comparisons answer true or false, so a $not is their complement.
             MongoBinaryExpression { IsComparison: true } or MongoQuantifierExpression when MongoClockExpression.IsReadBy(node)
                 => MongoAggregationExpressionRenderer.CanRender(node),
@@ -128,9 +127,13 @@ internal static class MongoExpressionNegator
             _ => MongoQueryLanguageRenderer.IsQueryDialectRenderable(node)
         };
 
-    // Inverting a relational operator is the exact complement only when both sides are never null: a count is never null, so the threshold
-    // must be provably non-null too. With a null threshold C# says Count > null is false so its negation keeps the row, whereas the inverted
-    // Count <= null is false in MQL and drops it. $eq/$ne partition every value, so they invert exactly whatever the right side is.
+    /// <summary>Whether <paramref name="node"/>, or a value in it, is the number of elements of an array.</summary>
+    internal static bool ReadsCount(MongoExpression node)
+        => node.AnyNode(n => n is MongoSizeExpression or MongoFilteredSizeExpression);
+
+    // Inverting a relational operator is the exact complement only when neither side can be null: a count never is, so this asks the threshold.
+    // With a null one C# says Count > null is false, so its negation keeps the row, and the inverted Count <= null is false in MQL too. $eq/$ne
+    // partition every value, so they invert exactly whatever the right side is. A comparison that can't be inverted is $not-wrapped.
     private static bool IsInvertibleSizeComparison(MongoBinaryExpression comparison)
         => comparison.Operator is MongoBinaryOperator.Equal or MongoBinaryOperator.NotEqual
            || comparison.Right switch
@@ -236,11 +239,17 @@ internal static class MongoExpressionNegator
             case MongoBinaryExpression instantComparison when MongoExpressionTranslator.ComparesStoredInstant(instantComparison):
                 return TryNegateComparison(instantComparison, out negated);
 
-            // Array-count comparison: inverted, not wrapped, because it renders as $exists
-            // (MongoQueryLanguageRenderer.TryRenderSizeComparison), which partitions.
+            // Array-count comparison: inverted where that is exact, so that a constant threshold keeps its $exists form
+            // (MongoQueryLanguageRenderer.TryRenderSizeComparison); otherwise wrapped.
             case MongoBinaryExpression { Left: MongoSizeExpression } sizeComparison:
+                if (!IsInvertibleSizeComparison(sizeComparison))
+                    return TryNegateComparison(sizeComparison, out negated);
                 negated = Invert(sizeComparison);
                 return negated is not null;
+
+            // A count further inside the comparison (`Count + 1 > x`): no query-dialect form, so it is wrapped.
+            case MongoBinaryExpression { IsComparison: true } countComparison when ReadsCount(countComparison):
+                return TryNegateComparison(countComparison, out negated);
 
             // A string or modulo comparison: its operator form partitions too.
             case MongoBinaryExpression partitioning

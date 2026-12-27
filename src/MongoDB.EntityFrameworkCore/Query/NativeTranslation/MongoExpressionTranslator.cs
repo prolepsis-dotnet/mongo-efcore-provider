@@ -1246,8 +1246,10 @@ internal sealed partial class MongoExpressionTranslator
                     if (!elementTranslator.TryTranslate(elementLambda.Body, out translated))
                         return null;
 
-                    // $elemMatch can't convert a number that is stored as a string either, read the clock, or compare two instants.
-                    if (elementTranslator._convertsStoredNumber || elementTranslator._readsClock || elementTranslator._comparesStoredInstant)
+                    // $elemMatch can't convert a number that is stored as a string either, read the clock, compare two instants, or
+                    // compare a count with anything but a constant.
+                    if (elementTranslator._convertsStoredNumber || elementTranslator._readsClock || elementTranslator._comparesStoredInstant
+                        || ComparesCountOutsideQueryDialect(translated))
                     {
                         inAggregationScope = true;
                         _convertsStoredNumber |= elementTranslator._convertsStoredNumber;
@@ -1376,6 +1378,11 @@ internal sealed partial class MongoExpressionTranslator
                 return null;
         }
     }
+
+    private static bool ComparesCountOutsideQueryDialect(MongoExpression predicate)
+        => predicate.AnyNode(node => node is MongoBinaryExpression { IsComparison: true } comparison
+                                     && MongoExpressionNegator.ReadsCount(comparison)
+                                     && !MongoQueryLanguageRenderer.IsQueryDialectRenderable(comparison));
 
     /// <summary>
     /// Whether an element-scoped quantifier over a collection of <paramref name="elementType"/> must render in an
