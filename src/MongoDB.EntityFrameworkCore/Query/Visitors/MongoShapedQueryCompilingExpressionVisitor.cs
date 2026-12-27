@@ -155,6 +155,9 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         var queryProvider = ((MongoQueryCompilationContext)QueryCompilationContext).QueryProvider;
         if (queryProvider == MongoQueryProvider.DriverLinq || TryBuildNativeFactory(queryProvider, clientFinished) == null)
         {
+            if (queryProvider != MongoQueryProvider.DriverLinq && select.ClientContains is { DriverMisreads: true })
+                throw new NotSupportedException(MongoQueryableMethodTranslatingExpressionVisitor.ContainsOverObjectsRefusal);
+
             select.ClientDistinct = false;
             select.ClientContains = null;
             return VisitNativeShapedQuery(shapedQueryExpression);
@@ -189,22 +192,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
     private static Expression BuildRuntimeValue(Expression item, Type valueType)
     {
         var queryContext = QueryCompilationContext.QueryContextParameter;
-        Expression body = item switch
-        {
-            ConstantExpression constant => constant,
-#if EF8 || EF9
-            ParameterExpression parameter => Expression.Call(
-                typeof(MongoClientOperators).GetMethod(nameof(MongoClientOperators.ParameterValue))!.MakeGenericMethod(parameter.Type),
-                queryContext,
-                Expression.Constant(parameter.Name)),
-#else
-            QueryParameterExpression parameter => Expression.Call(
-                typeof(MongoClientOperators).GetMethod(nameof(MongoClientOperators.ParameterValue))!.MakeGenericMethod(parameter.Type),
-                queryContext,
-                Expression.Constant(parameter.Name)),
-#endif
-            _ => throw new InvalidOperationException("Unexpected client Contains item.")
-        };
+        var body = NativeQueryParameter.ReplaceQueryParameters(item, queryContext);
 
         if (body.Type != valueType)
         {

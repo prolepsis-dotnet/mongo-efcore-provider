@@ -723,6 +723,11 @@ internal sealed partial class MongoExpressionTranslator
                     ownedEq.Left, ownedEq.Right, ownedEq.NodeType == ExpressionType.NotEqual, out var ownedEquality):
                 return ownedEquality;
 
+            // `row.Equals(new { .. })` over the objects an earlier stage built. See MongoExpressionTranslator.RowEquality.cs.
+            case MethodCallExpression { Method.Name: nameof(object.Equals) } rowEqualsCall
+                when TryTranslateRowEquality(rowEqualsCall, out var rowEquality):
+                return rowEquality;
+
             // A whole complex value compared with null, an instance or another stored complex value: member-wise. Owns
             // the comparison outright (no other arm can translate a complex value), so its decline is final. See
             // MongoExpressionTranslator.ComplexEquality.cs.
@@ -1994,6 +1999,7 @@ internal sealed partial class MongoExpressionTranslator
         => node is ConstantExpression
            || NativeQueryParameter.TryGetQueryParameterName(node, out _)
            || NativeQueryParameter.TryGetParameterArrayElementIndex(node, out _, out _)
+           || node is CapturedRowMember
            || IsClosedLiteralConstruction(node);
 
     // `new DateTime(2000, 1, 26, 0, 0, 0, DateTimeKind.Utc)`, `new Key { Id = 1 }`: a value built from constants alone, which TranslateValue evaluates.
@@ -2526,6 +2532,9 @@ internal sealed partial class MongoExpressionTranslator
 
         if (NativeQueryParameter.TryGetParameterArrayElementIndex(node, out var arrayParameterName, out var index))
             return new MongoParameterExpression(arrayParameterName, forSerialization, arrayElementIndex: index, valueType: node.Type);
+
+        if (node is CapturedRowMember capturedMember)
+            return TranslateCapturedMember(capturedMember, forSerialization);
 
         // A literal built in the query (`new DateTime(2000, 1, 26, 0, 0, 0, DateTimeKind.Utc)`) compared to a property can reach the translator
         // un-evaluated: it is a value like a constant, and serializes as one through the property. A projected literal (no property to serialize

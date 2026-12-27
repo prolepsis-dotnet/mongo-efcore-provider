@@ -8,6 +8,25 @@ In order to evolve the provider as we introduce new features, we will be using t
 
 These changes are not in a released version yet. They apply to every query provider, unless an entry says otherwise.
 
+### `Contains` over objects after `Distinct` or a set operation finds them
+
+#### Old behavior
+
+```csharp
+db.Orders.Select(o => new { o.Country }).Distinct().Contains(new { Country = "US" }); // false, although an order is from the US
+```
+
+The same was true of tuples and records, and after `Concat` and `Union`.
+
+#### New behavior
+
+The item is found, as in LINQ over the loaded rows: the rows are read from the server and compared on the client with their own
+`Equals`. Where this can't be done, the query now throws a `NotSupportedException` instead of returning `false`.
+
+#### Why
+
+The previous result was wrong.
+
 ### A non-nullable `Max` or `Min` over a computed value that is null in some row now throws
 
 #### Old behavior

@@ -199,93 +199,89 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
         Assert.Equal([2, 3], result);
     }
 
-    [Fact]
-    public void One_member_anonymous_computed_Distinct_then_Where_on_bare_parameter_declines_with_fallback_parity()
+    // Rows that are anonymous objects or tuples are equal when their members are, as over objects. The expected result is
+    // LINQ over the seed: the driver answers some of these shapes wrongly (a Contains finds nothing).
+    private static readonly Dictionary<string, Func<IQueryable<Order>, object>> RowEqualityQueries = new()
     {
-        // Regression: Select(o => new { S = o.Year * 2 }).Distinct() has the same single computed key part as a bare
-        // scalar Distinct, but its parameter is the anonymous type, not the scalar. It must not bind to the scalar
-        // alias (which matched 0 rows natively); it declines and falls back to driver-LINQ (1 row).
-        var seed = SeedOrders();
-        var result = NativeModeAssert.DeclinesCleanly(mode =>
-        {
-            using var db = CreateContext(seed, mode,
-                nameof(One_member_anonymous_computed_Distinct_then_Where_on_bare_parameter_declines_with_fallback_parity) + mode);
-            return db.Entities.Select(o => new { S = o.Year * 2 }).Distinct().Where(v => v.Equals(new { S = 4042 })).ToList();
-        });
+        ["computed Where"] = q => q.Select(o => new { S = o.Year * 2 }).Distinct().Where(v => v.Equals(new { S = 4042 })).ToList(),
+        ["Where"] = q => q.Select(o => new { o.Country }).Distinct().Where(v => v.Equals(new { Country = "US" })).ToList(),
+        ["Where not"] = q => q.Select(o => new { o.Country, o.Year }).Distinct().Where(v => !v.Equals(new { Country = "US", Year = 2020 })).ToList(),
+        ["Where captured"] = q => Captured(q, "US", 2020),
+        ["Where static Equals"] = q => q.Select(o => new { o.Country }).Distinct().Where(v => Equals(v, new { Country = "UK" })).ToList(),
+        ["Where captured null"] = q => CapturedNull(q),
+        ["Where null member"] = q => q.Select(o => new { o.Rank }).Distinct().Where(v => v.Equals(new { Rank = (int?)null })).ToList(),
+        ["ValueTuple of one"] = q => q.Select(o => new ValueTuple<string>(o.Country)).Distinct()
+            .Where(v => v.Equals(new ValueTuple<string>("US"))).ToList(),
+        ["ValueTuple member"] = q => q.Select(o => new ValueTuple<string, int>(o.Country, o.Year)).Distinct()
+            .Where(v => v.Item1 == "US").ToList(),
+        ["Tuple"] = q => q.Select(o => new Tuple<string, int>(o.Country, o.Year)).Distinct()
+            .Where(v => v.Equals(new Tuple<string, int>("US", 2020))).ToList(),
+        ["Any"] = q => q.Select(o => new { o.Country }).Distinct().Any(v => v.Equals(new { Country = "US" })),
+        ["Count"] = q => q.Select(o => new { o.Country }).Distinct().Count(v => v.Equals(new { Country = "US" })),
+        ["Contains"] = q => q.Select(o => new { o.Country }).Distinct().Contains(new { Country = "US" }),
+        ["Contains miss"] = q => q.Select(o => new { o.Country, o.Year }).Distinct().Contains(new { Country = "FR", Year = 2020 }),
+        ["Contains tuple"] = q => q.Select(o => new ValueTuple<string, int>(o.Country, o.Year)).Distinct()
+            .Contains(new ValueTuple<string, int>("UK", 2020)),
+        ["Contains record"] = q => q.Select(o => new CountryRow(o.Country)).Distinct().Contains(new CountryRow("US")),
+        ["Contains of group objects"] = q => q.GroupBy(o => o.Country).Select(g => new { N = g.Count() }).Distinct().Contains(new { N = 3 }),
+        ["Contains of group values"] = q => q.GroupBy(o => o.Country).Select(g => g.Count()).Distinct().Contains(3),
+        ["Contains after Concat"] = q => q.Select(o => new { o.Country }).Concat(q.Select(o => new { o.Country })).Contains(new { Country = "US" }),
+        ["Contains after Union"] = q => q.Select(o => new { o.Country }).Union(q.Select(o => new { o.Country })).Contains(new { Country = "US" }),
+    };
 
-        Assert.Single(result);
-        Assert.Equal(4042, result[0].S);
+    private sealed record CountryRow(string Country);
+
+    private static object Captured(IQueryable<Order> q, string country, int year)
+        => q.Select(o => new { o.Country, o.Year }).Distinct().Where(v => v.Equals(new { Country = country, Year = year })).ToList();
+
+    private static object CapturedNull(IQueryable<Order> q)
+    {
+        var wanted = new { Country = "US" };
+        wanted = null;
+        return q.Select(o => new { o.Country }).Distinct().Where(v => v.Equals(wanted)).ToList();
     }
 
-    [Fact]
-    public void One_member_anonymous_field_Distinct_then_Where_on_bare_parameter_declines_with_fallback_parity()
-    {
-        // Regression (field-backed sibling of the computed case above): Select(o => new { o.Country }).Distinct() has
-        // one field-backed key part, but its parameter is the anonymous type, not the scalar. It must not bind to the
-        // scalar field (0 rows natively); it declines and falls back to driver-LINQ (1 row).
-        var seed = SeedOrders();
-        var result = NativeModeAssert.DeclinesCleanly(mode =>
-        {
-            using var db = CreateContext(seed, mode,
-                nameof(One_member_anonymous_field_Distinct_then_Where_on_bare_parameter_declines_with_fallback_parity) + mode);
-            return db.Entities.Select(o => new { o.Country }).Distinct().Where(v => v.Equals(new { Country = "US" })).ToList();
-        });
+    public static TheoryData<string> RowEqualityNames => new(RowEqualityQueries.Keys);
 
-        Assert.Single(result);
-        Assert.Equal("US", result[0].Country);
-    }
-
-    [Fact]
-    public void One_member_ValueTuple_field_Distinct_then_Where_on_bare_parameter_declines_with_fallback_parity()
+    [Theory]
+    [MemberData(nameof(RowEqualityNames))]
+    public async Task Row_equality_after_an_operator_goes_native(string name)
     {
         var seed = SeedOrders();
-        var result = NativeModeAssert.DeclinesCleanly(mode =>
+        var query = RowEqualityQueries[name];
+        static string Text(object result)
+            => result is IEnumerable<object> rows
+                ? string.Join("; ", rows.Select(r => r.ToString()).Order())
+                : result is System.Collections.IEnumerable other and not string
+                    ? string.Join("; ", other.Cast<object>().Select(r => r.ToString()).Order())
+                    : result.ToString()!;
+        var expected = Text(query(seed.AsQueryable()));
+
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
-            using var db = CreateContext(seed, mode,
-                nameof(One_member_ValueTuple_field_Distinct_then_Where_on_bare_parameter_declines_with_fallback_parity) + mode);
-            return db.Entities.Select(o => new ValueTuple<string>(o.Country)).Distinct()
-                .Where(v => v.Equals(new ValueTuple<string>("US"))).ToList();
-        });
-
-        Assert.Single(result);
-        Assert.Equal("US", result[0].Item1);
-    }
-
-    [Fact]
-    public void One_member_anonymous_Distinct_then_bare_parameter_consumers_match_driver_linq()
-    {
-        // Audit probe: every other bare-parameter resolution site over a one-member anonymous Distinct (OrderBy identity,
-        // Any/Count(predicate), Contains) must equal driver-LINQ, native or fallback.
-        var seed = SeedOrders();
-
-        object Run(MongoQueryProvider mode, int which)
-        {
-            using var db = CreateContext(seed, mode, nameof(One_member_anonymous_Distinct_then_bare_parameter_consumers_match_driver_linq) + mode + which);
-            var q = db.Entities.Select(o => new { o.Country }).Distinct();
-            return which switch
-            {
-                0 => q.OrderBy(v => v).AsEnumerable().Select(v => v.Country).ToArray(),
-                1 => q.Any(v => v.Equals(new { Country = "US" })),
-                2 => q.Count(v => v.Equals(new { Country = "US" })),
-                3 => q.Contains(new { Country = "US" }),
-                4 => q.Any(v => v.Equals(new { Country = "ZZ" })),
-                _ => q.Where(v => !v.Equals(new { Country = "US" })).AsEnumerable().Select(v => v.Country).OrderBy(c => c).ToArray(),
-            };
+            await using var db = CreateContext(seed, mode, nameof(Row_equality_after_an_operator_goes_native) + name + mode);
+            Assert.Equal(expected, Text(query(db.Entities)));
         }
+    }
 
-        for (var which = 0; which <= 5; which++)
-        {
-            // No catch: a throw on either path fails the probe outright (a same-type throw on both sides must not
-            // compare equal and mask a divergence).
-            var driver = Run(MongoQueryProvider.DriverLinq, which);
-            var native = Run(MongoQueryProvider.Native, which);
+    [Fact]
+    public async Task Row_Contains_after_Distinct_is_found_asynchronously()
+    {
+        await using var db = CreateContext(SeedOrders(), MongoQueryProvider.NativeOnly, nameof(Row_Contains_after_Distinct_is_found_asynchronously));
 
-            Assert.True(
-                driver is Array da && native is Array na ? da.Cast<object>().SequenceEqual(na.Cast<object>()) : Equals(driver, native),
-                $"probe {which}: driver={Describe(driver)} native={Describe(native)}");
-        }
+        Assert.True(await db.Entities.Select(o => new { o.Country }).Distinct().ContainsAsync(new { Country = "UK" }));
+    }
 
-        static string Describe(object o) => o is Array a ? string.Join(",", a.Cast<object>()) : o.ToString()!;
+    [Theory]
+    [InlineData(MongoQueryProvider.Native)]
+    [InlineData(MongoQueryProvider.NativeOnly)]
+    public async Task Row_Contains_the_driver_would_misread_is_refused_when_it_cannot_run_natively(MongoQueryProvider mode)
+    {
+        await using var db = CreateContext(SeedOrders(), mode, nameof(Row_Contains_the_driver_would_misread_is_refused_when_it_cannot_run_natively) + mode);
+
+        var exception = Assert.ThrowsAny<NotSupportedException>(
+            () => db.Entities.Select(o => new { o.Country }).Distinct().Distinct().Contains(new { Country = "US" }));
+        Assert.Contains("'Contains' can't be translated", exception.Message);
     }
 
     [Fact]

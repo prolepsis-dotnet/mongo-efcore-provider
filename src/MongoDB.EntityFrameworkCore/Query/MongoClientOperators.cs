@@ -24,9 +24,9 @@ using Microsoft.EntityFrameworkCore.Query;
 namespace MongoDB.EntityFrameworkCore.Query;
 
 /// <summary>
-/// Operators the client finishes over the rows of a native query, for a projection whose values the client computes (a case mapping: the server's
-/// forms are ASCII-only, so the native projection holds the raw value and the shaper maps it). They cannot be run by the server over the raw value,
-/// so they run here, over the shaped rows, with LINQ-to-objects semantics.
+/// Operators the client finishes over the rows of a native query, where the server's answer would differ: over values the client computes (a case
+/// mapping: the server's forms are ASCII-only, so the native projection holds the raw value and the shaper maps it), and a <c>Contains</c> whose rows
+/// are constructed objects, equal by their own <c>Equals</c>. They run here, over the shaped rows, with LINQ-to-objects semantics.
 /// </summary>
 internal static class MongoClientOperators
 {
@@ -37,14 +37,6 @@ internal static class MongoClientOperators
     /// <summary>One <see cref="bool"/>: whether the rows hold <paramref name="item"/> (evaluated at enumeration, as the query's parameters are).</summary>
     public static ClientContainsEnumerable<T> Contains<T>(QueryContext queryContext, IEnumerable<T> source, Func<QueryContext, T> item)
         => new(queryContext, source, item);
-
-    /// <summary>The current value of the query parameter named <paramref name="parameterName"/>.</summary>
-    public static T ParameterValue<T>(QueryContext queryContext, string parameterName)
-#if EF8 || EF9
-        => (T)queryContext.ParameterValues[parameterName]!;
-#else
-        => (T)queryContext.Parameters[parameterName]!;
-#endif
 }
 
 internal sealed class ClientDistinctEnumerable<T>(IEnumerable<T> source) : IEnumerable<T>, IAsyncEnumerable<T>

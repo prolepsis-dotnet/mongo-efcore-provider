@@ -131,8 +131,9 @@ internal static class NativeCardinalityBinder
     {
         var select = mongoQ.Select;
 
-        // `Select(o => o.Status).Distinct().Contains(item)`
-        if (select is { IsProjectedDistinctOutput: true, Cardinality: null, IsBareProjection: true })
+        // `Select(o => o.Status).Distinct().Contains(item)`, also over the values of groups (`GroupBy(..).Select(g => g.Count()).Distinct()`)
+        if (select is { IsProjectedDistinctOutput: true, Cardinality: null }
+            && (select.IsBareProjection || select.Projection is [{ Alias: NativeProjectionBinder.SyntheticBareProjectionAlias }]))
             return TryBindContainsAsAny(mongoQ, sourceShaper, item);
 
         // `GroupBy(o => o.Country).Select(g => g.Count()).Contains(item)`

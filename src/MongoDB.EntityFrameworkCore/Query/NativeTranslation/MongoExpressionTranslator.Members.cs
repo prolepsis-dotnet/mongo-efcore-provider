@@ -18,6 +18,7 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Runtime.CompilerServices;
 using System.Reflection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure; // IsEFPropertyMethod()
@@ -143,6 +144,7 @@ internal sealed partial class MongoExpressionTranslator
         // decline, not fall through to a same-named entity property.
         if (!isOuter && DistinctAliasScope is { } distinctScope)
         {
+            memberName = KeyPartName(distinctScope, param.Type, memberName);
             foreach (var part in distinctScope.Key)
             {
                 if (part.Name == memberName && part.FieldRef is MongoFieldExpression aliasField)
@@ -442,6 +444,17 @@ internal sealed partial class MongoExpressionTranslator
     private static bool IsBareScalarKeyParameter(MongoExpression soleKeyRef, Expression parameter)
         => soleKeyRef.Type == parameter.Type;
 
+    // A tuple row's members (`v.Item1`) are its constructor arguments by position, which the key parts keep, under other names.
+    private static string KeyPartName(MongoGrouping scope, Type rowType, string memberName)
+        => typeof(ITuple).IsAssignableFrom(rowType)
+           && scope.Accumulators.Count == 0
+           && rowType.GetGenericArguments().Length == scope.Key.Count
+           && memberName.StartsWith("Item", StringComparison.Ordinal)
+           && int.TryParse(memberName.AsSpan(4), out var position)
+           && position >= 1 && position <= scope.Key.Count
+            ? scope.Key[position - 1].Name ?? memberName
+            : memberName;
+
     /// <summary>
     /// Resolves a flattened output alias that has no <see cref="IProperty"/> to a <see cref="MongoElementRefExpression"/>:
     /// under <see cref="ProjectedAliasScope"/>, any output alias of a keyed <c>GroupBy(key).Select(...)</c>; under
@@ -483,9 +496,10 @@ internal sealed partial class MongoExpressionTranslator
         if (DistinctAliasScope is not { } scope || node is not MemberExpression { Expression: ParameterExpression } me)
             return false;
 
+        var keyPartName = KeyPartName(scope, me.Expression!.Type, me.Member.Name);
         foreach (var part in scope.Key)
         {
-            if (part.Name == me.Member.Name && part.FieldRef is not MongoFieldExpression)
+            if (part.Name == keyPartName && part.FieldRef is not MongoFieldExpression)
             {
                 fieldRef = new MongoElementRefExpression(
                     part.Name!, part.FieldRef.Type, throwsOnNull: part.ThrowsOnNull,

@@ -101,11 +101,37 @@ public class ConvertedPropertyDistinctTests(TemporaryDatabaseFixture database) :
         ["wrapped GroupBy number"] = q => q.Select(o => new { o.Year, o.City }).Distinct().GroupBy(x => x.City).Select(g => new { g.Key, M = g.Max(x => x.Year) }),
         ["wrapped GroupBy scaled"] = q => q.Select(o => new { o.Scaled, o.City }).Distinct().GroupBy(x => x.City).Select(g => new { g.Key, M = g.Sum(x => x.Scaled) }),
         ["wrapped Contains"] = q => new[] { q.Select(o => new { o.Status, o.City }).Distinct().Contains(new { Status = Status.New, City = "a" }) },
+        ["wrapped Equals"] = q => q.Select(o => new { o.Status, o.City }).Distinct().Where(x => x.Equals(new { Status = Status.Shipped, City = "a" })),
+        ["wrapped Equals captured"] = q => EqualsCaptured(q, Status.Shipped, "a"),
+        ["wrapped Equals captured nullable"] = q => EqualsCapturedMaybe(q, null, "a"),
+        ["wrapped Equals captured number"] = q => EqualsCapturedNumbers(q, 2020, 5),
+        ["wrapped Equals null row"] = q => EqualsNullRow(q),
+        ["wrapped Contains captured"] = q => new[] { ContainsCaptured(q, Status.Shipped, "b") },
         ["wrapped First"] = q => new[] { q.Select(o => new { o.Status, o.City }).Distinct().First(x => x.Status == Status.Cancelled) },
         ["Concat"] = q => q.Select(o => new { o.Status }).Distinct().Concat(q.Select(o => new { o.Status })),
         ["Union"] = q => q.Select(o => new { o.Status }).Distinct().Union(q.Select(o => new { Status = o.Other }).Distinct()),
         ["Union mixed"] = q => q.Select(o => new { V = o.Year }).Distinct().Union(q.Select(o => new { V = o.Id })),
     };
+
+    // A captured value makes EF hand over the whole row to compare with as one parameter.
+    private static object EqualsCaptured(IQueryable<Order> q, Status status, string city)
+        => q.Select(o => new { o.Status, o.City }).Distinct().Where(x => x.Equals(new { Status = status, City = city }));
+
+    private static object EqualsCapturedMaybe(IQueryable<Order> q, Status? maybe, string city)
+        => q.Select(o => new { o.Maybe, o.City }).Distinct().Where(x => x.Equals(new { Maybe = maybe, City = city }));
+
+    private static object EqualsCapturedNumbers(IQueryable<Order> q, int year, int scaled)
+        => q.Select(o => new { o.Year, o.Scaled }).Distinct().Where(x => x.Equals(new { Year = year, Scaled = scaled }));
+
+    private static object EqualsNullRow(IQueryable<Order> q)
+    {
+        var wanted = new { Status = Status.New, Year = 999, Scaled = 5 };
+        wanted = null;
+        return q.Select(o => new { o.Status, o.Year, o.Scaled }).Distinct().Where(x => x.Equals(wanted));
+    }
+
+    private static bool ContainsCaptured(IQueryable<Order> q, Status status, string city)
+        => q.Select(o => new { o.Status, o.City }).Distinct().Contains(new { Status = status, City = city });
 
     // The server would sort, compare or compute with the stored values.
     private static readonly HashSet<string> Refused =
@@ -122,7 +148,6 @@ public class ConvertedPropertyDistinctTests(TemporaryDatabaseFixture database) :
         "wrapped Max",
         "wrapped GroupBy other",
         "wrapped GroupBy scaled",
-        "wrapped Contains",
         "Union mixed",
     ];
 
