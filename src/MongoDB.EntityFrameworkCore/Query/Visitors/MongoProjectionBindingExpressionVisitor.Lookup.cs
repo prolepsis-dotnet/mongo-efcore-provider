@@ -976,11 +976,13 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
         // same-named property (`City` for `o.Ship.City`). Anything else (not a mapped property: `o.Label.Length`, a
         // computed key) has no element to sort on; a raw member name would $sort on an absent field, which MongoDB treats
         // as all-equal (arbitrary order), so fail loudly.
-        // A property of a joined reference (`o.Customer.Name`) is not resolved either.
+        // A property of a joined reference (`o.Customer.Name`) is not resolved either. As for any other ordering, the stored form has to sort as
+        // the value does: a number stored as a string would sort as text, and a Take would load the wrong entities.
         if (scopes.Rewrite(orderByCall.Arguments[1].UnwrapLambdaFromQuote(), orderByCall.Arguments[0], out var references) is not { } key
             || references.Count > 0
             || !NativeTranslation.StructuralPath.TryResolveSelectorLeaf(
-                Expression.Lambda(key, scopes.Element), scopes.ElementType, out _, out var path))
+                Expression.Lambda(key, scopes.Element), scopes.ElementType, out var property, out var path)
+            || !NativeTranslation.StoredOrdering.PreservesClrOrderingForAggregateAndSort(property))
         {
             throw new InvalidOperationException(CoreStrings.TranslationFailed(orderByCall.Print()));
         }

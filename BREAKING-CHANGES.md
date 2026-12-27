@@ -349,6 +349,24 @@ The value could not be told from one that is stored in the database.
 
 Cast the value to its nullable type, and supply a default if you want one: `(int?)o.Customer.Rank` or `(int?)o.Customer.Rank ?? 0`.
 
+### A filtered `Include` ordered by a key that is stored in another order throws
+
+#### Old behavior
+
+`Include(c => c.Orders.OrderBy(o => o.Level).Take(2))` sorted by the stored value. With `Level` an enum or a number stored as a string, that sorts as text, so `"10"` came before `"9"` and `Take` loaded the wrong entities.
+
+#### New behavior
+
+The query throws `InvalidOperationException`, also without `Take` or `Skip`.
+
+#### Why
+
+The loaded entities were not the ones the query asked for.
+
+#### Mitigations
+
+Store the property as a number, declare the storage order-preserving with `HasOrderPreservingStorage()` if it is, or sort and take after loading.
+
 ### An `Include` of a derived type's reference no longer drops rows
 
 #### Old behavior
