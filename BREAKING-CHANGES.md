@@ -640,6 +640,34 @@ The stored data or the deleted documents were wrong.
 
 Compare the value itself (`i.Flag == true`), turn a variable into text before concatenating it (`i.Name + flag.ToString()`), change the case of a value before the operation, or load the entities, change them and call `SaveChanges`.
 
+### A bulk update that would store a value in another form than its property throws
+
+This applies to `ExecuteUpdate` with the `Native` (default) and `NativeOnly` query providers.
+
+#### Old behavior
+
+A value computed from the document was written as the server holds it, also where the target property is stored in another form, with no error:
+
+```csharp
+// Total has HasBsonRepresentation(BsonType.String), and so does KindName
+db.Items.ExecuteUpdate(u => u.SetProperty(i => i.Total, i => i.Count));   // stored the number 7, not the text "7"
+db.Items.ExecuteUpdate(u => u.SetProperty(i => i.Kind, i => i.KindName)); // stored the text "First" in an enum stored as a number
+```
+
+A filter on the property then no longer matched the document, and in the second case the entity could not be read.
+
+#### New behavior
+
+The operation throws `InvalidOperationException` before anything is written. A plain copy between two properties that are stored the same way, a number written into a property stored as another type of number, and a value that the native translator converts still work.
+
+#### Why
+
+The stored data was wrong.
+
+#### Mitigations
+
+Pass a constant or a captured value, which is written in the property's own form, or load the entities, change them and call `SaveChanges`.
+
 ## Breaking changes in 8.5.0 / 9.2.0 / 10.1.0
 
 The default `MongoQueryProvider` is now `Native`: the provider's own query translator, which falls back to the driver's LINQ provider for a query it cannot translate. Earlier releases defaulted to `DriverLinq`, the driver's LINQ provider alone, and `UseQueryProvider(MongoQueryProvider.DriverLinq)` selects it again. The entries below apply by default. Each says which query providers it affects; where it says "every query provider", `DriverLinq` is affected too, so selecting it does not restore the previous behavior.

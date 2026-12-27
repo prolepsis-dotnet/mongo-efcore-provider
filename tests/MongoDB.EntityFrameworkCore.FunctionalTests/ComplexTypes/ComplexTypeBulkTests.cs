@@ -317,12 +317,10 @@ public class ComplexTypeBulkTests(TemporaryDatabaseFixture database) : IClassFix
     }
 
     [Fact]
-    public void Self_referencing_setter_on_a_represented_ROOT_scalar_writes_the_computed_type_on_the_fallback_PRE_EXISTING()
+    public void Self_referencing_setter_on_a_represented_ROOT_scalar_is_refused_rather_than_written_in_another_form()
     {
-        // Characterization (pre-existing at 6740680c and before this task; unchanged; Jira candidate): a root scalar
-        // stored with BsonRepresentation(String) receives the computed value in its own BSON type (int 3, not "3"). Only the
-        // complex-leaf case is refused above, so root behaviour is untouched.
-        var collection = database.NewCollection<RepRoot>(nameof(Self_referencing_setter_on_a_represented_ROOT_scalar_writes_the_computed_type_on_the_fallback_PRE_EXISTING) + Guid.NewGuid().ToString("N")[..6]);
+        // A root scalar stored with BsonRepresentation(String) would receive the computed value in its own BSON type (int 3, not "3").
+        var collection = database.NewCollection<RepRoot>(nameof(Self_referencing_setter_on_a_represented_ROOT_scalar_is_refused_rather_than_written_in_another_form) + Guid.NewGuid().ToString("N")[..6]);
         var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
         var id = ObjectId.GenerateNewId();
         raw.InsertOne(new BsonDocument { { "_id", id }, { "Rank", 3 }, { "Rep", "1" } });
@@ -330,10 +328,12 @@ public class ComplexTypeBulkTests(TemporaryDatabaseFixture database) : IClassFix
                    mb => mb.Entity<RepRoot>().Property(r => r.Rep).Metadata.SetBsonRepresentation(BsonType.String, null, null),
                    optionsBuilderAction: b => new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.Native)))
         {
-            Assert.Equal(1, db.Entities.ExecuteUpdate(s => s.SetProperty(r => r.Rep, r => r.Rank)));
+            var exception = Assert.ThrowsAny<InvalidOperationException>(
+                () => db.Entities.ExecuteUpdate(s => s.SetProperty(r => r.Rep, r => r.Rank)));
+            Assert.Contains("'RepRoot.Rep'", exception.FullMessage());
         }
 
-        Assert.Equal(new BsonDocument { { "_id", id }, { "Rank", 3 }, { "Rep", 3 } }.ToJson(), raw.Find(FilterDefinition<BsonDocument>.Empty).Single().ToJson());
+        Assert.Equal(new BsonDocument { { "_id", id }, { "Rank", 3 }, { "Rep", "1" } }.ToJson(), raw.Find(FilterDefinition<BsonDocument>.Empty).Single().ToJson());
     }
 
     [Fact]
