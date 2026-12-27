@@ -16,6 +16,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
@@ -205,6 +206,28 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
         });
 
         Assert.Equal(["a", "d", "e", "a", "a", "d"], native);
+    }
+
+    // EF evaluates a captured value but leaves the literal in the tree; beside a computed date the two mean the same.
+    [Fact]
+    public void A_DateTime_literal_compared_with_a_computed_date_means_what_a_captured_value_does()
+    {
+        var collection = SeedTimeRows(nameof(A_DateTime_literal_compared_with_a_computed_date_means_what_a_captured_value_does));
+        var captured = new DateTime(2024, 3, 11, 0, 0, 0, DateTimeKind.Utc);
+        using var db = CreateTimeContext(collection, MongoQueryProvider.NativeOnly);
+
+        List<string> Labels(Expression<Func<TimeRow, bool>> predicate)
+            => db.Entities.AsNoTracking().Where(predicate).OrderBy(x => x.Label).Select(x => x.Label).ToList();
+
+        var expected = TimeRows.Where(r => r.When.AddDays(1) > captured).Select(r => r.Label).ToList();
+
+        Assert.Equal(expected, Labels(x => x.When.AddDays(1) > new DateTime(2024, 3, 11, 0, 0, 0, DateTimeKind.Utc)));
+        Assert.Equal(expected, Labels(x => new DateTime(2024, 3, 11, 0, 0, 0, DateTimeKind.Utc) < x.When.AddDays(1)));
+        Assert.Equal(expected, Labels(x => x.When.AddDays(1) > captured));
+        Assert.Equal(["b"], Labels(x => x.When.Date == new DateTime(2024, 3, 11, 0, 0, 0, DateTimeKind.Utc) && x.When.Hour == 0));
+        Assert.Equal(
+            expected,
+            Labels(x => (DateTime?)x.When.AddDays(1) > (DateTime?)new DateTime(2024, 3, 11, 0, 0, 0, DateTimeKind.Utc)));
     }
 
     [Fact]
