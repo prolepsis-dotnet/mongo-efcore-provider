@@ -1358,7 +1358,11 @@ internal enum NativeRoute
 }
 
 /// <summary>A client-finished <c>Contains</c>: the item sought, and the shaper of the rows it is sought among.</summary>
-internal sealed record ClientContainsTerminal(System.Linq.Expressions.Expression Item, System.Linq.Expressions.Expression RowShaper);
+internal sealed record ClientContainsTerminal(System.Linq.Expressions.Expression Item, System.Linq.Expressions.Expression RowShaper)
+{
+    /// <summary>Whether the driver would answer this query wrongly, so it can't stand in when the native pipeline can't be built.</summary>
+    public bool DriverMisreads { get; init; }
+}
 
 /// <summary>An operator on a <c>GroupBy(key)</c> that has no <c>Select</c> yet (<see cref="MongoSelectDefinition.PendingGroupOps"/>).</summary>
 internal abstract record PendingGroupOp;

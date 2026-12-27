@@ -245,6 +245,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
                 ((MongoQueryExpression)shapedQueryExpression.QueryExpression).Select.EvaluatesProjectionOnClient;
             var sourceHasComplexValueLeaf =
                 ((MongoQueryExpression)shapedQueryExpression.QueryExpression).Select.HasComplexValueProjectionLeaf;
+            var sourceShaper = shapedQueryExpression.ShaperExpression;
             switch (method.Name)
             {
                 // Operations that need tweaks
@@ -339,6 +340,16 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
                 && ((MongoQueryExpression)shapedQueryExpression.QueryExpression).Select is { Route: not NativeRoute.Fallback } distinctSelect)
             {
                 distinctSelect.ClientDistinct = true;
+            }
+
+            if (methodDefinition == QueryableMethods.Contains
+                && ((MongoQueryExpression)shapedQueryExpression.QueryExpression).Select is var contains
+                && DriverMisreadsContains(methodCallExpression, sourceShaper))
+            {
+                if (contains.ClientContains is { } terminal)
+                    contains.ClientContains = terminal with { DriverMisreads = true };
+                else if (contains.Route == NativeRoute.Fallback)
+                    throw new NotSupportedException(ContainsOverObjectsRefusal);
             }
 
             var newCardinality = GetResultCardinality(method);
@@ -1706,9 +1717,67 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         }
 
         if (!NativeCardinalityBinder.TryBindContains(mongoQ, source.ShaperExpression, item))
-            mongoQ.Select.MarkNotNativelyRepresentable(
+        {
+            // Rows that are constructed objects are found by their own Equals, which only the client can run: they come from the native
+            // query and the client looks for the item among them.
+            if (IsConstructedRow(source.ShaperExpression)
+                && mongoQ.Select is { ClientDistinct: false, Route: NativeRoute.Projection or NativeRoute.GroupBy }
+                && source.ShaperExpression.Type.IsAssignableFrom(item.Type)
+                && !ReferencesRow(item))
+            {
+                mongoQ.Select.ClientContains = new ClientContainsTerminal(item, source.ShaperExpression);
+            }
+            else
+            {
+                mongoQ.Select.MarkNotNativelyRepresentable(
                     "'Contains' can't be translated for this item.");
+            }
+        }
+
         return ReshapeShaperExpression(source, typeof(bool));
+    }
+
+    internal const string ContainsOverObjectsRefusal =
+        "'Contains' can't be translated for this item: over objects that a Distinct or a set operation produced, MongoDB would not "
+        + "find it. Use 'Any' with a comparison of each member instead.";
+
+    private static bool IsConstructedRow(Expression shaper)
+        => shaper is NewExpression or MemberInitExpression;
+
+    // Whether the sought value depends on a row, so it has no single value for the client to look for.
+    private static bool ReferencesRow(Expression item)
+    {
+        var finder = new FreeParameterFinder();
+        finder.Visit(item);
+        return finder.Found;
+    }
+
+    private sealed class FreeParameterFinder : ExpressionVisitor
+    {
+        public bool Found { get; private set; }
+
+        protected override Expression VisitParameter(ParameterExpression node)
+        {
+            Found |= !NativeQueryParameter.TryGetQueryParameterName(node, out _);
+            return node;
+        }
+    }
+
+    // The driver compares the item of a Contains with a wrapper around it when the rows are objects that a Distinct or set operation
+    // produced, so it finds nothing. Such a query is answered natively or not at all.
+    private static bool DriverMisreadsContains(MethodCallExpression contains, Expression rowShaper)
+    {
+        if (!IsConstructedRow(rowShaper))
+            return false;
+
+        for (var source = contains.Arguments[0]; source is MethodCallExpression call && call.Arguments.Count > 0; source = call.Arguments[0])
+        {
+            if (call.Method.Name is nameof(Queryable.Distinct) or nameof(Queryable.Concat) or nameof(Queryable.Union)
+                or nameof(Queryable.Except) or nameof(Queryable.Intersect))
+                return true;
+        }
+
+        return false;
     }
 
     // A constant or a query parameter: a value the query context holds at execution.
