@@ -60,6 +60,14 @@ public class NativeOptionalMinMaxTests(TemporaryDatabaseFixture database) : ICla
         ["MinOffsetDateTime"] = q => q.Min(x => x.Offset!.Value.DateTime),
         ["SelectThenMax"] = q => q.Select(x => x.When!.Value.Date).Max(),
         ["SelectThenMin"] = q => q.Select(x => x.When!.Value.Date).Min(),
+        ["SelectMemberThenMax"] = q => q.Select(x => new { D = x.When!.Value.Date }).Max(a => a.D),
+        ["DistinctThenMax"] = q => q.Select(x => x.When!.Value.Date).Distinct().Max(),
+        ["DistinctThenMin"] = q => q.Select(x => x.When!.Value.Date).Distinct().Min(),
+        ["DistinctMemberThenMax"] = q => q.Select(x => new { D = x.When!.Value.Date }).Distinct().Max(a => a.D),
+        ["DistinctMemberThenMin"] = q => q.Select(x => new { D = x.When!.Value.Date }).Distinct().Min(a => a.D),
+        ["GroupKeyThenMax"] = q => q.GroupBy(x => x.When!.Value.Date).Select(g => g.Key).Max(),
+        ["UnionThenMax"] = q => q.Select(x => x.When!.Value.Date).Union(q.Select(x => x.When!.Value.Date)).Max(),
+        ["ConcatThenMin"] = q => q.Select(x => x.When!.Value.Date).Concat(q.Select(x => x.When!.Value.Date)).Min(),
         ["MaxDateAsync"] = q => q.MaxAsync(x => x.When!.Value.Date).GetAwaiter().GetResult()
     };
 
@@ -99,6 +107,16 @@ public class NativeOptionalMinMaxTests(TemporaryDatabaseFixture database) : ICla
             () => shape == "MathMax"
                 ? db.Entities.Max(x => Math.Max(x.N!.Value, 2))
                 : db.Entities.Max(x => Math.Sign(x.N!.Value)));
+    }
+
+    // A member read after a set operation needs a value in every row of every operand.
+    [Fact]
+    public void A_member_of_a_set_operation_declines()
+    {
+        using var db = CreateContext("SetMember", Data["SomeNull"]);
+        var dates = db.Entities.Select(x => new { D = x.When!.Value.Date });
+
+        Assert.Throws<NativeTranslationNotSupportedException>(() => dates.Union(dates).Max(a => a.D));
     }
 
     private static string Outcome(Func<object> run)

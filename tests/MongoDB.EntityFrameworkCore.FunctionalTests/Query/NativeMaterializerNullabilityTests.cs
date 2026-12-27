@@ -481,20 +481,20 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
     }
 
     // Min/Max/Average over a flagged bare projection reduce an all-null input to null, which the scalar-aggregate
-    // reader would read as 0 where EF throws; they decline. Driver-LINQ has no oracle (its unguarded $strLenCP fails
-    // server-side on null), so only the NativeOnly decline is asserted.
+    // reader would read as 0 where EF throws. Min/Max reduce so that a null throws; Average declines. Driver-LINQ has
+    // no oracle (its unguarded $strLenCP fails server-side on null), so only the NativeOnly outcome is asserted.
     [Theory]
     [InlineData("Max")]
     [InlineData("Min")]
     [InlineData("Average")]
-    public void Min_max_average_over_nullable_string_length_projection_decline(string op)
+    public void Min_max_average_over_nullable_string_length_projection_never_reads_null_as_zero(string op)
     {
         var collection = database.NewCollection<StringKeyed>(values: [op]);
         collection.Seed([new StringKeyed { Id = "ab", Label = null }, new StringKeyed { Id = "abcde", Label = null }]);
 
         using var context = CreateContext(collection, MongoQueryProvider.NativeOnly, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
         var lengths = context.Entities.Select(e => e.Label!.Length);
-        Assert.Throws<NativeTranslationNotSupportedException>(() => op switch
+        AssertThrowsOnNullOrDeclines(op, () => op switch
         {
             "Max" => (double)lengths.Max(),
             "Min" => lengths.Min(),
@@ -529,6 +529,17 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         Assert.Equal(3, nativeOnly.Entities.Select(e => e.Label!.Length).Sum());
     }
 
+    private static void AssertThrowsOnNullOrDeclines(string op, Func<double> query)
+    {
+        if (op == "Average")
+        {
+            Assert.Throws<NativeTranslationNotSupportedException>(() => query());
+            return;
+        }
+
+        NullableValueMessage.AssertIs(Assert.Throws<InvalidOperationException>(() => query()).Message);
+    }
+
     private TestCollection<StringKeyed> CreateAllNullLabelCollection(string name, string variant)
     {
         var collection = database.NewCollection<StringKeyed>(name, variant);
@@ -538,18 +549,18 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
 
     // Operators that reduce over a flagged alias downstream of the projection (a Distinct's flattened key, a set-op
     // operand) see only an element ref, so they must consult the emit side's flag: over all-null input $max/$min/$avg
-    // answer null, which the scalar reader reads as 0 where EF's MAX-over-null throws. They decline. No driver oracle
-    // (its unguarded $strLenCP fails server-side on null), so only the NativeOnly decline is asserted.
+    // answer null, which the scalar reader reads as 0 where EF's MAX-over-null throws. Min/Max reduce so that a null
+    // throws; Average declines. No driver oracle (its unguarded $strLenCP fails server-side on null).
     [Theory]
     [InlineData("Max")]
     [InlineData("Min")]
     [InlineData("Average")]
-    public void Selectorless_aggregate_over_distinct_nullable_string_length_declines(string op)
+    public void Selectorless_aggregate_over_distinct_nullable_string_length_never_reads_null_as_zero(string op)
     {
-        var collection = CreateAllNullLabelCollection(nameof(Selectorless_aggregate_over_distinct_nullable_string_length_declines), op);
+        var collection = CreateAllNullLabelCollection(nameof(Selectorless_aggregate_over_distinct_nullable_string_length_never_reads_null_as_zero), op);
         using var context = CreateContext(collection, MongoQueryProvider.NativeOnly, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
         var lengths = context.Entities.Select(e => e.Label!.Length).Distinct();
-        Assert.Throws<NativeTranslationNotSupportedException>(() => op switch
+        AssertThrowsOnNullOrDeclines(op, () => op switch
         {
             "Max" => (double)lengths.Max(),
             "Min" => lengths.Min(),
@@ -562,12 +573,12 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
     [InlineData("Min")]
     [InlineData("Average")]
     [InlineData("MaxPlusOne")]
-    public void Selector_aggregate_over_distinct_nullable_string_length_declines(string op)
+    public void Selector_aggregate_over_distinct_nullable_string_length_never_reads_null_as_zero(string op)
     {
-        var collection = CreateAllNullLabelCollection(nameof(Selector_aggregate_over_distinct_nullable_string_length_declines), op);
+        var collection = CreateAllNullLabelCollection(nameof(Selector_aggregate_over_distinct_nullable_string_length_never_reads_null_as_zero), op);
         using var context = CreateContext(collection, MongoQueryProvider.NativeOnly, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
         var rows = context.Entities.Select(e => new { L = e.Label!.Length }).Distinct();
-        Assert.Throws<NativeTranslationNotSupportedException>(() => op switch
+        AssertThrowsOnNullOrDeclines(op, () => op switch
         {
             "Max" => (double)rows.Max(a => a.L),
             "Min" => rows.Min(a => a.L),

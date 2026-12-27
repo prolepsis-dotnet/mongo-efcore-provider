@@ -59,16 +59,18 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
 
     /// <summary>
     /// Whether an aggregate without a selector can reduce the bare value under <paramref name="alias"/>: every operand stores it in its default form,
-    /// and none has a null that a non-nullable result would have to throw for.
+    /// and none has a null that a non-nullable result would have to throw for. With <paramref name="orThrowsOnNull"/> a null is also allowed where
+    /// the operand is flagged to throw for it, which the caller's reduction then does (<c>MongoCardinality.ThrowsOnAnyNull</c>).
     /// </summary>
-    public static bool CanReduce(MongoSelectDefinition select, string alias, Type resultType, bool convertsStoredNumber)
+    public static bool CanReduce(
+        MongoSelectDefinition select, string alias, Type resultType, bool convertsStoredNumber, bool orThrowsOnNull)
     {
         // A number stored as a string is converted, which every operand must need.
         var scope = For(parameter: null, select);
         return (convertsStoredNumber
                    ? scope.Values(alias).All(MongoExpressionTranslator.IsStoredNumberField)
                    : scope.HasDefaultStorage(alias))
-               && scope.HasValueInEveryRow(alias, resultType);
+               && scope.HasValueInEveryRow(alias, resultType, orThrowsOnNull);
     }
 
     /// <summary>The projection that <paramref name="node"/> reads: the row itself when it is a bare value, or a member of the row.</summary>
@@ -197,12 +199,14 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
     /// property read through <c>Value</c>, a value of a joined or owned document that is not there, a property of a derived type, the length of a null
     /// string. Reading such a row throws, but a filter, a sort or an aggregate would give an answer.
     /// </summary>
-    public bool HasValueInEveryRow(string alias, Type readType)
+    public bool HasValueInEveryRow(string alias, Type readType, bool orThrowsOnNull = false)
         => Operands.All(operand =>
         {
             var projection = operand.Projection.FirstOrDefault(p => p.Alias == alias);
-            return projection is { Expression: { } expression, ThrowsOnNull: false, ThrowsWhenUnmatched: false }
-                   && (readType.IsNullableType() || AlwaysHasValue(ValueOf(operand, expression), operand, []));
+            return projection is { Expression: { } expression, ThrowsWhenUnmatched: false }
+                   && (projection.ThrowsOnNull
+                       ? orThrowsOnNull
+                       : readType.IsNullableType() || AlwaysHasValue(ValueOf(operand, expression), operand, []));
         });
 
     /// <summary>Whether every operand stores the value under <paramref name="alias"/> in its type's default form.</summary>

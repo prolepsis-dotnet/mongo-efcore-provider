@@ -475,16 +475,23 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
             }));
     }
 
-    // Max over a flagged bare leaf would reduce an all-null input to null and read it as 0, so it declines (through the
-    // bare Select's flagged `_v` reference); the fallback agrees with driver-LINQ.
+    // Max over a flagged bare leaf throws if any row is null (through the bare Select's flagged `_v` reference); over rows
+    // that all have a value it answers as driver-LINQ does.
     [Fact]
-    public void Max_over_a_flagged_computed_leaf_declines_cleanly()
+    public void Max_over_a_flagged_computed_leaf_goes_native()
     {
-        var collection = SeedRagged(nameof(Max_over_a_flagged_computed_leaf_declines_cleanly));
+        var collection = SeedRagged(nameof(Max_over_a_flagged_computed_leaf_goes_native));
+
+        using (var all = CreateContext(collection, MongoQueryProvider.NativeOnly))
+        {
+            var exception = Assert.Throws<InvalidOperationException>(
+                () => all.Entities.Select(x => x.Score!.Value + 1).Max());
+            NullableValueMessage.AssertIs(exception.Message);
+        }
 
         Assert.Equal(
             [11],
-            NativeModeAssert.DeclinesCleanly(mode =>
+            NativeModeAssert.NativeAndParity(mode =>
             {
                 using var db = CreateContext(collection, mode);
                 return new List<int> {db.Entities.AsNoTracking().Where(x => x.Rank <= 2).Select(x => x.Score!.Value + 1).Max()};

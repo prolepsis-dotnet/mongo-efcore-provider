@@ -351,7 +351,9 @@ internal static class NativeCardinalityBinder
                     return false;
 
                 // The rows of every operand are reduced, so each has to have a value that this aggregate can read.
-                if (isPostSetOpAggregate && !MongoProjectedAliasScope.CanReduce(select, bareSource.Alias, resultType, convertsStoredNumber))
+                if (isPostSetOpAggregate && !MongoProjectedAliasScope.CanReduce(
+                        select, bareSource.Alias, resultType, convertsStoredNumber,
+                        orThrowsOnNull: op is MongoAggregateOperator.Min or MongoAggregateOperator.Max))
                     return false;
 
                 // Selector-less Sum()/Min()/Max()/Average() over a bare scalar Select: reduce its $project output field. Marked from the same lookup the

@@ -97,13 +97,15 @@ internal static class NativeAggregateReadBack
     /// </summary>
     internal static bool CanThrowOnAnyNull(MongoSelectDefinition select, MongoExpression operand, Type resultType)
     {
-        if (operand is MongoElementRefExpression { Path: var alias }
+        if (operand is MongoElementRefExpression { Path: var alias } reference
             && select.Projection.FirstOrDefault(p => p.Alias == alias) is { } projection)
         {
             if (projection.ThrowsWhenUnmatched)
                 return false;
 
-            operand = projection.Expression;
+            // A reference flagged ThrowsOnNull already says that the null propagates to it; its projection may only be the flattening of a key.
+            if (!reference.ThrowsOnNull)
+                operand = projection.Expression;
         }
 
         return MongoAggregationExpressionRenderer.ClassifyNonNullableValueRead(resultType, operand) == NonNullableValueRead.ThrowOnNull;
