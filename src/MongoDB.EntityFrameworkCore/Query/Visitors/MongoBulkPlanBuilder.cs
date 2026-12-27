@@ -109,12 +109,12 @@ internal static class MongoBulkPlanBuilder
                     {
                         // The refusal list stays when the translator renders the filter: it is a conservative net over shapes whose
                         // null-element reading is not pinned for bulk (a refused shape is refused in every mode but explicit DriverLinq).
-                        ThrowIfBulkMisreadsNullElements(qc, entityType, nonQuery, mode);
+                        ThrowIfBulkRefused(qc, entityType, nonQuery, mode);
                         return native.BuildFilter(NativeBuildContext(qc, bsonSerializerFactory));
                     })
                     : qc => TranslateBulkOrThrow(nonQuery, qc, () =>
                     {
-                        ThrowIfBulkMisreadsNullElements(qc, entityType, nonQuery, mode);
+                        ThrowIfBulkRefused(qc, entityType, nonQuery, mode);
                         return BuildFilter<TSource>(qc, entityType, bsonSerializerFactory, nonQuery);
                     }),
             // BuildUpdate needs no check of its own: the executor always calls BuildFilter (single command) or
@@ -128,14 +128,14 @@ internal static class MongoBulkPlanBuilder
                 ? native is not null
                     ? qc => TranslateBulkOrThrow(nonQuery, qc, () =>
                     {
-                        ThrowIfBulkMisreadsNullElements(qc, entityType, nonQuery, mode);
+                        ThrowIfBulkRefused(qc, entityType, nonQuery, mode);
                         return new MongoBulkTargetQuery { Pipeline = native.BuildTargetPipeline(NativeBuildContext(qc, bsonSerializerFactory)) };
                     })
                     : qc =>
                     {
                         TranslateBulkOrThrow(nonQuery, qc, () =>
                         {
-                            ThrowIfBulkMisreadsNullElements(qc, entityType, nonQuery, mode);
+                            ThrowIfBulkRefused(qc, entityType, nonQuery, mode);
                             return true;
                         });
                         return new MongoBulkTargetQuery { Linq = BuildIdDocumentQuery<TSource>(qc, entityType, bsonSerializerFactory, nonQuery) };
@@ -148,22 +148,37 @@ internal static class MongoBulkPlanBuilder
     }
 
     /// <summary>
-    /// A bulk filter and its <c>SetProperty</c> values always run on the driver-LINQ bridge, so a read of a complex
-    /// collection's element that the driver evaluates differently from a query is refused before any document is
-    /// written (the strict allow-list of <c>ComplexElementNullGuardRefusal</c>). Runs in <c>BuildFilter</c> and
-    /// <c>BuildTargetIdQuery</c>, one of which <c>MongoBulkOperationExecutor</c> calls before anything else for every plan
-    /// (and before <c>BuildUpdate</c>), with this execution's parameter values. A no-op on EF9 (no complex collections) and
-    /// under explicit <see cref="MongoQueryProvider.DriverLinq"/>.
+    /// Refuses, before any document is written, the shapes a bulk operation would get wrong: text the server forms differently from .NET
+    /// (<see cref="BulkTextFormRefusal"/>), and a read of a complex collection's element that the driver evaluates differently from a
+    /// query (the strict allow-list of <c>ComplexElementNullGuardRefusal</c>; a no-op on EF9, which has no complex collections). Runs
+    /// in <c>BuildFilter</c> and <c>BuildTargetIdQuery</c>, one of which <c>MongoBulkOperationExecutor</c> calls before anything else
+    /// for every plan (and before <c>BuildUpdate</c>), with this execution's parameter values. A no-op under explicit
+    /// <see cref="MongoQueryProvider.DriverLinq"/>.
     /// </summary>
-    private static void ThrowIfBulkMisreadsNullElements(
+    private static void ThrowIfBulkRefused(
         QueryContext queryContext, IReadOnlyEntityType entityType, MongoNonQueryExpression nonQuery, MongoQueryProvider mode)
     {
+        if (mode == MongoQueryProvider.DriverLinq)
+        {
+            return;
+        }
+
+        // The source chain without the ExecuteUpdate/ExecuteDelete marker (whose property-selector lambdas are targets,
+        // checked by BuildSetter, not reads), and each setter value.
+        Expression?[] expressions =
+        [
+            MongoNonQueryExpression.UnwrapBulkOperator(nonQuery.SourceQuery.CapturedExpression),
+            .. nonQuery.Setters.Select(s => s.ValueExpression)
+        ];
+
+        if (BulkTextFormRefusal.Find(expressions, entityType.Model) is { } conversion)
+        {
+            throw new NativeTranslationNotSupportedException(BulkTextFormRefusal.Message(conversion));
+        }
+
 #if !EF8 && !EF9
         ComplexElementNullGuardRefusal.ThrowIfBulkMisreadsNullElements(
-            // The source chain without the ExecuteUpdate/ExecuteDelete marker (whose property-selector lambdas are targets,
-            // checked by BuildSetter, not reads), and each setter value.
-            [MongoNonQueryExpression.UnwrapBulkOperator(nonQuery.SourceQuery.CapturedExpression), .. nonQuery.Setters.Select(s => s.ValueExpression)],
-            (IModel)entityType.Model, mode, name => queryContext.Parameters[name]);
+            expressions, (IModel)entityType.Model, mode, name => queryContext.Parameters[name]);
 #endif
     }
 
