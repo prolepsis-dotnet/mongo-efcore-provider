@@ -189,7 +189,7 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor
     {
         protected override Expression VisitMember(MemberExpression node)
         {
-            if (IsServerDatePart(node, out var receiver))
+            if (QueryLimitations.IsServerDatePart(node, out var receiver))
             {
                 CheckResolved(receiver, node.Member.Name);
             }
@@ -199,7 +199,7 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor
 
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
-            if (IsCalendarAdd(node, out var receiver))
+            if (QueryLimitations.IsCalendarAdd(node, out var receiver))
             {
                 CheckResolved(receiver, node.Method.Name);
             }
