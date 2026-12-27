@@ -295,6 +295,9 @@ Scope, joins, grouping:
   - **A TPH-derived entity set is narrowed in the preprocessor** (`DerivedEntityRootNarrower`:
     `Set<Dog>()` -> `Set<Animal>().OfType<Dog>()` before nav-expansion), so one discriminator predicate applies in every
     mode, on any join side or subquery. Not applied with a vector search.
+    After nav-expansion, `DerivedNavigationSubqueryRootRestorer` puts `Set<Dog>()` back under a `Where` whose correlation is
+    that of a collection navigation to `Dog` (#359): the binders know that form, and its `$lookup` narrows by discriminator
+    itself. Restore no other shape, because a keyed lookup has no narrowing.
   - **Paging written before a join stays ahead of its `$lookup` whenever the join can drop rows**
     (`JoinInfo.PagingBeforeItMustStayAhead`): collection/navigation-less joins, inner joins onto optional or
     principal-side references, any lookup with an `InnerPredicate`. Only a REQUIRED dependent-side reference defers it

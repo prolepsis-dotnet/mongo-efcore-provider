@@ -813,10 +813,15 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
             // type + parameter identity, this side on entity type + `Index: null`; an index-bound root shaper only arises
             // for a join's inner entity (incl. self-join) and takes the arm below. Any other mismatch fails loudly: the
             // shaper would look for elements $project never emitted.
+            // OfType (and so Set<Derived>()) retypes the root's shaper; it is still the root, known by its empty projection member (#370).
             case StructuralTypeShaperExpression nativeRootShaper
                 when QueryExpression.Select.Route == NativeRoute.Projection
-                     && nativeRootShaper.StructuralType == QueryExpression.CollectionExpression.EntityType
-                     && nativeRootShaper.ValueBufferExpression is ProjectionBindingExpression { Index: null } rootBinding:
+                     && nativeRootShaper.ValueBufferExpression is ProjectionBindingExpression { Index: null } rootBinding
+                     && (nativeRootShaper.StructuralType == QueryExpression.CollectionExpression.EntityType
+                         || rootBinding is { ProjectionMember.Last: null }
+                         && rootBinding.QueryExpression == QueryExpression
+                         && nativeRootShaper.StructuralType is IEntityType narrowed
+                         && QueryExpression.CollectionExpression.EntityType.IsAssignableFrom(narrowed)):
                 {
                     var entityProj = (EntityProjectionExpression)QueryExpression.GetMappedProjection(
                         RequireProjectionMember(rootBinding));
