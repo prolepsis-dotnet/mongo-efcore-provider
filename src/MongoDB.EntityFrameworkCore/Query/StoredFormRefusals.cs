@@ -266,9 +266,13 @@ internal sealed class StoredFormRefusals(IModel model, bool readStoredForm)
               + "operation on the client, for example after AsEnumerable()."
             : use != StoredOrderingUse.Computation && StoredOrdering.IsStoredAsTimeSpanText(property)
             ? $"'{operation}' over the property '{property.DeclaringType.DisplayName()}.{property.Name}' cannot be "
-              + "translated to a MongoDB query: a TimeSpan is stored as text, which does not order as the values do "
-              + "(\"2.00:00:00\" is greater than \"11.00:00:00\"), so the server would return wrong results. Only equality "
-              + "comparisons are supported on such a property. Store it as a number, with HasConversion<long>(), or evaluate "
+              + "translated to a MongoDB query: a TimeSpan is stored as text, "
+              + (use == StoredOrderingUse.SumOrAverage
+                  ? "which the server cannot add up or average. Evaluate "
+                  : "which does not order as the values do (\"2.00:00:00\" is greater than \"11.00:00:00\"), so the server would "
+                    + "return wrong results. Only equality comparisons are supported on such a property. "
+                    // Computing from a converted value is refused too, so ticks only help where the property is read on its own.
+                    + (bare ? "Store it as a number, with HasConversion<long>(), or evaluate " : "Evaluate "))
               + "this operation on the client, for example after AsEnumerable()."
             : use == StoredOrderingUse.Computation
             ? $"'{operation}' over the property '{property.DeclaringType.DisplayName()}.{property.Name}' cannot be "

@@ -61,9 +61,9 @@ public class TimeOnlyTranslationsMongoTest : TimeOnlyTranslationsTestBase<MongoP
     public override Task FromTimeSpan_compared_to_parameter()
         => SpecFails.Async<global::MongoDB.Driver.Linq.ExpressionNotSupportedException>(() => base.FromTimeSpan_compared_to_parameter(), "Expression not supported: FromTimeSpan(b.TimeSpan).");
 
-    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated by the driver EF-X321
+    // Fails: a TimeSpan is stored as text, which does not order as the values do, so this is refused EF-X321
     public override Task FromTimeSpan_compared_to_property()
-        => SpecFails.Async<global::MongoDB.Driver.Linq.ExpressionNotSupportedException>(() => base.FromTimeSpan_compared_to_property(), "Expression not supported: FromTimeSpan(b.TimeSpan).");
+        => SpecFails.Async<NotSupportedException>(() => base.FromTimeSpan_compared_to_property(), "a TimeSpan is stored as text");
 
     // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated by the driver EF-X321
     public override Task Hour()
@@ -89,9 +89,9 @@ public class TimeOnlyTranslationsMongoTest : TimeOnlyTranslationsTestBase<MongoP
     public override Task Nanosecond()
         => SpecFails.Async<global::MongoDB.Driver.Linq.ExpressionNotSupportedException>(() => base.Nanosecond(), "Expression not supported: b.TimeOnly.Nanosecond because serializer for");
 
-    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated by the driver EF-X321
+    // Fails: a TimeSpan is stored as text, which does not order as the values do, so this is refused EF-X321
     public override Task Order_by_FromTimeSpan()
-        => SpecFails.Async<global::MongoDB.Driver.Linq.ExpressionNotSupportedException>(() => base.Order_by_FromTimeSpan(), "Expression not supported: FromTimeSpan(b.TimeSpan).");
+        => SpecFails.Async<NotSupportedException>(() => base.Order_by_FromTimeSpan(), "a TimeSpan is stored as text");
 
     // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated by the driver EF-X321
     public override Task Second()

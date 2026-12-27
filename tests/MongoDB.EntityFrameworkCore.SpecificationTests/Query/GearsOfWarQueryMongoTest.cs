@@ -4818,8 +4818,8 @@ Gears.{ "$match" : { "Rank" : { "$eq" : 1 } } }
 
     public override async Task Client_eval_followed_by_aggregate_operation(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Client_eval_followed_by_aggregate_operation(async), "Expression not supported");
+        // Fails: a TimeSpan is stored as text, which the server cannot add up, so this is refused EF-X527
+        await SpecFails.ThrowsAsync(() => base.Client_eval_followed_by_aggregate_operation(async), "a TimeSpan is stored as text");
     }
 
     public override async Task Trying_to_access_unmapped_property_throws_informative_error(bool async)
@@ -7878,8 +7878,8 @@ Weapons.{ "$lookup" : { "from" : "Weapons", "localField" : "SynergyWithId", "for
 #if EF9
     public override async Task Where_TimeOnly_FromTimeSpan_compared_to_property(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Where_TimeOnly_FromTimeSpan_compared_to_property(async), "Expression not supported");
+        // Fails: a TimeSpan is stored as text, which does not order as the values do, so this is refused EF-X321
+        await SpecFails.ThrowsAsync(() => base.Where_TimeOnly_FromTimeSpan_compared_to_property(async), "a TimeSpan is stored as text");
     }
 #endif
 
@@ -7894,8 +7894,8 @@ Weapons.{ "$lookup" : { "from" : "Weapons", "localField" : "SynergyWithId", "for
 #if EF9
     public override async Task Order_by_TimeOnly_FromTimeSpan(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Order_by_TimeOnly_FromTimeSpan(async), "Expression not supported");
+        // Fails: a TimeSpan is stored as text, which does not order as the values do, so this is refused EF-X321
+        await SpecFails.ThrowsAsync(() => base.Order_by_TimeOnly_FromTimeSpan(async), "a TimeSpan is stored as text");
     }
 #endif
 

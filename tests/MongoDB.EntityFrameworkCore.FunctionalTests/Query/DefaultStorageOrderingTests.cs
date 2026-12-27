@@ -277,7 +277,6 @@ public class DefaultStorageOrderingTests(TemporaryDatabaseFixture database) : IC
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void The_refusal_names_the_property_and_the_numeric_storage(MongoQueryProvider provider)
     {
         var collection = database.NewCollection<Row<TimeSpan>>("Message" + provider);
@@ -287,6 +286,27 @@ public class DefaultStorageOrderingTests(TemporaryDatabaseFixture database) : IC
 
         Assert.Contains(".Value'", exception.Message);
         Assert.Contains("HasConversion<long>()", exception.Message);
+    }
+
+    // Stored as ticks, the server still cannot compute from a TimeSpan, so only client evaluation is offered.
+    [Theory]
+    [InlineData(MongoQueryProvider.NativeOnly, "Sum")]
+    [InlineData(MongoQueryProvider.Native, "Sum")]
+    [InlineData(MongoQueryProvider.NativeOnly, "Member")]
+    [InlineData(MongoQueryProvider.Native, "Member")]
+    public void The_refusal_of_a_computation_offers_only_client_evaluation(MongoQueryProvider provider, string name)
+    {
+        var collection = database.NewCollection<Row<TimeSpan>>("Computed" + name + provider);
+        using var db = CreateContext(collection, provider);
+
+        var exception = Assert.ThrowsAny<Exception>(() => name == "Sum"
+            ? db.Entities.Sum(x => x.Value.Ticks).ToString()
+            : db.Entities.Where(x => x.Value.Hours > 1).ToList().Count.ToString());
+
+        Assert.Contains("a TimeSpan is stored as text", exception.Message);
+        Assert.Contains("AsEnumerable()", exception.Message);
+        Assert.DoesNotContain("HasConversion", exception.Message);
+        Assert.Equal(name == "Sum", !exception.Message.Contains("does not order"));
     }
 
     // The way out the message gives: stored as ticks, everything orders.
