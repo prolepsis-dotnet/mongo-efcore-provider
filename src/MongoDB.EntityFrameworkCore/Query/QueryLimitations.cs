@@ -156,15 +156,14 @@ internal static class QueryLimitations
     }
 
     /// <summary>
-    /// The reason to give for refusing <paramref name="query"/>: what the translator recorded, or <paramref name="otherwise"/>, and
-    /// then the limitation the query runs into, if it is a known one.
+    /// The reason to give for refusing <paramref name="query"/>: <paramref name="reason"/>, and then the limitation the query runs
+    /// into, if it is a known one.
     /// </summary>
     /// <param name="query">The refused query.</param>
-    /// <param name="otherwise">The reason to give if none was recorded.</param>
+    /// <param name="reason">What the translator found: the reason it recorded, or the message of what it threw.</param>
     /// <param name="original">The query as it was written, where navigations aren't yet expanded into subqueries.</param>
-    public static string Explain(MongoQueryExpression query, string otherwise, Expression? original = null)
+    public static string Explain(MongoQueryExpression query, string reason, Expression? original = null)
     {
-        var reason = query.Select.DeclineReason ?? otherwise;
         var limitation = query.Select.HasComputedLeafBesideDocument ? ComputedValueBesideDocument : null;
 
         if (limitation is null && query.CapturedExpression is { } captured)

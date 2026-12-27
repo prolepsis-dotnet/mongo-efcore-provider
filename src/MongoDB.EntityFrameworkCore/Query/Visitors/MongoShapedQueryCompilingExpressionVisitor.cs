@@ -1438,7 +1438,8 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
             throw QueryRefusal.Create(
                 ((MongoQueryCompilationContext)QueryCompilationContext).OriginalExpression,
                 QueryLimitations.Explain(
-                    mongoQueryExpression, otherwise, ((MongoQueryCompilationContext)QueryCompilationContext).OriginalExpression),
+                    mongoQueryExpression, mongoQueryExpression.Select.DeclineReason ?? otherwise,
+                    ((MongoQueryCompilationContext)QueryCompilationContext).OriginalExpression),
                 mode);
         }
     }
