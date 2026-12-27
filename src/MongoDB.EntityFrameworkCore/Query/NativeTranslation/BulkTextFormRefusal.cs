@@ -46,6 +46,26 @@ internal static class BulkTextFormRefusal
         return finder.Found;
     }
 
+    /// <summary>
+    /// The first <c>ToUpper</c>/<c>ToLower</c> over stored data in <paramref name="expressions"/>, or <see langword="null"/>. The
+    /// server's <c>$toUpper</c>/<c>$toLower</c> change ASCII letters only. The native translator never uses them (it matches a case
+    /// change against a known value without regard to case), so this is for an operation that the driver renders.
+    /// </summary>
+    public static string? FindCaseChange(IEnumerable<Expression?> expressions, IReadOnlyModel model)
+    {
+        var finder = new Finder(model);
+        foreach (var expression in expressions)
+        {
+            finder.Visit(expression);
+        }
+
+        return finder.CaseChange;
+    }
+
+    public static string CaseChangeMessage(string method)
+        => $"{method}() would run on the server, which changes the case of only ASCII letters, so it can't be used here in "
+           + "ExecuteUpdate or ExecuteDelete. Load the entities and use SaveChanges.";
+
     public static string Message(string conversion)
         => $"{conversion} gives different text on the server than in .NET, so it can't be used in ExecuteUpdate or ExecuteDelete. "
            + "Compare the value itself, or load the entities and use SaveChanges.";
@@ -54,8 +74,15 @@ internal static class BulkTextFormRefusal
     {
         public string? Found { get; private set; }
 
+        public string? CaseChange { get; private set; }
+
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
+            if (NativeCaseMapping.IsCaseMappingCall(node) && ReadsRow(node))
+            {
+                CaseChange ??= node.Method.Name;
+            }
+
             // A value the client has is turned into text by .NET before the query runs.
             if (node.Method.Name == nameof(ToString) && node.Object is { } receiver && ReadsRow(receiver))
             {

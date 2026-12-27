@@ -584,6 +584,7 @@ The operation throws `InvalidOperationException` before anything is written. Thi
 * a `bool`, `char`, `float`, `DateTime`, `DateOnly` or `TimeOnly` value
 * an enum that is not stored as a string
 * `ToString()` of a nullable value, which gave `null` where .NET gives an empty string
+* `ToUpper`, `ToLower` and their `Invariant` forms in a value lambda, which changed only ASCII letters (`é` stayed `é` under `ToUpper`). In a filter they still work against a known value, as in `i.Name.ToUpper() == name` or `StartsWith`. Other forms, such as a comparison of two properties, throw
 
 Concatenation is covered also when the value in it is a variable or a constant, such as `i.Name + flag`.
 
@@ -593,7 +594,7 @@ The stored data or the deleted documents were wrong.
 
 #### Mitigations
 
-Compare the value itself (`i.Flag == true`), turn a variable into text before concatenating it (`i.Name + flag.ToString()`), or load the entities, change them and call `SaveChanges`.
+Compare the value itself (`i.Flag == true`), turn a variable into text before concatenating it (`i.Name + flag.ToString()`), change the case of a value before the operation, or load the entities, change them and call `SaveChanges`.
 
 ## Breaking changes in 8.5.0 / 9.2.0 / 10.1.0
 

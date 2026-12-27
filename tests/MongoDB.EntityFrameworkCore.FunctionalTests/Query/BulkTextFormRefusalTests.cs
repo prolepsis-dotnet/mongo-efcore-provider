@@ -66,7 +66,7 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
     [
         "bool", "enum", "nullable enum", "char", "float", "date", "date format", "DateOnly", "TimeOnly", "nullable int",
         "concat bool", "concat enum", "concat char", "concat float", "concat date", "concat constant", "concat captured",
-        "string.Concat", "comparison"
+        "string.Concat", "comparison", "ToUpper", "ToLower", "ToUpperInvariant", "ToLower concat"
     ];
 
     private static Expression<Func<Item, string>> ValueFor(string name)
@@ -93,6 +93,10 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
             "concat captured" => i => i.Name + captured,
             "string.Concat" => i => string.Concat(i.Name, "-", i.Flag.ToString()),
             "comparison" => i => (i.Number > 0).ToString(),
+            "ToUpper" => i => i.Name.ToUpper(),
+            "ToLower" => i => i.Name.ToLower(),
+            "ToUpperInvariant" => i => i.Name.ToUpperInvariant(),
+            "ToLower concat" => i => i.Name.ToLower() + "!",
             _ => throw new ArgumentOutOfRangeException(nameof(name))
         };
     }
@@ -160,7 +164,7 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         // A refusal, not a driver failure. NativeOnly may refuse first, for having no native translation. EF11 puts the reason in the
         // inner exception.
         Assert.True(
-            exception.ToString().Contains("different text") || exception.ToString().Contains("NativeOnly forbids"), exception.ToString());
+            exception.ToString().Contains("different text") || exception.ToString().Contains("only ASCII") || exception.ToString().Contains("NativeOnly forbids"), exception.ToString());
         Assert.Equal("", raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Out"].AsString);
     }
 
@@ -196,6 +200,32 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         Check(i => i.Number.ToString(), "7");
         Check(i => i.Name + 'z', "nz");
         Check(i => i.Name + flag.ToString(), "nTrue");
+    }
+
+    [Theory]
+    [MemberData(nameof(NativeModes))]
+    public void Delete_refuses_a_case_change_that_only_the_server_would_make(MongoQueryProvider mode)
+    {
+        using var db = Seed(mode, out var raw);
+        db.Entities.ExecuteUpdate(s => s.SetProperty(i => i.Name, "émile").SetProperty(i => i.Out, "ÉMILE"));
+
+        // Each matches in .NET and not on the server, or the other way round.
+        Assert.ThrowsAny<InvalidOperationException>(() => db.Entities.Where(i => i.Name.ToUpper() != i.Out).ExecuteDelete());
+        Assert.ThrowsAny<InvalidOperationException>(() => db.Entities.Where(i => i.Name.ToUpper() == i.Out.ToUpper()).ExecuteDelete());
+
+        Assert.Equal(1, raw.CountDocuments(FilterDefinition<BsonDocument>.Empty));
+    }
+
+    [Theory]
+    [MemberData(nameof(NativeModes))]
+    public void Delete_still_matches_a_case_change_against_a_known_value(MongoQueryProvider mode)
+    {
+        using var db = Seed(mode, out _);
+        db.Entities.ExecuteUpdate(s => s.SetProperty(i => i.Name, "émile"));
+        var captured = "ÉMILE";
+
+        Assert.Equal(0, db.Entities.Where(i => i.Name.ToUpper() != captured).ExecuteDelete());
+        Assert.Equal(1, db.Entities.Where(i => i.Name.ToUpper() == captured && i.Name.ToUpper().StartsWith("É")).ExecuteDelete());
     }
 
     // Only the driver translates these, so only Native answers them.

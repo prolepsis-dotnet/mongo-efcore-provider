@@ -58,6 +58,9 @@ Gate and fallback:
   the translation under `NativeOnly`; `DriverLinq` never tries. `MongoBulkUpdate`/`MongoBulkTargetQuery` are plain data, so the plan holds no
   driver update or LINQ type. The refusals below still run before a native render (a deliberately conservative net), and the bridge's stored-value
   refusals (EF-337/465/466/467) are covered by the translator's own declines (`StoredOrdering`, `AllFieldsDefaultSerialized`).
+  A bulk operation refuses text the server forms differently from .NET (`BulkTextFormRefusal`, #298), in the native render too:
+  `ToString()`/concatenation over `bool`, numeric enum, `char`, `float`, dates and empty nullables, and, where the driver renders the
+  operation, `ToUpper`/`ToLower` over stored data.
   The rest of this bullet is the bridge's guard. Its filter and `SetProperty` values run on the driver, so over a
   complex collection's elements (EF10) it is guarded by a POSITIVE list, not the query net's deny-list: every element read must be an
   atom the driver answers like the native null-element rule (`member ==/!= v` with `v` non-null and not a `false` bool; a bare non-nullable, default-serialized bool member

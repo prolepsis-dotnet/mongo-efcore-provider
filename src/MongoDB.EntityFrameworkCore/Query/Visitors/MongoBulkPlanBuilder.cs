@@ -96,6 +96,8 @@ internal static class MongoBulkPlanBuilder
             }
         }
 
+        var driverRendered = native is null;
+
         return new MongoBulkPlan
         {
             Kind = isUpdate ? MongoBulkOperationKind.Update : MongoBulkOperationKind.Delete,
@@ -109,12 +111,12 @@ internal static class MongoBulkPlanBuilder
                     {
                         // The refusal list stays when the translator renders the filter: it is a conservative net over shapes whose
                         // null-element reading is not pinned for bulk (a refused shape is refused in every mode but explicit DriverLinq).
-                        ThrowIfBulkRefused(qc, entityType, nonQuery, mode);
+                        ThrowIfBulkRefused(qc, entityType, nonQuery, mode, driverRendered);
                         return native.BuildFilter(NativeBuildContext(qc, bsonSerializerFactory));
                     })
                     : qc => TranslateBulkOrThrow(nonQuery, qc, () =>
                     {
-                        ThrowIfBulkRefused(qc, entityType, nonQuery, mode);
+                        ThrowIfBulkRefused(qc, entityType, nonQuery, mode, driverRendered);
                         return BuildFilter<TSource>(qc, entityType, bsonSerializerFactory, nonQuery);
                     }),
             // BuildUpdate needs no check of its own: the executor always calls BuildFilter (single command) or
@@ -128,14 +130,14 @@ internal static class MongoBulkPlanBuilder
                 ? native is not null
                     ? qc => TranslateBulkOrThrow(nonQuery, qc, () =>
                     {
-                        ThrowIfBulkRefused(qc, entityType, nonQuery, mode);
+                        ThrowIfBulkRefused(qc, entityType, nonQuery, mode, driverRendered);
                         return new MongoBulkTargetQuery { Pipeline = native.BuildTargetPipeline(NativeBuildContext(qc, bsonSerializerFactory)) };
                     })
                     : qc =>
                     {
                         TranslateBulkOrThrow(nonQuery, qc, () =>
                         {
-                            ThrowIfBulkRefused(qc, entityType, nonQuery, mode);
+                            ThrowIfBulkRefused(qc, entityType, nonQuery, mode, driverRendered);
                             return true;
                         });
                         return new MongoBulkTargetQuery { Linq = BuildIdDocumentQuery<TSource>(qc, entityType, bsonSerializerFactory, nonQuery) };
@@ -149,14 +151,15 @@ internal static class MongoBulkPlanBuilder
 
     /// <summary>
     /// Refuses, before any document is written, the shapes a bulk operation would get wrong: text the server forms differently from .NET
-    /// (<see cref="BulkTextFormRefusal"/>), and a read of a complex collection's element that the driver evaluates differently from a
+    /// (<see cref="BulkTextFormRefusal"/>), a case change that the driver would render, and a read of a complex collection's element that the driver evaluates differently from a
     /// query (the strict allow-list of <c>ComplexElementNullGuardRefusal</c>; a no-op on EF9, which has no complex collections). Runs
     /// in <c>BuildFilter</c> and <c>BuildTargetIdQuery</c>, one of which <c>MongoBulkOperationExecutor</c> calls before anything else
     /// for every plan (and before <c>BuildUpdate</c>), with this execution's parameter values. A no-op under explicit
     /// <see cref="MongoQueryProvider.DriverLinq"/>.
     /// </summary>
     private static void ThrowIfBulkRefused(
-        QueryContext queryContext, IReadOnlyEntityType entityType, MongoNonQueryExpression nonQuery, MongoQueryProvider mode)
+        QueryContext queryContext, IReadOnlyEntityType entityType, MongoNonQueryExpression nonQuery, MongoQueryProvider mode,
+        bool driverRendered)
     {
         if (mode == MongoQueryProvider.DriverLinq)
         {
@@ -174,6 +177,11 @@ internal static class MongoBulkPlanBuilder
         if (BulkTextFormRefusal.Find(expressions, entityType.Model) is { } conversion)
         {
             throw new NativeTranslationNotSupportedException(BulkTextFormRefusal.Message(conversion));
+        }
+
+        if (driverRendered && BulkTextFormRefusal.FindCaseChange(expressions, entityType.Model) is { } caseChange)
+        {
+            throw new NativeTranslationNotSupportedException(BulkTextFormRefusal.CaseChangeMessage(caseChange));
         }
 
 #if !EF8 && !EF9
