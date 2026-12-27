@@ -151,15 +151,10 @@ public class ConvertedPropertyDistinctTests(TemporaryDatabaseFixture database) :
         "Union mixed",
     ];
 
-    // A Select after a Distinct isn't translated for any property.
+    // An operator that reads what a Select after a Distinct produced isn't translated for any property.
     private static readonly HashSet<string> NotTranslated =
     [
-        "bare scaled Select",
-        "wrapped Select",
-        "wrapped Select wrapped",
         "wrapped Select Distinct",
-        "wrapped Select conditional",
-        "wrapped Select scaled plus",
     ];
 
     public static TheoryData<string> Names => new(Queries.Keys);

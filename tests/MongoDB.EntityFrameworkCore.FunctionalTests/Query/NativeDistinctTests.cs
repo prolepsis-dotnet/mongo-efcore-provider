@@ -231,6 +231,12 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
 
     private sealed record CountryRow(string Country);
 
+    // The rows in one order, as text.
+    private static string Text(object result)
+        => result is System.Collections.IEnumerable rows and not string
+            ? string.Join("; ", rows.Cast<object?>().Select(r => r?.ToString() ?? "null").Order())
+            : result.ToString()!;
+
     private static object Captured(IQueryable<Order> q, string country, int year)
         => q.Select(o => new { o.Country, o.Year }).Distinct().Where(v => v.Equals(new { Country = country, Year = year })).ToList();
 
@@ -249,12 +255,6 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     {
         var seed = SeedOrders();
         var query = RowEqualityQueries[name];
-        static string Text(object result)
-            => result is IEnumerable<object> rows
-                ? string.Join("; ", rows.Select(r => r.ToString()).Order())
-                : result is System.Collections.IEnumerable other and not string
-                    ? string.Join("; ", other.Cast<object>().Select(r => r.ToString()).Order())
-                    : result.ToString()!;
         var expected = Text(query(seed.AsQueryable()));
 
         foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
@@ -262,6 +262,88 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
             await using var db = CreateContext(seed, mode, nameof(Row_equality_after_an_operator_goes_native) + name + mode);
             Assert.Equal(expected, Text(query(db.Entities)));
         }
+    }
+
+    // A final Select over the rows of a Distinct runs on the client, so it means what it means over objects.
+    private static readonly Dictionary<string, Func<IQueryable<Order>, object>> SelectAfterDistinctQueries = new()
+    {
+        ["bare length"] = q => q.Select(o => o.Country).Distinct().Select(x => x.Length).ToList(),
+        ["bare computed"] = q => q.Select(o => o.Year).Distinct().Select(x => x * 10).ToList(),
+        ["bare wrapped"] = q => q.Select(o => o.Country).Distinct().Select(x => new { C = x, L = x.Length }).ToList(),
+        ["bare client method"] = q => q.Select(o => o.Country).Distinct().Select(x => Describe(x)).ToList(),
+        ["bare captured"] = q => Suffixed(q, "!"),
+        ["computed source"] = q => q.Select(o => o.Year * 2).Distinct().Select(x => x + 1).ToList(),
+        ["after Take"] = q => q.OrderBy(o => o.Id).Take(3).Select(o => o.Country).Distinct().Select(x => x.Length).ToList(),
+        ["then First"] = q => q.Select(o => o.Country).Distinct().OrderBy(x => x).Select(x => x.Length).First(),
+        ["then Skip and Take"] = q => q.Select(o => o.Country).Distinct().OrderBy(x => x).Select(x => x.Length).Skip(1).Take(1).ToList(),
+        ["then Count"] = q => q.Select(o => o.Country).Distinct().Select(x => x.Length).Count(),
+        ["member"] = q => q.Select(o => new { o.Country, o.Year }).Distinct().Select(x => x.Country).ToList(),
+        ["member computed"] = q => q.Select(o => new { o.Country, o.Year }).Distinct().Select(x => x.Year + 1).ToList(),
+        ["members wrapped"] = q => q.Select(o => new { o.Country, o.Year }).Distinct().Select(x => new { x.Country }).ToList(),
+        ["row nested"] = q => q.Select(o => new { o.Country }).Distinct().Select(x => new { N = x }).ToList(),
+        ["computed beside a constant"] = q => q.Select(o => new { First = o.Country.Substring(0, 1), Kind = "c" }).Distinct()
+            .Select(x => x.First + x.Kind).ToList(),
+        ["computed member"] = q => q.Select(o => new { S = o.Year * 2 }).Distinct().Select(x => x.S).ToList(),
+        ["record member"] = q => q.Select(o => new CountryRow(o.Country)).Distinct().Select(x => x.Country).ToList(),
+        ["tuple member"] = q => q.Select(o => new ValueTuple<string, int>(o.Country, o.Year)).Distinct().Select(x => x.Item1).ToList(),
+        ["nullable member"] = q => q.Select(o => new { o.Rank }).Distinct().Select(x => x.Rank).ToList(),
+        ["then Where"] = q => q.Select(o => o.Country).Distinct().Select(x => x.Length).Where(x => x > 2).ToList(),
+        ["then Take and Where"] = q => q.Select(o => o.Country).Distinct().OrderBy(x => x).Select(x => x.Length).Take(2).Where(x => x > 1).ToList(),
+        ["group counts"] = q => q.GroupBy(o => o.Country).Select(g => g.Count()).Distinct().Select(x => x + 1).ToList(),
+    };
+
+    private static string Describe(string country)
+        => "<" + country + ">";
+
+    private static object Suffixed(IQueryable<Order> q, string suffix)
+        => q.Select(o => o.Country).Distinct().Select(x => x + suffix).ToList();
+
+    public static TheoryData<string> SelectAfterDistinctNames => new(SelectAfterDistinctQueries.Keys);
+
+    [Theory]
+    [MemberData(nameof(SelectAfterDistinctNames))]
+    public async Task Final_Select_after_Distinct_matches_objects(string name)
+    {
+        var seed = SeedOrders();
+        var query = SelectAfterDistinctQueries[name];
+        var expected = Text(query(seed.AsQueryable()));
+
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
+        {
+            await using var db = CreateContext(seed, mode, nameof(Final_Select_after_Distinct_matches_objects) + name + mode);
+            Assert.Equal(expected, Text(query(db.Entities)));
+        }
+    }
+
+    // The client's values are not in the database, so an operator that reads them still runs through the driver.
+    [Theory]
+    [InlineData("Distinct")]
+    [InlineData("Take then Distinct")]
+    [InlineData("Count of a value")]
+    public void Operator_reading_a_Select_after_Distinct_is_not_evaluated_on_the_client(string shape)
+    {
+        var seed = SeedOrders();
+        Func<IQueryable<Order>, object> query = shape switch
+        {
+            "Distinct" => q => q.Select(o => o.Country).Distinct().Select(x => x.Length).Distinct().ToList(),
+            "Take then Distinct" => q => q.Select(o => o.Country).Distinct().OrderBy(x => x).Select(x => x.Length).Take(2).Distinct().ToList(),
+            _ => q => q.Select(o => o.Country).Distinct().Select(x => x.Length).Contains(2)
+        };
+
+        using var native = CreateContext(seed, MongoQueryProvider.Native, nameof(Operator_reading_a_Select_after_Distinct_is_not_evaluated_on_the_client) + shape);
+        Assert.Equal(Text(query(seed.AsQueryable())), Text(query(native.Entities)));
+
+        using var nativeOnly = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(Operator_reading_a_Select_after_Distinct_is_not_evaluated_on_the_client) + shape + "Only");
+        Assert.ThrowsAny<InvalidOperationException>(() => query(nativeOnly.Entities));
+    }
+
+    [Fact]
+    public void Select_after_Distinct_reading_the_clock_is_not_evaluated_on_the_client()
+    {
+        using var db = CreateContext(SeedOrders(), MongoQueryProvider.NativeOnly, nameof(Select_after_Distinct_reading_the_clock_is_not_evaluated_on_the_client));
+
+        Assert.ThrowsAny<InvalidOperationException>(
+            () => db.Entities.Select(o => o.Country).Distinct().Select(x => new { x, At = DateTime.UtcNow }).ToList());
     }
 
     [Fact]
@@ -1876,23 +1958,21 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     }
 
     [Fact]
-    public void Select_after_Distinct_is_unsupported_and_never_returns_silent_null_data()
+    public void Select_after_Distinct_never_returns_silent_null_data()
     {
-        // A second Select after a projected Distinct must never go native: its field-ref would flatten fields gone after the
-        // $group (guarded in TranslateSelect). The shaper can't read the prior anonymous projection, so every mode throws;
-        // the point is Native doesn't diverge.
+        // A second $project can't follow the $group (its field refs would read nothing), so the client applies the Select to the
+        // distinct rows. The driver path can't shape it, and must not turn into nulls either.
         var seed = SeedOrders();
 
-        using var nativeDb = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(Select_after_Distinct_is_unsupported_and_never_returns_silent_null_data) + "N");
-        using var driverDb = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Select_after_Distinct_is_unsupported_and_never_returns_silent_null_data) + "D");
+        using var nativeDb = CreateContext(seed, MongoQueryProvider.Native, nameof(Select_after_Distinct_never_returns_silent_null_data) + "N");
+        using var driverDb = CreateContext(seed, MongoQueryProvider.DriverLinq, nameof(Select_after_Distinct_never_returns_silent_null_data) + "D");
 
-        Exception? Run(SingleEntityDbContext<Order> db) => Record.Exception(() =>
-            db.Entities.Select(o => new { o.Country, o.City }).Distinct().Select(x => new { Nation = x.Country }).ToList());
+        List<string> Run(SingleEntityDbContext<Order> db)
+            => db.Entities.Select(o => new { o.Country, o.City }).Distinct().Select(x => new { Nation = x.Country }).AsEnumerable()
+                .Select(x => x.Nation).Order().ToList();
 
-        Assert.NotNull(Run(nativeDb));   // Native throws — NOT a silent null-data success
-        Assert.NotNull(Run(driverDb));   // DriverLinq throws the same way — no Native-vs-DriverLinq divergence
+        Assert.Equal(seed.Select(o => new { o.Country, o.City }).Distinct().Select(x => x.Country).Order(), Run(nativeDb));
+        Assert.NotNull(Record.Exception(() => Run(driverDb)));
     }
 
     [Fact]

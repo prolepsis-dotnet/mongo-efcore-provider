@@ -948,6 +948,11 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             if (mongoQueryExpression.Select.HasTerminalOperator && !mongoQueryExpression.Select.IsSetOpTerminalOnly
                 && !mongoQueryExpression.Select.GroupsToWholeDocument)
             {
+                if (TryEvaluateSelectOverDistinctRows(mongoQueryExpression, source, selector, out var overDistinctRows))
+                {
+                    return overDistinctRows;
+                }
+
                 mongoQueryExpression.Select.MarkNotNativelyRepresentable(
                     "A 'Select' can't follow a GroupBy or Distinct projection here.");
             }
@@ -1077,6 +1082,122 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
            && !mongoQueryExpression.IsJoinQuery
            // An owned type in a collection of its own isn't in the document, and would be read as null.
            && !mongoQueryExpression.CollectionExpression.EntityType.GetNavigations().Any(n => n.TargetEntityType.IsOwned() && !n.IsOnDependent && !n.IsEmbedded());
+
+    // A final Select after a Distinct: the server returns the distinct rows, and the shaper evaluates the selector over each row as LINQ over
+    // objects does. Only when no later operator reads the values, which exist on the client alone.
+    private bool TryEvaluateSelectOverDistinctRows(
+        MongoQueryExpression mongoQueryExpression,
+        ShapedQueryExpression source,
+        LambdaExpression selector,
+        [NotNullWhen(true)] out ShapedQueryExpression? result)
+    {
+        result = null;
+
+        var select = mongoQueryExpression.Select;
+        if (!mongoQueryExpression.AllowsComputedLeafBesideDocument
+            || !select.IsProjectedDistinctOutput
+            || select.Cardinality != null
+            || select.Route == NativeRoute.Fallback
+            || select.EvaluatesProjectionOnClient
+            || !IsFinalSelect(selector)
+            // An entity that comes back from a Distinct can lack owned data, which a later save would then erase (#252, #254).
+            || !HoldsOnlyValues(source.ShaperExpression)
+            || RuntimeClock.ContainsClock(selector.Body)
+            || NonDeterministicCalls.ContainsNonDeterministicCall(selector.Body))
+        {
+            return false;
+        }
+
+        var body = NativeQueryParameter.ReplaceQueryParameters(selector.Body, QueryCompilationContext.QueryContextParameter);
+        if (ServerOnlyFinder.IsFoundIn(body))
+        {
+            return false;
+        }
+
+        // The row is built and then read, not folded into the selector: a constructor or setter may change what it was given.
+        var shaper = new ParameterSubstituter(selector.Parameters[0], source.ShaperExpression).Visit(body);
+        select.EvaluatesProjectionOnClient = true;
+        result = source.UpdateShaperExpression(shaper);
+        return true;
+    }
+
+    // Whether only paging, First and the like, or Count follow the Select of this selector.
+    private bool IsFinalSelect(LambdaExpression selector)
+    {
+        var node = _finalExpression;
+        while (node is MethodCallExpression { Arguments.Count: > 0 } call)
+        {
+            var definition = call.Method.IsGenericMethod ? call.Method.GetGenericMethodDefinition() : call.Method;
+            if (definition == QueryableMethods.Select)
+            {
+                return ReferenceEquals(call.Arguments[1].UnwrapLambdaFromQuote(), selector);
+            }
+
+            if (!IsProjectedValueFreeOperator(definition))
+            {
+                return false;
+            }
+
+            node = call.Arguments[0];
+        }
+
+        return false;
+    }
+
+    // Whether a row is built from values alone, with no entity or collection in it.
+    private static bool HoldsOnlyValues(Expression rowShaper)
+    {
+        var finder = new NonValueFinder();
+        finder.Visit(rowShaper);
+        return !finder.Found;
+    }
+
+    private sealed class NonValueFinder : ExpressionVisitor
+    {
+        public bool Found { get; private set; }
+
+        protected override Expression VisitExtension(Expression node)
+        {
+            // Each of these stands for one value read from the row.
+            Found |= node is not (ProjectionBindingExpression or NativeComputedLeafExpression);
+            return node;
+        }
+    }
+
+    private sealed class ParameterSubstituter(ParameterExpression parameter, Expression replacement) : ExpressionVisitor
+    {
+        protected override Expression VisitParameter(ParameterExpression node)
+            => node == parameter ? replacement : node;
+    }
+
+    // Subqueries and database functions, which have no value on the client.
+    private sealed class ServerOnlyFinder : ExpressionVisitor
+    {
+        private bool _found;
+
+        public static bool IsFoundIn(Expression expression)
+        {
+            var finder = new ServerOnlyFinder();
+            finder.Visit(expression);
+            return finder._found;
+        }
+
+        protected override Expression VisitExtension(Expression node)
+        {
+            _found = true;
+            return node;
+        }
+
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+        {
+            _found |= node.Method.DeclaringType == typeof(Queryable)
+                      || node.Method.DeclaringType == typeof(EntityFrameworkQueryableExtensions)
+                      || node.Method.DeclaringType == typeof(EF)
+                      || node.Method.DeclaringType == typeof(MongoDB.Driver.Mql)
+                      || node.Arguments.Any(a => typeof(DbFunctions).IsAssignableFrom(a.Type));
+            return base.VisitMethodCall(node);
+        }
+    }
 
     // The same for the rows of a join, whose documents hold the joined ones.
     private static bool CanEvaluateJoinedProjectionOnClient(MongoQueryExpression mongoQueryExpression, LambdaExpression selector)
