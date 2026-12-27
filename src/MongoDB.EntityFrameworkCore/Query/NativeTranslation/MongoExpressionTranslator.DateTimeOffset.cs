@@ -129,14 +129,36 @@ internal sealed partial class MongoExpressionTranslator
         return true;
     }
 
+    private MongoExpression? TryResolveComputedTimeOfDay(Expression node)
+    {
+        if (node is MongoGroupValueExpression groupValue)
+        {
+            return MongoDatePartExpression.IsTimeOfDay(groupValue.Value) ? groupValue.Value : null;
+        }
+
+        if (ProjectedAliasScope is { } projectedScope)
+        {
+            return !projectedScope.IsSetOperation
+                   && projectedScope.TryGetProjection(node, out var projection)
+                   && !projection.ThrowsOnNull
+                   && MongoDatePartExpression.IsTimeOfDay(projection.Expression)
+                ? new MongoElementRefExpression(projection.Alias, node.Type, isTimeOfDay: true)
+                : null;
+        }
+
+        return DistinctAliasScope is not null && TryResolveFlattenedAlias(node, out var distinctValue)
+               && MongoDatePartExpression.IsTimeOfDay(distinctValue)
+            ? distinctValue
+            : null;
+    }
+
     /// <summary>The clock time that <paramref name="node"/> reads from a stored value, in ticks; or <see langword="null"/> if it is not one.</summary>
     internal MongoExpression? TryTranslateClockTicks(Expression node)
     {
-        // A value of a Distinct over a TimeOfDay.
-        if (DistinctAliasScope is not null && TryResolveFlattenedAlias(node, out var distinctValue)
-            && MongoDatePartExpression.IsTimeOfDay(distinctValue))
+        // A TimeOfDay computed by an earlier stage: a key of a group, or a value of a Distinct or a grouped Select.
+        if (TryResolveComputedTimeOfDay(node) is { } computed)
         {
-            return distinctValue;
+            return computed;
         }
 
         if (node is not MemberExpression { Expression: { } receiver, Member.Name: var member }
