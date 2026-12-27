@@ -159,8 +159,9 @@ internal static class StoredOrdering
     }
 
     /// <summary>
-    /// Whether the stored value is the CLR value: <see cref="PreservesClrValueForComputation"/>, or a number stored as another type of
-    /// number.
+    /// Whether the stored value equals the CLR value: <see cref="PreservesClrValueForComputation"/>, or an integer or enum stored as
+    /// another type of number. A <c>double</c> stored as a decimal, or a <c>decimal</c> as a double, doesn't: the server holds 0.1 of
+    /// one and 0.1 of the other as different numbers.
     /// </summary>
     internal static bool StoresClrValue(IProperty property)
         => PreservesClrValueForComputation(property)
@@ -168,7 +169,7 @@ internal static class StoredOrdering
                && property.GetValueConverter() == null
                && property.GetTypeMapping().Converter == null
                && property.ClrType.UnwrapNullableType() is var type
-               && (type.IsPrimitive && type != typeof(bool) && type != typeof(char) || type == typeof(decimal) || type.IsEnum));
+               && (type.IsEnum || IsIntegral(type)));
 
     /// <summary>
     /// Whether the stored value is exactly what <c>ToString()</c> of the CLR value produces: a non-nullable property with EF's built-in

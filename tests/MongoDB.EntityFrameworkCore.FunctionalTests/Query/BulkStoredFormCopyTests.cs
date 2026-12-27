@@ -294,6 +294,75 @@ public class BulkStoredFormCopyTests(TemporaryDatabaseFixture database) : IClass
         }
     }
 
+    private class Owned
+    {
+        public int Zip { get; set; }
+        public Kind Kind { get; set; }
+    }
+
+    private class Holder
+    {
+        public ObjectId Id { get; set; }
+        public double Ratio { get; set; }
+        public double RatioAsDecimal { get; set; }
+        public decimal Price { get; set; }
+        public decimal PriceAsDouble { get; set; }
+        public int Zip { get; set; }
+        public string Text { get; set; } = "";
+        public Owned? Maybe { get; set; }
+    }
+
+    private static void ConfigureHolder(ModelBuilder modelBuilder)
+    {
+        var holder = modelBuilder.Entity<Holder>();
+        holder.Property(h => h.RatioAsDecimal).HasBsonRepresentation(BsonType.Decimal128);
+        holder.Property(h => h.PriceAsDouble).HasBsonRepresentation(BsonType.Double);
+        holder.Property(h => h.Zip).HasBsonRepresentation(BsonType.String);
+        holder.OwnsOne(h => h.Maybe, o =>
+        {
+            o.Property(x => x.Zip).HasBsonRepresentation(BsonType.String);
+            o.Property(x => x.Kind).HasBsonRepresentation(BsonType.String);
+        });
+    }
+
+    private static int UpdateHolder(IQueryable<Holder> holders, string setter)
+        => setter switch
+        {
+            // The server computes a double, or a decimal, which is another number than the target's form of it.
+            "RatioAsDecimal=Ratio" => holders.ExecuteUpdate(s => s.SetProperty(h => h.RatioAsDecimal, h => h.Ratio)),
+            "RatioAsDecimal=Ratio*3" => holders.ExecuteUpdate(s => s.SetProperty(h => h.RatioAsDecimal, h => h.Ratio * 3)),
+            "PriceAsDouble=Price" => holders.ExecuteUpdate(s => s.SetProperty(h => h.PriceAsDouble, h => h.Price)),
+            // A document without the owned object would lose the target field.
+            "Zip=Maybe.Zip" => holders.ExecuteUpdate(s => s.SetProperty(h => h.Zip, h => h.Maybe!.Zip)),
+            "Text=Maybe.Kind.ToString" => holders.ExecuteUpdate(s => s.SetProperty(h => h.Text, h => h.Maybe!.Kind.ToString())),
+            _ => throw new ArgumentOutOfRangeException(nameof(setter))
+        };
+
+    [Theory]
+    [InlineData(MongoQueryProvider.Native, "RatioAsDecimal=Ratio")]
+    [InlineData(MongoQueryProvider.NativeOnly, "RatioAsDecimal=Ratio")]
+    [InlineData(MongoQueryProvider.NativeOnly, "RatioAsDecimal=Ratio*3")]
+    [InlineData(MongoQueryProvider.NativeOnly, "PriceAsDouble=Price")]
+    [InlineData(MongoQueryProvider.Native, "Zip=Maybe.Zip")]
+    [InlineData(MongoQueryProvider.NativeOnly, "Zip=Maybe.Zip")]
+    [InlineData(MongoQueryProvider.Native, "Text=Maybe.Kind.ToString")]
+    [InlineData(MongoQueryProvider.NativeOnly, "Text=Maybe.Kind.ToString")]
+    public void A_value_that_would_be_stored_wrongly_is_refused(MongoQueryProvider mode, string setter)
+    {
+        var collection = database.NewCollection<Holder>($"Holder{ObjectId.GenerateNewId()}");
+        using var db = SingleEntityDbContext.Create(
+            collection, ConfigureHolder,
+            optionsBuilderAction: b => new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode));
+        db.Add(new Holder { Ratio = 0.1, Price = 0.1m, Text = "t" });
+        db.SaveChanges();
+        var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
+        var before = raw.Find(FilterDefinition<BsonDocument>.Empty).Single();
+
+        Assert.ThrowsAny<InvalidOperationException>(() => UpdateHolder(db.Entities, setter));
+
+        Assert.Equal(before, raw.Find(FilterDefinition<BsonDocument>.Empty).Single());
+    }
+
     // The other way round: a number stored as text is converted on the server.
     [Theory]
     [InlineData(MongoQueryProvider.Native, "Rank=AsText", "1")]

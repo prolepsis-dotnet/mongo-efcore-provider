@@ -57,6 +57,7 @@ internal sealed partial class MongoExpressionTranslator
         if (!receiver.Type.IsEnum
             || !TryResolveMember(receiver, out var property, out var fieldPath, out var isOuter)
             || isOuter
+            || !IsAlwaysStored(property)
             || !(StoredOrdering.IsStoredAsToString(property)
                  || (property.GetBsonRepresentation()?.BsonType == BsonType.String
                      && property.GetValueConverter() == null
@@ -69,7 +70,7 @@ internal sealed partial class MongoExpressionTranslator
         return true;
     }
 
-    private MongoExpression? TranslateInStoredForm(Expression node, IProperty target)
+    private MongoExpression? TranslateInStoredForm(Expression node, IProperty target, bool mayBeMissing = false)
     {
         switch (node)
         {
@@ -81,12 +82,12 @@ internal sealed partial class MongoExpressionTranslator
 
                 // To a nullable type and back, which leaves the value as it is.
                 return convert.Type.UnwrapNullableType() == convert.Operand.Type.UnwrapNullableType()
-                    ? TranslateInStoredForm(convert.Operand, target)
+                    ? TranslateInStoredForm(convert.Operand, target, mayBeMissing)
                     : null;
 
             case MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: { } nullable }
                 when Nullable.GetUnderlyingType(nullable.Type) != null:
-                return TranslateInStoredForm(nullable, target);
+                return TranslateInStoredForm(nullable, target, mayBeMissing);
 
             case ConditionalExpression conditional:
                 return TryTranslate(conditional.Test, out var test)
@@ -96,7 +97,7 @@ internal sealed partial class MongoExpressionTranslator
                     : null;
 
             case BinaryExpression { NodeType: ExpressionType.Coalesce, Conversion: null } coalesce:
-                return TranslateInStoredForm(coalesce.Left, target) is { } left
+                return TranslateInStoredForm(coalesce.Left, target, mayBeMissing: true) is { } left
                        && TranslateInStoredForm(coalesce.Right, target) is { } right
                     ? new MongoCoalesceExpression(left, right)
                     : null;
@@ -106,6 +107,7 @@ internal sealed partial class MongoExpressionTranslator
         {
             // A number stored as another type of number is still the number.
             return !isOuter
+                   && (mayBeMissing || IsAlwaysStored(source))
                    && (StoredSerialization.StoredAsTargetIs(source, target)
                        || (StoredOrdering.StoresClrValue(source) && StoredOrdering.StoresClrValue(target)))
                 ? ValueScopeField(source, fieldPath!, node)
@@ -113,5 +115,34 @@ internal sealed partial class MongoExpressionTranslator
         }
 
         return TranslateValue(node, target);
+    }
+
+    // Whether every document has the property: it is reached only through required complex properties and required owned references.
+    // A $set of the value of a missing field removes the target field.
+    private static bool IsAlwaysStored(IProperty property)
+    {
+        var type = property.DeclaringType;
+        while (type is IComplexType complexType)
+        {
+            if (complexType.ComplexProperty.IsNullable)
+            {
+                return false;
+            }
+
+            type = complexType.ComplexProperty.DeclaringType;
+        }
+
+        var entityType = (IEntityType)type;
+        while (entityType.FindOwnership() is { } ownership)
+        {
+            if (!ownership.IsUnique || !ownership.IsRequiredDependent)
+            {
+                return false;
+            }
+
+            entityType = ownership.PrincipalEntityType;
+        }
+
+        return true;
     }
 }
