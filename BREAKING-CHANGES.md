@@ -32,6 +32,7 @@ The query asks for a value that cannot be null, and some rows have none.
 #### Mitigations
 
 To skip those rows, filter them out (`Where(o => o.Shipped != null)`) or select a nullable value: `Max(o => (DateTime?)o.Shipped!.Value.Date)`.
+
 ### A missing member counts as null
 
 This applies to the native query provider, which is the default.
