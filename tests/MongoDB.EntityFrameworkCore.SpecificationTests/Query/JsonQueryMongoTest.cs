@@ -590,7 +590,7 @@ JsonEntitiesBasic.{ "$match" : { "OwnedReferenceRoot.OwnedReferenceBranch.Fracti
 
         AssertMql(
             """
-JsonEntitiesBasic.{ "$sort" : { "_id" : 1 } }, { "$limit" : 3 }, { "$project" : { "_v" : "$OwnedReferenceRoot.OwnedReferenceBranch.OwnedReferenceLeaf.SomethingSomething", "_id" : 0 } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }, { "$project" : { "_v" : { "$strLenCP" : "$_v" }, "_id" : 0 } }
+JsonEntitiesBasic.{ "$sort" : { "_id" : 1 } }, { "$limit" : 3 }, { "$group" : { "_id" : { "_v" : { "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.OwnedReferenceLeaf.SomethingSomething", null] } } } }, { "$project" : { "_v" : "$_id._v", "_id" : 0 } }
 """);
     }
 

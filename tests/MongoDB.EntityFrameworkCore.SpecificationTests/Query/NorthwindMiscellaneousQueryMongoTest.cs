@@ -4008,11 +4008,18 @@ Customers.{ "$match" : { } }
 
     public override async Task Select_distinct_Select_with_client_bindings(bool async)
     {
-        // Fails: Cross-document navigation access issue EF-216
-        await AssertTranslationFailed(() => base.Select_distinct_Select_with_client_bindings(async));
+        if (MongoSpecTestHelpers.IsDriverLinq)
+        {
+            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Select_distinct_Select_with_client_bindings(async));
+            return;
+        }
+
+        await base.Select_distinct_Select_with_client_bindings(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$match" : { "_id" : { "$lt" : 20000 } } }, { "$group" : { "_id" : { "_v" : { "$ifNull" : [{ "$year" : "$OrderDate" }, null] } } } }, { "$project" : { "_v" : "$_id._v", "_id" : 0 } }
+""");
     }
 
     public override async Task ToList_over_string(bool async)
