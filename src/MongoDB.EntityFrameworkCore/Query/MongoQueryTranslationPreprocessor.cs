@@ -24,6 +24,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Query;
 using MongoDB.EntityFrameworkCore.Extensions;
+using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 using MongoDB.EntityFrameworkCore.Query.Visitors;
 
 namespace MongoDB.EntityFrameworkCore.Query;
@@ -72,6 +73,7 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
         }
 
         query = base.Process(query);
+        query = new DerivedNavigationSubqueryRootRestorer().Visit(query);
 #if EF8 || EF9
         query = new ComplexMemberIncludeRemover().Visit(query);
 #endif
@@ -153,6 +155,99 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
             }
 
             return base.VisitExtension(node);
+        }
+    }
+
+    /// <summary>
+    /// Rewrites a subquery such as <c>Set&lt;Dog&gt;().Where(d => d.KennelId == k.Id)</c>, which <see cref="DerivedEntityRootNarrower"/>
+    /// turned into <c>Set&lt;Animal&gt;().OfType&lt;Dog&gt;().Where(..)</c>, to the form navigation expansion leaves for <c>k.Dogs</c>:
+    /// the same <c>Where</c> over <c>Set&lt;Dog&gt;()</c> (#359).
+    /// </summary>
+    /// <remarks>
+    /// Only a correlation that is that of a collection navigation to the derived type, whose <c>$lookup</c> narrows by discriminator
+    /// itself. Any other subquery stays narrowed by <c>OfType</c>: a lookup keyed on the compared values alone has no such stage, and
+    /// would read sibling-type documents. Runs after navigation expansion, which makes every aggregate and quantifier over a subquery a
+    /// <c>Where</c>.
+    /// </remarks>
+    private sealed class DerivedNavigationSubqueryRootRestorer : ExpressionVisitor
+    {
+        protected override Expression VisitExtension(Expression node)
+            => node is ShapedQueryExpression ? node : base.VisitExtension(node);
+
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+        {
+            var visited = base.VisitMethodCall(node);
+
+            return visited is MethodCallExpression call
+                   && TryMatchWhere(call, out var source, out var predicate)
+                   && TryRestore(source, predicate, out var restored)
+                ? call.Update(null, [restored, call.Arguments[1]])
+                : visited;
+        }
+
+        private static bool TryMatchWhere(
+            MethodCallExpression call, [NotNullWhen(true)] out Expression? source, [NotNullWhen(true)] out LambdaExpression? predicate)
+        {
+            if (call.Method.DeclaringType == typeof(Queryable)
+                && call.Method.Name == nameof(Queryable.Where)
+                && call.Arguments[1].UnwrapLambdaFromQuote() is { Parameters.Count: 1 } lambda)
+            {
+                source = call.Arguments[0];
+                predicate = lambda;
+                return true;
+            }
+
+            source = null;
+            predicate = null;
+            return false;
+        }
+
+        // `predicate` is a Where over `source`; restores the root below it if it correlates a navigation to the type `source` is narrowed to.
+        private static bool TryRestore(Expression source, LambdaExpression predicate, [NotNullWhen(true)] out Expression? restored)
+        {
+            restored = null;
+            if (source is not MethodCallExpression { Method: { IsGenericMethod: true } method, Arguments: [var narrowed] }
+                || method.GetGenericMethodDefinition() != QueryableMethods.OfType
+                || narrowed is not EntityQueryRootExpression root
+                || root.EntityType.GetDerivedTypes().FirstOrDefault(t => t.ClrType == method.GetGenericArguments()[0]) is not { } derived
+                || !CorrelatesNavigationTo(predicate, derived))
+            {
+                return false;
+            }
+
+            restored = root.QueryProvider is { } provider
+                ? new EntityQueryRootExpression(provider, derived)
+                : new EntityQueryRootExpression(derived);
+            return true;
+        }
+
+        private static bool CorrelatesNavigationTo(LambdaExpression predicate, IEntityType target)
+        {
+            var outer = OuterParameterFinder.Find(predicate);
+            return outer != null
+                   && target.Model.FindEntityTypes(outer.Type).Any(
+                       outerType => NativeCorrelationMatcher.TryMatchCorrelatedCollection(
+                           predicate.Body, outerType, outer, target, requireEmbedded: false, out _));
+        }
+
+        private sealed class OuterParameterFinder(ParameterExpression inner) : ExpressionVisitor
+        {
+            private ParameterExpression? _found;
+
+            public static ParameterExpression? Find(LambdaExpression lambda)
+            {
+                var finder = new OuterParameterFinder(lambda.Parameters[0]);
+                finder.Visit(lambda.Body);
+                return finder._found;
+            }
+
+            protected override Expression VisitParameter(ParameterExpression node)
+            {
+                if (node != inner)
+                    _found = node;
+
+                return node;
+            }
         }
     }
 
