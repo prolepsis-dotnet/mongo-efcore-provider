@@ -587,6 +587,40 @@ All clients of a database get the same time, whatever their own clocks say. EF C
 
 To use the time of the client, read the date and time into a variable before the query. Do the same if an `ExecuteUpdate` throws.
 
+### A bulk operation that would write or match the wrong text throws
+
+This applies to `ExecuteUpdate` and `ExecuteDelete` with the `Native` (default) and `NativeOnly` query providers.
+
+#### Old behavior
+
+`ToString()` and string concatenation ran on the server, whose text for some types is not the .NET text. The update stored it, and a filter compared with it, with no error:
+
+```csharp
+db.Items.ExecuteUpdate(u => u.SetProperty(i => i.Out, i => i.Flag.ToString()));             // stored "true", not "True"
+db.Items.ExecuteUpdate(u => u.SetProperty(i => i.Out, i => i.Name + i.Status));             // stored the number of the enum, not its name
+db.Items.ExecuteUpdate(u => u.SetProperty(i => i.Out, i => i.When.ToString("yyyy-MM-dd"))); // stored the text "yyyy-MM-dd"
+db.Items.Where(i => i.Flag.ToString() != "True").ExecuteDelete();                           // deleted every item
+```
+
+#### New behavior
+
+The operation throws `InvalidOperationException` before anything is written. This covers:
+
+* a `bool`, `char`, `float`, `DateTime`, `DateOnly` or `TimeOnly` value
+* an enum that is not stored as a string
+* `ToString()` of a nullable value, which gave `null` where .NET gives an empty string
+* `ToUpper`, `ToLower` and their `Invariant` forms in a value lambda, which changed only ASCII letters (`é` stayed `é` under `ToUpper`). In a filter they still work against a known value, as in `i.Name.ToUpper() == name` or `StartsWith`. Other forms, such as a comparison of two properties, throw
+
+Concatenation is covered also when the value in it is a variable or a constant, such as `i.Name + flag`.
+
+#### Why
+
+The stored data or the deleted documents were wrong.
+
+#### Mitigations
+
+Compare the value itself (`i.Flag == true`), turn a variable into text before concatenating it (`i.Name + flag.ToString()`), change the case of a value before the operation, or load the entities, change them and call `SaveChanges`.
+
 ## Breaking changes in 8.5.0 / 9.2.0 / 10.1.0
 
 The default `MongoQueryProvider` is now `Native`: the provider's own query translator, which falls back to the driver's LINQ provider for a query it cannot translate. Earlier releases defaulted to `DriverLinq`, the driver's LINQ provider alone, and `UseQueryProvider(MongoQueryProvider.DriverLinq)` selects it again. The entries below apply by default. Each says which query providers it affects; where it says "every query provider", `DriverLinq` is affected too, so selecting it does not restore the previous behavior.

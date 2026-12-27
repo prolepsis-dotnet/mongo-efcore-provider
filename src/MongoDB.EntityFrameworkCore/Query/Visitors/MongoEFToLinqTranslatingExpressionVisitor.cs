@@ -222,6 +222,10 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
     /// </summary>
     internal bool ReadStoredForm { get; init; }
 
+    private StoredFormRefusals? _storedForms;
+
+    private StoredFormRefusals StoredForms => _storedForms ??= new(_queryContext.Context.Model, ReadStoredForm);
+
     /// <summary>
     /// Translate a projected query (anonymous types with entity members).
     /// Strips joins for lookup-based queries and appends any pending $lookup stages.
@@ -256,7 +260,7 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
             expressionToTranslate = RewriteLeftJoins(efQueryExpression, convertExplicitJoins: false);
         }
 
-        SetStoredOrderingQueryRoots(efQueryExpression, expressionToTranslate);
+        StoredForms.SetQueryRoots(efQueryExpression, expressionToTranslate);
         var query = Visit(expressionToTranslate)!;
         AssertAllEarlyLookupInjectionsFired();
         return AppendLookupStages(query);
@@ -302,7 +306,7 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
             expressionToTranslate = StripOuterSelectForJoin(efQueryExpression) ?? efQueryExpression;
         }
 
-        SetStoredOrderingQueryRoots(efQueryExpression, expressionToTranslate);
+        StoredForms.SetQueryRoots(efQueryExpression, expressionToTranslate);
         var query = (MethodCallExpression)Visit(expressionToTranslate)!;
         AssertAllEarlyLookupInjectionsFired();
 
@@ -601,10 +605,7 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
                     // a value that silently differs from .NET.
                     if (dateTimeOffsetMember.Member.Name == nameof(DateTimeOffset.LocalDateTime))
                     {
-                        throw new NotSupportedException(
-                            "DateTimeOffset.LocalDateTime cannot be translated to a server-side query because it depends "
-                            + "on the time zone of the machine executing the query. Use '.DateTime' (stored offset) or "
-                            + "'.UtcDateTime' instead, or evaluate on the client.");
+                        throw new NotSupportedException(QueryLimitations.LocalDateTime);
                     }
 
                     var dtoDoc = MqlField(dtoDocSource, typeof(BsonValue), dtoElementName, BsonValueSerializer.Instance);
@@ -762,21 +763,9 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
             return false;
         }
 
-        if (property.FindTypeMapping() is { Converter: not null })
+        if (QueryLimitations.MemberOfStoredDateTimeOffset(property) is { } limitation)
         {
-            throw new NotSupportedException(
-                $"Projecting a member of '{property.DeclaringType.DisplayName()}.{property.Name}' is not supported "
-                + "because the property has a value converter configured. Member access on DateTimeOffset "
-                + "(e.g. '.DateTime', '.Year') is only supported for the default document representation.");
-        }
-
-        if (property.GetBsonRepresentation() is { BsonType: not BsonType.Document } representation)
-        {
-            throw new NotSupportedException(
-                $"Projecting a member of '{property.DeclaringType.DisplayName()}.{property.Name}' is not supported "
-                + $"because the property uses a non-default BSON representation ('{representation.BsonType}'). "
-                + "Member access on DateTimeOffset (e.g. '.DateTime', '.Year') is only supported for the default "
-                + "document representation.");
+            throw new NotSupportedException(limitation);
         }
 
         doc = Visit(source)!;
@@ -807,11 +796,11 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
 
     protected override Expression VisitMember(MemberExpression node)
     {
-        ThrowIfComputedFromStoredValue(node);
+        StoredForms.ThrowIfComputedFromStoredValue(node);
 
         // A server-side date part (Hour, Date, Year, ...) of a Local-kind DateTime property is extracted from the stored
         // UTC instant, but the entity materializes as local time, so the value would silently disagree (EF-459).
-        if (IsServerDatePart(node, out var receiver))
+        if (QueryLimitations.IsServerDatePart(node, out var receiver))
         {
             ThrowIfLocalKindDateTime(receiver, node.Member.Name);
         }
@@ -821,94 +810,23 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
 
     protected override Expression VisitUnary(UnaryExpression node)
     {
-        ThrowIfComputedFromStoredValue(node);
+        StoredForms.ThrowIfComputedFromStoredValue(node);
         return base.VisitUnary(node);
     }
 
     protected override Expression VisitConditional(ConditionalExpression node)
     {
-        ThrowIfComputedFromStoredValue(node);
+        StoredForms.ThrowIfComputedFromStoredValue(node);
         return base.VisitConditional(node);
     }
 
-    // A DateTime member (Hour, Date, Year, ...) the server computes from the stored instant; Kind is not stored.
-    private static bool IsServerDatePart(MemberExpression node, [NotNullWhen(true)] out Expression? receiver)
-    {
-        receiver = node.Expression;
-        return receiver != null
-               && node.Member.DeclaringType == typeof(DateTime)
-               && node.Member.Name != nameof(DateTime.Kind);
-    }
-
-    // Calendar arithmetic (AddYears/AddMonths/AddDays): unlike hour-and-smaller adds, it depends on the time zone.
-    private static bool IsCalendarAdd(MethodCallExpression node, [NotNullWhen(true)] out Expression? receiver)
-    {
-        receiver = node.Object;
-        return receiver != null
-               && node.Method.DeclaringType == typeof(DateTime)
-               && node.Method.Name is nameof(DateTime.AddYears) or nameof(DateTime.AddMonths) or nameof(DateTime.AddDays);
-    }
-
-    // Throws when `expression` is, or is computed from, a DateTime property configured HasDateTimeKind(Local). The
-    // property test is NativeTranslation.NativeDateTimeKindReadBack.IsKindSensitive, shared with the native translator's decline.
+    // Throws when `expression` is, or is computed from, a DateTime property configured HasDateTimeKind(Local).
     private void ThrowIfLocalKindDateTime(Expression expression, string operation)
     {
-        if (FindLocalKindProperty(expression) is { } property)
+        if (QueryLimitations.FindLocalKindProperty(_queryContext.Context.Model, expression) is { } property)
         {
-            throw new InvalidOperationException(
-                $"'{operation}' over the Local-kind DateTime property '{property.DeclaringType.DisplayName()}.{property.Name}' "
-                + "cannot be translated to a MongoDB query: the server evaluates it in UTC, so the result would differ from "
-                + "the local time the property materializes as. Server-side date arithmetic on a property configured with "
-                + "HasDateTimeKind(DateTimeKind.Local) is not supported; use a Utc-kind property or evaluate the date part "
-                + "on the client, for example after AsEnumerable().");
+            throw new InvalidOperationException(QueryLimitations.LocalKindDateTime(property, operation));
         }
-    }
-
-    // The pass-through node set (casts, .Date, AddXxx, ??, ?:) mirrors the native translator's walker over the
-    // MongoExpression tree, NativeTranslation.NativeDateTimeKindReadBack.ReferencesKindSensitiveProperty; change the two
-    // together.
-    private IProperty? FindLocalKindProperty(Expression? expression)
-    {
-        switch (expression)
-        {
-            case UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked or ExpressionType.TypeAs } convert:
-                return FindLocalKindProperty(convert.Operand);
-
-            case MemberExpression { Expression: { } inner, Member.Name: "Value" or nameof(DateTime.Date) }
-                when Nullable.GetUnderlyingType(inner.Type) == typeof(DateTime) || inner.Type == typeof(DateTime):
-                return FindLocalKindProperty(inner);
-
-            case MethodCallExpression { Object: { } target } call
-                when call.Method.DeclaringType == typeof(DateTime) && call.Method.Name.StartsWith("Add", StringComparison.Ordinal):
-                return FindLocalKindProperty(target);
-
-            case BinaryExpression { NodeType: ExpressionType.Coalesce } coalesce:
-                return FindLocalKindProperty(coalesce.Left) ?? FindLocalKindProperty(coalesce.Right);
-
-            case ConditionalExpression conditional:
-                return FindLocalKindProperty(conditional.IfTrue) ?? FindLocalKindProperty(conditional.IfFalse);
-
-            case MethodCallExpression { Method: var method, Arguments: [{ } source, ConstantExpression { Value: string name }, ..] }
-                when method.IsEFPropertyMethod():
-                return FindLocalKindProperty(source.Type, name);
-
-            case MemberExpression { Expression: { } owner, Member: PropertyInfo propertyInfo }:
-                return FindLocalKindProperty(owner.Type, propertyInfo.Name);
-
-            default:
-                return null;
-        }
-    }
-
-    private IProperty? FindLocalKindProperty(Type entityClrType, string propertyName)
-    {
-        foreach (var entityType in _queryContext.Context.Model.FindEntityTypes(entityClrType))
-        {
-            if (entityType.FindProperty(propertyName) is { } property && NativeTranslation.NativeDateTimeKindReadBack.IsKindSensitive(property))
-                return property;
-        }
-
-        return null;
     }
 
     protected override Expression VisitMethodCall(MethodCallExpression node)
@@ -927,13 +845,12 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
         // single constant, giving every row the same value. Refuse rather than return silently wrong rows.
         NonDeterministicCalls.ThrowIfNonDeterministic(node);
 
-        // A sort key or aggregate over a property whose stored form orders differently (EF-337); see the StoredOrdering
-        // partial.
-        ThrowIfOrderingOrAggregateOverStoredOrdering(node);
-        ThrowIfComputedFromStoredValue(node);
+        // A sort key or aggregate over a property whose stored form orders differently (EF-337); see StoredFormRefusals.
+        StoredForms.ThrowIfOrderingOrAggregateOverStoredOrdering(node);
+        StoredForms.ThrowIfComputedFromStoredValue(node);
 
         // Calendar arithmetic (day/month/year) over a Local-kind DateTime property is evaluated by the server in UTC.
-        if (IsCalendarAdd(node, out var addReceiver))
+        if (QueryLimitations.IsCalendarAdd(node, out var addReceiver))
         {
             ThrowIfLocalKindDateTime(addReceiver, node.Method.Name);
         }
@@ -943,9 +860,7 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
         // here (MongoProjectionBindingExpressionVisitor); anything else cannot be translated, so fail loudly.
         if (MongoProjectionBindingExpressionVisitor.IsDateTimeOffsetToString(node))
         {
-            throw new InvalidOperationException(
-                "DateTimeOffset.ToString() cannot be translated to a MongoDB query: the server has no equivalent of the .NET "
-                + "formatting. Project the DateTimeOffset and call ToString() on the client, for example after AsEnumerable().");
+            throw new InvalidOperationException(QueryLimitations.DateTimeOffsetToString);
         }
 
         ThrowIfDateTimeOffsetConcatenation(node);
@@ -1174,7 +1089,7 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
             Expression.Quote(falsePredicate)));
     }
 
-    private static bool IsQueryableOrEnumerable(MethodInfo method)
+    internal static bool IsQueryableOrEnumerable(MethodInfo method)
         => method.DeclaringType == typeof(Queryable) || method.DeclaringType == typeof(Enumerable);
 
     private static bool IsBareQueryableCount(MethodCallExpression node)
@@ -1277,7 +1192,7 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
 
         IEnumerable<ITypeBase> owners = _queryContext.Context.Model.FindEntityTypes(owner.Type).ToList() is { Count: > 0 } ownerEntities
             ? ownerEntities
-            : FindComplexHopTypes(owner);
+            : StoredForms.FindComplexHopTypes(owner);
         var collections = owners.Select(t => t.FindComplexProperty(propertyName)).ToList();
         if (collections.Count == 0 || collections.Any(p => p is not { IsCollection: true } || p.IsOptional()))
         {
@@ -1642,8 +1557,8 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
 
     protected override Expression VisitBinary(BinaryExpression node)
     {
-        ThrowIfRelationalComparisonOverStoredOrdering(node);
-        ThrowIfComputedFromStoredValue(node);
+        StoredForms.ThrowIfRelationalComparisonOverStoredOrdering(node);
+        StoredForms.ThrowIfComputedFromStoredValue(node);
         ThrowIfDateTimeOffsetConcatenation(node);
 
         if (node.NodeType is ExpressionType.Equal or ExpressionType.NotEqual)
@@ -1737,10 +1652,7 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
     {
         if (MongoProjectionBindingExpressionVisitor.IsDateTimeOffsetConcatenation(node))
         {
-            throw new InvalidOperationException(
-                "Concatenating a DateTimeOffset into a string cannot be translated to a MongoDB query: the server has no "
-                + "equivalent of the .NET formatting. Project the DateTimeOffset and build the string on the client, for "
-                + "example after AsEnumerable().");
+            throw new InvalidOperationException(QueryLimitations.DateTimeOffsetConcatenation);
         }
     }
 
