@@ -1369,10 +1369,17 @@ internal static partial class NativeGroupByBinder
             operand = new MongoConvertExpression(operand, keyPart.FieldRef.Type);
 
         // A non-nullable Min/Max/Average over a null-propagated key reduces an all-null input to null, read back as 0 where EF throws (as in TryBindAggregate); Sum skips a null.
+        var throwsOnAnyNull = false;
         if (op is not MongoAggregateOperator.Sum && MongoAggregationExpressionRenderer.ReadsNullAsDefault(resultType, operand))
-            return false;
+        {
+            if (op is MongoAggregateOperator.Average || !NativeAggregateReadBack.CanThrowOnAnyNull(select, operand, resultType))
+                return false;
 
-        var cardinality = NativeCardinalityBinder.CreateAggregateCardinality(op, operand, resultType);
+            throwsOnAnyNull = true;
+        }
+
+        var cardinality = NativeCardinalityBinder.CreateAggregateCardinality(
+            op, operand, resultType, throwsOnAnyNull: throwsOnAnyNull);
         select.SetGroupedTerminalAggregate(grouping, cardinality);
         return true;
     }

@@ -324,6 +324,7 @@ internal static class NativeCardinalityBinder
 
         MongoExpression? operand = null;
         var readsJoinedValue = false;
+        var throwsOnAnyNull = false;
         List<LookupExpression> referencedLookups = [];
         List<LookupExpression> referencedStamps = [];
         List<(LookupExpression Lookup, MongoExpressionTranslator.ReferencedUse Use)> referencedUses = [];
@@ -356,7 +357,8 @@ internal static class NativeCardinalityBinder
 
                 // The rows of every operand are reduced, so each has to have a value that this aggregate can read.
                 if (isPostSetOpAggregate && !MongoProjectedAliasScope.CanReduce(
-                    select, bareSource.Alias, resultType, convertsStoredNumber, reducesTimeOfDay))
+                        select, bareSource.Alias, resultType, convertsStoredNumber, reducesTimeOfDay,
+                        orThrowsOnNull: op is MongoAggregateOperator.Min or MongoAggregateOperator.Max))
                     return false;
 
                 // Selector-less Sum()/Min()/Max()/Average() over a bare scalar Select: reduce its $project output field. Marked from the same lookup the
@@ -428,7 +430,14 @@ internal static class NativeCardinalityBinder
             if (op is not MongoAggregateOperator.Sum
                 && MongoAggregationExpressionRenderer.ReadsNullAsDefault(resultType, operand)
                 && !NativeAggregateReadBack.IsBareLeafUnderOptionalComplexParent(operand))
-                return false;
+            {
+                if (op is MongoAggregateOperator.Average
+                    || readsJoinedValue
+                    || !NativeAggregateReadBack.CanThrowOnAnyNull(select, operand, resultType))
+                    return false;
+
+                throwsOnAnyNull = true;
+            }
         }
 
         // Injecting a predicate $match is safe after Take/Skip: it appends to the tail, so Take(n).All(pred) evaluates pred over the first n rows only.
@@ -503,7 +512,7 @@ internal static class NativeCardinalityBinder
             skipsUnmatched = value.ThrowsWhenUnmatched;
         }
 
-        var cardinality = CreateAggregateCardinality(op, operand, resultType, skipsUnmatched);
+        var cardinality = CreateAggregateCardinality(op, operand, resultType, skipsUnmatched, throwsOnAnyNull);
 
         // Cardinality and Grouping are normally exclusive; post-group aggregates are the exception. Any predicate built above went into PostGroupOps via
         // AddPredicateConjunct.
@@ -523,7 +532,7 @@ internal static class NativeCardinalityBinder
 
     /// <summary>The <see cref="MongoCardinality"/> of a scalar aggregate: empty-input behaviour (<see cref="BuildEmptyBehavior"/>) and, for <c>Any</c>/<c>All</c>, presence-only reading.</summary>
     internal static MongoCardinality CreateAggregateCardinality(
-        MongoAggregateOperator op, MongoExpression? operand, Type resultType, bool skipsUnmatched = false)
+        MongoAggregateOperator op, MongoExpression? operand, Type resultType, bool skipsUnmatched = false, bool throwsOnAnyNull = false)
     {
         BuildEmptyBehavior(op, resultType, out var emptyValue, out var emptyBehavior);
 
@@ -535,7 +544,8 @@ internal static class NativeCardinalityBinder
             _ => null
         };
 
-        return MongoCardinality.ForAggregate(op, operand, emptyBehavior, emptyValue, resultType, presenceOnly, presentValue, skipsUnmatched);
+        return MongoCardinality.ForAggregate(op, operand, emptyBehavior, emptyValue, resultType, presenceOnly, presentValue, skipsUnmatched,
+            throwsOnAnyNull);
     }
 
     /// <summary>Maps each aggregate's empty-input semantics to the BCL LINQ contract.</summary>
