@@ -69,9 +69,7 @@ public class NativeGroupByCtorProjectionTests(TemporaryDatabaseFixture database)
     }
 
     // MemberInit key with a member whose element name is renamed via [BsonElement]; must decline rather than
-    // crash g.Key's readback. Two field-ref members so the guard is shown to check every member. (A literal
-    // constant in the key, like `EmployeeId = 0` above, would hit a separate driver-LINQ bridge gap:
-    // "$group does not support inclusion-style expressions".)
+    // crash g.Key's readback. Two field-ref members so the guard is shown to check every member.
     private class RenamedElementCustomerKey
     {
         [BsonElement("cid")]
@@ -175,7 +173,7 @@ public class NativeGroupByCtorProjectionTests(TemporaryDatabaseFixture database)
                 .Select(r => (r.Key.CustomerId, r.Sum))
                 .ToList();
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
             using var db = SingleEntityDbContext.Create(
                 collection,

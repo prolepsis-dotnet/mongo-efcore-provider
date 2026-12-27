@@ -258,7 +258,7 @@ public class NativeClientFilteredReferenceIncludeTests(TemporaryDatabaseFixture 
 
         foreach (var tracked in new[] { false, true })
         {
-            foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+            foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
             {
                 using var db = Db(mode, suffix);
                 var articles = (tracked ? db.Articles.AsTracking() : db.Articles.AsNoTracking()).Include(a => a.Category).Include(a => a.Author);

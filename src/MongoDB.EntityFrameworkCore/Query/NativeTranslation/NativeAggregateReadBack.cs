@@ -91,6 +91,27 @@ internal static class NativeAggregateReadBack
            && select.Projection.Any(p => p.Alias == alias && p.ThrowsWhenUnmatched);
 
     /// <summary>
+    /// Whether a non-nullable <c>Min</c>/<c>Max</c> over the computed, possibly null <paramref name="operand"/> can be answered by throwing
+    /// when any row is null. Not when an operator may absorb the null into a value, and not for a reference that isn't there, which the
+    /// reduction skips.
+    /// </summary>
+    internal static bool CanThrowOnAnyNull(MongoSelectDefinition select, MongoExpression operand, Type resultType)
+    {
+        if (operand is MongoElementRefExpression { Path: var alias } reference
+            && select.Projection.FirstOrDefault(p => p.Alias == alias) is { } projection)
+        {
+            if (projection.ThrowsWhenUnmatched)
+                return false;
+
+            // A reference flagged ThrowsOnNull already says that the null propagates to it; its projection may only be the flattening of a key.
+            if (!reference.ThrowsOnNull)
+                operand = projection.Expression;
+        }
+
+        return MongoAggregationExpressionRenderer.ClassifyNonNullableValueRead(resultType, operand) == NonNullableValueRead.ThrowOnNull;
+    }
+
+    /// <summary>
     /// The operand a terminal aggregate's <c>$group</c> accumulator reduces. For a <see cref="ReducesWrappedValue"/> aggregate whose
     /// operand may be MISSING where driver-LINQ renders null (a widening the translator dropped and the driver renders as
     /// <c>$toLong</c>; see <see cref="MongoAggregationExpressionRenderer.MayAnswerUnfaithfulMissing"/>), MISSING is mapped to null
@@ -101,6 +122,14 @@ internal static class NativeAggregateReadBack
         var operand = cardinality.Selector!;
         if (!ReducesWrappedValue(cardinality))
             return operand;
+
+        // A null orders below every value, so it wins a $min as it is. For a $max it stands in as MaxKey, which orders above every value.
+        // Coalescing also turns a MISSING operand into the null that throws.
+        if (cardinality.ThrowsOnAnyNull)
+        {
+            object? nullRow = cardinality.Aggregate == MongoAggregateOperator.Max ? BsonMaxKey.Value : null;
+            return new MongoCoalesceExpression(operand, new MongoConstantExpression(nullRow, forSerialization: null));
+        }
 
         var leaf = operand;
         if (operand is MongoElementRefExpression elementRef)
@@ -132,7 +161,7 @@ internal static class NativeAggregateReadBack
         if (wrapped is not BsonDocument document || !document.TryGetValue(WrappedValueField, out var value))
             return null;
 
-        if (!value.IsBsonNull)
+        if (!value.IsBsonNull && !value.IsBsonMaxKey)
             return value;
 
         return MongoAggregationExpressionRenderer.DriverReadsNullAsDefault(resultType)

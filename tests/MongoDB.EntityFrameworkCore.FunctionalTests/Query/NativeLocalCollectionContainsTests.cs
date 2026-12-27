@@ -64,7 +64,7 @@ public class NativeLocalCollectionContainsTests(TemporaryDatabaseFixture databas
             new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
         });
 
-    /// <summary>Runs <paramref name="query"/> natively and against DriverLinq; returns the sorted Names.</summary>
+    /// <summary>Runs <paramref name="query"/> through <c>NativeAndParity</c>; returns the sorted Names.</summary>
     private List<string> Names(
         string name, Func<IQueryable<Row>, IQueryable<Row>> query, bool allowEmpty = false)
     {
@@ -134,7 +134,7 @@ public class NativeLocalCollectionContainsTests(TemporaryDatabaseFixture databas
     public void Filtered_parameter_collection_is_re_evaluated_per_execution()
     {
         var collection = Seed(nameof(Filtered_parameter_collection_is_re_evaluated_per_execution));
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.DriverLinq })
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly })
         {
             var id = "a";
             using (var db = CreateContext(collection, mode))
@@ -157,7 +157,7 @@ public class NativeLocalCollectionContainsTests(TemporaryDatabaseFixture databas
     {
         var names = new List<string> { "a", "b" };
         var collection = Seed(nameof(Filter_capturing_another_variable_is_evaluated_per_execution));
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.DriverLinq })
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly })
         {
             foreach (var (excluded, expected) in new[] { ("a", "b"), ("b", "a") })
             {

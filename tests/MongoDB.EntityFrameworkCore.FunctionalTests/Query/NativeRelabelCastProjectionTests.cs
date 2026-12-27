@@ -117,7 +117,7 @@ public class NativeRelabelCastProjectionTests(TemporaryDatabaseFixture database)
     {
         var name = TemporaryDatabaseFixtureBase.CreateCollectionName("relabel") + Guid.NewGuid().ToString("N")[..8];
         var collection = database.OpenCollection<Row>(name);
-        using var db = Create(collection, MongoQueryProvider.DriverLinq);
+        using var db = Create(collection, MongoQueryProvider.NativeOnly);
         db.Entities.AddRange(
             new Row { Id = 1, IntAsString = 7, LongAsString = 70 },
             new Row { Id = 2, IntAsString = 12, LongAsString = 120 });

@@ -245,7 +245,7 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
 
     /// <summary>
     /// Describes a leg's outcome as a string so every leg is asserted together; a failing first leg would otherwise
-    /// leave later ones (e.g. DriverLinq) unexercised.
+    /// leave later ones unexercised.
     /// </summary>
     private static string LegOutcome(Func<object?> query)
     {
@@ -272,8 +272,8 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
         var collection = Seed(nameof(Filtered_count_predicate_goes_native), MatchRows());
         using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
 
-        // Materialize entities first and project titles client-side: a server-side bare-scalar Select would fall
-        // back to driver-LINQ for an unrelated reason and fail under NativeOnly.
+        // Materialize entities first and project titles client-side: a server-side bare-scalar Select could fail
+        // under NativeOnly for an unrelated reason.
         var titles = db.Entities.AsNoTracking()
             .Where(b => b.Posts.Count(p => p.Rank > 0) > 1)
             .ToList().Select(b => b.Title).OrderBy(t => t).ToList();
@@ -377,7 +377,7 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
             Row("x", new BsonArray { PostDoc(rank: 1, heading: "hello") }),
             Row("z", new BsonArray { PostDoc(rank: 1, heading: "world") }));
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.DriverLinq, MongoQueryProvider.NativeOnly })
+        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
         {
             using var db = CreateContext(collection, mode, BlogModel);
             var titles = db.Entities.AsNoTracking()
@@ -439,27 +439,19 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
             Assert.Equal(["empty", "none", "one"], titles);
         }
 
-        // Native and driver-LINQ must agree on the well-formed subset. The empty-array row is excluded because
-        // driver-LINQ renders a bare $size with no $ifNull and aborts on it (see
-        // NativeOwnedCollectionCountTests.Wrapped_count_projection_under_DriverLinq_works_for_present_arrays_and_
-        // aborts_on_a_missing_array).
+        // The well-formed subset under Native.
         using (var native = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
-        using (var driver = CreateContext(collection, MongoQueryProvider.DriverLinq, BlogModel))
         {
             var nativeTitles = native.Entities.AsNoTracking()
                 .Where(b => !(b.Posts.Count(p => p.Rank > 0) > 1) && b.Title != "empty")
                 .ToList().Select(b => b.Title).OrderBy(t => t).ToList();
-            var driverTitles = driver.Entities.AsNoTracking()
-                .Where(b => !(b.Posts.Count(p => p.Rank > 0) > 1) && b.Title != "empty")
-                .ToList().Select(b => b.Title).OrderBy(t => t).ToList();
 
-            Assert.Equal(driverTitles, nativeTitles);
             Assert.Equal(["none", "one"], nativeTitles);
         }
     }
 
     // An inner-only owned SelectMany filter with a filtered count emits a top-level $match after `$unwind` whose
-    // array path is element-relative; MongoFieldPrefixRewriter must prefix it. No driver-LINQ oracle (not translatable).
+    // array path is element-relative; MongoFieldPrefixRewriter must prefix it.
     // The threshold is load-bearing: "mid" has 2 comments but only 1 with Age > 0.
     [Fact]
     public void Filtered_count_inside_an_owned_SelectMany_inner_filter_goes_native()
@@ -491,7 +483,7 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
 
         void AssertCounts(Func<IQueryable<Blog>, IEnumerable<string>> query, string[] expected)
         {
-            foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.DriverLinq, MongoQueryProvider.NativeOnly })
+            foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
             {
                 using var db = CreateContext(collection, mode, BlogModel);
                 Assert.Equal(expected, query(db.Entities.AsNoTracking().OrderBy(b => b.Title)));
@@ -592,7 +584,7 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
     private void AssertElementPredicateGoesNative(
         TestCollection<Blog> collection, Func<IQueryable<Blog>, List<string>> run, string[] expected)
     {
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.DriverLinq, MongoQueryProvider.NativeOnly })
+        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
         {
             using var db = CreateContext(collection, mode, BlogModel);
             Assert.Equal(expected, run(db.Entities.AsNoTracking()));
@@ -639,19 +631,8 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
         ]);
         var collection = database.OpenCollection<ConvertedFlagOwner>(name);
 
-        // The CLR-correct answer is two-false=2, one-false=1, but the driver's own LINQ provider renders `!p.Flag`
-        // as raw-field truthiness too and answers 0 for every row — a driver limitation out of scope here. What is
-        // guaranteed: NativeOnly never succeeds with wrong data, and Native agrees with DriverLinq.
-        List<string> Run(MongoQueryProvider mode)
-        {
-            using var db = CreateContext(collection, mode, ConvertedFlagOwnerModel);
-            return db.Entities.AsNoTracking()
-                .Select(b => new { b.Title, N = b.Posts.Count(p => !p.Flag) })
-                .ToList().OrderBy(r => r.Title).Select(r => $"{r.Title}={r.N}").ToList();
-        }
-
-        // Load-bearing: NativeOnly declines cleanly rather than returning 0 for every count (raw-field $not over
-        // "Y"/"N" is always false).
+        // The CLR-correct answer is two-false=2, one-false=1. Load-bearing: NativeOnly declines cleanly rather than
+        // returning 0 for every count (raw-field $not over "Y"/"N" is always false).
         using (var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly, ConvertedFlagOwnerModel))
         {
             Assert.Throws<NativeTranslationNotSupportedException>(
@@ -659,9 +640,6 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
                     .Select(b => new { b.Title, N = b.Posts.Count(p => !p.Flag) })
                     .ToList());
         }
-
-        // Native must agree with the DriverLinq fallback it declines to.
-        Assert.Equal(Run(MongoQueryProvider.DriverLinq), Run(MongoQueryProvider.Native));
     }
 
     [Fact]
@@ -696,7 +674,7 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
         var collection = Seed(nameof(Bare_nullable_bool_element_predicate_filtered_projection_still_hard_fails_EF365),
             Row("x", new BsonArray { PostDoc(rank: 1, heading: "hello", flagged: true) }));
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.DriverLinq, MongoQueryProvider.NativeOnly })
+        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
         {
             using var db = CreateContext(collection, mode, BlogModel);
             var ex = Assert.Throws<InvalidOperationException>(
@@ -754,11 +732,6 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
             var row = Assert.Single(db.Entities.AsNoTracking().Select(b => new { b.Posts, N = b.Posts.Count(p => p.Heading!.StartsWith("m")) }).ToList());
             Assert.Equal((3, 2), (row.Posts.Count, row.N));
         }
-
-        // The driver returns whole documents, which don't have the count.
-        using var driver = CreateContext(collection, MongoQueryProvider.DriverLinq, BlogModel);
-        Assert.Throws<InvalidOperationException>(
-            () => driver.Entities.AsNoTracking().Select(b => new { b.Posts, N = b.Posts.Count(p => p.Heading!.StartsWith("m")) }).ToList());
     }
 
     [Fact]
@@ -875,17 +848,16 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
 
         Assert.Equal(expected, Run(MongoQueryProvider.NativeOnly));
         Assert.Equal(expected, Run(MongoQueryProvider.Native));
-        Assert.Equal(expected, Run(MongoQueryProvider.DriverLinq));
     }
 
     // Bare spelling Select(b => b.Posts.Count(pred)) goes native as a tier-2 leaf (`_v` / Synthetic).
     [Fact]
-    public void Bare_filtered_count_projection_returns_correct_values_under_Native_and_DriverLinq()
+    public void Bare_filtered_count_projection_returns_correct_values_under_Native()
     {
         var collection = Seed(
-            nameof(Bare_filtered_count_projection_returns_correct_values_under_Native_and_DriverLinq), MatchRows());
+            nameof(Bare_filtered_count_projection_returns_correct_values_under_Native), MatchRows());
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        foreach (var mode in new[] { MongoQueryProvider.Native })
         {
             using var db = CreateContext(collection, mode, BlogModel);
             var counts = db.Entities.AsNoTracking()
@@ -909,7 +881,7 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
         const string expected = "[0,0,0,0,1,3]";
         var legs = new List<(string Leg, string Outcome)>();
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
             using var db = CreateContext(collection, mode, BlogModel);
             legs.Add(($"{mode} direct", LegOutcome(
@@ -918,9 +890,8 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
         }
 
         // Late-decline legs: a captured-local StartsWith declines at render time, after the alias-addressed
-        // shaper is committed — the one route where a bare projection's alias miss is silent. The explicit
-        // DriverLinq leg verifies UseQueryProvider(DriverLinq) still restores the previous path.
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        // shaper is committed — the one route where a bare projection's alias miss is silent.
+        foreach (var mode in new[] { MongoQueryProvider.Native })
         {
             using var db = CreateContext(collection, mode, BlogModel);
             legs.Add(($"{mode} late-decline", LegOutcome(
@@ -932,9 +903,7 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
             [
                 ("NativeOnly direct", expected),
                 ("Native direct", expected),
-                ("DriverLinq direct", expected),
-                ("Native late-decline", expected),
-                ("DriverLinq late-decline", expected)
+                ("Native late-decline", expected)
             ],
             legs);
     }
@@ -964,7 +933,7 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
     }
 
     // A captured-local predicate goes native in every mode (an ordinary pipeline parameter). Oracle is in-memory LINQ
-    // over the same Expression; valid because Rank is never missing/null, so unguarded DriverLinq $filter agrees too.
+    // over the same Expression; valid because Rank is never missing/null.
     [Fact]
     public void Bare_filtered_count_projection_with_a_captured_parameter_goes_native_in_every_mode()
     {
@@ -988,14 +957,14 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
 
         var legs = new List<(string Leg, string Outcome)>();
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
             using var db = CreateContext(collection, mode, BlogModel);
             legs.Add(($"{mode} direct", LegOutcome(
                 () => db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(selector).ToList())));
         }
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        foreach (var mode in new[] { MongoQueryProvider.Native })
         {
             using var db = CreateContext(collection, mode, BlogModel);
             legs.Add(($"{mode} late-decline", LegOutcome(
@@ -1010,9 +979,7 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
             [
                 ("NativeOnly direct", expected),
                 ("Native direct", expected),
-                ("DriverLinq direct", expected),
-                ("Native late-decline", expected),
-                ("DriverLinq late-decline", expected)
+                ("Native late-decline", expected)
             ],
             legs);
     }
@@ -1028,7 +995,7 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
             Row("x", new BsonArray { PostDoc(rank: 1, heading: "hello") }));
 
         // PostDoc writes Title = "p", never equal to "x", so the correct count is 0.
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.DriverLinq, MongoQueryProvider.NativeOnly })
+        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
         {
             using var db = CreateContext(collection, mode, BlogModel);
             var result = db.Entities.AsNoTracking().Select(b => b.Posts.Count(p => p.Title == b.Title)).ToList();
@@ -1036,7 +1003,7 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
         }
     }
 
-    // Oracle is in-memory LINQ (driver-LINQ aborts on ragged data: bare $size, no $ifNull). Array states: multi / single /
+    // Oracle is in-memory LINQ. Array states: multi / single /
     // empty / missing / null; multi rows mix match, non-match, missing and null predicate fields.
     private static BsonDocument[] DifferentialRows() =>
     [
@@ -1129,9 +1096,9 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
         Assert.NotEqual(rows["multi_mixed_no_ragged"], rows["multi_mixed"]);
     }
 
-    private void AssertMatchesLinqOracleWhileDriverLinqDiverges(
+    private void AssertMatchesLinqOracle(
         TestCollection<Blog> collection, Expression<Func<Blog, TitleCount>> selector,
-        int expectedMultiMixedN, int driverLinqMultiMixedN)
+        int expectedMultiMixedN)
     {
         List<(string, int)> linqOracle;
         using (var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
@@ -1147,25 +1114,16 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
                 .Select(r => (r.Title, r.N)).OrderBy(r => r.Item1).ToList();
         }
 
-        List<(string, int)> driverLinq;
-        using (var db = CreateContext(collection, MongoQueryProvider.DriverLinq, BlogModel))
-        {
-            driverLinq = db.Entities.AsNoTracking().Select(selector).ToList()
-                .Select(r => (r.Title, r.N)).OrderBy(r => r.Item1).ToList();
-        }
-
         Assert.Equal(linqOracle, nativeOnly);
         Assert.Equal(expectedMultiMixedN, nativeOnly.Single(r => r.Item1 == "multi_mixed").Item2);
-        Assert.Equal(driverLinqMultiMixedN, driverLinq.Single(r => r.Item1 == "multi_mixed").Item2);
     }
 
     // A relational element predicate over a nullable leaf follows C# lifted semantics (null < c is false): the
     // renderer null-guards the lower operand inside $filter's cond, as everywhere else in the aggregation dialect.
-    // DriverLinq still diverges: its unguarded $filter counts null and missing, which BSON orders below every number.
     //
     // On multi_mixed (5, -5, null, missing):
-    //   "lt" (p.Rank < 0): LINQ and native N=1; DriverLinq N=3.
-    //   "or" (p.Rank > 4 || p.Rank < -4): LINQ and native N=2; DriverLinq N=4.
+    //   "lt" (p.Rank < 0): N=1.
+    //   "or" (p.Rank > 4 || p.Rank < -4): N=2.
     [Fact]
     public void Filtered_count_relational_operator_matches_in_memory_linq_on_ragged_data()
     {
@@ -1173,12 +1131,12 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
             nameof(Filtered_count_relational_operator_matches_in_memory_linq_on_ragged_data),
             DifferentialRows());
 
-        AssertMatchesLinqOracleWhileDriverLinqDiverges(
+        AssertMatchesLinqOracle(
             collection, b => new TitleCount { Title = b.Title, N = b.Posts.Count(p => p.Rank < 0) },
-            expectedMultiMixedN: 1, driverLinqMultiMixedN: 3);
-        AssertMatchesLinqOracleWhileDriverLinqDiverges(
+            expectedMultiMixedN: 1);
+        AssertMatchesLinqOracle(
             collection, b => new TitleCount { Title = b.Title, N = b.Posts.Count(p => p.Rank > 4 || p.Rank < -4) },
-            expectedMultiMixedN: 2, driverLinqMultiMixedN: 4);
+            expectedMultiMixedN: 2);
     }
 
     // Relational element predicates whose lower operand may be null. Each row: name, selector, the hand-computed
@@ -1275,8 +1233,7 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
     //
     // An uncorrelated Any/All renders a query-dialect $elemMatch (already type-bracketed; untouched). A correlated
     // one (the `p.Title != b.Title` conjunct is always true, since PostDoc writes Title "p") renders
-    // $anyElementTrue/$allElementsTrue over a $map, whose "in" carries the element-scoped guard. Hand oracle only:
-    // DriverLinq throws on the missing/null arrays and, on the rest, treats null/missing Rank as below 0.
+    // $anyElementTrue/$allElementsTrue over a $map, whose "in" carries the element-scoped guard.
     private static BsonDocument[] QuantifierRows() =>
     [
         Row("only_ragged", new BsonArray { PostDoc(rank: null, heading: "a"), NoRankPostDoc("b") }),
@@ -1332,16 +1289,15 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
         Assert.Equal(expected, actual);
     }
 
-    // p.Rank == null counts an element without a Rank and one that stores null, as LINQ does. Driver-LINQ counts only the
-    // stored null.
+    // p.Rank == null counts an element without a Rank and one that stores null, as LINQ does.
     [Fact]
     public void Filtered_count_null_check_counts_missing_and_null()
     {
         var collection = Seed(nameof(Filtered_count_null_check_counts_missing_and_null), DifferentialRows());
 
-        AssertMatchesLinqOracleWhileDriverLinqDiverges(
+        AssertMatchesLinqOracle(
             collection, b => new TitleCount { Title = b.Title, N = b.Posts.Count(p => p.Rank == null) },
-            expectedMultiMixedN: 2, driverLinqMultiMixedN: 1);
+            expectedMultiMixedN: 2);
     }
 
     public static IEnumerable<object[]> FilteredCountPredicates() =>

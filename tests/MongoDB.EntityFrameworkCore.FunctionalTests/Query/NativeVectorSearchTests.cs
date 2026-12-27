@@ -93,9 +93,6 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
 
     [AtlasTheory]
     [InlineData(MongoQueryProvider.Native, MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native, MongoQueryProvider.DriverLinq)]
-    [InlineData(MongoQueryProvider.NativeOnly, MongoQueryProvider.DriverLinq)]
-    [InlineData(MongoQueryProvider.DriverLinq, MongoQueryProvider.NativeOnly)]
     public void Per_query_provider_can_be_set_before_vector_search(MongoQueryProvider contextMode, MongoQueryProvider queryProvider)
     {
         using var db = CreateContext(contextMode);
@@ -112,7 +109,6 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
 
     [AtlasTheory]
     [InlineData(MongoQueryProvider.Native, MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.NativeOnly, MongoQueryProvider.DriverLinq)]
     public void Per_query_provider_can_be_set_before_vector_search_with_pre_filter(
         MongoQueryProvider contextMode, MongoQueryProvider queryProvider)
     {
@@ -358,23 +354,7 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
 
         // Guard B: the double/double? CLR type. The name is "__score", so only the type declines it. The native
         // read-back ignores any caller-supplied serializer and reads through CreateTypeSerializer(<requested type>),
-        // so admitting a non-double would read through a serializer the fallback would never use.
-        using (var db = CreateContext(MongoQueryProvider.Native))
-        {
-            var scores = db.Docs
-                .VectorSearch(e => e.Embedding, QueryVector, limit: 4)
-                .Select(e => new { e.Label, Score = EF.Property<float>(e, "__score") })
-                .ToList();
-
-            Assert.Equal(ScoreOrder.Take(4), scores.Select(s => s.Label));
-            Assert.Equal(1.0f, scores[0].Score, 3);
-            for (var i = 1; i < scores.Count; i++)
-            {
-                Assert.True(scores[i - 1].Score > scores[i].Score,
-                    $"Scores are not strictly descending: {scores[i - 1].Score} then {scores[i].Score}");
-            }
-        }
-
+        // so a non-double is not admitted.
         using (var db = CreateContext(MongoQueryProvider.NativeOnly))
         {
             Assert.Throws<NativeTranslationNotSupportedException>(
@@ -390,26 +370,11 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
     {
         // Guard C: Select.VectorSearch is not null. With no vector search nothing writes "__score", so admitting the
         // leaf would emit a $project alias reading an element no stage writes.
-        using (var db = CreateContext(MongoQueryProvider.NativeOnly))
-        {
-            Assert.Throws<NativeTranslationNotSupportedException>(
-                () => db.Docs
-                    .Select(e => new { e.Label, Score = EF.Property<double>(e, "__score") })
-                    .ToList());
-        }
-
-        // Default mode declines and falls back to driver-LINQ. Asserting it agrees with an explicit DriverLinq run
-        // pins "stayed on the fallback path" without pinning the driver's behaviour for a nonexistent element.
-        using (var native = CreateContext(MongoQueryProvider.Native))
-        using (var driverLinq = CreateContext(MongoQueryProvider.DriverLinq))
-        {
-            var underNative = Record.Exception(
-                () => native.Docs.Select(e => new { e.Label, Score = EF.Property<double>(e, "__score") }).ToList());
-            var underDriverLinq = Record.Exception(
-                () => driverLinq.Docs.Select(e => new { e.Label, Score = EF.Property<double>(e, "__score") }).ToList());
-
-            Assert.Equal(underDriverLinq?.GetType(), underNative?.GetType());
-        }
+        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        Assert.Throws<NativeTranslationNotSupportedException>(
+            () => db.Docs
+                .Select(e => new { e.Label, Score = EF.Property<double>(e, "__score") })
+                .ToList());
     }
 
     // Diagnostics raised from the native path.
@@ -447,11 +412,10 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
         Assert.Contains("VectorSearchNeedsIndex", message);
     }
 
-    // Exception parity across all three modes; pins why VectorSearchStageBuilder keeps its reflection boundary.
+    // Exception parity across modes; pins why VectorSearchStageBuilder keeps its reflection boundary.
 
     [AtlasTheory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     [InlineData(MongoQueryProvider.NativeOnly)]
     public void Exact_with_num_candidates_throws_InvalidOperationException_in_every_mode(MongoQueryProvider mode)
     {
@@ -472,7 +436,6 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
 
     [AtlasTheory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     [InlineData(MongoQueryProvider.NativeOnly)]
     public void Limit_zero_throws_identically_in_every_mode(MongoQueryProvider mode)
     {
@@ -550,7 +513,7 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
     [AtlasFact]
     public void Parameterized_array_contains_pre_filter()
     {
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.DriverLinq })
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly })
         {
             using var db = CreateContext(mode);
 
@@ -586,23 +549,7 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
     }
 
     // An unsupported computed pre-filter (string transform) needs $expr, which the vectorSearch `filter` rejects
-    // server-side, so this throws in every mode: native declines at translate time; the fallback builds the rejected $expr.
-
-    [AtlasTheory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void Untranslatable_pre_filter_throws_from_the_server_in_every_fallback_mode(MongoQueryProvider mode)
-    {
-        using var db = CreateContext(mode);
-
-        var ex = Assert.Throws<MongoCommandException>(
-            () => db.Docs
-                .VectorSearch(e => e.Embedding, e => e.Label.ToUpper() == e.Label.ToUpper(), QueryVector, limit: 4)
-                .ToList());
-
-        Assert.Contains("$expr", ex.Message);
-    }
-
+    // server-side, so it is declined at translate time.
     [AtlasFact]
     public void Untranslatable_pre_filter_declines_at_translate_time_under_native_only()
     {

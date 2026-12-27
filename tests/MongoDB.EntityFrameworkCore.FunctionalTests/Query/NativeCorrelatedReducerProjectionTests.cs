@@ -764,14 +764,12 @@ public class NativeCorrelatedReducerProjectionTests(TemporaryDatabaseFixture dat
     /// the same query runs twice in one context with different values. Each form takes a different read path: fused into the streaming cursor
     /// (<c>Fused</c>), materialized untracked because the cursor declines the lambda (<c>Declined</c>), run over the materialized (and under
     /// <c>TrackAll</c> tracked) element (<c>Other</c>), under a single-result terminal (<c>Terminal</c>), and beside the root entity
-    /// (<c>BesideRoot</c>). <c>DriverLinq</c> reads whole documents with the mixed shaper, the native modes with the streaming one.
+    /// (<c>BesideRoot</c>).
     /// </summary>
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly, QueryTrackingBehavior.TrackAll)]
     [InlineData(MongoQueryProvider.NativeOnly, QueryTrackingBehavior.NoTracking)]
     [InlineData(MongoQueryProvider.Native, QueryTrackingBehavior.TrackAll)]
-    [InlineData(MongoQueryProvider.DriverLinq, QueryTrackingBehavior.TrackAll)]
-    [InlineData(MongoQueryProvider.DriverLinq, QueryTrackingBehavior.NoTracking)]
     public void Captured_variable_in_selector_reads_per_execution(MongoQueryProvider mode, QueryTrackingBehavior tracking)
     {
         using var db = CreateContext(
@@ -817,8 +815,6 @@ public class NativeCorrelatedReducerProjectionTests(TemporaryDatabaseFixture dat
     [InlineData(MongoQueryProvider.NativeOnly, QueryTrackingBehavior.TrackAll)]
     [InlineData(MongoQueryProvider.NativeOnly, QueryTrackingBehavior.NoTracking)]
     [InlineData(MongoQueryProvider.Native, QueryTrackingBehavior.TrackAll)]
-    [InlineData(MongoQueryProvider.DriverLinq, QueryTrackingBehavior.TrackAll)]
-    [InlineData(MongoQueryProvider.DriverLinq, QueryTrackingBehavior.NoTracking)]
     public void Captured_nullable_value_in_selector_reads_null_and_a_value(MongoQueryProvider mode, QueryTrackingBehavior tracking)
     {
         using var db = CreateContext(
@@ -985,7 +981,6 @@ public class NativeCorrelatedReducerProjectionTests(TemporaryDatabaseFixture dat
     [InlineData(MongoQueryProvider.NativeOnly, QueryTrackingBehavior.TrackAll)]
     [InlineData(MongoQueryProvider.NativeOnly, QueryTrackingBehavior.NoTracking)]
     [InlineData(MongoQueryProvider.Native, QueryTrackingBehavior.TrackAll)]
-    [InlineData(MongoQueryProvider.DriverLinq, QueryTrackingBehavior.TrackAll)]
     public void Conditional_over_element_leaf(MongoQueryProvider mode, QueryTrackingBehavior tracking)
     {
         using var db = CreateContext(
@@ -1034,7 +1029,6 @@ public class NativeCorrelatedReducerProjectionTests(TemporaryDatabaseFixture dat
     [InlineData(MongoQueryProvider.NativeOnly, QueryTrackingBehavior.TrackAll)]
     [InlineData(MongoQueryProvider.NativeOnly, QueryTrackingBehavior.NoTracking)]
     [InlineData(MongoQueryProvider.Native, QueryTrackingBehavior.TrackAll)]
-    [InlineData(MongoQueryProvider.DriverLinq, QueryTrackingBehavior.TrackAll)]
     public void Computed_over_element_leaf(MongoQueryProvider mode, QueryTrackingBehavior tracking)
     {
         using var db = CreateContext(
@@ -1093,8 +1087,7 @@ public class NativeCorrelatedReducerProjectionTests(TemporaryDatabaseFixture dat
 
     /// <summary>
     /// A short-circuiting operator over an element leaf evaluates the leaf only when C# would: Fido has no methods, and <c>First</c> over his empty
-    /// group is never run. Not under <c>DriverLinq</c>: a row-reading operand (<c>Any()</c>, <c>a.Name</c>) is staged under a <c>_cr&lt;N&gt;</c>
-    /// alias that a whole-document read does not have, so it fails at compile time there (Query/AGENTS.md, computed sibling of an element leaf).
+    /// group is never run.
     /// </summary>
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly, QueryTrackingBehavior.NoTracking)]
@@ -1131,7 +1124,6 @@ public class NativeCorrelatedReducerProjectionTests(TemporaryDatabaseFixture dat
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly, "Rank")]
     [InlineData(MongoQueryProvider.Native, "Rank")]
-    [InlineData(MongoQueryProvider.DriverLinq, "Rank")]
     [InlineData(MongoQueryProvider.NativeOnly, "Method")]
     [InlineData(MongoQueryProvider.NativeOnly, "Conditional")]
     public void OrDefault_member_under_operator_is_refused(MongoQueryProvider mode, string form)
@@ -1154,8 +1146,8 @@ public class NativeCorrelatedReducerProjectionTests(TemporaryDatabaseFixture dat
             MongoDB.EntityFrameworkCore.Query.NativeTranslation.ElementLeafDeclineReasons.OrDefaultMemberUnderOperator, exception.Message);
     }
 
-    // No driver-LINQ oracle: expected values are hand-computed from the seed, with several candidates per case so a
-    // wrong pick gives a different answer.
+    // Expected values are hand-computed from the seed, with several candidates per case so a wrong pick gives a
+    // different answer.
 
     private AnimalDbContext CreateEmptyContext(MongoQueryProvider mode, string name, out string animals, out string methods)
     {

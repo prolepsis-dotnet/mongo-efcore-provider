@@ -84,21 +84,6 @@ public class NativeCtorOnlyProjectionTests(TemporaryDatabaseFixture database) : 
     }
 
     [Fact]
-    public void Select_with_whole_entity_ctor_only_dto_still_works_under_explicit_driver_linq_mode()
-    {
-        var collection = SeedCustomers(
-            nameof(Select_with_whole_entity_ctor_only_dto_still_works_under_explicit_driver_linq_mode));
-        using var db = CreateContext(collection, MongoQueryProvider.DriverLinq);
-
-        // The driver-LINQ path must still work for this shape.
-        var results = db.Entities.Select(x => new CustomerDtoWithEntityInCtor(x)).ToList();
-
-        Assert.Equal(2, results.Count);
-        Assert.Contains(results, r => r.Id == "ALFKI");
-        Assert.Contains(results, r => r.Id == "ANATR");
-    }
-
-    [Fact]
     public void Select_with_whole_entity_ctor_only_dto_composed_with_take_goes_native()
     {
         var collection = SeedCustomers(nameof(Select_with_whole_entity_ctor_only_dto_composed_with_take_goes_native));
@@ -169,7 +154,6 @@ public class NativeCtorOnlyProjectionTests(TemporaryDatabaseFixture database) : 
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Select_with_owned_nav_entity_ctor_only_dto_reads_the_owned_entity(MongoQueryProvider mode)
     {
         var collection = SeedBlogWithAddress(nameof(Select_with_owned_nav_entity_ctor_only_dto_reads_the_owned_entity) + mode);
@@ -204,20 +188,6 @@ public class NativeCtorOnlyProjectionTests(TemporaryDatabaseFixture database) : 
         Assert.All(results, r => Assert.Equal(r.A, r.B));
         Assert.Contains(results, r => r.A == "ALFKI");
         Assert.Contains(results, r => r.A == "ANATR");
-    }
-
-    [Fact]
-    public void Select_with_two_argument_ctor_only_dto_still_works_under_explicit_driver_linq_mode()
-    {
-        var collection = SeedCustomers(
-            nameof(Select_with_two_argument_ctor_only_dto_still_works_under_explicit_driver_linq_mode));
-        using var db = CreateContext(collection, MongoQueryProvider.DriverLinq);
-
-        // The driver-LINQ path must still work for this shape.
-        var results = db.Entities.Select(x => new TwoArgDto(x.CustomerID, x.CustomerID)).ToList();
-
-        Assert.Equal(2, results.Count);
-        Assert.All(results, r => Assert.Equal(r.A, r.B));
     }
 
     //  Sub-case 4: client construction over a whole-entity operand — `new object[] { x }`,
@@ -330,7 +300,7 @@ public class NativeCtorOnlyProjectionTests(TemporaryDatabaseFixture database) : 
 
     // An owned-reference operand beside the whole entity is not a whole-entity operand (after nav-expansion it is not a
     // member chain off the selector parameter), so the binder declines and the client evaluates the
-    // selector. DriverLinq throws NullReferenceException in BsonBinding.GetBsonDocument for this shape.
+    // selector.
     [Fact]
     public void Whole_entity_and_its_owned_reference_into_object_array_is_evaluated_on_the_client()
     {

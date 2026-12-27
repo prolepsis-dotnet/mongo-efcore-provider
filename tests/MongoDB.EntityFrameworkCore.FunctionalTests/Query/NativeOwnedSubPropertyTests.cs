@@ -58,8 +58,7 @@ public class NativeOwnedSubPropertyTests(TemporaryDatabaseFixture database)
     {
         public string City { get; set; } = "";
 
-        // Deliberately NULLABLE: the absent-owned agreement test needs a leaf for which both read paths
-        // agree on null (a REQUIRED leaf throws on the native path — see the projection agreement test).
+        // Deliberately NULLABLE: the absent-owned projection test needs a leaf that reads null.
         public string? Nickname { get; set; }
 
         public bool IsPrimary { get; set; }
@@ -148,20 +147,16 @@ public class NativeOwnedSubPropertyTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Owned_subproperty_predicate_matches_driver_linq_including_absent_owned()
+    public void Owned_subproperty_predicate_excludes_absent_owned()
     {
-        var collection = SeedPeople(nameof(Owned_subproperty_predicate_matches_driver_linq_including_absent_owned));
+        var collection = SeedPeople(nameof(Owned_subproperty_predicate_excludes_absent_owned));
 
-        using var native = CreateContext(collection, MongoQueryProvider.Native, PersonModel);
-        using var driver = CreateContext(collection, MongoQueryProvider.DriverLinq, PersonModel);
+        using var db = CreateContext(collection, MongoQueryProvider.Native, PersonModel);
 
-        var nativeNames = native.Entities.AsNoTracking()
-            .Where(p => p.Home.City == "NYC").Select(p => p.Name).OrderBy(n => n).ToList();
-        var driverNames = driver.Entities.AsNoTracking()
+        var names = db.Entities.AsNoTracking()
             .Where(p => p.Home.City == "NYC").Select(p => p.Name).OrderBy(n => n).ToList();
 
-        Assert.Equal(driverNames, nativeNames);
-        Assert.Equal(["Ann"], nativeNames);
+        Assert.Equal(["Ann"], names);
     }
 
     [Fact]
@@ -197,23 +192,18 @@ public class NativeOwnedSubPropertyTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Owned_subproperty_projection_matches_driver_linq_including_absent_owned()
+    public void Owned_nullable_subproperty_projection_reads_null_for_absent_owned()
     {
-        var collection = SeedPeople(nameof(Owned_subproperty_projection_matches_driver_linq_including_absent_owned));
-        using var native = CreateContext(collection, MongoQueryProvider.Native, PersonModel);
-        using var driver = CreateContext(collection, MongoQueryProvider.DriverLinq, PersonModel);
+        var collection = SeedPeople(nameof(Owned_nullable_subproperty_projection_reads_null_for_absent_owned));
+        using var db = CreateContext(collection, MongoQueryProvider.Native, PersonModel);
 
-        // Cid has no Home; through a nullable leaf both paths agree on null. The required-leaf case diverges and is
-        // pinned by the next test.
-        var nativeRows = native.Entities.AsNoTracking()
-            .OrderBy(p => p.Name).Select(p => new { p.Name, p.Home.Nickname }).ToList();
-        var driverRows = driver.Entities.AsNoTracking()
+        // Cid has no Home; a nullable leaf reads null. The required-leaf case is pinned by the next test.
+        var rows = db.Entities.AsNoTracking()
             .OrderBy(p => p.Name).Select(p => new { p.Name, p.Home.Nickname }).ToList();
 
         Assert.Equal(
-            driverRows.Select(r => (r.Name, r.Nickname)),
-            nativeRows.Select(r => (r.Name, r.Nickname)));
-        Assert.Equal(new[] { "Big Apple" , null, null }, nativeRows.Select(r => r.Nickname).ToArray());
+            [("Ann", "Big Apple"), ("Bob", (string?)null), ("Cid", (string?)null)],
+            rows.Select(r => (r.Name, r.Nickname)));
     }
 
     // Required-leaf half of the case above. Cid has no Home, yet Home is required and Location.City non-nullable.
@@ -234,7 +224,7 @@ public class NativeOwnedSubPropertyTests(TemporaryDatabaseFixture database)
             Assert.False(homeNav.TargetEntityType.FindProperty(nameof(Location.City))!.IsNullable);
         }
 
-        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.NativeOnly, MongoQueryProvider.DriverLinq})
+        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.NativeOnly})
         {
             using var db = CreateContext(collection, mode, PersonModel);
             var rows = db.Entities.AsNoTracking()
@@ -244,7 +234,7 @@ public class NativeOwnedSubPropertyTests(TemporaryDatabaseFixture database)
         }
 
         // ...and the whole-entity read rejects this data in every mode, and stays strict.
-        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
+        foreach (var mode in new[] {MongoQueryProvider.Native})
         {
             using var db = CreateContext(collection, mode, PersonModel);
 
@@ -284,18 +274,14 @@ public class NativeOwnedSubPropertyTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Converted_owned_subproperty_projection_matches_driver_linq()
+    public void Converted_owned_subproperty_projection_returns_the_converted_value()
     {
-        var collection = SeedCoded(nameof(Converted_owned_subproperty_projection_matches_driver_linq));
-        using var native = CreateContext(collection, MongoQueryProvider.Native, CodedModel);
-        using var driver = CreateContext(collection, MongoQueryProvider.DriverLinq, CodedModel);
+        var collection = SeedCoded(nameof(Converted_owned_subproperty_projection_returns_the_converted_value));
+        using var db = CreateContext(collection, MongoQueryProvider.Native, CodedModel);
 
-        var nativeCode = native.Entities.AsNoTracking().Select(c => new { c.Home.Code }).Single().Code;
-        var driverCode = driver.Entities.AsNoTracking().Select(c => new { c.Home.Code }).Single().Code;
+        var code = db.Entities.AsNoTracking().Select(c => new { c.Home.Code }).Single().Code;
 
-        // Both must return the converted CLR value "NYC", not the stored "NYC!"; a value-converted leaf must make
-        // Native fall back.
-        Assert.Equal("NYC", driverCode);
-        Assert.Equal(driverCode, nativeCode);
+        // The converted CLR value "NYC", not the stored "NYC!".
+        Assert.Equal("NYC", code);
     }
 }

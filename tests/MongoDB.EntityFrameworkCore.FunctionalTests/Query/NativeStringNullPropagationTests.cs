@@ -233,12 +233,12 @@ public class NativeStringNullPropagationTests(TemporaryDatabaseFixture database)
         => AssertThrowsOnNull(db => db.Entities.GroupBy(x => x.Label).Select(g => new { g.Key, M = g.Max(x => x.Label != "" ? x.S!.Length : 0) }).ToList());
 
     [Fact]
-    public void Terminal_Max_of_non_nullable_Length_declines()
-        => AssertDeclines(db => db.Entities.Max(x => x.S!.Length));
+    public void Terminal_Max_of_non_nullable_Length_throws_on_null()
+        => AssertThrowsOnNull(db => db.Entities.Max(x => x.S!.Length));
 
     [Fact]
-    public void Terminal_Min_of_non_nullable_Length_declines()
-        => AssertDeclines(db => db.Entities.Min(x => x.S!.Length));
+    public void Terminal_Min_of_non_nullable_Length_throws_on_null()
+        => AssertThrowsOnNull(db => db.Entities.Min(x => x.S!.Length));
 
     [Fact]
     public void Terminal_Average_of_non_nullable_Length_declines()

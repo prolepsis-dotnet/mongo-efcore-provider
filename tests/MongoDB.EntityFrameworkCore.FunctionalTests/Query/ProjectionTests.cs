@@ -709,17 +709,6 @@ public class ProjectionTests(ReadOnlySampleGuidesFixture database)
         Assert.Equal(1, db.Entities.Count(p => p.orderFromSun == 4L));
     }
 
-    [Fact]
-    public void Count_with_value_converter_in_predicate_is_refused_by_driver_linq()
-    {
-        // The driver-LINQ bridge keeps refusing (EF-337): it would serialize the constant through the unchecked
-        // narrowing converter, so a constant outside the int range would wrap. Equality is exact and works.
-        using var db = CreateLongOrderContext(MongoDB.EntityFrameworkCore.Infrastructure.MongoQueryProvider.DriverLinq);
-        var ex = Assert.Throws<NotSupportedException>(() => db.Entities.Count(p => p.orderFromSun > 4L));
-        Assert.Contains("PlanetWithLongOrder.orderFromSun'", ex.Message);
-        Assert.Equal(1, db.Entities.Count(p => p.orderFromSun == 4L));
-    }
-
     [Theory]
     [InlineData(MongoDB.EntityFrameworkCore.Infrastructure.MongoQueryProvider.Native)]
     [InlineData(MongoDB.EntityFrameworkCore.Infrastructure.MongoQueryProvider.NativeOnly)]
@@ -1359,11 +1348,7 @@ public class ProjectionTests(ReadOnlySampleGuidesFixture database)
         Assert.True(db.Planets.Select(p => p.name).Contains("Saturn"));
 
         var message = spyLogger.GetLogMessageByEventId(MongoEventId.ExecutedMqlQuery);
-        Assert.Contains(
-            TestQueryProvider.IsDriverLinq
-                ? "\"$match\" : { \"name\" : \"Saturn\" }"
-                : "\"$match\" : { \"name\" : { \"$eq\" : \"Saturn\" } }",
-            message);
+        Assert.Contains("\"$match\" : { \"name\" : { \"$eq\" : \"Saturn\" } }", message);
     }
 
     [Fact]

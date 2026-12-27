@@ -74,7 +74,7 @@ public class Ef362OwnedHopArrayProjectionTests(TemporaryDatabaseFixture database
         mb.Entity<NestedOwnerBlog>().OwnsOne(b => b.Home, h => h.OwnsMany(x => x.Notes));
 
     private static readonly MongoQueryProvider[] AllModes =
-        [MongoQueryProvider.Native, MongoQueryProvider.DriverLinq, MongoQueryProvider.NativeOnly];
+        [MongoQueryProvider.Native, MongoQueryProvider.NativeOnly];
 
     [Theory]
     [InlineData(false)]
@@ -162,7 +162,7 @@ public class Ef362OwnedHopArrayProjectionTests(TemporaryDatabaseFixture database
 
         var expected = new[] {"a_populated=[n1|n2]", "b_empty=[]", "c_missing=[]", "d_null=[]"};
 
-        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
+        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native})
         {
             using var db = CreateContext(collection, KeyedModel, mode);
             Assert.Equal(expected, Run(db));
@@ -186,7 +186,7 @@ public class Ef362OwnedHopArrayProjectionTests(TemporaryDatabaseFixture database
 
         var expected = new[] {"NYC=[n1|n2]", "LA=[]", "SF=[]", "DC=[]"};
 
-        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
+        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native})
         {
             using var db = CreateContext(collection, KeyedModel, mode);
             Assert.Equal(expected, Run(db));
@@ -208,7 +208,7 @@ public class Ef362OwnedHopArrayProjectionTests(TemporaryDatabaseFixture database
 
         var expected = new[] {"NYC=[n1|n2]", "LA=[]", "SF=[]", "DC=[]"};
 
-        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
+        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native})
         {
             using var db = CreateContext(collection, KeyedModel, mode);
             Assert.Equal(expected, Run(db));
@@ -234,7 +234,6 @@ public class Ef362OwnedHopArrayProjectionTests(TemporaryDatabaseFixture database
 
         Assert.Equal(["NYC", "LA", "SF", "DC"], Run(MongoQueryProvider.NativeOnly));
         Assert.Equal(["NYC", "LA", "SF", "DC"], Run(MongoQueryProvider.Native));
-        Assert.Equal(["NYC", "LA", "SF", "DC"], Run(MongoQueryProvider.DriverLinq));
     }
 
     [Fact]

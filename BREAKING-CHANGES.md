@@ -16,7 +16,7 @@ A `TimeSpan` is stored as text by default (`"1.02:03:04"`). `OrderBy`, `<`, `<=`
 
 #### New behavior
 
-These queries throw, with every query provider. Equality is unaffected.
+These queries throw, with every query provider. That includes a comparison with `TimeSpan.Zero`, which the text did answer correctly: the value reaches the server as a parameter, so it cannot be told apart from any other. Equality is unaffected.
 
 #### Why
 
@@ -25,6 +25,31 @@ The server can only compare what is stored.
 #### Mitigations
 
 Store the value as a number, with `HasConversion<long>()` on the property. Existing documents hold text, so convert them first. Or evaluate the operation on the client, for example after `AsEnumerable()`. If every value you store does order as text (all non-negative and under a day, say), declare it with `HasOrderPreservingStorage()`.
+
+### A non-nullable `Max` or `Min` over a computed value that is null in some row now throws
+
+#### Old behavior
+
+```csharp
+db.Orders.Max(o => o.Shipped!.Value.Date); // some rows have no Shipped
+db.Orders.Select(o => o.Shipped!.Value.Year).Max();
+```
+
+`Max` skipped the rows without a value and returned the largest of the others. `Min` threw a `FormatException`. With the `NativeOnly` query provider, both were refused.
+
+#### New behavior
+
+Both throw `InvalidOperationException` ("Nullable object must have a value."), as the same query does over objects.
+
+Unchanged: `Max` over the property itself (`o.Shipped!.Value`), over arithmetic such as `o.Quantity!.Value + 1`, and in a `GroupBy` result still skips null rows.
+
+#### Why
+
+The query asks for a value that cannot be null, and some rows have none.
+
+#### Mitigations
+
+To skip those rows, filter them out (`Where(o => o.Shipped != null)`) or select a nullable value: `Max(o => (DateTime?)o.Shipped!.Value.Date)`.
 
 ### A missing member counts as null
 

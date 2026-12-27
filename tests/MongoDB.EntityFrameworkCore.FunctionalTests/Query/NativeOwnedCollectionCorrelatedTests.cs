@@ -363,7 +363,7 @@ public class NativeOwnedCollectionCorrelatedTests(TemporaryDatabaseFixture datab
             UniqueCollectionName(nameof(Correlated_Any_through_an_outer_owned_single_reference_hop_goes_native)));
         var collection = database.OpenCollection<RefBlog>(raw.CollectionNamespace.CollectionName);
 
-        using (var seedDb = CreateContext(collection, MongoQueryProvider.DriverLinq, RefBlogModel))
+        using (var seedDb = CreateContext(collection, MongoQueryProvider.NativeOnly, RefBlogModel))
         {
             seedDb.Entities.Add(new RefBlog
             {

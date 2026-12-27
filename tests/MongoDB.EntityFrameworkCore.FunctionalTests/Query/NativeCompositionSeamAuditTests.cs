@@ -85,7 +85,7 @@ public class NativeCompositionSeamAuditTests(TemporaryDatabaseFixture database) 
     {
         // Must hard-fail in every mode, never silently return whole outer rows.
         var seed = SeedOwners();
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.DriverLinq, MongoQueryProvider.NativeOnly })
+        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
         {
             using var db = CreateContext(seed, mode, nameof(Union_then_SelectMany_hard_fails_cleanly_in_every_mode) + mode);
 
@@ -101,7 +101,7 @@ public class NativeCompositionSeamAuditTests(TemporaryDatabaseFixture database) 
     public void Concat_then_SelectMany_hard_fails_cleanly_in_every_mode()
     {
         var seed = SeedOwners();
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.DriverLinq, MongoQueryProvider.NativeOnly })
+        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
         {
             using var db = CreateContext(seed, mode, nameof(Concat_then_SelectMany_hard_fails_cleanly_in_every_mode) + mode);
 

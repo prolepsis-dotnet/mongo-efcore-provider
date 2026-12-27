@@ -31,8 +31,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <c>Where(predicate).OrderBy(A).ThenByDescending(B).Skip(skip).Take(take)</c> and the inverse direction.
 /// Primary sort keys are tied so a dropped <c>ThenBy</c> changes the order; <c>skip</c>/<c>take</c> are
 /// captured, so they bind as parameters. Each shape must succeed under <see cref="MongoQueryProvider.NativeOnly"/>
-/// with the exact order, and match under <see cref="MongoQueryProvider.Native"/> and
-/// <see cref="MongoQueryProvider.DriverLinq"/>.
+/// with the exact order, and match under <see cref="MongoQueryProvider.Native"/>.
 /// </summary>
 public class NativeCombinationQueryTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
@@ -117,11 +116,7 @@ public class NativeCombinationQueryTests(TemporaryDatabaseFixture database)
         Assert.Equal(expected, nativeOnly);
 
         var native = RunAscDesc(MongoQueryProvider.Native);
-        var driver = RunAscDesc(MongoQueryProvider.DriverLinq);
         Assert.Equal(expected, native);
-        Assert.Equal(expected, driver);
-        Assert.Equal(driver, native);
-        Assert.Equal(driver, nativeOnly);
     }
 
     [Fact]
@@ -157,10 +152,6 @@ public class NativeCombinationQueryTests(TemporaryDatabaseFixture database)
         Assert.Equal(expected, nativeOnly);
 
         var native = RunDescAsc(MongoQueryProvider.Native);
-        var driver = RunDescAsc(MongoQueryProvider.DriverLinq);
         Assert.Equal(expected, native);
-        Assert.Equal(expected, driver);
-        Assert.Equal(driver, native);
-        Assert.Equal(driver, nativeOnly);
     }
 }

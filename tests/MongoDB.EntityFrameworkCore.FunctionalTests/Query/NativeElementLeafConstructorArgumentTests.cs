@@ -45,8 +45,6 @@ public class NativeElementLeafConstructorArgumentTests(TemporaryDatabaseFixture 
         { MongoQueryProvider.NativeOnly, QueryTrackingBehavior.TrackAll },
         { MongoQueryProvider.Native, QueryTrackingBehavior.NoTracking },
         { MongoQueryProvider.Native, QueryTrackingBehavior.TrackAll },
-        { MongoQueryProvider.DriverLinq, QueryTrackingBehavior.NoTracking },
-        { MongoQueryProvider.DriverLinq, QueryTrackingBehavior.TrackAll },
     };
 
     private class Animal
@@ -165,8 +163,7 @@ public class NativeElementLeafConstructorArgumentTests(TemporaryDatabaseFixture 
 
     /// <summary>
     /// A whole navigation list with no selector as a constructor argument reads the element entities through their own serializer, so
-    /// there is no selector to ignore: it is not refused, and works natively as on future. DriverLinq never supported it (the driver-LINQ
-    /// bridge's cross-DbSet refusal, unchanged).
+    /// there is no selector to ignore: it is not refused, and works natively.
     /// </summary>
     [Theory]
     [MemberData(nameof(ModesAndTracking))]
@@ -175,13 +172,6 @@ public class NativeElementLeafConstructorArgumentTests(TemporaryDatabaseFixture 
         using var db = CreateContext(mode, tracking, nameof(A_navigation_list_with_no_selector_as_a_constructor_argument_is_read));
 
         var query = db.Animals.Select(a => new PairE(a.Name, a.Methods.ToList()));
-
-        if (mode == MongoQueryProvider.DriverLinq)
-        {
-            var exception = Assert.Throws<InvalidOperationException>(() => query.ToList());
-            Assert.Contains("Unsupported cross-DbSet query", exception.Message);
-            return;
-        }
 
         var rows = query
             .ToList()

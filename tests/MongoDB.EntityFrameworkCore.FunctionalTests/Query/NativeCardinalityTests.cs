@@ -30,7 +30,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// Native reducers and scalar aggregates. Reducers synthesize a native <c>$limit</c> and EF Core's cardinality
 /// reduction runs over the result (empty ⇒ throw/null, more-than-one ⇒ throw for Single*).
-/// <see cref="MongoQueryProvider.NativeOnly"/> is the "went native" signal, since the MQL matches the fallback's.
+/// <see cref="MongoQueryProvider.NativeOnly"/> is the "went native" signal.
 /// </summary>
 public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -194,10 +194,6 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
         using var nativeOnly = CreateContext(
             [1, 2, 3, 4, 5], MongoQueryProvider.NativeOnly, nameof(First_after_Skip_then_Take_composes_in_recorded_order) + "only");
         Assert.Equal(3, nativeOnly.Entities.OrderBy(e => e.Value).Skip(2).Take(2).First().Value);
-
-        using var driver = CreateContext(
-            [1, 2, 3, 4, 5], MongoQueryProvider.DriverLinq, nameof(First_after_Skip_then_Take_composes_in_recorded_order) + "driver");
-        Assert.Equal(3, driver.Entities.OrderBy(e => e.Value).Skip(2).Take(2).First().Value); // driver-LINQ oracle agrees
     }
 
     [Fact]
@@ -401,8 +397,8 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
         Assert.True(active.Entities.All(e => e.IsActive));
     }
 
-    // Top-level All() negates via MongoExpressionNegator. Helpers run NativeOnly and DriverLinq (the oracle),
-    // assert they agree, and return the value. Seeds make the answer depend on the negation being exact.
+    // Top-level All() negates via MongoExpressionNegator. Helpers compare the answer with the same query over the
+    // seed in memory, and return the value. Seeds make the answer depend on the negation being exact.
 
     private bool AssertAggregateNativeAndParity<TSeed>(
         TSeed[] seed, Func<TSeed, ValueEntity> project, Func<IQueryable<ValueEntity>, bool> query,
@@ -411,25 +407,16 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
         using var nativeOnly = CreateContext(seed, project, MongoQueryProvider.NativeOnly, testName + "native");
         var nativeResult = query(nativeOnly.Entities); // succeeds only if the aggregate went native
 
-        using var driver = CreateContext(seed, project, MongoQueryProvider.DriverLinq, testName + "driver");
-        var driverResult = query(driver.Entities);
-
-        Assert.Equal(driverResult, nativeResult);
+        Assert.Equal(query(seed.Select(project).AsQueryable()), nativeResult);
         return nativeResult;
     }
 
-    private bool AssertAggregateFallsBackGracefully<TSeed>(
+    private void AssertAggregateRefused<TSeed>(
         TSeed[] seed, Func<TSeed, ValueEntity> project, Func<IQueryable<ValueEntity>, bool> query,
         [CallerMemberName] string testName = "")
     {
         using var nativeOnly = CreateContext(seed, project, MongoQueryProvider.NativeOnly, testName + "no");
         Assert.Throws<NativeTranslationNotSupportedException>(() => query(nativeOnly.Entities));
-
-        using var native = CreateContext(seed, project, MongoQueryProvider.Native, testName + "native");
-        using var driver = CreateContext(seed, project, MongoQueryProvider.DriverLinq, testName + "driver");
-        var nativeResult = query(native.Entities);
-        Assert.Equal(query(driver.Entities), nativeResult);
-        return nativeResult;
     }
 
     private static ValueEntity NumericProject(int v) => new() { Id = ObjectId.GenerateNewId(), Value = v };
@@ -476,15 +463,13 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     }
 
     [Fact]
-    public void All_with_a_field_to_field_predicate_still_falls_back()
+    public void All_with_a_field_to_field_predicate_is_refused()
     {
-        // A field-to-field comparison has no exact complement, so TryNegate declines and the query falls back
-        // gracefully. Values make the predicate neither trivially true nor false.
-        var result = AssertAggregateFallsBackGracefully(
+        // A field-to-field comparison has no exact complement, so TryNegate declines.
+        AssertAggregateRefused(
             [(5, 3), (2, 2), (1, 4)],
             t => new ValueEntity { Id = ObjectId.GenerateNewId(), Value = t.Item1, OtherValue = t.Item2 },
             q => q.All(e => e.Value > e.OtherValue));
-        Assert.False(result); // (2,2) and (1,4) both fail the predicate
     }
 
     [Fact]
@@ -596,15 +581,6 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
         // Nulls are skipped, not counted as zero: (2 + 6) / 2 = 4, not 8 / 3.
         using var db = CreateNullableContext([2, null, 6], MongoQueryProvider.NativeOnly, nameof(Average_over_nullable_int_ignores_nulls));
         Assert.Equal(4.0, db.Entities.Average(e => e.NullableValue));
-    }
-
-    [Fact]
-    public void Average_over_float_under_explicit_driver_linq_throws_truncation()
-    {
-        // EF-228 DriverLinq leg, NOT fixed: the driver's float Average reads the double result through a
-        // float serializer and throws. Pinned so a change is noticed; driver-LINQ is being retired.
-        using var db = CreateFloatContext([1.6f, 1.7f], MongoQueryProvider.DriverLinq, nameof(Average_over_float_under_explicit_driver_linq_throws_truncation));
-        Assert.Throws<TruncationException>(() => db.Entities.Average(e => e.FloatValue));
     }
 
     [Fact]

@@ -30,8 +30,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// Field-to-field and arithmetic-operand comparisons, rendered natively via <c>{ $expr: … }</c>
 /// (<see cref="MongoExpressionTranslator"/> / <see cref="MongoAggregationExpressionRenderer"/>). Each shape is
-/// proven native under <see cref="MongoQueryProvider.NativeOnly"/> and checked for MQL shape and result parity with
-/// driver-LINQ.
+/// proven native under <see cref="MongoQueryProvider.NativeOnly"/> and checked for MQL shape and expected rows.
 /// </summary>
 public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
@@ -92,16 +91,14 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Field_to_field_equality_matches_driver_linq_results()
+    public void Field_to_field_equality_under_Native_returns_matching_rows()
     {
-        var (collection, logs) = SeedCustomers(nameof(Field_to_field_equality_matches_driver_linq_results));
+        var (collection, logs) = SeedCustomers(nameof(Field_to_field_equality_under_Native_returns_matching_rows));
         using var native = CreateContext(collection, logs, MongoQueryProvider.Native);
-        using var driver = CreateContext(collection, [], MongoQueryProvider.DriverLinq);
 
         var nativeNames = native.Entities.Where(c => c.Age == c.Score).Select(c => c.Name).OrderBy(n => n).ToList();
-        var driverNames = driver.Entities.Where(c => c.Age == c.Score).Select(c => c.Name).OrderBy(n => n).ToList();
 
-        Assert.Equal(driverNames, nativeNames);
+        Assert.Equal(["Bob"], nativeNames);
     }
 
     [Fact]
@@ -148,32 +145,27 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Arithmetic_operands_match_driver_linq_results()
+    public void Arithmetic_operands_under_Native_return_matching_rows()
     {
-        var (collection, logs) = SeedCustomers(nameof(Arithmetic_operands_match_driver_linq_results));
+        var (collection, logs) = SeedCustomers(nameof(Arithmetic_operands_under_Native_return_matching_rows));
         using var native = CreateContext(collection, logs, MongoQueryProvider.Native);
-        using var driver = CreateContext(collection, [], MongoQueryProvider.DriverLinq);
 
         var nativeAdd = native.Entities.Where(c => c.Age + c.Score > 5).Select(c => c.Name).OrderBy(n => n).ToList();
-        var driverAdd = driver.Entities.Where(c => c.Age + c.Score > 5).Select(c => c.Name).OrderBy(n => n).ToList();
-        Assert.Equal(driverAdd, nativeAdd);
+        Assert.Equal(["Alice", "Bob"], nativeAdd); // 9, 40, -5
 
         var nativeSub = native.Entities.Where(c => c.Age - c.Score > -20).Select(c => c.Name).OrderBy(n => n).ToList();
-        var driverSub = driver.Entities.Where(c => c.Age - c.Score > -20).Select(c => c.Name).OrderBy(n => n).ToList();
-        Assert.Equal(driverSub, nativeSub);
+        Assert.Equal(["Alice", "Bob", "Carol"], nativeSub); // 5, 0, -9
 
         var nativeMul = native.Entities.Where(c => c.Age * c.Score > -100).Select(c => c.Name).OrderBy(n => n).ToList();
-        var driverMul = driver.Entities.Where(c => c.Age * c.Score > -100).Select(c => c.Name).OrderBy(n => n).ToList();
-        Assert.Equal(driverMul, nativeMul);
+        Assert.Equal(["Alice", "Bob", "Carol"], nativeMul); // 14, 400, -14
     }
 
     //
-    // Modulo: driver-LINQ and native both emit raw $mod (no C# dividend-sign emulation), so they agree even where
-    // both diverge from in-memory C#.
+    // Modulo emits raw $mod.
     //
     // Division: MongoDB has no integer division ($divide always yields a double), so an integral-result division
-    // renders as $trunc-of-$divide (MongoBinaryOperator.IntegerDivide) to match C#, deliberately diverging from
-    // driver-LINQ. Otherwise an int projection fails to deserialize and an int comparison sees a fraction.
+    // renders as $trunc-of-$divide (MongoBinaryOperator.IntegerDivide) to match C#. Otherwise an int projection
+    // fails to deserialize and an int comparison sees a fraction.
 
     [Fact]
     public void NativeOnly_divide_operand_succeeds_with_expected_mql()
@@ -259,31 +251,23 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
         Assert.Contains("\"$mod\" : [\"$Age\", \"$Score\"]", mql);
     }
 
-    // Result parity with driver-LINQ over the negative dividend (Carol, Age=-7, Score=2), limited to double
-    // division and modulo, where both paths agree. Integral division is excluded (native truncates, driver-LINQ
-    // doesn't).
+    // Double division and modulo over the negative dividend (Carol, Age=-7, Score=2).
     [Fact]
-    public void Divide_and_modulo_match_driver_linq_results_including_negative_dividend()
+    public void Divide_and_modulo_under_Native_handle_a_negative_dividend()
     {
-        var (collection, logs) = SeedCustomers(nameof(Divide_and_modulo_match_driver_linq_results_including_negative_dividend));
+        var (collection, logs) = SeedCustomers(nameof(Divide_and_modulo_under_Native_handle_a_negative_dividend));
         using var native = CreateContext(collection, logs, MongoQueryProvider.Native);
-        using var driver = CreateContext(collection, [], MongoQueryProvider.DriverLinq);
 
         var nativeDiv = native.Entities.Select(c => new { c.Name, Div = (double)c.Age / c.Score }).OrderBy(r => r.Name).ToList();
-        var driverDiv = driver.Entities.Select(c => new { c.Name, Div = (double)c.Age / c.Score }).OrderBy(r => r.Name).ToList();
-        Assert.Equal(driverDiv, nativeDiv);
+        Assert.Equal([("Alice", 3.5), ("Bob", 1.0), ("Carol", -3.5)], nativeDiv.Select(r => (r.Name, r.Div)).ToArray());
 
         var nativeMod = native.Entities.Where(c => c.Age % c.Score == -1).Select(c => c.Name).ToList();
-        var driverMod = driver.Entities.Where(c => c.Age % c.Score == -1).Select(c => c.Name).ToList();
-        Assert.Equal(driverMod, nativeMod);
-        Assert.Equal(["Carol"], nativeMod); // confirms $mod's non-C#-matching sign for -7 % 2 is exercised
+        Assert.Equal(["Carol"], nativeMod); // -7 % 2 is -1
     }
 
     //
     // A type-changing cast to int/long/double/decimal renders as an explicit MongoConvertExpression ($toX) in both
-    // the bare field-to-field and arithmetic positions. Driver-LINQ renders $toDouble for the former and drops the
-    // cast in the latter; values agree either way since the arithmetic operators work on the raw BSON number. See
-    // NativeCastTests for cast-breadth coverage.
+    // the bare field-to-field and arithmetic positions. See NativeCastTests for cast-breadth coverage.
 
     [Fact]
     public void NativeOnly_cast_in_field_to_field_comparison_now_goes_native()
@@ -301,19 +285,15 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Cast_in_field_to_field_comparison_matches_driver_linq_results()
+    public void Cast_in_field_to_field_comparison_under_Native_returns_matching_rows()
     {
-        var (collection, logs) = SeedCustomers(nameof(Cast_in_field_to_field_comparison_matches_driver_linq_results));
+        var (collection, logs) = SeedCustomers(nameof(Cast_in_field_to_field_comparison_under_Native_returns_matching_rows));
         using var native = CreateContext(collection, logs, MongoQueryProvider.Native);
-        using var driver = CreateContext(collection, [], MongoQueryProvider.DriverLinq);
 
         var nativeNames = native.Entities.Where(c => (double)c.Age > c.Score).Select(c => c.Name).OrderBy(n => n).ToList();
-        var driverNames = driver.Entities.Where(c => (double)c.Age > c.Score).Select(c => c.Name).OrderBy(n => n).ToList();
 
-        // Parity alone passes when both paths return the same wrong rows, so assert absolute values too
-        // (Alice: 7.0 > 2 true; Bob: 20 > 20 false; Carol: -7 > 2 false).
+        // Alice: 7.0 > 2 true; Bob: 20 > 20 false; Carol: -7 > 2 false.
         Assert.Equal(["Alice"], nativeNames);
-        Assert.Equal(driverNames, nativeNames);
     }
 
     [Fact]
@@ -333,16 +313,14 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Cast_in_arithmetic_operand_matches_driver_linq_results()
+    public void Cast_in_arithmetic_operand_under_Native_returns_matching_rows()
     {
-        var (collection, logs) = SeedCustomers(nameof(Cast_in_arithmetic_operand_matches_driver_linq_results));
+        var (collection, logs) = SeedCustomers(nameof(Cast_in_arithmetic_operand_under_Native_returns_matching_rows));
         using var native = CreateContext(collection, logs, MongoQueryProvider.Native);
-        using var driver = CreateContext(collection, [], MongoQueryProvider.DriverLinq);
 
         var nativeNames = native.Entities.Where(c => (double)c.Age + c.Score > 5).Select(c => c.Name).OrderBy(n => n).ToList();
-        var driverNames = driver.Entities.Where(c => (double)c.Age + c.Score > 5).Select(c => c.Name).OrderBy(n => n).ToList();
 
-        Assert.Equal(driverNames, nativeNames);
+        Assert.Equal(["Alice", "Bob"], nativeNames); // 9, 40, -5
     }
 
     //
@@ -381,11 +359,19 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
         // this.
         var nativeNames = nativeOnly.Entities.Where(predicate).ToList().Select(c => c.Name).OrderBy(n => n).ToList();
 
-        using var driver = CreateContext(collection, [], MongoQueryProvider.DriverLinq);
-        var driverNames = driver.Entities.Where(predicate).ToList().Select(c => c.Name).OrderBy(n => n).ToList();
+        var expected = InMemoryCustomers.Where(predicate.Compile()).Select(c => c.Name).OrderBy(n => n).ToList();
 
-        Assert.Equal(driverNames, nativeNames);
+        Assert.NotEmpty(expected);
+        Assert.Equal(expected, nativeNames);
     }
+
+    // The rows SeedCustomers stores.
+    private static readonly Customer[] InMemoryCustomers =
+    [
+        new() { Name = "Alice", Age = 7, Score = 2 },
+        new() { Name = "Bob", Age = 20, Score = 20 },
+        new() { Name = "Carol", Age = -7, Score = 2 }
+    ];
 
     // NegatedComparisonCases uses inline constants, so it never exercises RenderUnary's BsonDocument branch of the
     // '$'-prefix check. A captured local renders as PlaceholderTable's { __mongoef_param__: N } document; this pins
@@ -400,11 +386,6 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
         var nativeNames = nativeOnly.Entities.Where(c => !(c.Age == threshold)).ToList()
             .Select(c => c.Name).OrderBy(n => n).ToList();
 
-        using var driver = CreateContext(collection, [], MongoQueryProvider.DriverLinq);
-        var driverNames = driver.Entities.Where(c => !(c.Age == threshold)).ToList()
-            .Select(c => c.Name).OrderBy(n => n).ToList();
-
-        Assert.Equal(driverNames, nativeNames);
         Assert.Equal(["Bob", "Carol"], nativeNames); // Alice (Age=7) is the only row excluded
     }
 
@@ -429,18 +410,14 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
         Assert.Contains("\"$ne\"", mql);
         Assert.DoesNotContain("$expr", mql);
 
-        using var driver = CreateContext(collection, [], MongoQueryProvider.DriverLinq);
-        var driverNames = driver.Entities.Where(c => !(c.Age > 5 && c.Name == "Alice")).Select(c => c.Name).OrderBy(n => n).ToList();
-        Assert.Equal(driverNames, nativeNames);
         Assert.Equal(["Bob", "Carol"], nativeNames); // Alice is the only row excluded
     }
 
     //
     // The aggregation dialect orders null and missing below every value, so a bare $lt with a null left side (or $gt
     // with a null right side) is true; C# lifted semantics make it false. MongoAggregationExpressionRenderer adds
-    // `$gt: [<lower side>, null]` when that side may be null. This changes results against driver-LINQ, which emits
-    // the bare comparison: each test pins the hand-computed C# answer under NativeOnly and records what driver-LINQ
-    // answers.
+    // `$gt: [<lower side>, null]` when that side may be null. Each test pins the hand-computed C# answer under
+    // NativeOnly.
 
     public class RankedCustomer
     {
@@ -486,14 +463,12 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
         return names;
     }
 
-    // Asserts the NativeOnly answer against the hand oracle, and pins driver-LINQ's (different) answer so a change on
-    // either side is noticed. Returns the NativeOnly MQL.
+    // Asserts the NativeOnly answer against the hand oracle. Returns the NativeOnly MQL.
     private string AssertNullGuardedWhere(
-        string name, Expression<Func<RankedCustomer, bool>> predicate, string[] expected, string[] driverLinq)
+        string name, Expression<Func<RankedCustomer, bool>> predicate, string[] expected)
     {
         var native = RankedNames(name, MongoQueryProvider.NativeOnly, predicate, out var mql);
         Assert.Equal(expected, native);
-        Assert.Equal(driverLinq, RankedNames(name, MongoQueryProvider.DriverLinq, predicate, out _));
         Assert.Contains("$expr", mql);
         return mql;
     }
@@ -501,10 +476,10 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Nullable_field_to_field_less_than_via_expr_excludes_null_and_missing()
     {
-        // C#: null < 5 is false, so only Low. Driver-LINQ's bare $lt also admits Null and Missing.
+        // C#: null < 5 is false, so only Low.
         var mql = AssertNullGuardedWhere(
             nameof(Nullable_field_to_field_less_than_via_expr_excludes_null_and_missing),
-            c => c.Rank < c.Limit, ["Low"], ["Low", "Missing", "Null"]);
+            c => c.Rank < c.Limit, ["Low"]);
         Assert.Contains("""{ "$and" : [{ "$gt" : ["$Rank", null] }, { "$lt" : ["$Rank", "$Limit"] }] }""", mql);
     }
 
@@ -512,10 +487,10 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     public void Nullable_field_to_field_greater_than_guards_the_right_side()
     {
         var name = nameof(Nullable_field_to_field_greater_than_guards_the_right_side);
-        var mql = AssertNullGuardedWhere(name + "Gt", c => c.Limit > c.Rank, ["Low"], ["Low", "Missing", "Null"]);
+        var mql = AssertNullGuardedWhere(name + "Gt", c => c.Limit > c.Rank, ["Low"]);
         Assert.Contains("""{ "$and" : [{ "$gt" : ["$Rank", null] }, { "$gt" : ["$Limit", "$Rank"] }] }""", mql);
 
-        AssertNullGuardedWhere(name + "Ge", c => c.Limit >= c.Rank, ["Low"], ["Low", "Missing", "Null"]);
+        AssertNullGuardedWhere(name + "Ge", c => c.Limit >= c.Rank, ["Low"]);
     }
 
     [Fact]
@@ -523,7 +498,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     {
         AssertNullGuardedWhere(
             nameof(Negated_nullable_field_to_field_comparison_is_the_exact_complement),
-            c => !(c.Rank < c.Limit), ["High", "Missing", "Null"], ["High"]);
+            c => !(c.Rank < c.Limit), ["High", "Missing", "Null"]);
     }
 
     [Fact]
@@ -531,18 +506,18 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     {
         var mql = AssertNullGuardedWhere(
             nameof(Nullable_arithmetic_lower_side_excludes_null_and_missing),
-            c => c.Rank + 1 < 5, ["Low"], ["Low", "Missing", "Null"]);
+            c => c.Rank + 1 < 5, ["Low"]);
         Assert.Contains("""{ "$gt" : [{ "$add" : ["$Rank", 1] }, null] }""", mql);
     }
 
     [Fact]
     public void Null_parameter_on_the_lower_side_matches_nothing()
     {
-        // C#: (Limit - 1) > null is false for every row. Driver-LINQ's $gt: [4, null] is true for every row.
+        // C#: (Limit - 1) > null is false for every row.
         int? threshold = null;
         AssertNullGuardedWhere(
             nameof(Null_parameter_on_the_lower_side_matches_nothing),
-            c => c.Limit - 1 > threshold, [], ["High", "Low", "Missing", "Null"]);
+            c => c.Limit - 1 > threshold, []);
     }
 
     [Fact]
@@ -560,8 +535,6 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
 
         Assert.Equal(["High:0", "Low:1", "Missing:0", "Null:0"], Run(MongoQueryProvider.NativeOnly, out var nativeMql));
         Assert.Contains("""{ "$and" : [{ "$gt" : ["$Rank", null] }, { "$lt" : ["$Rank", 5] }] }""", nativeMql);
-
-        Assert.Equal(["High:0", "Low:1", "Missing:1", "Null:1"], Run(MongoQueryProvider.DriverLinq, out _));
     }
 
     //
@@ -580,7 +553,6 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Composite_key_part_equal_null_includes_a_missing_part()
     {
-        // Driver-LINQ is right here (it renders the query-dialect { "_id.Rank": null }), so full parity.
         var name = nameof(Composite_key_part_equal_null_includes_a_missing_part);
         var result = NativeModeAssert.NativeAndParity(mode => GroupedByNameAndRank(name, mode,
             q => q.GroupBy(c => new { c.Name, c.Rank }).Where(g => g.Key.Rank == null)
@@ -605,7 +577,6 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Composite_key_part_less_than_is_false_for_a_missing_part()
     {
-        // Hand oracle only: driver-LINQ's bare $lt also admits Null and Missing.
         var result = GroupedByNameAndRank(nameof(Composite_key_part_less_than_is_false_for_a_missing_part),
             MongoQueryProvider.NativeOnly,
             q => q.GroupBy(c => new { c.Name, c.Rank }).Where(g => g.Key.Rank < 5)
@@ -618,8 +589,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Composite_key_part_projection_reads_a_missing_part_as_null()
     {
-        // Projected key part, ternary and a key-only accumulator condition, all over the missing part. Hand oracle
-        // only: driver-LINQ can't translate the key-only condition.
+        // Projected key part, ternary and a key-only accumulator condition, all over the missing part.
         var result = GroupedByNameAndRank(nameof(Composite_key_part_projection_reads_a_missing_part_as_null),
             MongoQueryProvider.NativeOnly,
             q => q.GroupBy(c => new { c.Name, c.Rank })
@@ -639,7 +609,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Composite_key_merges_a_missing_and_a_null_part_into_one_group()
     {
-        // C# groups a null and a missing Rank under the same key. Hand oracle only: driver-LINQ keeps them apart.
+        // C# groups a null and a missing Rank under the same key.
         var result = GroupedByNameAndRank(nameof(Composite_key_merges_a_missing_and_a_null_part_into_one_group),
             MongoQueryProvider.NativeOnly,
             q => q.GroupBy(c => new { c.Limit, c.Rank })

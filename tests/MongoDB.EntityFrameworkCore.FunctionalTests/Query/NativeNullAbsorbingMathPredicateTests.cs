@@ -29,8 +29,8 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// <c>Math.Sign/Max/Min</c> over a nullable operand in a predicate. Sign's <c>$switch</c> orders null below 0 and
 /// <c>$max/$min</c> skip null, so native matched null rows where driver-LINQ (the released path) threw
-/// <c>ExpressionNotSupportedException</c>. Native now declines such shapes (NativeOnly throws
-/// <see cref="NativeTranslationNotSupportedException"/>; Native falls back and so matches main). Null-propagating
+/// <c>ExpressionNotSupportedException</c>. Native declines such shapes (NativeOnly throws
+/// <see cref="NativeTranslationNotSupportedException"/>). Null-propagating
 /// functions, non-nullable operands, and null-guarded (<c>??</c>) operands stay native.
 /// </summary>
 public class NativeNullAbsorbingMathPredicateTests(TemporaryDatabaseFixture database)
@@ -79,13 +79,10 @@ public class NativeNullAbsorbingMathPredicateTests(TemporaryDatabaseFixture data
         }
 
         Assert.Throws<NativeTranslationNotSupportedException>(() => Run(MongoQueryProvider.NativeOnly));
-
-        Assert.Equal("ExpressionNotSupportedException", Assert.ThrowsAny<Exception>(() => Run(MongoQueryProvider.Native)).GetType().Name);
-        Assert.Equal("ExpressionNotSupportedException", Assert.ThrowsAny<Exception>(() => Run(MongoQueryProvider.DriverLinq)).GetType().Name);
     }
 
-    // driverThrows: driver-LINQ has no Math.Sign/Max/Min translation, so the native result is a new capability (no
-    // oracle); the expected rows are hand-computed.
+    // The expected rows are hand-computed. driverThrows: driver-LINQ has no translation for the shape, so
+    // NativeAndExpected can't be used.
     private void CheckNative(
         string name, Func<IQueryable<Row>, IQueryable<Row>> where, bool driverThrows, params string[] expected)
     {
@@ -104,7 +101,6 @@ public class NativeNullAbsorbingMathPredicateTests(TemporaryDatabaseFixture data
 
         Assert.Equal(expected, Run(MongoQueryProvider.NativeOnly));
         Assert.Equal(expected, Run(MongoQueryProvider.Native));
-        Assert.Equal("ExpressionNotSupportedException", Assert.ThrowsAny<Exception>(() => Run(MongoQueryProvider.DriverLinq)).GetType().Name);
     }
 
     [Fact]

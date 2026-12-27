@@ -138,7 +138,7 @@ public class NativeScalarCompareAndDateAddTests(TemporaryDatabaseFixture databas
     {
         var name = TemporaryDatabaseFixtureBase.CreateCollectionName(testName) + Guid.NewGuid().ToString("N")[..8];
         var collection = database.OpenCollection<Row>(name);
-        using var db = Create(collection, MongoQueryProvider.DriverLinq);
+        using var db = Create(collection, MongoQueryProvider.NativeOnly);
         db.Entities.AddRange(
             new Row { Id = 1, Big = 10, Dbl = 1.0, Dec = 10m, When = Base },
             new Row { Id = 2, Big = 20, Dbl = 2.0, Dec = 20m, When = Base.AddDays(1) },

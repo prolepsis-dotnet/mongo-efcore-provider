@@ -75,7 +75,7 @@ public class NativeDictionaryTests(TemporaryDatabaseFixture database) : IClassFi
     [InlineData("label_eq", new[] { "both" })]
     [InlineData("label_ne_null", new[] { "both" })]
     [InlineData("label_eq_null", new[] { "empty", "none", "only_a", "only_b" })]
-    public void Dictionary_entry_goes_native_and_matches_the_driver(string shape, string[] expected)
+    public void Dictionary_entry_goes_native_with_the_expected_rows(string shape, string[] expected)
     {
         var collection = Seed();
         NativeModeAssert.NativeAndExpected(
@@ -176,7 +176,7 @@ public class NativeDictionaryTests(TemporaryDatabaseFixture database) : IClassFi
     {
         var collection = Seed();
         var list = new List<Dictionary<string, string?>> { NeZzz };
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
             using var db = Create(collection, mode);
             try
@@ -235,7 +235,6 @@ public class NativeDictionaryTests(TemporaryDatabaseFixture database) : IClassFi
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Bulk_writes_filtered_by_operator_shaped_dictionary_parameter_touch_nothing(MongoQueryProvider mode)
     {
         var ne = NeZzz;

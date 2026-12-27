@@ -35,7 +35,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <para>
 /// Field-to-field (<c>$expr</c>) term: the native translator declines, because <c>$toLower</c>/<c>$strcasecmp</c>
 /// fold ASCII only (<c>"ÉCOLE"</c> would not start with <c>"é"</c>) and collation can't be scoped to one
-/// operator. Driver-LINQ then throws <c>ExpressionNotSupportedException</c>, which is loud rather than wrong.
+/// operator, so the query is refused, which is loud rather than wrong.
 /// See <c>MongoExpressionTranslatorTests.Field_to_field_term_with_OrdinalIgnoreCase_reports_not_translatable</c>.
 /// </para>
 /// </summary>
@@ -117,12 +117,6 @@ public class NativeStringCaseInsensitiveMatchTests(TemporaryDatabaseFixture data
         using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
         Assert.Throws<MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(
             () => nativeOnly.Entities.AsNoTracking().Where(predicate).Select(x => x.Label).ToList());
-
-        // Native falls back to driver-LINQ, which throws for this shape
-        // (see DriverLinq_field_to_field_OrdinalIgnoreCase_throws_for_every_case).
-        using var native = CreateContext(collection, MongoQueryProvider.Native);
-        Assert.Throws<MongoDB.Driver.Linq.ExpressionNotSupportedException>(
-            () => native.Entities.AsNoTracking().Where(predicate).Select(x => x.Label).ToList());
     }
 
     public enum RegexKindUnderTest
@@ -146,25 +140,9 @@ public class NativeStringCaseInsensitiveMatchTests(TemporaryDatabaseFixture data
 
         Assert.StartsWith(t, s, StringComparison.OrdinalIgnoreCase);
 
-        using var native = CreateContext(collection, MongoQueryProvider.Native);
-        Assert.Throws<MongoDB.Driver.Linq.ExpressionNotSupportedException>(
-            () => native.Entities.AsNoTracking()
-                .Where(x => x.S.StartsWith(x.T, StringComparison.OrdinalIgnoreCase))
-                .Select(x => x.Label).ToList());
-    }
-
-    [Fact]
-    public void DriverLinq_field_to_field_OrdinalIgnoreCase_throws_for_every_case()
-    {
-        // The native decline relies on driver-LINQ rejecting this shape (independent of data) rather than
-        // answering wrong.
-        var collection = Seed(
-            nameof(DriverLinq_field_to_field_OrdinalIgnoreCase_throws_for_every_case),
-            ("row", "Seattle", "Sea"));
-
-        using var driverLinq = CreateContext(collection, MongoQueryProvider.DriverLinq);
-        Assert.Throws<MongoDB.Driver.Linq.ExpressionNotSupportedException>(
-            () => driverLinq.Entities.AsNoTracking()
+        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        Assert.Throws<MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(
+            () => nativeOnly.Entities.AsNoTracking()
                 .Where(x => x.S.StartsWith(x.T, StringComparison.OrdinalIgnoreCase))
                 .Select(x => x.Label).ToList());
     }

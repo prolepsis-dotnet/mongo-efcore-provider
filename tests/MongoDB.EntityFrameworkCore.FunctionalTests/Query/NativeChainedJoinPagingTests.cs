@@ -288,7 +288,7 @@ public class NativeChainedJoinPagingTests(TemporaryDatabaseFixture database)
 
     private void SeedData(string owners, string ords, string lines)
     {
-        using var seed = new PagingDbContext(database, owners, ords, lines, MongoQueryProvider.DriverLinq);
+        using var seed = new PagingDbContext(database, owners, ords, lines, MongoQueryProvider.NativeOnly);
         seed.Owners.AddRange(new Owner { Id = 1, Name = "Ann" }, new Owner { Id = 2, Name = "Bob" });
         seed.Ords.AddRange(
             new Ord { Id = 10, OwnerId = 1, Total = 5 },
