@@ -63,7 +63,8 @@ internal sealed class PlaceholderTable
         string? RegexOptions,
         IReadOnlyList<IProperty>? CompositeKeyProperties = null,
         MongoBinaryOperator? StringComparison = null,
-        BitTestExpectation? BitTest = null);
+        BitTestExpectation? BitTest = null,
+        bool NullMatchesNull = false);
 
     private readonly List<Entry> _entries = [];
 
@@ -138,9 +139,9 @@ internal sealed class PlaceholderTable
     /// (escaped and anchored, or verbatim for <see cref="MongoRegexKind.Pattern"/>) into a <see cref="BsonRegularExpression"/>
     /// with <paramref name="options"/>, as <see cref="MongoQueryLanguageRenderer.RenderRegex"/> does for a constant.
     /// </summary>
-    public BsonValue CreateRegexPlaceholder(string parameterName, MongoRegexKind kind, string options)
+    public BsonValue CreateRegexPlaceholder(string parameterName, MongoRegexKind kind, string options, bool nullMatchesNull = false)
     {
-        return Add(new Entry(parameterName, null, false, kind, null, null, options));
+        return Add(new Entry(parameterName, null, false, kind, null, null, options, NullMatchesNull: nullMatchesNull));
     }
 
     /// <summary>

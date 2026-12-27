@@ -713,13 +713,13 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
 
                 case "Skip":
                     FlushSortKeys(sortKeys, stages);
-                    stages.Add(new BsonDocument("$skip", GetConstantCount(methodCall)));
+                    stages.Add(GetPagingStage(methodCall, isSkip: true));
                     current = methodCall.Arguments[0];
                     break;
 
                 case "Take":
                     FlushSortKeys(sortKeys, stages);
-                    stages.Add(new BsonDocument("$limit", GetConstantCount(methodCall)));
+                    stages.Add(GetPagingStage(methodCall, isSkip: false));
                     current = methodCall.Arguments[0];
                     break;
 
@@ -851,13 +851,21 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
     }
 
     /// <summary>
-    /// The count of a <c>Skip</c> or <c>Take</c> in an included collection's subquery. The stages are built once, when the query is compiled,
-    /// so a count that is a query parameter can't be read.
+    /// The stage for a <c>Skip</c> or <c>Take</c> in an included collection's subquery. The stages are built once, when the query is
+    /// compiled, so a captured count is a stage that reads its value on each execution.
     /// </summary>
-    private static int GetConstantCount(MethodCallExpression pagingCall)
-        => pagingCall.Arguments[1] is ConstantExpression { Value: int count }
-            ? count
+    private static LookupPipelineStage GetPagingStage(MethodCallExpression pagingCall, bool isSkip)
+    {
+        var count = pagingCall.Arguments[1];
+        if (count is ConstantExpression { Value: int constant })
+        {
+            return new BsonDocument(isSkip ? "$skip" : "$limit", constant);
+        }
+
+        return NativeTranslation.NativeQueryParameter.TryGetQueryParameterName(count, out var name)
+            ? new LookupPagingStage(name, isSkip)
             : throw new InvalidOperationException(CoreStrings.TranslationFailed(pagingCall.Print()));
+    }
 
     /// <summary>
     /// Whether <paramref name="selector"/> returns the included collection's element itself, with or without includes: the parameter, or

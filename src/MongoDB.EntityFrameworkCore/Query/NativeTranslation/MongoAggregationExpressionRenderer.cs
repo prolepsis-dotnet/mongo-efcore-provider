@@ -251,9 +251,10 @@ internal static partial class MongoAggregationExpressionRenderer
             // Like renders only via $regexMatch with a constant/parameter term (RenderLiteralRegexAsExpr); any other
             // term must decline here rather than crash there.
             MongoRegexExpression { Kind: MongoRegexKind.Like, Term: not (MongoConstantExpression { Value: string } or MongoParameterExpression) } => false,
-            // Exact has only a constant string term (a parameter could be null per execution); field-to-field throws.
+            // Exact has a constant string or a captured term; field-to-field throws.
             MongoRegexExpression { Kind: MongoRegexKind.Exact } exact
-                => exact.Term is MongoConstantExpression { Value: string },
+                => exact.Term is MongoConstantExpression { Value: string } or MongoParameterExpression
+                   && (exact.NullOperand is null || CanRender(exact.NullOperand)),
             // Pattern: a constant string, string parameter or string field term (EF-247); $regexMatch accepts all three.
             MongoRegexExpression { Kind: MongoRegexKind.Pattern } pattern
                 => CanRender(pattern.Field)
@@ -527,7 +528,7 @@ internal static partial class MongoAggregationExpressionRenderer
 
     // Every code point char.IsWhiteSpace accepts. Built from char values because U+2028/U+2029 are line terminators
     // even inside a C# string literal (CS1010).
-    private static readonly string DotNetWhitespaceChars = new(
+    internal static readonly string DotNetWhitespaceChars = new(
     [
         '\u0009', '\u000A', '\u000B', '\u000C', '\u000D', ' ', '\u0085', ' ', ' ',
         ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ',
@@ -869,15 +870,38 @@ internal static partial class MongoAggregationExpressionRenderer
         {
             MongoConstantExpression { Value: string literal } => new BsonRegularExpression(
                 MongoRegexPatternBuilder.BuildPattern(literal, regex.Kind), options),
-            MongoParameterExpression parameter =>
-                placeholders.CreateRegexPlaceholder(parameter.Name, regex.Kind, options),
+            MongoParameterExpression parameter => RenderRegexParameter(parameter, regex.Kind, options, placeholders),
             _ => throw new NativeTranslationNotSupportedException(
                 $"MongoAggregationExpressionRenderer cannot render a field-to-field {nameof(MongoRegexKind)}."
                 + $"{nameof(MongoRegexKind.Exact)} term.")
         };
 
-        var regexMatch = new BsonDocument("$regexMatch", new BsonDocument { { "input", field }, { "regex", regexValue } });
-        return NotIf(regex.Negated, regexMatch);
+        BsonValue test = new BsonDocument("$regexMatch", new BsonDocument { { "input", field }, { "regex", regexValue } });
+
+        // A captured null matches a null or missing field; $regexMatch matches neither.
+        if (regex.NullOperand is { } nullOperand)
+        {
+            test = new BsonDocument("$or", new BsonArray
+            {
+                new BsonDocument("$and", new BsonArray
+                {
+                    new BsonDocument("$eq", new BsonArray { RenderOperand(nullOperand, placeholders), BsonNull.Value }),
+                    new BsonDocument("$eq", new BsonArray { IfNull(field, BsonNull.Value), BsonNull.Value })
+                }),
+                test
+            });
+        }
+
+        return NotIf(regex.Negated, test);
+    }
+
+    private static BsonValue RenderRegexParameter(
+        MongoParameterExpression parameter, MongoRegexKind kind, string options, PlaceholderTable placeholders)
+    {
+        if (parameter.RuntimeEvaluator is { } evaluator)
+            placeholders.RegisterRuntimeEvaluator(parameter.Name, evaluator);
+
+        return placeholders.CreateRegexPlaceholder(parameter.Name, kind, options);
     }
 
     // True iff start >= 0 and indexOfCP(field, term, start) == start, where start = strLenCP(field) - strLenCP(term),

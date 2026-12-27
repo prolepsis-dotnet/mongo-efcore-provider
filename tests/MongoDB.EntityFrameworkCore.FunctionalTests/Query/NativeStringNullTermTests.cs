@@ -125,15 +125,14 @@ public class NativeStringNullTermTests(TemporaryDatabaseFixture database) : ICla
     }
 
     [Fact]
-    public void Like_with_a_null_pattern_is_not_translated_natively()
+    public void Like_with_a_null_pattern_matches_no_rows_and_its_negation_every_row()
     {
-        // Like only translates a constant string pattern. A null pattern declines, so NativeOnly reports it
-        // rather than answering; pinned so a future change has to choose the null semantics deliberately.
-        using var context = CreateSeededContext(nameof(Like_with_a_null_pattern_is_not_translated_natively), MongoQueryProvider.NativeOnly);
+        using var context = CreateSeededContext(
+            nameof(Like_with_a_null_pattern_matches_no_rows_and_its_negation_every_row), MongoQueryProvider.NativeOnly);
 
         string? pattern = null;
-        Assert.ThrowsAny<Exception>(() => context.Entities.AsNoTracking()
-            .Where(x => EF.Functions.Like(x.Text!, pattern!)).ToList());
+        Assert.Empty(context.Entities.AsNoTracking().Where(x => EF.Functions.Like(x.Text!, pattern!)).ToList());
+        Assert.Equal(RowCount, context.Entities.AsNoTracking().Count(x => !EF.Functions.Like(x.Text!, pattern!)));
     }
 
     [Fact]

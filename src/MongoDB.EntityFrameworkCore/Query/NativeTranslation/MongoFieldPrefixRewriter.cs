@@ -66,9 +66,7 @@ internal static class MongoFieldPrefixRewriter
                 (MongoFieldExpression)Rewrite(ac.Field, prefix), Rewrite(ac.Value, prefix), ac.Negated),
             // Field recurses rather than being cast: it may be an element ref or a computed receiver
             // ((c.A + "").Contains("1")), which the $expr rendering reads whole.
-            MongoRegexExpression r => new MongoRegexExpression(
-                Rewrite(r.Field, prefix), r.Kind, Rewrite(r.Term, prefix), r.Negated, r.CaseInsensitive,
-                r.PatternOptions),
+            MongoRegexExpression r => r.With(Rewrite(r.Field, prefix), Rewrite(r.Term, prefix), r.Negated),
             // Prefix the array path only: the element predicate is element-relative, as $elemMatch requires.
             MongoElemMatchExpression e => new MongoElemMatchExpression(
                 prefix + "." + e.ArrayPath, e.ElementPredicate, e.Negated),

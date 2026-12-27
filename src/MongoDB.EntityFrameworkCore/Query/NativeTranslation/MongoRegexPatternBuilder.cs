@@ -24,6 +24,9 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// </summary>
 internal static class MongoRegexPatternBuilder
 {
+    /// <summary>The value of a regex parameter for which nothing can match, though the captured value isn't null.</summary>
+    internal static readonly object NoTerm = new();
+
     /// <summary>A pattern that can never match (an empty negative lookahead), for a null <c>Regex.IsMatch</c> pattern.</summary>
     public const string NeverMatchPattern = "(?!)";
 
