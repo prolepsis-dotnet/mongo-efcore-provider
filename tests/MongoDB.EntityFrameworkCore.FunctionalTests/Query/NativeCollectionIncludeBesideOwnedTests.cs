@@ -29,7 +29,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// A collection <c>Include</c> to another collection beside owned navigations on the including entity (#212): EF nests the owned
 /// auto-includes and the collection include in one selector, and the owned siblings must be transparent to the recognizer. Each shape
-/// runs in <c>NativeOnly</c> (goes native), <c>Native</c> and <c>DriverLinq</c> (oracle), over rows and full nested owned data.
+/// runs in <c>NativeOnly</c> (goes native) and <c>Native</c>, over rows and full nested owned data.
 /// </summary>
 public class NativeCollectionIncludeBesideOwnedTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
@@ -229,6 +229,10 @@ public class NativeCollectionIncludeBesideOwnedTests(TemporaryDatabaseFixture da
     }
 
     private const string Ann = "ann|Rome/41/-|z1|n1:a,b/-;n2:/-";
+    private const string AnnWithKids = Ann + "|k11:b11,k12:-||-";
+    private const string Bob = "bob|-|-||k21:b21||-";
+    private const string Cat = "cat|-|-||k31:-||-";
+    private const string Dan = "dan|Oslo/-/-|z4|n4:/-|||-";
 
     private static string Describe(Owner o)
         => string.Join(
@@ -244,8 +248,8 @@ public class NativeCollectionIncludeBesideOwnedTests(TemporaryDatabaseFixture da
     private static string Describe(Kid k)
         => k.Name + ":" + (k.Badge is null ? "-" : k.Badge.Code ?? "empty badge") + (k.Toys.Count == 0 ? "" : $"[{string.Join(" ", k.Toys.Select(t => t.Name))}]");
 
-    // Runs `query` in every mode and returns the NativeOnly rows; Native and DriverLinq must produce the same rows. NativeOnly also runs
-    // without tracking, unless `trackingOnly`.
+    // Runs `query` in both modes and returns the NativeOnly rows; Native must produce the same rows. NativeOnly also runs without
+    // tracking, unless `trackingOnly`.
     private string[] RunAllModes<TEntity>(
         string test, Func<BesideDbContext, IQueryable<TEntity>> query, Func<TEntity, string> describe,
         bool trackingOnly = false)
@@ -259,17 +263,16 @@ public class NativeCollectionIncludeBesideOwnedTests(TemporaryDatabaseFixture da
             return (tracking ?? (q => q))(query(db)).ToList().Select(describe).ToArray();
         }
 
-        var oracle = Run(MongoQueryProvider.DriverLinq);
-        Assert.Equal(oracle, Run(MongoQueryProvider.Native));
+        var rows = Run(MongoQueryProvider.NativeOnly);
+        Assert.Equal(rows, Run(MongoQueryProvider.Native));
 
-        Assert.Equal(oracle, Run(MongoQueryProvider.NativeOnly));
         if (!trackingOnly)
         {
-            Assert.Equal(oracle, Run(MongoQueryProvider.NativeOnly, q => q.AsNoTracking()));
+            Assert.Equal(rows, Run(MongoQueryProvider.NativeOnly, q => q.AsNoTracking()));
         }
 
-        Assert.Equal(oracle, Run(MongoQueryProvider.NativeOnly, q => q.AsNoTrackingWithIdentityResolution()));
-        return oracle;
+        Assert.Equal(rows, Run(MongoQueryProvider.NativeOnly, q => q.AsNoTrackingWithIdentityResolution()));
+        return rows;
     }
 
     private string[] RunOwners(string test, Func<BesideDbContext, IQueryable<Owner>> query, bool trackingOnly = false)
@@ -281,12 +284,7 @@ public class NativeCollectionIncludeBesideOwnedTests(TemporaryDatabaseFixture da
     [Fact]
     public void Include_beside_owned_navigations_reads_every_level()
         => Assert.Equal(
-            [
-                Ann + "|k11:b11,k12:-||-",
-                "bob|-|-||k21:b21||-",
-                "cat|-|-||k31:-||-",
-                "dan|Oslo/-/-|z4|n4:/-|||-"
-            ],
+            [AnnWithKids, Bob, Cat, Dan],
             RunOwners(nameof(Include_beside_owned_navigations_reads_every_level),
                 db => db.Owners.Include(o => o.Kids).OrderBy(o => o.Id)));
 
@@ -296,8 +294,7 @@ public class NativeCollectionIncludeBesideOwnedTests(TemporaryDatabaseFixture da
         var rows = RunOwners(nameof(Sibling_collection_Includes_beside_owned_navigations),
             db => db.Owners.Include(o => o.Kids).Include(o => o.Pets).OrderBy(o => o.Id));
 
-        Assert.Equal(Ann + "|k11:b11,k12:-|p1|-", rows[0]);
-        Assert.Equal("cat|-|-||k31:-|p2,p3|-", rows[2]);
+        Assert.Equal([Ann + "|k11:b11,k12:-|p1|-", Bob, "cat|-|-||k31:-|p2,p3|-", Dan], rows);
     }
 
     [Theory]
@@ -311,7 +308,7 @@ public class NativeCollectionIncludeBesideOwnedTests(TemporaryDatabaseFixture da
                     : db.Owners.Include(o => o.Kids).Include(o => o.Notes).Include(o => o.Address!.Geo))
                 .OrderBy(o => o.Id));
 
-        Assert.Equal(Ann + "|k11:b11,k12:-||-", rows[0]);
+        Assert.Equal([AnnWithKids, Bob, Cat, Dan], rows);
     }
 
     [Fact]
@@ -320,25 +317,24 @@ public class NativeCollectionIncludeBesideOwnedTests(TemporaryDatabaseFixture da
         var rows = RunOwners(nameof(ThenInclude_off_the_collection_beside_owned_navigations_on_both_entities),
             db => db.Owners.Include(o => o.Kids).ThenInclude(k => k.Toys).OrderBy(o => o.Id));
 
-        Assert.Equal(Ann + "|k11:b11[t111 t112],k12:-||-", rows[0]);
-        Assert.Equal("bob|-|-||k21:b21[t211]||-", rows[1]);
+        Assert.Equal([Ann + "|k11:b11[t111 t112],k12:-||-", "bob|-|-||k21:b21[t211]||-", Cat, Dan], rows);
     }
 
     [Fact]
     public void Filter_sort_and_paging_beside_the_collection_Include()
     {
-        Assert.Equal(["ann"], Names(RunOwners("WhereOwned",
-            db => db.Owners.Include(o => o.Kids).Where(o => o.Address!.City == "Rome").OrderBy(o => o.Id))));
-        Assert.Equal(["bob", "cat", "dan", "ann"], Names(RunOwners("OrderByOwned",
-            db => db.Owners.Include(o => o.Kids).OrderBy(o => o.Address!.City).ThenBy(o => o.Id))));
+        Assert.Equal([AnnWithKids], RunOwners("WhereOwned",
+            db => db.Owners.Include(o => o.Kids).Where(o => o.Address!.City == "Rome").OrderBy(o => o.Id)));
+        Assert.Equal([Bob, Cat, Dan, AnnWithKids], RunOwners("OrderByOwned",
+            db => db.Owners.Include(o => o.Kids).OrderBy(o => o.Address!.City).ThenBy(o => o.Id)));
 
         var paged = RunOwners("Paged",
             db => db.Owners.Where(o => o.Id != 4).Include(o => o.Kids).OrderByDescending(o => o.Rank).Skip(1).Take(1));
-        Assert.Equal(["cat|-|-||k31:-||-"], paged);
+        Assert.Equal([Cat], paged);
 
         var pagedBefore = RunOwners("PagedBefore",
             db => db.Owners.OrderBy(o => o.Rank).Take(2).Include(o => o.Kids));
-        Assert.Equal(["bob|-|-||k21:b21||-", "cat|-|-||k31:-||-"], pagedBefore);
+        Assert.Equal([Bob, Cat], pagedBefore);
     }
 
     [Fact]
@@ -347,29 +343,21 @@ public class NativeCollectionIncludeBesideOwnedTests(TemporaryDatabaseFixture da
         var rows = RunOwners(nameof(Ordered_and_paged_Include_of_an_entity_with_an_owned_navigation),
             db => db.Owners.Include(o => o.Kids.OrderByDescending(k => k.Age).Take(1)).OrderBy(o => o.Id));
 
-        Assert.Equal(Ann + "|k12:-||-", rows[0]);
-        Assert.Equal("bob|-|-||k21:b21||-", rows[1]);
+        Assert.Equal([Ann + "|k12:-||-", Bob, Cat, Dan], rows);
 
         var withToys = RunOwners("PagedWithToys",
             db => db.Owners.Include(o => o.Kids.OrderBy(k => k.Age).Take(1)).ThenInclude(k => k.Toys).OrderBy(o => o.Id));
 
-        Assert.Equal(Ann + "|k11:b11[t111 t112]||-", withToys[0]);
+        Assert.Equal([Ann + "|k11:b11[t111 t112]||-", "bob|-|-||k21:b21[t211]||-", Cat, Dan], withToys);
     }
 
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Filter_in_an_Include_of_an_entity_with_an_owned_navigation_is_applied_or_refused_not_ignored(MongoQueryProvider mode)
     {
         using var db = new BesideDbContext(database, Seed("FilterRefused"), mode);
         var query = db.Owners.Include(o => o.Kids.Where(k => k.Age > 6));
-
-        if (mode == MongoQueryProvider.DriverLinq)
-        {
-            Assert.Contains("could not be translated", Assert.Throws<InvalidOperationException>(() => query.ToList()).Message);
-            return;
-        }
 
         var ages = query.ToList().SelectMany(o => o.Kids).Select(k => k.Age).ToList();
         Assert.NotEmpty(ages);
@@ -417,8 +405,8 @@ public class NativeCollectionIncludeBesideOwnedTests(TemporaryDatabaseFixture da
             k => $"{Describe(k)} <- {(k.Owner is null ? "-" : Describe(k.Owner))}",
             trackingOnly: true); // EF refuses an Include cycle in a plain no-tracking query
 
-        Assert.Equal("k11:b11 <- " + Ann + "|k11:b11,k12:-||-", rows[0]);
-        Assert.Equal("k91:- <- -", rows[4]);
+        Assert.Equal(
+            ["k11:b11 <- " + AnnWithKids, "k12:- <- " + AnnWithKids, "k21:b21 <- " + Bob, "k31:- <- " + Cat, "k91:- <- -"], rows);
     }
 
     [Fact]
@@ -445,20 +433,20 @@ public class NativeCollectionIncludeBesideOwnedTests(TemporaryDatabaseFixture da
     public void Collection_Include_beside_owned_navigations_over_a_join_scope()
     {
         // The filter on Mentor, and the user's own join, put the Include over a join scope.
-        Assert.Equal([Ann + "|k11:b11,k12:-||-", "dan|Oslo/-/-|z4|n4:/-|||-"], RunOwners("WhereMentor",
+        Assert.Equal([AnnWithKids, Dan], RunOwners("WhereMentor",
             db => db.Owners.Include(o => o.Kids).Where(o => o.Mentor!.Name == "mia").OrderBy(o => o.Id)));
-        Assert.Equal([Ann + "|k11:b11,k12:-||-"], RunOwners("WhereMentorAndRegion",
+        Assert.Equal([AnnWithKids], RunOwners("WhereMentorAndRegion",
             db => db.Owners.Include(o => o.Kids).Where(o => o.Mentor!.Name == "mia" && o.Address!.Region!.Name == "north")));
-        Assert.Equal(["ann", "bob", "dan"], Names(RunOwners("Join",
-            db => db.Owners.Include(o => o.Kids).Join(db.Set<Mentor>(), o => o.MentorId, m => m.Id, (o, m) => o).OrderBy(o => o.Id))));
+        Assert.Equal([AnnWithKids, Bob, Dan], RunOwners("Join",
+            db => db.Owners.Include(o => o.Kids).Join(db.Set<Mentor>(), o => o.MentorId, m => m.Id, (o, m) => o).OrderBy(o => o.Id)));
     }
 
     [Fact]
     public void Distinct_and_paging_after_a_set_operation_beside_owned_navigations()
     {
-        Assert.Equal(["ann", "bob", "cat", "dan"], Names(RunOwners("Distinct",
-            db => db.Owners.Include(o => o.Kids).Distinct().OrderBy(o => o.Id))));
-        Assert.Equal([Ann + "|k11:b11,k12:-||-", "dan|Oslo/-/-|z4|n4:/-|||-"], RunOwners("UnionPaged",
+        Assert.Equal([AnnWithKids, Bob, Cat, Dan], RunOwners("Distinct",
+            db => db.Owners.Include(o => o.Kids).Distinct().OrderBy(o => o.Id)));
+        Assert.Equal([AnnWithKids, Dan], RunOwners("UnionPaged",
             db => db.Owners.Where(o => o.Id == 1).Include(o => o.Kids)
                 .Union(db.Owners.Where(o => o.Id > 1).Include(o => o.Kids))
                 .OrderByDescending(o => o.Address!.City).Take(2)));
@@ -477,7 +465,6 @@ public class NativeCollectionIncludeBesideOwnedTests(TemporaryDatabaseFixture da
             // Tracking also finds the region of the note.
             trackingOnly: true);
 
-        Assert.StartsWith("ann|Rome/41/north|z1|", rows[0]);
-        Assert.Contains("|k11:b11,k12:-|", rows[0]);
+        Assert.Equal(["ann|Rome/41/north|z1|n1:a,b/north;n2:/-|k11:b11,k12:-||-", Bob, Cat, Dan], rows);
     }
 }

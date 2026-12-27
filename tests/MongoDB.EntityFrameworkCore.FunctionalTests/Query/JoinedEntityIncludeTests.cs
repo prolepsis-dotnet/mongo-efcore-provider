@@ -26,7 +26,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 [XUnitCollection("QueryTests")]
 public class JoinedEntityIncludeTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
-    public static TheoryData<MongoQueryProvider> FallbackModes => [MongoQueryProvider.Native, MongoQueryProvider.DriverLinq];
+    public static TheoryData<MongoQueryProvider> FallbackModes => [MongoQueryProvider.Native];
 
     [Theory]
     [MemberData(nameof(FallbackModes))]
@@ -63,7 +63,6 @@ public class JoinedEntityIncludeTests(TemporaryDatabaseFixture database) : IClas
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Selecting_an_entity_reached_through_two_references_with_its_own_include(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode);

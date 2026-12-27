@@ -30,7 +30,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// Numeric arithmetic computed projection leaves bound into <c>$project</c> (comparison operands are in
 /// <see cref="NativeExprComparisonTests"/>). Each shape is proven native under <see cref="MongoQueryProvider.NativeOnly"/>,
-/// checked for Native/driver-LINQ parity and the expected MQL operator; unrepresentable leaves fall back and throw
+/// checked for its values under <c>Native</c> and the expected MQL operator; unrepresentable leaves fall back and throw
 /// under <c>NativeOnly</c>. Also covers a whole-root-entity leaf mixed with computed/scalar/count siblings
 /// (<c>NativeRoute.Projection</c>, distinct from bare <c>Select(c => c)</c>'s <c>NativeRoute.WholeEntity</c>).
 /// </summary>
@@ -138,9 +138,9 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
         => Assert.Single(logs, l => l.Contains("Executed MQL query"));
 
     [Fact]
-    public void Multiply_projection_goes_native_and_matches_driver()
+    public void Multiply_projection_goes_native()
     {
-        var (collection, logs) = SeedCustomers(nameof(Multiply_projection_goes_native_and_matches_driver));
+        var (collection, logs) = SeedCustomers(nameof(Multiply_projection_goes_native));
 
         using (var nativeOnly = CreateContext(collection, logs, MongoQueryProvider.NativeOnly))
         {
@@ -153,12 +153,9 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
         }
 
         using var native = CreateContext(collection, [], MongoQueryProvider.Native);
-        using var driver = CreateContext(collection, [], MongoQueryProvider.DriverLinq);
         var nativeResults = native.Entities.Select(c => new { c.Name, P = c.Age * c.Score })
             .OrderBy(r => r.Name).ToList();
-        var driverResults = driver.Entities.Select(c => new { c.Name, P = c.Age * c.Score })
-            .OrderBy(r => r.Name).ToList();
-        Assert.Equal(driverResults, nativeResults);
+        Assert.Equal([("Alice", 14), ("Bob", 400), ("Carol", -14)], nativeResults.Select(r => (r.Name, r.P)));
     }
 
     [Fact]
@@ -177,12 +174,9 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
         }
 
         using var native = CreateContext(collection, [], MongoQueryProvider.Native);
-        using var driver = CreateContext(collection, [], MongoQueryProvider.DriverLinq);
         var nativeResults = native.Entities.Select(c => new { c.Name, D = c.Age - c.Score })
             .OrderBy(r => r.Name).ToList();
-        var driverResults = driver.Entities.Select(c => new { c.Name, D = c.Age - c.Score })
-            .OrderBy(r => r.Name).ToList();
-        Assert.Equal(driverResults, nativeResults);
+        Assert.Equal([("Alice", 5), ("Bob", 0), ("Carol", -9)], nativeResults.Select(r => (r.Name, r.D)));
     }
 
     [Fact]
@@ -201,12 +195,9 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
         }
 
         using var native = CreateContext(collection, [], MongoQueryProvider.Native);
-        using var driver = CreateContext(collection, [], MongoQueryProvider.DriverLinq);
         var nativeResults = native.Entities.Select(c => new { c.Name, S = c.Age + c.Score })
             .OrderBy(r => r.Name).ToList();
-        var driverResults = driver.Entities.Select(c => new { c.Name, S = c.Age + c.Score })
-            .OrderBy(r => r.Name).ToList();
-        Assert.Equal(driverResults, nativeResults);
+        Assert.Equal([("Alice", 9), ("Bob", 40), ("Carol", -5)], nativeResults.Select(r => (r.Name, r.S)));
     }
 
     [Fact]
@@ -225,12 +216,9 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
         }
 
         using var native = CreateContext(collection, [], MongoQueryProvider.Native);
-        using var driver = CreateContext(collection, [], MongoQueryProvider.DriverLinq);
         var nativeResults = native.Entities.Select(c => new { c.Name, M = c.Age % c.Score })
             .OrderBy(r => r.Name).ToList();
-        var driverResults = driver.Entities.Select(c => new { c.Name, M = c.Age % c.Score })
-            .OrderBy(r => r.Name).ToList();
-        Assert.Equal(driverResults, nativeResults);
+        Assert.Equal([("Alice", 1), ("Bob", 0), ("Carol", -1)], nativeResults.Select(r => (r.Name, r.M)));
     }
 
     [Fact]
@@ -251,12 +239,9 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
         }
 
         using var native = CreateContext(collection, [], MongoQueryProvider.Native);
-        using var driver = CreateContext(collection, [], MongoQueryProvider.DriverLinq);
         var nativeResults = native.Entities.Select(c => new { c.Name, R = c.Weight / c.Score })
             .OrderBy(r => r.Name).ToList();
-        var driverResults = driver.Entities.Select(c => new { c.Name, R = c.Weight / c.Score })
-            .OrderBy(r => r.Name).ToList();
-        Assert.Equal(driverResults, nativeResults);
+        Assert.Equal([("Alice", 35.0), ("Bob", 10.0), ("Carol", 17.5)], nativeResults.Select(r => (r.Name, r.R)));
     }
 
     [Fact]
@@ -276,18 +261,15 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
         }
 
         using var native = CreateContext(collection, [], MongoQueryProvider.Native);
-        using var driver = CreateContext(collection, [], MongoQueryProvider.DriverLinq);
         var nativeResults = native.Entities.Select(c => new { c.Name, T = c.Age * c.Score })
             .OrderBy(r => r.Name).ToList();
-        var driverResults = driver.Entities.Select(c => new { c.Name, T = c.Age * c.Score })
-            .OrderBy(r => r.Name).ToList();
-        Assert.Equal(driverResults, nativeResults);
+        Assert.Equal([("Alice", 14), ("Bob", 400), ("Carol", -14)], nativeResults.Select(r => (r.Name, r.T)));
     }
 
     [Fact]
-    public void Nullable_operand_arithmetic_matches_driver()
+    public void Nullable_operand_arithmetic_propagates_null()
     {
-        var (collection, logs) = SeedCustomers(nameof(Nullable_operand_arithmetic_matches_driver));
+        var (collection, logs) = SeedCustomers(nameof(Nullable_operand_arithmetic_propagates_null));
 
         using (var nativeOnly = CreateContext(collection, logs, MongoQueryProvider.NativeOnly))
         {
@@ -300,14 +282,11 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
         }
 
         using var native = CreateContext(collection, [], MongoQueryProvider.Native);
-        using var driver = CreateContext(collection, [], MongoQueryProvider.DriverLinq);
 
         var nativeResults = native.Entities.Select(c => new { c.Name, X = c.MaybeAge * 2 })
             .OrderBy(r => r.Name).ToList();
-        var driverResults = driver.Entities.Select(c => new { c.Name, X = c.MaybeAge * 2 })
-            .OrderBy(r => r.Name).ToList();
 
-        Assert.Equal(driverResults, nativeResults);
+        Assert.Equal(["Alice", "Bob", "Carol"], nativeResults.Select(r => r.Name).ToArray());
         // Bob's MaybeAge is null → the product must be null, not 0 or thrown.
         Assert.Null(nativeResults.Single(r => r.Name == "Bob").X);
         Assert.Equal(14, nativeResults.Single(r => r.Name == "Alice").X);
@@ -315,12 +294,10 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
     }
 
     // Entity leaf + plain scalar member sibling: the Route == Projection branch mustn't depend on the sibling being
-    // a BinaryExpression. All three modes: under DriverLinq, Select.Projection is populated too, so the
-    // IsWholeRootEntityAlias null-out in MongoProjectionBindingRemovingExpressionVisitor is load-bearing.
+    // a BinaryExpression.
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Mixed_whole_entity_and_scalar_member_leaf_works_in_every_mode(MongoQueryProvider mode)
     {
         var (collection, logs) = SeedCustomers(
@@ -339,7 +316,6 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Mixed_whole_entity_and_owned_collection_count_leaf_works_in_every_mode(MongoQueryProvider mode)
     {
         var (collection, logs) = SeedCustomersWithPosts(
@@ -357,7 +333,7 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
     // More shapes of an owned-collection Count beside a whole entity. The provider counts the stored array from the materialized
     // document, so each of these exercises a different way that array can be shaped or named.
     public static TheoryData<MongoQueryProvider> AllProviderModes
-        => new() { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq };
+        => new() { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native };
 
     [Theory]
     [MemberData(nameof(AllProviderModes))]
@@ -400,15 +376,6 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
         using var db = CreateContext(collection, logs, mode, CustomerWithPostsModel);
 
         var query = db.Entities.Select(c => new { c, N = c.Posts.Count(p => p.Heading == "a1") }).OrderBy(r => r.c.Name);
-
-        if (mode == MongoQueryProvider.DriverLinq)
-        {
-            // Known gap, no ticket yet: the same shape fails the same way on main, because the stored array can only be counted whole.
-            // Pinned so a change to it is noticed; the native modes answer it.
-            var exception = Assert.Throws<InvalidOperationException>(() => query.ToList());
-            Assert.Contains("could not be found", exception.Message);
-            return;
-        }
 
         Assert.Equal([1, 0, 0], query.ToList().Select(r => r.N).ToArray());
     }
@@ -487,12 +454,10 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
     }
 
     // Degenerate `new { c }` (Route == Projection) side by side with bare `Select(c => c)` (Route == WholeEntity), so
-    // a change conflating the two routes breaks one of them. All three modes, since the $$ROOT alias reaches the
-    // mixed removing visitor under DriverLinq too.
+    // a change conflating the two routes breaks one of them.
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Wrapped_and_bare_whole_entity_leaves_both_go_native_and_work_in_every_mode(MongoQueryProvider mode)
     {
         var (collection, logs) = SeedCustomers(
@@ -531,8 +496,6 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
         Assert.Equal(["Carol", "Alice", "Bob"], results.Select(r => r.c.Name).ToArray());
     }
 
-    // Guard fallbacks: there is a driver-LINQ oracle, and results must agree.
-
     // Integral division translates to MongoBinaryOperator.IntegerDivide ($trunc of $divide). The seed is
     // deliberately not evenly divisible (a non-integral $divide result can't deserialize into an int); each
     // expected value is one only truncate-toward-zero gives: 7/2 -> 3, 20/3 -> 6, -7/2 -> -3 (floor would be -4).
@@ -559,8 +522,6 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
             Assert.Contains("$trunc", Mql(logs));
         }
 
-        // Not compared against driver-LINQ, which emits raw $divide and throws on non-integral quotients (the
-        // released-behavior bug fixed on the native path).
         using var native = CreateContext(collection, [], MongoQueryProvider.Native);
         Assert.Equal([3, 6, -3],
             native.Entities.Select(c => new { c.Name, X = c.Age / c.Score })
@@ -574,7 +535,7 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
     {
         var (collection, logs) = SeedCustomers(nameof(String_method_call_projection_is_evaluated_on_the_client));
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
             using var db = CreateContext(collection, logs, mode);
             Assert.Equal(["Alice", "B", "Car"],
@@ -615,12 +576,9 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
         Assert.Equal([14, 400, -14], results.Select(r => r.Total).ToArray());
     }
 
-    // Under explicit DriverLinq the mixed removing visitor gets a whole, un-projected document where the "c" ($$ROOT)
-    // alias names no element; without the read-side handling this fails with "Field 'c' required but not present".
-    // This worked on DriverLinq before, so a failure here is a regression.
+    // Whole-entity + computed leaf under default Native.
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Mixed_whole_entity_and_computed_leaf_works_in_every_mode(MongoQueryProvider mode)
     {
         var (collection, _) = SeedCustomers(nameof(Mixed_whole_entity_and_computed_leaf_works_in_every_mode) + mode);

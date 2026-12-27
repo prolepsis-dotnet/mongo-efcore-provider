@@ -353,13 +353,9 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
     }
 
     [Fact]
-    public void Unsupported_computed_key_declines_and_returns_correct_rows()
+    public void Unsupported_computed_key_declines()
     {
-        var collection = Seed(nameof(Unsupported_computed_key_declines_and_returns_correct_rows));
-
-        using var native = CreateContext(collection, MongoQueryProvider.Native);
-        var result = native.Entities.AsNoTracking().OrderBy(x => x.Label.ToUpper()).ToList();
-        Assert.Equal(MainLabelOrderLabels, result.Select(x => x.Label));
+        var collection = Seed(nameof(Unsupported_computed_key_declines));
 
         using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
         Assert.Throws<NativeTranslationNotSupportedException>(
@@ -410,19 +406,11 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
     {
         var collection = Seed(nameof(Unrenderable_constant_type_sort_key_declines_instead_of_throwing));
 
-        // X = 5, not 0: a falsy 0 trips the driver's unrelated "exclusion on field X in inclusion projection"
-        // error on the fallback leg.
         var param = Expression.Parameter(typeof(SortItem), "x");
         var keySelector = Expression.Lambda<Func<SortItem, UnrenderableSortKey>>(
             Expression.Constant(new UnrenderableSortKey { X = 5 }), param);
 
-        // Native: declines and falls back to correct rows (all tie, so order is unconstrained) rather than
-        // letting BsonValue.Create's ArgumentException escape at pipeline-build time.
-        using var native = CreateContext(collection, MongoQueryProvider.Native);
-        var nativeResult = Queryable.OrderBy(native.Entities.AsNoTracking(), keySelector).ToList();
-        Assert.Equal(4, nativeResult.Count);
-
-        // NativeOnly: a clean decline, never the raw ArgumentException.
+        // A clean decline, never BsonValue.Create's raw ArgumentException at pipeline-build time.
         using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
         Assert.Throws<NativeTranslationNotSupportedException>(
             () => Queryable.OrderBy(nativeOnly.Entities.AsNoTracking(), keySelector).ToList());
@@ -494,8 +482,8 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
     }
 
     // The probe guard can't see a parameter's runtime value, so a Uri/Version/custom-class parameter would reach
-    // MongoPipelineFactory.SerializeParameter -> BsonValue.Create and throw ArgumentException at execution, past
-    // any fallback. The guard declines a bare reference-type parameter unless it's a string (or BsonValue).
+    // MongoPipelineFactory.SerializeParameter -> BsonValue.Create and throw ArgumentException at execution.
+    // The guard declines a bare reference-type parameter unless it's a string (or BsonValue).
 
     [Fact]
     public void Reference_type_parameter_sort_key_declines_instead_of_throwing_at_execution_time()
@@ -504,16 +492,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
 
         var uri = new Uri("http://example.com/");
 
-        // Native: declines and falls back. Every row ties on the key, so ThenBy(Label) fixes the order.
-        using (var native = CreateContext(collection, MongoQueryProvider.Native))
-        {
-            var labels = native.Entities.AsNoTracking()
-                .OrderBy(x => uri).ThenBy(x => x.Label)
-                .Select(x => x.Label).ToList();
-            Assert.Equal(MainLabelOrderLabels, labels);
-        }
-
-        // NativeOnly: a clean decline, never the raw ArgumentException.
+        // A clean decline, never the raw ArgumentException.
         using (var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly))
         {
             Assert.Throws<NativeTranslationNotSupportedException>(
@@ -598,7 +577,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
             .SelectMany(d => d["Posts"].AsBsonArray.Select(p => p["Code"])).ToList();
         Assert.All(storedCodes, c => Assert.Equal(BsonType.String, c.BsonType));
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
             using var db = CreateContext(collection, mode, CodeOwnerModel);
             Assert.Equal(["cB", "cC", "cA"], db.Entities.AsNoTracking()
@@ -681,7 +660,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
 
     // A raw-field { $not: [...] } is truthiness-based and both converted values ("Y"/"N") are truthy, so rendering
     // it natively would tie every row on a wrong constant. MongoExpressionTranslator.AllFieldsDefaultSerialized
-    // therefore declines a MongoUnaryExpression over a non-default-serialized field. Driver-LINQ would render the same
+    // therefore declines a MongoUnaryExpression over a non-default-serialized field.
 
     public class ConvertedFlagItem
     {
@@ -710,7 +689,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
         ]);
         var collection = database.OpenCollection<ConvertedFlagItem>(name);
 
-        // NativeOnly: a clean decline, never silently-wrong data.
+        // A clean decline, never silently-wrong data.
         using (var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly, ConvertedFlagModel))
         {
             Assert.Throws<NativeTranslationNotSupportedException>(() =>
@@ -719,17 +698,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
                     .ToList());
         }
 
-        // Native declines to the bridge, which refuses; so does explicit DriverLinq.
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
-        {
-            using var db = CreateContext(collection, mode, ConvertedFlagModel);
-            var ex = Assert.Throws<NotSupportedException>(() => db.Entities.AsNoTracking()
-                .OrderBy(x => !x.Flag).ThenBy(x => x.Label)
-                .ToList());
-            Assert.Contains("ConvertedFlagItem.Flag'", ex.Message);
-        }
-
-        // The C# answer the old stored-form order contradicted.
+        // The C# answer, which an order over the stored form would contradict.
         using var oracleDb = CreateContext(collection, MongoQueryProvider.Native, ConvertedFlagModel);
         Assert.Equal(
             ["p2", "p3", "p1", "p4"],
