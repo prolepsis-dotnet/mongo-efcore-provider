@@ -995,8 +995,8 @@ internal sealed class MongoSelectDefinition
     internal bool HasClientWrappedWholeEntityShaper { get; set; }
 
     /// <summary>
-    /// <see langword="true"/> when the last <c>Select</c> has no <c>$project</c>: the pipeline returns whole documents, and the shaper evaluates the
-    /// selector over them on the client. Like <see cref="HasClientWrappedWholeEntityShaper"/>, the rows are not entities, so an operator that
+    /// <see langword="true"/> when the last <c>Select</c> has no <c>$project</c> of its own: the pipeline returns whole documents, or the rows of a
+    /// projected <c>Distinct</c>, and the shaper evaluates the selector over them on the client. Like <see cref="HasClientWrappedWholeEntityShaper"/>, the rows are not entities, so an operator that
     /// reads them can't run natively.
     /// </summary>
     internal bool EvaluatesProjectionOnClient { get; set; }

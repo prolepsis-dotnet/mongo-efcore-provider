@@ -1634,11 +1634,18 @@ Customers.{ "$sort" : { "_id" : 1 } }, { "$skip" : 7 }, { "$project" : { "Aggreg
 
     public override async Task Projection_Distinct_projection_preserves_columns_used_for_distinct_in_subquery(bool async)
     {
-        // Fails: Subquery selection EF-X001
-        await AssertTranslationFailed(() =>
-            base.Projection_Distinct_projection_preserves_columns_used_for_distinct_in_subquery(async));
+        if (MongoSpecTestHelpers.IsDriverLinq)
+        {
+            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Projection_Distinct_projection_preserves_columns_used_for_distinct_in_subquery(async));
+            return;
+        }
 
-        AssertMql();
+        await base.Projection_Distinct_projection_preserves_columns_used_for_distinct_in_subquery(async);
+
+        AssertMql(
+            """
+Customers.{ "$sort" : { "_id" : 1 } }, { "$group" : { "_id" : { "CustomerID" : { "$ifNull" : ["$_id", null] }, "FirstLetter" : { "$ifNull" : [{ "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$_id", null] }, null] }, "then" : null, "else" : { "$substrCP" : ["$_id", 0, 1] } } }, null] }, "Foo" : { "$literal" : "Foo" } } } }, { "$project" : { "CustomerID" : "$_id.CustomerID", "FirstLetter" : "$_id.FirstLetter", "Foo" : "$_id.Foo", "_id" : 0 } }
+""");
     }
 
     public override async Task Projection_take_predicate_projection(bool async)
