@@ -344,12 +344,26 @@ public class CollectionIncludeFilterTests(TemporaryDatabaseFixture database) : I
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Paging_by_a_captured_variable_is_refused(MongoQueryProvider mode, bool tracked)
+    public void Paging_by_a_captured_variable_is_applied(MongoQueryProvider mode, bool tracked)
     {
         var count = 1;
-        AssertRefused(mode, tracked, FilterModel.Unfiltered, db => db.Owners.Include(o => o.Kids.OrderBy(k => k.Id).Take(count)));
-        AssertRefused(mode, tracked, FilterModel.Unfiltered, db => db.Owners.Include(o => o.Plains.OrderBy(k => k.Id).Take(count)));
-        AssertRefused(mode, tracked, FilterModel.Unfiltered, db => db.Owners.Include(o => o.Plains.OrderBy(k => k.Id).Skip(count)));
+
+        // The count is read on each execution, which only the native renderer does.
+        if (mode == MongoQueryProvider.DriverLinq)
+        {
+            AssertRefused(mode, tracked, FilterModel.Unfiltered, db => db.Owners.Include(o => o.Kids.OrderBy(k => k.Id).Take(count)));
+            return;
+        }
+
+        Assert.Equal(
+            Run(mode, tracked, FilterModel.Unfiltered, db => db.Owners.Include(o => o.Kids.OrderBy(k => k.Id).Take(1))),
+            Run(mode, tracked, FilterModel.Unfiltered, db => db.Owners.Include(o => o.Kids.OrderBy(k => k.Id).Take(count))));
+        Assert.Equal(
+            Run(mode, tracked, FilterModel.Unfiltered, db => db.Owners.Include(o => o.Plains.OrderBy(k => k.Id).Take(1))),
+            Run(mode, tracked, FilterModel.Unfiltered, db => db.Owners.Include(o => o.Plains.OrderBy(k => k.Id).Take(count))));
+        Assert.Equal(
+            Run(mode, tracked, FilterModel.Unfiltered, db => db.Owners.Include(o => o.Plains.OrderBy(k => k.Id).Skip(1))),
+            Run(mode, tracked, FilterModel.Unfiltered, db => db.Owners.Include(o => o.Plains.OrderBy(k => k.Id).Skip(count))));
     }
 
     [Theory]

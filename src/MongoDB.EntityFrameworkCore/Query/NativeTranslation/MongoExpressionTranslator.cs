@@ -1065,13 +1065,25 @@ internal sealed partial class MongoExpressionTranslator
             case MethodCallExpression call when TryMatchRegexMethod(call, out var kind, out var receiver, out var termExpr, out var caseInsensitive):
             {
                 // `x.S.ToUpper().StartsWith("A")`: ignoring case, as TryTranslateCaseMappingComparison does for `==`.
+                MongoParameterExpression? caseMappedTerm = null;
                 if (IsCaseMappingCall(receiver, out var caseMapped, out var toUpper))
                 {
-                    if (Unwrap(termExpr) is not ConstantExpression { Value: string caseTerm })
+                    if (Unwrap(termExpr) is ConstantExpression { Value: string caseTerm })
+                    {
+                        if (!caseInsensitive && caseTerm != (toUpper ? caseTerm.ToUpperInvariant() : caseTerm.ToLowerInvariant()))
+                            return new MongoConstantExpression(false, forSerialization: null);
+                    }
+                    else if (termExpr.Type == typeof(string)
+                             && NativeQueryParameter.TryGetQueryParameterName(Unwrap(termExpr), out var termName))
+                    {
+                        // Checked per execution. OrdinalIgnoreCase takes the term in any case.
+                        if (!caseInsensitive)
+                            caseMappedTerm = CaseMappedTerm(termName, toUpper);
+                    }
+                    else
+                    {
                         return null;
-
-                    if (!caseInsensitive && caseTerm != (toUpper ? caseTerm.ToUpperInvariant() : caseTerm.ToLowerInvariant()))
-                        return new MongoConstantExpression(false, forSerialization: null);
+                    }
 
                     receiver = caseMapped;
                     caseInsensitive = true;
@@ -1115,9 +1127,10 @@ internal sealed partial class MongoExpressionTranslator
                     return null;
                 }
 
-                var termNode = termExpr.Type == typeof(char)
-                    ? TranslateCharAsString(Unwrap(termExpr))
-                    : TranslateValue(Unwrap(termExpr), property);
+                var termNode = caseMappedTerm
+                    ?? (termExpr.Type == typeof(char)
+                        ? TranslateCharAsString(Unwrap(termExpr))
+                        : TranslateValue(Unwrap(termExpr), property));
                 if (termNode is null && termExpr.Type == typeof(char))
                     return null; // a computed char (e.g. c.Text[0]) has no regex-term form
 

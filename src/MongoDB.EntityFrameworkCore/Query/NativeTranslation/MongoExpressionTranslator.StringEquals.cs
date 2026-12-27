@@ -23,8 +23,8 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// <summary>
 /// <see cref="MongoExpressionTranslator"/>: <c>a.Equals(b, StringComparison)</c> and
 /// <c>string.Equals(a, b, StringComparison)</c>. Ordinal is <c>$eq</c>; OrdinalIgnoreCase is an anchored
-/// case-insensitive regex against a non-null constant. A parameter declines (it may be null per execution, which has
-/// no regex form); field-to-field declines (<c>$strcasecmp</c> is ASCII-only). Culture comparisons decline.
+/// case-insensitive regex against a constant or captured string; a null matches a null or missing field.
+/// Field-to-field declines (<c>$strcasecmp</c> is ASCII-only). Culture comparisons decline.
 /// </summary>
 internal sealed partial class MongoExpressionTranslator
 {
@@ -64,12 +64,21 @@ internal sealed partial class MongoExpressionTranslator
                 if (isOuter || !IsRegexSearchableString(property))
                     return false;
 
-                if (TranslateValue(Unwrap(right), property) is not MongoConstantExpression { Value: string } term)
+                // A null matches a null or missing field, as it does for the other comparisons.
+                if (Unwrap(right) is ConstantExpression { Value: null })
+                {
+                    result = TranslateComparisonCore(left, right, ExpressionType.Equal);
+                    return result is not null;
+                }
+
+                var term = TranslateValue(Unwrap(right), property);
+                var captured = NativeQueryParameter.TryGetQueryParameterName(Unwrap(right), out _);
+                if (!captured && term is not MongoConstantExpression { Value: string })
                     return false;
 
                 result = new MongoRegexExpression(
-                    ScopeField(property, fieldPath), MongoRegexKind.Exact, term, negated: false,
-                    caseInsensitive: true);
+                    ScopeField(property, fieldPath), MongoRegexKind.Exact, term!, negated: false,
+                    caseInsensitive: true, nullOperand: captured ? term : null);
                 return true;
 
             default:

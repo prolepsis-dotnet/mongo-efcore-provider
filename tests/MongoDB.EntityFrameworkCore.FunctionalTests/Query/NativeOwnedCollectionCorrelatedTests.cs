@@ -154,18 +154,19 @@ public class NativeOwnedCollectionCorrelatedTests(TemporaryDatabaseFixture datab
     }
 
     [Fact]
-    public void Correlated_Any_with_Equals_OrdinalIgnoreCase_parameterized_term_declines()
+    public void Correlated_Any_with_Equals_OrdinalIgnoreCase_parameterized_term_goes_native()
     {
-        // A parameterized Equals(…, OrdinalIgnoreCase) term may be null per execution, which has no regex form.
         var term = "éCOLE";
         var collection = Seed(
-            nameof(Correlated_Any_with_Equals_OrdinalIgnoreCase_parameterized_term_declines),
+            nameof(Correlated_Any_with_Equals_OrdinalIgnoreCase_parameterized_term_goes_native),
             ("match", [("École", 1)]));
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() => AssertNativeOnlyMatches(
+        var titles = AssertNativeOnlyMatches(
             collection,
             q => q.Where(b => b.Posts.Any(
-                p => p.Title.Equals(term, StringComparison.OrdinalIgnoreCase) && b.Title.Length > 0))));
+                p => p.Title.Equals(term, StringComparison.OrdinalIgnoreCase) && b.Title.Length > 0)));
+
+        Assert.Equal(new[] { "match" }, titles);
     }
 
     [Fact]

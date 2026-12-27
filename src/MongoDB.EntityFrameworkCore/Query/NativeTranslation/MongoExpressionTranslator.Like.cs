@@ -25,10 +25,10 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// </summary>
 /// <remarks>
 /// Driver LINQ has no <c>Like</c> translation, so case-sensitivity is this provider's own choice (see
-/// <c>MongoQueryLanguageRenderer.RenderRegex</c>). Only a constant <c>pattern</c> is handled. A constant
+/// <c>MongoQueryLanguageRenderer.RenderRegex</c>). A constant or captured <c>pattern</c> is handled. A constant
 /// <c>matchExpression</c> is folded in C# via the same converted pattern (<c>DbFunctionsExtensions.Like</c> always
 /// throws, so client evaluation can never succeed); a plain string field becomes a <see cref="MongoRegexExpression"/>
-/// with <see cref="MongoRegexKind.Like"/>. Declined: the escape-character overload, non-constant patterns and
+/// with <see cref="MongoRegexKind.Like"/>. Declined: the escape-character overload, computed patterns and
 /// non-string receivers.
 /// </remarks>
 internal sealed partial class MongoExpressionTranslator
@@ -45,13 +45,27 @@ internal sealed partial class MongoExpressionTranslator
             return false;
         }
 
-        if (Unwrap(call.Arguments[2]) is not ConstantExpression { Value: string patternLiteral })
+        var patternExpr = Unwrap(call.Arguments[2]);
+        var patternLiteral = (patternExpr as ConstantExpression)?.Value as string;
+
+        // A null pattern matches nothing, as a null term does in StartsWith; a captured one is only known per execution.
+        if (patternExpr is ConstantExpression { Value: null })
+        {
+            result = new MongoConstantExpression(false, forSerialization: null);
+            return true;
+        }
+
+        var captured = NativeQueryParameter.TryGetQueryParameterName(patternExpr, out var parameterName);
+        if (patternLiteral is null && !captured)
             return false;
 
         var matchExpr = Unwrap(call.Arguments[1]);
 
         if (matchExpr is ConstantExpression { Value: string matchLiteral })
         {
+            if (patternLiteral is null)
+                return false;
+
             var regexPattern = MongoRegexPatternBuilder.BuildPattern(patternLiteral, MongoRegexKind.Like);
             var matches = Regex.IsMatch(matchLiteral, regexPattern, RegexOptions.Singleline | RegexOptions.IgnoreCase);
             result = new MongoConstantExpression(matches, forSerialization: null);
@@ -61,7 +75,9 @@ internal sealed partial class MongoExpressionTranslator
         if (!TryResolveInnerStringField(matchExpr, out var fieldNode))
             return false;
 
-        var termNode = new MongoConstantExpression(patternLiteral, forSerialization: null);
+        MongoExpression termNode = captured
+            ? new MongoParameterExpression(parameterName!, forSerialization: null, valueType: typeof(string))
+            : new MongoConstantExpression(patternLiteral, forSerialization: null);
         result = new MongoRegexExpression(fieldNode, MongoRegexKind.Like, termNode, negated: false);
         return true;
     }

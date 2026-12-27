@@ -83,6 +83,24 @@ internal sealed class LookupFilterStage(MongoExpression predicate, LambdaExpress
     public override int GetHashCode() => ExpressionEqualityComparer.Instance.GetHashCode(Filter);
 }
 
+/// <summary>A <c>Skip</c> or <c>Take</c> of an included collection by a captured count, which is read on every execution.</summary>
+/// <param name="parameterName">The query parameter that holds the count.</param>
+/// <param name="isSkip"><see langword="true"/> for <c>Skip</c>, <see langword="false"/> for <c>Take</c>.</param>
+internal sealed class LookupPagingStage(string parameterName, bool isSkip) : LookupPipelineStage
+{
+    public string ParameterName { get; } = parameterName;
+
+    public string Operator { get; } = isSkip ? "$skip" : "$limit";
+
+    /// <inheritdoc />
+    public override bool IsNativeOnly => true;
+
+    public override bool Equals(object? obj)
+        => obj is LookupPagingStage other && other.ParameterName == ParameterName && other.Operator == Operator;
+
+    public override int GetHashCode() => HashCode.Combine(ParameterName, Operator);
+}
+
 /// <summary>A nested <c>$lookup</c> whose own sub-pipeline has a stage that is rendered on each execution.</summary>
 internal sealed class LookupNestedStage(LookupExpression lookup) : LookupPipelineStage
 {

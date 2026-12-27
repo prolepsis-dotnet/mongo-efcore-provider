@@ -510,7 +510,8 @@ internal sealed class LookupExpression
 
     /// <summary>Whether <c>Skip</c> or <c>Take</c> in an Include leaves elements out of this lookup's array.</summary>
     public bool IsPaged => PipelineStages.Exists(
-        s => s is LookupDocumentStage { Document: var stage } && (stage.Contains("$skip") || stage.Contains("$limit")));
+        s => s is LookupPagingStage
+             || s is LookupDocumentStage { Document: var stage } && (stage.Contains("$skip") || stage.Contains("$limit")));
 
     /// <summary>The field a count-shaped lookup (<see cref="RendersAsCount"/>) puts its one count in: <c>[{ n: 3 }]</c>.</summary>
     public const string CountField = "n";

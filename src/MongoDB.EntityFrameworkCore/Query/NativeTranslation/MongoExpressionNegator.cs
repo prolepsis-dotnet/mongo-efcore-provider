@@ -68,7 +68,7 @@ internal static class MongoExpressionNegator
             MongoCompositeKeyInExpression e => new MongoCompositeKeyInExpression(e.KeyProperties, e.Values, !e.Negated),
             MongoComputedInExpression e => new MongoComputedInExpression(e.Needle, e.Values, !e.Negated),
             MongoArrayContainsExpression e => new MongoArrayContainsExpression(e.Field, e.Value, !e.Negated),
-            MongoRegexExpression e => new MongoRegexExpression(e.Field, e.Kind, e.Term, !e.Negated, e.CaseInsensitive, e.PatternOptions),
+            MongoRegexExpression e => e.With(e.Field, e.Term, !e.Negated),
             MongoElemMatchExpression e => new MongoElemMatchExpression(e.ArrayPath, e.ElementPredicate, !e.Negated),
             MongoArrayAnyExpression e => e.Negate(),
             // Null-or-missing vs present partition every document, in both dialects.

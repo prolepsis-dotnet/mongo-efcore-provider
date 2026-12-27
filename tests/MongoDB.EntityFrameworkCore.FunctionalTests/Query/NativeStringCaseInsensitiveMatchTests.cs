@@ -225,9 +225,9 @@ public class NativeStringCaseInsensitiveMatchTests(TemporaryDatabaseFixture data
     }
 
     [Fact]
-    public void Equals_OrdinalIgnoreCase_against_a_null_parameter_falls_back_and_matches_null_and_missing()
+    public void Equals_OrdinalIgnoreCase_against_a_null_parameter_matches_null_and_missing()
     {
-        var name = UniqueCollectionName(nameof(Equals_OrdinalIgnoreCase_against_a_null_parameter_falls_back_and_matches_null_and_missing));
+        var name = UniqueCollectionName(nameof(Equals_OrdinalIgnoreCase_against_a_null_parameter_matches_null_and_missing));
         var collection = database.OpenCollection<NullableRow>(name);
         collection.Seed([new NullableRow { Label = "value", S = "Seattle" }, new NullableRow { Label = "null", S = null }]);
         database.MongoDatabase.GetCollection<BsonDocument>(name)
@@ -235,31 +235,21 @@ public class NativeStringCaseInsensitiveMatchTests(TemporaryDatabaseFixture data
 
         string? term = null;
 
-        // A parameter may be null per execution, which has no regex form, so the parameterized shape declines.
-        using (var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly))
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
-            Assert.Throws<MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(
-                () => nativeOnly.Entities.AsNoTracking()
-                    .Where(x => string.Equals(x.S, term, StringComparison.OrdinalIgnoreCase)).ToList());
-            Assert.Throws<MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(
-                () => nativeOnly.Entities.AsNoTracking()
-                    .Where(x => x.S!.Equals(term, StringComparison.OrdinalIgnoreCase)).ToList());
+            term = null;
+            using var db = CreateContext(collection, mode);
+            Assert.Equal(["missing", "null"], db.Entities.AsNoTracking()
+                .Where(x => string.Equals(x.S, term, StringComparison.OrdinalIgnoreCase)).Select(x => x.Label).ToList()
+                .OrderBy(x => x, StringComparer.Ordinal));
+            Assert.Equal(["missing", "null"], db.Entities.AsNoTracking()
+                .Where(x => x.S!.Equals(term, StringComparison.OrdinalIgnoreCase)).Select(x => x.Label).ToList()
+                .OrderBy(x => x, StringComparer.Ordinal));
 
-            Assert.Equal(["value"], nativeOnly.Entities.AsNoTracking()
-                .Where(x => string.Equals(x.S, "SEATTLE", StringComparison.OrdinalIgnoreCase)).Select(x => x.Label).ToList());
+            term = "SEATTLE";
+            Assert.Equal(["value"], db.Entities.AsNoTracking()
+                .Where(x => string.Equals(x.S, term, StringComparison.OrdinalIgnoreCase)).Select(x => x.Label).ToList());
         }
-
-        using var native = CreateContext(collection, MongoQueryProvider.Native);
-        Assert.Equal(["missing", "null"], native.Entities.AsNoTracking()
-            .Where(x => string.Equals(x.S, term, StringComparison.OrdinalIgnoreCase)).Select(x => x.Label).ToList()
-            .OrderBy(x => x, StringComparer.Ordinal));
-        Assert.Equal(["missing", "null"], native.Entities.AsNoTracking()
-            .Where(x => x.S!.Equals(term, StringComparison.OrdinalIgnoreCase)).Select(x => x.Label).ToList()
-            .OrderBy(x => x, StringComparer.Ordinal));
-
-        term = "SEATTLE";
-        Assert.Equal(["value"], native.Entities.AsNoTracking()
-            .Where(x => string.Equals(x.S, term, StringComparison.OrdinalIgnoreCase)).Select(x => x.Label).ToList());
     }
 
     // `predicate` must be an Expression, not a Func: a Func would run client-side over every row and never
