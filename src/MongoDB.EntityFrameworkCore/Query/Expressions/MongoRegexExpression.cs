@@ -68,9 +68,10 @@ internal sealed class MongoRegexExpression : MongoExpression
     /// <param name="negated">Whether the test is negated.</param>
     /// <param name="caseInsensitive">Whether the match ignores case.</param>
     /// <param name="patternOptions">Extra regex options.</param>
+    /// <param name="nullOperand">See <see cref="NullOperand"/>.</param>
     public MongoRegexExpression(
         MongoExpression field, MongoRegexKind kind, MongoExpression term, bool negated, bool caseInsensitive = false,
-        string patternOptions = "")
+        string patternOptions = "", MongoExpression? nullOperand = null)
     {
         Field = field;
         Kind = kind;
@@ -78,6 +79,7 @@ internal sealed class MongoRegexExpression : MongoExpression
         Negated = negated;
         CaseInsensitive = caseInsensitive;
         PatternOptions = patternOptions;
+        NullOperand = nullOperand;
     }
 
     /// <summary>The document field being tested; see the constructor.</summary>
@@ -98,9 +100,20 @@ internal sealed class MongoRegexExpression : MongoExpression
     /// <summary>The regex options string (e.g. <c>"im"</c>) for <see cref="MongoRegexKind.Pattern"/>; unused otherwise.</summary>
     public string PatternOptions { get; }
 
+    /// <summary>
+    /// Set for an <see cref="MongoRegexKind.Exact"/> test against a captured value, where a null value matches a null or missing field
+    /// (<c>string.Equals(null, null)</c>) and no regex can say that. It is the captured value itself, which the <c>$expr</c> form tests
+    /// for null; <see cref="Term"/> may be derived from it.
+    /// </summary>
+    public MongoExpression? NullOperand { get; }
+
+    /// <summary>This test with another field, term or polarity. Use it to copy the node, so that no part of it is lost.</summary>
+    public MongoRegexExpression With(MongoExpression field, MongoExpression term, bool negated)
+        => new(field, Kind, term, negated, CaseInsensitive, PatternOptions, NullOperand);
+
     /// <inheritdoc />
     public override IEnumerable<MongoExpression> Children
-        => [Field, Term];
+        => NullOperand is null ? [Field, Term] : [Field, Term, NullOperand];
 
     /// <inheritdoc />
     public override Type Type => typeof(bool);

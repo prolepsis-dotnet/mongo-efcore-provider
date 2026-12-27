@@ -699,6 +699,11 @@ internal sealed class MongoPipelineFactory
             LookupDocumentStage document => document.Document,
             LookupFilterStage filter => new BsonDocument("$match", renderer.Render(filter.Predicate, placeholders)),
             LookupNestedStage nested => RenderLookup(nested.Lookup, renderer, placeholders),
+            // NormalizePagingStages then applies to it the rules it applies to the root's Skip and Take.
+            LookupPagingStage paging => new BsonDocument(
+                paging.Operator,
+                MongoValueRenderer.RenderValue(
+                    new MongoParameterExpression(paging.ParameterName, forSerialization: null, valueType: typeof(int)), placeholders)),
             _ => throw new NativeTranslationNotSupportedException($"Unsupported $lookup pipeline stage '{stage.GetType().Name}'.")
         };
 
@@ -997,7 +1002,7 @@ internal sealed class MongoPipelineFactory
         IReadOnlyDictionary<string, object?> parameterValues)
     {
         var (name, serializer, isArray, regexKind, entityMemberProperty, arrayElementIndex, regexOptions, compositeKeys,
-                stringComparison, bitTest) =
+                stringComparison, bitTest, nullMatchesNull) =
             _placeholders.Entries[index];
 
         // Coerces to the serializer's ValueType (which differs from the property ClrType the compile-time path
@@ -1085,7 +1090,11 @@ internal sealed class MongoPipelineFactory
             // null Regex.IsMatch pattern gets the same, but there EF's negated form returns no rows (NOT NULL is
             // NULL) while this returns every row: a known divergence, pinned by NativeStringNullTermTests.
             // "(?!)" can never match, so { $not: /(?!)/ } is the complement.
-            if (rawValue is null)
+            // A string.Equals against a captured null matches a null or missing field, which the value BsonNull says.
+            if (rawValue is null && nullMatchesNull)
+                return BsonNull.Value;
+
+            if (rawValue is null || rawValue == MongoRegexPatternBuilder.NoTerm)
                 return new BsonRegularExpression(MongoRegexPatternBuilder.NeverMatchPattern);
 
             var term = rawValue is char ch ? ch.ToString() : (string)rawValue;

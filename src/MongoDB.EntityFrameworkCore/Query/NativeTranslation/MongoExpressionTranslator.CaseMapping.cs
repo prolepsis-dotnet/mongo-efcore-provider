@@ -37,12 +37,24 @@ internal sealed partial class MongoExpressionTranslator
             ? (comparison.Left, comparison.Right)
             : (comparison.Right, comparison.Left);
 
-        if (!IsCaseMappingCall(callSide, out var receiver, out var toUpper)
-            || Unwrap(constantSide) is not ConstantExpression { Value: string constant }
-            || !TryResolveInnerStringField(Unwrap(receiver), out var field))
+        if (!IsCaseMappingCall(callSide, out var receiver, out var toUpper))
+            return false;
+
+        var valueSide = Unwrap(constantSide);
+        var constant = (valueSide as ConstantExpression)?.Value as string;
+        var captured = NativeQueryParameter.TryGetQueryParameterName(valueSide, out var parameterName);
+        if ((constant is null && !captured) || !TryResolveInnerStringField(Unwrap(receiver), out var field))
             return false;
 
         var negated = comparison.NodeType == ExpressionType.NotEqual;
+        if (constant is null)
+        {
+            result = new MongoRegexExpression(
+                field, MongoRegexKind.Exact, CaseMappedTerm(parameterName!, toUpper), negated, caseInsensitive: true,
+                nullOperand: new MongoParameterExpression(parameterName!, forSerialization: null, valueType: typeof(string)));
+            return true;
+        }
+
         var mapped = toUpper ? constant.ToUpperInvariant() : constant.ToLowerInvariant();
         if (mapped != constant)
         {
@@ -55,6 +67,15 @@ internal sealed partial class MongoExpressionTranslator
             caseInsensitive: true);
         return true;
     }
+
+    // A captured term for a test of a case-mapped string: one that isn't already in that case matches nothing.
+    private static MongoParameterExpression CaseMappedTerm(string parameterName, bool toUpper)
+        => new(
+            $"{parameterName}__mongo_{(toUpper ? "upper" : "lower")}", forSerialization: null, valueType: typeof(string),
+            runtimeEvaluator: values => values[parameterName] is string term
+                                        && term != (toUpper ? term.ToUpperInvariant() : term.ToLowerInvariant())
+                ? MongoRegexPatternBuilder.NoTerm
+                : values[parameterName]);
 
     private static bool IsCaseMappingCall(Expression node, [NotNullWhen(true)] out Expression? receiver, out bool toUpper)
     {
