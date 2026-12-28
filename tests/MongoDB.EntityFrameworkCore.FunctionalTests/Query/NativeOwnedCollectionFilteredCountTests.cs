@@ -101,9 +101,8 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
         public string? Heading { get; set; }
         public int? Other { get; set; }
 
-        // Pinned is non-nullable: `!p.Pinned` is the only spelling that reaches MongoUnaryExpression (a
-        // nullable bool's Not is declined earlier, at TranslateNode). Flagged is nullable: `p.Flagged!.Value` is
-        // the bare-nullable-bool spelling, also declined at TranslateNode. Both are always seeded.
+        // Pinned is non-nullable: `!p.Pinned` is the only spelling that reaches MongoUnaryExpression (that of a
+        // nullable bool is a comparison). Flagged is nullable: `p.Flagged!.Value`. Both are always seeded.
         public bool Pinned { get; set; }
         public bool? Flagged { get; set; }
 
@@ -663,21 +662,25 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
     }
 
     [Fact]
-    public void Bare_nullable_bool_element_predicate_filtered_projection_still_hard_fails_EF365()
+    public void Bare_nullable_bool_element_predicate_filtered_projection()
     {
-        // A bare nullable bool (`p.Flagged!.Value`) is declined by TranslateNode's bare-boolean-member arm
-        // (non-nullable bools only), so the leaf never translates and hits the generic fall-through crash.
-        // Widening that arm is a correctness decision (native-vs-driver divergence on a missing/null element).
-        var collection = Seed(nameof(Bare_nullable_bool_element_predicate_filtered_projection_still_hard_fails_EF365),
-            Row("x", new BsonArray { PostDoc(rank: 1, heading: "hello", flagged: true) }));
+        // A null is counted neither by the condition nor by its negation.
+        var collection = Seed(nameof(Bare_nullable_bool_element_predicate_filtered_projection),
+            Row("x", new BsonArray
+            {
+                PostDoc(rank: 1, heading: "a", flagged: true), PostDoc(rank: 1, heading: "b", flagged: true), PostDoc(rank: 1, heading: "c", flagged: false),
+                PostDoc(rank: 1, heading: "d")
+            }));
 
         foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
         {
             using var db = CreateContext(collection, mode, BlogModel);
-            var ex = Assert.Throws<InvalidOperationException>(
-                () => db.Entities.AsNoTracking()
-                    .Select(b => new { b.Title, N = b.Posts.Count(p => p.Flagged!.Value) }).ToList());
-            Assert.Contains("could not be translated", ex.Message);
+            var row = Assert.Single(db.Entities.AsNoTracking()
+                .Select(b => new { b.Title, T = b.Posts.Count(p => p.Flagged!.Value), F = b.Posts.Count(p => !p.Flagged!.Value) }).ToList());
+
+            Assert.Equal((2, 1), (row.T, row.F));
+            Assert.Equal(1, db.Entities.Count(b => b.Posts.Any(p => !p.Flagged!.Value)));
+            Assert.Equal(0, db.Entities.Count(b => b.Posts.All(p => p.Flagged!.Value)));
         }
     }
 
