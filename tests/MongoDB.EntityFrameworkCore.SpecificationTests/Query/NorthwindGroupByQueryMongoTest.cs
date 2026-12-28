@@ -248,7 +248,7 @@ Orders.{ "$group" : { "_id" : "$CustomerID", "_v" : { "$avg" : "$_id" } } }, { "
 
     public override async Task GroupBy_Property_Select_Average_with_group_enumerable_projected(bool async)
     {
-        await SpecFails.ThrowsAsync<Exception>(() => base.GroupBy_Property_Select_Average_with_group_enumerable_projected(async));
+        await base.GroupBy_Property_Select_Average_with_group_enumerable_projected(async);
 
         AssertMql(
         );
@@ -1054,12 +1054,12 @@ Orders.{ "$group" : { "_id" : { "OrderID" : "$_id" }, "Aggregate" : { "$sum" : {
 
     public override async Task GroupBy_conditional_properties(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
-            () => base.GroupBy_conditional_properties(async));
+        await base.GroupBy_conditional_properties(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$group" : { "_id" : { "OrderMonth" : { "$literal" : null }, "Customer" : { "$ifNull" : ["$CustomerID", null] } }, "Count" : { "$sum" : 1 } } }, { "$project" : { "OrderMonth" : "$_id.OrderMonth", "Customer" : "$_id.Customer", "Count" : "$Count", "_id" : 0 } }
+""");
     }
 
     public override async Task GroupBy_empty_key_Aggregate(bool async)
