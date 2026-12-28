@@ -271,7 +271,7 @@ public class ComplexTypeOptionalFilterTests(TemporaryDatabaseFixture database) :
         // The value is missing where the struct is, and $set would remove the field.
         var refused = Assert.Throws<InvalidOperationException>(
             () => db.Entities.ExecuteUpdate(s => s.SetProperty(h => h.N, h => h.Pin!.Value.Rank)));
-        Assert.Contains("optional complex property", refused.Message);
+        Assert.Contains("optional complex property", refused.FullMessage());
         Assert.Throws<InvalidOperationException>(() => db.Entities.ExecuteUpdate(s => s.SetProperty(h => h.Pin!.Value.Rank, 7)));
         Assert.Equal("0,0,0,0,0", List(db.Entities.OrderBy(h => h.Name).Select(h => h.N)));
 

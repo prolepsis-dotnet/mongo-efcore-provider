@@ -1464,11 +1464,11 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
     public void Collection_typed_leaves_make_member_wise_equality_decline()
     {
         // The compared value holds byte[]/List/array/Dictionary leaves: declined natively (a stored array/document is not
-        // compared element-wise); the fallback refuses. Loud in every mode, never rows.
+        // compared element-wise). Loud in every mode, never rows.
         var collection = SeedTyped();
         var value = Leaves(true);
         PerMode(m => Query(collection, ConfigureTyped, m, q => q.Where(r => r.Leaves == value).Select(r => r.Name)), [],
-            NotNative, Throws<NotSupportedException>("as a whole value is not supported"), Throws<NotSupportedException>("as a whole value is not supported"));
+            NotNative, NotNative, Throws<NotSupportedException>("as a whole value is not supported"));
     }
 
     public class Floats
