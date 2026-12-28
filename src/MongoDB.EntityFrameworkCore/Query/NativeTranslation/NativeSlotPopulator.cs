@@ -92,6 +92,14 @@ internal static class NativeSlotPopulator
             return;
         }
 
+        // The rows of a Distinct over one entity of a join (Join(..).Select(x => x.Inner).Distinct()), which hold that entity alone.
+        if (mongoQ.Select is { HasPostJoinDistinct: true, HasTerminalOperator: false }
+            && IsSevenSlotOperator(methodDefinition)
+            && TryPopulateJoinedEntityRowSlot(mongoQ, methodDefinition, call))
+        {
+            return;
+        }
+
         // Post-confirmed-join guard. Once a Select has confirmed a join and registered its $lookup, a later slot operator would record into PipelineOps, which
         // lower before the $lookup/$unwind: over a 1:N $unwind it pages/filters the un-joined outer rows against the stale outer entity type. Decline. Not
         // folded into HasTerminalOperator, which is also evaluated at join-recording time and would break reference-Include confirmation.
@@ -446,6 +454,59 @@ internal static class NativeSlotPopulator
     }
 
     /// <summary>
+    /// Records an operator over the rows of a <c>Distinct</c> of one entity of a join. It goes after the Distinct, in
+    /// <see cref="MongoSelectDefinition.PostJoinOps"/>. Pure on a decline.
+    /// </summary>
+    private static bool TryPopulateJoinedEntityRowSlot(
+        MongoQueryExpression mongoQ, MethodInfo methodDefinition, MethodCallExpression call)
+    {
+        if (methodDefinition == QueryableMethods.Skip || methodDefinition == QueryableMethods.Take)
+        {
+            mongoQ.Select.MarkJoinInnerAccessConfirmed();
+            PopulatePagingSlot(
+                mongoQ, call, methodDefinition == QueryableMethods.Skip ? mongoQ.Select.AppendSkip : mongoQ.Select.AppendLimit);
+            return true;
+        }
+
+        var lambda = call.Arguments[1].UnwrapLambdaFromQuote();
+        if (!NativeJoinScopeTranslator.TryRewriteDistinctJoinedEntity(mongoQ, lambda, out var row))
+        {
+            return false;
+        }
+
+        if (methodDefinition == QueryableMethods.Where)
+        {
+            if (!row.Translator.TryTranslate(row.Body, out var predicate))
+            {
+                return false;
+            }
+
+            mongoQ.Select.MarkJoinInnerAccessConfirmed();
+            mongoQ.Select.AddPredicateConjunct(predicate);
+            return true;
+        }
+
+        if (!TryTranslateJoinedSortKey(row, lambda.Body, out var key))
+        {
+            return false;
+        }
+
+        mongoQ.Select.MarkJoinInnerAccessConfirmed();
+        var ordering = new MongoOrdering(
+            key, methodDefinition == QueryableMethods.OrderBy || methodDefinition == QueryableMethods.ThenBy);
+        if (methodDefinition == QueryableMethods.OrderBy || methodDefinition == QueryableMethods.OrderByDescending)
+        {
+            mongoQ.Select.StartOrReplaceSort(ordering);
+        }
+        else
+        {
+            mongoQ.Select.AppendThenBy(ordering);
+        }
+
+        return true;
+    }
+
+    /// <summary>
     /// Translates a <c>Where</c> body over any documents of a joined row, one <c>&amp;&amp;</c> operand at a time. Pure: every operand or none.
     /// <paramref name="onlyAcrossDocuments"/> admits it only if an operand reads more than one document, <paramref name="needsJoined"/> only if one
     /// reads a document other than the root. An operand may read none (<c>&amp;&amp; flag</c>): refusing it here would leave the others to an arm that
@@ -496,11 +557,14 @@ internal static class NativeSlotPopulator
         bool needsJoined = true)
     {
         key = null;
-        if (!NativeJoinScopeTranslator.TryRewriteJoined(mongoQ, rootParam, body, out var joined) || needsJoined && !joined.ReadsJoined)
-        {
-            return false;
-        }
+        return NativeJoinScopeTranslator.TryRewriteJoined(mongoQ, rootParam, body, out var joined)
+               && (!needsJoined || joined.ReadsJoined)
+               && TryTranslateJoinedSortKey(joined, body, out key);
+    }
 
+    private static bool TryTranslateJoinedSortKey(
+        NativeJoinScopeTranslator.JoinedBody joined, Expression body, [NotNullWhen(true)] out MongoExpression? key)
+    {
         if (joined.Translator.TryTranslateField(joined.Body, out var field))
         {
             key = field;

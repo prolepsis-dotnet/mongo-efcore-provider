@@ -43,6 +43,10 @@ Gate and fallback:
   bypasses the shared gates and must replicate the check.
   A `Where`, sort or paging operator after the `Select` that confirms a join declines too, unless it follows a finalized `GroupBy`, a
   projected `Distinct` or a projected set operation: those run after the join and give rows of their own (`PostGroupOps`, `TrailingOps`).
+  Nor after a `Distinct` of one whole entity of the join (`Join(..).Select(x => x.Inner).Distinct()`): what follows goes after it, in
+  `PostJoinOps`. The rows of an inner entity still hold it under `_lookup_<Nav>`, and its CLR type can be the root's, so every operator that takes a
+  lambda over them must rewrite it, or it reads the root and gives nulls (`NativeJoinScopeGate.IsDistinctOverInnerEntity`; `TryRewriteDistinctJoinedEntity`
+  for a slot operator or an aggregate, `CreateInnerAccess` for a `Select` or a `GroupBy`).
 - **Structural classification beats metadata/depth/CLR-type shortcuts** (query filters, join-hop depth,
   self-referencing types defeat them). `DriverLinq` is no escape hatch for a misclassification.
 - **Unsupported shapes call `MarkNotNativelyRepresentable(reason)`** so `Route` becomes `Fallback` instead of emitting a
