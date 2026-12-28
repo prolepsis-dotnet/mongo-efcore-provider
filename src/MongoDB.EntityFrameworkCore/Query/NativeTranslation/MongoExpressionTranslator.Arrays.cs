@@ -197,7 +197,7 @@ internal sealed partial class MongoExpressionTranslator
         string? memberPath = null;
 
         // Select(a => a.City).ElementAt(0) reads the member of one document rather than building the array of every document's.
-        if (array is { Operation: MongoArrayOperation.Map, Argument: MongoFieldExpression selected, Source.Element.StructuralType: not null })
+        if (array is { Operation: MongoArrayOperation.Map, Argument: MongoFieldExpression selected, Source.Element.IsStoredDocument: true })
         {
             memberPath = selected.ElementName;
             array = array.Source;
@@ -709,7 +709,7 @@ internal sealed partial class MongoExpressionTranslator
 
     // An array selected from each document: Select(a => a.Codes).
     private static bool IsArray(MongoArrayElementInfo element)
-        => element is { Serializer: null, StructuralType: null };
+        => element is { Serializer: null, IsStoredDocument: false };
 
     // $sortArray takes the path of a stored member, not an expression.
     private MongoArraySortKey? TranslateSortKey(MethodCallExpression call, MongoArrayElementInfo element)
@@ -728,7 +728,7 @@ internal sealed partial class MongoExpressionTranslator
         return translator.TranslateOperand(keySelector.Body) switch
         {
             MongoCurrentElementExpression when IsServerOrdered(element, allowString: true) => new MongoArraySortKey(Path: null, descending),
-            MongoFieldExpression field when element.StructuralType is not null
+            MongoFieldExpression field when element.IsStoredDocument
                                             && IsServerOrdered(ForProperty(field.Property, field.Property.ClrType), allowString: true)
                 => new MongoArraySortKey(field.ElementName, descending),
             _ => null
@@ -946,7 +946,7 @@ internal sealed partial class MongoExpressionTranslator
 
         // Select(a => a.Codes): an array of arrays, which can be counted and compared whole. EF wraps an owned collection.
         var body = selector.Body is MaterializeCollectionNavigationExpression navigation ? navigation.Subquery : selector.Body;
-        if (source.Element.StructuralType is not null && translator.TryTranslateArray(body, out var inner))
+        if (source.Element.IsStoredDocument && translator.TryTranslateArray(body, out var inner))
         {
             return source.Map(
                 inner, new MongoArrayElementInfo(selector.Body.Type, Serializer: null, Property: null, StructuralType: null, IsDefaultSerialized: false));
@@ -954,7 +954,7 @@ internal sealed partial class MongoExpressionTranslator
 
         // The elements of a group can be made into objects, which are read back as such (TryTranslateGroupList).
         if (ProjectedAliasScope is not null
-            && source.Element.StructuralType is not null
+            && source.Element.IsStoredDocument
             && selector.Body.TryGetProjectionMembers(out var members, allowPositionalConstructorArguments: true))
         {
             var values = new List<(string, MongoExpression)>();
@@ -1020,6 +1020,10 @@ internal sealed partial class MongoExpressionTranslator
     // As TryCreateElementPredicateTranslator, for either kind of element. A member the element lacks reads as null, as in LINQ.
     private MongoExpressionTranslator? CreateElementTranslator(MongoArrayElementInfo element, LambdaExpression lambda)
     {
+        // Without a SelfParam a lambda inside this one can't read the row: it would be read from the root of the document, which is the group.
+        if (element.RowScopes is { } rowScopes)
+            return new MongoExpressionTranslator(rowScopes) { ReadsMissingAsNull = true, SelfParam = null };
+
         ParameterExpression? outerParam = null;
         IEntityType? outerEntityType = null;
         if (ReferencesEnclosingScope(lambda.Body, lambda.Parameters[0], out var freeParam))
@@ -1160,6 +1164,9 @@ internal sealed partial class MongoExpressionTranslator
 
     internal static MongoArrayElementInfo ForDocument(ITypeBase type)
         => new(type.ClrType, Serializer: null, Property: null, type, IsDefaultSerialized: false);
+
+    internal static MongoArrayElementInfo ForRow(Type type, IReadOnlyList<JoinedScope> scopes)
+        => new(type, Serializer: null, Property: null, StructuralType: null, IsDefaultSerialized: false, RowScopes: scopes);
 
     internal static MongoArrayElementInfo ForProperty(IProperty property, Type readAs)
         => new(

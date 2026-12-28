@@ -195,6 +195,14 @@ internal static class NativeJoinScopeGate
     {
         var select = mongoQueryExpression.Select;
 
+        // The rows of a SelectMany. What pages them is among its own ops, ahead of the $group.
+        if (select is { IsUnwindTerminalOnly: true, IsGroupBy: false, Cardinality: null, Projection.Count: 0, WholeElementSource: null })
+        {
+            return keySelector.Parameters[0].Type.IsTransparentIdentifierType()
+                ? NativeJoinScopeTranslator.TryGetRowScope(mongoQueryExpression)
+                : null;
+        }
+
         // The rows of a Distinct over the inner entity of a single join. That Select confirmed the join, and what pages the rows is ahead of the $group.
         if (IsDistinctOverInnerEntity(mongoQueryExpression))
         {

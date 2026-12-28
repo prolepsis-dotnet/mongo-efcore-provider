@@ -558,7 +558,8 @@ Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^F", "o
     public override async Task SelectMany_with_selecting_outer_entity(bool async)
     {
         // Fails: Multiple query roots issue EF-220
-        await AssertTranslationFailed(() => base.SelectMany_with_selecting_outer_entity(async));
+        await SpecFails.ThrowsAsync<NotSupportedException>(
+            () => base.SelectMany_with_selecting_outer_entity(async), "Projecting a whole entity other than");
 
         AssertMql(
         );
@@ -566,11 +567,12 @@ Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^F", "o
 
     public override async Task SelectMany_with_selecting_outer_element(bool async)
     {
-        // Fails: Multiple query roots issue EF-220
-        await AssertTranslationFailed(() => base.SelectMany_with_selecting_outer_element(async));
+        await base.SelectMany_with_selecting_outer_element(async);
 
         AssertMql(
-        );
+            """
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$unwind" : { "path" : "$_lookup_Orders", "preserveNullAndEmptyArrays" : false } }, { "$project" : { "_v" : { "$concat" : [{ "$ifNull" : ["$_id", ""] }, { "$ifNull" : ["$City", ""] }] }, "_id" : 0 } }
+""");
     }
 
     public override async Task SelectMany_with_selecting_outer_entity_column_and_inner_column(bool async)
