@@ -100,9 +100,11 @@ internal static class NativeSlotPopulator
         // HasPaging/Cardinality conjuncts); kept in case that changes. Reverse needs no arm (a sort before a confirmed join translates against the root scope
         // only, so it commutes). Reducers are gated in TryBindReducer; scalar aggregates follow the lookup block.
         //
-        // An operator over the grouped rows is exempt: a finalized grouping takes precedence in ActiveOps, recording into PostGroupOps after the $lookup/$unwind and $group.
+        // An operator over the grouped rows, or over those of a projected Distinct, is exempt: a finalized grouping takes precedence in ActiveOps, recording into
+        // PostGroupOps after the $lookup/$unwind and $group. After a Distinct the arms below read the values it gives by their aliases. The arms for a join
+        // scope don't apply to those: they need the join's TransparentIdentifier.
         if (mongoQ.Select.HasConfirmedJoinLookup && IsSevenSlotOperator(methodDefinition) && !isPostGroupWhere && !isPostGroupOrdering
-            && !isPostSetOpSlot)
+            && !isPostSetOpSlot && !isPostDistinctSlot)
         {
             mongoQ.Select.MarkNotNativelyRepresentable(
                     $"'{call.Method.Name}' can't be applied after this join.");
