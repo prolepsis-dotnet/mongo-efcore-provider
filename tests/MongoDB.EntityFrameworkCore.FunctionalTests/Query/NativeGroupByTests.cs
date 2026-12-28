@@ -1025,22 +1025,20 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     }
 
     [Fact]
-    public void Select_after_GroupBy_is_unsupported_and_never_returns_silent_null_data()
+    public void Select_after_GroupBy_never_returns_silent_null_data()
     {
         // A second projected Select after a native GroupBy(key).Select(aggregate) bypasses the IsGroupBy guards
         // (the shaper is no longer a GroupByShaperExpression). Unguarded, TryPopulateNativeProjection would append
         // onto the grouped Projection and the lowerer would read fields gone after $group → null rows.
-        // In practice the shape throws during translation (MongoProjectionBindingExpressionVisitor
-        // can't bind the nested ProjectionBindingExpression); this pins that it fails rather than returning null rows.
+        // The client applies the second Select to the grouped rows instead.
         var seed = SeedOrders();
 
         using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
-            nameof(Select_after_GroupBy_is_unsupported_and_never_returns_silent_null_data));
+            nameof(Select_after_GroupBy_never_returns_silent_null_data));
 
-        var exception = Record.Exception(() =>
-            db.Entities.GroupBy(o => o.Country).Select(g => new { g.Key, c = g.Count() }).Select(r => new { r.Key }).ToList());
+        var keys = db.Entities.GroupBy(o => o.Country).Select(g => new { g.Key, c = g.Count() }).Select(r => new { r.Key }).ToList();
 
-        Assert.NotNull(exception);
+        Assert.Equal(seed.Select(o => o.Country).Distinct().Order(), keys.Select(r => r.Key).Order());
     }
 
     // GroupBy(key).{Count()|LongCount()|Any()|Any(pred)|All(pred)|Count(pred)|LongCount(pred)} with no
