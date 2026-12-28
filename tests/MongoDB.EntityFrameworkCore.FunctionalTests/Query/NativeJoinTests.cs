@@ -870,20 +870,23 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         Assert.Equal(expected.OrderBy(t => t, StringComparer.Ordinal), actual.OrderBy(t => t, StringComparer.Ordinal));
     }
 
-    // An operator that has to run after that Distinct can't follow the join.
+    // An operator after that Distinct reads the entity that the join added.
     [Theory]
     [InlineData("DistinctWhere")]
     [InlineData("DistinctOrderBy")]
     [InlineData("DistinctOrderBySkip")]
     [InlineData("DistinctOrderByTake")]
     [InlineData("DistinctFirst")]
-    public void An_operator_after_a_Distinct_of_a_bare_Inner_entity_leaf_is_refused(string shape)
+    public void An_operator_after_a_Distinct_of_a_bare_Inner_entity_leaf_matches_oracle(string shape)
     {
         var seed = SeedOwnersWithRepeatedAndUnmatchedOrders();
         using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
-            nameof(An_operator_after_a_Distinct_of_a_bare_Inner_entity_leaf_is_refused) + shape);
+            nameof(An_operator_after_a_Distinct_of_a_bare_Inner_entity_leaf_matches_oracle) + shape);
+        var expected = RunDistinctInnerEntityLeaf(seed.Owners.AsQueryable(), seed.Orders.AsQueryable(), shape);
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() => RunDistinctInnerEntityLeaf(db.Owners, db.Orders, shape));
+        Assert.NotEmpty(expected);
+        Assert.Equal(expected.OrderBy(t => t, StringComparer.Ordinal),
+            RunDistinctInnerEntityLeaf(db.Owners, db.Orders, shape).OrderBy(t => t, StringComparer.Ordinal));
     }
 
     [Theory]
