@@ -8,6 +8,24 @@ In order to evolve the provider as we introduce new features, we will be using t
 
 These changes are not in a released version yet. They apply to every query provider, unless an entry says otherwise.
 
+### A search index uses element names that are configured after it
+
+#### Old behavior
+
+`HasSearchIndex` took the element names at the moment it was called. If `HasElementName` came later, the index was created on a field that no document has, and searches returned nothing.
+
+#### New behavior
+
+The index uses the names that the model ends up with, whatever the order.
+
+#### Why
+
+The index was useless, and nothing reported it.
+
+#### Mitigations
+
+`EnsureCreated` keeps an existing index that has the same name. Drop an index that was created with the old names, so that it is created again.
+
 ### A row version that was not stored is no longer kept on the tracked entity
 
 #### Old behavior
