@@ -977,12 +977,12 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                         // The Include's navigation can share an alias with a join's lookup (`Include(o => o.Orders).Join(
                         // db.Orders, ...)`). AddLookup keeps the first registration (the join's, $unwind-ed) but the Include
                         // needs the bare array: use a distinct alias. Likewise for a bare Count/LongCount lookup
-                        // (IsBareCountSizeSource) when this Include is paged (HasPipeline): it would corrupt the Count's $size; and for a
+                        // (IsBareCountSizeSource) when this Include is paged or nested: it would corrupt the Count's $size; and for a
                         // selected collection, which would lose the elements the Include leaves out.
                         var existingIncompatibleLookup = QueryExpression.GetPendingLookups()
                             .FirstOrDefault(l => l.As == lookup.As
                                 && (l.ShouldUnwind
-                                    || (l.IsBareCountSizeSource && lookup.HasPipeline)
+                                    || (l.IsBareCountSizeSource && lookup.HasStagesAfterNarrowing)
                                     || (l.IsProjectedCollection && lookup.IsPaged)));
                         var readAlias = plainLookupAlias;
                         if (existingIncompatibleLookup != null)
