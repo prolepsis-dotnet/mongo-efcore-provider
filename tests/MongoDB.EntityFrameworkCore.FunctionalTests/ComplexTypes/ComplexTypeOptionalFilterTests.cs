@@ -320,6 +320,18 @@ public class ComplexTypeOptionalFilterTests(TemporaryDatabaseFixture database) :
     }
 
     [Fact]
+    public void HasValue_is_selected_and_a_whole_struct_value_or_join_key_is_refused()
+    {
+        var collection = Seed(nameof(HasValue_is_selected_and_a_whole_struct_value_or_join_key_is_refused));
+        using var db = Context(collection);
+
+        Assert.Equal([false, false, true, true, true], db.Entities.OrderBy(h => h.Name).Select(h => h.Pin!.HasValue).ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(() => db.Entities.Select(h => h.Pin!.Value).ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(
+            () => db.Entities.Join(db.Entities, a => a.Pin!.Value.Rank, b => b.N, (a, b) => a.Name).ToList());
+    }
+
+    [Fact]
     public void Negated_condition_that_compares_a_value_with_a_variable()
     {
         using var db = Context(Seed(nameof(Negated_condition_that_compares_a_value_with_a_variable)));
