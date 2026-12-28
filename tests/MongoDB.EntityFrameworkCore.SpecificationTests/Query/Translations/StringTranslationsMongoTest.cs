@@ -463,7 +463,7 @@ BasicTypesEntities.{ "$match" : { "String" : { "$regularExpression" : { "pattern
 
         AssertMql(
             """
-BasicTypesEntities.{ "$match" : { "$expr" : { "$eq" : [{ "$indexOfCP" : ["$String", "$String"] }, 0] } } }
+BasicTypesEntities.{ "$match" : { "$expr" : { "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$String", null] }, null] }, "then" : false, "else" : { "$eq" : [{ "$indexOfCP" : ["$String", "$String"] }, 0] } } } } }
 """);
     }
 
@@ -539,7 +539,7 @@ BasicTypesEntities.{ "$match" : { "String" : { "$regularExpression" : { "pattern
 
         AssertMql(
             """
-BasicTypesEntities.{ "$match" : { "$expr" : { "$let" : { "vars" : { "start" : { "$subtract" : [{ "$strLenCP" : "$String" }, { "$strLenCP" : "$String" }] } }, "in" : { "$and" : [{ "$gte" : ["$$start", 0] }, { "$eq" : [{ "$substrCP" : ["$String", { "$max" : ["$$start", 0] }, { "$strLenCP" : "$String" }] }, "$String"] }] } } } } }
+BasicTypesEntities.{ "$match" : { "$expr" : { "$cond" : { "if" : { "$or" : [{ "$eq" : [{ "$ifNull" : ["$String", null] }, null] }, { "$eq" : [{ "$ifNull" : ["$String", null] }, null] }] }, "then" : false, "else" : { "$let" : { "vars" : { "start" : { "$subtract" : [{ "$strLenCP" : "$String" }, { "$strLenCP" : "$String" }] } }, "in" : { "$and" : [{ "$gte" : ["$$start", 0] }, { "$eq" : [{ "$substrCP" : ["$String", { "$max" : ["$$start", 0] }, { "$strLenCP" : "$String" }] }, "$String"] }] } } } } } } }
 """);
     }
 
@@ -593,11 +593,11 @@ BasicTypesEntities.{ "$match" : { "String" : { "$regularExpression" : { "pattern
 
         AssertMql(
             """
-BasicTypesEntities.{ "$match" : { "$expr" : { "$gte" : [{ "$indexOfCP" : ["$String", "$String"] }, 0] } } }
+BasicTypesEntities.{ "$match" : { "$expr" : { "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$String", null] }, null] }, "then" : false, "else" : { "$gte" : [{ "$indexOfCP" : ["$String", "$String"] }, 0] } } } } }
 """,
             //
             """
-BasicTypesEntities.{ "$project" : { "_v" : { "$gte" : [{ "$indexOfCP" : ["$String", "$String"] }, 0] }, "_id" : 0 } }
+BasicTypesEntities.{ "$project" : { "_v" : { "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$String", null] }, null] }, "then" : false, "else" : { "$gte" : [{ "$indexOfCP" : ["$String", "$String"] }, 0] } } }, "_id" : 0 } }
 """);
     }
 

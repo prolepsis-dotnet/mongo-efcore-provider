@@ -1223,7 +1223,7 @@ Customers.{ "$match" : { "ContactName" : { "$not" : { "$regularExpression" : { "
 
         AssertMql(
             """
-Customers.{ "$match" : { "$expr" : { "$not" : [{ "$eq" : [{ "$indexOfCP" : ["$ContactName", "$ContactName"] }, 0] }] } } }, { "$limit" : 1 }, { "$project" : { "_v" : { "$literal" : null }, "_id" : 0 } }
+Customers.{ "$match" : { "$expr" : { "$not" : [{ "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$ContactName", null] }, null] }, "then" : false, "else" : { "$eq" : [{ "$indexOfCP" : ["$ContactName", "$ContactName"] }, 0] } } }] } } }, { "$limit" : 1 }, { "$project" : { "_v" : { "$literal" : null }, "_id" : 0 } }
 """);
     }
 

@@ -100,7 +100,7 @@ internal static partial class NativeGroupByBinder
     /// Whether a key, or a part of one, is a construction that is grouped by its members: an anonymous type, a member initializer, or a constructor whose
     /// parameters all are properties of the type (a record). What another constructor makes of its arguments isn't known.
     /// </summary>
-    private static bool IsKeyConstruction(Expression node, [NotNullWhen(true)] out IReadOnlyList<(string MemberName, Expression Value)>? members)
+    internal static bool IsKeyConstruction(Expression node, [NotNullWhen(true)] out IReadOnlyList<(string MemberName, Expression Value)>? members)
     {
         if (node.TryGetProjectionMembers(out members, allowPositionalConstructorArguments: true)
             && (node is not NewExpression { Members: null, Constructor: { } constructor } construction

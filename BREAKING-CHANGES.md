@@ -8,6 +8,34 @@ In order to evolve the provider as we introduce new features, we will be using t
 
 These changes are not in a released version yet. They apply to every query provider, unless an entry says otherwise.
 
+### A row version that was not stored is no longer kept on the tracked entity
+
+#### Old behavior
+
+Row versions are counters, so a version that a context generated but did not store is the one the next writer stores. The context kept it in these cases, and its next save could then overwrite the other writer's change without a `DbUpdateConcurrencyException`:
+
+* after a transaction was rolled back, or ended in another way without a commit
+* after an interceptor suppressed a conflict in `ISaveChangesInterceptor.ThrowingConcurrencyException`
+
+After a conflict was resolved by setting the original values only (`entry.OriginalValues.SetValues(entry.GetDatabaseValues())`), the next save stored a version that was already in use, with the same result for a third writer.
+
+#### New behavior
+
+* In the first two cases the row version of the tracked entity is set to `0`, or to an empty array for a `byte[]`. No stored document has that version, so the next save of the entity throws `DbUpdateConcurrencyException`. After a rollback it usually did so before, too. Entities saved with `SaveChanges(acceptAllChangesOnSuccess: false)` keep the version they were loaded with, and can be saved again.
+* If an interceptor reloads the entity, or takes its original values from the database, before it suppresses the conflict, the entity keeps the version that was read.
+* If `CommitTransaction` or `IDbContextTransaction.Commit` fails, it is not always known whether the transaction was applied. The row versions are set to `0` then as well.
+* The next version is counted from the original value of the property.
+
+#### Why
+
+Changes were lost without an error.
+
+#### Mitigations
+
+After a rollback or a suppressed conflict, call `ChangeTracker.Clear()` and load the entities again, or `Reload()` them. Do not send the row version of a tracked entity to a client after its transaction was rolled back.
+
+This is still needed to avoid lost changes in cases that the provider does not see: when the commit fails of a session of your own that was passed to `UseTransaction`, and for an entity that was queried again or detached in the transaction before it was rolled back.
+
 ### Owned entities no longer store internal key values
 
 #### Old behavior

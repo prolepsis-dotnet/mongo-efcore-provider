@@ -586,7 +586,9 @@ Scope, joins, grouping:
   link's `PrecedingOps` (`AppendSetOperation`). Whole-entity `Intersect`/`Except` never nest; projected operands nest and chain with all
   four operators (`IsProjectedSetOpChainSelect`).
 - **Projected set-op operands are read through source1's shaper.** Bare scalars with different aliases re-alias source2
-  (`CanAlignBareScalarAliases`). A constant/parameter on source1 declines unless `CanRebindConstantLeafToDocument`.
+  (`CanAlignBareScalarAliases`). That shaper holds a constant or captured value of source1 as it is, so it is made to read it from the document
+  (`TryFindBakedInLeaves`, `ReadLeavesFromDocument`); a type that doesn't read back as the same C# value declines (`IsReadBackUnchanged`). A joined
+  `Select` leaves such values to the shaper altogether, and a set operation projects them after all (`ProjectJoinedConstants`).
   source1 may be a single-level confirmed join scope; source2 has no lookups. Operands must store each alias the same way
   (`OperandSerializationsMatch`).
 - **Operators after a projected set op read its aliases, in `TrailingOps`** (`IsProjectedSetOpOutput`, `MongoProjectedAliasScope.For`): `Where`,
@@ -1107,9 +1109,9 @@ Shapers and projections:
     `TranslateListContains` takes only what they decline.
   - **A literal array that is an operator's only operand is wrapped**: `{ $max: [[a, b]] }`, since the server reads `[a, b]` there as the list of
     operands (`RenderSoleOperand`).
-  - **`StartsWith`/`EndsWith`/`Contains` with a term that is computed or read from an array** (`list.Any(p => x.Name.StartsWith(p))`) is
-    `$indexOfCP`, with a null on either side matching nothing. Field-to-field keeps the driver's form, which fails on the server for a null term.
-    Ignoring case declines: `$toLower` only folds ASCII.
+  - **`StartsWith`/`EndsWith`/`Contains` with a term that is a field, computed, or read from an array** (`list.Any(p => x.Name.StartsWith(p))`) is
+    `$indexOfCP`, with a null on either side matching nothing (#408). The guard is a `$cond`: `$and` may evaluate every operand, and the server
+    rejects a null one. Ignoring case declines: `$toLower` only folds ASCII.
   - **`string.FirstOrDefault()` is a `char` that the server holds as a string**, but a `char` in an array is stored as a number (`IsCharAsString`). A
     list item or `Contains` item of that kind declines. `Select(t => t.FirstOrDefault())` gives an array of strings (`CharAsString`), which can be
     counted, projected and searched for a constant.

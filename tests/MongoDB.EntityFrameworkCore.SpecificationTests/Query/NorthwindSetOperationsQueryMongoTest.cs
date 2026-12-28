@@ -724,7 +724,7 @@ Orders.{ "$lookup" : { "from" : "Customers", "localField" : "CustomerID", "forei
     public override async Task Except_simple_followed_by_projecting_constant(bool async)
     {
         // A constant projected after the combine is safe (unlike a constant leaf in an operand, see
-        // HasShaperUnsafeConstantLeaf): it is the same for every row whichever operand contributed it.
+        // TryFindBakedInLeaves): it is the same for every row whichever operand contributed it.
         await base.Except_simple_followed_by_projecting_constant(async);
 
         AssertMql(

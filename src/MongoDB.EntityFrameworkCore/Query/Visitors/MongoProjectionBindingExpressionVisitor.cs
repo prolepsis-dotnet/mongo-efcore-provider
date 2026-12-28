@@ -2324,6 +2324,13 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                 Expression.Constant(name))
             : null;
 
+    /// <summary>The name of the query parameter that <paramref name="node"/>, made by this visitor, reads in the shaper.</summary>
+    internal static string? GetBoundQueryParameterName(Expression node)
+        => node is MethodCallExpression { Method.IsGenericMethod: true, Arguments: [_, ConstantExpression { Value: string name }] } call
+           && call.Method.GetGenericMethodDefinition() == GetParameterValueMethodInfo
+            ? name
+            : null;
+
     private static readonly MethodInfo GetParameterValueMethodInfo
         = typeof(MongoProjectionBindingExpressionVisitor)
             .GetTypeInfo().GetDeclaredMethod(nameof(GetParameterValue))
