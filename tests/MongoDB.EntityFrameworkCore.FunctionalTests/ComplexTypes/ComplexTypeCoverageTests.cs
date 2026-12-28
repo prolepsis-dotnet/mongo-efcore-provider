@@ -32,7 +32,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 [XUnitCollection("QueryTests")]
 public class ComplexTypeCoverageTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
-    private static readonly MongoQueryProvider[] AllModes = [MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq];
+    private static readonly MongoQueryProvider[] AllModes = [MongoQueryProvider.NativeOnly, MongoQueryProvider.Native];
 
     private static SingleEntityDbContext<TEntity> Context<TEntity>(
         TestCollection<TEntity> collection,
@@ -83,7 +83,7 @@ public class ComplexTypeCoverageTests(TemporaryDatabaseFixture database) : IClas
     public void Complex_property_with_field_access_round_trips_and_detects_a_leaf_change()
     {
         var collection = database.NewCollection<FieldHolder>(Unique(nameof(Complex_property_with_field_access_round_trips_and_detects_a_leaf_change)));
-        using (var db = Context(collection, MongoQueryProvider.Native, ConfigureFieldHolder))
+        using (var db = Context(collection, MongoQueryProvider.NativeOnly, ConfigureFieldHolder))
         {
             db.Entities.Add(new FieldHolder { Name = "a", Address = new FieldAddress { City = "Oslo", Floor = 2 } });
             db.SaveChanges();
@@ -107,7 +107,7 @@ public class ComplexTypeCoverageTests(TemporaryDatabaseFixture database) : IClas
             }
         }
 
-        using (var db = Context(collection, MongoQueryProvider.Native, ConfigureFieldHolder))
+        using (var db = Context(collection, MongoQueryProvider.NativeOnly, ConfigureFieldHolder))
         {
             db.Entities.Single().Address.City = "Bergen";
             db.SaveChanges();
@@ -152,7 +152,7 @@ public class ComplexTypeCoverageTests(TemporaryDatabaseFixture database) : IClas
     public void Tph_complex_collection_on_a_derived_type_round_trips_reads_queries_and_edits()
     {
         var collection = database.NewCollection<Pet>(Unique(nameof(Tph_complex_collection_on_a_derived_type_round_trips_reads_queries_and_edits)));
-        using (var db = Context(collection, MongoQueryProvider.Native, ConfigurePets))
+        using (var db = Context(collection, MongoQueryProvider.NativeOnly, ConfigurePets))
         {
             db.Entities.Add(new Dog { Name = "rex", Toys = [new Toy { Name = "ball", Price = 3 }, new Toy { Name = "bone", Price = 1 }] });
             db.Entities.Add(new Dog { Name = "fido" });
@@ -180,7 +180,7 @@ public class ComplexTypeCoverageTests(TemporaryDatabaseFixture database) : IClas
             }
         }
 
-        using (var db = Context(collection, MongoQueryProvider.Native, ConfigurePets))
+        using (var db = Context(collection, MongoQueryProvider.NativeOnly, ConfigurePets))
         {
             var rex = db.Entities.OfType<Dog>().Single(d => d.Name == "rex");
             rex.Toys.Add(new Toy { Name = "rope", Price = 2 });
@@ -300,7 +300,7 @@ public class ComplexTypeCoverageTests(TemporaryDatabaseFixture database) : IClas
         var collection = database.NewCollection<PinHolder>(Unique(nameof(Optional_nullable_struct_complex_property_null_to_value_to_null_and_bulk_set_to_null)));
         BsonValue Pin() => Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).Single()["Pin"];
 
-        using (var db = Context(collection, MongoQueryProvider.Native, ConfigurePinHolder))
+        using (var db = Context(collection, MongoQueryProvider.NativeOnly, ConfigurePinHolder))
         {
             db.Entities.Add(new PinHolder { Name = "p" });
             db.SaveChanges();
@@ -308,7 +308,7 @@ public class ComplexTypeCoverageTests(TemporaryDatabaseFixture database) : IClas
 
         Assert.True(Pin().IsBsonNull);
 
-        using (var db = Context(collection, MongoQueryProvider.Native, ConfigurePinHolder))
+        using (var db = Context(collection, MongoQueryProvider.NativeOnly, ConfigurePinHolder))
         {
             db.Entities.Single().Pin = new GeoPoint { Lat = 1.5, Lon = 2.5 };
             db.SaveChanges();
@@ -325,7 +325,7 @@ public class ComplexTypeCoverageTests(TemporaryDatabaseFixture database) : IClas
             Assert.Equal([1.5], db.Entities.Select(h => h.Pin!.Value.Lat).ToList());
         }
 
-        using (var db = Context(collection, MongoQueryProvider.Native, ConfigurePinHolder))
+        using (var db = Context(collection, MongoQueryProvider.NativeOnly, ConfigurePinHolder))
         {
             db.Entities.Single().Pin = null;
             db.SaveChanges();
@@ -339,17 +339,14 @@ public class ComplexTypeCoverageTests(TemporaryDatabaseFixture database) : IClas
             Assert.Null(db.Entities.Single().Pin);
             Assert.Equal(["<null>"], db.Entities.Select(h => h.Pin).ToList().Select(Format).ToList());
             Assert.Equal(["p"], db.Entities.Where(h => h.Pin == null).Select(h => h.Name).ToList());
-            if (mode != MongoQueryProvider.DriverLinq)
-            {
-                // There is no Lat, and its type has no null.
-                Assert.Throws<InvalidOperationException>(() => db.Entities.Select(h => h.Pin!.Value.Lat).ToList());
-                Assert.Equal([null], db.Entities.Select(h => (double?)h.Pin!.Value.Lat).ToList());
-                Assert.Empty(db.Entities.Where(h => h.Pin!.Value.Lat < 5).ToList());
-            }
+            // There is no Lat, and its type has no null.
+            Assert.Throws<InvalidOperationException>(() => db.Entities.Select(h => h.Pin!.Value.Lat).ToList());
+            Assert.Equal([null], db.Entities.Select(h => (double?)h.Pin!.Value.Lat).ToList());
+            Assert.Empty(db.Entities.Where(h => h.Pin!.Value.Lat < 5).ToList());
         }
 
         // The stored value is set again, then removed with a bulk update.
-        using (var db = Context(collection, MongoQueryProvider.Native, ConfigurePinHolder))
+        using (var db = Context(collection, MongoQueryProvider.NativeOnly, ConfigurePinHolder))
         {
             db.Entities.Single().Pin = new GeoPoint { Lat = 3, Lon = 4 };
             db.SaveChanges();
@@ -379,9 +376,9 @@ public class ComplexTypeCoverageTests(TemporaryDatabaseFixture database) : IClas
     private static void ConfigureVariantHolder(ModelBuilder mb) => mb.Entity<VariantHolder>().ComplexCollection(h => h.Many);
 
     [Fact]
-    public void Primitive_collection_inside_a_complex_collection_element_contains_runs_in_every_mode()
+    public void Primitive_collection_inside_a_complex_collection_element_contains_is_served()
     {
-        var collection = database.NewCollection<VariantHolder>(Unique(nameof(Primitive_collection_inside_a_complex_collection_element_contains_runs_in_every_mode)));
+        var collection = database.NewCollection<VariantHolder>(Unique(nameof(Primitive_collection_inside_a_complex_collection_element_contains_is_served)));
         BsonDocument Element(string label, params int[] nums) => new() { { "Label", label }, { "Nums", new BsonArray(nums) } };
         Raw(collection).InsertMany(
         [
@@ -395,18 +392,16 @@ public class ComplexTypeCoverageTests(TemporaryDatabaseFixture database) : IClas
             return db.Entities.Where(h => h.Many.Any(m => m.Nums.Contains(5))).Select(h => h.Name).ToList();
         }
 
-        // #40: translated natively ($in over the array coalesced to empty), so every mode serves the data.
+        // #40: translated natively ($in over the array coalesced to empty).
         foreach (var mode in AllModes)
         {
             Assert.Equal(["has"], Run(mode));
         }
 
-        // A null element reads its members as missing, so the driver's `$in` fails the WHOLE query; the native modes read a
-        // missing array as empty and are unaffected (the full oracle comparison is ComplexElementArrayContainsTests).
+        // A null element reads its members as missing; a missing array reads as empty.
         Raw(collection).InsertOne(new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Name", "nullelem" }, { "Many", new BsonArray { BsonNull.Value } } });
         Assert.Equal(["has"], Run(MongoQueryProvider.Native));
         Assert.Equal(["has"], Run(MongoQueryProvider.NativeOnly));
-        Assert.Throws<MongoCommandException>(() => Run(MongoQueryProvider.DriverLinq));
     }
 
     // ── A query filter that reads a complex leaf ────────────────────────────────────────────────────────────────

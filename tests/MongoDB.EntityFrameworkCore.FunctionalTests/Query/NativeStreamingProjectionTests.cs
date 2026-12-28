@@ -91,7 +91,7 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
     // ---- Values ----------------------------------------------------------------------------------------
 
     [Fact]
-    public void Scalar_projection_streams_and_matches_driver_linq()
+    public void Scalar_projection_streams()
     {
         var collection = SeedRows();
 
@@ -100,7 +100,7 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
             AssertStreams(db.Entities.AsNoTracking().Select(r => r.Count));
         }
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.AsNoTracking().OrderBy(r => r.Id).Select(r => r.Count).ToList();
@@ -110,14 +110,14 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Single_field_projection_reads_present_null_and_missing_elements_like_driver_linq()
+    public void Single_field_projection_reads_present_null_and_missing_elements()
     {
         // A projection of exactly one field is read without matching element names: the server yields that element or an empty document.
         var collection = SeedRows();
         var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
         raw.InsertOne(new BsonDocument { { "_id", 5 }, { "Name", "e" }, { "Rate", 5.5 } });
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             var opt = db.Entities.AsNoTracking().OrderBy(r => r.Id).Select(r => r.Opt)
@@ -139,11 +139,11 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Multi_member_projection_with_null_and_missing_elements_matches_driver_linq()
+    public void Multi_member_projection_with_null_and_missing_elements_returns_the_right_rows()
     {
         var collection = SeedRows();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.AsNoTracking().OrderBy(r => r.Id)
@@ -157,11 +157,11 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Computed_projection_and_a_repeated_alias_match_driver_linq()
+    public void Computed_projection_and_a_repeated_alias_return_the_right_rows()
     {
         var collection = SeedRows();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.AsNoTracking().OrderBy(r => r.Id)
@@ -195,11 +195,11 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Member_init_projection_matches_driver_linq()
+    public void Member_init_projection_returns_the_right_rows()
     {
         var collection = SeedRows();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.AsNoTracking().OrderBy(r => r.Id)
@@ -213,7 +213,7 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public async Task First_single_and_async_reads_match_driver_linq()
+    public async Task First_single_and_async_reads_return_the_right_rows()
     {
         var collection = SeedRows();
 
@@ -247,7 +247,7 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Projection_wider_than_one_value_tuple_streams_and_matches_driver_linq()
+    public void Projection_wider_than_one_value_tuple_streams()
     {
         var collection = database.NewCollection<Wide>();
         collection.Seed(Enumerable.Range(1, 5).Select(i => new Wide
@@ -261,7 +261,7 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
             AssertStreams(db.Entities.AsNoTracking().Select(w => new { w.P1, w.P2, w.P3, w.P4, w.P5, w.P6, w.P7, w.P8, w.P9, w.P10 }));
         }
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.AsNoTracking().OrderBy(w => w.Id)
@@ -271,8 +271,12 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
                 .ToList();
         });
 
-        Assert.Equal("1|2|3|four1|False|0.5|7|8|nine1|10", results[0]);
-        Assert.Equal("2|4|6|four2|True|1|14|16|nine2|<null>", results[1]);
+        Assert.Equal(
+            [
+                "1|2|3|four1|False|0.5|7|8|nine1|10", "2|4|6|four2|True|1|14|16|nine2|<null>", "3|6|9|four3|False|1.5|21|24|nine3|30",
+                "4|8|12|four4|True|2|28|32|nine4|<null>", "5|10|15|four5|False|2.5|35|40|nine5|50"
+            ],
+            results);
     }
 
     // ---- Types that take the serializer rather than the direct read ----------------------------------
@@ -291,7 +295,7 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Enum_datetime_guid_decimal_and_timespan_leaves_match_driver_linq()
+    public void Enum_datetime_guid_decimal_and_timespan_leaves_return_the_right_rows()
     {
         var collection = database.NewCollection<Typed>();
         collection.Seed([
@@ -304,7 +308,7 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
             AssertStreams(db.Entities.AsNoTracking().Select(t => new { t.Kind, t.When, t.Token, t.Amount, t.MaybeKind, t.Span }));
         }
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.AsNoTracking().OrderBy(t => t.Id)
@@ -314,7 +318,12 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
                 .ToList();
         });
 
-        Assert.Equal(2, results.Count);
+        Assert.Equal(
+            [
+                "Small|2024-03-04T05:06:07.0000000Z|0f8fad5b-d9cb-469f-a165-70867728950e|12.34|Large|01:30:00",
+                "Large|1999-12-31T23:59:59.0000000Z|00000000-0000-0000-0000-000000000000|-0.5|<null>|00:00:00"
+            ],
+            results);
     }
 
     // ---- Required elements that are null, missing or malformed -----------------------------------------
@@ -326,7 +335,7 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
         var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
         raw.InsertMany([
             new BsonDocument { { "_id", 1 }, { "Count", 1 } },
-            new BsonDocument { { "_id", 2 } }, // Count missing: reads default, as the driver's $project push-down did
+            new BsonDocument { { "_id", 2 } }, // Count missing: reads default
             new BsonDocument { { "_id", 3 }, { "Count", BsonNull.Value } }, // explicit null of a required property throws
             new BsonDocument { { "_id", 4 }, { "Count", 4 } },
         ]);

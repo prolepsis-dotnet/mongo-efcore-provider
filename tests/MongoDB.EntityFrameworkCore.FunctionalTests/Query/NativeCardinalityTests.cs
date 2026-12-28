@@ -46,7 +46,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
         public bool IsActive { get; set; }
         public string Name { get; set; } = "";
 
-        // Used only by the field-to-field All() fallback test; defaults to 0 elsewhere.
+        // Used only by the field-to-field All() refusal test; defaults to 0 elsewhere.
         public int OtherValue { get; set; }
     }
 
@@ -400,7 +400,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     // Top-level All() negates via MongoExpressionNegator. Helpers compare the answer with the same query over the
     // seed in memory, and return the value. Seeds make the answer depend on the negation being exact.
 
-    private bool AssertAggregateNativeAndParity<TSeed>(
+    private bool AssertAggregateGoesNative<TSeed>(
         TSeed[] seed, Func<TSeed, ValueEntity> project, Func<IQueryable<ValueEntity>, bool> query,
         [CallerMemberName] string testName = "")
     {
@@ -411,14 +411,6 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
         return nativeResult;
     }
 
-    private void AssertAggregateRefused<TSeed>(
-        TSeed[] seed, Func<TSeed, ValueEntity> project, Func<IQueryable<ValueEntity>, bool> query,
-        [CallerMemberName] string testName = "")
-    {
-        using var nativeOnly = CreateContext(seed, project, MongoQueryProvider.NativeOnly, testName + "no");
-        Assert.Throws<NativeTranslationNotSupportedException>(() => query(nativeOnly.Entities));
-    }
-
     private static ValueEntity NumericProject(int v) => new() { Id = ObjectId.GenerateNewId(), Value = v };
 
     [Fact]
@@ -426,7 +418,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     {
         // Renders { Value: { $not: { $gt: 3 } } }. Two rows fail Value > 3 and one passes, so a wrong-direction
         // or inverted-instead-of-$not-wrapped negation would flip the result.
-        var result = AssertAggregateNativeAndParity([1, 2, 5], NumericProject, q => q.All(e => e.Value > 3));
+        var result = AssertAggregateGoesNative([1, 2, 5], NumericProject, q => q.All(e => e.Value > 3));
         Assert.False(result); // rows 1 and 2 fail the predicate
     }
 
@@ -435,7 +427,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     {
         // De Morgan: All(p1 && p2) negates to NOT(p1) OR NOT(p2). Two rows each fail exactly one conjunct, so
         // a buggy AND-negation would miss both and wrongly answer true.
-        var result = AssertAggregateNativeAndParity(
+        var result = AssertAggregateGoesNative(
             [(5, "A"), (5, "B"), (1, "A")],
             t => new ValueEntity { Id = ObjectId.GenerateNewId(), Value = t.Item1, Name = t.Item2 },
             q => q.All(e => e.Value > 2 && e.Name == "A"));
@@ -447,7 +439,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     {
         // De Morgan: All(p1 || p2) negates to NOT(p1) AND NOT(p2). Each row satisfies a different single
         // disjunct, so a buggy OR-negation would wrongly answer false.
-        var result = AssertAggregateNativeAndParity(
+        var result = AssertAggregateGoesNative(
             [(5, "B"), (1, "A"), (5, "A")],
             t => new ValueEntity { Id = ObjectId.GenerateNewId(), Value = t.Item1, Name = t.Item2 },
             q => q.All(e => e.Value > 2 || e.Name == "A"));
@@ -458,7 +450,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     public void All_returning_false_is_still_correct_when_one_row_fails_the_predicate()
     {
         // Any row surviving the negated $match means false; pins the single-violator edge.
-        var result = AssertAggregateNativeAndParity([5, 5, 1], NumericProject, q => q.All(e => e.Value > 2));
+        var result = AssertAggregateGoesNative([5, 5, 1], NumericProject, q => q.All(e => e.Value > 2));
         Assert.False(result);
     }
 
@@ -469,8 +461,8 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
         Func<(int, int), ValueEntity> project =
             t => new ValueEntity { Id = ObjectId.GenerateNewId(), Value = t.Item1, OtherValue = t.Item2 };
 
-        Assert.False(AssertAggregateNativeAndParity([(5, 3), (2, 2), (1, 4)], project, q => q.All(e => e.Value > e.OtherValue)));
-        Assert.True(AssertAggregateNativeAndParity(
+        Assert.False(AssertAggregateGoesNative([(5, 3), (2, 2), (1, 4)], project, q => q.All(e => e.Value > e.OtherValue)));
+        Assert.True(AssertAggregateGoesNative(
             [(5, 3), (2, 1)], project, q => q.All(e => e.Value > e.OtherValue), "All_field_to_field_true"));
     }
 
@@ -479,7 +471,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     {
         // Regex negation flips MongoRegexExpression.Negated. "Banana" doesn't start with "A", so the predicate
         // isn't vacuously true.
-        var result = AssertAggregateNativeAndParity(
+        var result = AssertAggregateGoesNative(
             ["Apple", "Avocado", "Banana"],
             s => new ValueEntity { Id = ObjectId.GenerateNewId(), Name = s },
             q => q.All(e => e.Name.StartsWith("A")));
@@ -523,7 +515,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
         Assert.Equal(2.0m, db.Entities.Average(e => e.DecimalValue));
     }
 
-    // EF-228: Average over float / float? / decimal? / int?. The oracle is LINQ-to-objects, which accumulates in
+    // EF-228: Average over float / float? / decimal? / int?. The expected value is LINQ-to-objects, which accumulates in
     // double and narrows to float (so 1.6 and 1.7 average to 1.6500001f, not the float-arithmetic 1.65f).
 
     private static readonly float[] FloatSeed = [1.6f, 1.7f];

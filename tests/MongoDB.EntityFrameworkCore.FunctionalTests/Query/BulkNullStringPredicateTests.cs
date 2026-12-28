@@ -25,8 +25,7 @@ using MongoDB.EntityFrameworkCore.Infrastructure;
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
-/// ExecuteUpdate/ExecuteDelete change the documents that the same Where returns. The driver-LINQ bulk filter once rewrote a call on a
-/// null string as a projection does, so it deleted documents that the query didn't return (#367).
+/// ExecuteUpdate/ExecuteDelete change the documents that the same Where returns (#367).
 /// </summary>
 public class BulkNullStringPredicateTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -63,13 +62,8 @@ public class BulkNullStringPredicateTests(TemporaryDatabaseFixture database) : I
         => raw.Find(marked is { } m ? new BsonDocument("Marked", m) : new BsonDocument())
             .ToList().Select(d => d["_id"].AsInt32).Order().ToArray();
 
-    // Only the driver can run "upper", "lower" and "coalesce" in bulk. "substring" also has a native translation, which reads a null
-    // string as null, so null != "" matches.
+    // "substring" reads a null string as null, so null != "" matches.
     [Theory]
-    [InlineData("upper", MongoQueryProvider.DriverLinq, new[] { 1 })]
-    [InlineData("lower", MongoQueryProvider.DriverLinq, new[] { 1 })]
-    [InlineData("coalesce", MongoQueryProvider.DriverLinq, new int[0])]
-    [InlineData("substring", MongoQueryProvider.DriverLinq, new int[0])]
     [InlineData("substring", MongoQueryProvider.Native, new[] { 3 })]
     [InlineData("substring", MongoQueryProvider.NativeOnly, new[] { 3 })]
     public void A_bulk_operation_changes_the_documents_that_Where_returns(string name, MongoQueryProvider mode, int[] expected)

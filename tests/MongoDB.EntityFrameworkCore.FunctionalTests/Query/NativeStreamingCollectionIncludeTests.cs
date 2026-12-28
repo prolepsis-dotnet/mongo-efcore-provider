@@ -159,14 +159,14 @@ public class NativeStreamingCollectionIncludeTests(TemporaryDatabaseFixture data
     // ---- Untracked ---------------------------------------------------------------------------------
 
     [Fact]
-    public void Untracked_collection_include_streams_and_builds_the_same_graph_as_driver_linq()
+    public void Untracked_collection_include_streams_and_builds_the_graph()
     {
         using (var db = Seed(MongoQueryProvider.NativeOnly))
         {
             AssertStreams(db.Categories.AsNoTracking().Include(c => c.Articles));
         }
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             var (suffix, db) = SeedBlog(mode);
             using (db)
@@ -190,14 +190,14 @@ public class NativeStreamingCollectionIncludeTests(TemporaryDatabaseFixture data
     }
 
     [Fact]
-    public void Collection_include_beside_root_filter_sort_and_paging_streams_and_matches_driver_linq()
+    public void Collection_include_beside_root_filter_sort_and_paging_streams()
     {
         using (var db = Seed(MongoQueryProvider.NativeOnly))
         {
             AssertStreams(db.Categories.AsNoTracking().Where(c => c.Id > 0).OrderBy(c => c.Name).Skip(1).Take(2).Include(c => c.Articles));
         }
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             var (_, db) = SeedBlog(mode);
             using (db)
@@ -213,7 +213,7 @@ public class NativeStreamingCollectionIncludeTests(TemporaryDatabaseFixture data
     [Fact]
     public void Collection_include_and_the_inverse_reference_agree_for_untracked_identity_resolution()
     {
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             var (_, db) = SeedBlog(mode);
             using (db)
@@ -260,9 +260,9 @@ public class NativeStreamingCollectionIncludeTests(TemporaryDatabaseFixture data
     }
 
     [Fact]
-    public void Tracked_collection_include_matches_driver_linq_and_resolves_to_already_tracked_instances()
+    public void Tracked_collection_include_resolves_to_already_tracked_instances()
     {
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             var (_, db) = SeedBlog(mode);
             using (db)
@@ -317,7 +317,7 @@ public class NativeStreamingCollectionIncludeTests(TemporaryDatabaseFixture data
             db.Raw("Articles").UpdateOne(new BsonDocument("_id", 4), new BsonDocument("$set", new BsonDocument("Views", "not an int")));
 
             // Stored data that contradicts the model is not recovered from: the driver deserializes the whole batch before yielding the
-            // first category, so the malformed article of the second fails the query, as under driver-LINQ.
+            // first category, so the malformed article of the second fails the query.
             Assert.Throws<FormatException>(() => db.Categories.AsNoTracking().Include(c => c.Articles).OrderBy(c => c.Id).ToList());
         }
     }
@@ -332,7 +332,7 @@ public class NativeStreamingCollectionIncludeTests(TemporaryDatabaseFixture data
             AssertStreams(db.Categories.AsNoTracking().Include(c => c.Articles).ThenInclude(a => a.Author));
         }
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             var (_, db) = SeedBlog(mode);
             using (db)
@@ -347,14 +347,14 @@ public class NativeStreamingCollectionIncludeTests(TemporaryDatabaseFixture data
     }
 
     [Fact]
-    public void Sorted_and_paged_include_streams_and_matches_driver_linq()
+    public void Sorted_and_paged_include_streams()
     {
         using (var db = Seed(MongoQueryProvider.NativeOnly))
         {
             AssertStreams(db.Categories.AsNoTracking().Include(c => c.Articles.OrderByDescending(a => a.Views).Take(2)));
         }
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             var (_, db) = SeedBlog(mode);
             using (db)
@@ -371,7 +371,7 @@ public class NativeStreamingCollectionIncludeTests(TemporaryDatabaseFixture data
     [Fact]
     public void Tracked_then_include_tracks_every_entity_once_and_shares_the_referenced_instance()
     {
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             var (_, db) = SeedBlog(mode);
             using (db)
@@ -390,8 +390,7 @@ public class NativeStreamingCollectionIncludeTests(TemporaryDatabaseFixture data
         });
 
         // Three categories, four articles, two distinct authors shared by the articles.
-        Assert.Equal("entries=9", results[0]);
-        Assert.Equal("authors=2", results[1]);
+        Assert.Equal(["entries=9", "authors=2", "c1:[a1/ann,a2/bob,a3/ann];c2:[a4/bob];c3:[]"], results);
     }
 
     [Fact]
@@ -410,7 +409,7 @@ public class NativeStreamingCollectionIncludeTests(TemporaryDatabaseFixture data
     [Fact]
     public void Entity_with_an_unincluded_collection_navigation_streams_and_leaves_it_unloaded()
     {
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             var (_, db) = SeedBlog(mode);
             using (db)
@@ -423,10 +422,10 @@ public class NativeStreamingCollectionIncludeTests(TemporaryDatabaseFixture data
     }
 
     [Fact]
-    public void Collection_include_with_a_reference_include_on_the_root_still_matches_driver_linq()
+    public void Collection_include_with_a_reference_include_on_the_root_returns_the_right_rows()
     {
         // Articles -> (Category, Author): two reference includes (no collection); a regression guard that the gate change did not alter them.
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             var (_, db) = SeedBlog(mode);
             using (db)
@@ -450,7 +449,7 @@ public class NativeStreamingCollectionIncludeTests(TemporaryDatabaseFixture data
             AssertStreams(db.Categories.AsNoTracking().Where(c => c.Articles.Any(a => a.Views > 15)));
         }
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             var (_, db) = SeedBlog(mode);
             using (db)
@@ -465,9 +464,9 @@ public class NativeStreamingCollectionIncludeTests(TemporaryDatabaseFixture data
     }
 
     [Fact]
-    public void Collection_include_beside_a_predicate_on_the_same_collection_matches_driver_linq()
+    public void Collection_include_beside_a_predicate_on_the_same_collection_returns_the_right_rows()
     {
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             var (_, db) = SeedBlog(mode);
             using (db)
@@ -482,7 +481,7 @@ public class NativeStreamingCollectionIncludeTests(TemporaryDatabaseFixture data
     [Fact]
     public void Include_on_a_query_that_projects_does_not_stream_through_the_entity_reader()
     {
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             var (_, db) = SeedBlog(mode);
             using (db)

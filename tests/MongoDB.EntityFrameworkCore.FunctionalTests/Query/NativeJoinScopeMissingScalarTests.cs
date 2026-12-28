@@ -222,8 +222,9 @@ public class NativeJoinScopeMissingScalarTests(TemporaryDatabaseFixture database
         Assert.Equal("12,15", Query(q => Join(q.Where(o => o.Customer!.Nums[1] != 4).Select(o => o.Id))));
     }
 
-    // Reads whole documents, through the default mode's driver-LINQ fallback.
+    // Reads whole documents.
     [Theory]
+    [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
     public void Value_beside_the_included_reference_throws_when_it_is_not_there(MongoQueryProvider mode)
     {

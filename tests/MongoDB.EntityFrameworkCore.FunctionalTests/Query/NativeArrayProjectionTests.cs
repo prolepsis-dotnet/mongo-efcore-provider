@@ -247,7 +247,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     }
 
     // A renamed alias (`P = b.Posts`, alias "P" vs. element "Posts") stages the array under its document path with an
-    // alias override (member -> path), so the alias-addressed shaper and a whole-document fallback read the same path. It
+    // alias override (member -> path), which the alias-addressed shaper reads.
     [Fact]
     public void Renamed_array_alias_goes_native_and_returns_correct_data_in_every_mode()
     {
@@ -270,7 +270,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
 
     // An array leaf under a nested owner (reached through an owned reference) goes native. The full surface
     // (ragged arrays, parameterized Where, dotted alias, shadow-key element) is in
-    // Ef362OwnedHopArrayProjectionTests; the expected values are the fallback's results.
+    // Ef362OwnedHopArrayProjectionTests.
     [Fact]
     public void Array_leaf_under_a_nested_owner_now_goes_native_and_still_returns_correct_data()
     {
@@ -540,12 +540,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
         Assert.Equal(new[] {"", "d1|d2"}, actual.Select(r => r.DraftHeadings));
     }
 
-    // Array leaf beside a count leaf declines: the mixed fallback shaper reads every alias off a whole document, and "N" names no element (IsWholeDocumentReadableLeaf).
-    //
-    // Known coverage gap: this test is the only defender of the shaper-side `Route == Projection` guard on the
-    // array-leaf registration. `new { b, b.Posts }` does not exercise it — the whole-entity leaf fails
-    // TryTranslateLeaf, so Route is already Fallback — and instead hits a pre-existing NullReferenceException
-    // under Native (see Query/AGENTS.md's array-valued-projections note).
+    // An array leaf beside a count of the same array: "N" names no element of the document, and must still read the count.
     [Fact]
     public void Array_leaf_alongside_a_count_leaf()
     {
@@ -1042,9 +1037,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
 
     //
     // A root's key has element name "_id" but alias "Id". IsWholeDocumentReadableLeaf admits any property-backed
-    // leaf regardless of alias, because the mixed/fallback path resolves it through its IProperty
-    // (MongoMixedProjectionBindingRemovingExpressionVisitor), not by alias. Only a computed leaf (no backing
-    // IProperty) still needs alias == element name — see Computed_sibling_still_declines_alongside_an_array_leaf.
+    // leaf regardless of alias, because it is resolved through its IProperty.
     [Fact]
     public void Primary_key_sibling_now_goes_native_and_returns_correct_data_in_every_mode()
     {
@@ -1539,7 +1532,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     {
         var collection = SeedScalarRows(nameof(Scalar_array_container_goes_native_with_exact_values));
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateScalarContext(collection, mode);
             return db.Entities.OrderBy(x => x.Label).Select(x => new[] { x.I, x.NullableI }).ToList()
@@ -1555,7 +1548,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     {
         var collection = SeedScalarRows(nameof(Boxed_object_array_container_keeps_each_elements_runtime_type));
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateScalarContext(collection, mode);
             return db.Entities.OrderBy(x => x.Label).Select(x => new object?[] { x.I, x.S, x.L, x.D }).ToList()
@@ -1634,15 +1627,14 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
         }
     }
 
-    // `new List<object> { ... }` is not a native container: the driver can't push a list initializer down, so the
-    // index-based shaper would be unreadable under a late fallback (see TryGetProjectionMembers'
-    // allowContainerElements). The pipeline returns whole documents, and the client builds the list.
+    // `new List<object> { ... }` is not a native container (see TryGetProjectionMembers' allowContainerElements): the
+    // pipeline returns whole documents, and the client builds the list.
     [Fact]
     public void Object_list_container_is_built_on_the_client()
     {
         var collection = SeedScalarRows(nameof(Object_list_container_is_built_on_the_client));
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateScalarContext(collection, mode);
             return db.Entities.OrderBy(x => x.Label).Select(x => new List<object?> { x.S }).ToList()
@@ -1753,11 +1745,11 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     // An opaque client call on the whole entity as an element is the whole-entity client construction's, so the scalar
     // container arm steps aside (IsScalarPositionalConstruction) instead of declining on the untranslatable call.
     [Fact]
-    public void Container_with_a_client_call_on_the_whole_entity_goes_native_with_parity()
+    public void Container_with_a_client_call_on_the_whole_entity_goes_native()
     {
-        var collection = SeedScalarRows(nameof(Container_with_a_client_call_on_the_whole_entity_goes_native_with_parity));
+        var collection = SeedScalarRows(nameof(Container_with_a_client_call_on_the_whole_entity_goes_native));
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateScalarContext(collection, mode);
             return db.Entities.OrderBy(x => x.Label).Select(x => new object?[] { ClientDescribe(x), x.I }).ToList()
@@ -1776,7 +1768,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     {
         var collection = SeedScalarRows(nameof(Whole_entity_container_element_is_not_read_as_a_scalar));
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateScalarContext(collection, mode);
             return db.Entities.OrderBy(x => x.Label).Select(x => new object?[] { x, x.I, x.I + 10, x.S }).ToList()

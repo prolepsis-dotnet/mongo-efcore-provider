@@ -43,6 +43,10 @@ Gate and fallback:
   bypasses the shared gates and must replicate the check.
   A `Where`, sort or paging operator after the `Select` that confirms a join declines too, unless it follows a finalized `GroupBy`, a
   projected `Distinct` or a projected set operation: those run after the join and give rows of their own (`PostGroupOps`, `TrailingOps`).
+  Nor after a `Distinct` of one whole entity of the join (`Join(..).Select(x => x.Inner).Distinct()`): what follows goes after it, in
+  `PostJoinOps`. The rows of an inner entity still hold it under `_lookup_<Nav>`, and its CLR type can be the root's, so every operator that takes a
+  lambda over them must rewrite it, or it reads the root and gives nulls (`NativeJoinScopeGate.IsDistinctOverInnerEntity`; `TryRewriteDistinctJoinedEntity`
+  for a slot operator or an aggregate, `CreateInnerAccess` for a `Select` or a `GroupBy`).
 - **Structural classification beats metadata/depth/CLR-type shortcuts** (query filters, join-hop depth,
   self-referencing types defeat them). `DriverLinq` is no escape hatch for a misclassification.
 - **Unsupported shapes call `MarkNotNativelyRepresentable(reason)`** so `Route` becomes `Fallback` instead of emitting a
@@ -865,8 +869,8 @@ Rendering (null/missing/dialect semantics):
   so it refuses even over data with no null element; explicit `DriverLinq` runs the driver; owned scopes untouched).
   It is a BEST-EFFORT net for structurally keyable shapes, not a guarantee. The scanner RESTATES the node kinds
   that need the null-element guards (`ScopeField`/`MayBeNull`/`ScopeValue`) rather than calling those predicates (design debt): a
-  new null-guard-requiring node kind must be added to both, and to the bulk allow-list's refusal side. Documented limits, pinned as
-  characterization in `ComplexCollectionNativeQueryTests.Known_limits_of_the_null_element_refusal_scanner_...`: element predicates
+  new null-guard-requiring node kind must be added to both, and to the bulk allow-list's refusal side. Known limits (the fallback
+  returns wrong rows, and `NativeOnly` refuses or answers natively): element predicates
   reached through a navigation/join root (`s.Store.Tags.Any(t => t.Rank < 1)`: lambda roots are keyed by
   `FindEntityTypes(param.Type)`, never a `TransparentIdentifier`); element-leaf `Select` chains
   (`Select(s => s.Verified).Contains(false)`; `Select` is opaque to the keying); null tests not spelled against a null

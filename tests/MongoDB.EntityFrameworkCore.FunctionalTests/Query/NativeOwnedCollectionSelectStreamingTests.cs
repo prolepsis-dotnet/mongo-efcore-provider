@@ -111,7 +111,7 @@ public class NativeOwnedCollectionSelectStreamingTests(TemporaryDatabaseFixture 
     private List<string> Run(Func<SelectContext, IEnumerable<string>> query)
     {
         var suffix = Seed();
-        return NativeModeAssert.NativeAndParity(mode =>
+        return NativeModeAssert.NativeRows(mode =>
         {
             using var db = Db(mode, suffix);
             return query(db).ToList();
@@ -153,7 +153,7 @@ public class NativeOwnedCollectionSelectStreamingTests(TemporaryDatabaseFixture 
     private static string Tagged(string sku) => $"<{sku}>";
 
     [Fact]
-    public void Scalar_member_selects_return_what_driver_linq_returns()
+    public void Scalar_member_selects_return_the_right_values()
         => Assert.Equal(
             [
                 "sku a:[s1,s2]", "sku b:[s3]", "sku c:[]", "sku d:[]", "sku e:[]",

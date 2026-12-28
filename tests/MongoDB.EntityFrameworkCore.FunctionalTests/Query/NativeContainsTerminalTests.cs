@@ -65,7 +65,7 @@ public class NativeContainsTerminalTests(TemporaryDatabaseFixture database) : IC
     private List<bool> Run(string name, Func<SingleEntityDbContext<Row>, bool> query)
     {
         var collection = Seed(name);
-        return NativeModeAssert.NativeAndParity(mode =>
+        return NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return new List<bool> { query(db) };
@@ -98,7 +98,7 @@ public class NativeContainsTerminalTests(TemporaryDatabaseFixture database) : IC
     public void Entity_contains_goes_native()
     {
         var collection = Seed(nameof(Entity_contains_goes_native));
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             var b = db.Entities.Single(r => r.Name == "b");
@@ -116,7 +116,7 @@ public class NativeContainsTerminalTests(TemporaryDatabaseFixture database) : IC
     public void Contains_over_computed_projection()
     {
         var collection = Seed(nameof(Contains_over_computed_projection));
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return new List<bool> { db.Entities.Select(r => r.Name + "!").Contains("b!") };
@@ -131,7 +131,7 @@ public class NativeContainsTerminalTests(TemporaryDatabaseFixture database) : IC
     {
         var collection = Seed(nameof(Where_entity_equals_null_local_returns_no_rows_natively));
         Row? none = null;
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.Where(r => r == none).Select(r => r.Name).ToList();
@@ -165,29 +165,20 @@ public class NativeContainsTerminalTests(TemporaryDatabaseFixture database) : IC
         });
         var leafEntity = db.Entities.Single(n => n.Id == leaf.Id);
 
-        bool? answer = null;
-        var ex = Record.Exception(() => answer = db.Entities.Select(n => n.Parent).Contains(leafEntity));
-        if (ex is null)
-            Assert.False(answer);
-        else
-            Assert.IsType<NativeTranslationNotSupportedException>(ex);
+        var answer = db.Entities.Select(n => n.Parent).Contains(leafEntity);
+        Assert.False(answer);
     }
 
     // A terminal Contains over an ARRAY-typed field: LINQ compares the item to each whole array (reference equality
     // for a List), whereas a query-dialect {Tags: value} match also matches element-wise — a document whose Tags
-    // CONTAINS a null would satisfy `Contains(null)`. Such a source must not be matched in the query dialect.
+    // CONTAINS a null would satisfy `Contains(null)`. Such a source must not be matched in the query dialect, so it is refused.
     [Fact]
-    public void Contains_null_over_array_field_projection_does_not_match_arrays_containing_null()
+    public void Contains_null_over_array_field_projection_is_refused()
     {
-        var collection = Seed(nameof(Contains_null_over_array_field_projection_does_not_match_arrays_containing_null));
+        var collection = Seed(nameof(Contains_null_over_array_field_projection_is_refused));
         collection.Seed(new Row { Id = ObjectId.GenerateNewId(), Name = "d", Value = 4, Tags = ["x", null] });
         using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
 
-        bool? answer = null;
-        var ex = Record.Exception(() => answer = db.Entities.Select(r => r.Tags).Contains(null));
-        if (ex is null)
-            Assert.False(answer); // no row's Tags array IS null
-        else
-            Assert.IsType<NativeTranslationNotSupportedException>(ex);
+        Assert.Throws<NativeTranslationNotSupportedException>(() => db.Entities.Select(r => r.Tags).Contains(null));
     }
 }

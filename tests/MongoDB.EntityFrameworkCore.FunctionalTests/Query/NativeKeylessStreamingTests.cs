@@ -70,11 +70,11 @@ public class NativeKeylessStreamingTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void A_keyless_entity_streams_and_matches_driver_linq()
+    public void A_keyless_entity_streams()
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = Db(mode, suffix);
             return db.Readings.OrderBy(r => r.Sensor).ToList().Select(r => $"{r.Sensor}:{r.Value}:{r.Count?.ToString() ?? "-"}").ToList();

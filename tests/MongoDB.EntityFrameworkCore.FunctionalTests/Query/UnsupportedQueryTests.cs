@@ -108,11 +108,11 @@ public sealed class UnsupportedQueriesTests(ReadOnlySampleGuidesFixture database
     // materialize a bare IGrouping; the exception type is the contract here, not the message.
     [Fact]
     public void GroupBy_cannot_be_translated()
-        => TestQueryProvider.AssertRefusal<InvalidOperationException>(() => _db.Planets.GroupBy(p => p.hasRings).ToList());
+        => Assert.Throws<NativeTranslationNotSupportedException>(() => _db.Planets.GroupBy(p => p.hasRings).ToList());
 
     [Fact]
     public void GroupBy_with_element_selector_cannot_be_translated()
-        => TestQueryProvider.AssertRefusal<InvalidOperationException>(() => _db.Planets.GroupBy(p => p.hasRings, p => p.name).ToList());
+        => Assert.Throws<NativeTranslationNotSupportedException>(() => _db.Planets.GroupBy(p => p.hasRings, p => p.name).ToList());
 
     public void Dispose()
         => _db.Dispose();

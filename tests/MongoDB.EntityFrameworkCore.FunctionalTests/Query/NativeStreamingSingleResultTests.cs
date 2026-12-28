@@ -93,7 +93,7 @@ public class NativeStreamingSingleResultTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedOrders();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode, OrderModel);
             return new List<string>
@@ -120,7 +120,7 @@ public class NativeStreamingSingleResultTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedOrders();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode, OrderModel);
             var scalar = db.Entities.AsNoTracking().OrderBy(o => o.Id).Select(o => o.Code).First();
@@ -163,7 +163,7 @@ public class NativeStreamingSingleResultTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedOrders();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode, OrderModel);
             var first = db.Entities.Single(o => o.Id == 1);

@@ -243,8 +243,7 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
 
     // EF applies a Take written BEFORE a join to the outer rows first. Orders 7 and 6 (highest ids) have no customer, so
     // `OrderByDescending(Id).Take(2).Join(...)` pages [7, 6] and the inner join drops both: the answer is empty. A native
-    // pipeline that pages AFTER the $lookup/$unwind would page the joined rows [5, 4] instead. NativeOnly may decline;
-    // what it must never do is answer with the wrong rows.
+    // pipeline that pages AFTER the $lookup/$unwind would page the joined rows [5, 4] instead.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -263,13 +262,7 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
         foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
             using var db = Create(names, mode);
-            try
-            {
-                Assert.Empty(Run(db));
-            }
-            catch (NativeTranslationNotSupportedException) when (mode == MongoQueryProvider.NativeOnly)
-            {
-            }
+            Assert.Empty(Run(db));
         }
     }
 
@@ -284,16 +277,10 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
         foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
             using var db = Create(names, mode);
-            try
-            {
-                Assert.Empty(
-                    db.Set<ReqOrd>().OrderBy(o => o.Id).Take(2)
-                        .Join(db.Set<Cust>().Where(c => c.Id == "B1"), o => o.CustId, c => c.Id, (o, c) => new { o, c })
-                        .AsNoTracking().AsEnumerable().Select(x => $"{x.o.Id}:{x.c.Id}").OrderBy(s => s).ToList());
-            }
-            catch (NativeTranslationNotSupportedException) when (mode == MongoQueryProvider.NativeOnly)
-            {
-            }
+            Assert.Empty(
+                db.Set<ReqOrd>().OrderBy(o => o.Id).Take(2)
+                    .Join(db.Set<Cust>().Where(c => c.Id == "B1"), o => o.CustId, c => c.Id, (o, c) => new { o, c })
+                    .AsNoTracking().AsEnumerable().Select(x => $"{x.o.Id}:{x.c.Id}").OrderBy(s => s).ToList());
         }
     }
 
@@ -316,13 +303,7 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
         foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
             using var db = Create(names, mode);
-            try
-            {
-                Assert.Equal(["1:A1", "2:A1"], Run(db));
-            }
-            catch (NativeTranslationNotSupportedException) when (mode == MongoQueryProvider.NativeOnly)
-            {
-            }
+            Assert.Equal(["1:A1", "2:A1"], Run(db));
         }
     }
 
@@ -338,16 +319,14 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
                 .OrderBy(s => s).ToList(),
             ["A1:1:s1,s2", "A1:2:", "B1:5:"]);
 
-    // Shapes the carried filter does NOT cover. Each must decline in NativeOnly and may never answer with unfiltered rows
-    // in the other modes: they either throw or return exactly the filtered rows.
+    // Shapes the carried filter does NOT cover must be refused, never answered with unfiltered rows.
 
     [Fact]
     public void Composite_anonymous_key_with_a_filtered_inner_declines_cleanly()
-        => AssertDeclinesNeverUnfiltered(
+        => AssertRefused(
             db => (from c in db.Set<Cust>()
                    join o in db.Set<Ord>().Where(o => o.Total < 500) on new { c.Id, Nm = c.Name } equals new { Id = o.CustId, Nm = o.Tag }
-                   select new { c, o }).AsNoTracking().AsEnumerable().Select(x => $"{x.c.Id}:{x.o.Id}").OrderBy(s => s).ToList(),
-            ["A1:1"]);
+                   select new { c, o }).AsNoTracking().AsEnumerable().Select(x => $"{x.c.Id}:{x.o.Id}").OrderBy(s => s).ToList());
 
     // A TPH-derived entity set (Set<Dog>()) must be narrowed by discriminator wherever it appears. Animals: Dogs Rex, Zed,
     // Fido, and the Cat Tom. Without the narrowing a Cat is materialized as a Dog (a crash, or, when only scalars are
@@ -413,46 +392,21 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
                 .Select(x => $"{x.c.Id}:{x.o.Id}:{x.o.Cust?.Region?.Label ?? "-"}").OrderBy(s => s).ToList(),
             ["A1:1:North", "A1:2:North", "B1:5:-"]);
 
-    private void AssertDeclinesNeverUnfiltered(Func<Ctx, List<string>> query, List<string> expected)
+    private void AssertRefused(Func<Ctx, List<string>> query)
     {
-        var names = Seed();
-
-        using (var nativeOnly = Create(names, MongoQueryProvider.NativeOnly))
-        {
-            Assert.Throws<NativeTranslationNotSupportedException>(() => query(nativeOnly));
-        }
-
-        foreach (var mode in new[] { MongoQueryProvider.Native })
-        {
-            using var db = Create(names, mode);
-            List<string>? rows = null;
-            try
-            {
-                rows = query(db);
-            }
-            catch (Exception)
-            {
-                // Refusing loudly is correct.
-            }
-
-            if (rows is not null)
-            {
-                Assert.True(expected.SequenceEqual(rows), $"{mode} returned [{string.Join(", ", rows)}], expected [{string.Join(", ", expected)}]");
-            }
-        }
+        using var db = Create(Seed(), MongoQueryProvider.NativeOnly);
+        Assert.Throws<NativeTranslationNotSupportedException>(() => query(db));
     }
 
-    // Declining pins: shapes outside "filter only". NativeOnly refuses; Native may fail or return the right rows, so the
-    // inner's ordering/paging/projection/dedup is never dropped silently.
+    // Declining pins: shapes outside "filter only", so the inner's ordering, paging or dedup is never dropped silently.
 
     [Fact]
     public void Inner_with_ordering_and_paging_declines_cleanly()
-        => AssertDeclinesNeverUnfiltered(
+        => AssertRefused(
             db => (from c in db.Set<Cust>()
                    join o in db.Set<Ord>().Where(o => o.Total < 500).OrderBy(o => o.Total).Take(1) on c.Id equals o.CustId
                    select new { c, o }).AsNoTracking().AsEnumerable()
-                .Select(x => $"{x.c.Id}:{x.o.Id}").OrderBy(s => s).ToList(),
-            ["A1:1"]);
+                .Select(x => $"{x.c.Id}:{x.o.Id}").OrderBy(s => s).ToList());
 
     [Fact]
     public void Inner_projection_over_a_filter_applies_the_filter()
@@ -467,12 +421,11 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
 
     [Fact]
     public void Inner_with_Distinct_declines_cleanly()
-        => AssertDeclinesNeverUnfiltered(
+        => AssertRefused(
             db => (from c in db.Set<Cust>()
                    join o in db.Set<Ord>().Where(o => o.Total < 500).Distinct() on c.Id equals o.CustId
                    select new { c, o }).AsNoTracking().AsEnumerable()
-                .Select(x => $"{x.c.Id}:{x.o.Id}").OrderBy(s => s).ToList(),
-            ["A1:1", "A1:2", "B1:5"]);
+                .Select(x => $"{x.c.Id}:{x.o.Id}").OrderBy(s => s).ToList());
 
     private Ctx Create(Names names, MongoQueryProvider mode)
     {

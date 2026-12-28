@@ -135,7 +135,7 @@ public class NativeStreamingHierarchyTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedAnimals();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode, AnimalModel);
             return db.Entities.AsNoTracking().OrderBy(a => a.Id).AsEnumerable().Select(Describe).ToList();
@@ -149,11 +149,11 @@ public class NativeStreamingHierarchyTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Derived_root_and_filtered_hierarchy_queries_match_driver_linq()
+    public void Derived_root_and_filtered_hierarchy_queries_return_the_right_rows()
     {
         var collection = SeedAnimals();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode, AnimalModel);
             var dogs = db.Entities.AsNoTracking().OfType<Dog>().OrderBy(a => a.Id).AsEnumerable().Select(Describe).ToList();
@@ -176,7 +176,7 @@ public class NativeStreamingHierarchyTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedAnimals();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode, AnimalModel);
             var animals = db.Entities.OrderBy(a => a.Id).ToList();
@@ -331,7 +331,7 @@ public class NativeStreamingHierarchyTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedVehicles();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode, VehicleModel);
             return db.Entities.AsNoTracking().OrderBy(v => v.Id).AsEnumerable().Select(Describe).ToList();
@@ -348,11 +348,11 @@ public class NativeStreamingHierarchyTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Derived_type_queries_with_owned_navigations_match_driver_linq()
+    public void Derived_type_queries_with_owned_navigations_return_the_right_rows()
     {
         var collection = SeedVehicles();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode, VehicleModel);
             var cars = db.Entities.AsNoTracking().OfType<Car>().OrderBy(v => v.Id).AsEnumerable().Select(Describe).ToList();
@@ -375,7 +375,7 @@ public class NativeStreamingHierarchyTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedVehicles();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode, VehicleModel);
             var vehicles = db.Entities.OrderBy(v => v.Id).ToList();
@@ -393,8 +393,11 @@ public class NativeStreamingHierarchyTests(TemporaryDatabaseFixture database)
         });
 
         Assert.Equal(
-            ["engines=2", "wheels=3", "beds=1", "spoilers=1", "makers=1", "plates=1", "unchanged=True"],
-            results.Take(7).ToList());
+            [
+                "engines=2", "wheels=3", "beds=1", "spoilers=1", "makers=1", "plates=1", "unchanged=True",
+                "Car:1:mini:A1:3:90:UK:14/15,Truck:2:hauler:-:7.5:4.5,SportsCar:3:zoom:-:2:400:-:19:wing,Car:4:bare:-:5:-:-:"
+            ],
+            results);
     }
 
     [Fact]
@@ -465,7 +468,7 @@ public class NativeStreamingHierarchyTests(TemporaryDatabaseFixture database)
             seed.SaveChanges();
         }
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode, FruitModel);
             return db.Entities.AsNoTracking().OrderBy(f => f.Id).AsEnumerable()
@@ -511,7 +514,7 @@ public class NativeStreamingHierarchyTests(TemporaryDatabaseFixture database)
             seed.SaveChanges();
         }
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode, ShapeModel);
             return db.Entities.AsNoTracking().OrderBy(s => s.Id).AsEnumerable()

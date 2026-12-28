@@ -30,8 +30,8 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// Native string operators over a null or missing receiver answer what EF answers: a member-style call on a null
 /// receiver propagates null (<c>S.Substring(0, 1)</c>, <c>S.Length</c>, <c>S.IndexOf("b")</c> are null), and
 /// string concatenation treats a null operand as <c>""</c>. On the server, <c>$substrCP</c> answers <c>""</c>,
-/// <c>$strLenCP</c> is an error and <c>$concat</c> answers null, so the renderer null-guards them. NativeOnly
-/// against a hand oracle: driver-LINQ answers the server's values, and C# throws on the null receiver.
+/// <c>$strLenCP</c> is an error and <c>$concat</c> answers null, so the renderer null-guards them. C#
+/// throws on the null receiver, so the expected values are written by hand.
 /// </summary>
 /// <remarks>
 /// Rows: <c>null</c> (S stored as BSON null), <c>missing</c> (no S element), <c>value</c> (S = "Abc"). Results are
@@ -187,12 +187,12 @@ public class NativeStringNullPropagationTests(TemporaryDatabaseFixture database)
     public void Non_nullable_IndexOf_pushed_list_throws_on_null()
         => AssertThrowsOnNull(db => db.Entities.GroupBy(x => x.Label).Select(g => new { g.Key, L = g.Select(x => x.S!.IndexOf("b")).ToList() }).ToList());
 
-    // A declined Length leaf beside a client-side case mapping (no driver-LINQ push-down) is read from the whole
+    // A declined Length leaf beside a client-side case mapping is read from the whole
     // document: correct for a value, and loud (like EF) for a null.
     [Fact]
     public void Declined_Length_beside_a_case_mapping_is_computed_client_side()
     {
-        using var db = CreateContext(Seed(nameof(Declined_Length_beside_a_case_mapping_is_computed_client_side)), MongoQueryProvider.Native);
+        using var db = CreateContext(Seed(nameof(Declined_Length_beside_a_case_mapping_is_computed_client_side)), MongoQueryProvider.NativeOnly);
         Assert.Equal(
             ["ABC:3"],
             db.Entities.Where(x => x.Label == "value").Select(x => new { U = x.S!.ToUpper(), L = x.S!.Length }).AsEnumerable()
@@ -204,7 +204,7 @@ public class NativeStringNullPropagationTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Declined_computed_Length_beside_a_case_mapping_is_computed_client_side()
     {
-        using var db = CreateContext(Seed(nameof(Declined_computed_Length_beside_a_case_mapping_is_computed_client_side)), MongoQueryProvider.Native);
+        using var db = CreateContext(Seed(nameof(Declined_computed_Length_beside_a_case_mapping_is_computed_client_side)), MongoQueryProvider.NativeOnly);
         Assert.Equal(
             ["ABC:3:4"],
             db.Entities.Where(x => x.Label == "value").Select(x => new { U = x.S!.ToUpper(), T = x.S!.Trim().Length, P = x.S!.Length + 1 })
@@ -299,15 +299,12 @@ public class NativeStringNullPropagationTests(TemporaryDatabaseFixture database)
         Assert.Equal([3], db.Entities.GroupBy(x => x.Label != "").Select(g => g.Max(x => x.S == null ? 0 : x.S.Length)).ToList());
     }
 
-    // Beside a client-side case mapping the projection is read from whole documents in both modes, and a leaf computing
-    // a Length is re-evaluated client-side as written. The released driver-LINQ provider (v10.0.4) answers the null and
-    // value rows the same, and fails the missing row on the server ($eq: [missing, null] is false).
-    [Theory]
-    [InlineData(nameof(MongoQueryProvider.DriverLinq))]
-    [InlineData(nameof(MongoQueryProvider.Native))]
-    public void Null_guarded_Length_beside_a_case_mapping_stays_correct(string mode)
+    // Beside a client-side case mapping the projection is read from whole documents, and a leaf computing
+    // a Length is re-evaluated client-side as written.
+    [Fact]
+    public void Null_guarded_Length_beside_a_case_mapping_stays_correct()
     {
-        using var db = CreateContext(Seed(nameof(Null_guarded_Length_beside_a_case_mapping_stays_correct) + mode), Enum.Parse<MongoQueryProvider>(mode));
+        using var db = CreateContext(Seed(nameof(Null_guarded_Length_beside_a_case_mapping_stays_correct)), MongoQueryProvider.NativeOnly);
         Assert.Equal(
             ["missing::-1", "null::-1", "value:ABC:3"],
             db.Entities.OrderBy(x => x.Label).Select(x => new { x.Label, U = x.S!.ToUpper(), L = x.S == null ? -1 : x.S.Length })
@@ -318,12 +315,10 @@ public class NativeStringNullPropagationTests(TemporaryDatabaseFixture database)
                 .AsEnumerable().Select(x => x.Label + ":" + x.U + ":" + x.L).ToList());
     }
 
-    [Theory]
-    [InlineData(nameof(MongoQueryProvider.DriverLinq))]
-    [InlineData(nameof(MongoQueryProvider.Native))]
-    public void Coalesced_Length_beside_a_case_mapping_is_computed_client_side(string mode)
+    [Fact]
+    public void Coalesced_Length_beside_a_case_mapping_is_computed_client_side()
     {
-        using var db = CreateContext(Seed(nameof(Coalesced_Length_beside_a_case_mapping_is_computed_client_side) + mode), Enum.Parse<MongoQueryProvider>(mode));
+        using var db = CreateContext(Seed(nameof(Coalesced_Length_beside_a_case_mapping_is_computed_client_side)), MongoQueryProvider.NativeOnly);
         Assert.Equal(
             ["missing::0", "null::0", "value:ABC:3"],
             db.Entities.OrderBy(x => x.Label).Select(x => new { x.Label, U = x.S!.ToUpper(), L = (x.S ?? "").Length })
@@ -332,12 +327,10 @@ public class NativeStringNullPropagationTests(TemporaryDatabaseFixture database)
 
     // A nullable cast answers null when a document read its operand null-propagates from is null, wherever the cast sits:
     // around the member's binding, inside the leaf, or over a string operator whose receiver is the null read.
-    [Theory]
-    [InlineData(nameof(MongoQueryProvider.DriverLinq))]
-    [InlineData(nameof(MongoQueryProvider.Native))]
-    public void Nullable_cast_Length_beside_a_case_mapping_is_null_when_a_read_is_null(string mode)
+    [Fact]
+    public void Nullable_cast_Length_beside_a_case_mapping_is_null_when_a_read_is_null()
     {
-        using var db = CreateContext(SeedWithIndependentNulls(nameof(Nullable_cast_Length_beside_a_case_mapping_is_null_when_a_read_is_null) + mode), Enum.Parse<MongoQueryProvider>(mode));
+        using var db = CreateContext(SeedWithIndependentNulls(nameof(Nullable_cast_Length_beside_a_case_mapping_is_null_when_a_read_is_null)), MongoQueryProvider.NativeOnly);
         // Rows: missing, null, sNull (S null, T "b"), tNull (S "Abc", T null), value (S "Abc", T "b").
         Assert.Equal(
             ["missing:<null>", "null:<null>", "sNull:<null>", "tNull:<null>", "value:4"],
@@ -371,12 +364,10 @@ public class NativeStringNullPropagationTests(TemporaryDatabaseFixture database)
     }
 
     // Each operand of a computed Length leaf read from whole documents must read its own value, not the last one bound.
-    [Theory]
-    [InlineData(nameof(MongoQueryProvider.DriverLinq))]
-    [InlineData(nameof(MongoQueryProvider.Native))]
-    public void Computed_Length_leaf_read_from_whole_documents_reads_every_operand(string mode)
+    [Fact]
+    public void Computed_Length_leaf_read_from_whole_documents_reads_every_operand()
     {
-        using var db = CreateContext(Seed(nameof(Computed_Length_leaf_read_from_whole_documents_reads_every_operand) + mode), Enum.Parse<MongoQueryProvider>(mode));
+        using var db = CreateContext(Seed(nameof(Computed_Length_leaf_read_from_whole_documents_reads_every_operand)), MongoQueryProvider.NativeOnly);
         var value = db.Entities.Where(x => x.Label == "value");
         Assert.Equal(
             ["ABC:3:3:6"],
@@ -406,12 +397,10 @@ public class NativeStringNullPropagationTests(TemporaryDatabaseFixture database)
         => AssertGuardedLengthThrowsOnUnguardedNull(
             q => q.Select(x => x.S == null && x.T == null ? -1 : x.S!.Length).ToList(), [-1, -1, 3]);
 
-    [Theory]
-    [InlineData(nameof(MongoQueryProvider.DriverLinq))]
-    [InlineData(nameof(MongoQueryProvider.Native))]
-    public void Nullable_Length_beside_a_case_mapping_is_null_for_null_and_missing(string mode)
+    [Fact]
+    public void Nullable_Length_beside_a_case_mapping_is_null_for_null_and_missing()
     {
-        using var db = CreateContext(Seed(nameof(Nullable_Length_beside_a_case_mapping_is_null_for_null_and_missing) + mode), Enum.Parse<MongoQueryProvider>(mode));
+        using var db = CreateContext(Seed(nameof(Nullable_Length_beside_a_case_mapping_is_null_for_null_and_missing)), MongoQueryProvider.NativeOnly);
         Assert.Equal(
             ["missing::<null>", "null::<null>", "value:ABC:3"],
             db.Entities.OrderBy(x => x.Label).Select(x => new { x.Label, U = x.S!.ToUpper(), L = (int?)x.S!.Length })
@@ -438,24 +427,19 @@ public class NativeStringNullPropagationTests(TemporaryDatabaseFixture database)
                 .Select(x => x.Key + ":" + x.T).OrderBy(x => x, StringComparer.Ordinal).ToList());
     }
 
-    // NativeOnly and Native both run the native pipeline. Over the seed's null and missing rows the value is read as
-    // T? and throws EF's own exception; over the value row alone it reads exactly `valueRow`. No driver-LINQ oracle:
-    // its unguarded $strLenCP/$indexOfCP fails server-side on the null row.
+    // Over the seed's null and missing rows the value is read as T? and throws EF's own exception; over the value row
+    // alone it reads exactly `valueRow`.
     private void AssertThrowsOnNullOrMissing<T>(
         Func<IQueryable<Row>, List<T>> query, T[] valueRow, [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
-        var collection = Seed(name);
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
+        using var db = CreateContext(Seed(name), MongoQueryProvider.NativeOnly);
+        foreach (var label in new[] { "null", "missing" })
         {
-            using var db = CreateContext(collection, mode);
-            foreach (var label in new[] { "null", "missing" })
-            {
-                var exception = Assert.Throws<InvalidOperationException>(() => query(db.Entities.Where(x => x.Label == label)));
-                NullableValueMessage.AssertIs(exception.Message);
-            }
-
-            Assert.Equal(valueRow, query(db.Entities.Where(x => x.Label == "value")));
+            var exception = Assert.Throws<InvalidOperationException>(() => query(db.Entities.Where(x => x.Label == label)));
+            NullableValueMessage.AssertIs(exception.Message);
         }
+
+        Assert.Equal(valueRow, query(db.Entities.Where(x => x.Label == "value")));
     }
 
     // A conditional whose guard doesn't prove S non-null: exact values over the plain seed (in Label order), EF's

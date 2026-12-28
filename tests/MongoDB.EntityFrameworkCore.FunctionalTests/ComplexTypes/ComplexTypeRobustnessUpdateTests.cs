@@ -75,7 +75,7 @@ public class ComplexTypeRobustnessUpdateTests(TemporaryDatabaseFixture database)
     private static SingleEntityDbContext<T> Context<T>(
         TestCollection<T> collection,
         Action<ModelBuilder> configure,
-        MongoQueryProvider mode = MongoQueryProvider.Native,
+        MongoQueryProvider mode = MongoQueryProvider.NativeOnly,
         QueryTrackingBehavior tracking = QueryTrackingBehavior.TrackAll)
         where T : class
         => SingleEntityDbContext.Create(collection, configure, null, b =>
@@ -121,7 +121,7 @@ public class ComplexTypeRobustnessUpdateTests(TemporaryDatabaseFixture database)
         var results = new Dictionary<QueryTrackingBehavior, List<string>>();
         foreach (var tracking in new[] { QueryTrackingBehavior.TrackAll, QueryTrackingBehavior.NoTracking, QueryTrackingBehavior.NoTrackingWithIdentityResolution })
         {
-            foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+            foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
             {
                 using var db = Context(collection, ConfigurePerson, mode, tracking);
                 var rows = db.Entities.OrderBy(p => p.Name).ToList().Select(Fmt).ToList();
@@ -298,7 +298,7 @@ public class ComplexTypeRobustnessUpdateTests(TemporaryDatabaseFixture database)
 
     // One options instance (one internal service provider: one BsonSerializerFactory singleton, one compiled-query
     // cache) shared by both context types, so the caches are shared and only model identity separates the two.
-    private DbContextOptions SharedOptions(MongoQueryProvider mode = MongoQueryProvider.Native, bool keyByCollection = false)
+    private DbContextOptions SharedOptions(MongoQueryProvider mode = MongoQueryProvider.NativeOnly, bool keyByCollection = false)
     {
         var builder = new DbContextOptionsBuilder()
             .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
@@ -320,15 +320,11 @@ public class ComplexTypeRobustnessUpdateTests(TemporaryDatabaseFixture database)
             => (context.GetType(), context switch { NamesA a => a.CollectionName, NamesB b => b.CollectionName, _ => null }, designTime);
     }
 
-    // The serializer caches (BsonSerializerFactory._complexTypeSerializersCache / _complexPropertySerializersCache) are
-    // used by the driver-LINQ path (queries and the bulk bridge), never by the native translator: so the interleaved
-    // two-model test above, which runs natively, cannot see a cache keyed by something weaker than the complex type
-    // (e.g. CLR type + property name). Here every query and a bulk update run on driver-LINQ, interleaved so that each
-    // model's lookups find the other model's entries first.
+    // Queries and a bulk update interleaved across two models, so that anything cached per complex type is populated by the
+    // other model first.
     [Theory]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     [InlineData(MongoQueryProvider.Native)]
-    public void Two_context_types_with_different_element_names_query_and_bulk_update_through_their_own_serializers(MongoQueryProvider mode)
+    public void Two_context_types_with_different_element_names_query_and_bulk_update_through_their_own_names(MongoQueryProvider mode)
     {
         var collectionA = Collection<Person>("CacheA" + mode);
         var collectionB = Collection<Person>("CacheB" + mode);
@@ -456,10 +452,8 @@ public class ComplexTypeRobustnessUpdateTests(TemporaryDatabaseFixture database)
             => (context.GetType(), ((FlaggedContext)context).Alt, designTime);
     }
 
-    // DriverLinq too: only that path reads through the complex serializer caches (see the two-context theory above).
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Same_context_type_with_two_cached_models_keeps_their_element_names_apart_under_concurrency(MongoQueryProvider mode)
     {
         var collection = Collection<Person>(nameof(Same_context_type_with_two_cached_models_keeps_their_element_names_apart_under_concurrency) + mode);
@@ -491,17 +485,12 @@ public class ComplexTypeRobustnessUpdateTests(TemporaryDatabaseFixture database)
                     errors.Enqueue($"{i}: [{string.Join(",", mine)}]");
                 }
 
-                // A captured complex comparand (member-wise equality parameter) re-evaluated per execution. Native only:
-                // driver-LINQ refuses a whole complex value comparison; the leaf filter below goes through the
-                // serializer caches instead.
-                if (mode != MongoQueryProvider.DriverLinq)
+                // A captured complex comparand (member-wise equality parameter) re-evaluated per execution.
+                var probe = A(city, i, i);
+                var matched = db.People.AsNoTracking().Where(p => p.Home == probe).Select(p => p.Name).ToList();
+                if (matched.Count != 1 || matched[0] != "p" + i)
                 {
-                    var probe = A(city, i, i);
-                    var matched = db.People.AsNoTracking().Where(p => p.Home == probe).Select(p => p.Name).ToList();
-                    if (matched.Count != 1 || matched[0] != "p" + i)
-                    {
-                        errors.Enqueue($"{i} equality: [{string.Join(",", matched)}]");
-                    }
+                    errors.Enqueue($"{i} equality: [{string.Join(",", matched)}]");
                 }
 
                 var byLeaf = db.People.AsNoTracking().Where(p => p.Home.City == city).Select(p => p.Name).ToList();

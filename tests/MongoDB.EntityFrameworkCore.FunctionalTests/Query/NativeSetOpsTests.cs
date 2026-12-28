@@ -31,10 +31,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// Native set operations. <c>Union</c>/<c>Concat</c> lower to <c>$unionWith</c> (<c>Union</c> also dedups via
 /// <c>$group{_id:"$$ROOT"}</c> + <c>$replaceRoot</c>); <c>Intersect</c>/<c>Except</c> lower to a source-tagging
-/// <c>$unionWith</c> pipeline. Out-of-scope <c>Union</c>/<c>Concat</c> shapes fall back (correct under
-/// <see cref="MongoQueryProvider.Native"/>, <see cref="NativeTranslationNotSupportedException"/> under
-/// <see cref="MongoQueryProvider.NativeOnly"/>). <c>Intersect</c>/<c>Except</c> have no driver-LINQ fallback, so
-/// out-of-scope shapes hard-fail in every mode and results are checked against in-memory LINQ.
+/// <c>$unionWith</c> pipeline. Out-of-scope shapes are refused with <see cref="NativeTranslationNotSupportedException"/>.
 /// </summary>
 public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -169,8 +166,7 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
         Assert.Contains("$replaceRoot", mql);
     }
 
-    // Intersect/Except correctness: no driver-LINQ oracle, so results are checked against in-memory LINQ. The set op
-    // must stay terminal (the driver can't do Intersect/Except), so sort the materialized list.
+    // Intersect/Except correctness. The set op stays terminal here, so sort the materialized list.
 
     [Fact]
     public void Intersect_disjoint_operands_yields_empty()
@@ -219,7 +215,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     }
 
     // A bare projected operand is admitted like a wrapped one (array-leaf dedup-key hazard: HasArrayProjectionLeaf).
-    // DriverLinq still hard-fails: the driver has no Intersect/Except translation.
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.NativeOnly)]
@@ -230,16 +225,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
         var result = db.Entities.Where(i => i.Value <= 3).Select(i => i.Value)
             .Intersect(db.Entities.Where(i => i.Value >= 3).Select(i => i.Value)).ToList();
         Assert.Equal([3], result.OrderBy(v => v));
-    }
-
-    [Fact]
-    public void Bare_scalar_operand_intersect_still_hard_fails_under_explicit_driver_linq()
-    {
-        var collection = SeedCollection(nameof(Bare_scalar_operand_intersect_still_hard_fails_under_explicit_driver_linq));
-        using var db = Make(collection, MongoQueryProvider.DriverLinq);
-        Assert.ThrowsAny<Exception>(() =>
-            db.Entities.Where(i => i.Value <= 3).Select(i => i.Value)
-                .Intersect(db.Entities.Where(i => i.Value >= 3).Select(i => i.Value)).ToList());
     }
 
     [Fact]
@@ -277,13 +262,12 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     }
 
     // A Take before the reducer means two consecutive $limit stages, which compose correctly (monotonic
-    // narrowing). Union has a driver-LINQ baseline, so assert Native == DriverLinq.
+    // narrowing).
     [Fact]
     public void First_after_union_with_preceding_take_goes_native()
     {
         var collection = SeedCollection(nameof(First_after_union_with_preceding_take_goes_native));
         using var nativeOnlyDb = Make(collection, MongoQueryProvider.NativeOnly);
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq);
 
         // Union({1,2,3},{3,4,5}) deduped = {1,2,3,4,5}; ordered, Take(4) = {1,2,3,4}; First = 1.
         int Run(SingleEntityDbContext<Item> db) =>
@@ -292,11 +276,9 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
 
         var native = Run(nativeOnlyDb);
         Assert.Equal(1, native);
-        Assert.Equal(Run(driverDb), native);
     }
 
-    // Skip alone (no preceding Take) after Intersect. No driver-LINQ oracle, so assert the expected result
-    // under NativeOnly.
+    // Skip alone (no preceding Take) after Intersect.
     [Fact]
     public void Intersect_then_Skip_goes_native()
     {
@@ -370,11 +352,10 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     }
 
     [Fact]
-    public void Union_matches_baseline()
+    public void Union_returns_the_deduplicated_values()
     {
-        var collection = SeedCollection(nameof(Union_matches_baseline));
-        using var nativeDb = Make(collection, MongoQueryProvider.Native);
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq);
+        var collection = SeedCollection(nameof(Union_returns_the_deduplicated_values));
+        using var nativeDb = Make(collection, MongoQueryProvider.NativeOnly);
 
         List<int> Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).Union(db.Entities.Where(i => i.Value >= 3))
@@ -382,15 +363,13 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
 
         var native = Run(nativeDb);
         Assert.Equal([1, 2, 3, 4, 5], native);
-        Assert.Equal(Run(driverDb), native);
     }
 
     [Fact]
-    public void Concat_matches_baseline()
+    public void Concat_keeps_the_duplicate_value()
     {
-        var collection = SeedCollection(nameof(Concat_matches_baseline));
-        using var nativeDb = Make(collection, MongoQueryProvider.Native);
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq);
+        var collection = SeedCollection(nameof(Concat_keeps_the_duplicate_value));
+        using var nativeDb = Make(collection, MongoQueryProvider.NativeOnly);
 
         List<int> Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).Concat(db.Entities.Where(i => i.Value >= 3))
@@ -398,10 +377,7 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
 
         var native = Run(nativeDb);
         Assert.Equal([1, 2, 3, 3, 4, 5], native);
-        Assert.Equal(Run(driverDb), native);
     }
-
-    // Graceful fallback: out-of-scope Union/Concat shapes throw under NativeOnly but return correct results under Native.
 
     [Fact]
     public void Projected_operand_union_bare_goes_native()
@@ -414,11 +390,10 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
         Assert.Equal(5, result.Count); // {One,Two,Three} ∪ {Three,Four,Five} = 5 distinct Names
     }
 
-    // No mismatched-entity-type fallback test: EF rejects incompatible Union/Concat sources during preprocessing, so
+    // No mismatched-entity-type test: EF rejects incompatible Union/Concat sources during preprocessing, so
     // TryTranslateSetOperation's EntityType check is defense in depth only.
 
-    // A different-collection projected Union goes native, bypassing the driver-LINQ bridge (whose cross-DbSet guard
-    // would throw). No driver oracle, so assert the exact expected set.
+    // A projected Union across two collections goes native.
     [Fact]
     public void Different_collection_projected_operand_union_goes_native()
     {
@@ -474,7 +449,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
         var lo = 2;
         var hi = 4;
         using var nativeOnlyDb = Make(collection, MongoQueryProvider.NativeOnly);
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq);
 
         List<string> Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= lo).Select(i => new { i.Name })
@@ -483,8 +457,7 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
                 .Select(x => x.Name).OrderBy(n => n).ToList();
 
         var native = Run(nativeOnlyDb);
-        Assert.Equal(4, native.Count); // Value<=2 (One,Two) U Value>=4 (Four,Five) = 4 distinct
-        Assert.Equal(Run(driverDb), native);
+        Assert.Equal(["Five", "Four", "One", "Two"], native); // Value<=2 (One,Two) U Value>=4 (Four,Five)
     }
 
     public class Left { public ObjectId Id { get; set; } public string Name { get; set; } = ""; }
@@ -646,11 +619,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
         Assert.Equal(["a1", "a2"], native.Single(i => i.Value == 1).Details.Select(d => d.Text).Order());
         Assert.Equal(["b1"], native.Single(i => i.Value == 2).Details.Select(d => d.Text));
         Assert.Empty(native.Single(i => i.Value == 3).Details);
-
-        var driver = Run(MongoQueryProvider.DriverLinq);
-        Assert.Equal(
-            driver.Select(i => (i.Value, string.Join(",", i.Details.Select(d => d.Text).Order()))),
-            native.Select(i => (i.Value, string.Join(",", i.Details.Select(d => d.Text).Order()))));
     }
 
     [Fact]
@@ -707,7 +675,7 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     [Fact]
     public void Intersect_with_collection_include_goes_native()
     {
-        // Intersect/Except use the source-tagging pipeline and have no driver-LINQ oracle; the asymmetric
+        // Intersect/Except use the source-tagging pipeline; the asymmetric
         // detail counts prove each surviving row got its own children.
         var (itemsName, detailsName) = SeedLinked(nameof(Intersect_with_collection_include_goes_native));
 
@@ -737,28 +705,17 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     }
 
     [Fact]
-    public void Reference_include_after_union_still_falls_back()
+    public void Reference_include_after_union_is_refused()
     {
-        // Only the collection-Include branch is relaxed. A reference Include is declined earlier
-        // (TryConfirmReferenceInclude's HasTerminalOperator conjunct), so it must still fall back.
-        var (itemsName, detailsName) = SeedLinked(nameof(Reference_include_after_union_still_falls_back));
+        // Only the collection Include composes with a set operation. A reference Include is declined earlier
+        // (TryConfirmReferenceInclude's HasTerminalOperator conjunct).
+        var (itemsName, detailsName) = SeedLinked(nameof(Reference_include_after_union_is_refused));
 
-        using (var nativeOnlyDb = new LinkedItemDbContext(database, itemsName, detailsName, MongoQueryProvider.NativeOnly))
-        {
-            Assert.Throws<NativeTranslationNotSupportedException>(() =>
-                nativeOnlyDb.Details.Where(d => d.Text == "a1").Include(d => d.Item)
-                    .Union(nativeOnlyDb.Details.Where(d => d.Text == "b1").Include(d => d.Item))
-                    .ToList());
-        }
-
-        using var nativeDb = new LinkedItemDbContext(database, itemsName, detailsName, MongoQueryProvider.Native);
-        var result = nativeDb.Details.Where(d => d.Text == "a1").Include(d => d.Item)
-            .Union(nativeDb.Details.Where(d => d.Text == "b1").Include(d => d.Item))
-            .OrderBy(d => d.Text)
-            .ToList();
-
-        Assert.Equal(["a1", "b1"], result.Select(d => d.Text));
-        Assert.Equal([1, 2], result.Select(d => d.Item!.Value));
+        using var db = new LinkedItemDbContext(database, itemsName, detailsName, MongoQueryProvider.NativeOnly);
+        Assert.Throws<NativeTranslationNotSupportedException>(() =>
+            db.Details.Where(d => d.Text == "a1").Include(d => d.Item)
+                .Union(db.Details.Where(d => d.Text == "b1").Include(d => d.Item))
+                .ToList());
     }
 
     [Fact]
@@ -812,9 +769,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
         var native = Run(MongoQueryProvider.NativeOnly); // NativeOnly succeeding is the "went native" signal
 
         Assert.Equal([0, 1, 2, 8], native.Order());
-
-        var driver = Run(MongoQueryProvider.DriverLinq);
-        Assert.Equal(driver.Order(), native.Order());
     }
 
     [Fact]
@@ -836,10 +790,9 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
         var native = Run(MongoQueryProvider.NativeOnly);
 
         Assert.Equal([2, 3, 4, 5, 6, 8], native);
-        Assert.Equal(Run(MongoQueryProvider.DriverLinq), native);
     }
 
-    // Composition seams: every operator after a Union/Concat must go native correctly or fall back. Every
+    // Composition seams: every operator after a Union/Concat must go native correctly or be refused. Every
     // post-terminal entry point must gate on HasTerminalOperator, or a post-union operator resolves against the base
     // entity and emits a pre-$unionWith stage.
 
@@ -848,7 +801,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     {
         var collection = SeedCollection(nameof(Where_after_union_goes_native));
         using var nativeOnlyDb = Make(collection, MongoQueryProvider.NativeOnly);
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq);
 
         List<int> Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).Union(db.Entities.Where(i => i.Value >= 3))
@@ -857,7 +809,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
 
         var native = Run(nativeOnlyDb);
         Assert.Equal([2, 3, 4, 5], native);
-        Assert.Equal(Run(driverDb), native);
     }
 
     [Fact]
@@ -865,7 +816,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     {
         var collection = SeedCollection(nameof(OrderBy_after_union_goes_native));
         using var nativeOnlyDb = Make(collection, MongoQueryProvider.NativeOnly);
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq);
 
         List<int> Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).Union(db.Entities.Where(i => i.Value >= 3))
@@ -874,7 +824,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
 
         var native = Run(nativeOnlyDb);
         Assert.Equal([1, 2, 3, 4, 5], native); // already sorted by the native $sort, no in-memory re-sort
-        Assert.Equal(Run(driverDb), native);
     }
 
     // Paging the combined ordered stream differs from paging source1.
@@ -883,7 +832,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     {
         var collection = SeedCollection(nameof(Paging_after_union_goes_native));
         using var nativeOnlyDb = Make(collection, MongoQueryProvider.NativeOnly);
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq);
 
         // Union = {1,2,3,4,5} ordered; Skip(1).Take(2) = {2,3}. Paging source1 would also give {2,3}; the Count test below discriminates.
         List<int> Run(SingleEntityDbContext<Item> db) =>
@@ -893,7 +841,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
 
         var native = Run(nativeOnlyDb);
         Assert.Equal([2, 3], native);
-        Assert.Equal(Run(driverDb), native);
     }
 
     [Fact]
@@ -901,14 +848,12 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     {
         var collection = SeedCollection(nameof(Count_after_union_goes_native));
         using var nativeOnlyDb = Make(collection, MongoQueryProvider.NativeOnly);
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq);
 
         int Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).Union(db.Entities.Where(i => i.Value >= 3)).Count();
 
         var native = Run(nativeOnlyDb);
         Assert.Equal(5, native); // {1,2,3} U {3,4,5} deduped
-        Assert.Equal(Run(driverDb), native);
     }
 
     [Fact]
@@ -925,14 +870,12 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     {
         var collection = SeedCollection(nameof(Count_with_predicate_after_union_goes_native));
         using var nativeOnlyDb = Make(collection, MongoQueryProvider.NativeOnly);
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq);
 
         int Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).Union(db.Entities.Where(i => i.Value >= 3)).Count(i => i.Value >= 3);
 
         var native = Run(nativeOnlyDb);
         Assert.Equal(3, native); // {1,2,3,4,5}, Value>=3 → {3,4,5}
-        Assert.Equal(Run(driverDb), native);
     }
 
     [Fact]
@@ -940,7 +883,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     {
         var collection = SeedCollection(nameof(First_after_union_ordered_goes_native));
         using var nativeOnlyDb = Make(collection, MongoQueryProvider.NativeOnly);
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq);
 
         int Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).Union(db.Entities.Where(i => i.Value >= 3))
@@ -948,7 +890,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
 
         var native = Run(nativeOnlyDb);
         Assert.Equal(1, native);
-        Assert.Equal(Run(driverDb), native);
     }
 
     [Fact]
@@ -982,7 +923,7 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     }
 
     // OfType after a Union: its discriminator conjunct would land in the outer Predicate (a pre-$unionWith $match),
-    // leaving the operand unfiltered so base rows leak in. It must fall back.
+    // leaving the operand unfiltered so base rows leak in. It must be refused.
 
     private class SetOpBase
     {
@@ -1026,30 +967,21 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     }
 
     [Fact]
-    public void OfType_after_union_falls_back()
+    public void OfType_after_union_is_refused()
     {
         var collection = database.NewCollection<SetOpBase>();
-        SeedSetOpTphData(MakeTph(collection, MongoQueryProvider.Native));
+        SeedSetOpTphData(MakeTph(collection, MongoQueryProvider.NativeOnly));
 
-        using (var nativeOnlyDb = MakeTph(collection, MongoQueryProvider.NativeOnly))
-        {
-            Assert.Throws<NativeTranslationNotSupportedException>(() =>
-                nativeOnlyDb.Entities.Union(nativeOnlyDb.Entities).OfType<SetOpDerived>().ToList());
-        }
-
-        using var nativeDb = MakeTph(collection, MongoQueryProvider.Native);
-        var result = nativeDb.Entities.Union(nativeDb.Entities).OfType<SetOpDerived>().ToList();
-
-        Assert.Equal(2, result.Count);
-        Assert.All(result, e => Assert.IsType<SetOpDerived>(e));
+        using var db = MakeTph(collection, MongoQueryProvider.NativeOnly);
+        Assert.Throws<NativeTranslationNotSupportedException>(() =>
+            db.Entities.Union(db.Entities).OfType<SetOpDerived>().ToList());
     }
 
     [Fact]
-    public void Select_after_union_goes_native_parity()
+    public void Select_of_a_member_into_an_anonymous_type_after_union_goes_native()
     {
-        var collection = SeedCollection(nameof(Select_after_union_goes_native_parity));
+        var collection = SeedCollection(nameof(Select_of_a_member_into_an_anonymous_type_after_union_goes_native));
         using var nativeOnlyDb = Make(collection, MongoQueryProvider.NativeOnly);
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq);
 
         List<string> Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).Union(db.Entities.Where(i => i.Value >= 3))
@@ -1057,8 +989,7 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
                 .ToList().Select(x => x.Name).OrderBy(n => n).ToList();
 
         var native = Run(nativeOnlyDb);
-        Assert.Equal(5, native.Count); // 5 distinct entities → 5 projected rows
-        Assert.Equal(Run(driverDb), native);
+        Assert.Equal(["Five", "Four", "One", "Three", "Two"], native); // 5 distinct entities → 5 projected rows
     }
 
     // A trailing Distinct after a whole-entity set op's trailing projection (OperandsProjected == false) must go
@@ -1093,11 +1024,10 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     }
 
     [Fact]
-    public void Distinct_operand_union_matches_driver_linq()
+    public void Distinct_operand_union_under_Native_returns_the_deduplicated_names()
     {
-        var collection = SeedCollection(nameof(Distinct_operand_union_matches_driver_linq));
+        var collection = SeedCollection(nameof(Distinct_operand_union_under_Native_returns_the_deduplicated_names));
         using var nativeDb = Make(collection, MongoQueryProvider.Native);
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq);
 
         List<string> Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).Select(i => new { i.Name }).Distinct()
@@ -1106,7 +1036,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
 
         var native = Run(nativeDb);
         Assert.Equal(new[] { "Five", "Four", "One", "Three", "Two" }, native);
-        Assert.Equal(Run(driverDb), native);
     }
 
     [Fact]
@@ -1142,11 +1071,10 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     }
 
     [Fact]
-    public void GroupBy_select_operand_union_matches_driver_linq()
+    public void GroupBy_select_operand_union_under_Native_returns_the_combined_groups()
     {
-        var collection = SeedCollection(nameof(GroupBy_select_operand_union_matches_driver_linq));
+        var collection = SeedCollection(nameof(GroupBy_select_operand_union_under_Native_returns_the_combined_groups));
         using var nativeDb = Make(collection, MongoQueryProvider.Native);
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq);
 
         List<(int Key, int Count)> Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).GroupBy(i => i.Value)
@@ -1157,93 +1085,58 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
 
         var native = Run(nativeDb);
         Assert.Equal(new[] { (1, 1), (2, 1), (3, 1), (4, 1), (5, 1) }, native);
-        Assert.Equal(Run(driverDb), native);
     }
 
     // An operand carrying GroupPagingOps/GroupHavingPredicate/GroupOrderOp must decline: the OperandsProjected path
-    // only emits $group + $project, so admitting it would silently drop the paging/HAVING/ordering. Each throws under
-    // NativeOnly while Native and DriverLinq return the correct result.
+    // only emits $group + $project, so admitting it would silently drop the paging/HAVING/ordering.
 
     [Fact]
-    public void GroupBy_operand_with_skip_before_terminal_select_declines_and_stays_correct()
+    public void GroupBy_operand_with_skip_before_terminal_select_is_refused()
     {
-        // GroupPagingOps: operand1 Where(<=3).GroupBy(Value).OrderBy(Key).Skip(1) -> {2,3}; operand2 -> {3,4,5}.
-        // Concat is 5 rows; dropping operand1's Skip would give 6.
-        var collection = SeedCollection(nameof(GroupBy_operand_with_skip_before_terminal_select_declines_and_stays_correct));
+        // GroupPagingOps on the first operand.
+        var collection = SeedCollection(nameof(GroupBy_operand_with_skip_before_terminal_select_is_refused));
+        using var db = Make(collection, MongoQueryProvider.NativeOnly);
 
-        (int Key, int Count)[] Query(SingleEntityDbContext<Item> db)
-            => db.Entities.Where(i => i.Value <= 3).GroupBy(i => i.Value)
+        Assert.Throws<NativeTranslationNotSupportedException>(() =>
+            db.Entities.Where(i => i.Value <= 3).GroupBy(i => i.Value)
                     .OrderBy(g => g.Key).Skip(1)
                     .Select(g => new { g.Key, Count = g.Count() })
                 .Concat(db.Entities.Where(i => i.Value >= 3).GroupBy(i => i.Value)
                     .Select(g => new { g.Key, Count = g.Count() }))
-                .ToList().OrderBy(x => x.Key).Select(x => (x.Key, x.Count)).ToArray();
-
-        using var nativeOnlyDb = Make(collection, MongoQueryProvider.NativeOnly);
-        Assert.Throws<NativeTranslationNotSupportedException>(() => Query(nativeOnlyDb));
-
-        var expected = new[] { (2, 1), (3, 1), (3, 1), (4, 1), (5, 1) };
-
-        using var nativeDb = Make(collection, MongoQueryProvider.Native);
-        Assert.Equal(expected, Query(nativeDb));
-
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq);
-        Assert.Equal(expected, Query(driverDb));
+                .ToList());
     }
 
     [Fact]
-    public void GroupBy_operand_with_having_predicate_before_terminal_select_declines_and_stays_correct()
+    public void GroupBy_operand_with_having_predicate_before_terminal_select_is_refused()
     {
-        // GroupHavingPredicate: group by (Value <= 2) so group sizes differ and HAVING actually removes one.
-        // Operand1: {1,2,3} -> {true: Count=2, false: Count=1}; Where(g.Count() >= 2) keeps {true, 2}.
-        // Operand2: {3,4,5} -> {false: Count=3}. Concat is 2 rows; dropping HAVING would give 3.
-        var collection = SeedCollection(nameof(GroupBy_operand_with_having_predicate_before_terminal_select_declines_and_stays_correct));
+        // GroupHavingPredicate on the first operand.
+        var collection = SeedCollection(nameof(GroupBy_operand_with_having_predicate_before_terminal_select_is_refused));
+        using var db = Make(collection, MongoQueryProvider.NativeOnly);
 
-        (bool Key, int Count)[] Query(SingleEntityDbContext<Item> db)
-            => db.Entities.Where(i => i.Value <= 3).GroupBy(i => i.Value <= 2)
+        Assert.Throws<NativeTranslationNotSupportedException>(() =>
+            db.Entities.Where(i => i.Value <= 3).GroupBy(i => i.Value <= 2)
                     .Where(g => g.Count() >= 2)
                     .Select(g => new { g.Key, Count = g.Count() })
                 .Concat(db.Entities.Where(i => i.Value >= 3).GroupBy(i => i.Value <= 2)
                     .Select(g => new { g.Key, Count = g.Count() }))
-                .ToList().OrderBy(x => x.Key).Select(x => (x.Key, x.Count)).ToArray();
-
-        using var nativeOnlyDb = Make(collection, MongoQueryProvider.NativeOnly);
-        Assert.Throws<NativeTranslationNotSupportedException>(() => Query(nativeOnlyDb));
-
-        var expected = new[] { (false, 3), (true, 2) };
-
-        using var nativeDb = Make(collection, MongoQueryProvider.Native);
-        Assert.Equal(expected, Query(nativeDb));
-
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq);
-        Assert.Equal(expected, Query(driverDb));
+                .ToList());
     }
 
     [Fact]
-    public void GroupBy_operand_with_order_only_before_terminal_select_declines_and_stays_correct()
+    public void GroupBy_operand_with_order_only_before_terminal_select_is_refused()
     {
         // GroupOrderOp without paging: NativeGroupByBinder sets it whenever orderings resolve, so it's reachable
-        // independently. Ordering isn't preserved through $unionWith, so only the row set is asserted.
-        var collection = SeedCollection(nameof(GroupBy_operand_with_order_only_before_terminal_select_declines_and_stays_correct));
+        // independently.
+        var collection = SeedCollection(nameof(GroupBy_operand_with_order_only_before_terminal_select_is_refused));
+        using var db = Make(collection, MongoQueryProvider.NativeOnly);
 
-        (int Key, int Count)[] Query(SingleEntityDbContext<Item> db)
-            => db.Entities.Where(i => i.Value <= 3).GroupBy(i => i.Value)
+        Assert.Throws<NativeTranslationNotSupportedException>(() =>
+            db.Entities.Where(i => i.Value <= 3).GroupBy(i => i.Value)
                     .OrderBy(g => g.Key)
                     .Select(g => new { g.Key, Count = g.Count() })
                 .Concat(db.Entities.Where(i => i.Value >= 3).GroupBy(i => i.Value)
                     .Select(g => new { g.Key, Count = g.Count() }))
-                .ToList().OrderBy(x => x.Key).Select(x => (x.Key, x.Count)).ToArray();
-
-        using var nativeOnlyDb = Make(collection, MongoQueryProvider.NativeOnly);
-        Assert.Throws<NativeTranslationNotSupportedException>(() => Query(nativeOnlyDb));
-
-        var expected = new[] { (1, 1), (2, 1), (3, 1), (3, 1), (4, 1), (5, 1) };
-
-        using var nativeDb = Make(collection, MongoQueryProvider.Native);
-        Assert.Equal(expected, Query(nativeDb));
-
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq);
-        Assert.Equal(expected, Query(driverDb));
+                .ToList());
     }
 
     [Fact]
@@ -1266,8 +1159,7 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
         // the entity would crash or compare the wrong field.
         var collection = SeedCollection(
             nameof(Distinct_operand_union_on_renamed_member_dedups_by_projected_source_not_colliding_entity_property));
-        using var nativeDb = Make(collection, MongoQueryProvider.Native);
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq);
+        using var nativeDb = Make(collection, MongoQueryProvider.NativeOnly);
 
         List<string> Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).Select(i => new { Value = i.Name }).Distinct()
@@ -1276,7 +1168,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
 
         var native = Run(nativeDb);
         Assert.Equal(new[] { "Five", "Four", "One", "Three", "Two" }, native); // by Name's value, not the real int Value
-        Assert.Equal(Run(driverDb), native);
     }
 
     [Fact]
@@ -1296,7 +1187,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     {
         var collection = SeedCollection(nameof(Select_after_union_goes_native));
         using var nativeOnlyDb = Make(collection, MongoQueryProvider.NativeOnly);
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq);
 
         List<int> Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).Union(db.Entities.Where(i => i.Value >= 3))
@@ -1305,10 +1195,8 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
 
         var native = Run(nativeOnlyDb);
         Assert.Equal([1, 2, 3, 4, 5], native); // {1,2,3} U {3,4,5} deduped, projected to Value
-        Assert.Equal(Run(driverDb), native);
     }
 
-    // No driver-LINQ oracle for Intersect/Except: assert the literal expected set.
     [Fact]
     public void Select_after_intersect_goes_native()
     {
@@ -1336,7 +1224,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     {
         var collection = SeedCollection(nameof(Where_then_Select_after_union_goes_native));
         using var nativeOnlyDb = Make(collection, MongoQueryProvider.NativeOnly);
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq);
 
         List<int> Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).Union(db.Entities.Where(i => i.Value >= 3))
@@ -1345,7 +1232,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
 
         var native = Run(nativeOnlyDb);
         Assert.Equal([2, 3, 4, 5], native);
-        Assert.Equal(Run(driverDb), native);
     }
 
     // Union dedups whole entities before the projection, so two entities projecting to the same value both survive
@@ -1355,7 +1241,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     {
         var collection = SeedCollectionWithDuplicateNames(nameof(Union_dedups_entities_then_projects_keeping_duplicate_projected_values));
         using var nativeOnlyDb = Make(collection, MongoQueryProvider.NativeOnly);
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq);
 
         List<string> Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value == 1).Union(db.Entities.Where(i => i.Value == 2))
@@ -1365,7 +1250,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
         var native = Run(nativeOnlyDb);
         Assert.Equal(2, native.Count); // both distinct entities survive Union's whole-document dedup
         Assert.All(native, n => Assert.Equal("Dup", n)); // and both project to the SAME Name (no accidental dedup)
-        Assert.Equal(Run(driverDb).Count, native.Count);
     }
 
     // A Where through the projection's member, or a second pure member-remapping Select, never reaches the
@@ -1376,7 +1260,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     {
         var collection = SeedCollection(nameof(Where_after_trailing_projection_on_union_goes_native_via_ef_predicate_pushdown));
         using var nativeOnlyDb = Make(collection, MongoQueryProvider.NativeOnly);
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq);
 
         List<int> Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).Union(db.Entities.Where(i => i.Value >= 3))
@@ -1385,7 +1268,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
 
         var native = Run(nativeOnlyDb);
         Assert.Equal([2, 3, 4, 5], native);
-        Assert.Equal(Run(driverDb), native);
     }
 
     [Theory]
@@ -1399,17 +1281,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
             .Select(i => new { N = i.Value }).Where(x => x.N >= 2).ToList();
         var single = Assert.Single(result);
         Assert.Equal(3, single.N);
-    }
-
-    // Intersect/Except have no driver-LINQ translation, so explicit DriverLinq hard-fails whatever follows the set op.
-    [Fact]
-    public void Where_after_trailing_projection_on_intersect_still_hard_fails_under_explicit_DriverLinq()
-    {
-        var collection = SeedCollection(nameof(Where_after_trailing_projection_on_intersect_still_hard_fails_under_explicit_DriverLinq));
-        using var db = Make(collection, MongoQueryProvider.DriverLinq);
-        Assert.ThrowsAny<Exception>(() =>
-            db.Entities.Where(i => i.Value <= 3).Intersect(db.Entities.Where(i => i.Value >= 3))
-                .Select(i => new { N = i.Value }).Where(x => x.N >= 2).ToList());
     }
 
     [Fact]
@@ -1449,13 +1320,7 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
         using var nativeOnlyDb = Make(collection, MongoQueryProvider.NativeOnly);
         var native = Run(nativeOnlyDb);
         Assert.Equal([2, 4, 6, 8, 10], native); // {1,2,3} U {3,4,5} deduped (5 rows), each doubled
-
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq);
-        Assert.Equal(Run(driverDb), native);
     }
-
-    // No Concat().OfType<T>() variant: the driver's ConcatMethodToPipelineTranslator throws NullReferenceException
-    // on the fallback leg. The Union variant covers the same guard.
 
     // Parametrized operand predicate: the operand's nested $unionWith renders into the same PlaceholderTable as the
     // outer query (MongoPipelineFactory.RenderUnionWith), so a captured local must substitute end to end.
@@ -1477,13 +1342,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
 
         var mql = Mql(logs);
         Assert.Contains("$unionWith", mql);
-
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq);
-        var driverResult = driverDb.Entities.Where(i => i.Value <= 2)
-            .Union(driverDb.Entities.Where(i => i.Value >= threshold))
-            .ToList().Select(i => i.Value).OrderBy(v => v).ToList();
-
-        Assert.Equal(driverResult, native);
     }
 
     [Fact]
@@ -1491,7 +1349,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     {
         var collection = SeedCollection(nameof(Projected_operand_union_goes_native));
         using var nativeOnlyDb = Make(collection, MongoQueryProvider.NativeOnly);
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq);
 
         static List<string> Q(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).Select(i => new { i.Name })
@@ -1500,7 +1357,7 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
                 .Select(x => x.Name).OrderBy(s => s).ToList();
 
         var native = Q(nativeOnlyDb);
-        Assert.Equal(Q(driverDb), native);
+        Assert.Equal(["Five", "Four", "One", "Three", "Two"], native);
     }
 
     [Fact]
@@ -1508,7 +1365,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     {
         var collection = SeedCollection(nameof(Projected_operand_concat_goes_native));
         using var nativeOnlyDb = Make(collection, MongoQueryProvider.NativeOnly);
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq);
 
         static List<string> Q(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).Select(i => new { i.Name })
@@ -1517,7 +1373,7 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
                 .Select(x => x.Name).OrderBy(s => s).ToList();
 
         var native = Q(nativeOnlyDb);
-        Assert.Equal(Q(driverDb), native);
+        Assert.Equal(["Five", "Four", "One", "Three", "Three", "Two"], native);
     }
 
     [Fact]
@@ -1568,7 +1424,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     {
         var collection = SeedCollection(nameof(Computed_leaf_operand_union_goes_native));
         using var nativeOnlyDb = Make(collection, MongoQueryProvider.NativeOnly);
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq);
 
         static List<int> Q(SingleEntityDbContext<Item> db) =>
             db.Entities.Select(i => new { Doubled = i.Value * 2 })
@@ -1577,19 +1432,17 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
 
         var native = Q(nativeOnlyDb);
         Assert.Equal([2, 4, 6, 8, 10], native);
-        Assert.Equal(Q(driverDb), native);
     }
 
     // Operators directly after a projected-operand set op run over the combined rows and resolve against the projection's
-    // aliases (NativeOperatorsAfterProjectedSetOpTests has the full set). GroupBy still falls back (NativeOnly throws; Native
-    // and DriverLinq are correct) and a second Select hard-fails in every mode.
+    // aliases (NativeOperatorsAfterProjectedSetOpTests has the full set). GroupBy is refused and a second Select
+    // throws.
 
     [Fact]
     public void Where_after_projected_operand_union_goes_native()
     {
         var collection = SeedCollection(nameof(Where_after_projected_operand_union_goes_native));
         using var nativeDb = Make(collection, MongoQueryProvider.NativeOnly);
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq);
 
         List<int> Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).Select(i => new { i.Name, i.Value })
@@ -1599,7 +1452,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
 
         var native = Run(nativeDb);
         Assert.Equal([3, 4, 5], native); // {1,2,3} U {3,4,5} deduped = {1,2,3,4,5}; Value>2 = {3,4,5}
-        Assert.Equal(Run(driverDb), native);
     }
 
     [Fact]
@@ -1607,7 +1459,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     {
         var collection = SeedCollection(nameof(OrderBy_after_projected_operand_union_goes_native));
         using var nativeDb = Make(collection, MongoQueryProvider.NativeOnly);
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq);
 
         List<int> Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).Select(i => new { i.Name, i.Value })
@@ -1617,7 +1468,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
 
         var native = Run(nativeDb);
         Assert.Equal([1, 2, 3, 4, 5], native);
-        Assert.Equal(Run(driverDb), native);
     }
 
     [Fact]
@@ -1625,7 +1475,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     {
         var collection = SeedCollection(nameof(Paging_after_projected_operand_union_goes_native));
         using var nativeDb = Make(collection, MongoQueryProvider.NativeOnly);
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq);
 
         List<int> RunSkip(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).Select(i => new { i.Name, i.Value })
@@ -1641,11 +1490,9 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
 
         var nativeSkip = RunSkip(nativeDb);
         Assert.Equal([2, 3, 4, 5], nativeSkip);
-        Assert.Equal(RunSkip(driverDb), nativeSkip);
 
         var nativeTake = RunTake(nativeDb);
         Assert.Equal([1, 2], nativeTake);
-        Assert.Equal(RunTake(driverDb), nativeTake);
     }
 
     [Fact]
@@ -1653,7 +1500,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     {
         var collection = SeedCollection(nameof(Count_after_projected_operand_union_goes_native));
         using var nativeDb = Make(collection, MongoQueryProvider.NativeOnly);
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq);
 
         int Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).Select(i => new { i.Name, i.Value })
@@ -1662,34 +1508,18 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
 
         var native = Run(nativeDb);
         Assert.Equal(5, native);
-        Assert.Equal(Run(driverDb), native);
     }
 
     [Fact]
-    public void GroupBy_after_projected_operand_union_falls_back_gracefully()
+    public void GroupBy_after_projected_operand_union_is_refused()
     {
-        var collection = SeedCollection(nameof(GroupBy_after_projected_operand_union_falls_back_gracefully));
-        using (var nativeOnlyDb = Make(collection, MongoQueryProvider.NativeOnly))
-        {
-            Assert.Throws<NativeTranslationNotSupportedException>(() =>
-                nativeOnlyDb.Entities.Where(i => i.Value <= 3).Select(i => new { i.Name, i.Value })
-                    .Union(nativeOnlyDb.Entities.Where(i => i.Value >= 3).Select(i => new { i.Name, i.Value }))
-                    .GroupBy(x => x.Value).Select(g => new { g.Key, Count = g.Count() }).ToList());
-        }
+        var collection = SeedCollection(nameof(GroupBy_after_projected_operand_union_is_refused));
+        using var db = Make(collection, MongoQueryProvider.NativeOnly);
 
-        using var nativeDb = Make(collection, MongoQueryProvider.Native);
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq);
-
-        List<(int Key, int Count)> Run(SingleEntityDbContext<Item> db) =>
+        Assert.Throws<NativeTranslationNotSupportedException>(() =>
             db.Entities.Where(i => i.Value <= 3).Select(i => new { i.Name, i.Value })
                 .Union(db.Entities.Where(i => i.Value >= 3).Select(i => new { i.Name, i.Value }))
-                .GroupBy(x => x.Value).Select(g => new { g.Key, Count = g.Count() })
-                .ToList().Select(g => (g.Key, g.Count)).OrderBy(g => g.Key).ToList();
-
-        var native = Run(nativeDb);
-        Assert.Equal(5, native.Count);
-        Assert.All(native, g => Assert.Equal(1, g.Count)); // 5 distinct Values, one row each
-        Assert.Equal(Run(driverDb), native);
+                .GroupBy(x => x.Value).Select(g => new { g.Key, Count = g.Count() }).ToList());
     }
 
     [Fact]
@@ -1697,7 +1527,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     {
         var collection = SeedCollection(nameof(Chained_set_op_after_projected_operand_union_goes_native));
         using var nativeDb = Make(collection, MongoQueryProvider.NativeOnly);
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq);
 
         List<int> Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).Select(i => new { i.Name, i.Value })
@@ -1707,7 +1536,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
 
         var native = Run(nativeDb);
         Assert.Equal([1, 2, 3, 4, 5], native); // third operand ({1}) already present, no change
-        Assert.Equal(Run(driverDb), native);
     }
 
     // select.Projection is operand 1's own projection, so TryBindDistinctFromProjection must not turn it into a $group: the
@@ -1717,7 +1545,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     {
         var collection = SeedCollection(nameof(Distinct_after_projected_operand_union_goes_native));
         using var nativeDb = Make(collection, MongoQueryProvider.NativeOnly);
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq);
 
         int Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).Select(i => new { i.Name, i.Value })
@@ -1726,7 +1553,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
 
         var native = Run(nativeDb);
         Assert.Equal(5, native); // 5 distinct entities -> 5 distinct projected rows, none collide
-        Assert.Equal(Run(driverDb), native);
     }
 
     // 6 rows, 5 after Distinct.
@@ -1735,7 +1561,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     {
         var collection = SeedCollection(nameof(Distinct_after_projected_operand_concat_goes_native));
         using var nativeDb = Make(collection, MongoQueryProvider.NativeOnly);
-        using var driverDb = Make(collection, MongoQueryProvider.DriverLinq);
 
         List<string> Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).Select(i => new { i.Name })
@@ -1744,7 +1569,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
 
         var native = Run(nativeDb);
         Assert.Equal(new[] { "Five", "Four", "One", "Three", "Two" }, native);
-        Assert.Equal(Run(driverDb), native);
     }
 
     [Theory]
@@ -1776,10 +1600,9 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void Second_select_after_projected_operand_union_hard_fails_in_every_mode(MongoQueryProvider mode)
+    public void Second_select_after_projected_operand_union_throws(MongoQueryProvider mode)
     {
-        var collection = SeedCollection(nameof(Second_select_after_projected_operand_union_hard_fails_in_every_mode) + mode);
+        var collection = SeedCollection(nameof(Second_select_after_projected_operand_union_throws) + mode);
         using var db = Make(collection, mode);
         Assert.ThrowsAny<Exception>(() =>
             db.Entities.Where(i => i.Value <= 3).Select(i => new { i.Name, i.Value })
@@ -2196,28 +2019,19 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     }
 
     [Fact]
-    public void GroupBy_after_Union_of_plain_projected_operand_declines_and_stays_correct()
+    public void GroupBy_after_Union_of_plain_projected_operand_is_refused()
     {
         // A plain projected operand (OperandsProjected: true, no operand-side Grouping) declines via
-        // `hadTerminalGrouping && !hasFinalizedPriorGrouping`; the fallback is correct.
-        var collection = SeedCollection(nameof(GroupBy_after_Union_of_plain_projected_operand_declines_and_stays_correct));
+        // `hadTerminalGrouping && !hasFinalizedPriorGrouping`.
+        var collection = SeedCollection(nameof(GroupBy_after_Union_of_plain_projected_operand_is_refused));
+        using var db = Make(collection, MongoQueryProvider.NativeOnly);
 
-        (string Key, int Total)[] Query(SingleEntityDbContext<Item> db)
-            => db.Entities.Select(i => new { i.Name })
+        Assert.Throws<NativeTranslationNotSupportedException>(() =>
+            db.Entities.Select(i => new { i.Name })
                 .Union(db.Entities.Select(i => new { i.Name }))
                 .GroupBy(x => x.Name)
                 .Select(g => new { g.Key, Total = g.Count() })
-                .AsEnumerable()
-                .Select(r => (r.Key, r.Total))
-                .ToArray();
-
-        using var nativeOnlyDb = Make(collection, MongoQueryProvider.NativeOnly);
-        Assert.Throws<NativeTranslationNotSupportedException>(() => Query(nativeOnlyDb));
-
-        using var nativeDb = Make(collection, MongoQueryProvider.Native);
-        var result = Query(nativeDb);
-        Assert.Equal(5, result.Length);
-        Assert.All(result, r => Assert.Equal(1, r.Total));
+                .ToList());
     }
 
     // A Grouping-bearing source1 has its $group/$project snapshotted into PriorGrouping when an outer GroupBy composes
@@ -2226,7 +2040,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void GroupBy_after_Union_of_projected_Distinct_operand_returns_correct_groups(MongoQueryProvider mode)
     {
         // Operand 1 is a projected Distinct ({1,2,3} -> 3 names); operand 2 is a plain projection ({3,4,5}).
@@ -2251,7 +2064,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void GroupBy_after_Concat_of_projected_Distinct_operand_counts_the_duplicate(MongoQueryProvider mode)
     {
         // Concat keeps the "Three" from both operands, so its group has 2 rows. Grouping by a different
@@ -2333,21 +2145,8 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
         var items = SeedItems().AsQueryable();
         var expected = query(items, items).OrderBy(r => r.Key).ToArray();
 
-        using var nativeDb = Make(collection, MongoQueryProvider.Native);
-        Assert.Equal(expected, query(nativeDb.Entities, nativeDb.Entities).OrderBy(r => r.Key).ToArray());
-
-        using var nativeOnlyDb = Make(collection, MongoQueryProvider.NativeOnly);
-        (int Key, int Total)[]? nativeOnly = null;
-        try
-        {
-            nativeOnly = query(nativeOnlyDb.Entities, nativeOnlyDb.Entities).OrderBy(r => r.Key).ToArray();
-        }
-        catch (NativeTranslationNotSupportedException)
-        {
-        }
-
-        if (nativeOnly != null)
-            Assert.Equal(expected, nativeOnly);
+        using var db = Make(collection, MongoQueryProvider.NativeOnly);
+        Assert.Equal(expected, query(db.Entities, db.Entities).OrderBy(r => r.Key).ToArray());
     }
 
     [Theory]
@@ -2386,9 +2185,9 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     [Fact]
     public void Where_after_GroupBy_operand_before_Union_filters_that_operand()
     {
-        // Declines today (a Where after GroupBy.Select isn't admitted as a set-op operand); pins the result.
+        // A Where after GroupBy.Select inside each set-op operand filters only that operand.
         var collection = SeedCollection(nameof(Where_after_GroupBy_operand_before_Union_filters_that_operand));
-        using var db = Make(collection, MongoQueryProvider.Native);
+        using var db = Make(collection, MongoQueryProvider.NativeOnly);
 
         var result = db.Entities.GroupBy(i => i.Value).Select(g => new { g.Key, Count = g.Count() })
             .Where(x => x.Key >= 4)

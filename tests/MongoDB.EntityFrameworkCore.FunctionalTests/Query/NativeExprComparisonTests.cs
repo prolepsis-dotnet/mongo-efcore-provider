@@ -186,7 +186,6 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     // Rows are the discriminator: each expected value is one only C#'s truncate-toward-zero division produces.
     //   Alice   7/2:  C# 3   | raw $divide 3.5   | floor 3    -> "== 3" excludes raw division
     //   Carol  -7/2:  C# -3  | raw $divide -3.5  | floor -4   -> "== -3" excludes raw division AND flooring
-    // NativeOnly, so a fallback (raw $divide) throws rather than silently supplying the answer.
     [Fact]
     public void Integer_division_operand_truncates_toward_zero_like_csharp_EF434()
     {
@@ -554,7 +553,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     public void Composite_key_part_equal_null_includes_a_missing_part()
     {
         var name = nameof(Composite_key_part_equal_null_includes_a_missing_part);
-        var result = NativeModeAssert.NativeAndParity(mode => GroupedByNameAndRank(name, mode,
+        var result = NativeModeAssert.NativeRows(mode => GroupedByNameAndRank(name, mode,
             q => q.GroupBy(c => new { c.Name, c.Rank }).Where(g => g.Key.Rank == null)
                 .Select(g => new { g.Key.Name, C = g.Count() }).ToList(),
             x => x.Name + ":" + x.C));
@@ -566,7 +565,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     public void Composite_key_part_not_equal_null_excludes_a_missing_part()
     {
         var name = nameof(Composite_key_part_not_equal_null_excludes_a_missing_part);
-        var result = NativeModeAssert.NativeAndParity(mode => GroupedByNameAndRank(name, mode,
+        var result = NativeModeAssert.NativeRows(mode => GroupedByNameAndRank(name, mode,
             q => q.GroupBy(c => new { c.Name, c.Rank }).Where(g => g.Key.Rank != null)
                 .Select(g => new { g.Key.Name, C = g.Count() }).ToList(),
             x => x.Name + ":" + x.C));

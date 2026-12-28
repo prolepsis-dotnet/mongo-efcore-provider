@@ -19,6 +19,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Query;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
 
 namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
@@ -40,8 +41,13 @@ internal sealed class MongoGroupElementTranslator
     private readonly MongoJoinScope? _joinScope;
     private readonly MongoSelectDefinition? _priorGroups;
 
-    internal MongoGroupElementTranslator(IEntityType rootEntityType, MongoJoinScope? joinScope, MongoSelectDefinition? priorStage)
+    // Whether the elements are the inner entities of the join scope (`Join(..).Select(x => x.Inner).Distinct()`), and not its rows.
+    private readonly bool _elementIsInnerEntity;
+
+    internal MongoGroupElementTranslator(
+        IEntityType rootEntityType, MongoJoinScope? joinScope, MongoSelectDefinition? priorStage, bool elementIsInnerEntity = false)
     {
+        _elementIsInnerEntity = elementIsInnerEntity;
         _rootTranslator = new MongoExpressionTranslator(rootEntityType);
         RootClrType = rootEntityType.ClrType;
         ElementEntityType = joinScope == null && priorStage == null ? rootEntityType : null;
@@ -95,6 +101,7 @@ internal sealed class MongoGroupElementTranslator
         if (_joinScope == null)
             return false;
 
+        body = OverJoinedRow(body);
         var parameters = FreeParameters.Of(body);
         if (parameters.Count != 1
             || !NativeJoinScopeTranslator.TryResolveSingleScopeIndex(_joinScope, parameters[0], body, out var scopeIndex))
@@ -214,6 +221,7 @@ internal sealed class MongoGroupElementTranslator
                 : _rootTranslator.TryTranslate(body, out result);
         }
 
+        body = OverJoinedRow(body);
         var parameters = FreeParameters.Of(body);
         if (parameters.Count == 0)
         {
@@ -227,6 +235,13 @@ internal sealed class MongoGroupElementTranslator
 
         return NativeJoinScopeTranslator.TryTranslateSingleScope(_joinScope, parameters[0], body, valueMode, out result);
     }
+
+    // `r => r.Region` over the inner entities becomes `ti => ti.Inner.Region`.
+    private Expression OverJoinedRow(Expression body)
+        => _elementIsInnerEntity && _joinScope is not null
+           && FreeParameters.Of(body) is [var element] && element.Type == _joinScope.Levels[0].InnerEntityType.ClrType
+            ? ReplacingExpressionVisitor.Replace(element, NativeJoinScopeTranslator.CreateInnerAccess(_joinScope), body)
+            : body;
 
     // The rows of a grouped Select are known by the lambda's parameter.
     private bool TryEnterPriorGroups(Expression body)

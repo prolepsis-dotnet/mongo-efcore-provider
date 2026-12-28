@@ -28,7 +28,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 /// Complex properties on the OUTER and the INNER side of <c>Join</c>, <c>GroupJoin</c>, left joins and <c>SelectMany</c>:
 /// complex leaves as join keys (alone and inside anonymous keys), in result selectors, in predicates on either side and
 /// after paging, plus whole entities with complex values materialized from either side. Model and seed:
-/// <see cref="Composition"/>; every shape is pinned per mode against a hand-written answer.
+/// <see cref="Composition"/>; every shape is pinned against a hand-written answer.
 /// </summary>
 /// <remarks>
 /// A join key inside a complex or owned object is resolved by its whole path, never by its last name (#286). What these tests guard is
@@ -73,7 +73,7 @@ public class ComplexTypeJoinCompositionTests(TemporaryDatabaseFixture database) 
 
     [Fact]
     public void Join_on_an_anonymous_key_holding_complex_leaves()
-        // The driver can't translate an anonymous key, but the provider replaces the join with its own $lookup in every mode.
+        // The provider translates the anonymous key with its own $lookup.
         => Native(Shop(db => [.. db.Orders.Join(db.Clients, o => new { o.City, o.Rank }, c => new { c.Billing.City, c.Rank },
                     (o, c) => new { o.Rank, c.Name })
                 .OrderBy(x => x.Rank).ToList().Select(x => $"{x.Rank}|{x.Name}")]),
@@ -83,7 +83,7 @@ public class ComplexTypeJoinCompositionTests(TemporaryDatabaseFixture database) 
     public void Join_key_through_a_complex_hop_never_resolves_to_a_same_named_root_property()
     {
         // Order has a scalar City AND a complex Ship.City. A key `a => a.Ship.City` used to resolve by its simple name to
-        // the root's City (silent wrong rows in EVERY mode, NativeOnly included: `1|1; 2|2; ...`).
+        // the root's City (silent wrong rows: `1|1; 2|2; ...`).
         // Ranks/City/Ship.City: o1 1/Paris/Rome, o2 2/Lima/Paris, o3 5/Rome/Oslo, o4 3/Oslo/Paris, o5 4/Hidden/Hidden.
         Native(Shop(db => [.. db.Orders.Join(db.Orders, a => a.Ship.City, b => b.City, (a, b) => a.Rank + "|" + b.Rank).ToList().Order()]),
             "1|5", "2|1", "3|1", "4|4", "5|3");
@@ -97,16 +97,13 @@ public class ComplexTypeJoinCompositionTests(TemporaryDatabaseFixture database) 
     }
 
     [Fact]
-    public void Join_key_over_complex_leaves_stored_differently_is_a_known_pre_existing_wrong_answer()
+    public void Join_key_over_complex_leaves_stored_differently_is_refused()
     {
         // Shipping.Code is stored as a string ("2"), Order.Rank as an int (2): C# would match Bob|1, Ann|2, Cid|3, Hid|4. The
-        // native path declines (hop key); the driver's $lookup compares the STORED forms and matches nothing. PRE-EXISTING,
-        // not complex-specific. A root scalar key with a converter (`c.Code` HasConversion<string>() vs `o.Rank`) is refused
-        // by the native translator too, as an anonymous key is (StoredSerialization.StoredAlike), and the fallback answers []
-        // in the same way. Pinned so a change is noticed.
+        // stored forms don't compare (StoredSerialization.StoredAlike), so the join is refused.
         Func<ShopContext, IEnumerable<string>> query = db => [.. db.Clients.Join(db.Orders, c => c.Shipping.Code, o => o.Rank, (c, o) => new { c.Name, o.Rank })
             .OrderBy(x => x.Rank).ToList().Select(x => $"{x.Name}|{x.Rank}")];
-        PerMode(Shop(query), [], NotNative, Serves, Serves);
+        Refuses(Shop(query));
     }
 
     // ── Complex leaves in result selectors, predicates on either side, paging after the join ────────────────────
@@ -114,9 +111,6 @@ public class ComplexTypeJoinCompositionTests(TemporaryDatabaseFixture database) 
     [Fact]
     public void Navigation_join_with_complex_leaves_of_both_sides_in_predicate_and_projection()
     {
-        // Before this task the fallback rendered join-scope complex hops under their CLR names (`Inner.Shipping.City`, not
-        // `Inner.ship.town`) and answered no rows / empty leaves (MongoEFToLinqTranslatingExpressionVisitor's join member
-        // arm now maps complex hops through the complex serializer).
         Native(Shop(db => [.. db.Orders.Join(db.Clients, o => o.ClientId, c => (ObjectId?)c.Id, (o, c) => new { o, c })
                 .Where(x => x.c.Shipping.City == "Rome" && x.o.Ship.Geo.Lat < 2)
                 .Select(x => new { x.o.Rank, B = x.c.Billing.City, S = x.o.Ship.City, x.c.Billing.Zip }).ToList()
@@ -215,12 +209,10 @@ public class ComplexTypeJoinCompositionTests(TemporaryDatabaseFixture database) 
         // Cid|0, Hid|1). The EF-322c base fixed that for scalar keys (NativeNonKeyCorrelationTests): a correlation that is not the
         // navigation's foreign key is a keyed $lookup built from the two compared properties (NativeCorrelationMatcher.
         // TryMatchRawKeyCorrelation), never the navigation. That matcher takes a direct scalar property of each side, so a
-        // complex-leaf key (`c.Shipping.City`) is not matched and the query is refused in every mode (as it is for a
+        // complex-leaf key (`c.Shipping.City`) is not matched and the query is refused (as it is for a
         // non-key correlation main could not translate), never miscounted. Native complex-leaf keys here are a follow-up.
-        PerMode(Shop(db => [.. db.Clients.GroupJoin(db.Orders, c => c.Shipping.City, o => o.Ship.City, (c, os) => new { c.Name, N = os.Count() })
+        Fails(Shop(db => [.. db.Clients.GroupJoin(db.Orders, c => c.Shipping.City, o => o.Ship.City, (c, os) => new { c.Name, N = os.Count() })
                 .OrderBy(x => x.Name).ToList().Select(x => $"{x.Name}|{x.N}")]),
-            ["Ann|1", "Bob|1", "Cid|2", "Hid|2"],
-            Throws<InvalidOperationException>("could not be translated"), Throws<InvalidOperationException>("could not be translated"),
             Throws<InvalidOperationException>("could not be translated"));
     }
 
@@ -228,17 +220,15 @@ public class ComplexTypeJoinCompositionTests(TemporaryDatabaseFixture database) 
 
     [Fact]
     public void SelectMany_over_a_collection_navigation_with_complex_leaves_of_both_sides()
-        // The driver has no equivalent (cross-DbSet).
-        => PerMode(Shop(db => [.. db.Clients.SelectMany(c => c.Orders, (c, o) => new { c.Name, B = c.Billing.City, S = o.Ship.City, o.Rank })
+        => Native(Shop(db => [.. db.Clients.SelectMany(c => c.Orders, (c, o) => new { c.Name, B = c.Billing.City, S = o.Ship.City, o.Rank })
                 .Where(x => x.S != "Hidden").OrderBy(x => x.Rank).ToList().Select(x => $"{x.Name}|{x.B}|{x.S}|{x.Rank}")]),
-            ["Ann|Paris|Rome|1", "Ann|Paris|Paris|2", "Bob|Rome|Oslo|5"], Serves, Serves, Throws<InvalidOperationException>("cross-DbSet"));
+            ["Ann|Paris|Rome|1", "Ann|Paris|Paris|2", "Bob|Rome|Oslo|5"]);
 
     [Fact]
     public void SelectMany_correlated_on_a_complex_leaf()
-        // A correlated subquery on a non-key member is refused by EF itself in every mode, as for a scalar member.
-        => PerMode(Shop(db => [.. db.Clients.SelectMany(c => db.Orders.Where(o => o.Ship.City == c.Shipping.City), (c, o) => new { c.Name, o.Rank })
-                .OrderBy(x => x.Name).ThenBy(x => x.Rank).ToList().Select(x => $"{x.Name}|{x.Rank}")]),
-            ["Ann|1", "Bob|5", "Cid|2", "Cid|3", "Hid|2", "Hid|3"], Throws<InvalidOperationException>("could not be translated"), Throws<InvalidOperationException>("could not be translated"), Throws<InvalidOperationException>("could not be translated"));
+        // A correlated subquery on a non-key member is refused by EF itself, as for a scalar member.
+        => Fails(Shop(db => [.. db.Clients.SelectMany(c => db.Orders.Where(o => o.Ship.City == c.Shipping.City), (c, o) => new { c.Name, o.Rank })
+                .OrderBy(x => x.Name).ThenBy(x => x.Rank).ToList().Select(x => $"{x.Name}|{x.Rank}")]), Throws<InvalidOperationException>("could not be translated"));
 
     // ── Key guards: a hop key whose leaf NAME matches a property of the scope (rows chosen to catch a wrong key) ─────
 
@@ -350,8 +340,8 @@ public class ComplexTypeJoinCompositionTests(TemporaryDatabaseFixture database) 
     [Fact]
     public void Join_key_through_an_owned_hop_never_resolves_to_a_same_named_root_property()
         // NON-complex analogue (owner-visible correction): Courier has a root City AND an owned Home.City. At 1c616111 the
-        // key `k => k.Home.City` resolved by simple name to the root City and NativeOnly served `k1|k1; k2|k2` (wrong rows,
-        // every mode: Rome|Rome, Oslo|Oslo). Only k2's Home.City
+        // key `k => k.Home.City` resolved by simple name to the root City and NativeOnly served `k1|k1; k2|k2` (wrong rows:
+        // Rome|Rome, Oslo|Oslo). Only k2's Home.City
         // (Rome) equals a root City (k1's), so the one row is k2|k1.
         => Native(Parcels(db => [.. db.Couriers.Join(db.Couriers, a => a.Home.City, b => b.City, (a, b) => a.City + "|" + b.City).ToList()]),
             "Oslo|Rome");
@@ -367,8 +357,8 @@ public class ComplexTypeJoinCompositionTests(TemporaryDatabaseFixture database) 
 #if !EF8 && !EF9
     [Fact]
     public void Whole_entity_LeftJoin_keyed_through_a_complex_hop_does_not_join_on_a_same_named_root_property()
-        // Parcel has a root City AND Delivery.City. A whole-entity LeftJoin takes the bridge's own left-join $lookup builder,
-        // which resolved keys by simple name: `p.Delivery.City` must not become the root `City`.
+        // Parcel has a root City AND Delivery.City. A whole-entity LeftJoin takes its own left-join $lookup builder,
+        // which must not resolve keys by simple name: `p.Delivery.City` must not become the root `City`.
         => Native(Parcels(db => [.. db.Parcels.LeftJoin(db.Couriers, p => p.Delivery.City, k => k.City, (p, k) => new { p, k })
                 .ToList().Select(x => x.p.Label + "|" + (x.k == null ? "-" : x.k.City)).Order()]),
             // p1 Delivery.City Oslo -> k2 (Oslo); p2 Delivery.City Paris -> none. Root cities would give p1 Paris -> none, p2 Oslo -> k2.
@@ -495,10 +485,9 @@ public class ComplexTypeJoinCompositionTests(TemporaryDatabaseFixture database) 
     [Fact]
     public void GroupJoin_count_over_an_inner_hop_key()
         // Account has no collection navigation back to Ticket, so the M35 count binder can't bind it; EF refuses the
-        // correlated count in every mode. Never rows. Correct answer would be t1 1, t2 1, t3 0.
-        => PerMode(Tickets(db => [.. db.Tickets.GroupJoin(db.Accounts, t => t.AccountId, a => (ObjectId?)a.Ref.Id, (t, g) => new { t.Label, N = g.Count() })
-                .ToList().Select(x => x.Label + "|" + x.N).Order()]),
-            ["t1|1", "t2|1", "t3|0"], Throws<InvalidOperationException>("could not be translated"), Throws<InvalidOperationException>("could not be translated"), Throws<InvalidOperationException>("could not be translated"));
+        // correlated count. Never rows. Correct answer would be t1 1, t2 1, t3 0.
+        => Fails(Tickets(db => [.. db.Tickets.GroupJoin(db.Accounts, t => t.AccountId, a => (ObjectId?)a.Ref.Id, (t, g) => new { t.Label, N = g.Count() })
+                .ToList().Select(x => x.Label + "|" + x.N).Order()]), Throws<InvalidOperationException>("could not be translated"));
 
 #if !EF8 && !EF9
     [Fact]
