@@ -545,8 +545,10 @@ internal sealed partial class MongoExpressionTranslator
 
         // The lambda's view must agree with the projection's read up to nullability; the nullable side is kept so
         // the null-ordering guard still fires.
-        var readType = projection.Expression.Type;
         var viewType = node.Type;
+        var readType = scope.IsSetOperation
+            ? MongoProjectedAliasScope.TypeOf(projection.Expression, viewType)
+            : projection.Expression.Type;
         var scalarType = readType.UnwrapNullableType();
         if (scalarType != viewType.UnwrapNullableType())
             return false;
@@ -562,12 +564,12 @@ internal sealed partial class MongoExpressionTranslator
             if (scalarType == typeof(DateTime)
                 || !scope.HasValueInEveryRow(projection.Alias, viewType)
                 || !scope.HasDefaultStorage(projection.Alias)
-                || scope.Types(projection.Alias).Any(type => type.UnwrapNullableType() != scalarType))
+                || scope.Types(projection.Alias, viewType).Any(type => type.UnwrapNullableType() != scalarType))
             {
                 return false;
             }
 
-            readType = scope.Types(projection.Alias).FirstOrDefault(type => Nullable.GetUnderlyingType(type) is not null, readType);
+            readType = scope.Types(projection.Alias, viewType).FirstOrDefault(type => Nullable.GetUnderlyingType(type) is not null, readType);
         }
 
         var type = Nullable.GetUnderlyingType(viewType) is not null ? viewType : readType;

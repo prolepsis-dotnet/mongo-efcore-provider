@@ -107,6 +107,9 @@ internal sealed partial class MongoQueryExpression : Expression
         return _projection.Count - 1;
     }
 
+    internal void AddProjectionMapping(ProjectionMember projectionMember, Expression expression)
+        => _projectionMapping.Add(projectionMember, expression);
+
     public Expression GetMappedProjection(ProjectionMember projectionMember)
         => _projectionMapping[projectionMember];
 

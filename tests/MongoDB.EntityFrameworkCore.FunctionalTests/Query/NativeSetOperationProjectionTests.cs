@@ -65,6 +65,14 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
             return query(db).ToList().OrderBy(v => v, comparer ?? Comparer<T>.Default).ToList();
         });
 
+    private static IEnumerable<string> Texts<T>(
+        TestCollection<Entity> collection, Func<SingleEntityDbContext<Entity>, IQueryable<T>> query, Func<T, string> text)
+        => NativeModeAssert.NativeRows(mode =>
+        {
+            using var db = CreateContext(collection, mode);
+            return query(db).AsEnumerable().Select(text).OrderBy(v => v, StringComparer.Ordinal).ToList();
+        });
+
     private static void AssertRefused<T>(
         TestCollection<Entity> collection, Func<SingleEntityDbContext<Entity>, IQueryable<T>> query)
     {
@@ -278,7 +286,7 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
 
     // A constant or parameter on the FIRST operand. Its standalone shaper bakes the value in instead of reading it, and
     // that shaper reads every combined row, so the leaf is rebound to read the `$literal`-projected `_v` per document
-    // (CanRebindConstantLeafToDocument). Without the rebind source2's rows would all read back as source1's value.
+    // (TryFindBakedInLeaves). Without the rebind source2's rows would all read back as source1's value.
 
     [Fact]
     public void Union_of_constant_and_column_holds_a_matching_value_once()
@@ -441,49 +449,33 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
                 db => db.Entities.Select(x => x.Id).Union(db.Entities.Select(x => x.N).Distinct())));
 
     // A projected Distinct between the constant Select and the set operation moves the constant into its key parts
-    // and projects an element ref, but keeps the Select's shaper with the constant baked in. Unless the gate sees
-    // through the Distinct (HasShaperUnsafeConstantLeaf), every combined row, source2's too, reads back as the
-    // constant ([8, 8] for the first test). Nothing rebinds it, so these decline.
+    // and projects an element ref, but keeps the Select's shaper with the constant in it (TryFindBakedInLeaves looks through it).
     [Fact]
-    public void Union_of_distinct_constant_and_column_declines()
-        => AssertRefused(SeedWithAnEight(nameof(Union_of_distinct_constant_and_column_declines)),
-                db => db.Entities.Select(x => 8).Distinct().Union(db.Entities.Select(x => x.N)));
-
-    [Fact]
-    public void Concat_of_distinct_constant_and_column_declines()
-        => AssertRefused(SeedWithAnEight(nameof(Concat_of_distinct_constant_and_column_declines)),
-                db => db.Entities.Select(x => 8).Distinct().Concat(db.Entities.Select(x => x.N)));
-
-    [Fact]
-    public void Union_of_distinct_constant_and_constant_declines()
-        => AssertRefused(SeedWithAnEight(nameof(Union_of_distinct_constant_and_constant_declines)),
-                db => db.Entities.Select(x => 8).Distinct().Union(db.Entities.Select(x => 9)));
-
-    [Fact]
-    public void Union_of_distinct_parameter_and_column_declines()
+    public void Distinct_constant_and_column()
     {
+        var collection = SeedWithAnEight(nameof(Distinct_constant_and_column));
+        Assert.Equal([8, 20], RunSorted(collection, db => db.Entities.Select(x => 8).Distinct().Union(db.Entities.Select(x => x.N))));
+        Assert.Equal([8, 8, 20], RunSorted(collection, db => db.Entities.Select(x => 8).Distinct().Concat(db.Entities.Select(x => x.N))));
+        Assert.Equal([8, 9], RunSorted(collection, db => db.Entities.Select(x => 8).Distinct().Union(db.Entities.Select(x => 9))));
+
         var p = 8;
-        AssertRefused(SeedWithAnEight(nameof(Union_of_distinct_parameter_and_column_declines)),
-            db => db.Entities.Select(x => p).Distinct().Union(db.Entities.Select(x => x.N)));
+        Assert.Equal([8, 20], RunSorted(collection, db => db.Entities.Select(x => p).Distinct().Union(db.Entities.Select(x => x.N))));
     }
 
     [Fact]
-    public void Union_of_distinct_anonymous_operand_with_a_constant_member_declines()
-    {
-        var collection = SeedWithAnEight(nameof(Union_of_distinct_anonymous_operand_with_a_constant_member_declines));
-        AssertRefused(collection,
-            db => db.Entities.Select(x => new { A = 8, x.N }).Distinct()
-                .Union(db.Entities.Select(x => new { A = x.Id, N = 7 })));
-    }
+    public void Union_of_distinct_anonymous_operand_with_a_constant_member()
+        => Assert.Equal(
+            ["1:7", "2:7", "8:20", "8:8"],
+            Texts(SeedWithAnEight(nameof(Union_of_distinct_anonymous_operand_with_a_constant_member)),
+                db => db.Entities.Select(x => new { A = 8, x.N }).Distinct()
+                    .Union(db.Entities.Select(x => new { A = x.Id, N = 7 })), v => v.A + ":" + v.N));
 
-    // A grouped constant result on source1: the server-side pipeline is right, but the rebind binds a plain projection
-    // member that the grouped shaper doesn't read (it threw "Document element '_v0' is missing but required"), so
-    // CanRebindConstantLeafToDocument requires an ungrouped select. As source2 it is read through source1's shaper and
-    // goes native.
     [Fact]
-    public void Union_of_grouped_constant_result_and_column_declines()
-        => AssertRefused(Seed(nameof(Union_of_grouped_constant_result_and_column_declines)),
-                db => db.Entities.GroupBy(x => x.N).Select(g => 8).Union(db.Entities.Select(x => x.N)));
+    public void Union_of_grouped_constant_result_and_column()
+        => Assert.Equal(
+            [1, 8, 10, 20],
+            Run(nameof(Union_of_grouped_constant_result_and_column),
+                db => db.Entities.GroupBy(x => x.N).Select(g => 8).Union(db.Entities.Select(x => x.N))));
 
     [Fact]
     public void Union_of_column_and_grouped_constant_result_goes_native()
@@ -509,18 +501,15 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
         Assert.Equal(["1:10", "2:20", "3:1", "4:10", "8:4"], results);
     }
 
-    // A constant member of a grouped construction is baked into its shaper like a plain one.
     [Fact]
-    public void Union_of_grouped_anonymous_operand_with_a_constant_member_declines()
-    {
-        var collection = Seed(nameof(Union_of_grouped_anonymous_operand_with_a_constant_member_declines));
-        AssertRefused(collection,
-            db => db.Entities.GroupBy(x => x.N).Select(g => new { A = 8, C = g.Count() })
-                .Union(db.Entities.Select(x => new { A = x.Id, C = x.N })));
-    }
+    public void Union_of_grouped_anonymous_operand_with_a_constant_member()
+        => Assert.Equal(
+            ["1:10", "2:20", "3:1", "4:10", "8:1", "8:2"],
+            Texts(Seed(nameof(Union_of_grouped_anonymous_operand_with_a_constant_member)),
+                db => db.Entities.GroupBy(x => x.N).Select(g => new { A = 8, C = g.Count() })
+                    .Union(db.Entities.Select(x => new { A = x.Id, C = x.N })), v => v.A + ":" + v.C));
 
-    // Round-trip-unsafe constant types stay out of scope: a constant DateTime reads back as UTC-kind, a Guid depends on
-    // the representation, an enum on its storage type. They decline rather than rebind.
+    // A constant DateTime reads back as UTC-kind, and a Guid isn't sent to the server by a Select. They decline.
     public enum Color
     {
         Red,
@@ -537,7 +526,7 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
             db => db.Entities.Select(x => d1).Union(db.Entities.Select(x => d2)));
     }
 
-    // Pins the decline, not the allow-list: a Guid leaf declines before CanRebindConstantLeafToDocument decides (it
+    // Pins the decline, not the allow-list: a Guid leaf declines before TryFindBakedInLeaves decides (it
     // still declines with both the allow-list and the render probe removed).
     [Fact]
     public void Union_of_Guid_constants_declines()
@@ -549,28 +538,23 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
     }
 
     [Fact]
-    public void Union_of_enum_constants_declines()
-        => AssertRefused(SeedWithAnEight(nameof(Union_of_enum_constants_declines)),
-                db => db.Entities.Select(x => Color.Red).Union(db.Entities.Select(x => Color.Green)));
+    public void Union_of_enum_constants()
+        => Assert.Equal(
+            [Color.Red, Color.Green],
+            RunSorted(SeedWithAnEight(nameof(Union_of_enum_constants)),
+                db => db.Entities.Select(x => Color.Red).Union(db.Entities.Select(x => Color.Green))));
 
-    // A constant inside a construction is read by member name from a baked-in shaper; only a bare leaf is rebound.
     [Fact]
-    public void Union_of_anonymous_operands_with_a_constant_member_declines()
+    public void Union_of_anonymous_operands_with_a_constant_member()
     {
-        var collection = SeedWithAnEight(nameof(Union_of_anonymous_operands_with_a_constant_member_declines));
-        AssertRefused(collection,
-            db => db.Entities.Select(x => new { A = 8, x.N })
-                .Union(db.Entities.Select(x => new { A = x.Id, N = 7 })));
-    }
-
-    // One projection, but a construction shaper.
-    [Fact]
-    public void Union_of_single_member_anonymous_operands_with_a_constant_member_declines()
-    {
-        var collection = SeedWithAnEight(nameof(Union_of_single_member_anonymous_operands_with_a_constant_member_declines));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
-        Assert.Throws<NativeTranslationNotSupportedException>(
-            () => db.Entities.Select(x => new { A = 8 }).Union(db.Entities.Select(x => new { A = x.N })).ToList());
+        var collection = SeedWithAnEight(nameof(Union_of_anonymous_operands_with_a_constant_member));
+        Assert.Equal(
+            ["1:7", "2:7", "8:20", "8:8"],
+            Texts(collection, db => db.Entities.Select(x => new { A = 8, x.N })
+                .Union(db.Entities.Select(x => new { A = x.Id, N = 7 })), v => v.A + ":" + v.N));
+        Assert.Equal(
+            ["20", "8"],
+            Texts(collection, db => db.Entities.Select(x => new { A = 8 }).Union(db.Entities.Select(x => new { A = x.N })), v => "" + v.A));
     }
 
     // A constructor call binds its arguments as separate projections (`_ctorArg0` = the constant 'a', `_ctorArg1` = N)
