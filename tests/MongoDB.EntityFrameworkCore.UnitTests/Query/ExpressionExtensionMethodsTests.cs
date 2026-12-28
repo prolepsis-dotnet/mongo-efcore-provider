@@ -178,7 +178,7 @@ public class ExpressionExtensionMethodsTests
             ("src/MongoDB.EntityFrameworkCore/Query/NativeTranslation/NativeJoinScopeProjectionBinder.cs", 4, 0, 1),
             // Family B (read by index), pinned here only so neither widens to containers.
             ("src/MongoDB.EntityFrameworkCore/Query/NativeTranslation/NativeGroupByBinder.cs", 2, 1, 0),
-            ("src/MongoDB.EntityFrameworkCore/Query/NativeTranslation/NativeSelectManyBinder.cs", 2, 2, 0),
+            ("src/MongoDB.EntityFrameworkCore/Query/NativeTranslation/NativeSelectManyBinder.cs", 1, 1, 0),
         };
 
         foreach (var (relativePath, expectedCallCount, expectedOptedInCallCount, expectedContainerOptInCount) in sources)
