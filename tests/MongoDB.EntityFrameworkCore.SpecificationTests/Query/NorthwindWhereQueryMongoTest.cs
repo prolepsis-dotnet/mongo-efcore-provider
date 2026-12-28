@@ -482,17 +482,7 @@ Employees.{ "$sort" : { "_id" : 1 } }, { "$limit" : 5 }, { "$match" : { "Title" 
         await AssertTranslationFailed(() =>
             base.Where_shadow_subquery_FirstOrDefault(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Employees.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task Where_client(bool async)
@@ -501,17 +491,7 @@ Employees.{ "$sort" : { "_id" : 1 } }, { "$limit" : 5 }, { "$match" : { "Title" 
         await SpecFails.ThrowsAsync<ThrowsException>(() =>
             base.Where_client(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Customers.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task Where_subquery_correlated(bool async)
@@ -520,17 +500,7 @@ Employees.{ "$sort" : { "_id" : 1 } }, { "$limit" : 5 }, { "$match" : { "Title" 
         await AssertTranslationFailed(() =>
             base.Where_subquery_correlated(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Customers.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task Where_subquery_correlated_client_eval(bool async)
@@ -538,17 +508,7 @@ Employees.{ "$sort" : { "_id" : 1 } }, { "$limit" : 5 }, { "$match" : { "Title" 
         // Fails: Not throwing expected translation failed exception from EF. EF-X002
         await SpecFails.ThrowsAsync<ThrowsException>(() => base.Where_subquery_correlated_client_eval(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Customers.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task Where_client_and_server_top_level(bool async)
@@ -557,17 +517,7 @@ Employees.{ "$sort" : { "_id" : 1 } }, { "$limit" : 5 }, { "$match" : { "Title" 
         await SpecFails.ThrowsAsync<ThrowsException>(() =>
             base.Where_client_and_server_top_level(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Customers.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task Where_client_or_server_top_level(bool async)
@@ -576,17 +526,7 @@ Employees.{ "$sort" : { "_id" : 1 } }, { "$limit" : 5 }, { "$match" : { "Title" 
         await SpecFails.ThrowsAsync<ThrowsException>(() =>
             base.Where_client_or_server_top_level(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Customers.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task Where_client_and_server_non_top_level(bool async)
@@ -595,17 +535,7 @@ Employees.{ "$sort" : { "_id" : 1 } }, { "$limit" : 5 }, { "$match" : { "Title" 
         await SpecFails.ThrowsAsync<ThrowsException>(() =>
             base.Where_client_and_server_non_top_level(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Customers.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task Where_client_deep_inside_predicate_and_server_top_level(bool async)
@@ -614,17 +544,7 @@ Employees.{ "$sort" : { "_id" : 1 } }, { "$limit" : 5 }, { "$match" : { "Title" 
         await SpecFails.ThrowsAsync<ThrowsException>(() =>
             base.Where_client_deep_inside_predicate_and_server_top_level(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Customers.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task Where_equals_method_int(bool async)
@@ -911,17 +831,7 @@ Products.{ "$match" : { "Discontinued" : { "$eq" : true } } }
         await AssertTranslationFailed(() =>
             base.Where_bool_client_side_negated(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Products.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task Where_bool_member_negated_twice(bool async)
@@ -1267,22 +1177,11 @@ Customers.{ "$match" : { "$expr" : { "$eq" : [{ "x" : "$City", "y" : "$Country" 
 
     public override async Task Where_compare_constructed_multi_value_not_equal(bool async)
     {
-        // Fails: EF upstream issue--see https://github.com/dotnet/efcore/issues/36412 (driver-LINQ mode,
-        // which executes and returns wrong data). Native-only mode rejects the shape outright.
+        // Fails: EF upstream issue--see https://github.com/dotnet/efcore/issues/36412. The shape is refused.
         await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
-            () => base.Where_compare_constructed_multi_value_not_equal(async), typeof(EqualException));
+            () => base.Where_compare_constructed_multi_value_not_equal(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-                """
-                Customers.{ "$match" : { "$expr" : { "$ne" : [{ "x" : "$City", "y" : "$Country" }, { "x" : "London", "y" : "UK" }] } } }
-                """);
-        }
+        AssertMql();
     }
 
     public override async Task Where_compare_tuple_constructed_equal(bool async)
@@ -1785,22 +1684,6 @@ Customers.{ "$match" : { "_id" : { "$type" : -1 } } }
 
     public override async Task GetType_on_non_hierarchy3(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Entity equality issue EF-202
-            Assert.Contains(
-                "Values differ", // (Expected 0 got 91)
-                (await Assert.ThrowsAsync<EqualException>(() => base.GetType_on_non_hierarchy3(async))).Message);
-
-            AssertMql(
-                """
-                Customers.{ "$match" : { "_t" : null } }
-                """);
-    
-
-            return;
-        }
-
         await base.GetType_on_non_hierarchy3(async);
 
         AssertMql(
@@ -1811,22 +1694,6 @@ Customers.{ "$match" : { "_id" : { "$type" : -1 } } }
 
     public override async Task GetType_on_non_hierarchy4(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Entity equality issue EF-202
-            Assert.Contains(
-                "Values differ", // (Expected 0 got 91)
-                (await Assert.ThrowsAsync<EqualException>(() => base.GetType_on_non_hierarchy4(async))).Message);
-
-            AssertMql(
-                """
-                Customers.{ "$match" : { "_t" : { "$ne" : null } } }
-                """);
-    
-
-            return;
-        }
-
         await base.GetType_on_non_hierarchy4(async);
 
         AssertMql(
@@ -2344,17 +2211,7 @@ Customers.{ "$match" : { "$and" : [{ "_id" : { "$eq" : "ALFKI" } }, { "_id" : { 
         await AssertTranslationFailed(() =>
             base.Where_bitwise_xor(async));
 
-        // A refused query logs no MQL when driver-LINQ is not attempted.
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-            return;
-        }
-
-        AssertMql(
-            """
-            Customers.
-            """);
+        AssertMql();
     }
 
 #endif
@@ -2717,10 +2574,7 @@ Customers.{ "$match" : { "$expr" : { "$eq" : [{ "$concat" : [{ "$ifNull" : [{ "$
         await AssertTranslationFailed(() =>
             base.Like_with_non_string_column_using_ToString(async));
 
-        AssertMqlLoggedByFallback(
-            """
-            Orders.
-            """);
+        AssertMql();
     }
 
     public override async Task Like_with_non_string_column_using_double_cast(bool async)
@@ -2729,21 +2583,11 @@ Customers.{ "$match" : { "$expr" : { "$eq" : [{ "$concat" : [{ "$ifNull" : [{ "$
         await AssertTranslationFailed(() =>
             base.Like_with_non_string_column_using_double_cast(async));
 
-        AssertMqlLoggedByFallback(
-            """
-            Orders.
-            """);
+        AssertMql();
     }
 
     public override async Task Where_Like_and_comparison(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: translation of Like issue EF-222
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Where_Like_and_comparison(async));
-            return;
-        }
-
         await base.Where_Like_and_comparison(async);
 
         AssertMql(
@@ -2754,13 +2598,6 @@ Customers.{ "$match" : { "$expr" : { "$eq" : [{ "$concat" : [{ "$ifNull" : [{ "$
 
     public override async Task Where_Like_or_comparison(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: translation of Like issue EF-222
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Where_Like_or_comparison(async));
-            return;
-        }
-
         await base.Where_Like_or_comparison(async);
 
         AssertMql(
@@ -2770,10 +2607,6 @@ Customers.{ "$match" : { "$expr" : { "$eq" : [{ "$concat" : [{ "$ifNull" : [{ "$
     }
 
 #endif
-
-    // A translation refusal logs MQL only when the driver-LINQ fallback attempts the query first; NativeOnly refuses before that.
-    private void AssertMqlLoggedByFallback(params string[] expected)
-        => AssertMql(MongoSpecTestHelpers.IsNativeOnly ? [] : expected);
 
     private void AssertMql(params string[] expected)
         => Fixture.TestMqlLoggerFactory.AssertBaseline(expected);

@@ -55,9 +55,10 @@ area. Connection and encryption env vars: see root `AGENTS.md`.
 - With `MONGODB_EF_QUERY_PROVIDER` unset the suites run under `NativeOnly`, the only tested mode. The spec MQL baselines are native
   pipelines and are asserted by default; only a diagnostic `DriverLinq` run skips them (`TestQueryProvider.SkipMqlAssertionsFor`),
   except for stores pinned to `Native` (`pinDefaultQueryProvider`). `MONGODB_EF_SKIP_MQL_ASSERTIONS=1` skips all of them
-  (the differential runner sets it) and `=0` asserts all of them; any other non-empty value throws. A test the driver's LINQ
-  provider cannot run asserts that failure under `MongoSpecTestHelpers.IsDriverLinq`, which is true only in a diagnostic
-  `DriverLinq` run, and keeps its native expectation otherwise.
+  (the differential runner sets it) and `=0` asserts all of them; any other non-empty value throws.
+- **Specification tests don't branch on the query provider (#183).** They assert the native result and its MQL, or the native refusal, so an
+  unpinned suite is expected to fail in places in a diagnostic `DriverLinq` or `Native` run. `MongoSpecTestHelpers.AssertNativeTranslationFailedAsync`
+  accepts only a native refusal. `SpecFails.TranslationFailed` also accepts the driver's failure, for the suites still pinned to `Native`.
 - `MONGODB_EF_QUERY_PROVIDER=Native|NativeOnly|DriverLinq` (case-insensitive) sets the query provider for every spec and
   functional context (`TestQueryProvider`, the single resolver); `NativeOnly` makes any fallback throw.
   `MONGODB_EF_NATIVE_ONLY=1` is an alias for `NativeOnly`. An unrecognised value, or the alias combined with a

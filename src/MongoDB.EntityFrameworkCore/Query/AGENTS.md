@@ -41,6 +41,8 @@ Gate and fallback:
 - **Post-terminal gating.** After a terminal operator (`GroupBy`, `Distinct`, set op, `SelectMany` unwind;
   `HasTerminalOperator`) every later operator must decide explicitly if it can stay native. A `Translate*` override
   bypasses the shared gates and must replicate the check.
+  A `Where`, sort or paging operator after the `Select` that confirms a join declines too, unless it follows a finalized `GroupBy`, a
+  projected `Distinct` or a projected set operation: those run after the join and give rows of their own (`PostGroupOps`, `TrailingOps`).
 - **Structural classification beats metadata/depth/CLR-type shortcuts** (query filters, join-hop depth,
   self-referencing types defeat them). `DriverLinq` is no escape hatch for a misclassification.
 - **Unsupported shapes call `MarkNotNativelyRepresentable(reason)`** so `Route` becomes `Fallback` instead of emitting a
