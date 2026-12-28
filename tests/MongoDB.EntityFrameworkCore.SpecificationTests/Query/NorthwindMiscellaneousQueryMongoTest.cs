@@ -1799,9 +1799,12 @@ Orders.{ "$match" : { "_id" : { "$lt" : 10300 } } }, { "$group" : { "_id" : { "C
 
     public override async Task Select_DTO_constructor_distinct_with_navigation_translated_to_server(bool async)
     {
-        // Fails: Distinct over a DTO constructor that reads a navigation is not translated #291
-        await Assert.ThrowsAsync<NativeTranslationNotSupportedException>(
-            () => base.Select_DTO_constructor_distinct_with_navigation_translated_to_server(async));
+        await base.Select_DTO_constructor_distinct_with_navigation_translated_to_server(async);
+
+        AssertMql(
+            """
+Orders.{ "$match" : { "_id" : { "$lt" : 10300 } } }, { "$lookup" : { "from" : "Customers", "localField" : "CustomerID", "foreignField" : "_id", "as" : "_lookup_Customer" } }, { "$set" : { "_lookup_Customer" : { "$arrayElemAt" : ["$_lookup_Customer", 0] } } }, { "$group" : { "_id" : { "_ctorArg0" : { "$ifNull" : ["$_lookup_Customer.City", null] } } } }, { "$project" : { "_ctorArg0" : "$_id._ctorArg0", "_id" : 0 } }
+""");
     }
 
     public override async Task Select_DTO_constructor_distinct_with_collection_projection_translated_to_server(bool async)
