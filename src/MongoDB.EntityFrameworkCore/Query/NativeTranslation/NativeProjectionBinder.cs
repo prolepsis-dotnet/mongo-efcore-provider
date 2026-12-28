@@ -1892,7 +1892,7 @@ internal static class NativeProjectionBinder
         foreach (var property in elementType.GetProperties())
         {
             // The owner's key an owned element is keyed by is not stored in the element.
-            if (property.IsOwnedTypeKey())
+            if (property.IsOwnedTypeKey() && !property.IsStoredOwnedTypeKey())
             {
                 continue;
             }

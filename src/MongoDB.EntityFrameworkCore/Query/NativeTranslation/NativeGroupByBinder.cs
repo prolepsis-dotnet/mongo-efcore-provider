@@ -611,7 +611,7 @@ internal static partial class NativeGroupByBinder
             || op is "$min" or "$max" && StoredOrdering.IsTimeSpanText(operand))
             return false;
 
-        accumulator = new MongoGroupAccumulator(outputField, op, operand);
+        accumulator = new MongoGroupAccumulator(outputField, op, ExactDecimal.EnsureReduced(op, operand, call.Method.ReturnType));
         // $min/$max pass a stored value on, so what reads it, a later Max included, needs the property's serializer (an enum).
         flattenRead = new MongoElementRefExpression(
             outputField, call.Method.ReturnType,
@@ -989,7 +989,7 @@ internal static partial class NativeGroupByBinder
             || reduceOp is "$min" or "$max" && StoredOrdering.IsTimeSpanText(operand))
             return false;
 
-        accumulator = new MongoGroupAccumulator(outputField, reduceOp, operand);
+        accumulator = new MongoGroupAccumulator(outputField, reduceOp, ExactDecimal.EnsureReduced(reduceOp, operand, call.Method.ReturnType));
         flattenRead = new MongoElementRefExpression(outputField, call.Method.ReturnType, throwsOnNull: readsStrictly);
         return true;
     }
@@ -1054,7 +1054,7 @@ internal static partial class NativeGroupByBinder
             return false;
 
         accumulator = new MongoGroupAccumulator(outputField, op,
-            new MongoConditionalExpression(condition, operand,
+            new MongoConditionalExpression(condition, ExactDecimal.EnsureReduced(op, operand, call.Method.ReturnType),
                 new MongoElementRefExpression(MongoElementRefExpression.RemoveSentinelPath, operand.Type)));
 
         // A group without a matching element has no $min/$max/$avg, for which LINQ throws; $sum's 0 is correct.
@@ -1296,7 +1296,7 @@ internal static partial class NativeGroupByBinder
     private static bool IsRequiredReferenceTypedFieldKey(MongoExpression keyExpression)
         => keyExpression is MongoFieldExpression { Property: { IsNullable: false } property }
            && !property.ClrType.IsValueType
-           && !property.IsPrimaryKey();
+           && (!property.IsPrimaryKey() || property.IsStoredOwnedTypeKey());
 
     /// <summary>
     /// Resolves an <c>OrderBy</c>/<c>ThenBy</c> key after a projected <c>Distinct()</c> against the Distinct's key part aliases, not the entity:

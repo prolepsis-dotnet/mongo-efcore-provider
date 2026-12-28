@@ -8,6 +8,55 @@ In order to evolve the provider as we introduce new features, we will be using t
 
 These changes are not in a released version yet. They apply to every query provider, unless an entry says otherwise.
 
+### Owned entities no longer store internal key values
+
+#### Old behavior
+
+In some models every owned entity had the same key, 0. When two owners were loaded in one context, the owned entity of the second came back as `null`, and the next `SaveChanges` wrote that `null` over the stored one. Adding two such owners in one save, or an owned collection with two items, threw `InvalidOperationException` ("another instance with the same key value").
+
+This happened when the foreign key to the owner was not the one EF Core assumed first:
+
+* the owned class has a property for it, such as `OrderId` in a `Line` owned by an `Order`, or `WithOwner().HasForeignKey(...)` names another one
+* the owner has a composite key configured with `HasKey`
+* the owner's key has another name than `Id`, and is configured with `HasKey` and `HasElementName("_id")`, or in some models with `[BsonId]`
+
+These models also stored internal values in the owned entities:
+
+```json
+{ "_id": 1, "First": { "OrderId1": 0, "Name": "a", "OrderId": 1 }, "Lines": [{ "_id": { "OrderId1": 0, "Id": 0 }, "Name": "b", "OrderId": 1 }] }
+```
+
+To see whether a model is affected, look in the stored owned entities for a field that is not a property of the class, with a name such as `OrderId1` or `SeatTempId`.
+
+#### New behavior
+
+The key is the owner's, so the owned entities are loaded and kept. The placeholder (`OrderId1`) and the `_id` of the items of an owned collection are no longer stored. The real foreign key values, such as `OrderId`, or `SeatRow` and `SeatNumber` for a composite key, are still stored, and can still be used in queries and indexes.
+
+```json
+{ "_id": 1, "First": { "OrderId": 1, "Name": "a" }, "Lines": [{ "OrderId": 1, "Name": "b" }] }
+```
+
+Documents that hold the internal values can be read. The values are removed when the document is next saved.
+
+In the model of an affected application:
+
+* The placeholder property is gone. `Entry(line).Property("OrderId1")` throws, and the key values of a tracked owned entity are the owner's.
+* An owned entity stops being tracked, or is deleted, together with its owner.
+* The index that EF Core adds for a foreign key (`First.OrderId`) is no longer created, as it never was for other owned entities, because the foreign key is now the key. Existing indexes are not dropped. An index configured with `HasIndex` is still created.
+* `HasData` for such an owned type, and some models that use one owned type in several places, were refused because of the placeholder and are now accepted.
+
+#### Why
+
+The old key caused silent data loss. The internal values are a consequence of it, and other models never stored them.
+
+#### Mitigations
+
+**Regenerate compiled models.** A compiled model that an earlier version generated (`dotnet ef dbcontext optimize`) contains the old key, so an application that uses one still loses data after the upgrade until the model is generated again.
+
+Earlier versions throw when they read a document of an affected model without the placeholder ("Document element is missing for required non-nullable property 'OrderId1'"). If several applications share such a database, upgrade all of them before any of them saves, and do not go back to an earlier version afterwards. Models that did not store a placeholder are not affected.
+
+A placeholder never held a useful value, so nothing should depend on one. The items of an owned collection have no identifier of their own any more, only their position in the array.
+
 ### `DateTimeOffset.UtcDateTime` is compared with a `DateTime` of unspecified kind as UTC
 
 #### Old behavior
@@ -155,6 +204,36 @@ orders whose `Limit` is `null` too.
 
 To treat a missing limit as no limit, say so: `Where(o => limit == null || o.Lines.Count > limit)`.
 
+### A `bool` of a missing reference is neither true nor false
+
+This applies to the native query provider, which is the default.
+
+#### Old behavior
+
+A filter for a `bool` that is false also returned the entities whose optional reference is not there:
+
+```csharp
+db.Orders.Where(o => !o.Customer.Active);         // also returned the orders without a customer
+db.Orders.Where(o => o.Customer.Active == false); // the same
+db.Orders.Select(o => !o.Customer.Active ? "no" : "other"); // "no" for an order without a customer
+```
+
+#### New behavior
+
+An order without a customer satisfies neither `o.Customer.Active` nor `!o.Customer.Active`. `OrderBy(o => !o.Customer.Active)` sorts it first, as `null`, and `Select(o => !o.Customer.Active)` throws `InvalidOperationException` for it, as for any other missing value that can't be `null`.
+
+The same holds where such a value is part of a larger condition, as C# defines it for a `bool?`: `o.Customer.Active ^ o.Paid` is not true for that order either, and `Select(o => o.Customer.Active || o.Paid)` throws for it unless the order is paid.
+
+A negated comparison has not changed: `!(o.Customer.Rank > 5)` is true for an order without a customer, as in C#.
+
+#### Why
+
+The value is missing, so it is not known to be false. EF Core's relational providers leave these rows out too.
+
+#### Mitigations
+
+To include the entities without the reference, say so: `Where(o => o.Customer == null || !o.Customer.Active)`. To select the value, cast it to a nullable type: `Select(o => (bool?)!o.Customer.Active)`.
+
 ### A missing member counts as null
 
 This applies to the native query provider, which is the default.
@@ -280,7 +359,7 @@ An `OrderBy` on a property of the included entity's composite key was not applie
 
 - Included entities, and the entities referenced from them, are loaded with their owned types, so saving them keeps the stored data. As for any other query, a document without a value for a required owned navigation throws.
 - `Where`, `HasQueryFilter`, `OrderBy`, and `Skip` and `Take` with a constant are applied. The filters can read a reference navigation of the included entity (`o => o.Customer.IsActive`), and the referenced type's own `HasQueryFilter` is applied to it.
-- `null` is treated as by a `Where` on the query root, so a filter means the same in an `Include` as in the query. Also when an optional navigation is missing, `o => o.Customer.Region != "North"` and `o => !o.Customer.IsActive` include an order without a customer. When the navigation is required, an order without a customer is not included. A negated string method matches a `null` string, so `!o.Code.StartsWith("x")` includes an order without a `Code`; EF Core's in-memory provider leaves it out.
+- `null` is treated as by a `Where` on the query root, so a filter means the same in an `Include` as in the query. Also when an optional navigation is missing, `o => o.Customer.Region != "North"` includes an order without a customer, and `o => !o.Customer.IsActive` does not ([a `bool` of a missing reference](#a-bool-of-a-missing-reference-is-neither-true-nor-false)). When the navigation is required, an order without a customer is not included. A negated string method matches a `null` string, so `!o.Code.StartsWith("x")` includes an order without a `Code`; EF Core's in-memory provider leaves it out.
 - A filter that can't be translated throws `InvalidOperationException` ("could not be translated"), as do `Skip` and `Take` with a captured variable. So does every filter with `UseQueryProvider(MongoQueryProvider.DriverLinq)`, and where `MongoQueryProvider.Native` falls back to it. This includes a filter that would exclude nothing, so a query that returned the right entities can throw now.
 - An `OrderBy` on a member of an owned type is applied, and one on a member of a referenced entity throws the same exception. It was ignored, or sorted by the included entity's own property of the same name.
 - The forms of `ThenInclude` that were left `null` or empty throw the same exception. A navigation configured with `AutoInclude()` throws in the same places, so an `Include` with no `ThenInclude` can throw too.

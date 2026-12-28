@@ -60,15 +60,13 @@ public class OwnedEntityQueryMongoTest : OwnedEntityQueryTestBase
 #if EF9 || (EF10 || EF11)
     public override async Task Owned_entity_multiple_level_in_aggregate()
     {
-        // Fails: Deeply nested owned types: model validation rejects the relationship EF-X523
-        await SpecFails.ThrowsAsync(() => base.Owned_entity_multiple_level_in_aggregate(), "The relationship from");
+        await base.Owned_entity_multiple_level_in_aggregate();
     }
 #endif
 
     public override async Task Projecting_correlated_collection_property_for_owned_entity(bool async)
     {
-        // Fails: Owned collection items with a generated int key all get key 0 (no value generation), so tracking fails EF-X522
-        await SpecFails.ThrowsAsync(() => base.Projecting_correlated_collection_property_for_owned_entity(async), "cannot be tracked because another instance");
+        await base.Projecting_correlated_collection_property_for_owned_entity(async);
     }
 
 #if EF9 || (EF10 || EF11)
@@ -88,8 +86,8 @@ public class OwnedEntityQueryMongoTest : OwnedEntityQueryTestBase
 #if EF9 || (EF10 || EF11)
     public override async Task Can_auto_include_navigation_from_model()
     {
-        // Fails: Owned collection items with a generated int key all get key 0 (no value generation), so tracking fails EF-X522
-        await SpecFails.ThrowsAsync(() => base.Can_auto_include_navigation_from_model(), "cannot be tracked because another instance");
+        // Fails: Include of a skip navigation is not supported EF-X208
+        await SpecFails.ThrowsAsync(() => base.Can_auto_include_navigation_from_model(), "Including navigation");
     }
 #endif
 

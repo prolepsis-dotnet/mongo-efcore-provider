@@ -670,6 +670,12 @@ internal static class NativeJoinScopeProjectionBinder
     internal static MongoProjection CreateValueProjection(
         MongoJoinScope scope, string alias, Expression leafBody, MongoExpression value, bool throwsOnNull = false)
     {
+        // A condition that a missing reference makes null is null in the translated value already.
+        if (!throwsOnNull && MissingBoolNegation.IsNullableValueReadAsBool(leafBody))
+        {
+            return new MongoProjection(alias, value, RenderedAs: value, ThrowsWhenUnmatched: true);
+        }
+
         var rendered = throwsOnNull || !leafBody.Type.IsValueType || Nullable.GetUnderlyingType(leafBody.Type) is not null
             ? value
             : NullWhenUnmatched(scope, value, presentPrefix: null);
@@ -729,6 +735,11 @@ internal static class NativeJoinScopeProjectionBinder
                         ? new MongoCoalesceExpression(field, new MongoConstantExpression(false, forSerialization: null))
                         : field,
                     level);
+
+            // `!o.Customer.Active`: a $not answers true for a missing operand.
+            case MongoUnaryExpression { Operator: MongoUnaryOperator.Not, Operand: MongoFieldExpression negated }
+                when !underOperator && LevelsRead(scope, negated).SingleOrDefault() is { } level && level.InnerPrefix != presentPrefix:
+                return NullWithoutKey(value, level);
 
             default:
                 return value;

@@ -605,8 +605,7 @@ public sealed class BsonSerializerFactory
     {
         var serializer = CreateTypeSerializer(property);
 
-        if (property.IsPrimaryKey() && property.DeclaringType is IEntityType entityType
-                                    && entityType.FindPrimaryKey()?.Properties.Count > 1)
+        if (property.IsCompositeKeyPart())
         {
             return BsonSerializationInfo.CreateWithPath(
                 ["_id", property.GetElementName()], serializer, serializer.ValueType);

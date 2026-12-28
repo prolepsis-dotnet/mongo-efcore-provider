@@ -298,6 +298,9 @@ internal sealed partial class MongoExpressionTranslator
         if (array is null)
             return null;
 
+        if (operatorName is "$sum" or "$avg")
+            array = ExactDecimal.EnsureElements(array, call.Type);
+
         var reducible = operatorName switch
         {
             MongoArrayAggregateExpression.SizeOperator => true,

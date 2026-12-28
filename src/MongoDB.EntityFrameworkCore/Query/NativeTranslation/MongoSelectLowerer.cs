@@ -274,7 +274,8 @@ internal sealed class MongoSelectLowerer
                 MongoAggregateOperator.Count or MongoAggregateOperator.LongCount
                     => new MongoCountStage(BsonValueSerializer.ScalarField),
                 MongoAggregateOperator.Sum
-                    => new MongoGroupAccumulatorStage("$sum", cardinality.Selector!, BsonValueSerializer.ScalarField),
+                    => new MongoGroupAccumulatorStage(
+                        "$sum", ExactDecimal.Ensure(cardinality.Selector!, cardinality.ResultType), BsonValueSerializer.ScalarField),
                 MongoAggregateOperator.Min
                     => new MongoGroupAccumulatorStage("$min", NativeAggregateReadBack.ReductionOperand(select, cardinality),
                         BsonValueSerializer.ScalarField, NativeAggregateReadBack.ReducesWrappedValue(cardinality),
@@ -284,7 +285,8 @@ internal sealed class MongoSelectLowerer
                         BsonValueSerializer.ScalarField, NativeAggregateReadBack.ReducesWrappedValue(cardinality),
                         NativeAggregateReadBack.SkipsUnmatched(select, cardinality)),
                 MongoAggregateOperator.Average
-                    => new MongoGroupAccumulatorStage("$avg", cardinality.Selector!, BsonValueSerializer.ScalarField),
+                    => new MongoGroupAccumulatorStage(
+                        "$avg", ExactDecimal.Ensure(cardinality.Selector!, cardinality.ResultType), BsonValueSerializer.ScalarField),
                 MongoAggregateOperator.Any or MongoAggregateOperator.All
                     => new MongoLimitStage(new MongoConstantExpression(1, forSerialization: null)),
                 _ => throw new NativeTranslationNotSupportedException(

@@ -757,6 +757,11 @@ Rendering (null/missing/dialect semantics):
   else is left (`NativeAggregateReadBack.SkipsUnmatched`). So does `Min(o => o.Customer.Rank)` itself (`MongoCardinality.SkipsUnmatched`).
   The driver-LINQ push-down still answers `default`, so a shape that falls back (a converter) does too. Binding another one natively must go through
   `CreateValueProjection`, or skip the null.
+- **`!o.Customer.Active` is null, not true, for a row without the reference** (#404), but a `$not` or `$ne: true` over the missing field is true.
+  `MissingBoolNegation` rewrites the expression before a filter, a conditional's test, a sort key, a `Select` or an aggregate over the rows of a join, of a
+  `SelectMany` or of a `Distinct` over the reference is translated, following C#'s lifted operators (`&&`, `||`, `&`, `|`, `^`, `==` between bools). A new
+  place that translates such a lambda must call it. `!(o.Customer.Rank > 5)` is true there in C# too, so comparisons are left alone. Only a missing
+  reference counts, not a missing owned object: `!o.Ship.Open` still matches an order without a `Ship`.
 - **A null parameter for a non-nullable property serializes as BSON null** (`BsonValueSerializer.SerializeNullAware`), so
   `x.Rank == p` with `int? p = null` matches null/missing rows, as driver-LINQ did.
 - **`StructuralPath` is the single walker of mixed owned/complex hop chains for the native translator's member-chain and
@@ -1050,6 +1055,9 @@ Shapers and projections:
   test is the join inner's only filter) and for a collection. A collection lookup with only that stage holds the whole navigation, so
   everything that reads an array reads it (#378). A filtered, paged or nested Include of a derived type has the same kind, so ask
   `HasStagesAfterNarrowing`, not the kind or `HasPipeline`, whether an array is the whole navigation.
+- **A widening cast is dropped, so a decimal calculation can reach the server as one of whole numbers** (#271): `$divide` and `$avg` then answer a
+  double, and so does a sum or product that overflows a long. Pass the operand of decimal arithmetic, and of a `$sum` or `$avg` with a decimal
+  result, through `ExactDecimal`. Don't convert a cast that is only projected, compared or sorted by.
 - **Primitive collections, dictionaries and composite-key `Contains` are query-dialect only**, except `arrayField.Contains(item)`
   (`MongoArrayContainsExpression`), which also has an aggregation form `{$in: [item, {$ifNull: [<array>, []]}]}` (negation wraps `$not`).
   The `$ifNull` matters: `$in` over a missing array is a server error, and a NULL complex element reads every member as missing (#40).

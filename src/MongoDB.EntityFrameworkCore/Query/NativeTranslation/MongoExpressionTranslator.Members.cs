@@ -37,7 +37,7 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 internal sealed partial class MongoExpressionTranslator
 {
     /// Resolves a member access to its <see cref="IProperty"/> and document path; composite-PK components resolve to
-    /// <c>_id.&lt;element&gt;</c> (<see cref="IsCompositeKeyComponent"/>).
+    /// <c>_id.&lt;element&gt;</c> (<see cref="MongoPropertyExtensions.IsCompositeKeyPart"/>).
     private bool TryResolveMember(
         Expression node, [NotNullWhen(true)] out IProperty? property, [NotNullWhen(true)] out string? fieldPath,
         out bool isOuter)
@@ -373,7 +373,7 @@ internal sealed partial class MongoExpressionTranslator
 
         var scopeType = joinedScope?.EntityType ?? (isOuter ? _outerEntityType! : ResolveScopeEntityType(parameter));
         var byElement = scopeType.GetProperties()
-            .Where(p => !IsCompositeKeyComponent(p) && p.GetElementName() == elementName)
+            .Where(p => !p.IsCompositeKeyPart() && p.GetElementName() == elementName)
             .ToList();
         if (byElement.Count != 1)
             return false;
@@ -886,14 +886,10 @@ internal sealed partial class MongoExpressionTranslator
         return TryGetDowncastRow(node, out _, out _);
     }
 
-    /// True when <paramref name="property"/> is a composite primary key component; such a key nests under an <c>_id</c>
-    /// local to the declaring type at any depth (<c>{ Author: { _id: { City, Country } } }</c>).
-    private static bool IsCompositeKeyComponent(IProperty property)
-        => property.IsPrimaryKey() && property.FindContainingPrimaryKey()!.Properties.Count > 1;
-
-    /// The path of <paramref name="property"/> relative to its declaring type's document.
+    /// The path of <paramref name="property"/> relative to its declaring type's document. A composite primary key nests under an
+    /// <c>_id</c> local to the declaring type at any depth (<c>{ Author: { _id: { City, Country } } }</c>).
     internal static string GetPropertyFieldPath(IProperty property)
-        => IsCompositeKeyComponent(property) ? "_id." + property.GetElementName() : property.GetElementName();
+        => property.IsCompositeKeyPart() ? "_id." + property.GetElementName() : property.GetElementName();
 
     /// Resolves an entity-typed comparison operand (root entity or owned single-reference chain) to a
     /// <see cref="MongoElementRefExpression"/>, for <see cref="TranslateComparison"/>'s entity-vs-null/itself arms.

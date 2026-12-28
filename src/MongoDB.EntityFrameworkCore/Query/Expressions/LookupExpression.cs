@@ -243,9 +243,7 @@ internal sealed class LookupExpression
     {
         var elementName = property.GetElementName();
 
-        if (property.IsPrimaryKey()
-            && property.DeclaringType is IEntityType entityType
-            && entityType.FindPrimaryKey()?.Properties.Count > 1)
+        if (property.IsCompositeKeyPart())
         {
             return $"_id.{elementName}";
         }
