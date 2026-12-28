@@ -1080,8 +1080,12 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
         Assert.Equal(["h-missing", "h-null"], nullCheck(MongoQueryProvider.Native));
         Native(Items(q => Names(q.Where(h => h.Items.Any(i => i.Pos == new Pos { Zip = null, Tag = null })))), ["h-empty", "h-missing", "h-null"]);
         // A captured class comparand carries a per-execution `{ $expr: <is-null parameter> }` branch, which is illegal in
-        // $elemMatch: it is refused.
-        Refuses(Items(q => Names(q.Where(h => h.Items.Any(i => i.Pos == blank)))));
+        // $elemMatch, so the quantifier is $anyElementTrue instead. It answers as the inline value does, and as `== null` when
+        // the captured value is null.
+        Native(Items(q => Names(q.Where(h => h.Items.Any(i => i.Pos == blank)))), ["h-empty", "h-missing", "h-null"]);
+        Pos? none = null;
+        Assert.Equal(["h-missing", "h-null"],
+            Items(q => Names(q.Where(h => h.Items.Any(i => i.Pos == none))))(MongoQueryProvider.NativeOnly));
         // $filter scope (filtered Count).
         var nullCount = Items(q => q.OrderBy(h => h.Name).Select(h => h.Items.Count(i => i.Pos == null)).ToList().Select(x => x.ToString()));
         Assert.Equal(["0", "1", "1", "0"], nullCount(MongoQueryProvider.NativeOnly));
@@ -1108,11 +1112,14 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
     [Fact]
     public void All_over_a_complex_equality()
     {
-        // All(pred) $matches the complement of pred, and only a query-dialect predicate has one (MongoExpressionNegator). A
-        // captured comparand's per-execution null branch is `{ $expr: <bool parameter> }`, so All over it is refused; a
-        // constant comparand is pure query dialect and is served.
+        // All(pred) $matches the complement of pred. A captured comparand's per-execution null branch is
+        // `{ $expr: <bool parameter> }`, whose complement is $not over it (MongoExpressionNegator.TryNegateInMatch).
         var other = AnnAddress;
-        Refuses(Eq(q => [q.All(c => c.Home == other).ToString()]));
+        Native(Eq(q => [q.All(c => c.Home == other).ToString()]), ["False"]);
+        Native(Eq(q => [q.Where(c => c.Name == "ann").All(c => c.Home == other).ToString()]), ["True"]);
+        EqAddress? none = null;
+        Assert.Equal(["False"], Eq(q => [q.All(c => c.Home == none).ToString()])(MongoQueryProvider.NativeOnly));
+        Assert.Equal(["True"], Eq(q => [q.All(c => c.Home != none).ToString()])(MongoQueryProvider.NativeOnly));
         Native(Eq(q => [q.All(c => c.Home == new EqAddress { City = "Paris", Zip = 7, Geo = new GeoPoint { Lat = 1, Lon = 2 }, Grade = Grade.High })
             .ToString()]), ["False"]);
         Native(Eq(q => [q.All(c => c.Home != new EqAddress { City = "x", Zip = null, Geo = new GeoPoint(), Grade = Grade.Low }).ToString()]),

@@ -193,6 +193,42 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
         Assert.Contains("\"$ne\" : null", mql);
     }
 
+    // The oracle is LINQ to objects over the loaded entities, in which a missing value is null.
+    [Fact]
+    public void HasValue_over_a_computed_value_goes_native()
+    {
+        var collection = SeedRagged(nameof(HasValue_over_a_computed_value_goes_native));
+
+        AssertAsOverObjects(rows => rows.Where(x => (x.Rank > 1 ? x.Score : null).HasValue).OrderBy(x => x.Title)
+            .Select(x => x.Title));
+        AssertAsOverObjects(rows => rows.Where(x => !(x.Rank > 1 ? (int?)x.Rank : null).HasValue).OrderBy(x => x.Title)
+            .Select(x => x.Title));
+        AssertAsOverObjects(rows => rows.Where(x => (x.Score + x.Rank).HasValue).OrderBy(x => x.Title).Select(x => x.Title));
+        AssertAsOverObjects(rows => rows.Where(x => !(x.Score + 1).HasValue).OrderBy(x => x.Title).Select(x => x.Title));
+        AssertAsOverObjects(rows => rows.Where(x => (x.Score ?? (x.Rank > 1 ? (int?)x.Rank : null)).HasValue)
+            .OrderBy(x => x.Title).Select(x => x.Title));
+        AssertAsOverObjects(rows => rows.OrderBy(x => (x.Score > 5 ? (bool?)true : null).HasValue).ThenBy(x => x.Title)
+            .Select(x => x.Title));
+
+        AssertAsOverObjects(rows => rows.OrderBy(x => x.Score.HasValue).ThenBy(x => x.Title).Select(x => x.Title));
+        AssertAsOverObjects(rows => rows.OrderBy(x => (x.Score + 1).HasValue).ThenBy(x => x.Title).Select(x => x.Title));
+        AssertAsOverObjects(rows => rows.OrderBy(x => x.Title)
+            .Select(x => new { x.Title, Computed = (x.Score + 1).HasValue, Stored = x.Score.HasValue }));
+
+        // The sort keys are over a projected value, which EF moves into the keys.
+        AssertAsOverObjects(rows => rows.Select(x => x.Rank > 1 ? x.Score : null)
+            .OrderBy(e => e.HasValue).ThenBy(e => e.HasValue));
+
+        void AssertAsOverObjects<T>(Func<IQueryable<Item>, IQueryable<T>> query)
+        {
+            using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+            var expected = query(db.Entities.AsNoTracking().ToList().AsQueryable()).ToList();
+
+            Assert.NotEmpty(expected);
+            Assert.Equal(expected, query(db.Entities.AsNoTracking()).ToList());
+        }
+    }
+
     [Fact]
     public void Nullable_bool_Value_as_a_predicate_is_refused()
     {

@@ -3688,7 +3688,7 @@ Gears.{ "$match" : { "_t" : { "$eq" : "Officer" } } }, { "$lookup" : { "from" : 
 
         AssertMql(
             """
-Gears.{ "$project" : { "_id" : 0, "_document" : "$$ROOT", "_key1" : { "$ne" : [{ "$cond" : { "if" : { "$ne" : ["$LeaderNickname", null] }, "then" : { "$eq" : [{ "$strLenCP" : "$_id.Nickname" }, 5] }, "else" : null } }, null] }, "_key2" : { "$ne" : [{ "$cond" : { "if" : { "$ne" : ["$LeaderNickname", null] }, "then" : { "$eq" : [{ "$strLenCP" : "$_id.Nickname" }, 5] }, "else" : null } }, null] } } }, { "$sort" : { "_key1" : 1, "_key2" : 1 } }, { "$replaceRoot" : { "newRoot" : "$_document" } }, { "$project" : { "_v" : { "$cond" : { "if" : { "$ne" : ["$LeaderNickname", null] }, "then" : { "$eq" : [{ "$strLenCP" : "$_id.Nickname" }, 5] }, "else" : null } }, "_id" : 0 } }
+Gears.{ "$set" : { "__sort0" : { "$ne" : [{ "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$LeaderNickname", null] }, null] }, "then" : { "$eq" : [{ "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$_id.Nickname", null] }, null] }, "then" : null, "else" : { "$strLenCP" : "$_id.Nickname" } } }, 5] }, "else" : { "$literal" : null } } }, null] }, "__sort1" : { "$ne" : [{ "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$LeaderNickname", null] }, null] }, "then" : { "$eq" : [{ "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$_id.Nickname", null] }, null] }, "then" : null, "else" : { "$strLenCP" : "$_id.Nickname" } } }, 5] }, "else" : { "$literal" : null } } }, null] } } }, { "$sort" : { "__sort0" : 1, "__sort1" : 1 } }, { "$unset" : ["__sort0", "__sort1"] }, { "$project" : { "_v" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$LeaderNickname", null] }, null] }, "then" : { "$eq" : [{ "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$_id.Nickname", null] }, null] }, "then" : null, "else" : { "$strLenCP" : "$_id.Nickname" } } }, 5] }, "else" : { "$literal" : null } } }, "_id" : 0 } }
 """);
     }
 
@@ -4645,33 +4645,25 @@ Gears.{ "$project" : { "_v" : { "$eq" : [{ "$ifNull" : ["$_id.Nickname", null] }
 """);
     }
 
-#if EF8 || EF9 || (EF10 || EF11)
     public override async Task Group_by_nullable_property_HasValue_and_project_the_grouping_key(bool async)
     {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.TranslationFailedAsync(() => base.Group_by_nullable_property_HasValue_and_project_the_grouping_key(async));
-    }
-#else
-    public override async Task Group_by_nullable_property_HasValue_and_project_the_grouping_key(bool async)
-    {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.ThrowsAsync(() => base.Group_by_nullable_property_HasValue_and_project_the_grouping_key(async), "could not be translated");
-    }
-#endif
+        await base.Group_by_nullable_property_HasValue_and_project_the_grouping_key(async);
 
-#if EF8 || EF9 || (EF10 || EF11)
+        AssertMql(
+            """
+Weapons.{ "$group" : { "_id" : { "$ne" : [{ "$ifNull" : ["$SynergyWithId", null] }, null] } } }, { "$project" : { "_v" : "$_id", "_id" : 0 } }
+""");
+    }
+
     public override async Task Group_by_nullable_property_and_project_the_grouping_key_HasValue(bool async)
     {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.TranslationFailedAsync(() => base.Group_by_nullable_property_and_project_the_grouping_key_HasValue(async));
+        await base.Group_by_nullable_property_and_project_the_grouping_key_HasValue(async);
+
+        AssertMql(
+            """
+Weapons.{ "$group" : { "_id" : "$SynergyWithId" } }, { "$project" : { "_v" : { "$ne" : [{ "$ifNull" : ["$_id", null] }, null] }, "_id" : 0 } }
+""");
     }
-#else
-    public override async Task Group_by_nullable_property_and_project_the_grouping_key_HasValue(bool async)
-    {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.ThrowsAsync(() => base.Group_by_nullable_property_and_project_the_grouping_key_HasValue(async), "could not be translated");
-    }
-#endif
 
     public override async Task Checked_context_with_cast_does_not_fail(bool isAsync)
     {

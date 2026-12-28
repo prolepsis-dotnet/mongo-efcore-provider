@@ -405,10 +405,9 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
     }
 
     [Fact]
-    public void A_date_part_over_a_date_add_in_an_owned_collection_element_is_refused()
+    public void A_date_part_over_a_date_add_in_an_owned_collection_element()
     {
-        // Translated over a complex collection's element, but not over an owned one. C#: [o-one].
-        var collection = database.NewCollection<OwnedRoute>(Unique(nameof(A_date_part_over_a_date_add_in_an_owned_collection_element_is_refused)));
+        var collection = database.NewCollection<OwnedRoute>(Unique(nameof(A_date_part_over_a_date_add_in_an_owned_collection_element)));
         Raw(collection).InsertMany(
         [
             new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Name", "o-one" }, { "Stops", new BsonArray { new BsonDocument { { "City", "Oslo" }, { "When", May } } } } },
@@ -416,7 +415,7 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
         ]);
         static void Configure(ModelBuilder mb) => mb.Entity<OwnedRoute>().OwnsMany(r => r.Stops);
         IEnumerable<string> N(IQueryable<OwnedRoute> q) => q.Select(r => r.Name).ToList().Order(StringComparer.Ordinal);
-        Refuses(m => Run(collection, m, Configure, q => N(q.Where(r => r.Stops.Any(s => s.When.AddDays(1).Year < 2030)))));
+        Native(m => Run(collection, m, Configure, q => N(q.Where(r => r.Stops.Any(s => s.When.AddDays(1).Year < 2030)))), ["o-one"]);
     }
 
     [Fact]

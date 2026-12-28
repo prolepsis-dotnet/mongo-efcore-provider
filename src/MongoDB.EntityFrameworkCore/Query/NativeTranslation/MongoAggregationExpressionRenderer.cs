@@ -219,10 +219,8 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoArrayContainsExpression arrayContains => arrayContains.Value is MongoConstantExpression or MongoParameterExpression,
             MongoComputedInExpression computedIn
                 => CanRender(computedIn.Needle) && MongoValueRenderer.IsRenderableInValues(computedIn.Values),
-            // A bare-field operand must be default-serialized, matching RenderUnary's render-time guard.
-            MongoUnaryExpression { Operator: MongoUnaryOperator.Not } unary
-                => CanRender(unary.Operand)
-                    && !MongoExpressionTranslator.IsUnsafeTruthinessRoot(unary.Operand, out _),
+            // A converted bool is compared with its stored true rather than truthiness-tested; see RenderUnary.
+            MongoUnaryExpression { Operator: MongoUnaryOperator.Not } unary => CanRender(unary.Operand),
             MongoUnaryExpression { Operator: MongoUnaryOperator.BitNot } bitNot => CanRender(bitNot.Operand),
             MongoConvertExpression convert
                 => MongoConvertExpression.ToOperatorFor(convert.Type) is not null && CanRender(convert.Operand),
@@ -1027,12 +1025,16 @@ internal static partial class MongoAggregationExpressionRenderer
         if (unary.Operator != MongoUnaryOperator.Not)
             throw new NativeTranslationNotSupportedException($"Unsupported unary operator '{unary.Operator}'.");
 
-        // $not is truthiness-based, so negating a value-converted bool field directly would answer wrong. Only a bare
-        // field is checked: $not over a comparison result is always correct.
-        // Render-time rather than translate-time: this is the only gate for a filtered count's element predicate,
-        // where a translate-time decline hard-fails in every mode, while this throw is caught by TryBuildPipeline
-        // (driver-LINQ fallback) and surfaces as-is under NativeOnly.
-        ThrowIfUnsafeTruthinessRoot(unary.Operand, "a 'Not' operand", "a raw-field $not evaluates it by truthiness");
+        // $not is truthiness-based, so it can't read a converted bool ("N" is truthy). Compare with what the converter stores for
+        // true, as the query dialect does. $not over a comparison result is always correct.
+        if (MongoExpressionTranslator.IsUnsafeTruthinessRoot(unary.Operand, out var converted))
+        {
+            return new BsonDocument("$ne", new BsonArray
+            {
+                Render(unary.Operand, placeholders, elementVariable),
+                RenderBranch(new MongoConstantExpression(true, converted), placeholders, elementVariable)
+            });
+        }
 
         return new BsonDocument("$not", new BsonArray { Render(unary.Operand, placeholders, elementVariable) });
     }

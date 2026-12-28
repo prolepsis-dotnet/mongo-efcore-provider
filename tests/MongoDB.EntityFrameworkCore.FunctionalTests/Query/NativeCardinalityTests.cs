@@ -411,14 +411,6 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
         return nativeResult;
     }
 
-    private void AssertAggregateRefused<TSeed>(
-        TSeed[] seed, Func<TSeed, ValueEntity> project, Func<IQueryable<ValueEntity>, bool> query,
-        [CallerMemberName] string testName = "")
-    {
-        using var nativeOnly = CreateContext(seed, project, MongoQueryProvider.NativeOnly, testName + "no");
-        Assert.Throws<NativeTranslationNotSupportedException>(() => query(nativeOnly.Entities));
-    }
-
     private static ValueEntity NumericProject(int v) => new() { Id = ObjectId.GenerateNewId(), Value = v };
 
     [Fact]
@@ -463,13 +455,15 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     }
 
     [Fact]
-    public void All_with_a_field_to_field_predicate_is_refused()
+    public void All_with_a_field_to_field_predicate_goes_native()
     {
-        // A field-to-field comparison has no exact complement, so it is refused.
-        AssertAggregateRefused(
-            [(5, 3), (2, 2), (1, 4)],
-            t => new ValueEntity { Id = ObjectId.GenerateNewId(), Value = t.Item1, OtherValue = t.Item2 },
-            q => q.All(e => e.Value > e.OtherValue));
+        // Two fields compare only in $expr, so the complement is $not over the comparison.
+        Func<(int, int), ValueEntity> project =
+            t => new ValueEntity { Id = ObjectId.GenerateNewId(), Value = t.Item1, OtherValue = t.Item2 };
+
+        Assert.False(AssertAggregateGoesNative([(5, 3), (2, 2), (1, 4)], project, q => q.All(e => e.Value > e.OtherValue)));
+        Assert.True(AssertAggregateGoesNative(
+            [(5, 3), (2, 1)], project, q => q.All(e => e.Value > e.OtherValue), "All_field_to_field_true"));
     }
 
     [Fact]

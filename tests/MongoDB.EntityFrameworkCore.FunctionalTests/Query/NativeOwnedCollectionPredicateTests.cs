@@ -389,15 +389,14 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
     }
 
     [Fact]
-    public void Field_to_field_element_predicate_declines_cleanly()
+    public void Field_to_field_element_predicate_goes_native()
     {
-        var collection = SeedBlogs(nameof(Field_to_field_element_predicate_declines_cleanly));
+        var collection = SeedBlogs(nameof(Field_to_field_element_predicate_goes_native));
 
-        AssertRefused(collection, q => q.Where(b => b.Posts.Any(p => p.Rank > p.Other)));
+        Assert.Equal(["match"], AssertNativeOnlyMatches(collection, q => q.Where(b => b.Posts.Any(p => p.Rank > p.Other))));
 
-        var wellFormed = SeedWellFormedBlogs(
-            nameof(Field_to_field_element_predicate_declines_cleanly) + "_WellFormed");
-        AssertRefused(wellFormed, q => q.Where(b => b.Posts.Any(p => p.Rank > p.Other)));
+        var wellFormed = SeedWellFormedBlogs(nameof(Field_to_field_element_predicate_goes_native) + "_WellFormed");
+        Assert.Equal(["match"], AssertNativeOnlyMatches(wellFormed, q => q.Where(b => b.Posts.Any(p => p.Rank > p.Other))));
     }
 
     [Fact]
