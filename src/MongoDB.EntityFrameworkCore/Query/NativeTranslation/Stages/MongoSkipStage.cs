@@ -20,11 +20,15 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation.Stages;
 /// <summary>A <c>$skip</c> aggregation stage.</summary>
 internal sealed class MongoSkipStage : MongoPipelineStage
 {
-    public MongoSkipStage(MongoExpression offset)
+    public MongoSkipStage(MongoExpression offset, bool negativeIsEmpty = false)
     {
         Offset = offset;
+        NegativeIsEmpty = negativeIsEmpty;
     }
 
     /// <summary>The number of documents to skip.</summary>
     public MongoExpression Offset { get; }
+
+    /// <summary>Whether a negative <see cref="Offset"/> selects nothing, where it throws otherwise.</summary>
+    public bool NegativeIsEmpty { get; }
 }

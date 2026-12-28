@@ -182,10 +182,10 @@ Supported natively:
 Not supported (each fails with a clear exception in every mode, never wrong rows):
 
 - A whole complex value as the operand of `Distinct`, `Union`, `Concat`, `Intersect`, `Except`, `Contains`, `Cast`, `Join`,
-  `Min`/`Max`/`Sum`/`Average` without a selector, `ElementAt`, `ElementAtOrDefault`, `DefaultIfEmpty`, or of
+  `Min`/`Max`/`Sum`/`Average` without a selector, `DefaultIfEmpty`, or of
   `Select`/`Where`/`OrderBy` written after a paging operator over such a projection ("... cannot be the operand of '<Op>'
   ..."; on EF8/EF9 EF itself rejects `DefaultIfEmpty` first). Projections holding whole complex values allow `Take`, `Skip`,
-  `First`/`Single`/`Last`(`OrDefault`) without a predicate, `Count`, `LongCount` and `Any`. Use member projections instead.
+  `First`/`Single`/`Last`(`OrDefault`) without a predicate, `ElementAt`(`OrDefault`), `Count`, `LongCount` and `Any`. Use member projections instead.
 - `GroupBy` in which a whole complex value takes part (as the key, part of the key, or read off the grouped elements).
   Grouping by a member is supported.
 - A constructor or record projection that mixes a whole complex value with any other argument

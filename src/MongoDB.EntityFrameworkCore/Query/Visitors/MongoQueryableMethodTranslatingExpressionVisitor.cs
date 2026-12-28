@@ -44,6 +44,9 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
     // The selectors of each Select whose rows another operator reads, rather than returns as they are.
     private readonly HashSet<LambdaExpression> _selectorsReadByAnOperator = [];
 
+    // The Skip that stands for the index of an ElementAtOrDefault (MongoQueryTranslationPreprocessor.RewriteElementAt).
+    private MethodCallExpression? _skipOfElementAtOrDefault;
+
     /// <summary>
     /// Create a <see cref="MongoQueryableMethodTranslatingExpressionVisitor"/>.
     /// </summary>
@@ -205,7 +208,12 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
     /// otherwise <see cref="QueryCompilationContext.NotTranslatedExpression"/>.</returns>
     protected override Expression VisitMethodCall(MethodCallExpression methodCallExpression)
     {
-        _finalExpression ??= ElideRedundantOrderings(methodCallExpression);
+        if (_finalExpression == null)
+        {
+            _finalExpression = ElideRedundantOrderings(methodCallExpression);
+            if (((MongoQueryCompilationContext)QueryCompilationContext).EndsWithElementAtOrDefault)
+                _skipOfElementAtOrDefault = FindLastSkip(methodCallExpression);
+        }
 
         var method = methodCallExpression.Method;
         if (!IsProjectedValueFreeOperator(method.IsGenericMethod ? method.GetGenericMethodDefinition() : method))
@@ -335,6 +343,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
 
             // Operates on the already-visited source; never re-traverse.
             NativeSlotPopulator.PopulateNativeSlots(shapedQueryExpression, methodDefinition, methodCallExpression);
+            if (methodCallExpression == _skipOfElementAtOrDefault)
+                ((MongoQueryExpression)shapedQueryExpression.QueryExpression).Select.MarkLastSkipNegativeIsEmpty();
 
             if (sourceHasCaseMappingLeaf && methodDefinition == QueryableMethods.Distinct
                 && ((MongoQueryExpression)shapedQueryExpression.QueryExpression).Select is { Route: not NativeRoute.Fallback } distinctSelect)
@@ -366,6 +376,20 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         }
 
         return QueryCompilationContext.NotTranslatedExpression;
+    }
+
+    // Navigation expansion may have put a Select between the Skip and the FirstOrDefault.
+    private static MethodCallExpression? FindLastSkip(Expression query)
+    {
+        while (query is MethodCallExpression { Arguments.Count: > 0 } call)
+        {
+            if (call.Method.IsGenericMethod && call.Method.GetGenericMethodDefinition() == QueryableMethods.Skip)
+                return call;
+
+            query = call.Arguments[0];
+        }
+
+        return null;
     }
 
     /// <summary>

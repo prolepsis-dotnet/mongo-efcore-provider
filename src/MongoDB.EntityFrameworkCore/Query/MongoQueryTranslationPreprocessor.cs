@@ -43,6 +43,7 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
     /// <inheritdoc />
     public override Expression Process(Expression query)
     {
+        query = RewriteElementAt(query);
         query = FinalPredicateHoistingVisitor.Hoist(query);
         query = new EntityFrameworkDetourExpressionVisitor(QueryCompilationContext).Visit(query);
         query = new LocalCollectionFilterFoldingVisitor(QueryCompilationContext).Visit(query);
@@ -85,6 +86,28 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
         query = VectorSearchReplacer.ReplaceVectorSearchCalls(query, removed);
 
         return query;
+    }
+
+    /// <summary>
+    /// Rewrites a query that ends with <c>ElementAt(index)</c> to <c>Skip(index).First()</c>, and <c>ElementAtOrDefault(index)</c> to
+    /// <c>Skip(index).FirstOrDefault()</c>, with a mark that a negative index selects nothing.
+    /// </summary>
+    /// <remarks>Before navigation expansion, which keeps a join or projection behind a <c>Skip</c>, but not behind an <c>ElementAt</c>.</remarks>
+    private Expression RewriteElementAt(Expression query)
+    {
+        if (query is not MethodCallExpression { Method.IsGenericMethod: true } call)
+            return query;
+
+        var definition = call.Method.GetGenericMethodDefinition();
+        var orDefault = definition == QueryableMethods.ElementAtOrDefault;
+        if (!orDefault && definition != QueryableMethods.ElementAt)
+            return query;
+
+        ((MongoQueryCompilationContext)QueryCompilationContext).EndsWithElementAtOrDefault = orDefault;
+        var rowType = call.Method.GetGenericArguments()[0];
+        var first = orDefault ? QueryableMethods.FirstOrDefaultWithoutPredicate : QueryableMethods.FirstWithoutPredicate;
+        return Expression.Call(
+            first.MakeGenericMethod(rowType), Expression.Call(QueryableMethods.Skip.MakeGenericMethod(rowType), call.Arguments));
     }
 
 #if !EF8
