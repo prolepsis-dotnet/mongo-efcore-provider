@@ -2683,15 +2683,14 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     }
 
     [Fact]
-    public void Computed_leaf_hard_fails_in_every_mode()
+    public void Computed_leaf_goes_native()
     {
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(SeedOwners(), mode, nameof(Computed_leaf_hard_fails_in_every_mode) + mode);
+        var seed = SeedOwners();
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(Computed_leaf_goes_native));
 
-            Assert.Throws<InvalidOperationException>(() =>
-                db.Entities.SelectMany(o => o.Items.Select(i => new { X = i.Price * 2 })).ToList());
-        }
+        Assert.Equal(
+            seed.SelectMany(o => o.Items.Select(i => new { X = i.Price * 2 })).OrderBy(r => r.X),
+            db.Entities.SelectMany(o => o.Items.Select(i => new { X = i.Price * 2 })).ToList().OrderBy(r => r.X));
     }
 
     [Fact]
@@ -2762,21 +2761,14 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     }
 
     [Fact]
-    public void OrderBy_after_SelectMany_hard_fails_in_every_mode()
+    public void OrderBy_after_SelectMany_goes_native()
     {
-        // The native SelectMany's Select is terminal (HasTerminalOperator includes UnwindSource != null), so the
-        // post-terminal guard marks this OrderBy non-native, so it throws.
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(SeedOwners(), mode,
-                nameof(OrderBy_after_SelectMany_hard_fails_in_every_mode) + mode);
+        var seed = SeedOwners();
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(OrderBy_after_SelectMany_goes_native));
 
-            Assert.Throws<InvalidOperationException>(() =>
-                db.Entities
-                    .SelectMany(o => o.Items.Select(i => new { o.Name, i.Price }))
-                    .OrderBy(r => r.Price)
-                    .ToList());
-        }
+        Assert.Equal(
+            seed.SelectMany(o => o.Items.Select(i => new { o.Name, i.Price })).OrderBy(r => r.Price).ThenBy(r => r.Name),
+            db.Entities.SelectMany(o => o.Items.Select(i => new { o.Name, i.Price })).OrderBy(r => r.Price).ThenBy(r => r.Name).ToList());
     }
 
     [Fact]
@@ -2855,23 +2847,14 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     }
 
     [Fact]
-    public void Operator_after_SelectMany_is_unsupported_and_never_returns_silent_wrong_data()
+    public void Where_after_SelectMany_goes_native()
     {
-        // A Where after the native SelectMany hits TranslateSelect's post-terminal guard (as for GroupBy/Distinct; see
-        // NativeGroupByTests/NativeDistinctTests ..._never_returns_silent_null_data). The by-index SelectMany projection
-        // can't be re-read (the ProjectionBindingExpression pass-through is Route == Projection only), so it throws
-        // rather than returning stale data.
         var seed = SeedOwners();
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(Where_after_SelectMany_goes_native));
 
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
-            nameof(Operator_after_SelectMany_is_unsupported_and_never_returns_silent_wrong_data));
-
-        Exception? Run(SingleEntityDbContext<Owner> db) => Record.Exception(() =>
-            db.Entities.SelectMany(o => o.Items.Select(i => new { o.Name, i.Price }))
-                .Where(r => r.Price > 10)
-                .ToList());
-
-        Assert.NotNull(Run(db));   // Throws — NOT a silent wrong-data success
+        Assert.Equal(
+            seed.SelectMany(o => o.Items.Select(i => new { o.Name, i.Price })).Where(r => r.Price > 10).OrderBy(r => r.Price),
+            db.Entities.SelectMany(o => o.Items.Select(i => new { o.Name, i.Price })).Where(r => r.Price > 10).ToList().OrderBy(r => r.Price));
     }
 
     [Fact]

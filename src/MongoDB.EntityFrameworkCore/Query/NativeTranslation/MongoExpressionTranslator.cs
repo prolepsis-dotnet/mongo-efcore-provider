@@ -653,7 +653,7 @@ internal sealed partial class MongoExpressionTranslator
                 or MongoStringFirstOrLastExpression or MongoRegexExpression or MongoMappedArrayReduceExpression
                 => expr.Children.All(AllFieldsDefaultSerialized),
             // The predicate of a filter compares its fields with values serialized as they are.
-            MongoArrayExpression array => (array.Element.StructuralType is not null || array.Element.IsDefaultSerialized)
+            MongoArrayExpression array => (array.Element.IsStoredDocument || array.Element.IsDefaultSerialized)
                 && (array.Source is null || array.Operation == MongoArrayOperation.Map || AllFieldsDefaultSerialized(array.Source))
                 && (array.Second is null || AllFieldsDefaultSerialized(array.Second)),
             MongoArrayItemExpression item => item.Value.IsDefaultSerialized,

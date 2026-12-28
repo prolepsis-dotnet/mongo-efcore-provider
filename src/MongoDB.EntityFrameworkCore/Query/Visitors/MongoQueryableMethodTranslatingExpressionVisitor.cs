@@ -2121,12 +2121,14 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
 
         // Decided before IsGroupBy is set (which makes HasTerminalOperator true). A nested GroupBy over a finalized
         // grouping resolves against the prior stage's alias, never a join scope.
-        var groupByJoinScope = hadTerminalGrouping || hasFinalizedPriorGrouping
+        var isUnwindTerminalOnly = mongoQueryExpression.Select.IsUnwindTerminalOnly;
+        var groupByJoinScope = hadTerminalGrouping && !isUnwindTerminalOnly || hasFinalizedPriorGrouping
             ? null
             : NativeJoinScopeGate.TryGetGroupByJoinScope(mongoQueryExpression, keySelector);
 
         var select = mongoQueryExpression.Select;
         if (hadTerminalGrouping && !hasFinalizedPriorGrouping && !wasSetOpTerminalOnly
+            && !(isUnwindTerminalOnly && groupByJoinScope is not null)
             // A group of whole documents gives entities, but not with a projection of them on top.
             || select is { GroupsToWholeDocument: true, Projection.Count: > 0 }
             // A third grouping level isn't supported (#280).
@@ -2228,13 +2230,9 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
 
         // Cross-collection reference bare-nav: a correlated Queryable.Where(EntityQueryRoot, o => c.pk==o.fk)
         // collection selector. Same wrapped shape as owned bare-nav.
-        if (NativeSelectManyBinder.TryBindReferenceNavUnwind(mongoQueryExpression, collectionSelector))
-            return BuildBareNavWrappedShaper(source, mongoQueryExpression, resultSelector);
-
-        if (!NativeSelectManyBinder.TryBind(mongoQueryExpression, collectionSelector))
-            return null;
-
-        return BuildSelectManyWrappedShaper(source, mongoQueryExpression, collectionSelector, resultSelector, _projectionBindingExpressionVisitor);
+        return NativeSelectManyBinder.TryBindReferenceNavUnwind(mongoQueryExpression, collectionSelector)
+            ? BuildBareNavWrappedShaper(source, mongoQueryExpression, resultSelector)
+            : null;
     }
 
     /// <summary>
@@ -2254,29 +2252,6 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             ReplacingExpressionVisitor.Replace(resultSelector.Parameters[1], itemShaper, resultSelector.Body));
 
         return source.UpdateShaperExpression(wrapped);
-    }
-
-    /// <summary>
-    /// Builds the shaper for a native inner-<c>Select</c> owned-collection <c>SelectMany</c> after
-    /// <see cref="NativeSelectManyBinder.TryBind"/>: each projected member binds to the alias the binder registered, wrapped in
-    /// <paramref name="resultSelector"/>'s <c>TransparentIdentifier(Outer, Inner)</c> for the following <c>.Select(ti =&gt; ti.Inner)</c>.
-    /// </summary>
-    private static ShapedQueryExpression BuildSelectManyWrappedShaper(
-        ShapedQueryExpression source, MongoQueryExpression mongoQueryExpression, LambdaExpression collectionSelector,
-        LambdaExpression resultSelector, MongoProjectionBindingExpressionVisitor projectionBindingExpressionVisitor)
-    {
-        // TryBind already validated collectionSelector.Body as Queryable.Select(<source>, innerLambda).
-        var innerLambda = ((MethodCallExpression)collectionSelector.Body).Arguments[1].UnwrapLambdaFromQuote();
-        var innerShaper = BuildSelectManyResultShaper(mongoQueryExpression, innerLambda.Body, projectionBindingExpressionVisitor);
-
-        // Two nested single-argument Replace calls: EF8 lacks the list overload (a collection expression would
-        // bind to the single-Expression overload and fail with CS9174).
-        var wrappedShaper = ReplacingExpressionVisitor.Replace(
-            resultSelector.Parameters[0], source.ShaperExpression,
-            ReplacingExpressionVisitor.Replace(
-                resultSelector.Parameters[1], innerShaper, resultSelector.Body));
-
-        return source.UpdateShaperExpression(wrappedShaper);
     }
 
     // allowContainerElements: only the join-scope Select arm, whose binder (NativeJoinScopeProjectionBinder

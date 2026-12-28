@@ -69,6 +69,33 @@ internal class MongoUpdate(IUpdateEntry entry, WriteModel<BsonDocument> model, I
     }
 
     /// <summary>
+    /// The <c>_id</c> of the document an update or a replacement (see <see cref="IsUpdate"/>) is for.
+    /// </summary>
+    public BsonValue DocumentId
+        => Filter["_id"];
+
+    /// <summary>
+    /// Whether <paramref name="stored"/>, the document with this <see cref="DocumentId"/>, has every value that this update or replacement
+    /// (see <see cref="IsUpdate"/>) writes.
+    /// </summary>
+    public bool IsStoredIn(BsonDocument stored)
+        => (model is ReplaceOneModel<BsonDocument> replace
+                ? replace.Replacement
+                : ((BsonDocumentUpdateDefinition<BsonDocument>)((UpdateOneModel<BsonDocument>)model).Update).Document["$set"].AsBsonDocument)
+            .All(written => stored.TryGetValue(written.Name, out var value) && value.Equals(written.Value)); // NaN == NaN is false
+
+    private BsonDocument Filter
+        => ((BsonDocumentFilterDefinition<BsonDocument>)(model is ReplaceOneModel<BsonDocument> replace
+            ? replace.Filter
+            : ((UpdateOneModel<BsonDocument>)model).Filter)).Document;
+
+    /// <summary>
+    /// The row version properties of the entity.
+    /// </summary>
+    public IEnumerable<IProperty> RowVersions
+        => entry.EntityType.GetProperties().Where(p => p.IsRowVersion());
+
+    /// <summary>
     /// Create an enumeration of <see cref="MongoUpdate"/> from an enumeration of EF Core-supplied
     /// <see cref="IUpdateEntry"/>.
     /// </summary>
