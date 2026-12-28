@@ -609,10 +609,12 @@ internal static class NativeJoinScopeProjectionBinder
     private static bool TryStageClientMember(
         MongoQueryExpression mongoQ, MongoJoinScope scope, ParameterExpression rootParam, string memberName, Expression member,
         List<MongoProjection> staged, HashSet<string> seenAliases,
-        List<(string MemberName, IReadOnlyDictionary<Expression, string> Reads)> clientMembers, bool isUnwoundRow = false)
+        List<(string MemberName, IReadOnlyDictionary<Expression, string> Reads)> clientMembers, bool allowRowIndependent = false,
+        bool isUnwoundRow = false)
     {
         if (member is not (ConditionalExpression or NewExpression or MemberInitExpression)
-            && !(isUnwoundRow && (NativeProjectionBinder.IsRowIndependentLeaf(member, rootParam) || TryGetClientOperands(member, out _))))
+            && !((allowRowIndependent || isUnwoundRow) && NativeProjectionBinder.IsRowIndependentLeaf(member, rootParam))
+            && !(isUnwoundRow && TryGetClientOperands(member, out _)))
         {
             return false;
         }
