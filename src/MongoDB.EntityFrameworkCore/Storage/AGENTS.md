@@ -32,6 +32,9 @@ Only Storage may call the driver client/collection/session types directly.
   unchanged (no wrapping, no swallowing).
 - **Owned-entity root promotion** (`GetAllChangedRootEntries`): an Unchanged root with a modified owned child is
   promoted to Modified; don't filter the entry list before promotion.
+- **Everything that saving changes must be added to the entry list** (`AddEntriesPromotedDuringSave`), or EF Core never accepts it.
+  Renumbering the items of an owned list also touches Unchanged items (their new ordinal stays store-generated) and leaves the Deleted
+  entry of a replaced owned object without its pair (it is saved again by the next `SaveChanges`) (#361, #319).
 - **Concurrency-filter values are *original* values** (`GetOriginalValue`); current values corrupt conflict
   detection.
 - **A conflict goes through EF's update logger before it throws** (`AssertWritesApplied[Async]`): it logs
