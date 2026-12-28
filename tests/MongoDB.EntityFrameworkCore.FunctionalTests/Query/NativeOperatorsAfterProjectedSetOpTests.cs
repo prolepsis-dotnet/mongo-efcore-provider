@@ -120,7 +120,13 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
         ["constant null filtered"] = s => S(s.Rows.Select(x => new { x.Id, O = (int?)null }).Concat(s.Others.Select(x => new { x.Id, O = x.Opt })).Where(x => x.O != 2)),
         ["constant null less than"] = s => S(s.Rows.Select(x => new { x.Id, O = (int?)null }).Concat(s.Others.Select(x => new { x.Id, O = x.Opt })).Where(x => x.O < 3)),
         ["captured enum filtered"] = s => { var k = Kind.High; return S(s.Rows.Select(x => new { x.Id, K = k }).Concat(s.Others.Select(x => new { x.Id, K = Kind.Low })).Where(x => x.K == Kind.High)); },
-        ["captured nullable summed"] = s => { int? k = null; return "" + s.Rows.Select(x => new { K = k }).Concat(s.Others.Select(x => new { K = x.Opt })).Sum(x => x.K); },
+        ["captured nullable summed"] = s => { int? k = null; return "" + s.Rows.Select(x => new { x.Id, K = k }).Concat(s.Others.Select(x => new { x.Id, K = x.Opt })).Sum(x => x.K); },
+        // A document without the element, and one that stores null (#262).
+        ["missing and null union"] = s => S(s.Others.Select(x => new { x.Name }).Union(s.Rows.Select(x => new { x.Name }))),
+        ["missing and null union count"] = s => "" + s.Others.Select(x => x.Name).Union(s.Rows.Select(x => x.Name)).Count(),
+        ["missing and null union itself"] = s => S(s.Others.Where(x => x.Id > 2).Select(x => new { x.Name, K = 1 }).Union(s.Others.Where(x => x.Id > 2).Select(x => new { x.Name, K = 1 }))),
+        ["missing and null intersect"] = s => S(s.Others.Where(x => x.Id == 4).Select(x => new { x.Name }).Intersect(s.Rows.Select(x => new { x.Name }))),
+        ["missing and null except"] = s => S(s.Rows.Select(x => new { x.Name }).Except(s.Others.Where(x => x.Id == 4).Select(x => new { x.Name }))),
         ["joined tag distinct"] = s => S(s.Rows.Where(x => x.Ref != null).Select(x => new { x.Ref!.Num, K = "r", D = Date }).Distinct()),
         ["joined tag ordered"] = s => S(s.Rows.Where(x => x.Ref != null).Select(x => new { x.Id, x.Ref!.Label, K = "r" }).OrderByDescending(x => x.Id).Take(1), false),
         ["joined member after a tag"] = s => S(s.Rows.Where(x => x.Ref != null && x.Ref.Num == 10).Select(x => new { K = 1, M = 2, x.Ref!.Num }).Except(s.Others.Select(x => new { K = 1, M = 2, Num = x.Value }))),
@@ -413,6 +419,8 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
     // These have no translation yet.
     private static readonly Dictionary<string, Func<ISource, string>> Refused = new()
     {
+        // EF makes one parameter of a construction that reads nothing of the row.
+        ["captured object"] = s => { var k = 1; return S(s.Rows.Select(x => new { K = k }).Concat(s.Others.Select(x => new { K = x.Value }))); },
         // A constant or captured value that the document gives back differently, or not by its type alone.
         ["constant guid"] = s => { var g = Guid1; return S(s.Rows.Select(x => new { x.Id, G = g }).Concat(s.Rows.Select(x => new { x.Id, x.G }))); },
         ["enum as text beside a constant"] = s => S(s.Rows.Select(x => new { x.Id, T = Kind.High }).Concat(s.Others.Select(x => new { x.Id, T = x.Text }))),

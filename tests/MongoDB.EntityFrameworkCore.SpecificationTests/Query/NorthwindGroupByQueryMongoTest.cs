@@ -2479,7 +2479,12 @@ Orders.{ "$group" : { "_id" : "$CustomerID", "Sum" : { "$sum" : { "$add" : ["$_i
 
     public override async Task GroupBy_scalar_aggregate_in_set_operation(bool async)
     {
-        await AssertNoMultiCollectionQuerySupport(() => base.GroupBy_scalar_aggregate_in_set_operation(async));
+        await base.GroupBy_scalar_aggregate_in_set_operation(async);
+
+        AssertMql(
+            """
+Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^F", "options" : "s" } } } }, { "$project" : { "CustomerID" : "$_id", "Sequence" : { "$literal" : 0 }, "_id" : 0 } }, { "$unionWith" : { "coll" : "Orders", "pipeline" : [{ "$group" : { "_id" : "$CustomerID" } }, { "$project" : { "CustomerID" : { "$ifNull" : ["$_id", null] }, "Sequence" : { "$literal" : 1 }, "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
+""");
     }
 
     public override async Task Select_uncorrelated_collection_with_groupby_when_outer_is_distinct(bool async)
