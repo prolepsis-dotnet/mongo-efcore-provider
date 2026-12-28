@@ -39,7 +39,8 @@ internal static partial class NativeGroupByBinder
     private static MongoGroupElementTranslator CreateElementTranslator(MongoQueryExpression mongoQ)
         => new(
             mongoQ.CollectionExpression.EntityType, mongoQ.Select.GroupByJoinScope, mongoQ.Select.PriorRows,
-            elementIsInnerEntity: mongoQ.Select.HasPostJoinDistinct);
+            elementIsInnerEntity: mongoQ.Select.HasPostJoinDistinct,
+            joinedRows: mongoQ);
 
     // What a grouped lambda body binds against: its grouping parameter `g` (by identity), the parsed key parts that g.Key / g.Key.<Sub> read, the selector they
     // were parsed from, and the translator for per-element values. Built once per entry point; each operator on the groups rebinds only GroupingParameter.
@@ -60,10 +61,11 @@ internal static partial class NativeGroupByBinder
             : null;
 
     // Registers the grouped join chain's $lookup(s) once the grouping has fully bound: deferred to the commit point so a decline leaves the join an unconfirmed
-    // candidate (Route stays Fallback) and the driver-LINQ fallback keeps its unconfirmed document shape. Skipped when an earlier operator already forced a fallback.
+    // candidate (Route stays Fallback) and the driver-LINQ fallback keeps its unconfirmed document shape. Skipped when an earlier operator already forced a fallback. The joins that start from the rows of a
+    // SelectMany are among its sources, and are not confirmed.
     private static void ConfirmGroupByJoinScope(MongoQueryExpression mongoQ)
     {
-        if (mongoQ.Select.GroupByJoinScope is { } scope && !mongoQ.Select.HasUnsupportedOperator)
+        if (mongoQ.Select is { GroupByJoinScope: { } scope, HasUnsupportedOperator: false, UnwindSources.Count: 0 })
             NativeJoinScopeProjectionBinder.ConfirmEntireChain(mongoQ, scope);
     }
 
@@ -926,7 +928,9 @@ internal static partial class NativeGroupByBinder
             || !scope.Translator.TryTranslateField(selector.Body, out var selectorField)
             || (!isSize && !StoredSerialization.HasDefaultKeySerialization(selectorField.Property)
                 && !MongoExpressionTranslator.IsStoredNumberField(selectorField))
-            || (!isSize && StoredOrdering.IsTimeSpanText(selectorField)))
+            || (!isSize && StoredOrdering.IsTimeSpanText(selectorField))
+            // An unmatched row would count as a value.
+            || IsNonNullableValueType(selector.ReturnType) && scope.Translator.MayReadAnUnmatchedJoinSide(selector.Body))
             return false;
 
         MongoExpression operand = !isSize && MongoExpressionTranslator.IsStoredNumberField(selectorField)

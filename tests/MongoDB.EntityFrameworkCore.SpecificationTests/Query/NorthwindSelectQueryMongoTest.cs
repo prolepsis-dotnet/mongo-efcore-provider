@@ -998,10 +998,12 @@ Orders.{ "$project" : { "One" : "$CustomerID", "Two" : { "$cond" : { "if" : { "$
 
     public override async Task SelectMany_without_result_selector_collection_navigation_composed(bool async)
     {
-        // Fails: Subquery selection EF-X001
-        await AssertTranslationFailed(() => base.SelectMany_without_result_selector_collection_navigation_composed(async));
+        await base.SelectMany_without_result_selector_collection_navigation_composed(async);
 
-        AssertMql();
+        AssertMql(
+            """
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$unwind" : { "path" : "$_lookup_Orders", "preserveNullAndEmptyArrays" : false } }, { "$project" : { "_v" : "$_lookup_Orders.CustomerID", "_id" : 0 } }
+""");
     }
 
     public override async Task SelectMany_correlated_with_outer_1(bool async)
@@ -1113,11 +1115,12 @@ Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^A", "o
     public override async Task SelectMany_with_collection_being_correlated_subquery_which_references_inner_and_outer_entity(
         bool async)
     {
-        // Fails: Subquery selection EF-X001
-        await AssertTranslationFailed(() =>
-            base.SelectMany_with_collection_being_correlated_subquery_which_references_inner_and_outer_entity(async));
+        await base.SelectMany_with_collection_being_correlated_subquery_which_references_inner_and_outer_entity(async);
 
-        AssertMql();
+        AssertMql(
+            """
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$unwind" : { "path" : "$_lookup_Orders", "preserveNullAndEmptyArrays" : false } }, { "$project" : { "OrderProperty" : "$_lookup_Orders.CustomerID", "CustomerProperty" : "$_id", "_id" : 0 } }
+""");
     }
 
     public override async Task
@@ -1180,10 +1183,12 @@ Orders.{ "$match" : { "_id" : { "$eq" : 10250 } } }, { "$project" : { "_v" : { "
 
     public override async Task SelectMany_whose_selector_references_outer_source(bool async)
     {
-        // Fails: Subquery selection EF-X001
-        await AssertTranslationFailed(() => base.SelectMany_whose_selector_references_outer_source(async));
+        await base.SelectMany_whose_selector_references_outer_source(async);
 
-        AssertMql();
+        AssertMql(
+            """
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$unwind" : { "path" : "$_lookup_Orders", "preserveNullAndEmptyArrays" : false } }, { "$project" : { "OrderDate" : "$_lookup_Orders.OrderDate", "CustomerCity" : "$City", "_id" : 0 } }
+""");
     }
 
     public override async Task Collection_FirstOrDefault_with_entity_equality_check_in_projection(bool async)

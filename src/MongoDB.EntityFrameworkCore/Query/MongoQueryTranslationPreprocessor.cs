@@ -49,6 +49,7 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
         query = new NullableTypeAsRewriter().Visit(query);
         query = new InterfaceMemberRewriter().Visit(query);
         query = ParameterExpressionEvaluatingVisitor.Evaluate(query, QueryCompilationContext, Dependencies.EvaluatableExpressionFilter);
+        query = InnerSelectHoistingVisitor.Hoist(query);
 #if EF11
         query = DefaultIfEmptyBeforeFirstRewriter.Rewrite(query);
         query = LetSingleResultMemberRewriter.Rewrite(query);

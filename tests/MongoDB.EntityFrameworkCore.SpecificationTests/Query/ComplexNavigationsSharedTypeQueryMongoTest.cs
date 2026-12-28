@@ -1065,7 +1065,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
     public override async Task SelectMany_navigation_property_with_another_navigation_in_subquery(bool async)
     {
         // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.ThrowsAsync(() => base.SelectMany_navigation_property_with_another_navigation_in_subquery(async), "could not be translated");
+        await SpecFails.ThrowsAsync(() => base.SelectMany_navigation_property_with_another_navigation_in_subquery(async), "Projecting a whole entity other than");
     }
 
 #if (EF10 || EF11)
@@ -1996,8 +1996,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
     public override async Task SelectMany_subquery_with_custom_projection(bool async)
     {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.ThrowsAsync(() => base.SelectMany_subquery_with_custom_projection(async), "could not be translated");
+        await base.SelectMany_subquery_with_custom_projection(async);
     }
 
 #if (EF10 || EF11)

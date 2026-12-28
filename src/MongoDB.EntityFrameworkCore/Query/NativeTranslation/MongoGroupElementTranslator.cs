@@ -28,7 +28,8 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// Translates a GroupBy key part, accumulator operand, or element predicate for <see cref="NativeGroupByBinder"/>.
 /// Over a plain collection this is the root-entity <see cref="MongoExpressionTranslator"/>; over a native join
 /// scope (<see cref="MongoSelectDefinition.GroupByJoinScope"/>) each <c>TransparentIdentifier</c> hop chain resolves to one scope via
-/// <see cref="NativeJoinScopeTranslator.TryTranslateSingleScope"/>.
+/// <see cref="NativeJoinScopeTranslator.TryTranslateSingleScope"/>. A body that reads several documents of the row, and any body over the rows of a
+/// <c>SelectMany</c>, is resolved by <see cref="NativeJoinScopeTranslator.TryRewriteJoined"/>.
 /// </summary>
 /// <remarks>
 /// In join mode a body may reference only the transparent-identifier element parameter; any other parameter declines
@@ -44,10 +45,15 @@ internal sealed class MongoGroupElementTranslator
     // Whether the elements are the inner entities of the join scope (`Join(..).Select(x => x.Inner).Distinct()`), and not its rows.
     private readonly bool _elementIsInnerEntity;
 
+    // The query, if the elements are the rows of a join or a SelectMany.
+    private readonly MongoQueryExpression? _joinedRows;
+
     internal MongoGroupElementTranslator(
-        IEntityType rootEntityType, MongoJoinScope? joinScope, IReadOnlyList<MongoSelectDefinition> priorRows, bool elementIsInnerEntity = false)
+        IEntityType rootEntityType, MongoJoinScope? joinScope, IReadOnlyList<MongoSelectDefinition> priorRows, bool elementIsInnerEntity = false,
+        MongoQueryExpression? joinedRows = null)
     {
         _elementIsInnerEntity = elementIsInnerEntity;
+        _joinedRows = joinScope is null || priorRows.Count > 0 || elementIsInnerEntity ? null : joinedRows;
         _rootTranslator = new MongoExpressionTranslator(rootEntityType);
         RootClrType = priorRows is [] or [{ GroupsToWholeDocument: true }] ? rootEntityType.ClrType : null;
         ElementEntityType = joinScope == null && priorRows.Count == 0 ? rootEntityType : null;
@@ -94,7 +100,7 @@ internal sealed class MongoGroupElementTranslator
     /// (conservatively) any level chained after one. An unmatched row leaves the value missing, so an all-unmatched group reduces to <see langword="null"/>.
     /// </summary>
     /// <remarks>
-    /// Not a standalone pre-check: it returns <see langword="false"/> for bodies with several free parameters or no single scope,
+    /// Not a standalone pre-check: it returns <see langword="false"/> for bodies with several free parameters or that can't be resolved,
     /// which is safe only because those also fail <see cref="TryTranslateValue"/>/<see cref="TryTranslate"/>. Call after a successful translation.
     /// </remarks>
     internal bool MayReadAnUnmatchedJoinSide(Expression body)
@@ -102,11 +108,16 @@ internal sealed class MongoGroupElementTranslator
         if (_joinScope == null)
             return false;
 
+        if (ReadsUnwoundRows)
+            return TryRewriteRow(body, out var row) && row.MayReadMissing;
+
         body = OverJoinedRow(body);
         var parameters = FreeParameters.Of(body);
-        if (parameters.Count != 1
-            || !NativeJoinScopeTranslator.TryResolveSingleScopeIndex(_joinScope, parameters[0], body, out var scopeIndex))
+        if (parameters.Count != 1)
             return false;
+
+        if (!NativeJoinScopeTranslator.TryResolveSingleScopeIndex(_joinScope, parameters[0], body, out var scopeIndex))
+            return TryRewriteRow(body, out var joined) && joined.MayReadMissing;
 
         for (var i = 0; i < scopeIndex; i++)
         {
@@ -189,6 +200,9 @@ internal sealed class MongoGroupElementTranslator
     internal bool TryTranslateTimeOfDay(Expression body, [NotNullWhen(true)] out MongoExpression? result)
     {
         result = null;
+        if (ReadsUnwoundRows && TryRewriteRow(body, out var row))
+            return row.Translator.TryTranslateTimeOfDayLeaf(row.Body, out result);
+
         return (_joinScope == null || FreeParameters.Of(body).Count == 0)
                && TryEnterPriorRows(body)
                && _rootTranslator.TryTranslateTimeOfDayLeaf(body, out result);
@@ -200,6 +214,8 @@ internal sealed class MongoGroupElementTranslator
     internal bool TryTranslateField(Expression body, [NotNullWhen(true)] out MongoFieldExpression? result)
     {
         result = null;
+        if (ReadsUnwoundRows && TryRewriteRow(body, out var row))
+            return row.Translator.TryTranslateField(row.Body, out result);
 
         // NativeJoinScopeTranslator has no field mode, so a distinct accumulator over the join element declines.
         if (_joinScope != null && FreeParameters.Of(body).Count > 0 || !TryEnterPriorRows(body))
@@ -234,7 +250,30 @@ internal sealed class MongoGroupElementTranslator
         if (parameters.Count != 1 || !parameters[0].Type.IsTransparentIdentifierType())
             return false;
 
-        return NativeJoinScopeTranslator.TryTranslateSingleScope(_joinScope, parameters[0], body, valueMode, out result);
+        if (!ReadsUnwoundRows && NativeJoinScopeTranslator.TryTranslateSingleScope(_joinScope, parameters[0], body, valueMode, out result))
+            return true;
+
+        result = null;
+        return TryRewriteRow(body, out var row)
+               && (ReadsUnwoundRows || row.ReadsAcross)
+               && (valueMode ? row.TryTranslateValue(out result) : row.Translator.TryTranslate(row.Body, out result));
+    }
+
+    /// <summary>The documents of a grouped row of a join or a <c>SelectMany</c>, for <see cref="TryRewriteRow"/>.</summary>
+    internal MongoExpressionTranslator.JoinedScope[]? TryGetRowScopes()
+        => _joinedRows is null ? null : NativeJoinScopeTranslator.TryGetJoinedScopes(_joinedRows);
+
+    private bool ReadsUnwoundRows => _joinedRows is { Select.UnwindSources.Count: > 0 };
+
+    /// <summary>Rewrites an expression over a grouped row to read the documents of the row by the parameters of their scopes.</summary>
+    internal bool TryRewriteRow(
+        Expression body, [NotNullWhen(true)] out NativeJoinScopeTranslator.JoinedBody? row,
+        MongoExpressionTranslator.JoinedScope[]? scopes = null)
+    {
+        row = null;
+        return _joinedRows != null
+               && FreeParameters.Of(body) is [var parameter]
+               && NativeJoinScopeTranslator.TryRewriteJoined(_joinedRows, parameter, body, out row, rowScopes: scopes);
     }
 
     // `r => r.Region` over the inner entities becomes `ti => ti.Inner.Region`.

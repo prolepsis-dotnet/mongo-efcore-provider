@@ -287,6 +287,8 @@ internal static partial class NativeGroupByBinder
                 return node.Update(node.Object, arguments);
             }
 
+            // A row of several documents can't be read back.
+            _failed |= _elements.HoldsRows;
             _elements.ReadWhole();
             return node.Update(node.Object, new[] { source }.Concat(node.Arguments.Skip(1).Select(Visit)!).ToArray()!);
         }
@@ -300,8 +302,7 @@ internal static partial class NativeGroupByBinder
             var lambda = argument.UnwrapLambdaFromQuote();
 
             var replaced = ReplaceKeyInElementLambda(lambda, scope);
-            _elements!.Read(replaced);
-            _failed |= replaced.ReferencesParameter(scope.GroupingParameter);
+            _failed |= replaced.ReferencesParameter(scope.GroupingParameter) || !_elements!.TryRead(ref replaced);
             return argument is UnaryExpression { NodeType: ExpressionType.Quote } ? Expression.Quote(replaced) : replaced;
         }
 
@@ -487,24 +488,33 @@ internal static partial class NativeGroupByBinder
 
     /// <summary>
     /// The elements of a group as an array of documents, for the operators that no accumulator can do (<c>g.OrderBy(..).Take(2)</c>). They hold only the
-    /// elements of the stored document that the lambdas read.
+    /// elements of the stored document that the lambdas read. A row of a join or a <c>SelectMany</c> holds the joined documents that they read.
     /// </summary>
     private sealed class GroupElementList
     {
         private readonly Microsoft.EntityFrameworkCore.Metadata.IEntityType _entityType;
+        private readonly MongoGroupElementTranslator _translator;
+        private readonly MongoExpressionTranslator.JoinedScope[]? _rowScopes;
         private readonly SortedSet<string> _elementNames = new(StringComparer.Ordinal) { GroupIdFieldName };
         private readonly string _outputField;
         private readonly int _accumulatorIndex;
         private bool _readsWhole;
 
         private GroupElementList(
-            Microsoft.EntityFrameworkCore.Metadata.IEntityType entityType, string outputField, int accumulatorIndex)
+            Microsoft.EntityFrameworkCore.Metadata.IEntityType entityType, MongoGroupElementTranslator translator,
+            MongoExpressionTranslator.JoinedScope[]? rowScopes, Type rowType, string outputField, int accumulatorIndex)
         {
             _entityType = entityType;
+            _translator = translator;
+            _rowScopes = rowScopes;
             _outputField = outputField;
             _accumulatorIndex = accumulatorIndex;
-            Array = MongoArrayExpression.ForPath(outputField, isOuter: false, MongoExpressionTranslator.ForDocument(entityType));
+            Array = MongoArrayExpression.ForPath(
+                outputField, isOuter: false,
+                rowScopes is null ? MongoExpressionTranslator.ForDocument(entityType) : MongoExpressionTranslator.ForRow(rowType, rowScopes));
         }
+
+        internal bool HoldsRows => _rowScopes is not null;
 
         internal MongoArrayExpression Array { get; }
 
@@ -512,10 +522,13 @@ internal static partial class NativeGroupByBinder
             GroupBindingScope scope, List<MongoGroupAccumulator> accumulators, Func<string> nextOutputField, [NotNullWhen(true)] out GroupElementList? list)
         {
             list = null;
-            if (scope.Translator.ElementEntityType is not { } entityType || scope.KeySelector.Parameters[0].Type != entityType.ClrType)
+            var rowScopes = scope.Translator.TryGetRowScopes();
+            var rowType = scope.KeySelector.Parameters[0].Type;
+            var entityType = rowScopes is null ? scope.Translator.ElementEntityType : rowScopes[0].EntityType;
+            if (entityType is null || rowScopes is null && rowType != entityType.ClrType)
                 return false;
 
-            list = new GroupElementList(entityType, nextOutputField(), accumulators.Count);
+            list = new GroupElementList(entityType, scope.Translator, rowScopes, rowType, nextOutputField(), accumulators.Count);
             accumulators.Add(
                 new MongoGroupAccumulator(
                     list._outputField, "$push", new MongoElementRefExpression(MongoElementRefExpression.WholeRootDocumentPath, entityType.ClrType)));
@@ -525,12 +538,28 @@ internal static partial class NativeGroupByBinder
         internal void ReadWhole()
             => _readsWhole = true;
 
-        internal void Read(LambdaExpression lambda)
+        // Notes what the lambda reads. One over a joined row is changed to read the documents of the row by the parameters of their scopes. A document
+        // that may be missing from the row is refused, since what is computed from it can't be told from what is computed from a null.
+        internal bool TryRead(ref LambdaExpression lambda)
         {
-            var finder = new ReadElementFinder(_entityType, lambda.Parameters[0]);
-            finder.Visit(lambda.Body);
+            var element = lambda.Parameters[0];
+            var body = lambda.Body;
+            if (_rowScopes is not null && body.ReferencesParameter(element))
+            {
+                if (!_translator.TryRewriteRow(body, out var row, _rowScopes) || row.MayReadMissing)
+                    return false;
+
+                _elementNames.UnionWith(row.Read.Select(s => s.Path).OfType<string>().Select(path => path.Split('.')[0]));
+                element = _rowScopes[0].Parameter;
+                body = row.Body;
+                lambda = Expression.Lambda(body, lambda.Parameters);
+            }
+
+            var finder = new ReadElementFinder(_entityType, element);
+            finder.Visit(body);
             _elementNames.UnionWith(finder.ElementNames);
             _readsWhole |= finder.ReadsWhole;
+            return true;
         }
 
         internal void Complete(List<MongoGroupAccumulator> accumulators)

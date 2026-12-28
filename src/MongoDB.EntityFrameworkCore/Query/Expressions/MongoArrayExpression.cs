@@ -18,6 +18,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Microsoft.EntityFrameworkCore.Metadata;
 using MongoDB.Bson.Serialization;
+using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -32,9 +33,16 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 /// <param name="Construction">
 /// The object an element is made into (<c>g.Select(e =&gt; new { e.Id, e.Year })</c>); the element is a document of its members.
 /// </param>
+/// <param name="RowScopes">
+/// The documents that an element, a grouped row of a join or a <c>SelectMany</c>, holds. A lambda over it reads them by their parameters.
+/// </param>
 internal sealed record MongoArrayElementInfo(
     Type ClrType, IBsonSerializer? Serializer, IProperty? Property, ITypeBase? StructuralType, bool IsDefaultSerialized,
-    MongoDocumentConstructionExpression? Construction = null);
+    MongoDocumentConstructionExpression? Construction = null, IReadOnlyList<MongoExpressionTranslator.JoinedScope>? RowScopes = null)
+{
+    /// <summary>Whether the members of an element are read from what is stored.</summary>
+    public bool IsStoredDocument => StructuralType is not null || RowScopes is not null;
+}
 
 /// <summary>The step a <see cref="MongoArrayExpression"/> performs.</summary>
 internal enum MongoArrayOperation

@@ -24,71 +24,19 @@ using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Query;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
+using MongoDB.EntityFrameworkCore.Query.Visitors;
 
 namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 /// <summary>
-/// Binds owned-collection <c>SelectMany</c> to a native <c>$unwind</c> + <c>$project</c>. <see cref="TryBind"/> handles the inner-<c>Select</c> form
-/// (<c>o =&gt; o.Items.AsQueryable().Select(i =&gt; new { o.X, i.Y })</c>); the result-selector / query-syntax form normalizes to a bare nav selector plus a
-/// trailing <c>Select</c> over <c>TransparentIdentifier(Outer, Inner)</c>: <see cref="TryBindBareNavUnwind"/> sets the unwind source and
-/// <see cref="TryBindTransparentIdentifierProjection"/> binds the projection. Outer and inner members resolve through two translators by
-/// parameter identity (see <c>Query/AGENTS.md</c>). A <see langword="false"/> return leaves the select untouched; for the first two the caller
-/// then returns <see langword="null"/> and EF hard-fails translation.
+/// Binds <c>SelectMany</c> over a collection of the row to a native <c>$unwind</c>. Every form arrives as a bare nav selector plus a trailing
+/// <c>Select</c> over <c>TransparentIdentifier(Outer, Inner)</c>, a <c>Select</c> in the collection selector too (<see cref="InnerSelectHoistingVisitor"/>):
+/// <see cref="TryBindBareNavUnwind"/> and <see cref="TryBindReferenceNavUnwind"/> set the unwind source and
+/// <see cref="TryBindTransparentIdentifierProjection"/> binds the projection. A <see langword="false"/> return leaves the select untouched; for the
+/// first two the caller then returns <see langword="null"/> and EF hard-fails translation.
 /// </summary>
 internal static class NativeSelectManyBinder
 {
-    internal static bool TryBind(MongoQueryExpression mongoQ, LambdaExpression collectionSelector)
-    {
-        var outerParam = collectionSelector.Parameters[0];
-
-        if (collectionSelector.Body is not MethodCallExpression
-            {
-                Method: { Name: nameof(System.Linq.Queryable.Select), DeclaringType: var selDecl },
-                Arguments: [var selectSource, var innerLambdaArg]
-            }
-            || selDecl != typeof(System.Linq.Queryable))
-            return false;
-
-        if (!TryResolveOwnedUnwind(mongoQ, outerParam, selectSource, out var unwind))
-            return false;
-        var unwindPath = unwind.InnerScopePath;
-
-        var innerLambda = innerLambdaArg.UnwrapLambdaFromQuote();
-        if (innerLambda.Parameters.Count != 1)
-            return false;
-        var innerParam = innerLambda.Parameters[0];
-
-        if (!innerLambda.Body.TryGetProjectionMembers(out var members, allowPositionalConstructorArguments: true))
-            return false;
-
-        var outerTranslator = new MongoExpressionTranslator(mongoQ.CollectionExpression.EntityType);
-        var innerTranslator = new MongoExpressionTranslator(unwind.InnerEntityType);
-        var projections = new List<MongoProjection>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var (alias, argExpr) in members)
-        {
-            if (!argExpr.TryGetMemberOrEFProperty(out var root, out _))
-                return false;
-
-            bool isInner;
-            if (ReferenceEquals(root, outerParam)) isInner = false;
-            else if (ReferenceEquals(root, innerParam)) isInner = true;
-            else return false;
-
-            if (!TryTranslateScopedField(outerTranslator, innerTranslator, unwindPath, argExpr, isInner, out var field))
-                return false;
-
-            if (!seen.Add(alias)) return false;
-            projections.Add(new MongoProjection(alias, field));
-        }
-
-        mongoQ.Select.AddUnwindSource(unwind);
-        foreach (var p in projections)
-            mongoQ.Select.AddProjection(p);
-        return true;
-    }
-
     /// <summary>
     /// Binds the bare-nav collection selector (<c>o =&gt; o.Items.AsQueryable()</c>) nav-expansion produces for the result-selector and query-syntax
     /// forms; sets only <see cref="MongoSelectDefinition.UnwindSource"/> (the projection is bound by <see cref="TryBindTransparentIdentifierProjection"/>).
@@ -584,33 +532,6 @@ internal static class NativeSelectManyBinder
         }
 
         return MongoFieldPrefixRewriter.TryRewrite(computed, sources[scope - 1].InnerScopePath, out result);
-    }
-
-    /// <summary>Translates a member access rooted on its scope's parameter with the outer or inner translator, prefixing an inner field with <paramref name="unwindPath"/>.</summary>
-    private static bool TryTranslateScopedField(
-        MongoExpressionTranslator outerTranslator, MongoExpressionTranslator innerTranslator,
-        string unwindPath, Expression memberAccess, bool isInner, [NotNullWhen(true)] out MongoFieldExpression? field)
-    {
-        if (!isInner)
-        {
-            if (!outerTranslator.TryTranslateField(memberAccess, out var outerField))
-            {
-                field = null;
-                return false;
-            }
-
-            field = outerField;
-            return true;
-        }
-
-        if (!innerTranslator.TryTranslateField(memberAccess, out var innerField))
-        {
-            field = null;
-            return false;
-        }
-
-        field = new MongoFieldExpression(innerField.Property, unwindPath + "." + innerField.ElementName);
-        return true;
     }
 
     /// <summary>Peels <c>Where(...)</c> layers off an owned collection selector down to the nav access, collecting their predicates (all user filters).</summary>

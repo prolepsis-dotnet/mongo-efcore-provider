@@ -226,8 +226,10 @@ Scope, joins, grouping:
     `TranslateJoinCore`.
   - The whole element can be any source, not only the last (`join p in products .. select i`): ask `WholeElementSource`, not `UnwindSource`.
   - Whole-element `Distinct` is a no-op, because each row is an element of its own; not after a join, which can repeat a document.
-  - Refused: `GroupBy`, another `SelectMany` and set operations after it, a filter or sort on the members of an inner `Select`
-    (`SelectMany(o => o.Items.Select(..)).Where(..)`), and a whole entity beside other values.
+  - A `GroupBy` of the rows is one over a join scope (below), with the scope of the rows as `GroupByJoinScope`. The joins among the sources are not confirmed.
+  - A `Select` in the collection selector (`SelectMany(o => o.Items.Select(i => ..))`) is moved to the result selector before navigation expansion
+    (`InnerSelectHoistingVisitor`), with a `Where` after it, so there is one form to translate.
+  - Refused: another `SelectMany` and set operations after it, a whole entity beside other values, and a `GroupBy` on a whole owned object.
 - **A construction or conditional over a join that can't be read back whole is built by the shaper**
   (`NativeJoinScopeProjectionBinder.TryStageClientMember`): one whose class map names a member differently (`Id` is `_id`), or any over a
   chain. Each value it reads, and a conditional's test, is projected as `_cr<N>`; `MongoSelectDefinition.AddJoinedClientMember` keeps the
@@ -552,13 +554,16 @@ Scope, joins, grouping:
   lowerer emits its `$lookup` there; `MovePagingPastRecordedJoins` first moves paging that was recorded ahead of the earlier joins. Not after a
   Distinct, and an Include over such a chain declines. Deferring
   paging past a non-1:1 join in a GroupBy silently changes group counts, so that declines.
-- **GroupBy over a join scope** needs a `TransparentIdentifier` key parameter and is confirmed only at the binder's
+- **GroupBy over a join scope** or over the rows of a `SelectMany` needs a `TransparentIdentifier` key parameter. A body that reads one joined document is
+  translated over it (`TryTranslateSingleScope`), one that reads several with `TryRewriteJoined`. A join is confirmed only at the binder's
   commit point. Key parts/accumulators/conditions that may read an unmatched left-outer side decline unless every
   operator propagates missing as null (`MongoGroupElementTranslator.PropagatesMissingAsNull`).
 - **A lambda over a group** (`g => ..` in a `Select`, or in an operator directly on the `GroupBy`) is rewritten first: each key and aggregate becomes a
   `MongoGroupValueExpression` naming what the `$group` outputs, with an accumulator for each aggregate (`GroupValueRewriter`); the ordinary translator
   does the rest. In a lambda over the group's elements `g.Key` is the key selector applied to the element. A list or an element of the group that no
   accumulator can give (`g.Select(..).ToList()`, `g.OrderBy(..).Take(2)`, `g.OrderBy(..).Select(..).First()`) reads the pushed elements as an array.
+  Of a joined row the documents that the lambdas read are pushed, and each lambda reads them by their scopes (`MongoArrayElementInfo.RowScopes`). A
+  document that a left join can leave out declines, and so does a whole row.
 - **A list of the group's whole elements** (`g.ToList()`, `g.OrderBy(..).Skip(1).Take(2)`) is shaped as entities (`TryBindGroupEntityList`), tracked
   as the query tracks. Only as a member of the result (a nested construction is read by its class map), and only over rows that are the collection's
   own documents (no join, set operation, unwind or earlier stage): that is what lets a `Distinct` over them be left out. An `Include` of another
