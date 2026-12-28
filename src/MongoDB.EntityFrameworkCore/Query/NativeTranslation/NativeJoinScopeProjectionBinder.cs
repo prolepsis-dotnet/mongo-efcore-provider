@@ -19,8 +19,11 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Linq.Expressions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;  // IsEFPropertyMethod()
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Query;
+using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
 using MongoDB.EntityFrameworkCore.Query.Visitors;
@@ -561,9 +564,10 @@ internal static class NativeJoinScopeProjectionBinder
         List<MongoProjection> staged, HashSet<string> seenAliases,
         List<(string MemberName, IReadOnlyDictionary<Expression, string> Reads)> clientMembers)
         => leafBody is not (NewExpression or MemberInitExpression)
+           && !MongoExpressionTranslator.BelongsOnClientInSelect(leafBody)
            && TryTranslateJoinedValue(mongoQ, rootParam, leafBody, out var value)
             ? TryStageTranslatedValue(mongoQ, scope, rootParam, alias, leafBody, value, staged, seenAliases, clientMembers)
-            : TryStageClientMember(mongoQ, scope, rootParam, alias, leafBody, staged, seenAliases, clientMembers, allowRowIndependent: true);
+            : TryStageClientMember(mongoQ, scope, rootParam, alias, leafBody, staged, seenAliases, clientMembers, isUnwoundRow: true);
 
     private static bool TryStageTranslatedValue(
         MongoQueryExpression mongoQ, MongoJoinScope scope, ParameterExpression rootParam, string alias, Expression leafBody, MongoExpression value,
@@ -597,14 +601,23 @@ internal static class NativeJoinScopeProjectionBinder
     /// <summary>
     /// Stages the row reads of a conditional or construction that the shaper evaluates (<c>o.Customer == null ? null : new Dto { Id = o.Customer.Id }</c>),
     /// each under an alias of its own. A conditional's condition is one read. <see langword="false"/> if another node reads the row, or one can't be translated.
+    /// Over the rows of a <c>SelectMany</c> also of a method or operator that the server can't compute (<c>i.Grade.ToString()</c>); a value that is the
+    /// same for every row has no reads.
     /// </summary>
+    /// <remarks>
+    /// The whole documents are not there for the shaper to evaluate the <c>Select</c> over, as they are for other queries.
+    /// </remarks>
     private static bool TryStageClientMember(
         MongoQueryExpression mongoQ, MongoJoinScope scope, ParameterExpression rootParam, string memberName, Expression member,
         List<MongoProjection> staged, HashSet<string> seenAliases,
-        List<(string MemberName, IReadOnlyDictionary<Expression, string> Reads)> clientMembers, bool allowRowIndependent = false)
+        List<(string MemberName, IReadOnlyDictionary<Expression, string> Reads)> clientMembers, bool allowRowIndependent = false,
+        bool isUnwoundRow = false)
     {
+        // Not beside whole documents, which don't have the values that it reads.
+        var canEvaluate = isUnwoundRow && mongoQ.AllowsComputedLeafBesideDocument;
         if (member is not (ConditionalExpression or NewExpression or MemberInitExpression)
-            && !(allowRowIndependent && NativeProjectionBinder.IsRowIndependentLeaf(member, rootParam)))
+            && !((allowRowIndependent || isUnwoundRow) && NativeProjectionBinder.IsRowIndependentLeaf(member, rootParam))
+            && !(canEvaluate && TryGetClientOperands(member, out _)))
         {
             return false;
         }
@@ -624,18 +637,22 @@ internal static class NativeJoinScopeProjectionBinder
             => node switch
             {
                 _ when NativeProjectionBinder.IsRowIndependentLeaf(node, rootParam) => true,
+                // The shaper throws for a null. Read as a value of its own, it would be the default of the type.
+                _ when canEvaluate && TryMatchNullableRead(node, out var nullable) => TryCollect(nullable),
                 ConditionalExpression conditional
-                    => TryRead(conditional.Test) && TryCollect(conditional.IfTrue) && TryCollect(conditional.IfFalse),
+                    => (canEvaluate ? TryCollect(conditional.Test) : TryRead(conditional.Test)) && TryCollect(conditional.IfTrue) && TryCollect(conditional.IfFalse),
                 MemberInitExpression memberInit
                     => TryCollect(memberInit.NewExpression)
                        && memberInit.Bindings.All(b => b is MemberAssignment assignment && TryCollect(assignment.Expression)),
                 NewExpression construction => construction.Arguments.All(TryCollect),
-                _ => TryRead(node)
+                _ => TryRead(node) || canEvaluate && TryGetClientOperands(node, out var operands) && operands.All(TryCollect)
             };
 
         bool TryRead(Expression node)
         {
-            if (!TryTranslateJoinedValue(mongoQ, rootParam, node, out var value))
+            // What the server would write as other text than .NET is left to the shaper, with what it reads.
+            if (canEvaluate && MongoExpressionTranslator.BelongsOnClientInSelect(node, orConcatenatesOtherText: true)
+                || !TryTranslateJoinedValue(mongoQ, rootParam, node, out var value))
             {
                 return false;
             }
@@ -659,6 +676,48 @@ internal static class NativeJoinScopeProjectionBinder
         }
     }
 
+    // `x.Score.Value` or `(int)x.Score`, which throws for a null.
+    private static bool TryMatchNullableRead(Expression node, [NotNullWhen(true)] out Expression? nullable)
+    {
+        nullable = node switch
+        {
+            MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: { } instance } => instance,
+            UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Operand: var operand }
+                when node.Type.IsValueType && !node.Type.IsNullableValueType() => operand,
+            _ => null
+        };
+        return nullable?.Type.IsNullableValueType() == true;
+    }
+
+    // What a method call or an operator that the shaper can evaluate reads. Not one that only has a meaning on the server, nor one of a clock, which is
+    // always the server's.
+    private static bool TryGetClientOperands(Expression node, [NotNullWhen(true)] out IReadOnlyList<Expression>? operands)
+    {
+        operands = node switch
+        {
+            MethodCallExpression { Object: null, Arguments: var arguments } call when IsClientMethod(call) => arguments,
+            MethodCallExpression { Object: { } instance, Arguments: var arguments } => [instance, .. arguments],
+            NewArrayExpression { NodeType: ExpressionType.NewArrayInit } array => array.Expressions,
+            MemberExpression { Expression: { } instance } member when !member.IsTransparentIdentifierOuterOrInnerAccess() => [instance],
+            _ => NativeProjectionBinder.GetClientOperatorOperands(node).ToList()
+        };
+
+        if (operands.Count > 0 && !RuntimeClock.ContainsClock(node))
+        {
+            return true;
+        }
+
+        operands = null;
+        return false;
+
+        static bool IsClientMethod(MethodCallExpression call)
+            => !call.Method.IsEFPropertyMethod()
+               && call.Method.DeclaringType != typeof(EF)
+               && call.Method.DeclaringType?.Assembly != typeof(Mql).Assembly
+               && call.Method.DeclaringType != typeof(Queryable)
+               && call.Arguments.All(a => a.Type != typeof(DbFunctions));
+    }
+
     /// <summary>
     /// The projection of a value leaf over a join scope. A non-nullable value read from the document of an optional reference is projected as null when
     /// that document isn't there, and flagged to throw on it (<see cref="MongoProjection.ThrowsWhenUnmatched"/>): there is no value to return, and
@@ -680,7 +739,8 @@ internal static class NativeJoinScopeProjectionBinder
             ? value
             : NullWhenUnmatched(scope, value, presentPrefix: null);
 
-        return ReferenceEquals(rendered, value)
+        // The value itself can be null too in `x.Score.Value`. Only reading it back throws: an aggregate skips it, as it does the null of a missing document.
+        return ReferenceEquals(rendered, value) && (throwsOnNull || !TryMatchNullableRead(leafBody, out _))
             ? new MongoProjection(alias, value, ThrowsOnNull: throwsOnNull)
             : new MongoProjection(alias, value, RenderedAs: rendered, ThrowsWhenUnmatched: true);
     }

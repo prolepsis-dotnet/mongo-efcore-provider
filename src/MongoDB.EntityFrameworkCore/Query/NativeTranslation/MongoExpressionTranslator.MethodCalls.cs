@@ -1127,28 +1127,46 @@ internal sealed partial class MongoExpressionTranslator
     /// of a number that isn't a whole one, or of a Guid (the server's own format; a Guid only from MongoDB 8.0), and a test of a string's
     /// first character (no match for an empty string, which .NET throws on). A filter, a sort or a bulk write has to use the server's.
     /// </summary>
-    internal static bool BelongsOnClientInSelect(Expression expression)
+    /// <param name="expression">The value.</param>
+    /// <param name="orConcatenatesOtherText">
+    /// Whether to include a concatenation of what the server writes differently (an enum, a bool, a date), which is accepted as a value of its own.
+    /// </param>
+    internal static bool BelongsOnClientInSelect(Expression expression, bool orConcatenatesOtherText = false)
     {
-        var finder = new ClientInSelectFinder();
+        var finder = new ClientInSelectFinder(orConcatenatesOtherText);
         finder.Visit(expression);
         return finder.Found;
     }
 
-    private sealed class ClientInSelectFinder : System.Linq.Expressions.ExpressionVisitor
+    private sealed class ClientInSelectFinder(bool orConcatenatesOtherText) : System.Linq.Expressions.ExpressionVisitor
     {
         public bool Found { get; private set; }
 
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
-            Found |= TryMatchServerTextToString(node, out var receiver) && !IsIntegerType(receiver.Type);
+            Found |= TryMatchServerTextToString(node, out var receiver) && !IsIntegerType(receiver.Type)
+                     || orConcatenatesOtherText
+                     && node.Method.DeclaringType == typeof(string)
+                     && node.Method.Name == nameof(string.Concat)
+                     && node.Arguments.Any(HasOtherText);
             return base.VisitMethodCall(node);
         }
 
         protected override Expression VisitBinary(BinaryExpression node)
         {
             Found |= node.NodeType is ExpressionType.Equal or ExpressionType.NotEqual
-                     && (TryMatchFirstCharacter(node.Left, out _) || TryMatchFirstCharacter(node.Right, out _));
+                     && (TryMatchFirstCharacter(node.Left, out _) || TryMatchFirstCharacter(node.Right, out _))
+                     || orConcatenatesOtherText
+                     && node.NodeType == ExpressionType.Add
+                     && node.Type == typeof(string)
+                     && (HasOtherText(node.Left) || HasOtherText(node.Right));
             return base.VisitBinary(node);
+        }
+
+        private static bool HasOtherText(Expression operand)
+        {
+            var type = NativeProjectionBinder.UnwrapContainerElementBoxing(operand).Type.UnwrapNullableType();
+            return type != typeof(string) && type != typeof(char) && (type.IsEnum || !IsIntegerType(type));
         }
 
         // EF's own nodes can't be walked into, and hold no call of the query's.

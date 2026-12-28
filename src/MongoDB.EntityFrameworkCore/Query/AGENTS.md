@@ -232,6 +232,10 @@ Scope, joins, grouping:
   - A `GroupBy` of the rows is one over a join scope (below), with the scope of the rows as `GroupByJoinScope`. The joins among the sources are not confirmed.
   - A `Select` in the collection selector (`SelectMany(o => o.Items.Select(i => ..))`) is moved to the result selector before navigation expansion
     (`InnerSelectHoistingVisitor`), with a `Where` after it, so there is one form to translate.
+  - In the final `Select` the shaper evaluates a method or an operator that the server can't (`i.Grade.ToString()`), over the values that it reads, each
+    projected as `_cr<N>` (`TryStageClientMember`, `TryGetClientOperands`). The rows are not whole documents, so the mixed reader can't do it.
+    What the server would write as other text than .NET (an enum, a bool, a date) is read as it is, not concatenated there. A method of the driver
+    (`Truncate`) is left to the driver, and a change of case is null for a null, as in any other `Select`.
   - Refused: another `SelectMany` and set operations after it, a whole entity beside other values, and a `GroupBy` on a whole owned object.
 - **A construction or conditional over a join that can't be read back whole is built by the shaper**
   (`NativeJoinScopeProjectionBinder.TryStageClientMember`): one whose class map names a member differently (`Id` is `_id`), or any over a
