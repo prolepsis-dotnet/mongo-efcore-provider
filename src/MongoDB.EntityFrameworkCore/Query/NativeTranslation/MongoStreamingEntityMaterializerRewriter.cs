@@ -577,8 +577,10 @@ internal sealed class MongoStreamingEntityMaterializerRewriter
         foreach (var property in entityType.GetProperties())
         {
             // Owned-type keys (shadow FKs sharing the principal's primary key) live only on the owner document: no local, no fill-loop
-            // entry; reads resolve to the principal's local via ConstructionRewriter.ResolveLocal.
-            if (property.IsOwnedTypeKey() || (_ownerKeysAbsent && IsShadowOwnerForeignKey(property)))
+            // entry; reads resolve to the principal's local via ConstructionRewriter.ResolveLocal. One that is stored all the same is read
+            // when there is no owner to take it from.
+            if ((property.IsOwnedTypeKey() || (_ownerKeysAbsent && IsShadowOwnerForeignKey(property)))
+                && !(_ownerKeysAbsent && property.IsStoredOwnedTypeKey()))
             {
                 continue;
             }

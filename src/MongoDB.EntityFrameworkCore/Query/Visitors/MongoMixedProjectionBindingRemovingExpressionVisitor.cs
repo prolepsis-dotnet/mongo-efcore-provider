@@ -911,14 +911,17 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
             return (type.IsNullableType() ? (Expression)value : Expression.Property(value, nameof(Nullable<int>.Value))).ConvertIfRequired(type);
         }
 
-        if (property.IsOwnedTypeKey() || !BsonBinding.TryRequireJoinedDocument(document, out var requiredDocument))
+        var isStoredKey = property.IsStoredOwnedTypeKey();
+        if ((property.IsOwnedTypeKey() && !isStoredKey) || !BsonBinding.TryRequireJoinedDocument(document, out var requiredDocument))
         {
-            return CreateGetValueExpression(document, property, type);
+            return isStoredKey
+                ? CreateGetStoredValueExpression(document, property, type)
+                : CreateGetValueExpression(document, property, type);
         }
 
         return type.IsNullableType()
             ? BsonBinding.CreateGetNullablePropertyValue(document, property).ConvertIfRequired(type)
-            : CreateGetValueExpression(requiredDocument, property, type);
+            : CreateGetStoredValueExpression(requiredDocument, property, type);
     }
 
     // Reads a scalar property access (member or EF.Property, on the root entity or a joined navigation target) from the

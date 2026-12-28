@@ -154,7 +154,7 @@ public class LazyLoadProxyMongoTest(LazyLoadProxyMongoTest.LazyLoadProxyMongoFix
 #if EF8
     // Fails: Query translates natively but returns different data than the expected result EF-X600
     public override void Lazy_load_collection_already_partially_loaded(EntityState state)
-        => SpecFails.Throws<global::Xunit.Sdk.EqualException>(() => base.Lazy_load_collection_already_partially_loaded(state));
+        => SpecFails.SyncSomeRows<global::Xunit.Sdk.EqualException>(() => base.Lazy_load_collection_already_partially_loaded(state), string.Empty);
 #else
     // Fails: Other unexpected exception from query execution EF-X605
     public override void Lazy_load_collection_already_partially_loaded(EntityState state)

@@ -258,7 +258,7 @@ internal class MongoUpdate(IUpdateEntry entry, WriteModel<BsonDocument> model, I
     internal static void WriteNonKeyProperties(IBsonWriter writer, IUpdateEntry entry, Func<IProperty, bool>? propertyFilter = null)
     {
         var properties = entry.EntityType.GetProperties()
-            .Where(p => !p.IsPrimaryKey() && p.GetElementName() != "")
+            .Where(p => (!p.IsPrimaryKey() || p.IsStoredOwnedTypeKey()) && p.GetElementName() != "")
             .Where(p => propertyFilter == null || propertyFilter(p))
             .ToArray();
 

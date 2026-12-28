@@ -8,6 +8,55 @@ In order to evolve the provider as we introduce new features, we will be using t
 
 These changes are not in a released version yet. They apply to every query provider, unless an entry says otherwise.
 
+### Owned entities no longer store internal key values
+
+#### Old behavior
+
+In some models every owned entity had the same key, 0. When two owners were loaded in one context, the owned entity of the second came back as `null`, and the next `SaveChanges` wrote that `null` over the stored one. Adding two such owners in one save, or an owned collection with two items, threw `InvalidOperationException` ("another instance with the same key value").
+
+This happened when the foreign key to the owner was not the one EF Core assumed first:
+
+* the owned class has a property for it, such as `OrderId` in a `Line` owned by an `Order`, or `WithOwner().HasForeignKey(...)` names another one
+* the owner has a composite key configured with `HasKey`
+* the owner's key has another name than `Id`, and is configured with `HasKey` and `HasElementName("_id")`, or in some models with `[BsonId]`
+
+These models also stored internal values in the owned entities:
+
+```json
+{ "_id": 1, "First": { "OrderId1": 0, "Name": "a", "OrderId": 1 }, "Lines": [{ "_id": { "OrderId1": 0, "Id": 0 }, "Name": "b", "OrderId": 1 }] }
+```
+
+To see whether a model is affected, look in the stored owned entities for a field that is not a property of the class, with a name such as `OrderId1` or `SeatTempId`.
+
+#### New behavior
+
+The key is the owner's, so the owned entities are loaded and kept. The placeholder (`OrderId1`) and the `_id` of the items of an owned collection are no longer stored. The real foreign key values, such as `OrderId`, or `SeatRow` and `SeatNumber` for a composite key, are still stored, and can still be used in queries and indexes.
+
+```json
+{ "_id": 1, "First": { "OrderId": 1, "Name": "a" }, "Lines": [{ "OrderId": 1, "Name": "b" }] }
+```
+
+Documents that hold the internal values can be read. The values are removed when the document is next saved.
+
+In the model of an affected application:
+
+* The placeholder property is gone. `Entry(line).Property("OrderId1")` throws, and the key values of a tracked owned entity are the owner's.
+* An owned entity stops being tracked, or is deleted, together with its owner.
+* The index that EF Core adds for a foreign key (`First.OrderId`) is no longer created, as it never was for other owned entities, because the foreign key is now the key. Existing indexes are not dropped. An index configured with `HasIndex` is still created.
+* `HasData` for such an owned type, and some models that use one owned type in several places, were refused because of the placeholder and are now accepted.
+
+#### Why
+
+The old key caused silent data loss. The internal values are a consequence of it, and other models never stored them.
+
+#### Mitigations
+
+**Regenerate compiled models.** A compiled model that an earlier version generated (`dotnet ef dbcontext optimize`) contains the old key, so an application that uses one still loses data after the upgrade until the model is generated again.
+
+Earlier versions throw when they read a document of an affected model without the placeholder ("Document element is missing for required non-nullable property 'OrderId1'"). If several applications share such a database, upgrade all of them before any of them saves, and do not go back to an earlier version afterwards. Models that did not store a placeholder are not affected.
+
+A placeholder never held a useful value, so nothing should depend on one. The items of an owned collection have no identifier of their own any more, only their position in the array.
+
 ### `DateTimeOffset.UtcDateTime` is compared with a `DateTime` of unspecified kind as UTC
 
 #### Old behavior

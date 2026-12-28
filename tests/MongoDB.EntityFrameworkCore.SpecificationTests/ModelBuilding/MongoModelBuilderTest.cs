@@ -511,12 +511,6 @@ public abstract class MongoModelBuilderTestBase : ModelBuilderTest
         // Fails: Owned type used from multiple navigations with different element names is rejected EF-X407
         public override void Can_configure_one_to_one_relationship_from_an_owned_type()
             => SpecFails.Throws<System.InvalidOperationException>(() => base.Can_configure_one_to_one_relationship_from_an_owned_type());
-        // Fails: Owned type used from multiple navigations with different element names is rejected EF-X407
-        public override void Can_configure_owned_entity_and_property_of_same_type()
-            => SpecFails.Throws<System.InvalidOperationException>(() => base.Can_configure_owned_entity_and_property_of_same_type());
-        // Fails: Model metadata differs from baseline (owned types, value generation) EF-X411
-        public override void Can_configure_owned_type()
-            => SpecFails.Throws<System.InvalidOperationException>(() => base.Can_configure_owned_type());
         // Fails: Model metadata differs from baseline (owned types, value generation) EF-X411
         public override void Can_configure_owned_type_collection()
             => SpecFails.Throws<System.InvalidOperationException>(() => base.Can_configure_owned_type_collection());
@@ -533,23 +527,8 @@ public abstract class MongoModelBuilderTestBase : ModelBuilderTest
         public override void Can_configure_owned_type_collection_without_explicit_key()
             => SpecFails.Throws<Xunit.Sdk.XunitException>(() => base.Can_configure_owned_type_collection_without_explicit_key());
         // Fails: Model metadata differs from baseline (owned types, value generation) EF-X411
-        public override void Can_configure_owned_type_collection_without_explicit_key_or_candidate()
-            => SpecFails.Throws<Xunit.Sdk.XunitException>(() => base.Can_configure_owned_type_collection_without_explicit_key_or_candidate());
-        // Fails: Seed data for owned types fails validation EF-X406
-        public override void Can_configure_owned_type_from_an_owned_type_collection(global::Microsoft.EntityFrameworkCore.ModelBuilding.ModelBuilderTest.OwnedTypesTestBase.HasDataOverload hasDataOverload)
-            => SpecFails.Throws<System.InvalidOperationException>(() => base.Can_configure_owned_type_from_an_owned_type_collection(hasDataOverload));
-        // Fails: Model metadata differs from baseline (owned types, value generation) EF-X411
         public override void Can_configure_owned_type_inverse()
             => SpecFails.Throws<Xunit.Sdk.XunitException>(() => base.Can_configure_owned_type_inverse());
-        // Fails: Model metadata differs from baseline (owned types, value generation) EF-X411
-        public override void Can_configure_ownership_foreign_key()
-            => SpecFails.Throws<Xunit.Sdk.XunitException>(() => base.Can_configure_ownership_foreign_key());
-        // Fails: Owned type used from multiple navigations with different element names is rejected EF-X407
-        public override void Can_configure_property_and_owned_entity_of_same_type()
-            => SpecFails.Throws<System.InvalidOperationException>(() => base.Can_configure_property_and_owned_entity_of_same_type());
-        // Fails: Model metadata differs from baseline (owned types, value generation) EF-X411
-        public override void Can_configure_relationship_with_PK_ValueConverter()
-            => SpecFails.Throws<Xunit.Sdk.XunitException>(() => base.Can_configure_relationship_with_PK_ValueConverter());
         // Fails: Collection-typed properties (List/array/ObservableCollection) are not mapped EF-X404
         public override void Can_configure_relationship_with_PK_ValueConverter_shadow_FK()
             => SpecFails.Throws<System.InvalidOperationException>(() => base.Can_configure_relationship_with_PK_ValueConverter_shadow_FK());
