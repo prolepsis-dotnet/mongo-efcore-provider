@@ -461,6 +461,7 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
 
         // A GroupBy of the combined rows, and members of an object that both operands make.
         ["grouped after: plain key"] = s => S(s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).GroupBy(x => x.Value).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: result selector"] = s => S(s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).GroupBy(x => x.Name, (k, g) => new { k, N = g.Count() })),
         ["grouped after: null and missing key"] = s => S(s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).GroupBy(x => x.Name).Select(g => new { g.Key, N = g.Count(), T = g.Sum(x => x.Value) })),
         ["grouped after: composite key"] = s => S(s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).GroupBy(x => new { x.Name, V = x.Value % 2 }).Select(g => new { g.Key.Name, g.Key.V, N = g.Count() })),
         ["grouped after: bare"] = s => S(s.Rows.Select(x => x.Value).Concat(s.Others.Select(x => x.Value)).GroupBy(x => x).Select(g => new { g.Key, N = g.Count() })),
@@ -663,7 +664,6 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
         ["grouped after: to list"] = s => S(s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).GroupBy(x => x.Name).Select(g => new { g.Key, L = g.ToList() }).AsEnumerable().Select(x => x.Key + ":" + S(x.L))),
         ["grouped after: first by value"] = s => S(s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).GroupBy(x => x.Name).Select(g => new { g.Key, F = g.OrderByDescending(x => x.Value).First().Value })),
         ["grouped after: first row"] = s => S(s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).GroupBy(x => x.Name).Select(g => g.OrderByDescending(x => x.Value).First())),
-        ["grouped after: result selector"] = s => S(s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).GroupBy(x => x.Name, (k, g) => new { k, N = g.Count() })),
         ["grouped after: distinct after"] = s => S(s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).GroupBy(x => x.Name).Select(g => new { N = g.Count() }).Distinct()),
         ["grouped after: group again"] = s => S(s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).GroupBy(x => x.Name).Select(g => new { g.Key, N = g.Count() }).GroupBy(x => x.N).Select(g => new { g.Key, N = g.Count() })),
         ["grouped after: concat after"] = s => S(s.Rows.Select(x => new { x.Value }).Concat(s.Others.Select(x => new { x.Value })).GroupBy(x => x.Value).Select(g => new { g.Key, N = g.Count() }).Concat(s.Others.Select(x => new { Key = x.Id, N = x.Value }))),

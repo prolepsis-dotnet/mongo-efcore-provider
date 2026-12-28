@@ -14,6 +14,7 @@
  */
 
 using Microsoft.EntityFrameworkCore.Query;
+using Microsoft.EntityFrameworkCore.TestModels.Northwind;
 using Microsoft.EntityFrameworkCore.TestUtilities;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -158,8 +159,18 @@ Orders.{ "$sort" : { "OrderDate" : -1 } }, { "$group" : { "_id" : "$CustomerID",
 
     public override async Task GroupBy_ResultSelector_Entire_Entity_Where(bool async)
     {
-        // Fails: GroupBy with entire-entity/grouping-element projections is not supported https://github.com/prolepsis-dotnet/mongo-efcore-provider/issues/16
-        await AssertTranslationFailed(() => base.GroupBy_ResultSelector_Entire_Entity_Where(async));
+        // Not the base query, which is ambiguous: the last two orders of LACOR have the same date, and only one of them matches the filter. The server
+        // doesn't keep equal rows in order, so this one sorts by OrderID too.
+        await AssertQuery(
+            async,
+            ss => ss.Set<Order>()
+                .GroupBy(o => o.CustomerID, (k, es) => es.OrderByDescending(o => o.OrderDate).ThenBy(o => o.OrderID).First())
+                .Where(r => r.EmployeeID == 6u));
+
+        AssertMql(
+            """
+Orders.{ "$sort" : { "OrderDate" : -1, "_id" : 1 } }, { "$group" : { "_id" : "$CustomerID", "_v" : { "$first" : "$$ROOT" } } }, { "$replaceRoot" : { "newRoot" : "$_v" } }, { "$match" : { "EmployeeID" : { "$eq" : 6 } } }
+""");
     }
 
     public override async Task GroupBy_Select_Entire_Entity_GroupBy(bool async)
@@ -1542,12 +1553,12 @@ Orders.{ "$group" : { "_id" : "$CustomerID", "_orderAgg0" : { "$sum" : 1 }, "__a
 
     public override async Task GroupBy_with_result_selector(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
-            () => base.GroupBy_with_result_selector(async));
+        await base.GroupBy_with_result_selector(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$group" : { "_id" : "$CustomerID", "Sum" : { "$sum" : "$_id" }, "Min" : { "$min" : "$_id" }, "Max" : { "$max" : "$_id" }, "Avg" : { "$avg" : "$_id" } } }, { "$project" : { "Sum" : "$Sum", "Min" : "$Min", "Max" : "$Max", "Avg" : "$Avg", "_id" : 0 } }
+""");
     }
 
     public override async Task GroupBy_Sum_constant(bool async)

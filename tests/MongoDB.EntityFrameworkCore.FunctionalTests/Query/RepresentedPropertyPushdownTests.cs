@@ -293,16 +293,16 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
            || (query is "Average" or "Sum"
                && storage is Storage.Int64Representation or Storage.DoubleRepresentation or Storage.Decimal128Representation);
 
-    // The result selectors are not native over a plain int either. A set operation needs both sides stored
-    // alike, and GetValueOrDefault has no native translation.
+    // A set operation needs both sides stored alike, and GetValueOrDefault has no native translation.
     private static readonly HashSet<string> NotNative =
-        ["Concat_second_source_Max", "GroupBy_result_selector_Max", "GroupBy_result_selector_group_Max", "Max_GetValueOrDefault"];
+        ["Concat_second_source_Max", "Max_GetValueOrDefault"];
 
     // A computed value, a group aggregate and an aggregate of a projected value need an int stored as an Int32, or as a string,
     // which is converted first.
     private static readonly HashSet<string> NotNativeOverStoredNumbers =
     [
-        "Array_element_Max", "Concat_then_Max", "GroupBy_Max", "GroupBy_Sum", "GroupBy_distinct_Max", "GroupBy_key_Max", "Max_coalesce",
+        "Array_element_Max", "Concat_then_Max", "GroupBy_Max", "GroupBy_Sum", "GroupBy_distinct_Max", "GroupBy_key_Max",
+        "GroupBy_result_selector_Max", "GroupBy_result_selector_group_Max", "Max_coalesce",
         "Max_selectorless", "OrderBy_ToString", "OrderBy_coalesce", "OrderBy_conditional", "OrderBy_negated", "Select_anon_computed_OrderBy",
         "Sum_selectorless", "Where_Math_Abs_gt", "Where_coalesce_gt", "Where_conditional_gt"
     ];
@@ -749,11 +749,7 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
 
         // C: a primitive collection whose elements are stored as strings is still refused.
         ["Codes_any_gt_5"] = q => q.Where(x => x.Codes.Any(c => c > 5)).OrderBy(x => x.Seq).Select(x => x.Seq).ToList(),
-        ["OrderBy_Codes_max"] = q => q.OrderBy(x => x.Codes.Max()).Select(x => x.Seq).ToList(),
-
-        // D: a GroupBy with a result selector over its keys has no native translation, whatever the storage.
-        ["Status_filter_then_GroupBy_result_selector_Max"] = q => q.Where(x => x.Status == St.Closed).GroupBy(x => x.Seq, (k, g) => k).Max(),
-        ["Status_projected_GroupBy_result_selector_Max"] = q => q.Select(x => new { x.Seq, x.Status }).Distinct().GroupBy(a => a.Seq, (k, g) => k).Max()
+        ["OrderBy_Codes_max"] = q => q.OrderBy(x => x.Codes.Max()).Select(x => x.Seq).ToList()
     };
 
     private static readonly Dictionary<string, Func<IQueryable<Rich>, object>> RichWorkingQueries = new()
@@ -771,7 +767,11 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
         ["OrderBy_not_Plain"] = q => q.OrderBy(x => !x.Plain).ThenBy(x => x.Seq).Select(x => x.Seq).ToList(),
 
         // A: equality over the converted string still works.
-        ["Name_equal"] = q => q.Where(x => x.Name == "ab").Select(x => x.Seq).ToList()
+        ["Name_equal"] = q => q.Where(x => x.Name == "ab").Select(x => x.Seq).ToList(),
+
+        // D: a GroupBy with a result selector over its keys beside a converted property.
+        ["Status_filter_then_GroupBy_result_selector_Max"] = q => q.Where(x => x.Status == St.Closed).GroupBy(x => x.Seq, (k, g) => k).Max(),
+        ["Status_projected_GroupBy_result_selector_Max"] = q => q.Select(x => new { x.Seq, x.Status }).Distinct().GroupBy(a => a.Seq, (k, g) => k).Max()
     };
 
     public static IEnumerable<object[]> RichCases()

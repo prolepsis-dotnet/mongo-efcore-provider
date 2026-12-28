@@ -528,14 +528,11 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
                 q => q.Select(c => new { c.Name, c.Rank }).GroupBy(a => a.Name).Select(g => g.Key).ToList()).Order());
         }
 
-        // The GroupBy(key, resultSelector) overload is never translated by the provider (pre-existing: it never reaches
-        // TranslateGroupBy), with or without a complex value in the result selector.
-        var complexResult = Outcomes(m => Customers(collection, m, q => q.GroupBy(c => c.Rank, (k, g) => new { k, A = g.Select(x => x.Address) })
-            .ToList().Select(x => x.k.ToString())));
-        var scalarResult = Outcomes(m => Customers(collection, m, q => q.GroupBy(c => c.Rank, (k, g) => new { k, A = g.Select(x => x.Name) })
-            .ToList().Select(x => x.k.ToString())));
-        Assert.DoesNotContain("rows [", complexResult);
-        Assert.Equal(scalarResult.Split(" || ").Select(o => o.Split(':')[0] + ":" + o.Split(':')[1]), complexResult.Split(" || ").Select(o => o.Split(':')[0] + ":" + o.Split(':')[1]));
+        // The GroupBy(key, resultSelector) overload is a Select over the groups: a complex value in it is refused as there.
+        AssertOperandRefused(m => Customers(collection, m, q => q.GroupBy(c => c.Rank, (k, g) => new { k, A = g.Select(x => x.Address) })
+            .ToList().Select(x => x.k.ToString())), "GroupBy");
+        NativeModeAssert.NativeAndExpected(m => Customers(collection, m, q => q.GroupBy(c => c.Rank, (k, g) => new { k, A = g.Select(x => x.Name) })
+            .ToList().Select(x => x.k.ToString()).Order()), ["1", "2", "3"]);
         NativeModeAssert.NativeAndExpected(m => Customers(collection, m, q => q.GroupBy(c => c.Rank, c => c.Address).Select(g => g.Count()).ToList()
             .Select(x => x.ToString())), ["1", "1", "1"]);
     }

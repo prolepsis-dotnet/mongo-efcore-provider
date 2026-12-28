@@ -232,7 +232,8 @@ Scope, joins, grouping:
     owned collection it compares contents (`OwnedDistinctRewriter`, below).
   - A `GroupBy` of the rows is one over a join scope (below), with the scope of the rows as `GroupByJoinScope`. The joins among the sources are not confirmed.
   - A `Select` in the collection selector (`SelectMany(o => o.Items.Select(i => ..))`) is moved to the result selector before navigation expansion
-    (`InnerSelectHoistingVisitor`), with a `Where` after it, so there is one form to translate.
+    (`InnerSelectHoistingVisitor`), with a `Where` after it, so there is one form to translate. In the same way `GroupBy(key, (k, g) => ..)` becomes
+    `GroupBy(key).Select(g => ..)` (`GroupByResultSelectorRewriter`): no translator sees the overload with a result selector.
   - In the final `Select` the shaper evaluates a method or an operator that the server can't (`i.Grade.ToString()`), over the values that it reads, each
     projected as `_cr<N>` (`TryStageClientMember`, `TryGetClientOperands`). The rows are not whole documents, so the mixed reader can't do it.
     What the server would write as other text than .NET (an enum, a bool, a date) is read as it is, not concatenated there. A method of the driver
@@ -844,8 +845,8 @@ Rendering (null/missing/dialect semantics):
   the last argument's, so `new P(x.Home, x.Work)` read `W|W` (fixed).
   GroupBy in which a whole complex value takes part (key, key part, read off the grouped elements in a post-group Select:
   `ThrowIfGroupByOverComplexValue`) is refused with the same message naming GroupBy. Where EF erases the value
-  (`Select(c => c.Address).GroupBy(a => a.City).Select(g => g.Key)` becomes a leaf-key grouping over the entity; the
-  `GroupBy(key, resultSelector)` overload) the outcome is the pre-existing one of its scalar analogue. Complex types are new
+  (`Select(c => c.Address).GroupBy(a => a.City).Select(g => g.Key)` becomes a leaf-key grouping over the entity) the outcome is
+  the pre-existing one of its scalar analogue. Complex types are new
   in this slice, so none of this changes released behaviour.
   The wording of every complex-type refusal (model validation, bulk setters, materialization, the whole-value operand and GroupBy
   refusals, the null-element scanner and bulk allow-list, the serializers) lives in `ComplexTypeRefusals`; call sites pick the
