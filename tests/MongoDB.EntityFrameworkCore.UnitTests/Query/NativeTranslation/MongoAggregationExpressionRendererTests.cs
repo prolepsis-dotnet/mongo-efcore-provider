@@ -144,21 +144,24 @@ public class MongoAggregationExpressionRendererTests
 
     // Integer division
 
-    [Fact]
-    public void IntegerDivide_renders_as_trunc_over_divide()
+    // The server's $divide answers a double; LongDivide calculates with a Decimal128 because a double can't hold every long (#278).
+    [Theory]
+    [InlineData(nameof(MongoBinaryOperator.IntegerDivide), """{ "$toLong": { "$divide": ["$Age", "$Score"] } }""")]
+    [InlineData(nameof(MongoBinaryOperator.LongDivide), """{ "$toLong": { "$divide": [{ "$toDecimal": "$Age" }, "$Score"] } }""")]
+    public void Integer_division_renders_as_toLong_over_divide(string operatorName, string expected)
     {
         var age = GetProperty<Customer>("Age");
         var score = GetProperty<Customer>("Score");
 
         var rendered = MongoAggregationExpressionRenderer.Render(
             new MongoBinaryExpression(
-                MongoBinaryOperator.IntegerDivide,
+                Enum.Parse<MongoBinaryOperator>(operatorName),
                 new MongoFieldExpression(age, "Age"),
                 new MongoFieldExpression(score, "Score")),
             new PlaceholderTable());
 
         Assert.Equal(
-            BsonDocument.Parse("""{ "$trunc": { "$divide": ["$Age", "$Score"] } }"""),
+            BsonDocument.Parse(expected),
             rendered);
     }
 
@@ -430,6 +433,7 @@ public class MongoAggregationExpressionRendererTests
                      MongoBinaryOperator.Multiply,
                      MongoBinaryOperator.Divide,
                      MongoBinaryOperator.IntegerDivide,
+                     MongoBinaryOperator.LongDivide,
                      MongoBinaryOperator.Modulo
                  })
         {

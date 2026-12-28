@@ -2501,7 +2501,7 @@ internal static class NativeProjectionBinder
                 {
                     Operator: MongoBinaryOperator.Add or MongoBinaryOperator.Subtract
                     or MongoBinaryOperator.Multiply or MongoBinaryOperator.Divide
-                    or MongoBinaryOperator.IntegerDivide or MongoBinaryOperator.Modulo
+                    or MongoBinaryOperator.IntegerDivide or MongoBinaryOperator.LongDivide or MongoBinaryOperator.Modulo
                     or MongoBinaryOperator.BitAnd or MongoBinaryOperator.BitOr or MongoBinaryOperator.BitXor
                 }
                 or MongoUnaryExpression { Operator: MongoUnaryOperator.BitNot }

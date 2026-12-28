@@ -296,17 +296,25 @@ internal static class BsonBinding
         Expression.Call(null, GetElementValueMethodInfo.MakeGenericMethod(type), bsonDocExpression, Expression.Constant(name));
 
     /// <summary>
-    /// A <c>float</c> (or <c>float?</c>) serializer that narrows a BSON double to a <c>float</c> with rounding instead
+    /// A serializer for <c>float</c> or <c>double</c> (or the nullable form) that rounds a number it can't hold exactly, instead
     /// of throwing <see cref="TruncationException"/>, but still throws on overflow.
     /// </summary>
     /// <remarks>
     /// For an aliased server-computed value (an <c>$avg</c> accumulator, arithmetic), which the server returns as a
     /// double that is generally not exactly representable as a <c>float</c>. The BCL narrows the same way: LINQ to
     /// objects accumulates a <c>float</c> <c>Average</c> in <c>double</c> and casts the result to <c>float</c>.
+    /// A <c>double</c> can be a long on the server, because a widening cast is dropped: <c>(double)x.Long</c> rounds above 2^53 (#278).
     /// </remarks>
-    internal static IBsonSerializer CreateNarrowingFloatSerializer(Type type)
+    internal static IBsonSerializer CreateRoundingSerializer(Type type)
     {
-        var single = new SingleSerializer(BsonType.Double, new RepresentationConverter(allowOverflow: false, allowTruncation: true));
+        var converter = new RepresentationConverter(allowOverflow: false, allowTruncation: true);
+        if (type.UnwrapNullableType() == typeof(double))
+        {
+            var @double = new DoubleSerializer(BsonType.Double, converter);
+            return type == typeof(double) ? @double : new NullableSerializer<double>(@double);
+        }
+
+        var single = new SingleSerializer(BsonType.Double, converter);
         return type == typeof(float) ? single : new NullableSerializer<float>(single);
     }
 

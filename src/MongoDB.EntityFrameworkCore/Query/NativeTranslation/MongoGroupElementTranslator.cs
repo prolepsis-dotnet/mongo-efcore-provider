@@ -154,7 +154,8 @@ internal sealed class MongoGroupElementTranslator
             MongoBinaryExpression
             {
                 Operator: MongoBinaryOperator.Add or MongoBinaryOperator.Subtract or MongoBinaryOperator.Multiply
-                or MongoBinaryOperator.Divide or MongoBinaryOperator.IntegerDivide or MongoBinaryOperator.Modulo
+                or MongoBinaryOperator.Divide or MongoBinaryOperator.IntegerDivide or MongoBinaryOperator.LongDivide
+                or MongoBinaryOperator.Modulo
             } arithmetic => PropagatesMissingAsNull(arithmetic.Left) && PropagatesMissingAsNull(arithmetic.Right),
             MongoConvertExpression convert => PropagatesMissingAsNull(convert.Operand),
             MongoMathExpression math => IsNullPropagatingMathFunction(math.Function) && math.Operands.All(PropagatesMissingAsNull),

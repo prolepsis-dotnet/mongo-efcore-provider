@@ -178,12 +178,12 @@ Orders.{ "$project" : { "_v" : { "$cond" : { "if" : { "$cond" : { "if" : { "$eq"
 
     public override async Task Projection_when_arithmetic_expression_precedence(bool async)
     {
-        // Integer division must wrap $divide in $trunc; a raw double fails to deserialize into the int property.
+        // Integer division must wrap $divide in $toLong; a raw double fails to deserialize into the int property.
         await base.Projection_when_arithmetic_expression_precedence(async);
 
         AssertMql(
             """
-            Orders.{ "$project" : { "A" : { "$trunc" : { "$divide" : ["$_id", { "$trunc" : { "$divide" : ["$_id", 2] } }] } }, "B" : { "$trunc" : { "$divide" : [{ "$trunc" : { "$divide" : ["$_id", "$_id"] } }, 2] } }, "_id" : 0 } }
+            Orders.{ "$project" : { "A" : { "$toLong" : { "$divide" : ["$_id", { "$toLong" : { "$divide" : ["$_id", 2] } }] } }, "B" : { "$toLong" : { "$divide" : [{ "$toLong" : { "$divide" : ["$_id", "$_id"] } }, 2] } }, "_id" : 0 } }
             """);
     }
 
@@ -193,7 +193,7 @@ Orders.{ "$project" : { "_v" : { "$cond" : { "if" : { "$cond" : { "if" : { "$eq"
 
         AssertMql(
             """
-Orders.{ "$project" : { "OrderID" : "$_id", "Double" : { "$multiply" : ["$_id", 2] }, "Add" : { "$add" : ["$_id", 23] }, "Sub" : { "$subtract" : [100000, "$_id"] }, "Divide" : { "$trunc" : { "$divide" : ["$_id", { "$trunc" : { "$divide" : ["$_id", 2] } }] } }, "Literal" : { "$literal" : 42 }, "o" : "$$ROOT", "_id" : 0 } }
+Orders.{ "$project" : { "OrderID" : "$_id", "Double" : { "$multiply" : ["$_id", 2] }, "Add" : { "$add" : ["$_id", 23] }, "Sub" : { "$subtract" : [100000, "$_id"] }, "Divide" : { "$toLong" : { "$divide" : ["$_id", { "$toLong" : { "$divide" : ["$_id", 2] } }] } }, "Literal" : { "$literal" : 42 }, "o" : "$$ROOT", "_id" : 0 } }
 """);
     }
 

@@ -496,7 +496,7 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
         Assert.Equal(["Carol", "Alice", "Bob"], results.Select(r => r.c.Name).ToArray());
     }
 
-    // Integral division translates to MongoBinaryOperator.IntegerDivide ($trunc of $divide). The seed is
+    // Integral division translates to MongoBinaryOperator.IntegerDivide ($toLong of $divide). The seed is
     // deliberately not evenly divisible (a non-integral $divide result can't deserialize into an int); each
     // expected value is one only truncate-toward-zero gives: 7/2 -> 3, 20/3 -> 6, -7/2 -> -3 (floor would be -4).
     [Fact]
@@ -519,7 +519,7 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
                 .ToList().OrderBy(r => r.Name).ToList();
 
             Assert.Equal([3, 6, -3], results.Select(r => r.X).ToArray());
-            Assert.Contains("$trunc", Mql(logs));
+            Assert.Contains("$toLong", Mql(logs));
         }
 
         using var native = CreateContext(collection, [], MongoQueryProvider.Native);

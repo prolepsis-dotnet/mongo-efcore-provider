@@ -2502,7 +2502,7 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
         }
     }
 
-    // Integral division renders as $trunc of $divide. Widget's 5/2 discriminates: raw $divide gives 2.5, which
+    // Integral division renders as $toLong of $divide. Widget's 5/2 discriminates: raw $divide gives 2.5, which
     // can't deserialize into the int member.
     [Fact]
     public void Integer_division_computed_leaf_goes_native_and_truncates_EF434()
