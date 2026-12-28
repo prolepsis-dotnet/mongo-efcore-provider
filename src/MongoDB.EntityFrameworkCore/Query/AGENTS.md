@@ -841,6 +841,10 @@ Rendering (null/missing/dialect semantics):
 - **The `.Value` of a nullable struct complex property names no stored element** (`c.Pin.Value.Lat` is `Pin.Lat`), so a walker of member
   chains takes it off the receiver (`RemoveNullableValue`). One that doesn't, and guards against an optional parent, lets the read through:
   in `ExecuteUpdate` it would remove the field.
+  The read side must resolve the same hops (`TryResolveFieldAccessSource`, `ResolveComplexHopType`): when it doesn't, the value is read by
+  alias as its CLR type's default, without its converter.
+- **A non-nullable member of an optional complex value that isn't there throws, or is null where it is cast to a nullable type**, also where
+  the client computes the `Select` (`CreateGetScalarExpression`). A flagged value (`ThrowsOnNull`) of a converted property is read through the property.
 - **Complex COLLECTIONS (EF10) share the owned-collection element machinery through one resolver**
   (`StructuralPath.TryResolveCollection` → `TryResolveEmbeddedCollectionPath`): the array path plus the element's structural
   type (`IComplexType` for a complex collection); the translator's scope is an `ITypeBase`, so an element-scoped predicate

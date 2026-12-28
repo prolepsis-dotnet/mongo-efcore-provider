@@ -579,7 +579,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         // group's elements), or a complex hop of one.
         private ITypeBase? ResolveType(Expression receiver)
         {
-            receiver = receiver.RemoveConvert();
+            receiver = receiver.RemoveConvert().RemoveNullableValue();
             if (receiver.TryGetMemberOrEFProperty(out var inner, out var name))
             {
                 return ResolveType(inner) is { } owner && owner.FindComplexProperty(name) is { IsCollection: false } hop

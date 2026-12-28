@@ -17,8 +17,11 @@
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
@@ -238,6 +241,18 @@ public class ComplexTypeOptionalFilterTests(TemporaryDatabaseFixture database) :
     }
 
     [Fact]
+    public void Client_method_over_a_member_of_an_absent_value_throws()
+    {
+        using var db = Context(Seed(nameof(Client_method_over_a_member_of_an_absent_value_throws)));
+
+        Assert.Equal("2,4,6", List(db.Entities.Where(h => h.Class != null).OrderBy(h => h.Name).Select(h => Twice(h.Class!.Rank))));
+        Assert.Equal("2,4,6", List(db.Entities.Where(h => h.Pin != null).OrderBy(h => h.Name).Select(h => Twice(h.Pin!.Value.Rank))));
+        Assert.Throws<InvalidOperationException>(() => db.Entities.Select(h => Twice(h.Class!.Rank)).ToList());
+        Assert.Throws<InvalidOperationException>(() => db.Entities.Select(h => Twice(h.Pin!.Value.Rank)).ToList());
+        Assert.Throws<InvalidOperationException>(() => db.Entities.Select(h => Twice(h.Pin!.Value.In.Depth)).ToList());
+    }
+
+    [Fact]
     public void Member_of_a_nullable_struct_Value_in_a_condition_on_elements()
     {
         // Every row that has Many has a null element too.
@@ -317,6 +332,177 @@ public class ComplexTypeOptionalFilterTests(TemporaryDatabaseFixture database) :
         Assert.Equal("b,d,e", NotEqualNorNamed("a-missing"));
         Assert.Equal("c", Names(db.Entities.Where(h => !(h.Class != place || h.Name == "d-two"))));
         Assert.Equal("a,b,d,e", Names(db.Entities.Where(h => !(h.Class == place && h.N == 0))));
+    }
+
+    // ── Members that aren't stored as their type's default ──────────────────────────────────────────────────────
+
+    public struct Coded
+    {
+        public string? Label { get; set; }
+        public int? Score { get; set; }
+        public int Cents { get; set; }
+        public string? Key { get; set; }
+        public DateTime When { get; set; }
+        public Sub Sub { get; set; }
+        public List<Tag> Tags { get; set; }
+    }
+
+    public class CodedClass
+    {
+        public string? Label { get; set; }
+        public int? Score { get; set; }
+        public int Cents { get; set; }
+        public string? Key { get; set; }
+        public DateTime When { get; set; }
+        public Sub Sub { get; set; } = null!;
+        public List<Tag> Tags { get; set; } = [];
+    }
+
+    public class Sub
+    {
+        public string City { get; set; } = null!;
+        public int Id { get; set; }
+        public override string ToString() => $"{City}/{Id}";
+    }
+
+    public class CodedHolder
+    {
+        public ObjectId Id { get; set; }
+        public string Name { get; set; } = null!;
+        public Coded? Pin { get; set; }
+        public CodedClass? Class { get; set; }
+    }
+
+    private static void ConfigureCoded(ModelBuilder mb)
+    {
+        Members(mb.Entity<CodedHolder>().ComplexProperty(h => h.Pin));
+        Members(mb.Entity<CodedHolder>().ComplexProperty(h => h.Class));
+
+        static void Members(ComplexPropertyBuilder b)
+        {
+            b.Property<string>("Label").HasConversion(new ValueConverter<string, string>(v => "p:" + v, v => v.Substring(2)));
+            b.Property<int?>("Score").HasConversion(new ValueConverter<int, int>(v => v * 100, v => v / 100));
+            b.Property<int>("Cents").HasConversion(new ValueConverter<int, int>(v => v * 100, v => v / 100));
+            b.Property<string?>("Key").Metadata.SetBsonRepresentation(BsonType.ObjectId, null, null);
+            b.Property<DateTime>("When").Metadata.SetDateTimeKind(DateTimeKind.Local);
+            var sub = b.ComplexProperty<Sub>("Sub");
+            sub.Property<string>("City").HasConversion(new ValueConverter<string, string>(v => "p:" + v, v => v.Substring(2)));
+            sub.Property<string>("City").Metadata.SetElementName("c");
+            sub.Property<int>("Id").Metadata.SetElementName("number");
+            b.ComplexCollection<List<Tag>, Tag>("Tags").Property<string>("Text").Metadata.SetElementName("t");
+        }
+    }
+
+    private const string KeyText = "507f1f77bcf86cd799439011";
+
+    public static readonly Dictionary<string, (Func<IQueryable<CodedHolder>, string> Pin, Func<IQueryable<CodedHolder>, string> Class, string Expected)>
+        CodedShapes = new()
+        {
+            ["label"] = (q => List(q.Select(h => h.Pin!.Value.Label)), q => List(q.Select(h => h.Class!.Label)), "x"),
+            ["label_member"] = (q => List(q.Select(h => new { h.Name, L = h.Pin!.Value.Label })), q => List(q.Select(h => new { h.Name, L = h.Class!.Label })),
+                "{ Name = a, L = x }"),
+            ["label_entity"] = (q => List(q.AsNoTracking().Select(h => new { h, L = h.Pin!.Value.Label }).ToList().Select(x => x.L).AsQueryable()),
+                q => List(q.AsNoTracking().Select(h => new { h, L = h.Class!.Label }).ToList().Select(x => x.L).AsQueryable()), "x"),
+            ["label_distinct"] = (q => List(q.Select(h => h.Pin!.Value.Label).Distinct()), q => List(q.Select(h => h.Class!.Label).Distinct()), "x"),
+            ["label_first"] = (q => q.Select(h => h.Pin!.Value.Label).First()!, q => q.Select(h => h.Class!.Label).First()!, "x"),
+            ["label_filter"] = (q => List(q.Where(h => h.Pin!.Value.Label == "x").Select(h => h.Name)),
+                q => List(q.Where(h => h.Class!.Label == "x").Select(h => h.Name)), "a"),
+            ["score"] = (q => List(q.Select(h => h.Pin!.Value.Score)), q => List(q.Select(h => h.Class!.Score)), "3"),
+            ["score_value"] = (q => List(q.Select(h => h.Pin!.Value.Score!.Value)), q => List(q.Select(h => h.Class!.Score!.Value)), "3"),
+            ["cents"] = (q => List(q.Select(h => h.Pin!.Value.Cents)), q => List(q.Select(h => h.Class!.Cents)), "4"),
+            ["cents_member"] = (q => List(q.Select(h => new { h.Name, C = h.Pin!.Value.Cents })), q => List(q.Select(h => new { h.Name, C = h.Class!.Cents })),
+                "{ Name = a, C = 4 }"),
+            ["cents_entity"] = (q => List(q.AsNoTracking().Select(h => new { h, C = h.Pin!.Value.Cents }).ToList().Select(x => x.C).AsQueryable()),
+                q => List(q.AsNoTracking().Select(h => new { h, C = h.Class!.Cents }).ToList().Select(x => x.C).AsQueryable()), "4"),
+            ["cents_distinct"] = (q => List(q.Select(h => h.Pin!.Value.Cents).Distinct()), q => List(q.Select(h => h.Class!.Cents).Distinct()), "4"),
+            ["cents_nullable"] = (q => List(q.Select(h => (int?)h.Pin!.Value.Cents)), q => List(q.Select(h => (int?)h.Class!.Cents)), "4"),
+            ["cents_object"] = (q => List(q.Select(h => (object)h.Pin!.Value.Cents)), q => List(q.Select(h => (object)h.Class!.Cents)), "4"),
+            ["cents_union"] = (q => List(q.Select(h => h.Pin!.Value.Cents).Union(q.Select(h => h.Pin!.Value.Cents))),
+                q => List(q.Select(h => h.Class!.Cents).Union(q.Select(h => h.Class!.Cents))), "4"),
+            ["cents_group"] = (q => List(q.GroupBy(h => h.Pin!.Value.Cents).Select(g => g.Key)), q => List(q.GroupBy(h => h.Class!.Cents).Select(g => g.Key)), "4"),
+            ["cents_join"] = (q => List(q.Join(q, a => a.Id, b => b.Id, (a, b) => b.Pin!.Value.Cents)),
+                q => List(q.Join(q, a => a.Id, b => b.Id, (a, b) => b.Class!.Cents)), "4"),
+            ["label_join"] = (q => List(q.Join(q, a => a.Id, b => b.Id, (a, b) => new { a.Name, b.Pin!.Value.Label })),
+                q => List(q.Join(q, a => a.Id, b => b.Id, (a, b) => new { a.Name, b.Class!.Label })), "{ Name = a, Label = x }"),
+            ["sub_join"] = (q => List(q.Join(q, a => a.Id, b => b.Id, (a, b) => new { a.Name, b.Pin!.Value.Sub })),
+                q => List(q.Join(q, a => a.Id, b => b.Id, (a, b) => new { a.Name, b.Class!.Sub })), "{ Name = a, Sub = x/7 }"),
+            ["key"] = (q => List(q.Select(h => h.Pin!.Value.Key)), q => List(q.Select(h => h.Class!.Key)), KeyText),
+            ["when_kind"] = (q => List(q.Select(h => h.Pin!.Value.When).ToList().Select(w => w.Kind).AsQueryable()),
+                q => List(q.Select(h => h.Class!.When).ToList().Select(w => w.Kind).AsQueryable()), "Local"),
+            ["sub_member"] = (q => List(q.Select(h => h.Pin!.Value.Sub.City)), q => List(q.Select(h => h.Class!.Sub.City)), "x"),
+            ["sub"] = (q => List(q.Select(h => h.Pin!.Value.Sub)), q => List(q.Select(h => h.Class!.Sub)), "x/7"),
+            ["sub_in_member"] = (q => List(q.Select(h => new { h.Name, S = h.Pin!.Value.Sub })), q => List(q.Select(h => new { h.Name, S = h.Class!.Sub })),
+                "{ Name = a, S = x/7 }"),
+            ["sub_beside_entity"] = (q => List(q.AsNoTracking().Select(h => new { h, S = h.Pin!.Value.Sub }).ToList().Select(x => x.S).AsQueryable()),
+                q => List(q.AsNoTracking().Select(h => new { h, S = h.Class!.Sub }).ToList().Select(x => x.S).AsQueryable()), "x/7"),
+            ["tags"] = (q => string.Join(",", q.Select(h => h.Pin!.Value.Tags).ToList().Single().Select(t => t.Text)),
+                q => string.Join(",", q.Select(h => h.Class!.Tags).ToList().Single().Select(t => t.Text)), "one,two"),
+        };
+
+    public static TheoryData<string> CodedShapeNames => [.. CodedShapes.Keys];
+
+    [Fact]
+    public void Converted_member_of_an_absent_value_throws()
+    {
+        var collection = database.NewCollection<CodedHolder>(
+            TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(Converted_member_of_an_absent_value_throws)) + Guid.NewGuid().ToString("N")[..8]);
+        collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName).InsertMany(
+        [
+            new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Name", "a" } },
+            new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Name", "b" }, { "Pin", BsonNull.Value }, { "Class", BsonNull.Value } }
+        ]);
+        using var db = CodedContext(collection);
+
+        foreach (var name in new[] { "a", "b" })
+        {
+            var rows = db.Entities.Where(h => h.Name == name);
+            Assert.Throws<InvalidOperationException>(() => rows.Select(h => h.Pin!.Value.Cents).ToList());
+            Assert.Throws<InvalidOperationException>(() => rows.Select(h => h.Class!.Cents).ToList());
+            Assert.Throws<InvalidOperationException>(() => rows.Select(h => h.Pin!.Value.Cents).Distinct().ToList());
+            Assert.Throws<InvalidOperationException>(() => rows.Select(h => h.Class!.Cents).Distinct().ToList());
+            Assert.Throws<InvalidOperationException>(() => rows.GroupBy(h => h.Pin!.Value.Cents).Select(g => g.Key).ToList());
+            Assert.Throws<InvalidOperationException>(() => rows.Select(h => Twice(h.Pin!.Value.Cents)).ToList());
+            Assert.Throws<InvalidOperationException>(() => rows.Select(h => Twice(h.Class!.Cents)).ToList());
+            Assert.Throws<InvalidOperationException>(() => rows.Select(h => new { h, C = h.Class!.Cents }).ToList());
+            Assert.Equal(-1, rows.Select(h => h.Class != null ? Twice(h.Class.Cents) : -1).Single());
+            Assert.Null(rows.Select(h => (int?)h.Class!.Cents).Single());
+            Assert.Null(rows.Select(h => (int?)(h.Class!.Cents + 1)).Single());
+            Assert.Null(rows.Select(h => h.Pin!.Value.Label).Single());
+            Assert.Null(rows.Select(h => (int?)h.Pin!.Value.Cents).Single());
+            Assert.Null(rows.Select(h => h.Pin!.Value.Score).Single());
+        }
+    }
+
+    private static int Twice(int value) => value * 2;
+
+    private static SingleEntityDbContext<CodedHolder> CodedContext(TestCollection<CodedHolder> collection)
+        => SingleEntityDbContext.Create(collection, ConfigureCoded, null, b =>
+        {
+            b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
+            new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
+        });
+
+    [Theory]
+    [MemberData(nameof(CodedShapeNames))]
+    public void Member_of_a_nullable_struct_Value_is_read_as_it_is_mapped(string shape)
+    {
+        var collection = database.NewCollection<CodedHolder>(
+            TemporaryDatabaseFixtureBase.CreateCollectionName("Coded" + shape) + Guid.NewGuid().ToString("N")[..8]);
+        BsonDocument Stored() => new()
+        {
+            { "Label", "p:x" }, { "Score", 300 }, { "Cents", 400 }, { "Key", ObjectId.Parse(KeyText) }, { "When", DateTime.UnixEpoch },
+            { "Sub", new BsonDocument { { "c", "p:x" }, { "number", 7 } } },
+            { "Tags", new BsonArray { new BsonDocument("t", "one"), new BsonDocument("t", "two") } }
+        };
+        collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName).InsertOne(
+            new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Name", "a" }, { "Pin", Stored() }, { "Class", Stored() } });
+        var (pin, @class, expected) = CodedShapes[shape];
+
+        foreach (var run in new[] { pin, @class })
+        {
+            using var db = CodedContext(collection);
+            Assert.Equal(expected, run(db.Entities));
+        }
     }
 }
 

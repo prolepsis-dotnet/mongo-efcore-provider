@@ -690,7 +690,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
     // spelling, through embedded owned references) over an entity shaper; null otherwise.
     private static IComplexType? ResolveComplexHopType(Expression source)
     {
-        source = source.RemoveConvert();
+        source = source.RemoveConvert().RemoveNullableValue();
         var (owner, name) = source switch
         {
             MemberExpression { Expression: { } memberOwner } member => (memberOwner, member.Member.Name),

@@ -266,7 +266,8 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                     // A null-propagated scalar behind a non-nullable type (`x.S.Length + 5`, possibly over an unmatched
                     // left-outer side): read as T? and throw EF's "Nullable object must have a value." on null. Precedes
                     // every other arm, since a Convert or arithmetic leaf would otherwise read the null as 0.
-                    if (TryCreateThrowOnNullAliasRead(projection.Alias, projectionBindingExpression.Type, out var throwingRead))
+                    if (TryCreateThrowOnNullAliasRead(
+                            projection.Alias, projectionBindingExpression.Type, out var throwingRead, TryResolveFieldAccess(projection.Expression).Property))
                     {
                         return throwingRead;
                     }
@@ -1200,7 +1201,8 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     /// a non-nullable value type (a widened <c>(long)x.S.Length</c> reads the server's int as long); otherwise (a boxed
     /// <see cref="object"/> read) the staged expression's own type, converted back.
     /// </summary>
-    private bool TryCreateThrowOnNullAliasRead(string alias, Type type, [NotNullWhen(true)] out Expression? read)
+    private bool TryCreateThrowOnNullAliasRead(
+        string alias, Type type, [NotNullWhen(true)] out Expression? read, IProperty? selectedProperty = null)
     {
         // A nullable read wants the null itself (the flag is set only for a non-nullable read, and a Distinct or set op
         // keeps the leaf's type).
@@ -1209,6 +1211,21 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         {
             read = null;
             return false;
+        }
+
+        // A value that isn't stored as its type's default is read through its property, or the converter is skipped.
+        // The output of a Distinct doesn't name the property, but the selector does.
+        if ((NativeGroupByBinder.ValuePropertyOf(flagged.Expression, flagged.Expression.Type)
+             ?? (selectedProperty?.ClrType.UnwrapNullableType() == flagged.Expression.Type.UnwrapNullableType() ? selectedProperty : null))
+            is { ClrType.IsValueType: true } property
+            && !StoredSerialization.HasDefaultKeySerialization(property))
+        {
+            var propertyType = property.ClrType.MakeNullable();
+            read = Expression.Property(
+                    BsonBinding.CreateGetScalarProjectionValueExpression(DocParameter, alias, property, propertyType),
+                    propertyType.GetProperty(nameof(Nullable<int>.Value))!)
+                .ConvertIfRequired(type);
+            return true;
         }
 
         var valueType = type.IsValueType && Nullable.GetUnderlyingType(type) is null
@@ -1755,6 +1772,9 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     // IComplexType after a complex-property hop (TryResolveComplexPropertyDocument).
     private (ITypeBase? EntityType, Expression? DocumentExpression) TryResolveFieldAccessSource(Expression? expression)
     {
+        // The hop of `c.Pin.Value.Lat` is the struct's element, as in MongoExpressionTranslator.TryBeginOwnedHopWalk.
+        expression = expression?.RemoveNullableValue();
+
         // A downcast (`((Dog)a).Bark`) looks its member up on the derived type, in the same document.
         if (expression != null && MemberOwnerType.StripCasts(expression) is var operand && operand != expression)
         {

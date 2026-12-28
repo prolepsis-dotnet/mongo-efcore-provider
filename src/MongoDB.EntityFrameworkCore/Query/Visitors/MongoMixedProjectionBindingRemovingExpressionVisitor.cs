@@ -790,6 +790,7 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
         private IEnumerable<Expression> NullForcingReads(Expression node)
             => node switch
             {
+                MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: ConditionalExpression value } when reads.Contains(node) => [value],
                 _ when reads.Contains(node) => node.Type.IsNullableType() ? [node] : [],
                 MemberExpression { Expression: { } receiver } member when IsStringLength(member) => NullForcingReads(receiver),
                 // A null argument EF propagates is one C# throws on; Replace's new value may be null in C# (it removes).
@@ -878,6 +879,19 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
     // a value that can be null is null, also when the property can't be; any other value can't be read.
     private Expression CreateGetScalarExpression(Expression document, IProperty property, Type type)
     {
+        // The same goes for a member of an optional complex value that isn't there. NullPropagatingCastRewriter knows this form of it.
+        if (property.ClrType.IsValueType
+            && !property.ClrType.IsNullableValueType()
+            && MongoAggregationExpressionRenderer.OptionalComplexAncestorCount(property) > 0)
+        {
+            var nullableType = property.ClrType.MakeNullable();
+            var value = Expression.Condition(
+                Expression.Equal(document, Expression.Constant(null, document.Type)),
+                Expression.Constant(null, nullableType),
+                CreateGetValueExpression(document, property, property.ClrType).ConvertIfRequired(nullableType));
+            return (type.IsNullableType() ? (Expression)value : Expression.Property(value, nameof(Nullable<int>.Value))).ConvertIfRequired(type);
+        }
+
         if (property.IsOwnedTypeKey() || !BsonBinding.TryRequireJoinedDocument(document, out var requiredDocument))
         {
             return CreateGetValueExpression(document, property, type);
