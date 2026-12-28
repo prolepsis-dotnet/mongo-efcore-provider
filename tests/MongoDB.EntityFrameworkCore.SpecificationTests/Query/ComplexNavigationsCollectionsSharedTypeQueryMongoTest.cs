@@ -1005,8 +1005,8 @@ LevelOne.{ "$group" : { "_id" : "$Date", "_nestedAgg5" : { "$push" : { "Name" : 
 #if EF8 || EF9 || (EF10 || EF11)
     public override async Task Skip_Take_on_grouping_element_with_collection_include(bool async)
     {
-        // Fails: Query translates natively but returns different data than the expected result EF-X600 (depends on the time zone: passes in UTC) EF-X720
-        await SpecFails.EitherAsync(() => base.Skip_Take_on_grouping_element_with_collection_include(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Skip_Take_on_grouping_element_with_collection_include(async));
     }
 #else
     public override async Task Skip_Take_on_grouping_element_with_collection_include(bool async)
@@ -1279,7 +1279,7 @@ LevelOne.{ "$sort" : { "_id" : 1 } }, { "$match" : { "$expr" : { "$eq" : [{ "$co
         public override async LifetimeTask InitializeAsync()
         {
             TestServer = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(TestServer, pinDefaultQueryProvider: true);
+            _testStoreFactory = new MongoTestStoreFactory(TestServer);
 
             await base.InitializeAsync();
         }
