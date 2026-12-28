@@ -225,6 +225,13 @@ public class NativeDerivedCollectionNavigationTests(NativeDerivedCollectionNavig
             "K1:Zed:Kit", "K2:Fido:", "K3::Sly", "K4::");
 
     [Fact]
+    public void Projected_first_member_of_a_value_type()
+        => AssertRows(
+            db => Kennels(db).Select(k => new { k.Id, W = k.Dogs.OrderBy(d => d.Weight).FirstOrDefault(d => d.Weight > 5)!.Weight }).AsEnumerable()
+                .Select(r => $"{r.Id}:{r.W}"),
+            "K1:10", "K2:20", "K3:0", "K4:0");
+
+    [Fact]
     public void Where_first_member_by_a_computed_key()
         => AssertRows(
             db => Kennels(db).Where(k => k.Dogs.OrderBy(d => 0 - d.Weight).Select(d => d.Name).FirstOrDefault() == "Zed").AsEnumerable()
