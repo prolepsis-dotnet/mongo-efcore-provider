@@ -158,7 +158,7 @@ internal static partial class MongoAggregationExpressionRenderer
                     { "replacement", IfNull(RenderBranch(replace.Replacement, placeholders, elementVariable), "") }
                 }),
             MongoStringFirstOrLastExpression firstOrLast
-                => RenderStringFirstOrLast(firstOrLast, placeholders, elementVariable, nullForNullSource: false),
+                => RenderStringFirstOrLast(firstOrLast, placeholders, elementVariable, nullForNullSource: firstOrLast.IsNullable),
             MongoQuantifierExpression quantifier => RenderQuantifier(quantifier, placeholders, elementVariable),
             // Members go through RenderBranch so constants/parameters get $literal-wrapped; otherwise MongoDB reads a
             // bare number/bool as an inclusion flag and a "$"-prefixed string as a field path.
@@ -526,7 +526,7 @@ internal static partial class MongoAggregationExpressionRenderer
     // $cond. Both branches yield a one-char string (the empty branch is "\0", not Int32 0) so a comparison against
     // '\0' never crosses BSON type brackets.
     // nullForNullSource: a comparison operand answers null for a null/missing source, as EF's comparison over a null
-    // receiver does; elsewhere a null source behaves like empty and yields '\0'.
+    // receiver does, and so does a cast to char?; elsewhere a null source behaves like empty and yields '\0'.
     private static BsonValue RenderStringFirstOrLast(
         MongoStringFirstOrLastExpression node, PlaceholderTable placeholders, string? elementVariable, bool nullForNullSource)
     {
