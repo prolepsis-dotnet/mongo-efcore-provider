@@ -1020,8 +1020,9 @@ internal sealed partial class MongoExpressionTranslator
     // As TryCreateElementPredicateTranslator, for either kind of element. A member the element lacks reads as null, as in LINQ.
     private MongoExpressionTranslator? CreateElementTranslator(MongoArrayElementInfo element, LambdaExpression lambda)
     {
+        // Without a SelfParam a lambda inside this one can't read the row: it would be read from the root of the document, which is the group.
         if (element.RowScopes is { } rowScopes)
-            return new MongoExpressionTranslator(rowScopes) { ReadsMissingAsNull = true };
+            return new MongoExpressionTranslator(rowScopes) { ReadsMissingAsNull = true, SelfParam = null };
 
         ParameterExpression? outerParam = null;
         IEntityType? outerEntityType = null;

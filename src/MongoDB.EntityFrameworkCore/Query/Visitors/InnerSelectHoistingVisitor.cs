@@ -64,21 +64,25 @@ internal sealed class InnerSelectHoistingVisitor : ExpressionVisitor
 
         var owner = collection.Parameters[0];
         var element = selector.Parameters[0];
+
+        // `SelectMany<Owner, object>(o => o.Items.Select(i => i.Name))` gives the values as the type it names.
+        var selectedType = method.GetGenericArguments()[1];
+        var selected = selector.ReturnType == selectedType ? selector.Body : Expression.Convert(selector.Body, selectedType);
         if (definition == QueryableMethods.SelectManyWithoutCollectionSelector)
         {
-            return Visit(CreateSelectMany(call.Arguments[0], elements, Expression.Lambda(selector.Body, owner, element)));
+            return Visit(CreateSelectMany(call.Arguments[0], elements, Expression.Lambda(selected, owner, element)));
         }
 
         // (o, x) => result, where x is what the inner Select gives and may be read any number of times.
         var result = call.Arguments[2].UnwrapLambdaFromQuote();
-        var rowType = TransparentIdentifierFactory.Create(owner.Type, selector.ReturnType);
+        var rowType = TransparentIdentifierFactory.Create(owner.Type, selectedType);
         var outer = rowType.GetField("Outer")!;
         var inner = rowType.GetField("Inner")!;
         var row = Expression.Parameter(rowType, "ti");
         var rows = CreateSelectMany(
             call.Arguments[0], elements,
             Expression.Lambda(
-                Expression.New(rowType.GetConstructors().Single(), [owner, selector.Body], outer, inner), owner, element));
+                Expression.New(rowType.GetConstructors().Single(), [owner, selected], outer, inner), owner, element));
         var body = ReplacingExpressionVisitor.Replace(
             result.Parameters[1], Expression.Field(row, inner),
             ReplacingExpressionVisitor.Replace(result.Parameters[0], Expression.Field(row, outer), result.Body));

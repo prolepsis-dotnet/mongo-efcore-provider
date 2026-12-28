@@ -235,6 +235,7 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
         ["Group_of_values"] = s => from o in s.Owners from i in o.Items group i.Price by o.Name into g select new { g.Key, N = g.Sum() },
         ["Group_sum_across"] = s => from o in s.Owners from i in o.Items group new { o, i } by o.Name into g select new { g.Key, N = g.Sum(x => x.i.Price * x.o.Rank) },
         ["Group_count_condition"] = s => from o in s.Owners from i in o.Items group new { o, i } by i.Name into g select new { g.Key, N = g.Count(x => x.o.Name == x.i.Name), M = g.Count(x => x.i.Price > 5) },
+        ["Group_nested_count_condition"] = s => from o in s.Owners from i in o.Items group new { o, i } by o.Name into g select new { g.Key, N = g.Count(x => x.i.Parts.Any(p => p.Weight < x.o.ProductId)), M = g.Sum(x => x.o.Tags.Count(t => t != x.o.Name)) },
         ["Group_nullable_count_condition"] = s => from o in s.Owners from i in o.Items group new { o, i } by i.Name into g select new { g.Key, N = g.Count(x => x.o.Score < x.i.Price), M = g.Count(x => !(x.o.Score < 5)) },
         ["Group_nullable_aggregates"] = s => from o in s.Owners from i in o.Items group new { o, i } by i.Name into g select new { g.Key, N = g.Sum(x => x.o.Score), M = g.Max(x => x.o.Score) },
         ["Group_condition_on_key"] = s => from o in s.Owners from i in o.Items group i by o.Name into g select new { g.Key, N = g.Count(x => x.Name == g.Key) },
@@ -408,9 +409,47 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
         Assert.ThrowsAny<Exception>(
             () => joined.GroupBy(r => r.o.Name).Select(g => new { g.Key, L = g.OrderBy(r => r.i.Price).Select(r => r.p.Rank).ToList() }).ToList());
 
+        Assert.ThrowsAny<Exception>(
+            () => joined.GroupBy(r => r.o.Name).Select(g => new { g.Key, N = g.Select(r => r.p.Rank).Distinct().Count() }).ToList());
+
         // Whole owned objects are not compared (#280).
         Assert.ThrowsAny<Exception>(
             () => db.Owners.SelectMany(o => o.Items).GroupBy(i => i.Size).Select(g => new { g.Key.Width, N = g.Count() }).ToList());
+    }
+
+    // The rows of a group are an array by then. A value of the row would be read from the group, and not from its element of that array (#280).
+    private static readonly Dictionary<string, Func<Source, IEnumerable<object?>>> NestedInGroupedRow = new()
+    {
+        ["Owned_collection"] = s => from o in s.Owners from i in o.Items group new { o, i } by o.Name into g select new { g.Key, L = g.OrderBy(x => x.i.Price).Select(x => x.i.Parts.Count(p => p.Weight < x.o.ProductId)).ToList() },
+        ["Owned_collection_filter"] = s => from o in s.Owners from i in o.Items group new { o, i } by o.Name into g select new { g.Key, L = g.Where(x => x.i.Parts.Any(p => p.Weight != x.o.Id)).OrderBy(x => x.i.Price).Select(x => x.i.Name).ToList() },
+        ["Array"] = s => from o in s.Owners from i in o.Items group new { o, i } by o.Name into g select new { g.Key, L = g.OrderBy(x => x.i.Price).Select(x => x.o.Tags.Count(t => t != x.o.Name)).ToList() },
+        ["Key"] = s => from o in s.Owners from i in o.Items group new { o, i } by i.Quantity into g select new { g.Key, L = g.OrderBy(x => x.i.Price).Select(x => x.i.Parts.Count(p => p.Weight == x.o.Id)).ToList() },
+        ["Plain_join"] = s => from o in s.Owners join p in s.Products on o.ProductId equals p.Id group new { o, p } by p.Name into g select new { g.Key, L = g.OrderBy(x => x.o.Id).Select(x => x.o.Items.Count(i => i.ProductId == x.o.ProductId)).ToList() },
+        ["Plain_join_key"] = s => from o in s.Owners join p in s.Products on o.ProductId equals p.Id group new { o, p } by p.Id into g select new { g.Key, L = g.OrderBy(x => x.o.Id).Select(x => x.o.Items.Count(i => i.ProductId == x.o.Id)).ToList() },
+        ["Joined_document"] = s => from o in s.Owners join p in s.Products on o.ProductId equals p.Id group new { o, p } by p.Name into g select new { g.Key, L = g.OrderBy(x => x.o.Id).Select(x => x.o.Items.Count(i => i.ProductId == x.p.Id)).ToList() },
+    };
+
+    public static TheoryData<string> NestedInGroupedRowNames => new(NestedInGroupedRow.Keys);
+
+    [Theory]
+    [MemberData(nameof(NestedInGroupedRowNames))]
+    public void Refuses_to_read_the_row_from_a_lambda_inside_one_over_a_group(string name)
+    {
+        var exception = Assert.ThrowsAny<Exception>(() => AssertSameRows(NestedInGroupedRow[name], rows => rows));
+        Assert.Contains("could not be translated", exception.Message);
+    }
+
+    [Fact]
+    public async Task Reads_an_inner_select_as_a_base_type()
+    {
+        await using var db = CreateContext();
+        var names = CreateData().Owners.SelectMany(o => o.Items).Select(i => (object)i.Name).Order().ToList();
+
+        Assert.Equal(names, (await db.Owners.SelectMany<Owner, object>(o => o.Items.Select(i => i.Name)).ToListAsync()).Order());
+        Assert.Equal(
+            names,
+            (await db.Owners.SelectMany<Owner, object, object>(o => o.Items.Select(i => i.Name), (o, n) => n).ToListAsync()).Order());
+        Assert.NotNull(await db.Owners.SelectMany<Owner, object>(o => o.Items.Select(i => i.Name)).FirstAsync());
     }
 
 #if !EF8

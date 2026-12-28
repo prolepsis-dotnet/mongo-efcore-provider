@@ -928,7 +928,9 @@ internal static partial class NativeGroupByBinder
             || !scope.Translator.TryTranslateField(selector.Body, out var selectorField)
             || (!isSize && !StoredSerialization.HasDefaultKeySerialization(selectorField.Property)
                 && !MongoExpressionTranslator.IsStoredNumberField(selectorField))
-            || (!isSize && StoredOrdering.IsTimeSpanText(selectorField)))
+            || (!isSize && StoredOrdering.IsTimeSpanText(selectorField))
+            // An unmatched row would count as a value.
+            || IsNonNullableValueType(selector.ReturnType) && scope.Translator.MayReadAnUnmatchedJoinSide(selector.Body))
             return false;
 
         MongoExpression operand = !isSize && MongoExpressionTranslator.IsStoredNumberField(selectorField)
