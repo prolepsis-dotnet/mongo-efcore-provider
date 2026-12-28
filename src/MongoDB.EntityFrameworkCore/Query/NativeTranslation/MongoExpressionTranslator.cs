@@ -1737,11 +1737,11 @@ internal sealed partial class MongoExpressionTranslator
             right = rightEnum;
         }
 
-        var leftOperand = TranslateOperand(left);
+        var leftOperand = TranslateComparand(left);
         if (leftOperand is null)
             return null;
 
-        var rightOperand = TranslateOperand(right);
+        var rightOperand = TranslateComparand(right);
         if (rightOperand is null)
             return null;
 
@@ -1814,6 +1814,15 @@ internal sealed partial class MongoExpressionTranslator
             : new MongoBinaryExpression(
                 MongoBinaryOperator.AndAlso, new MongoNumericTypeBracketExpression(numericTypeBracket), comparisonResult);
     }
+
+    // An operand of a comparison that no member-against-value arm took. EF leaves `new DateTime(2000, 1, 1)` in the tree, unevaluated;
+    // beside a computed date it means what a captured value would. Not done in TranslateOperand: a Select's own value is the client's.
+    private MongoExpression? TranslateComparand(Expression node)
+        => Unwrap(node) is NewExpression construction
+           && construction.Type == typeof(DateTime)
+           && TryEvaluateClosedSubtree(construction, out var constant)
+            ? constant
+            : TranslateOperand(node);
 
     private static bool IsRelational(ExpressionType nodeType)
         => nodeType is ExpressionType.LessThan or ExpressionType.LessThanOrEqual or ExpressionType.GreaterThan or ExpressionType.GreaterThanOrEqual;
