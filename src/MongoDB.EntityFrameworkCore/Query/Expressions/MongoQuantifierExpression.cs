@@ -20,15 +20,15 @@ using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
 /// <summary>
-/// A correlated quantifier over an owned array — <c>b.Posts.Any(p =&gt; p.X == b.Y)</c> or <c>All</c> — whose
-/// element predicate references the enclosing entity. Renders as <c>$anyElementTrue</c>/<c>$allElementsTrue</c>
-/// over a <c>$map</c>.
+/// A quantifier over an array in the aggregation dialect — <c>b.Posts.Any(p =&gt; p.X == b.Y)</c> or <c>All</c>. Renders as
+/// <c>$anyElementTrue</c>/<c>$allElementsTrue</c> over a <c>$map</c>.
 /// </summary>
 /// <remarks>
-/// Only for the correlated case: <c>$elemMatch</c> cannot reference the enclosing document, but a <c>$map</c>'s
-/// <c>in</c> can; uncorrelated quantifiers use the index-friendlier <see cref="MongoElemMatchExpression"/>.
+/// For what <c>$elemMatch</c> can't express: a predicate that reads the enclosing document or two fields of the element, or
+/// computes a value (a <c>$map</c>'s <c>in</c> can do all of these), and every quantifier over a complex collection. Other
+/// quantifiers use the index-friendlier <see cref="MongoElemMatchExpression"/>.
 /// <see cref="ElementPredicate"/> is translated directly for both kinds; <see cref="NativeTranslation.MongoExpressionNegator"/>
-/// negates by De Morgan (flip <see cref="Kind"/>, negate the predicate). Aggregation dialect only.
+/// negates by De Morgan (flip <see cref="Kind"/>, negate the predicate).
 /// </remarks>
 internal sealed class MongoQuantifierExpression : MongoExpression
 {

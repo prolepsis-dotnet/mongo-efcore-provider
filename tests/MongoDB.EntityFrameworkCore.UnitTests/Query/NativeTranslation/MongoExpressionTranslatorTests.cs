@@ -2308,13 +2308,15 @@ public class MongoExpressionTranslatorTests
     }
 
     [Fact]
-    public void Owned_collection_Any_with_field_to_field_element_predicate_is_declined()
+    public void Owned_collection_Any_with_field_to_field_element_predicate_is_a_quantifier_over_the_array()
     {
-        // Field-to-field has no query-dialect form and $expr can't be used inside $elemMatch, so this declines.
+        // Field-to-field has no query-dialect form and $expr can't be used inside $elemMatch.
         var translator = NewTranslator(GetOwnedBlogEntityType());
         var body = PredicateBody<OwnedBlog>(b => b.Posts.Any(p => p.Rank > p.Other));
 
-        Assert.False(translator.TryTranslate(body, out _));
+        Assert.True(translator.TryTranslate(body, out var result));
+        Assert.Equal(
+            MongoExpressionTranslator.MongoQuantifierKind.Any, Assert.IsType<MongoQuantifierExpression>(result).Kind);
     }
 
     [Fact]
@@ -2541,10 +2543,13 @@ public class MongoExpressionTranslatorTests
     }
 
     [Fact]
-    public void Owned_collection_All_over_a_field_to_field_element_predicate_declines()
+    public void Owned_collection_All_over_a_field_to_field_element_predicate_is_a_quantifier_over_the_array()
     {
-        // No exact complement for field-to-field, and $expr inside $elemMatch is a server error, so decline.
-        Assert.Null(TryTranslateBlogPredicate(b => b.Posts.All(p => p.Rank > p.Other)));
+        // No $elemMatch holds a field-to-field comparison, negated or not.
+        var result = TryTranslateBlogPredicate(b => b.Posts.All(p => p.Rank > p.Other));
+
+        Assert.Equal(
+            MongoExpressionTranslator.MongoQuantifierKind.All, Assert.IsType<MongoQuantifierExpression>(result).Kind);
     }
 
     [Fact]

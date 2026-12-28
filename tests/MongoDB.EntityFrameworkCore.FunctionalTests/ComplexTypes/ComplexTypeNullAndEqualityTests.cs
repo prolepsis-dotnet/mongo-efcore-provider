@@ -1147,8 +1147,13 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
         PerMode(Items(q => Names(q.Where(h => h.Items.Any(i => i.Pos == new Pos { Zip = null, Tag = null })))), ["h-empty", "h-missing", "h-null"],
             Serves, Serves, WholeValueRefused);
         // A captured class comparand carries a per-execution `{ $expr: <is-null parameter> }` branch, which is illegal in
-        // $elemMatch: it declines and the fallback refuses.
-        PerMode(Items(q => Names(q.Where(h => h.Items.Any(i => i.Pos == blank)))), [], NotNative, WholeValueRefused, WholeValueRefused);
+        // $elemMatch, so the quantifier is $anyElementTrue instead. It answers as the inline value does, and as `== null` when
+        // the captured value is null.
+        PerMode(Items(q => Names(q.Where(h => h.Items.Any(i => i.Pos == blank)))), ["h-empty", "h-missing", "h-null"],
+            Serves, Serves, WholeValueRefused);
+        Pos? none = null;
+        Assert.Equal(["h-missing", "h-null"],
+            Items(q => Names(q.Where(h => h.Items.Any(i => i.Pos == none))))(MongoQueryProvider.NativeOnly));
         // $filter scope (filtered Count).
         // Driver-LINQ's $filter `$eq: ["$$e.Pos", null]` misses the MISSING Pos (pinned observed value).
         var nullCount = Items(q => q.OrderBy(h => h.Name).Select(h => h.Items.Count(i => i.Pos == null)).ToList().Select(x => x.ToString()));
@@ -1179,11 +1184,15 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
     [Fact]
     public void All_over_a_complex_equality()
     {
-        // All(pred) $matches the complement of pred, and only a query-dialect predicate has one (MongoExpressionNegator). A
-        // captured comparand's per-execution null branch is `{ $expr: <bool parameter> }`, so All over it declines and the
-        // fallback refuses; a constant comparand is pure query dialect and stays native.
+        // All(pred) $matches the complement of pred. A captured comparand's per-execution null branch is
+        // `{ $expr: <bool parameter> }`, whose complement is $not over it (MongoExpressionNegator.TryNegateInMatch).
         var other = AnnAddress;
-        PerMode(Eq(q => [q.All(c => c.Home == other).ToString()]), [], NotNative, WholeValueRefused, WholeValueRefused);
+        PerMode(Eq(q => [q.All(c => c.Home == other).ToString()]), ["False"], Serves, Serves, WholeValueRefused);
+        PerMode(Eq(q => [q.Where(c => c.Name == "ann").All(c => c.Home == other).ToString()]), ["True"],
+            Serves, Serves, WholeValueRefused);
+        EqAddress? none = null;
+        Assert.Equal(["False"], Eq(q => [q.All(c => c.Home == none).ToString()])(MongoQueryProvider.NativeOnly));
+        Assert.Equal(["True"], Eq(q => [q.All(c => c.Home != none).ToString()])(MongoQueryProvider.NativeOnly));
         PerMode(Eq(q => [q.All(c => c.Home == new EqAddress { City = "Paris", Zip = 7, Geo = new GeoPoint { Lat = 1, Lon = 2 }, Grade = Grade.High })
             .ToString()]), ["False"], Serves, Serves, WholeValueRefused);
         PerMode(Eq(q => [q.All(c => c.Home != new EqAddress { City = "x", Zip = null, Geo = new GeoPoint(), Grade = Grade.Low }).ToString()]),

@@ -1260,49 +1260,32 @@ internal sealed partial class MongoExpressionTranslator
                     }
                 }
 
-                if (inAggregationScope)
+                if (!inAggregationScope)
                 {
-                    if (!elementTranslator.TryTranslate(elementLambda.Body, out var correlatedPredicate))
-                        return null;
+                    if (TryCreateElemMatch(arrayPath, translated!, quantifier, out var elemMatch))
+                        return elemMatch;
 
-                    // No negation for All here: $allElementsTrue is itself "for all".
-                    if (!MongoAggregationExpressionRenderer.CanRender(correlatedPredicate))
+                    // $elemMatch can't express it (two fields of the element, a computed value, a cast): the aggregation form can.
+                    if (!TryCreateElementPredicateTranslator(elementLambda, elementType, out elementTranslator, out _))
                         return null;
-
-                    // CanRender admits any bare field unconditionally, so a bare converted bool root
-                    // (`b.Posts.Any(p => b.Flag)`) would pass and be truthiness-tested, silently answering wrong.
-                    // Decline here; RenderQuantifier also throws as defense in depth.
-                    if (TryGetBareFieldProperty(correlatedPredicate, out _)
-                        && !AllFieldsDefaultSerialized(correlatedPredicate))
-                        return null;
-
-                    return new MongoQuantifierExpression(
-                        new MongoElementRefExpression(arrayPath, quantifierSource.Type), correlatedPredicate, quantifier);
                 }
 
-                var child = translated!;
-                var negated = false;
-
-                if (quantifier is MongoQuantifierKind.All)
-                {
-                    // All(pred) ≡ no element satisfies ¬pred: a negated $elemMatch over the exact complement. Also
-                    // true for an empty, missing, or null array, matching LINQ. No exact complement → decline;
-                    // an approximation would return wrong rows.
-                    if (!MongoExpressionNegator.TryNegate(child, out var complement))
-                        return null;
-
-                    child = complement;
-                    negated = true;
-                }
-
-                // Load-bearing: $expr inside $elemMatch is a server error, and RenderNode's catch-all would wrap a
-                // non-query-dialect child in $expr. TryNegate can return a quantifier or field-to-field regex
-                // without checking query-dialect renderability, and the un-negated Any child is unchecked, so this
-                // is the only guard.
-                if (!MongoQueryLanguageRenderer.IsQueryDialectRenderable(child))
+                if (!elementTranslator.TryTranslate(elementLambda.Body, out var correlatedPredicate))
                     return null;
 
-                return new MongoElemMatchExpression(arrayPath, child, negated);
+                // No negation for All here: $allElementsTrue is itself "for all".
+                if (!MongoAggregationExpressionRenderer.CanRender(correlatedPredicate))
+                    return null;
+
+                // CanRender admits any bare field unconditionally, so a bare converted bool root
+                // (`b.Posts.Any(p => b.Flag)`) would pass and be truthiness-tested, silently answering wrong.
+                // Decline here; RenderQuantifier also throws as defense in depth.
+                if (TryGetBareFieldProperty(correlatedPredicate, out _)
+                    && !AllFieldsDefaultSerialized(correlatedPredicate))
+                    return null;
+
+                return new MongoQuantifierExpression(
+                    new MongoElementRefExpression(arrayPath, quantifierSource.Type), correlatedPredicate, quantifier);
             }
 
             // An optional struct complex value (`c.Pin.HasValue`): its stored element is present. Must precede the
@@ -2709,6 +2692,29 @@ internal sealed partial class MongoExpressionTranslator
             _ => !MongoQueryLanguageRenderer.IsQueryDialectRenderable(node)
                  && MongoAggregationExpressionRenderer.CanRender(node)
         };
+
+    // Any(pred) as { path: { $elemMatch: pred } }, and All(pred) as a negated $elemMatch over the exact complement of pred: no element
+    // satisfies ¬pred, which also holds for an empty, missing, or null array, matching LINQ.
+    private static bool TryCreateElemMatch(
+        string arrayPath, MongoExpression predicate, MongoQuantifierKind quantifier, [NotNullWhen(true)] out MongoElemMatchExpression? result)
+    {
+        result = null;
+        var negated = quantifier is MongoQuantifierKind.All;
+        var child = predicate;
+
+        // No exact complement → no $elemMatch; an approximation would return wrong rows.
+        if (negated && !MongoExpressionNegator.TryNegate(predicate, out child!))
+            return false;
+
+        // Load-bearing: $expr inside $elemMatch is a server error, and RenderNode's catch-all would wrap a non-query-dialect child in
+        // $expr. TryNegate can return a quantifier or field-to-field regex without checking query-dialect renderability, and the
+        // un-negated Any child is unchecked, so this is the only guard.
+        if (!MongoQueryLanguageRenderer.IsQueryDialectRenderable(child))
+            return false;
+
+        result = new MongoElemMatchExpression(arrayPath, child, negated);
+        return true;
+    }
 
     // Mirrors a relational operator when the member is on the right-hand side.
     internal static ExpressionType Mirror(ExpressionType nodeType)

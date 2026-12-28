@@ -609,10 +609,10 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
             p.Property(x => x.Flag).HasConversion(v => v ? "Y" : "N", v => v == "Y"));
 
     [Fact]
-    public void Filtered_count_element_predicate_using_Not_over_a_value_converted_bool_declines_instead_of_answering_wrong()
+    public void Filtered_count_element_predicate_using_Not_over_a_value_converted_bool_reads_the_stored_value()
     {
         var name = UniqueCollectionName(
-            nameof(Filtered_count_element_predicate_using_Not_over_a_value_converted_bool_declines_instead_of_answering_wrong));
+            nameof(Filtered_count_element_predicate_using_Not_over_a_value_converted_bool_reads_the_stored_value));
         database.MongoDatabase.GetCollection<BsonDocument>(name).InsertMany(
         [
             new BsonDocument
@@ -628,15 +628,15 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
         ]);
         var collection = database.OpenCollection<ConvertedFlagOwner>(name);
 
-        // The CLR-correct answer is two-false=2, one-false=1. Load-bearing: NativeOnly declines cleanly rather than
-        // returning 0 for every count (raw-field $not over "Y"/"N" is always false).
-        using (var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly, ConvertedFlagOwnerModel))
-        {
-            Assert.Throws<NativeTranslationNotSupportedException>(
-                () => nativeOnly.Entities.AsNoTracking()
-                    .Select(b => new { b.Title, N = b.Posts.Count(p => !p.Flag) })
-                    .ToList());
-        }
+        // $not over the stored "Y"/"N" would be false for every element: the comparison is with the stored true.
+        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly, ConvertedFlagOwnerModel);
+        var counts = nativeOnly.Entities.AsNoTracking()
+            .Select(b => new { b.Title, N = b.Posts.Count(p => !p.Flag) })
+            .ToList()
+            .OrderBy(r => r.Title, StringComparer.Ordinal)
+            .Select(r => $"{r.Title}:{r.N}");
+
+        Assert.Equal(["one-false:1", "two-false:2"], counts);
     }
 
     [Fact]
