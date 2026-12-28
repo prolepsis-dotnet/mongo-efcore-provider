@@ -323,6 +323,13 @@ internal static class NativeCardinalityBinder
         else if ((isPostGroupBySelectAggregate || isPostSetOpAggregate) && (predicate ?? selector)?.Parameters[0] is { } aliasParameter)
             translator.ProjectedAliasScope = MongoProjectedAliasScope.For(aliasParameter, select);
 
+        // The rows of a Distinct over the inner entity of a join: the translator above would take their members for the root's.
+        NativeJoinScopeTranslator.JoinedBody? joinedEntityRow = null;
+        if (NativeJoinScopeGate.IsDistinctOverInnerEntity(mongoQ)
+            && (selector ?? predicate) is { } rowLambda
+            && !NativeJoinScopeTranslator.TryRewriteDistinctJoinedEntity(mongoQ, rowLambda, out joinedEntityRow))
+            return false;
+
         MongoExpression? operand = null;
         var readsJoinedValue = false;
         var throwsOnAnyNull = false;
@@ -374,6 +381,13 @@ internal static class NativeCardinalityBinder
             // TryTranslateValue accepts member access, widening/nullable Converts and numeric arithmetic and rejects anything not value-preserving.
             else if (selector is null)
                 return false;
+            else if (joinedEntityRow is not null)
+            {
+                if (!TryTranslateJoinedOperand(joinedEntityRow, op, out operand))
+                    return false;
+
+                readsJoinedValue = true;
+            }
             // `Max(r => r.Key)` over a TimeOfDay computed by an earlier stage.
             else if (op is MongoAggregateOperator.Min or MongoAggregateOperator.Max
                      && translator.TryTranslateClockTicks(selector.Body) is MongoElementRefExpression { IsTimeOfDay: true } timeOfDay)
@@ -394,15 +408,7 @@ internal static class NativeCardinalityBinder
                          && NativeJoinScopeTranslator.TryRewriteJoined(mongoQ, selector.Parameters[0], selector.Body, out var joinedOperand))
                 {
                     readsJoinedValue = joinedOperand.ReadsJoined;
-                    if (joinedOperand.TryTranslateValue(out var joinedValue))
-                    {
-                        operand = joinedValue;
-                    }
-                    else if (joinedOperand.Translator.TryTranslateStoredAggregateField(joinedOperand.Body, op, out var joinedField))
-                    {
-                        operand = joinedField;
-                    }
-                    else
+                    if (!TryTranslateJoinedOperand(joinedOperand, op, out operand))
                     {
                         return false;
                     }
@@ -450,7 +456,15 @@ internal static class NativeCardinalityBinder
                 return false;
 
             // `All(o => o.Customer.Rank > 0)`: the translator negates it, because the negator below takes only what the query dialect can render.
-            if (!select.HasConfirmedJoinLookup
+            if (joinedEntityRow is not null)
+            {
+                if (!joinedEntityRow.Translator.TryTranslate(Expression.Not(joinedEntityRow.Body), out var negatedRow))
+                    return false;
+
+                select.MarkJoinInnerAccessConfirmed();
+                select.AddPredicateConjunct(negatedRow);
+            }
+            else if (!select.HasConfirmedJoinLookup
                 && !isPostSetOpAggregate
                 && NativeJoinScopeTranslator.TryRewriteJoined(mongoQ, predicate.Parameters[0], predicate.Body, out var joinedPredicate))
             {
@@ -486,7 +500,7 @@ internal static class NativeCardinalityBinder
         else if (predicate != null)
         {
             // Count(pred)/Any(pred) are normally rewritten to Where(pred) + op; handled defensively.
-            if (!translator.TryTranslate(predicate.Body, out var predNode))
+            if (joinedEntityRow is not null || !translator.TryTranslate(predicate.Body, out var predNode))
                 return false;
 
             select.AddPredicateConjunct(predNode);
@@ -523,6 +537,21 @@ internal static class NativeCardinalityBinder
         else
             select.Cardinality = cardinality;
         return true;
+    }
+
+    private static bool TryTranslateJoinedOperand(
+        NativeJoinScopeTranslator.JoinedBody joined, MongoAggregateOperator op, [NotNullWhen(true)] out MongoExpression? operand)
+    {
+        if (joined.TryTranslateValue(out operand))
+            return true;
+
+        if (joined.Translator.TryTranslateStoredAggregateField(joined.Body, op, out var field))
+        {
+            operand = field;
+            return true;
+        }
+
+        return false;
     }
 
     // Operators a post-group terminal can run over the grouped output: Count/LongCount/Any/All, or Sum/Min/Max/Average with a selector.

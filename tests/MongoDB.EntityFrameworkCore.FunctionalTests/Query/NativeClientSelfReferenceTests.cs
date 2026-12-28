@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.EntityFrameworkCore;
@@ -139,5 +140,56 @@ public class NativeClientSelfReferenceTests(TemporaryDatabaseFixture database) :
 
         Assert.Equal(["Ann:none", "Bob:Ann", "Cat:Ann", "Dan:Bob"],
             People(db, tracking).Select(p => NameOf(p) + ":" + NameOf(p.Boss)).ToList());
+    }
+
+    // The bosses have the type of the rows they were read from, so a member of theirs is easily read from the row.
+    [Theory]
+    [InlineData("Sum")]
+    [InlineData("Max")]
+    [InlineData("All")]
+    [InlineData("Count")]
+    [InlineData("Where")]
+    [InlineData("OrderBy")]
+    [InlineData("Select")]
+    [InlineData("SelectConstruction")]
+    [InlineData("SelectWithEntity")]
+    [InlineData("GroupBy")]
+    [InlineData("SelectSum")]
+    [InlineData("SelectDistinct")]
+    public void Operators_after_a_Distinct_of_the_referenced_entity_read_that_entity(string shape)
+    {
+        using var db = CreateContext();
+        var ann = new Person { Id = 1, Name = "Ann" };
+        var bob = new Person { Id = 2, Name = "Bob", BossId = 1, Boss = ann };
+        List<Person> people =
+        [
+            ann, bob, new() { Id = 3, Name = "Cat", BossId = 1, Boss = ann }, new() { Id = 4, Name = "Dan", BossId = 2, Boss = bob }
+        ];
+
+        Assert.Equal(RunOverBosses(people.AsQueryable(), shape), RunOverBosses(db.People, shape));
+    }
+
+    private static List<string> RunOverBosses(IQueryable<Person> people, string shape)
+    {
+        var bosses = people.Where(p => p.Boss != null).Select(p => p.Boss!).Distinct();
+        return shape switch
+        {
+            "Sum" => [bosses.Sum(b => b.Id).ToString()],
+            "Max" => [bosses.Max(b => b.Id).ToString(), bosses.Max(b => b.Name)!],
+            "All" => [bosses.All(b => b.Id < 3).ToString(), bosses.All(b => b.Id > 1).ToString()],
+            "Count" => [bosses.Count(b => b.Id < 3).ToString()],
+            "Where" => Sorted(bosses.Where(b => b.Id < 3).AsEnumerable().Select(b => b.Name)),
+            "OrderBy" => bosses.OrderByDescending(b => b.Name).AsEnumerable().Select(b => b.Name).ToList(),
+            "Select" => Sorted(bosses.Select(b => b.Name)),
+            "SelectConstruction" => Sorted(bosses.Select(b => new { b.Id, b.Name }).AsEnumerable().Select(b => b.ToString()!)),
+            "SelectWithEntity" => Sorted(bosses.Select(b => new { b, b.Name }).AsEnumerable().Select(x => x.b.Id + x.Name)),
+            "GroupBy" => Sorted(
+                bosses.GroupBy(b => b.Name).Select(g => new { g.Key, N = g.Sum(b => b.Id) }).AsEnumerable().Select(g => g.ToString()!)),
+            "SelectSum" => [bosses.Select(b => b.Id).Sum().ToString()],
+            "SelectDistinct" => Sorted(bosses.Select(b => b.Name).Distinct()),
+            _ => throw new ArgumentOutOfRangeException(nameof(shape))
+        };
+
+        static List<string> Sorted(IEnumerable<string> values) => values.AsEnumerable().OrderBy(v => v, StringComparer.Ordinal).ToList();
     }
 }

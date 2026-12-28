@@ -345,6 +345,40 @@ internal static class NativeJoinScopeTranslator
         return true;
     }
 
+    /// <summary>The joined entity of a row of a single join, <c>ti.Inner</c>, of a parameter of its own.</summary>
+    public static MemberExpression CreateInnerAccess(MongoJoinScope scope)
+        => Expression.Field(
+            Expression.Parameter(
+                TransparentIdentifierFactory.Create(scope.OuterEntityType.ClrType, scope.Levels.Single().InnerEntityType.ClrType), "ti"),
+            "Inner");
+
+    /// <summary>
+    /// Rewrites the body of an operator over the rows of a <c>Distinct</c> of one entity of a join (<see cref="MongoSelectDefinition.BareJoinEntityLeaf"/>):
+    /// its parameter is that entity, which its CLR type alone can't tell from the root. <see langword="false"/> for any other rows.
+    /// </summary>
+    public static bool TryRewriteDistinctJoinedEntity(
+        MongoQueryExpression mongoQ, LambdaExpression lambda, [NotNullWhen(true)] out JoinedBody? joined)
+    {
+        joined = null;
+        if (mongoQ.Select is not { HasPostJoinDistinct: true, BareJoinEntityLeaf: var (lookup, isInner) }
+            || TryGetJoinedScopes(mongoQ) is not { } scopes)
+        {
+            return false;
+        }
+
+        var path = isInner ? lookup.As : null;
+        var entity = scopes.Single(s => s.Path == path).Parameter;
+        if (entity.Type != lambda.Parameters[0].Type)
+        {
+            return false;
+        }
+
+        joined = new JoinedBody(
+            new MongoExpressionTranslator(scopes), ReplacingExpressionVisitor.Replace(lambda.Parameters[0], entity, lambda.Body),
+            ReadsJoined: isInner, ReadsAcross: false);
+        return true;
+    }
+
     /// <summary>
     /// The documents of a row: of a join, or of a <c>SelectMany</c> and the joins that start from it. <see langword="null"/> if a join is not a level
     /// of the scope or is not unwound.

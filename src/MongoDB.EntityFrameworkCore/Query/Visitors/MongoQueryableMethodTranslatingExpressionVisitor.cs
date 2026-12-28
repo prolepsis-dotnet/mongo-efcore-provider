@@ -668,9 +668,50 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
 
         ThrowIfConditionalBetweenWholeComplexValues(source, selector);
 
+        (source, selector) = OverRowOfJoinedEntityDistinct(source, selector);
+
         var translated = TranslateSelectCore(source, selector);
         RecordComplexValueShaperLeaf(translated);
         return translated;
+    }
+
+    /// <summary>
+    /// The rows of a <c>Distinct</c> over the inner entity of a join (<c>Join(..).Select(x =&gt; x.Inner).Distinct()</c>) are still those of the join,
+    /// with that entity under the join's field and nothing of the root. So the selector becomes one over the join, <c>r =&gt; r.Name</c> being
+    /// <c>ti =&gt; ti.Inner.Name</c>: its own parameter would be taken for the root. Any other source and selector come back as they are.
+    /// </summary>
+    private (ShapedQueryExpression Source, LambdaExpression Selector) OverRowOfJoinedEntityDistinct(
+        ShapedQueryExpression source, LambdaExpression selector)
+    {
+        var select = ((MongoQueryExpression)source.QueryExpression).Select;
+        if (!NativeJoinScopeGate.IsDistinctOverInnerEntity((MongoQueryExpression)source.QueryExpression)
+            || select.HasTerminalOperator
+            || selector.Body.UnwrapIncludes().RemoveConvert() == selector.Parameters[0])
+        {
+            return (source, selector);
+        }
+
+        if (select.JoinScope is not { Levels: [var level] } scope
+            || level.InnerEntityType.ClrType != selector.Parameters[0].Type)
+        {
+            select.MarkNotNativelyRepresentable(QueryRefusal.Selector("Select", selector));
+            return (source, selector);
+        }
+
+        var inner = NativeJoinScopeTranslator.CreateInnerAccess(scope);
+        var row = (ParameterExpression)inner.Expression!;
+        var overRow = Expression.Lambda(ReplacingExpressionVisitor.Replace(selector.Parameters[0], inner, selector.Body), row);
+        if (_selectorsReadByAnOperator.Contains(selector))
+        {
+            _selectorsReadByAnOperator.Add(overRow);
+        }
+
+        // Nothing reads the root.
+        var rowShaper = Expression.New(
+            row.Type.GetConstructors().Single(),
+            [Expression.Default(scope.OuterEntityType.ClrType), source.ShaperExpression],
+            row.Type.GetField("Outer")!, inner.Member);
+        return (source.UpdateShaperExpression(rowShaper), overRow);
     }
 
     /// <summary>
@@ -2077,6 +2118,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             select.GroupByJoinScope = groupByJoinScope;
 
             if (resultSelector != null
+                // The key would be read from the root.
+                || groupByJoinScope is null && NativeJoinScopeGate.IsDistinctOverInnerEntity(mongoQueryExpression)
                 || !NativeGroupByBinder.TryBindGroupKey(mongoQueryExpression, keySelector))
             {
                 select.MarkNotNativelyRepresentable(

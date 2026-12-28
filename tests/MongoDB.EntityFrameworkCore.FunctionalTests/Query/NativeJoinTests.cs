@@ -1110,6 +1110,209 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         static List<string> Print<T>(IEnumerable<T> rows) => rows.Select(r => r?.ToString() ?? "null").ToList();
     }
 
+    // The rows of a `Distinct` over a joined entity hold that entity alone, and what follows reads its members.
+    [Theory]
+    [InlineData("InnerWhere")]
+    [InlineData("InnerWhereOnCollidingMember")]
+    [InlineData("InnerOrderBy")]
+    [InlineData("InnerOrderByThenBySkipTake")]
+    [InlineData("InnerTake")]
+    [InlineData("InnerComputedSortKey")]
+    [InlineData("InnerFirst")]
+    [InlineData("InnerWhereCount")]
+    [InlineData("InnerWhereAny")]
+    [InlineData("InnerWhereSelect")]
+    [InlineData("InnerSelect")]
+    [InlineData("InnerSum")]
+    [InlineData("InnerWhereSum")]
+    [InlineData("InnerLast")]
+    [InlineData("OuterWhere")]
+    [InlineData("OuterOrderByTake")]
+    [InlineData("PagedOuterWhere")]
+    [InlineData("LeftJoinInnerNotNull")]
+    [InlineData("LeftJoinInnerIsNull")]
+    [InlineData("LeftJoinInnerOrderBy")]
+    [InlineData("ReferenceNavigation")]
+    [InlineData("InnerSelectConstruction")]
+    [InlineData("InnerSelectWithEntity")]
+    [InlineData("InnerSelectComputed")]
+    [InlineData("InnerSelectConstant")]
+    [InlineData("InnerSelectDto")]
+    [InlineData("InnerSelectClientMethod")]
+    [InlineData("InnerSelectTake")]
+    [InlineData("InnerSelectDistinct")]
+    [InlineData("InnerSelectSum")]
+    [InlineData("InnerSelectOrderBySelected")]
+    [InlineData("InnerMax")]
+    [InlineData("InnerAll")]
+    [InlineData("InnerNotAll")]
+    [InlineData("InnerCountOfPredicate")]
+    [InlineData("InnerGroupBy")]
+    [InlineData("InnerGroupByCollidingMember")]
+    [InlineData("InnerSelectUnion")]
+    [InlineData("InnerSelectConditional")]
+    [InlineData("InnerTakeSelect")]
+    [InlineData("LeftJoinInnerSelect")]
+    [InlineData("LeftJoinInnerMax")]
+    [InlineData("ReferenceNavigationSelect")]
+    [InlineData("ReferenceNavigationAverage")]
+    [InlineData("OuterSelect")]
+    [InlineData("OuterSum")]
+    [InlineData("InnerPagedGroupBy")]
+    [InlineData("OuterGroupBy")]
+    [InlineData("LeftJoinInnerGroupBy")]
+    [InlineData("InnerSelectCollection")]
+    [InlineData("InnerThenInclude")]
+    [InlineData("InnerDistinctTwice")]
+    [InlineData("InnerSelectThenGroupBy")]
+    public void Operators_after_a_Distinct_of_a_joined_entity_match_objects(string shape)
+    {
+        var seed = SeedOwnersWithRepeatedAndUnmatchedOrders();
+        using var db = CreateContext(
+            seed, MongoQueryProvider.NativeOnly, nameof(Operators_after_a_Distinct_of_a_joined_entity_match_objects) + shape);
+        var expected = RunJoinedEntityDistinct(seed.Owners.AsQueryable(), WithOwners(seed).AsQueryable(), shape);
+
+        var actual = RunJoinedEntityDistinct(db.Owners, db.Orders, shape);
+
+        Assert.NotEmpty(expected);
+        Assert.Equal(expected, actual);
+    }
+
+    private static List<string> RunJoinedEntityDistinct(IQueryable<Owner> owners, IQueryable<Order> orders, string shape)
+    {
+        var ordersOfOwners = owners.Join(orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r }).Select(x => x.r).Distinct();
+        var joinedOwners = owners.Join(orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r });
+        var ownersOrNull = (from r in orders
+                            join o in owners on r.OwnerId equals o.Id into g
+                            from o in g.DefaultIfEmpty()
+                            select o).Distinct();
+
+        return shape switch
+        {
+            "InnerWhere" => Orders(ordersOfOwners.Where(r => r.Total > 15m)),
+            // `Region` is a property of the outer entity too.
+            "InnerWhereOnCollidingMember" => Orders(ordersOfOwners.Where(r => r.Region == "North")),
+            "InnerOrderBy" => Orders(ordersOfOwners.OrderByDescending(r => r.Total), ordered: true),
+            "InnerOrderByThenBySkipTake" => Orders(
+                ordersOfOwners.OrderBy(r => r.Region).ThenByDescending(r => r.Total).Skip(1).Take(2), ordered: true),
+            "InnerTake" => [ordersOfOwners.Take(2).AsEnumerable().Count().ToString()],
+            "InnerComputedSortKey" => Orders(ordersOfOwners.OrderByDescending(r => r.Total * 2), ordered: true),
+            "InnerFirst" => [ordersOfOwners.OrderByDescending(r => r.Total).First().Total.ToString()],
+            "InnerWhereCount" => [ordersOfOwners.Where(r => r.Total > 15m).Count().ToString()],
+            "InnerWhereAny" => [ordersOfOwners.Any(r => r.Total > 25m).ToString(), ordersOfOwners.Any(r => r.Total > 35m).ToString()],
+            "InnerWhereSelect" => [.. ordersOfOwners.Where(r => r.Total > 15m).OrderBy(r => r.Total).Select(r => r.Region)],
+            "InnerSelect" => [.. ordersOfOwners.Select(r => r.Region).AsEnumerable().OrderBy(r => r)],
+            "OuterSelect" => [.. joinedOwners.Select(x => x.o).Distinct().Select(o => o.Region).AsEnumerable().OrderBy(r => r)],
+            "InnerSum" => [ordersOfOwners.Sum(r => r.Total).ToString()],
+            "InnerWhereSum" => [ordersOfOwners.Where(r => r.Total > 15m).Sum(r => r.Total).ToString()],
+            "InnerLast" => [ordersOfOwners.OrderBy(r => r.Total).Last().Total.ToString()],
+            "OuterWhere" => Owners(joinedOwners.Select(x => x.o).Distinct().Where(o => o.Name != "Bob")),
+            "OuterOrderByTake" => Owners(joinedOwners.Select(x => x.o).Distinct().OrderByDescending(o => o.Name).Take(1), ordered: true),
+            "PagedOuterWhere" => Owners(
+                joinedOwners.OrderBy(x => x.r.Total).Take(2).Select(x => x.o).Distinct().Where(o => o.Rank < 9)),
+            "LeftJoinInnerNotNull" => Owners(ownersOrNull.Where(o => o != null).OrderBy(o => o.Name), ordered: true),
+            "LeftJoinInnerIsNull" => Owners(ownersOrNull.Where(o => o == null)),
+            "LeftJoinInnerOrderBy" => Owners(ownersOrNull.OrderBy(o => o == null ? null : o.Name), ordered: true),
+            "ReferenceNavigation" => Owners(
+                orders.Where(r => r.Owner != null).Select(r => r.Owner).Distinct().Where(o => o!.Name != "Bob")),
+            "InnerSelectConstruction" => Print(
+                ordersOfOwners.Select(r => new { r.Region, Twice = r.Total * 2 }).AsEnumerable().Select(r => r.ToString()!), false),
+            "InnerSelectWithEntity" => Print(
+                ordersOfOwners.Select(r => new { r, r.Region }).AsEnumerable().Select(x => x.r.Id + ":" + x.r.Total + ":" + x.Region), false),
+            "InnerSelectComputed" => Print(ordersOfOwners.Select(r => r.Region.ToUpper() + "!").AsEnumerable(), false),
+            "InnerSelectConstant" => Print(ordersOfOwners.Select(r => 5).AsEnumerable().Select(r => r.ToString()), false),
+            "InnerSelectDto" => Print(ordersOfOwners.Select(r => new RegionDto(r.Region)).AsEnumerable().Select(r => r.Name), false),
+            "InnerSelectClientMethod" => Print(ordersOfOwners.Select(r => Decorate(r.Region)).AsEnumerable(), false),
+            "InnerSelectTake" => [ordersOfOwners.Select(r => r.Region).Take(2).AsEnumerable().Count().ToString()],
+            "InnerSelectDistinct" => Print(ordersOfOwners.Select(r => r.Region).Distinct().AsEnumerable(), false),
+            "InnerSelectSum" => [ordersOfOwners.Select(r => r.Total).Sum().ToString()],
+            "InnerSelectOrderBySelected" => Print(
+                ordersOfOwners.Select(r => new { r.Region, r.Total }).OrderByDescending(r => r.Total)
+                    .AsEnumerable().Select(r => r.ToString()!), true),
+            "InnerMax" => [ordersOfOwners.Max(r => r.Region)!, ordersOfOwners.Min(r => r.Total).ToString()],
+            "InnerAll" => [ordersOfOwners.All(r => r.Region != "East").ToString()],
+            "InnerNotAll" => [ordersOfOwners.All(r => r.Region == "North").ToString()],
+            "InnerCountOfPredicate" => [ordersOfOwners.Count(r => r.Region == "North").ToString()],
+            "InnerGroupBy" => Print(
+                ordersOfOwners.GroupBy(r => r.OwnerId).Select(g => new { g.Key, N = g.Count(), T = g.Sum(r => r.Total) })
+                    .AsEnumerable().Select(r => r.ToString()!), false),
+            "InnerGroupByCollidingMember" => Print(
+                ordersOfOwners.GroupBy(r => r.Region).Select(g => new { g.Key, N = g.Count() }).AsEnumerable().Select(r => r.ToString()!), false),
+            "InnerSelectUnion" => Print(ordersOfOwners.Select(r => r.Region).Union(owners.Select(o => o.Name)).AsEnumerable(), false),
+            "InnerSelectConditional" => Print(ordersOfOwners.Select(r => r.Total > 15m ? r.Region : "low").AsEnumerable(), false),
+            "InnerTakeSelect" => Print(ordersOfOwners.OrderBy(r => r.Total).Take(2).Select(r => r.Region + r.Total).AsEnumerable(), true),
+            "LeftJoinInnerSelect" => Print(ownersOrNull.Select(o => o == null ? "<null>" : o.Name).AsEnumerable(), false),
+            "LeftJoinInnerMax" => [ownersOrNull.Max(o => o == null ? null : o.Rank).ToString()!],
+            "ReferenceNavigationSelect" => Print(
+                orders.Where(r => r.Owner != null).Select(r => r.Owner).Distinct().Select(o => o!.Name + o.Rank).AsEnumerable(), false),
+            "ReferenceNavigationAverage" => [orders.Where(r => r.Owner != null).Select(r => r.Owner).Distinct().Average(o => o!.Rank).ToString()!],
+            "InnerPagedGroupBy" => Print(
+                ordersOfOwners.OrderBy(r => r.Total).Take(2).GroupBy(r => r.Region).Select(g => new { g.Key, N = g.Count() })
+                    .AsEnumerable().Select(r => r.ToString()!), false),
+            "InnerGroupByFirst" => Print(
+                ordersOfOwners.GroupBy(r => r.OwnerId).Select(g => g.OrderBy(r => r.Total).First())
+                    .AsEnumerable().Select(r => r.Id + ":" + r.Total), false),
+            "InnerGroupByWholeElements" => Print(
+                ordersOfOwners.GroupBy(r => r.OwnerId).Select(g => new { g.Key, L = g.OrderBy(r => r.Total).ToList() })
+                    .AsEnumerable().Select(r => r.Key + ":" + string.Join(",", r.L.Select(x => x.Total))), false),
+            "InnerGroupByList" => Print(
+                ordersOfOwners.GroupBy(r => r.OwnerId).Select(g => new { g.Key, L = g.OrderBy(r => r.Total).Select(r => r.Region).ToList() })
+                    .AsEnumerable().Select(r => r.Key + ":" + string.Join(",", r.L)), false),
+            "OuterGroupBy" => Print(
+                joinedOwners.Select(x => x.o).Distinct().GroupBy(o => o.Region).Select(g => new { g.Key, N = g.Count() })
+                    .AsEnumerable().Select(r => r.ToString()!), false),
+            "LeftJoinInnerGroupBy" => Print(
+                ownersOrNull.Where(o => o != null).GroupBy(o => o.Region).Select(g => new { g.Key, N = g.Sum(o => o.Rank) })
+                    .AsEnumerable().Select(r => r.ToString()!), false),
+            "InnerThenUnionOfEntities" => [ordersOfOwners.Union(orders).AsEnumerable().Count().ToString()],
+            "InnerCollectionCount" => Print(ordersOfOwners.Select(r => r.OrderLines.Count).AsEnumerable().Select(r => r.ToString()), false),
+            "InnerWhereOnCollection" => Orders(ordersOfOwners.Where(r => r.OrderLines.Count == 0)),
+            "InnerSelectCollection" => Print(
+                ordersOfOwners.Select(r => new { r.Total, L = r.OrderLines.ToList() }).AsEnumerable().Select(r => r.Total + ":" + r.L.Count), false),
+            "InnerThenJoin" => Print(ordersOfOwners.Join(owners, r => r.OwnerId, o => o.Id, (r, o) => o.Name + r.Total).AsEnumerable(), false),
+            "InnerThenNavigation" => Print(ordersOfOwners.Select(r => r.Owner!.Name).AsEnumerable(), false),
+            "InnerThenInclude" => Print(ordersOfOwners.Include(r => r.OrderLines).AsEnumerable().Select(r => r.Id + ":" + r.OrderLines.Count), false),
+            "InnerDistinctTwice" => Orders(ordersOfOwners.Where(r => r.Total > 15m).Distinct()),
+            "InnerSelectThenGroupBy" => Print(
+                ordersOfOwners.Select(r => new { r.Region, r.Total }).GroupBy(r => r.Region).Select(g => new { g.Key, N = g.Sum(r => r.Total) })
+                    .AsEnumerable().Select(r => r.ToString()!), false),
+            "OuterSum" => [joinedOwners.Select(x => x.o).Distinct().Sum(o => o.Rank).ToString()!],
+            _ => throw new ArgumentOutOfRangeException(nameof(shape))
+        };
+
+        static List<string> Orders(IQueryable<Order> q, bool ordered = false) => Print(q.AsEnumerable().Select(r => r.Id + ":" + r.Total), ordered);
+        static List<string> Owners(IQueryable<Owner?> q, bool ordered = false)
+            => Print(q.AsEnumerable().Select(o => o == null ? "<null>" : o.Name + ":" + o.Rank), ordered);
+        static List<string> Print(IEnumerable<string> rows, bool ordered)
+            => [.. ordered ? rows : rows.OrderBy(r => r, StringComparer.Ordinal)];
+    }
+
+    // They need the joined entity as the row's own document, or its elements, which is not translated.
+    [Theory]
+    [InlineData("InnerCollectionCount")]
+    [InlineData("InnerThenUnionOfEntities")]
+    [InlineData("InnerWhereOnCollection")]
+    [InlineData("InnerThenNavigation")]
+    [InlineData("InnerGroupByWholeElements")]
+    [InlineData("InnerThenJoin")]
+    [InlineData("InnerGroupByList")]
+    [InlineData("InnerGroupByFirst")]
+    public void Operators_after_a_Distinct_of_a_joined_entity_that_are_refused(string shape)
+    {
+        var seed = SeedOwnersWithRepeatedAndUnmatchedOrders();
+        using var db = CreateContext(
+            seed, MongoQueryProvider.NativeOnly, nameof(Operators_after_a_Distinct_of_a_joined_entity_that_are_refused) + shape);
+
+        Assert.Throws<NativeTranslationNotSupportedException>(() => RunJoinedEntityDistinct(db.Owners, db.Orders, shape));
+    }
+
+    private static string Decorate(string value) => "<" + value + ">";
+
+    private sealed class RegionDto(string name)
+    {
+        public string Name { get; } = name;
+    }
+
     private static List<string> RunDistinctInnerEntityLeaf(IQueryable<Owner> owners, IQueryable<Order> orders, string shape)
     {
         var ordersOfOwners = owners.Join(orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r }).Select(x => x.r);

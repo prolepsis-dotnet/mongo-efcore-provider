@@ -37,7 +37,9 @@ internal static partial class NativeGroupByBinder
 
     // Join mode (GroupByJoinScope) and PriorGrouping are mutually exclusive: TranslateGroupBy sets the scope only when there is no finalized prior grouping.
     private static MongoGroupElementTranslator CreateElementTranslator(MongoQueryExpression mongoQ)
-        => new(mongoQ.CollectionExpression.EntityType, mongoQ.Select.GroupByJoinScope, mongoQ.Select.PriorStage);
+        => new(
+            mongoQ.CollectionExpression.EntityType, mongoQ.Select.GroupByJoinScope, mongoQ.Select.PriorStage,
+            elementIsInnerEntity: mongoQ.Select.HasPostJoinDistinct);
 
     // What a grouped lambda body binds against: its grouping parameter `g` (by identity), the parsed key parts that g.Key / g.Key.<Sub> read, the selector they
     // were parsed from, and the translator for per-element values. Built once per entry point; each operator on the groups rebinds only GroupingParameter.

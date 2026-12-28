@@ -1102,6 +1102,12 @@ internal static class NativeJoinScopeProjectionBinder
             scope.Levels.Count == mongoQ.Joins.Count,
             "ConfirmEntireChain requires one MongoJoinScopeLevel per join on mongoQ.Joins.");
 
+        // The Select under the Distinct has confirmed the join already, and a level is counted once.
+        if (mongoQ.Select.HasPostJoinDistinct)
+        {
+            return;
+        }
+
         for (var i = 0; i < scope.Levels.Count; i++)
         {
             if (mongoQ.Joins[i].Lookup is { } levelLookup)

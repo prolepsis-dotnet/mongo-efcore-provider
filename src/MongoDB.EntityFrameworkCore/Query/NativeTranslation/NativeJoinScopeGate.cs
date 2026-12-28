@@ -174,6 +174,13 @@ internal static class NativeJoinScopeGate
     }
 
     /// <summary>
+    /// Whether the rows are those of a <c>Distinct</c> over the inner entity of a join (<c>Join(..).Select(x =&gt; x.Inner).Distinct()</c>), which
+    /// hold that entity under the join's field. A lambda over them takes the entity, and by its type it could be the root.
+    /// </summary>
+    internal static bool IsDistinctOverInnerEntity(MongoQueryExpression mongoQueryExpression)
+        => mongoQueryExpression.Select is { HasPostJoinDistinct: true, BareJoinEntityLeaf.IsInner: true, Projection.Count: 0 };
+
+    /// <summary>
     /// The join scope a <c>GroupBy</c> may resolve through, or <see langword="null"/> to keep root-entity resolution.
     /// Pure: unlike <see cref="TryAdmitSingleEligibleNativeJoinScope"/> it never defers recorded ops. Called before <c>IsGroupBy</c> is set.
     /// </summary>
@@ -187,6 +194,18 @@ internal static class NativeJoinScopeGate
     internal static MongoJoinScope? TryGetGroupByJoinScope(MongoQueryExpression mongoQueryExpression, LambdaExpression keySelector)
     {
         var select = mongoQueryExpression.Select;
+
+        // The rows of a Distinct over the inner entity of a single join. That Select confirmed the join, and what pages the rows is ahead of the $group.
+        if (IsDistinctOverInnerEntity(mongoQueryExpression))
+        {
+            return select.Cardinality is null
+                   && HasCompleteJoinScope(mongoQueryExpression, out var distinctScope)
+                   && distinctScope.Levels is [var level]
+                   && level.InnerEntityType.ClrType == keySelector.Parameters[0].Type
+                ? distinctScope
+                : null;
+        }
+
         if (!HasCompleteJoinScope(mongoQueryExpression, out var scope)
             || !keySelector.Parameters[0].Type.IsTransparentIdentifierType()
             || select.Cardinality != null
