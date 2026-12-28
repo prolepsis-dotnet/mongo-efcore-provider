@@ -875,6 +875,21 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
             : docExpr;
     }
 
+    // `(int?)c.Address.Rank`: a cast of the member itself is null where the optional value isn't there (see CreateGetScalarExpression).
+    protected override Expression VisitUnary(UnaryExpression node)
+    {
+        var visited = base.VisitUnary(node);
+        return node.Operand is ProjectionBindingExpression
+               && visited is UnaryExpression
+               {
+                   NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked,
+                   Operand: MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: ConditionalExpression value }
+               }
+               && visited.Type.IsNullableValueType()
+            ? value.ConvertIfRequired(visited.Type)
+            : visited;
+    }
+
     // Reads a property as a value of its own. If the document belongs to a joined entity (or to something it owns) and the join matched nothing,
     // a value that can be null is null, also when the property can't be; any other value can't be read.
     private Expression CreateGetScalarExpression(Expression document, IProperty property, Type type)
