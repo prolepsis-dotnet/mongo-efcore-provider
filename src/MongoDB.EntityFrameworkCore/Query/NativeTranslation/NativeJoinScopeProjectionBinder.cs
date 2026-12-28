@@ -19,8 +19,11 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Linq.Expressions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;  // IsEFPropertyMethod()
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Query;
+using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
 using MongoDB.EntityFrameworkCore.Query.Visitors;
@@ -554,7 +557,7 @@ internal static class NativeJoinScopeProjectionBinder
         => leafBody is not (NewExpression or MemberInitExpression)
            && TryTranslateJoinedValue(mongoQ, rootParam, leafBody, out var value)
             ? TryStageTranslatedValue(mongoQ, scope, rootParam, alias, leafBody, value, staged, seenAliases, clientMembers)
-            : TryStageClientMember(mongoQ, scope, rootParam, alias, leafBody, staged, seenAliases, clientMembers, allowRowIndependent: true);
+            : TryStageClientMember(mongoQ, scope, rootParam, alias, leafBody, staged, seenAliases, clientMembers, isUnwoundRow: true);
 
     private static bool TryStageTranslatedValue(
         MongoQueryExpression mongoQ, MongoJoinScope scope, ParameterExpression rootParam, string alias, Expression leafBody, MongoExpression value,
@@ -588,14 +591,19 @@ internal static class NativeJoinScopeProjectionBinder
     /// <summary>
     /// Stages the row reads of a conditional or construction that the shaper evaluates (<c>o.Customer == null ? null : new Dto { Id = o.Customer.Id }</c>),
     /// each under an alias of its own. A conditional's condition is one read. <see langword="false"/> if another node reads the row, or one can't be translated.
+    /// Over the rows of a <c>SelectMany</c> also of a method or operator that the server can't compute (<c>i.Grade.ToString()</c>); a value that is the
+    /// same for every row has no reads.
     /// </summary>
+    /// <remarks>
+    /// The whole documents are not there for the shaper to evaluate the <c>Select</c> over, as they are for other queries.
+    /// </remarks>
     private static bool TryStageClientMember(
         MongoQueryExpression mongoQ, MongoJoinScope scope, ParameterExpression rootParam, string memberName, Expression member,
         List<MongoProjection> staged, HashSet<string> seenAliases,
-        List<(string MemberName, IReadOnlyDictionary<Expression, string> Reads)> clientMembers, bool allowRowIndependent = false)
+        List<(string MemberName, IReadOnlyDictionary<Expression, string> Reads)> clientMembers, bool isUnwoundRow = false)
     {
         if (member is not (ConditionalExpression or NewExpression or MemberInitExpression)
-            && !(allowRowIndependent && NativeProjectionBinder.IsRowIndependentLeaf(member, rootParam)))
+            && !(isUnwoundRow && (NativeProjectionBinder.IsRowIndependentLeaf(member, rootParam) || TryGetClientOperands(member, out _))))
         {
             return false;
         }
@@ -621,7 +629,7 @@ internal static class NativeJoinScopeProjectionBinder
                     => TryCollect(memberInit.NewExpression)
                        && memberInit.Bindings.All(b => b is MemberAssignment assignment && TryCollect(assignment.Expression)),
                 NewExpression construction => construction.Arguments.All(TryCollect),
-                _ => TryRead(node)
+                _ => TryRead(node) || isUnwoundRow && TryGetClientOperands(node, out var operands) && operands.All(TryCollect)
             };
 
         bool TryRead(Expression node)
@@ -648,6 +656,34 @@ internal static class NativeJoinScopeProjectionBinder
             reads.Add(node, alias);
             return true;
         }
+    }
+
+    // What a method call or an operator that the shaper can evaluate reads. Not one that only has a meaning on the server, nor one of a clock, which is
+    // always the server's.
+    private static bool TryGetClientOperands(Expression node, [NotNullWhen(true)] out IReadOnlyList<Expression>? operands)
+    {
+        operands = node switch
+        {
+            MethodCallExpression { Object: null, Arguments: var arguments } call when IsClientMethod(call) => arguments,
+            MethodCallExpression { Object: { } instance, Arguments: var arguments } => [instance, .. arguments],
+            MemberExpression { Expression: { } instance } member when !member.IsTransparentIdentifierOuterOrInnerAccess() => [instance],
+            _ => NativeProjectionBinder.GetClientOperatorOperands(node).ToList()
+        };
+
+        if (operands.Count > 0 && !RuntimeClock.ContainsClock(node))
+        {
+            return true;
+        }
+
+        operands = null;
+        return false;
+
+        static bool IsClientMethod(MethodCallExpression call)
+            => !call.Method.IsEFPropertyMethod()
+               && call.Method.DeclaringType != typeof(EF)
+               && call.Method.DeclaringType != typeof(Mql)
+               && call.Method.DeclaringType != typeof(Queryable)
+               && call.Arguments.All(a => a.Type != typeof(DbFunctions));
     }
 
     /// <summary>

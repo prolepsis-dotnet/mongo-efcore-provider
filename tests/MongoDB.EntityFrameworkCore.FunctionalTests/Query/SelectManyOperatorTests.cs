@@ -41,7 +41,6 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
     {
         ["Join_then_Union"] = s => (from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id select p.Name).Union(s.Products.Select(x => x.Name)),
         ["Join_reads_the_unwound_array"] = s => from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id where o.Items.Count > 1 select new { i.Name, P = p.Name },
-        ["Join_then_client_value"] = s => from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id select new { X = i.Grade.ToString(), p.Name },
     };
 
     // Rows whose order the query doesn't say.
@@ -299,6 +298,32 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
         ["Inner_Select_Contains"] = s => [s.Owners.SelectMany(o => o.Items.Select(i => i.Name)).Contains("Bob")],
         ["Inner_Select_First"] = s => [s.Owners.SelectMany(o => o.Items.Select(i => new { o.Name, i.Price })).First(r => r.Price == 9)],
         ["Ref_Inner_Select"] = s => s.Owners.SelectMany(o => o.Refs.Select(r => new { o.Name, r.Value })).Where(r => r.Value > 5),
+
+        // Values that the server can't compute
+        ["Join_then_client_value"] = s => from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id select new { X = i.Grade.ToString(), p.Name },
+        ["Client_enum_text"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o.Name, X = i.Grade.ToString() }),
+        ["Client_enum_text_bare"] = s => s.Owners.SelectMany(o => o.Items).Select(i => i.Grade.ToString()),
+        ["Client_enum_text_member"] = s => s.Owners.SelectMany(o => o.Items).Select(i => new { i.Grade.ToString().Length, i.Name }),
+        ["Client_enum_text_concatenated"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { X = o.Name + i.Grade }),
+        ["Client_date_text"] = s => s.Owners.SelectMany(o => o.Items).Select(i => new { X = i.When.ToString() }),
+        ["Client_date_format"] = s => s.Owners.SelectMany(o => o.Items).Select(i => i.When.ToString("yyyy-MM")),
+        ["Client_method"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o.Name, X = Decorate(i.Name) }),
+        ["Client_method_bare"] = s => s.Owners.SelectMany(o => o.Items).Select(i => Decorate(i.Name)),
+        ["Client_method_null"] = s => s.Owners.SelectMany(o => o.Items).Select(i => Decorate(i.Note)),
+        ["Client_method_of_both"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { X = Decorate(o.Name + i.Name), Y = Decorate(o.Address.City) + Decorate(i.Note) }),
+        ["Client_method_of_method"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => Decorate(Decorate(i.Grade.ToString()))),
+        ["Client_method_parameter"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { X = Decorate(i.Name + Limit), Y = Decorate(Captured.ToString()) }),
+        ["Client_method_array"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { i.Name, X = string.Join("+", o.Tags) }),
+        ["Client_format"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { X = $"{o.Name}-{i.Quantity}-{i.Note}" }),
+        ["Client_case"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { X = i.Name.ToUpper(), Y = o.Name.ToLower() }),
+        ["Client_in_conditional"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { X = i.Price > 5 ? Decorate(i.Name) : o.Name }),
+        ["Client_in_construction"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new Pair { Left = Decorate(o.Name), Right = i.Grade.ToString() }),
+        ["Client_after_Where"] = s => s.Owners.SelectMany(o => o.Items).Where(i => i.Price > 5).Select(i => new { X = Decorate(i.Name) }),
+        ["Client_Count"] = s => [s.Owners.SelectMany(o => o.Items).Select(i => Decorate(i.Name)).Count()],
+        ["Client_after_inner_Select"] = s => s.Owners.SelectMany(o => o.Items.Select(i => new { X = Decorate(i.Name) })),
+        ["Ref_client_method"] = s => s.Owners.SelectMany(o => o.Refs, (o, r) => new { X = Decorate(o.Name + r.Name), Y = r.OtherId.ToString() }),
+        ["Join_client_method"] = s => from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id select new { X = Decorate(p.Name + i.Grade), i.Name },
+        ["Left_join_client_method"] = s => from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id into j from p in j.DefaultIfEmpty() select new { X = Decorate(p == null ? "none" : p.Name), i.Name },
     };
 
     // Rows in the order the query says.
@@ -334,6 +359,9 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
         ["Group_ordered_by_key"] = s => (from o in s.Owners from i in o.Items group i by o.Name into g select new { g.Key, N = g.Count() }).OrderByDescending(x => x.Key),
         ["Inner_Select_OrderBy"] = s => s.Owners.SelectMany(o => o.Items.Select(i => new { o.Name, i.Price })).OrderBy(r => r.Price),
         ["Inner_Select_Take"] = s => s.Owners.OrderBy(o => o.Id).SelectMany(o => o.Items.Select(i => new { o.Name, i.Price })).Take(2),
+        ["Client_after_OrderBy_Take"] = s => s.Owners.SelectMany(o => o.Items).OrderBy(i => i.Price).Take(3).Select(i => new { X = Decorate(i.Name), i.Price }),
+        ["Client_then_Take"] = s => s.Owners.SelectMany(o => o.Items).OrderBy(i => i.Price).Select(i => i.Grade.ToString() + i.Name).Skip(1).Take(2),
+        ["Client_then_First"] = s => [s.Owners.SelectMany(o => o.Items).OrderBy(i => i.Price).Select(i => i.Grade.ToString()).First()],
     };
 
     public static TheoryData<string> UnorderedNames => new(Unordered.Keys);
@@ -388,6 +416,27 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
         Assert.Equal(
             CreateData().Owners.Where(o => o.Items.Count > 1).SelectMany(o => o.Items).Select(i => i.Name).Order(),
             db.Owners.Where(o => o.Items.Count > 1).SelectMany(o => o.Items).Select(i => i.Name).ToList().Order());
+    }
+
+    [Fact]
+    public void Refuses_an_operator_over_a_value_that_the_server_does_not_have()
+    {
+        using var db = CreateContext();
+
+        Assert.ThrowsAny<Exception>(() => db.Owners.SelectMany(o => o.Items).Select(i => Decorate(i.Name)).Distinct().ToList());
+        Assert.ThrowsAny<Exception>(() => db.Owners.SelectMany(o => o.Items).Select(i => Decorate(i.Name)).OrderBy(x => x).ToList());
+        Assert.ThrowsAny<Exception>(() => db.Owners.SelectMany(o => o.Items).Select(i => Decorate(i.Name)).Where(x => x != "").ToList());
+        Assert.ThrowsAny<Exception>(() => db.Owners.SelectMany(o => o.Items).Select(i => Decorate(i.Name)).Max());
+        Assert.ThrowsAny<Exception>(() => db.Owners.SelectMany(o => o.Items).Select(i => Decorate(i.Name)).Contains("<Bob>"));
+        Assert.ThrowsAny<Exception>(
+            () => db.Owners.SelectMany(o => o.Items).Select(i => new { X = Decorate(i.Name) }).GroupBy(r => r.X).Select(g => g.Count()).ToList());
+        Assert.ThrowsAny<Exception>(
+            () => db.Owners.SelectMany(o => o.Items).Select(i => Decorate(i.Name)).Union(db.Owners.Select(o => o.Name)).ToList());
+
+        // The clock is the server's, which can't call the method. A method of EF.Functions has no other implementation, and the array is gone.
+        Assert.ThrowsAny<Exception>(() => db.Owners.SelectMany(o => o.Items).Select(i => Decorate(i.Name + DateTime.UtcNow.ToString())).ToList());
+        Assert.ThrowsAny<Exception>(() => db.Owners.SelectMany(o => o.Items).Select(i => Decorate(EF.Property<string>(i, "Missing"))).ToList());
+        Assert.ThrowsAny<Exception>(() => db.Owners.SelectMany(o => o.Items, (o, i) => Decorate(o.Items.Count.ToString())).ToList());
     }
 
     [Fact]
@@ -469,6 +518,8 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
         Assert.Equal(owners, db.Owners.Count());
     }
 #endif
+
+    private static string Decorate(string? text) => "<" + (text ?? "null") + ">";
 
     private void AssertSameRows(
         Func<Source, IEnumerable<object?>> query, Func<IEnumerable<string>, IEnumerable<string>> order,
