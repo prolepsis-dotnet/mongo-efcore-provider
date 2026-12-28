@@ -531,9 +531,15 @@ internal sealed class MongoPipelineFactory
     // ternaries) would see missing, not null: $eq: [missing, null] is false and a missing and a null part would form two groups
     // where C# forms one. $ifNull: [part, null] normalizes once, here, for every part that may be null. A single-part _id needs
     // no wrapping ($group already groups a missing scalar _id as null). Each part is $literal-wrapped as in RenderKeyedGroup.
+    // The members of a constructed object in the key are read the same way.
     private static BsonValue RenderCompositeKeyPart(MongoExpression fieldRef, PlaceholderTable placeholders)
+        => MissingKeyPartAsNull(fieldRef, MongoAggregationExpressionRenderer.RenderBranch(fieldRef, placeholders));
+
+    private static BsonValue MissingKeyPartAsNull(MongoExpression fieldRef, BsonValue rendered)
     {
-        var rendered = MongoAggregationExpressionRenderer.RenderBranch(fieldRef, placeholders);
+        if (fieldRef is MongoDocumentConstructionExpression construction && rendered is BsonDocument document)
+            return MongoAggregationExpressionRenderer.RewriteMembers(construction, document, MissingKeyPartAsNull);
+
         return fieldRef is not (MongoConstantExpression or MongoParameterExpression
                    or MongoFieldExpression { NullSafe: true }) // already renders as $ifNull
                && MongoAggregationExpressionRenderer.MayBeNull(fieldRef)

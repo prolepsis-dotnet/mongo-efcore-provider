@@ -461,26 +461,25 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         foreach (var projection1 in select1.Projection)
         {
             // MongoProjection is a struct: an absent alias is default, with a null Expression.
-            var expression2 = select2.Projection.FirstOrDefault(p => p.Alias == projection1.Alias).Expression as MongoExpression;
-
-            // A TimeOfDay is a number of ticks, unlike any other TimeSpan (default string form): the combine would never find
-            // them equal. Both sides TimeOfDay store it the same way.
-            if (MongoDatePartExpression.IsTimeOfDay(projection1.Expression)
-                != (expression2 is not null && MongoDatePartExpression.IsTimeOfDay(expression2)))
-            {
+            if (!Match(projection1.Expression, select2.Projection.FirstOrDefault(p => p.Alias == projection1.Alias).Expression))
                 return false;
-            }
-
-            var field1 = StoredField(select1, projection1.Expression);
-            var field2 = expression2 is not null ? StoredField(select2, expression2) : null;
-
-            if (!StoredSerializationsMatch(field1, field2))
-            {
-                return false;
-            }
         }
 
         return true;
+
+        bool Match(MongoExpression value1, MongoExpression? value2)
+        {
+            // The members of an object that both make are stored one by one.
+            var (object1, object2) = (KeyValue(select1, value1) as MongoDocumentConstructionExpression,
+                value2 is null ? null : KeyValue(select2, value2) as MongoDocumentConstructionExpression);
+            if (object1 is not null && object2 is not null)
+                return object1.Members.All(m => Match(m.Value, object2.Members.FirstOrDefault(m2 => m2.MemberName == m.MemberName).Value));
+
+            // A TimeOfDay is a number of ticks, unlike any other TimeSpan (default string form): the combine would never find
+            // them equal. Both sides TimeOfDay store it the same way.
+            return MongoDatePartExpression.IsTimeOfDay(value1) == (value2 is not null && MongoDatePartExpression.IsTimeOfDay(value2))
+                   && StoredSerializationsMatch(StoredField(select1, value1), value2 is not null ? StoredField(select2, value2) : null);
+        }
     }
 
     // A list of a group's values is equal only to itself in C#, but the server would deduplicate, intersect or subtract lists by their values.
@@ -532,16 +531,16 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             select.ReplaceProjectionExpression(index, text);
 
         return true;
-
-        // The value that a projected Distinct or GroupBy operand reads back from its key.
-        static MongoExpression KeyValue(MongoSelectDefinition select, MongoExpression value)
-            => value is MongoElementRefExpression { Path: var path } && select.Grouping is { } grouping
-               && (path == "_id" && grouping.Key.Count == 1
-                   ? grouping.Key[0]
-                   : grouping.Key.FirstOrDefault(k => k.Name != null && path == "_id." + k.Name)) is { FieldRef: { } key }
-                ? key
-                : value;
     }
+
+    // The value that a projected Distinct or GroupBy operand reads back from its key.
+    private static MongoExpression KeyValue(MongoSelectDefinition select, MongoExpression value)
+        => value is MongoElementRefExpression { Path: var path } && select.Grouping is { } grouping
+           && (path == "_id" && grouping.Key.Count == 1
+               ? grouping.Key[0]
+               : grouping.Key.FirstOrDefault(k => k.Name != null && path == "_id." + k.Name)) is { FieldRef: { } key }
+            ? key
+            : value;
 
     // Both sides default-serialized (a computed value, null here, has no property and so no converter); or the same property;
     // or two properties stored identically (StoredSerialization.StoredAlike, shared with the anonymous-key join), e.g. two

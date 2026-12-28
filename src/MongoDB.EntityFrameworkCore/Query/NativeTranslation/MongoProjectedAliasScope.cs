@@ -119,8 +119,7 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
     private bool TryGetNestedProjection(Expression node, out MongoProjection projection)
     {
         projection = default;
-        if (IsSetOperation
-            || node is not MemberExpression { Expression: MemberExpression owner, Member.Name: var name }
+        if (node is not MemberExpression { Expression: MemberExpression owner, Member.Name: var name }
             || !TryGetProjection(owner, out var ownerProjection))
         {
             return false;
@@ -130,6 +129,8 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
         {
             MongoDocumentConstructionExpression { OriginalExpression: not NewExpression { Members: null } } construction
                 => construction.Members.FirstOrDefault(m => m.MemberName == name).Value,
+            // Another operand of a set operation has no such key.
+            MongoElementRefExpression when IsSetOperation => null,
             MongoElementRefExpression { Path: "_id" } => ReadKeyMember(null),
             MongoElementRefExpression { Path: var path } when path.StartsWith("_id.", StringComparison.Ordinal) => ReadKeyMember(path["_id.".Length..]),
             _ => null
@@ -205,7 +206,7 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
     public bool HasValueInEveryRow(string alias, Type readType, bool orThrowsOnNull = false)
         => Operands.All(operand =>
         {
-            var projection = operand.Projection.FirstOrDefault(p => p.Alias == alias);
+            var projection = ProjectionOf(operand, alias);
             return projection is { Expression: { } expression, ThrowsWhenUnmatched: false }
                    && (projection.ThrowsOnNull
                        ? orThrowsOnNull
@@ -214,14 +215,14 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
 
     /// <summary>Whether every operand stores the value under <paramref name="alias"/> in its type's default form.</summary>
     public bool HasDefaultStorage(string alias)
-        => Operands.All(operand => operand.Projection.FirstOrDefault(p => p.Alias == alias).Expression is { } expression
+        => Operands.All(operand => ProjectionOf(operand, alias).Expression is { } expression
                                    && MongoExpressionTranslator.AllFieldsDefaultSerialized(ValueOf(operand, expression))
                                    && (AccumulatorOf(operand, expression)?.Operand is not { } accumulated
                                        || MongoExpressionTranslator.AllFieldsDefaultSerialized(accumulated)));
 
     /// <summary>The types of the values under <paramref name="alias"/>, which is read as <paramref name="readType"/>, one for each operand.</summary>
     public IEnumerable<Type> Types(string alias, Type readType)
-        => Operands.Select(operand => TypeOf(operand.Projection.First(p => p.Alias == alias).Expression, readType));
+        => Operands.Select(operand => TypeOf(ProjectionOf(operand, alias).Expression, readType));
 
     /// <summary>The type of a projected value. A captured value knows it apart from its serialization, and a constant null has none of its own.</summary>
     public static Type TypeOf(MongoExpression value, Type readType)
@@ -233,7 +234,29 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
         };
 
     private IEnumerable<MongoExpression> Values(string alias)
-        => Operands.Select(operand => ValueOf(operand, operand.Projection.First(p => p.Alias == alias).Expression));
+        => Operands.Select(operand => ValueOf(operand, ProjectionOf(operand, alias).Expression));
+
+    // What an operand projects under an alias, or under the path of a member of an object that it constructs there (`N.Value`); default if it doesn't.
+    private static MongoProjection ProjectionOf(MongoSelectDefinition operand, string alias)
+    {
+        // A bare column of an owned object has its whole path as its alias.
+        var projection = operand.Projection.FirstOrDefault(p => p.Alias == alias);
+        if (projection.Expression is not null)
+            return projection;
+
+        var names = alias.Split('.');
+        projection = operand.Projection.FirstOrDefault(p => p.Alias == names[0]);
+        foreach (var name in names.Skip(1))
+        {
+            projection = new MongoProjection(
+                alias,
+                (projection.Expression as MongoDocumentConstructionExpression)?.Members.FirstOrDefault(m => m.MemberName == name).Value!,
+                ThrowsOnNull: projection.ThrowsOnNull,
+                ThrowsWhenUnmatched: projection.ThrowsWhenUnmatched);
+        }
+
+        return projection;
+    }
 
     // What a leaf stores: a projected Distinct's and a GroupBy's leaves read the $group output, so a key is followed to the value it groups by.
     private static MongoExpression ValueOf(MongoSelectDefinition operand, MongoExpression expression)

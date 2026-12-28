@@ -1785,12 +1785,12 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
                 // OfType<TDerived>() narrows a TPH hierarchy; the DOM shaper already materializes derived types
                 // polymorphically, so only the discriminator $eq/$in conjunct is needed.
                 var mongoQueryExpression = (MongoQueryExpression)source.QueryExpression;
-                if (mongoQueryExpression.Select.HasTerminalOperator)
+                if (mongoQueryExpression.Select is { HasTerminalOperator: true, IsSetOpTerminalOnly: false })
                 {
-                    // After a terminal (set op, GroupBy, Distinct) the conjunct would land in the outer select's
-                    // $match ahead of $unionWith/$group, leaving operand/grouped rows unfiltered.
+                    // After a GroupBy or Distinct the conjunct would land in the $match ahead of the $group, leaving the
+                    // grouped rows unfiltered. After a set operation it filters the combined documents (TrailingOps).
                     mongoQueryExpression.Select.MarkNotNativelyRepresentable(
-                    "'OfType' can't follow a GroupBy, Distinct or set operation.");
+                    "'OfType' can't follow a GroupBy or Distinct.");
                     return source.UpdateShaperExpression(entityShaperExpression.WithType(resultEntityType));
                 }
 

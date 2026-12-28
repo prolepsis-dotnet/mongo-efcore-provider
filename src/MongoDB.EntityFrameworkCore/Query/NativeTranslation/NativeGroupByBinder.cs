@@ -975,13 +975,28 @@ internal static partial class NativeGroupByBinder
         if (reduceOp is null)
             return false;
 
-        if (MongoExpressionTranslator.Unwrap(call.Arguments[0]) is not MethodCallExpression { Method.IsGenericMethod: true } selectCall
-            || selectCall.Method.GetGenericMethodDefinition() != QueryableMethods.Select
-            || selectCall.Arguments.Count != 2
-            || !IsGroupingSource(selectCall.Arguments[0], scope.GroupingParameter))
-            return false;
+        LambdaExpression? selector;
+        if (IsGroupingSource(call.Arguments[0], scope.GroupingParameter))
+        {
+            // g.Sum() over bare values.
+            var element = Expression.Parameter(scope.GroupingParameter.Type.GetGenericArguments()[1], "e");
+            if (!IsPushableScalarElementType(element.Type))
+                return false;
 
-        if (selectCall.Arguments[1].UnwrapLambdaFromQuote() is not { } selector
+            selector = Expression.Lambda(element, element);
+        }
+        else if (MongoExpressionTranslator.Unwrap(call.Arguments[0]) is MethodCallExpression { Method.IsGenericMethod: true, Arguments.Count: 2 } selectCall
+                 && selectCall.Method.GetGenericMethodDefinition() == QueryableMethods.Select
+                 && IsGroupingSource(selectCall.Arguments[0], scope.GroupingParameter))
+        {
+            selector = selectCall.Arguments[1].UnwrapLambdaFromQuote();
+        }
+        else
+        {
+            return false;
+        }
+
+        if (selector is null
             || !TryTranslateAccumulatorOperand(ref selector, scope, out var operand))
             return false;
 
