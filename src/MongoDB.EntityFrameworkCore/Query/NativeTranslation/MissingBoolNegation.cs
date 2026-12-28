@@ -13,6 +13,9 @@
  * limitations under the License.
  */
 
+using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Linq.Expressions;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -36,8 +39,25 @@ internal static class MissingBoolNegation
     /// <summary>The condition to translate instead of <paramref name="condition"/>, which is returned as it is if it has no such negation.</summary>
     public static Expression Rewrite(MongoQueryExpression mongoQ, ParameterExpression row, Expression condition)
         => mongoQ.Select.JoinScope is { } scope && row.Type.IsTransparentIdentifierType()
-            ? new Rewriter(scope, row).WhenTrue(condition)
+            ? new Rewriter(receiver => IsOptionalLevel(scope, row, receiver)).RewriteCondition(condition)
             : condition;
+
+    /// <summary>
+    /// The same for a filter whose references each have a parameter, of which <paramref name="optionalReferences"/> can be missing: a filter on an
+    /// included collection.
+    /// </summary>
+    public static Expression Rewrite(IReadOnlyCollection<ParameterExpression> optionalReferences, Expression condition)
+        => optionalReferences.Count > 0
+            ? new Rewriter(receiver => receiver is ParameterExpression reference && optionalReferences.Contains(reference))
+                .RewriteCondition(condition)
+            : condition;
+
+    // Whether an expression is `ti.Inner` of a join that can leave it null.
+    private static bool IsOptionalLevel(MongoJoinScope scope, ParameterExpression row, Expression? receiver)
+        => MongoTransparentScopeResolver.TryResolveScopeDepth(
+               receiver, row, MongoTransparentScopeResolver.TransparentIdentifierHops, scope.Levels.Count, out var index)
+           && index > 0
+           && scope.Levels[index - 1].IsLeftOuter;
 
     /// <summary>
     /// The value to translate instead of <paramref name="value"/>: the tests of its conditionals are rewritten, and a negation that is read as a
@@ -50,12 +70,16 @@ internal static class MissingBoolNegation
             return value;
         }
 
-        var rewriter = new Rewriter(scope, row);
+        var rewriter = new Rewriter(receiver => IsOptionalLevel(scope, row, receiver));
         return isSortKey && rewriter.TryGetNullableNegation(value) is { } key ? key : rewriter.Visit(value);
     }
 
-    private sealed class Rewriter(MongoJoinScope scope, ParameterExpression row) : ExpressionVisitor
+    private sealed class Rewriter(Func<Expression?, bool> isOptionalReference) : ExpressionVisitor
     {
+        // The conditionals inside a condition have tests of their own.
+        public Expression RewriteCondition(Expression condition)
+            => WhenTrue(Visit(condition));
+
         protected override Expression VisitConditional(ConditionalExpression node)
             => node.Update(WhenTrue(Visit(node.Test)), Visit(node.IfTrue), Visit(node.IfFalse));
 
@@ -77,7 +101,7 @@ internal static class MissingBoolNegation
                     Expression.Convert(node, typeof(bool?)))
                 : null;
 
-        public Expression WhenTrue(Expression node)
+        private Expression WhenTrue(Expression node)
             => node switch
             {
                 BinaryExpression { NodeType: ExpressionType.AndAlso or ExpressionType.OrElse, Method: null } junction
@@ -111,14 +135,11 @@ internal static class MissingBoolNegation
                 _ => TryGetOptionalReference(node) is not null
             };
 
-        // `ti.Inner` for `ti.Inner.Active`, if that join can leave it null.
+        // The reference that a bool is read from, if it can be missing.
         private Expression? TryGetOptionalReference(Expression node)
             => node.Type == typeof(bool)
                && node.TryGetMemberOrEFProperty(out var receiver, out _)
-               && MongoTransparentScopeResolver.TryResolveScopeDepth(
-                   receiver, row, MongoTransparentScopeResolver.TransparentIdentifierHops, scope.Levels.Count, out var index)
-               && index > 0
-               && scope.Levels[index - 1].IsLeftOuter
+               && isOptionalReference(receiver)
                 ? receiver
                 : null;
     }

@@ -179,6 +179,7 @@ public class JoinedNavigationExpressionTests(TemporaryDatabaseFixture database)
         ["Where_not_of_bool_or"] = Where(o => o.Where(x => !(x.Customer!.Active || x.Total == 5)), x => !(x.Customer?.Active | x.Total == 5) == true),
         ["Where_not_of_bool_and"] = Where(o => o.Where(x => !(x.Customer!.Active && x.Total > 5)), x => !(x.Customer?.Active & x.Total > 5) == true),
         ["Where_not_of_not_bool_and"] = Where(o => o.Where(x => !(!x.Customer!.Active && x.Total > 5)), x => !(!x.Customer?.Active & x.Total > 5) == true),
+        ["Where_conditional_not_bool"] = Where(o => o.Where(x => (!x.Customer!.Active ? 1 : 2) == 1), x => !x.Customer?.Active == true),
         ["Where_not_bool_two_references"] = Where(o => o.Where(x => !x.Customer!.Active && !x.Other!.Active), x => !x.Customer?.Active == true && !x.Other?.Active == true),
         ["Where_not_bool_either_reference"] = Where(o => o.Where(x => !x.Customer!.Active || !x.Other!.Active), x => !x.Customer?.Active == true || !x.Other?.Active == true),
         ["Where_not_bool_beside_two_levels"] = Where(o => o.Where(x => !x.Customer!.Active && x.Customer.Region!.Name != "North"), x => !x.Customer?.Active == true && x.Customer?.Region?.Name != "North"),
