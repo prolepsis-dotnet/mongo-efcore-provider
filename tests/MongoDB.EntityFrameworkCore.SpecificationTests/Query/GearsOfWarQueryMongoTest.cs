@@ -45,8 +45,8 @@ Gears.{ "$match" : { "_id.Nickname" : { "$eq" : null }, "_id.SquadId" : { "$eq" 
 #if (EF10 || EF11)
     public override async Task Include_multiple_one_to_one_and_one_to_many(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Include_multiple_one_to_one_and_one_to_many(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Include_multiple_one_to_one_and_one_to_many(async));
     }
 #endif
 
@@ -119,20 +119,16 @@ Weapons.
 #if EF9 || (EF10 || EF11)
     public override async Task ToString_enum_contains(bool async)
     {
-        await base.ToString_enum_contains(async);
-
-        AssertMql(
-            """
-Missions.{ "$match" : { "$expr" : { "$gte" : [{ "$indexOfCP" : [{ "$toString" : "$Difficulty" }, "Med"] }, 0] } } }, { "$project" : { "_v" : "$CodeName", "_id" : 0 } }
-""");
+        // Fails: ToString() of an enum is refused: the stored value is the number, not the name #280
+        await SpecFails.TranslationFailedAsync(() => base.ToString_enum_contains(async));
     }
 #endif
 
 #if EF9 || (EF10 || EF11)
     public override async Task ToString_nullable_enum_contains(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.ToString_nullable_enum_contains(async), "Failure");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.ToString_nullable_enum_contains(async));
     }
 #endif
 
@@ -146,7 +142,7 @@ Missions.{ "$match" : { "$expr" : { "$gte" : [{ "$indexOfCP" : [{ "$toString" : 
 #if (EF10 || EF11)
     public override async Task Include_multiple_one_to_one_optional_and_one_to_one_required(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
         await SpecFails.TranslationFailedAsync(() => base.Include_multiple_one_to_one_optional_and_one_to_one_required(async));
     }
 #endif
@@ -228,8 +224,8 @@ Gears.{ "$match" : { "_t" : { "$eq" : "Officer" } } }, { "$lookup" : { "from" : 
 #if (EF10 || EF11)
     public override async Task Select_Where_Navigation_Included(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Select_Where_Navigation_Included(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Select_Where_Navigation_Included(async));
     }
 #endif
 
@@ -284,15 +280,15 @@ Tags.{ "$lookup" : { "from" : "Gears", "let" : { "k0" : { "$ifNull" : ["$GearSqu
 #if (EF10 || EF11)
     public override async Task Include_where_list_contains_navigation(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Include_where_list_contains_navigation(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Include_where_list_contains_navigation(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Include_where_list_contains_navigation2(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
+        // Fails: The query contains an expression that is not translated EF-X527
         await SpecFails.TranslationFailedAsync(() => base.Include_where_list_contains_navigation2(async));
     }
 #endif
@@ -300,8 +296,8 @@ Tags.{ "$lookup" : { "from" : "Gears", "let" : { "k0" : { "$ifNull" : ["$GearSqu
 #if (EF10 || EF11)
     public override async Task Navigation_accessed_twice_outside_and_inside_subquery(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Navigation_accessed_twice_outside_and_inside_subquery(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Navigation_accessed_twice_outside_and_inside_subquery(async));
     }
 #endif
 
@@ -318,7 +314,7 @@ Gears.{ "$lookup" : { "from" : "Cities", "localField" : "CityOfBirthName", "fore
 #if EF8 || EF9 || (EF10 || EF11)
     public override async Task Include_with_join_and_inheritance1(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
+        // Fails: The query contains an expression that is not translated EF-X527
         await SpecFails.TranslationFailedAsync(() => base.Include_with_join_and_inheritance1(async));
     }
 #else
@@ -331,8 +327,8 @@ Gears.{ "$lookup" : { "from" : "Cities", "localField" : "CityOfBirthName", "fore
 
     public override async Task Include_with_join_and_inheritance_with_orderby_before_and_after_include(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Include_with_join_and_inheritance_with_orderby_before_and_after_include(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Include_with_join_and_inheritance_with_orderby_before_and_after_include(async));
     }
 
 #if EF8 || EF9 || (EF10 || EF11)
@@ -355,8 +351,8 @@ Gears.{ "$match" : { "_t" : { "$eq" : "Officer" } } }, { "$lookup" : { "from" : 
 
     public override async Task Include_with_join_and_inheritance3(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Include_with_join_and_inheritance3(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Include_with_join_and_inheritance3(async));
     }
 
 #if (EF10 || EF11)
@@ -652,24 +648,24 @@ Gears.{ "$project" : { "_v" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$L
 #if (EF10 || EF11)
     public override async Task Select_null_propagation_negative3(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Select_null_propagation_negative3(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Select_null_propagation_negative3(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Select_null_propagation_negative4(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Select_null_propagation_negative4(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Select_null_propagation_negative4(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Select_null_propagation_negative5(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Select_null_propagation_negative5(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Select_null_propagation_negative5(async));
     }
 #endif
 
@@ -696,7 +692,7 @@ Gears.{ "$project" : { "_v" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$L
 #if (EF10 || EF11)
     public override async Task Select_null_propagation_negative8(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
         await SpecFails.TranslationFailedAsync(() => base.Select_null_propagation_negative8(async));
     }
 #endif
@@ -714,15 +710,15 @@ Gears.{ "$project" : { "_v" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$L
 #if (EF10 || EF11)
     public override async Task Select_null_propagation_works_for_navigations_with_composite_keys(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Select_null_propagation_works_for_navigations_with_composite_keys(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Select_null_propagation_works_for_navigations_with_composite_keys(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Select_null_propagation_works_for_multiple_navigations_with_composite_keys(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
         await SpecFails.TranslationFailedAsync(() => base.Select_null_propagation_works_for_multiple_navigations_with_composite_keys(async));
     }
 #endif
@@ -838,8 +834,8 @@ Gears.{ "$match" : { "_id" : { "$type" : -1 } } }, { "$project" : { "_v" : "$_id
 #if (EF10 || EF11)
     public override async Task Select_Where_Navigation(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Select_Where_Navigation(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Select_Where_Navigation(async));
     }
 #endif
 
@@ -870,97 +866,97 @@ Weapons.{ "$sort" : { "_id" : 1 } }, { "$limit" : 1 }, { "$lookup" : { "from" : 
     public override async Task Where_subquery_boolean(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_boolean(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_boolean(async));
     }
 
     public override async Task Where_subquery_boolean_with_pushdown(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_boolean_with_pushdown(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_boolean_with_pushdown(async));
     }
 
     public override async Task Where_subquery_distinct_firstordefault_boolean(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_distinct_firstordefault_boolean(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_distinct_firstordefault_boolean(async));
     }
 
     public override async Task Where_subquery_distinct_firstordefault_boolean_with_pushdown(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_distinct_firstordefault_boolean_with_pushdown(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_distinct_firstordefault_boolean_with_pushdown(async));
     }
 
     public override async Task Where_subquery_distinct_first_boolean(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_distinct_first_boolean(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_distinct_first_boolean(async));
     }
 
     public override async Task Where_subquery_distinct_singleordefault_boolean1(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_distinct_singleordefault_boolean1(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_distinct_singleordefault_boolean1(async));
     }
 
     public override async Task Where_subquery_distinct_singleordefault_boolean2(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_distinct_singleordefault_boolean2(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_distinct_singleordefault_boolean2(async));
     }
 
     public override async Task Where_subquery_distinct_singleordefault_boolean_with_pushdown(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_distinct_singleordefault_boolean_with_pushdown(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_distinct_singleordefault_boolean_with_pushdown(async));
     }
 
     public override async Task Where_subquery_distinct_lastordefault_boolean(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_distinct_lastordefault_boolean(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_distinct_lastordefault_boolean(async));
     }
 
     public override async Task Where_subquery_distinct_last_boolean(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_distinct_last_boolean(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_distinct_last_boolean(async));
     }
 
     public override async Task Where_subquery_distinct_orderby_firstordefault_boolean(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_distinct_orderby_firstordefault_boolean(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_distinct_orderby_firstordefault_boolean(async));
     }
 
     public override async Task Where_subquery_distinct_orderby_firstordefault_boolean_with_pushdown(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_distinct_orderby_firstordefault_boolean_with_pushdown(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_distinct_orderby_firstordefault_boolean_with_pushdown(async));
     }
 
     public override async Task Where_subquery_union_firstordefault_boolean(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_union_firstordefault_boolean(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_union_firstordefault_boolean(async));
     }
 
     public override async Task Where_subquery_join_firstordefault_boolean(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_join_firstordefault_boolean(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_join_firstordefault_boolean(async));
     }
 
     public override async Task Where_subquery_left_join_firstordefault_boolean(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_left_join_firstordefault_boolean(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_left_join_firstordefault_boolean(async));
     }
 
     public override async Task Where_subquery_concat_firstordefault_boolean(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_concat_firstordefault_boolean(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_concat_firstordefault_boolean(async));
     }
 
 #if EF8 || EF9 || (EF10 || EF11)
@@ -1038,24 +1034,24 @@ Gears.{ "$unionWith" : { "coll" : "Gears", "pipeline" : [] } }, { "$project" : {
 #if (EF10 || EF11)
     public override async Task Select_Where_Navigation_Client(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Select_Where_Navigation_Client(async));
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Select_Where_Navigation_Client(async), "NativeTranslationNotSupportedException");
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Select_Where_Navigation_Null(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Select_Where_Navigation_Null(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Select_Where_Navigation_Null(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Select_Where_Navigation_Null_Reverse(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Select_Where_Navigation_Null_Reverse(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Select_Where_Navigation_Null_Reverse(async));
     }
 #endif
 
@@ -1092,24 +1088,24 @@ Gears.{ "$lookup" : { "from" : "Cities", "localField" : "CityOfBirthName", "fore
 #if (EF10 || EF11)
     public override async Task Conditional_Navigation_With_Member_Access_On_Related_Types(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Conditional_Navigation_With_Member_Access_On_Related_Types(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Conditional_Navigation_With_Member_Access_On_Related_Types(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Singleton_Navigation_With_Member_Access(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Singleton_Navigation_With_Member_Access(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Singleton_Navigation_With_Member_Access(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Select_Singleton_Navigation_With_Member_Access(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Select_Singleton_Navigation_With_Member_Access(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Select_Singleton_Navigation_With_Member_Access(async));
     }
 #endif
 
@@ -1134,16 +1130,16 @@ Tags.{ "$lookup" : { "from" : "Gears", "let" : { "k0" : { "$ifNull" : ["$GearNic
 #if (EF10 || EF11)
     public override async Task Join_navigation_translated_to_subquery_composite_key(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Join_navigation_translated_to_subquery_composite_key(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Join_navigation_translated_to_subquery_composite_key(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Join_with_order_by_on_inner_sequence_navigation_translated_to_subquery_composite_key(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Join_with_order_by_on_inner_sequence_navigation_translated_to_subquery_composite_key(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Join_with_order_by_on_inner_sequence_navigation_translated_to_subquery_composite_key(async));
     }
 #endif
 
@@ -1170,7 +1166,7 @@ Squads.{ "$lookup" : { "from" : "Gears", "localField" : "_id", "foreignField" : 
 #if (EF10 || EF11)
     public override async Task Collection_with_inheritance_and_join_include_joined(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
+        // Fails: The query contains an expression that is not translated EF-X527
         await SpecFails.TranslationFailedAsync(() => base.Collection_with_inheritance_and_join_include_joined(async));
     }
 #endif
@@ -1178,7 +1174,7 @@ Squads.{ "$lookup" : { "from" : "Gears", "localField" : "_id", "foreignField" : 
 #if (EF10 || EF11)
     public override async Task Collection_with_inheritance_and_join_include_source(bool async)
     {
-        // Fails: Query translates natively but returns different data than the expected result EF-X600
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
         await SpecFails.TranslationFailedAsync(() => base.Collection_with_inheritance_and_join_include_source(async));
     }
 #endif
@@ -1358,160 +1354,160 @@ Gears.{ "$lookup" : { "from" : "Gears", "localField" : "LeaderNickname", "foreig
 #if (EF10 || EF11)
     public override async Task Coalesce_operator_in_predicate(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Coalesce_operator_in_predicate(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Coalesce_operator_in_predicate(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Coalesce_operator_in_predicate_with_other_conditions(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Coalesce_operator_in_predicate_with_other_conditions(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Coalesce_operator_in_predicate_with_other_conditions(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Coalesce_operator_in_projection_with_other_conditions(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Coalesce_operator_in_projection_with_other_conditions(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Coalesce_operator_in_projection_with_other_conditions(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Optional_navigation_type_compensation_works_with_predicate(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Optional_navigation_type_compensation_works_with_predicate(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_type_compensation_works_with_predicate(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Optional_navigation_type_compensation_works_with_predicate2(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Optional_navigation_type_compensation_works_with_predicate2(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_type_compensation_works_with_predicate2(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Optional_navigation_type_compensation_works_with_predicate_negated(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Optional_navigation_type_compensation_works_with_predicate_negated(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_type_compensation_works_with_predicate_negated(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Optional_navigation_type_compensation_works_with_predicate_negated_complex1(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Optional_navigation_type_compensation_works_with_predicate_negated_complex1(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_type_compensation_works_with_predicate_negated_complex1(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Optional_navigation_type_compensation_works_with_predicate_negated_complex2(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Optional_navigation_type_compensation_works_with_predicate_negated_complex2(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_type_compensation_works_with_predicate_negated_complex2(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Optional_navigation_type_compensation_works_with_conditional_expression(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Optional_navigation_type_compensation_works_with_conditional_expression(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_type_compensation_works_with_conditional_expression(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Optional_navigation_type_compensation_works_with_binary_expression(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Optional_navigation_type_compensation_works_with_binary_expression(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_type_compensation_works_with_binary_expression(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Optional_navigation_type_compensation_works_with_binary_and_expression(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Optional_navigation_type_compensation_works_with_binary_and_expression(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_type_compensation_works_with_binary_and_expression(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Optional_navigation_type_compensation_works_with_projection(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Optional_navigation_type_compensation_works_with_projection(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_type_compensation_works_with_projection(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Optional_navigation_type_compensation_works_with_projection_into_anonymous_type(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Optional_navigation_type_compensation_works_with_projection_into_anonymous_type(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_type_compensation_works_with_projection_into_anonymous_type(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Optional_navigation_type_compensation_works_with_DTOs(bool async)
     {
-        // Fails: InvalidOperationException from query execution or materialization EF-X604
-        await SpecFails.ThrowsAsync<global::System.InvalidOperationException>(() => base.Optional_navigation_type_compensation_works_with_DTOs(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_type_compensation_works_with_DTOs(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Optional_navigation_type_compensation_works_with_list_initializers(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Optional_navigation_type_compensation_works_with_list_initializers(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_type_compensation_works_with_list_initializers(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Optional_navigation_type_compensation_works_with_array_initializers(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Optional_navigation_type_compensation_works_with_array_initializers(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_type_compensation_works_with_array_initializers(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Optional_navigation_type_compensation_works_with_orderby(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Optional_navigation_type_compensation_works_with_orderby(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_type_compensation_works_with_orderby(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Optional_navigation_type_compensation_works_with_all(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Optional_navigation_type_compensation_works_with_all(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_type_compensation_works_with_all(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Optional_navigation_type_compensation_works_with_negated_predicate(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Optional_navigation_type_compensation_works_with_negated_predicate(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_type_compensation_works_with_negated_predicate(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Optional_navigation_type_compensation_works_with_contains(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Optional_navigation_type_compensation_works_with_contains(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_type_compensation_works_with_contains(async));
     }
 #endif
 
@@ -1568,43 +1564,43 @@ Tags.{ "$sort" : { "Note" : 1 } }, { "$lookup" : { "from" : "Gears", "localField
 
     public override async Task Join_predicate_value_equals_condition(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Join_predicate_value_equals_condition(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Join_predicate_value_equals_condition(async));
     }
 
     public override async Task Join_predicate_value(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Join_predicate_value(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Join_predicate_value(async));
     }
 
     public override async Task Join_predicate_condition_equals_condition(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Join_predicate_condition_equals_condition(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Join_predicate_condition_equals_condition(async));
     }
 
 #if (EF10 || EF11)
     public override async Task Left_join_predicate_value_equals_condition(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Left_join_predicate_value_equals_condition(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Left_join_predicate_value_equals_condition(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Left_join_predicate_value(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Left_join_predicate_value(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Left_join_predicate_value(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Left_join_predicate_condition_equals_condition(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Left_join_predicate_condition_equals_condition(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Left_join_predicate_condition_equals_condition(async));
     }
 #endif
 
@@ -1626,24 +1622,24 @@ Tags.{ "$sort" : { "Note" : 1 } }, { "$lookup" : { "from" : "Gears", "localField
 #if (EF10 || EF11)
     public override async Task Distinct_with_optional_navigation_is_translated_to_sql(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Distinct_with_optional_navigation_is_translated_to_sql(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Distinct_with_optional_navigation_is_translated_to_sql(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Sum_with_optional_navigation_is_translated_to_sql(bool async)
     {
-        // Fails: Average/aggregate over a navigation without selector throws 'Operation is not valid due to the current state of the object' EF-X541
-        await SpecFails.ThrowsAsync(() => base.Sum_with_optional_navigation_is_translated_to_sql(async), "Operation is not valid");
+        // Fails: Average/aggregate over a navigation without selector not translated EF-X541
+        await SpecFails.TranslationFailedAsync(() => base.Sum_with_optional_navigation_is_translated_to_sql(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Count_with_optional_navigation_is_translated_to_sql(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Count_with_optional_navigation_is_translated_to_sql(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Count_with_optional_navigation_is_translated_to_sql(async));
     }
 #endif
 
@@ -1662,22 +1658,22 @@ Squads.{ "$match" : { "Name" : { "$eq" : "Kilo" } } }, { "$lookup" : { "from" : 
     public override async Task Any_with_optional_navigation_as_subquery_predicate_is_translated_to_sql(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Any_with_optional_navigation_as_subquery_predicate_is_translated_to_sql(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Any_with_optional_navigation_as_subquery_predicate_is_translated_to_sql(async));
     }
 
 #if (EF10 || EF11)
     public override async Task All_with_optional_navigation_is_translated_to_sql(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.All_with_optional_navigation_is_translated_to_sql(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.All_with_optional_navigation_is_translated_to_sql(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Client_side_equality_with_parameter_works_with_optional_navigations(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Client_side_equality_with_parameter_works_with_optional_navigations(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Client_side_equality_with_parameter_works_with_optional_navigations(async));
     }
 #endif
 
@@ -1724,8 +1720,8 @@ Gears.{ "$sort" : { "FullName" : 1 } }, { "$match" : { "HasSoulPatch" : { "$ne" 
 #if (EF10 || EF11)
     public override async Task Where_is_properly_lifted_from_subquery_created_by_include(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Where_is_properly_lifted_from_subquery_created_by_include(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Where_is_properly_lifted_from_subquery_created_by_include(async));
     }
 #endif
 
@@ -1859,20 +1855,20 @@ Weapons.{ "$project" : { "Name" : "$Name", "Length" : { "$cond" : { "if" : { "$e
 
     public override async Task Client_method_on_collection_navigation_in_predicate(bool async)
     {
-        // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Client_method_on_collection_navigation_in_predicate(async), "Unsupported cross-DbSet query");
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Client_method_on_collection_navigation_in_predicate(async), "NativeTranslationNotSupportedException");
     }
 
     public override async Task Client_method_on_collection_navigation_in_predicate_accessed_by_ef_property(bool async)
     {
-        // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Client_method_on_collection_navigation_in_predicate_accessed_by_ef_property(async), "Unsupported cross-DbSet query");
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Client_method_on_collection_navigation_in_predicate_accessed_by_ef_property(async), "NativeTranslationNotSupportedException");
     }
 
     public override async Task Client_method_on_collection_navigation_in_order_by(bool async)
     {
-        // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Client_method_on_collection_navigation_in_order_by(async), "Unsupported cross-DbSet query");
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Client_method_on_collection_navigation_in_order_by(async), "NativeTranslationNotSupportedException");
     }
 
     public override async Task Client_method_on_collection_navigation_in_additional_from_clause(bool async)
@@ -1884,9 +1880,8 @@ Weapons.{ "$project" : { "Name" : "$Name", "Length" : { "$cond" : { "if" : { "$e
 
     public override async Task Client_method_on_collection_navigation_in_outer_join_key(bool async)
     {
-        await base.Client_method_on_collection_navigation_in_outer_join_key(async);
-
-        AssertMql();
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Client_method_on_collection_navigation_in_outer_join_key(async), "NativeTranslationNotSupportedException");
     }
 
     public override async Task Member_access_on_derived_entity_using_cast(bool async)
@@ -2035,8 +2030,8 @@ Gears.{ "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_i
 
     public override async Task Cast_result_operator_on_subquery_is_properly_lifted_to_a_convert(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Cast_result_operator_on_subquery_is_properly_lifted_to_a_convert(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Cast_result_operator_on_subquery_is_properly_lifted_to_a_convert(async));
     }
 
     public override async Task Comparing_two_collection_navigations_composite_key(bool async)
@@ -2072,8 +2067,8 @@ Gears.{ "$lookup" : { "from" : "Cities", "localField" : "AssignedCityName", "for
 #if (EF10 || EF11)
     public override async Task Optional_navigation_with_collection_composite_key(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Optional_navigation_with_collection_composite_key(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_with_collection_composite_key(async));
     }
 #endif
 
@@ -2134,23 +2129,23 @@ Factions.{ "$match" : { "_t" : { "$eq" : "LocustHorde" } } }, { "$project" : { "
 #if (EF10 || EF11)
     public override async Task Include_reference_on_derived_type_using_string(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Include_reference_on_derived_type_using_string(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Include_reference_on_derived_type_using_string(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Include_reference_on_derived_type_using_EF_Property(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Include_reference_on_derived_type_using_EF_Property(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Include_reference_on_derived_type_using_EF_Property(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Include_reference_on_derived_type_using_string_nested1(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
         await SpecFails.TranslationFailedAsync(() => base.Include_reference_on_derived_type_using_string_nested1(async));
     }
 #endif
@@ -2158,32 +2153,32 @@ Factions.{ "$match" : { "_t" : { "$eq" : "LocustHorde" } } }, { "$project" : { "
 #if (EF10 || EF11)
     public override async Task Include_reference_on_derived_type_using_string_nested2(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Include_reference_on_derived_type_using_string_nested2(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Include_reference_on_derived_type_using_string_nested2(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Include_reference_on_derived_type_using_lambda(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Include_reference_on_derived_type_using_lambda(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Include_reference_on_derived_type_using_lambda(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Include_reference_on_derived_type_using_lambda_with_soft_cast(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Include_reference_on_derived_type_using_lambda_with_soft_cast(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Include_reference_on_derived_type_using_lambda_with_soft_cast(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Include_reference_on_derived_type_using_lambda_with_tracking(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Include_reference_on_derived_type_using_lambda_with_tracking(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Include_reference_on_derived_type_using_lambda_with_tracking(async));
     }
 #endif
 
@@ -2230,16 +2225,16 @@ Gears.{ "$lookup" : { "from" : "Gears", "let" : { "k0" : "$_id.Nickname", "k1" :
 #if (EF10 || EF11)
     public override async Task Include_base_navigation_on_derived_entity(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Include_base_navigation_on_derived_entity(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Include_base_navigation_on_derived_entity(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task ThenInclude_collection_on_derived_after_base_reference(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.ThenInclude_collection_on_derived_after_base_reference(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.ThenInclude_collection_on_derived_after_base_reference(async));
     }
 #endif
 
@@ -2295,8 +2290,8 @@ Factions.{ "$lookup" : { "from" : "LocustLeaders", "let" : { "localField" : "$_i
 #if (EF10 || EF11)
     public override async Task Projecting_nullable_bool_in_conditional_works(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Projecting_nullable_bool_in_conditional_works(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Projecting_nullable_bool_in_conditional_works(async));
     }
 #endif
 
@@ -2527,8 +2522,8 @@ Gears.{ "$lookup" : { "from" : "Weapons", "localField" : "FullName", "foreignFie
 #if (EF10 || EF11)
     public override async Task Multiple_orderby_with_navigation_expansion_on_one_of_the_order_bys(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Multiple_orderby_with_navigation_expansion_on_one_of_the_order_bys(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Multiple_orderby_with_navigation_expansion_on_one_of_the_order_bys(async));
     }
 #endif
 
@@ -2714,23 +2709,23 @@ Gears.{ "$sort" : { "FullName" : -1 } }, { "$limit" : 1 }, { "$lookup" : { "from
 
     public override async Task Null_semantics_on_nullable_bool_from_inner_join_subquery_is_fully_applied(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Null_semantics_on_nullable_bool_from_inner_join_subquery_is_fully_applied(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Null_semantics_on_nullable_bool_from_inner_join_subquery_is_fully_applied(async));
     }
 
 #if (EF10 || EF11)
     public override async Task Null_semantics_on_nullable_bool_from_left_join_subquery_is_fully_applied(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Null_semantics_on_nullable_bool_from_left_join_subquery_is_fully_applied(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Null_semantics_on_nullable_bool_from_left_join_subquery_is_fully_applied(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Include_on_derived_type_with_order_by_and_paging(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Include_on_derived_type_with_order_by_and_paging(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Include_on_derived_type_with_order_by_and_paging(async));
     }
 #endif
 
@@ -2796,8 +2791,8 @@ LocustLeaders.{ "$lookup" : { "from" : "LocustHighCommands", "localField" : "Hig
 #if (EF10 || EF11)
     public override async Task Negated_bool_ternary_inside_anonymous_type_in_projection(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Negated_bool_ternary_inside_anonymous_type_in_projection(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Negated_bool_ternary_inside_anonymous_type_in_projection(async));
     }
 #endif
 
@@ -2849,20 +2844,20 @@ Weapons.{ "$lookup" : { "from" : "Weapons", "localField" : "SynergyWithId", "for
 
     public override async Task Join_on_entity_qsre_keys(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Join_on_entity_qsre_keys(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Join_on_entity_qsre_keys(async));
     }
 
     public override async Task Join_on_entity_qsre_keys_composite_key(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Join_on_entity_qsre_keys_composite_key(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Join_on_entity_qsre_keys_composite_key(async));
     }
 
     public override async Task Join_on_entity_qsre_keys_inheritance(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Join_on_entity_qsre_keys_inheritance(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Join_on_entity_qsre_keys_inheritance(async));
     }
 
     public override async Task Join_on_entity_qsre_keys_outer_key_is_navigation(bool async)
@@ -2874,16 +2869,16 @@ Weapons.{ "$lookup" : { "from" : "Weapons", "localField" : "SynergyWithId", "for
 #if (EF10 || EF11)
     public override async Task Join_on_entity_qsre_keys_inner_key_is_navigation(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Join_on_entity_qsre_keys_inner_key_is_navigation(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Join_on_entity_qsre_keys_inner_key_is_navigation(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Join_on_entity_qsre_keys_inner_key_is_navigation_composite_key(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Join_on_entity_qsre_keys_inner_key_is_navigation_composite_key(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Join_on_entity_qsre_keys_inner_key_is_navigation_composite_key(async));
     }
 #endif
 
@@ -2891,7 +2886,7 @@ Weapons.{ "$lookup" : { "from" : "Weapons", "localField" : "SynergyWithId", "for
     public override async Task Join_on_entity_qsre_keys_inner_key_is_nested_navigation(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Join_on_entity_qsre_keys_inner_key_is_nested_navigation(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Join_on_entity_qsre_keys_inner_key_is_nested_navigation(async));
     }
 #endif
 
@@ -2905,8 +2900,8 @@ Weapons.{ "$lookup" : { "from" : "Weapons", "localField" : "SynergyWithId", "for
 
     public override async Task Join_with_complex_key_selector(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Join_with_complex_key_selector(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Join_with_complex_key_selector(async));
     }
 
     public override async Task Streaming_correlated_collection_issue_11403_returning_ordered_enumerable_throws(bool async)
@@ -2991,7 +2986,7 @@ Squads.{ "$match" : { "Name" : { "$eq" : "Kilo" } } }, { "$lookup" : { "from" : 
     public override async Task Filter_on_subquery_projecting_one_value_type_from_empty_collection(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Filter_on_subquery_projecting_one_value_type_from_empty_collection(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Filter_on_subquery_projecting_one_value_type_from_empty_collection(async));
     }
 
 #if EF8 || EF9 || (EF10 || EF11)
@@ -3218,8 +3213,8 @@ Gears.{ "$match" : { "_t" : { "$eq" : "Officer" } } }, { "$lookup" : { "from" : 
 
     public override async Task Cast_to_derived_type_causes_client_eval(bool async)
     {
-        // Fails: Property converted to nullable/other type in a projection: no coercion operator defined (int to string) EF-X543
-        await SpecFails.ThrowsAsync(() => base.Cast_to_derived_type_causes_client_eval(async));
+        // Fails: the query is refused, but the base test expects the cast to run on the client and throw InvalidCastException EF-X543
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Cast_to_derived_type_causes_client_eval(async), "NativeTranslationNotSupportedException");
     }
 
     public override async Task Cast_to_derived_type_after_OfType_works(bool async)
@@ -3665,21 +3660,21 @@ Gears.{ "$match" : { "_t" : { "$eq" : "Officer" } } }, { "$lookup" : { "from" : 
 #if (EF10 || EF11)
     public override async Task Include_with_client_method_and_member_access_still_applies_includes(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Include_with_client_method_and_member_access_still_applies_includes(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Include_with_client_method_and_member_access_still_applies_includes(async));
     }
 #endif
 
     public override async Task Include_with_projection_of_unmapped_property_still_gets_applied(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Include_with_projection_of_unmapped_property_still_gets_applied(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Include_with_projection_of_unmapped_property_still_gets_applied(async));
     }
 
     public override async Task Multiple_includes_with_client_method_around_entity_and_also_projecting_included_collection()
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Multiple_includes_with_client_method_around_entity_and_also_projecting_included_collection(), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Multiple_includes_with_client_method_around_entity_and_also_projecting_included_collection());
     }
 
     public override async Task OrderBy_same_expression_containing_IsNull_correctly_deduplicates_the_ordering(bool async)
@@ -3704,44 +3699,44 @@ Weapons.
 
     public override async Task GetValueOrDefault_in_filter(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.GetValueOrDefault_in_filter(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.GetValueOrDefault_in_filter(async));
     }
 
     public override async Task GetValueOrDefault_in_filter_non_nullable_column(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.GetValueOrDefault_in_filter_non_nullable_column(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.GetValueOrDefault_in_filter_non_nullable_column(async));
     }
 
     public override async Task GetValueOrDefault_on_DateTimeOffset(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.GetValueOrDefault_on_DateTimeOffset(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.GetValueOrDefault_on_DateTimeOffset(async));
     }
 
     public override async Task GetValueOrDefault_in_order_by(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.GetValueOrDefault_in_order_by(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.GetValueOrDefault_in_order_by(async));
     }
 
     public override async Task GetValueOrDefault_with_argument(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.GetValueOrDefault_with_argument(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.GetValueOrDefault_with_argument(async));
     }
 
     public override async Task GetValueOrDefault_with_argument_complex(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.GetValueOrDefault_with_argument_complex(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.GetValueOrDefault_with_argument_complex(async));
     }
 
     public override async Task Filter_with_complex_predicate_containing_subquery(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Filter_with_complex_predicate_containing_subquery(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Filter_with_complex_predicate_containing_subquery(async));
     }
 
 #if EF8 || EF9 || (EF10 || EF11)
@@ -3765,15 +3760,15 @@ Gears.{ "$match" : { "_id.Nickname" : { "$ne" : "Dom" } } }, { "$lookup" : { "fr
 #if (EF10 || EF11)
     public override async Task Null_semantics_is_correctly_applied_for_function_comparisons_that_take_arguments_from_optional_navigation(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Null_semantics_is_correctly_applied_for_function_comparisons_that_take_arguments_from_optional_navigation(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Null_semantics_is_correctly_applied_for_function_comparisons_that_take_arguments_from_optional_navigation(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Null_semantics_is_correctly_applied_for_function_comparisons_that_take_arguments_from_optional_navigation_complex(bool async)
     {
-        // Fails: Server error executing the generated pipeline EF-X528
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
         await SpecFails.TranslationFailedAsync(() => base.Null_semantics_is_correctly_applied_for_function_comparisons_that_take_arguments_from_optional_navigation_complex(async));
     }
 #endif
@@ -3781,15 +3776,15 @@ Gears.{ "$match" : { "_id.Nickname" : { "$ne" : "Dom" } } }, { "$lookup" : { "fr
 #if (EF10 || EF11)
     public override async Task OfTypeNav1(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.OfTypeNav1(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.OfTypeNav1(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task OfTypeNav2(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
+        // Fails: The query contains an expression that is not translated EF-X527
         await SpecFails.TranslationFailedAsync(() => base.OfTypeNav2(async));
     }
 #endif
@@ -3797,7 +3792,7 @@ Gears.{ "$match" : { "_id.Nickname" : { "$ne" : "Dom" } } }, { "$lookup" : { "fr
 #if (EF10 || EF11)
     public override async Task OfTypeNav3(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
+        // Fails: The query contains an expression that is not translated EF-X527
         await SpecFails.TranslationFailedAsync(() => base.OfTypeNav3(async));
     }
 #endif
@@ -3805,16 +3800,16 @@ Gears.{ "$match" : { "_id.Nickname" : { "$ne" : "Dom" } } }, { "$lookup" : { "fr
 #if (EF10 || EF11)
     public override async Task Nav_rewrite_Distinct_with_convert()
     {
-        // Fails: Set operation/GroupBy result builds an invalid materialization expression (QueryingEnumerable not assignable) EF-X532
-        await SpecFails.ThrowsAsync(() => base.Nav_rewrite_Distinct_with_convert());
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Nav_rewrite_Distinct_with_convert(), "NativeTranslationNotSupportedException");
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Nav_rewrite_Distinct_with_convert_anonymous()
     {
-        // Fails: Set operation/GroupBy result builds an invalid materialization expression (QueryingEnumerable not assignable) EF-X532
-        await SpecFails.ThrowsAsync(() => base.Nav_rewrite_Distinct_with_convert_anonymous());
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Nav_rewrite_Distinct_with_convert_anonymous(), "NativeTranslationNotSupportedException");
     }
 #endif
 
@@ -3857,7 +3852,7 @@ Factions.{ "$lookup" : { "from" : "LocustLeaders", "let" : { "localField" : "$Co
     public override async Task Where_contains_on_navigation_with_composite_keys(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_contains_on_navigation_with_composite_keys(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_contains_on_navigation_with_composite_keys(async));
     }
 
     public override async Task Project_derivied_entity_with_convert_to_parent(bool async)
@@ -3873,7 +3868,7 @@ Factions.{ "$match" : { "_t" : { "$eq" : "LocustHorde" } } }
     public override async Task Include_with_complex_order_by(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Include_with_complex_order_by(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Include_with_complex_order_by(async));
     }
 
 #if EF8 || EF9 || (EF10 || EF11)
@@ -3897,13 +3892,13 @@ Gears.{ "$limit" : 25 }, { "$lookup" : { "from" : "Weapons", "localField" : "Ful
     public override async Task Bool_projection_from_subquery_treated_appropriately_in_where(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Bool_projection_from_subquery_treated_appropriately_in_where(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Bool_projection_from_subquery_treated_appropriately_in_where(async));
     }
 
     public override async Task DateTimeOffset_Contains_Less_than_Greater_than(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.DateTimeOffset_Contains_Less_than_Greater_than(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.DateTimeOffset_Contains_Less_than_Greater_than(async));
     }
 
     public override async Task DateTimeOffsetNow_minus_timespan(bool async)
@@ -4071,24 +4066,24 @@ Factions.{ "$match" : { "_t" : { "$eq" : "LocustHorde" } } }, { "$lookup" : { "f
 #if EF9 || (EF10 || EF11)
     public override async Task Navigation_based_on_complex_expression4(bool async)
     {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.ThrowsAsync(() => base.Navigation_based_on_complex_expression4(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated; the base test expects its own EqualException EF-X526
+        await SpecFails.ThrowsAsync(() => base.Navigation_based_on_complex_expression4(async), "could not be translated");
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Navigation_based_on_complex_expression5(bool async)
     {
-        // Fails: Average/aggregate over a navigation without selector throws 'Operation is not valid due to the current state of the object' EF-X541
-        await SpecFails.ThrowsAsync(() => base.Navigation_based_on_complex_expression5(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated; the base test expects its own EqualException EF-X526
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Navigation_based_on_complex_expression5(async), "NativeTranslationNotSupportedException");
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Navigation_based_on_complex_expression6(bool async)
     {
-        // Fails: Average/aggregate over a navigation without selector throws 'Operation is not valid due to the current state of the object' EF-X541
-        await SpecFails.ThrowsAsync(() => base.Navigation_based_on_complex_expression6(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated; the base test expects its own EqualException EF-X526
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Navigation_based_on_complex_expression6(async), "NativeTranslationNotSupportedException");
     }
 #endif
 
@@ -4137,7 +4132,7 @@ Factions.{ "$match" : { "_t" : { "$eq" : "LocustHorde" } } }, { "$project" : { "
 #if (EF10 || EF11)
     public override async Task Reference_include_chain_loads_correctly_when_middle_is_null(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
         await SpecFails.TranslationFailedAsync(() => base.Reference_include_chain_loads_correctly_when_middle_is_null(async));
     }
 #endif
@@ -4151,7 +4146,7 @@ Factions.{ "$match" : { "_t" : { "$eq" : "LocustHorde" } } }, { "$project" : { "
     public override async Task Collection_navigation_ofType_filter_works(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Collection_navigation_ofType_filter_works(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Collection_navigation_ofType_filter_works(async));
     }
 
     public override async Task Include_after_select_with_cast_throws(bool async)
@@ -4205,8 +4200,8 @@ Gears.{ "$match" : { "_id.Nickname" : { "$ne" : "Marcus" } } }, { "$group" : { "
 
     public override async Task Query_reusing_parameter_with_inner_query_doesnt_declare_duplicate_parameter(bool async)
     {
-        // Fails: Join key selector that is a sub-query: serializer cannot be created for MongoQuery EF-X534
-        await SpecFails.ThrowsAsync(() => base.Query_reusing_parameter_with_inner_query_doesnt_declare_duplicate_parameter(async), "BsonSerializationException");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Query_reusing_parameter_with_inner_query_doesnt_declare_duplicate_parameter(async));
     }
 
 #if EF8 || EF9 || (EF10 || EF11)
@@ -4256,8 +4251,8 @@ Squads.{ "$lookup" : { "from" : "Gears", "localField" : "_id", "foreignField" : 
 #if (EF10 || EF11)
     public override async Task Complex_GroupBy_after_set_operator_using_result_selector(bool async)
     {
-        // Fails: Set operation/GroupBy result builds an invalid materialization expression (QueryingEnumerable not assignable) EF-X532
-        await SpecFails.ThrowsAsync(() => base.Complex_GroupBy_after_set_operator_using_result_selector(async), "Expression of type");
+        // Fails: GroupBy after a set operation not translated EF-X532
+        await SpecFails.TranslationFailedAsync(() => base.Complex_GroupBy_after_set_operator_using_result_selector(async));
     }
 #endif
 
@@ -4300,8 +4295,8 @@ Gears.{ "$group" : { "_id" : { "CityOfBirthName" : { "$ifNull" : ["$CityOfBirthN
 #if EF8 || EF9 || (EF10 || EF11)
     public override async Task GroupBy_with_boolean_groupin_key_thru_navigation_access(bool async)
     {
-        // Fails: InvalidOperationException from query execution or materialization EF-X604
-        await SpecFails.ThrowsAsync<global::System.InvalidOperationException>(() => base.GroupBy_with_boolean_groupin_key_thru_navigation_access(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.GroupBy_with_boolean_groupin_key_thru_navigation_access(async));
     }
 #else
     public override async Task GroupBy_with_boolean_groupin_key_thru_navigation_access(bool async)
@@ -4331,8 +4326,8 @@ Gears.{ "$lookup" : { "from" : "Cities", "localField" : "CityOfBirthName", "fore
 
     public override async Task Group_by_with_aggregate_max_on_entity_type(bool async)
     {
-        // Fails: an unsupported query throws FormatException where the upstream test expects InvalidOperationException; the exception type of an unsupported query is not contract EF-X705
-        await SpecFails.ThrowsAsync<global::Xunit.Sdk.XunitException>(() => base.Group_by_with_aggregate_max_on_entity_type(async), "typeof(System.FormatException)");
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Group_by_with_aggregate_max_on_entity_type(async), "NativeTranslationNotSupportedException");
     }
 
 #if EF8 || EF9 || (EF10 || EF11)
@@ -4452,8 +4447,8 @@ Gears.{ "$match" : { "$expr" : { "$ne" : [{ "$bitOr" : ["$Rank", null] }, { "$li
 #if (EF10 || EF11)
     public override async Task FirstOrDefault_navigation_access_entity_equality_in_where_predicate_apply_peneding_selector(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.FirstOrDefault_navigation_access_entity_equality_in_where_predicate_apply_peneding_selector(async), "ArgumentException");
+        // Fails: Manual left join / transparent identifier shape not translated EF-X533
+        await SpecFails.TranslationFailedAsync(() => base.FirstOrDefault_navigation_access_entity_equality_in_where_predicate_apply_peneding_selector(async));
     }
 #endif
 
@@ -4470,7 +4465,7 @@ Gears.{ "$match" : { "$expr" : { "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$
     public override async Task Conditional_expression_with_test_being_simplified_to_constant_complex(bool isAsync)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Conditional_expression_with_test_being_simplified_to_constant_complex(isAsync), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Conditional_expression_with_test_being_simplified_to_constant_complex(isAsync));
     }
 
 #if EF11
@@ -4583,14 +4578,14 @@ Gears.{ "$match" : { "_t" : { "$eq" : "Officer" } } }, { "$project" : { "FullNam
 
     public override async Task Join_inner_source_custom_projection_followed_by_filter(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Join_inner_source_custom_projection_followed_by_filter(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Join_inner_source_custom_projection_followed_by_filter(async));
     }
 
     public override async Task Byte_array_filter_by_length_literal_does_not_cast_on_varbinary_n(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Byte_array_filter_by_length_literal_does_not_cast_on_varbinary_n(async), "Failure");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Byte_array_filter_by_length_literal_does_not_cast_on_varbinary_n(async));
     }
 
 #if (EF10 || EF11)
@@ -4694,26 +4689,26 @@ LocustLeaders.{ "$match" : { "$expr" : { "$and" : [{ "$gt" : [{ "$toLong" : "$Th
 
     public override async Task Contains_on_collection_of_byte_subquery(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Contains_on_collection_of_byte_subquery(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Contains_on_collection_of_byte_subquery(async));
     }
 
     public override async Task Contains_on_collection_of_nullable_byte_subquery(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Contains_on_collection_of_nullable_byte_subquery(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Contains_on_collection_of_nullable_byte_subquery(async));
     }
 
     public override async Task Contains_on_collection_of_nullable_byte_subquery_null_constant(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Contains_on_collection_of_nullable_byte_subquery_null_constant(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Contains_on_collection_of_nullable_byte_subquery_null_constant(async));
     }
 
     public override async Task Contains_on_collection_of_nullable_byte_subquery_null_parameter(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Contains_on_collection_of_nullable_byte_subquery_null_parameter(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Contains_on_collection_of_nullable_byte_subquery_null_parameter(async));
     }
 
     public override async Task Subquery_projecting_non_nullable_scalar_contains_non_nullable_value_doesnt_need_null_expansion(bool async)
@@ -4770,8 +4765,8 @@ Gears.{ "$match" : { "$expr" : { "$eq" : [{ "$bitAnd" : [133, "$Rank"] }, { "$if
 
     public override async Task Enum_flags_closure_typed_as_different_type_generates_correct_parameter_type(bool async)
     {
-        // Fails: Enum flags bitwise/closure typed as a different type: ConvertIntegralTypeToEnumSerializer lacks IHasRepresentationSerializer EF-X542
-        await SpecFails.ThrowsAsync(() => base.Enum_flags_closure_typed_as_different_type_generates_correct_parameter_type(async), "IHasRepresentationSerializer");
+        // Fails: Enum flags bitwise/closure typed as a different type not translated EF-X542
+        await SpecFails.TranslationFailedAsync(() => base.Enum_flags_closure_typed_as_different_type_generates_correct_parameter_type(async));
     }
 
     public override async Task Constant_enum_with_same_underlying_value_as_previously_parameterized_int(bool async)
@@ -4816,33 +4811,33 @@ Gears.{ "$match" : { "Rank" : { "$eq" : 1 } } }
 
     public override async Task Trying_to_access_unmapped_property_throws_informative_error(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Trying_to_access_unmapped_property_throws_informative_error(async));
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Trying_to_access_unmapped_property_throws_informative_error(async), "NativeTranslationNotSupportedException");
     }
 
     public override async Task Trying_to_access_unmapped_property_in_projection(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Trying_to_access_unmapped_property_in_projection(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Trying_to_access_unmapped_property_in_projection(async));
     }
 
     public override async Task Trying_to_access_unmapped_property_inside_aggregate(bool async)
     {
-        // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Trying_to_access_unmapped_property_inside_aggregate(async), "Unsupported cross-DbSet query");
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Trying_to_access_unmapped_property_inside_aggregate(async), "NativeTranslationNotSupportedException");
     }
 
     public override async Task Trying_to_access_unmapped_property_inside_subquery(bool async)
     {
-        // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Trying_to_access_unmapped_property_inside_subquery(async), "Unsupported cross-DbSet query");
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Trying_to_access_unmapped_property_inside_subquery(async), "NativeTranslationNotSupportedException");
     }
 
 #if (EF10 || EF11)
     public override async Task Trying_to_access_unmapped_property_inside_join_key_selector(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Trying_to_access_unmapped_property_inside_join_key_selector(async));
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Trying_to_access_unmapped_property_inside_join_key_selector(async), "NativeTranslationNotSupportedException");
     }
 #endif
 
@@ -4854,8 +4849,8 @@ Gears.{ "$match" : { "Rank" : { "$eq" : 1 } } }
 
     public override async Task Client_member_and_unsupported_string_Equals_in_the_same_query(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Client_member_and_unsupported_string_Equals_in_the_same_query(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Client_member_and_unsupported_string_Equals_in_the_same_query(async));
     }
 
     public override async Task CompareTo_used_with_non_unicode_string_column_and_constant(bool async)
@@ -5051,112 +5046,112 @@ Gears.{ "$project" : { "Nickname" : "$_id.Nickname", "AssignedCityName" : "$Assi
 #if (EF10 || EF11)
     public override async Task Composite_key_entity_equal_null(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Composite_key_entity_equal_null(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Composite_key_entity_equal_null(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Composite_key_entity_not_equal_null(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Composite_key_entity_not_equal_null(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Composite_key_entity_not_equal_null(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Projecting_property_converted_to_nullable_with_comparison(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Projecting_property_converted_to_nullable_with_comparison(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Projecting_property_converted_to_nullable_with_comparison(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Projecting_property_converted_to_nullable_with_addition(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Projecting_property_converted_to_nullable_with_addition(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Projecting_property_converted_to_nullable_with_addition(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Projecting_property_converted_to_nullable_with_addition_and_final_projection(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Projecting_property_converted_to_nullable_with_addition_and_final_projection(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Projecting_property_converted_to_nullable_with_addition_and_final_projection(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Projecting_property_converted_to_nullable_with_conditional(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Projecting_property_converted_to_nullable_with_conditional(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Projecting_property_converted_to_nullable_with_conditional(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Projecting_property_converted_to_nullable_with_function_call(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Projecting_property_converted_to_nullable_with_function_call(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Projecting_property_converted_to_nullable_with_function_call(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Projecting_property_converted_to_nullable_with_function_call2(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Projecting_property_converted_to_nullable_with_function_call2(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Projecting_property_converted_to_nullable_with_function_call2(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Projecting_property_converted_to_nullable_into_element_init(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603
-        await SpecFails.ThrowsAsync<global::System.ArgumentException>(() => base.Projecting_property_converted_to_nullable_into_element_init(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Projecting_property_converted_to_nullable_into_element_init(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Projecting_property_converted_to_nullable_into_member_assignment(bool async)
     {
-        // Fails: InvalidOperationException from query execution or materialization EF-X604
-        await SpecFails.ThrowsAsync<global::System.InvalidOperationException>(() => base.Projecting_property_converted_to_nullable_into_member_assignment(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Projecting_property_converted_to_nullable_into_member_assignment(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Projecting_property_converted_to_nullable_into_new_array(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Projecting_property_converted_to_nullable_into_new_array(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Projecting_property_converted_to_nullable_into_new_array(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Projecting_property_converted_to_nullable_into_unary(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Projecting_property_converted_to_nullable_into_unary(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Projecting_property_converted_to_nullable_into_unary(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Projecting_property_converted_to_nullable_into_member_access(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Projecting_property_converted_to_nullable_into_member_access(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Projecting_property_converted_to_nullable_into_member_access(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Projecting_property_converted_to_nullable_and_use_it_in_order_by(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Projecting_property_converted_to_nullable_and_use_it_in_order_by(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Projecting_property_converted_to_nullable_and_use_it_in_order_by(async));
     }
 #endif
 
@@ -5323,7 +5318,7 @@ Weapons.{ "$match" : { "AmmunitionType" : { "$in" : [1] } } }
 #if (EF10 || EF11)
     public override async Task Project_navigation_defined_on_base_from_entity_with_inheritance_using_soft_cast(bool async)
     {
-        // Fails: Missing property values issue EF-164
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
         await SpecFails.TranslationFailedAsync(() => base.Project_navigation_defined_on_base_from_entity_with_inheritance_using_soft_cast(async));
     }
 #endif
@@ -5331,7 +5326,7 @@ Weapons.{ "$match" : { "AmmunitionType" : { "$in" : [1] } } }
 #if (EF10 || EF11)
     public override async Task Project_navigation_defined_on_derived_from_entity_with_inheritance_using_soft_cast(bool async)
     {
-        // Fails: Missing property values issue EF-164
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
         await SpecFails.TranslationFailedAsync(() => base.Project_navigation_defined_on_derived_from_entity_with_inheritance_using_soft_cast(async));
     }
 #endif
@@ -5394,55 +5389,55 @@ Gears.{ "$sort" : { "_id.Nickname" : 1 } }, { "$limit" : 1 }, { "$project" : { "
     public override async Task Where_subquery_equality_to_null_with_composite_key(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_equality_to_null_with_composite_key(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_equality_to_null_with_composite_key(async));
     }
 
     public override async Task Where_subquery_equality_to_null_with_composite_key_should_match_nulls(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_equality_to_null_with_composite_key_should_match_nulls(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_equality_to_null_with_composite_key_should_match_nulls(async));
     }
 
     public override async Task Where_subquery_equality_to_null_without_composite_key(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_equality_to_null_without_composite_key(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_equality_to_null_without_composite_key(async));
     }
 
     public override async Task Where_subquery_equality_to_null_without_composite_key_should_match_null(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_equality_to_null_without_composite_key_should_match_null(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_equality_to_null_without_composite_key_should_match_null(async));
     }
 
     public override async Task ElementAt_basic_with_OrderBy(bool async)
     {
-        // Fails: ElementAt/indexer call is rebuilt with the wrong number of arguments EF-X520
-        await SpecFails.ThrowsAsync(() => base.ElementAt_basic_with_OrderBy(async), "Incorrect number of arguments");
+        // Fails: ElementAt/indexer call not translated EF-X520
+        await SpecFails.TranslationFailedAsync(() => base.ElementAt_basic_with_OrderBy(async));
     }
 
     public override async Task ElementAtOrDefault_basic_with_OrderBy(bool async)
     {
-        // Fails: ElementAt/indexer call is rebuilt with the wrong number of arguments EF-X520
-        await SpecFails.ThrowsAsync(() => base.ElementAtOrDefault_basic_with_OrderBy(async), "Incorrect number of arguments");
+        // Fails: ElementAt/indexer call not translated EF-X520
+        await SpecFails.TranslationFailedAsync(() => base.ElementAtOrDefault_basic_with_OrderBy(async));
     }
 
     public override async Task ElementAtOrDefault_basic_with_OrderBy_parameter(bool async)
     {
-        // Fails: ElementAt/indexer call is rebuilt with the wrong number of arguments EF-X520
-        await SpecFails.ThrowsAsync(() => base.ElementAtOrDefault_basic_with_OrderBy_parameter(async), "Incorrect number of arguments");
+        // Fails: ElementAt/indexer call not translated EF-X520
+        await SpecFails.TranslationFailedAsync(() => base.ElementAtOrDefault_basic_with_OrderBy_parameter(async));
     }
 
     public override async Task Where_subquery_with_ElementAtOrDefault_equality_to_null_with_composite_key(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_with_ElementAtOrDefault_equality_to_null_with_composite_key(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_with_ElementAtOrDefault_equality_to_null_with_composite_key(async));
     }
 
     public override async Task Where_subquery_with_ElementAt_using_column_as_index(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_with_ElementAt_using_column_as_index(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_with_ElementAt_using_column_as_index(async));
     }
 
     public override async Task Using_indexer_on_byte_array_and_string_in_projection(bool async)
@@ -5546,8 +5541,8 @@ Gears.{ "$sort" : { "_id.SquadId" : 1, "_id.Nickname" : 1 } }, { "$lookup" : { "
 #if (EF10 || EF11)
     public override async Task Find_underlying_property_after_GroupJoin_DefaultIfEmpty(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Find_underlying_property_after_GroupJoin_DefaultIfEmpty(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Find_underlying_property_after_GroupJoin_DefaultIfEmpty(async));
     }
 #endif
 
@@ -5691,8 +5686,8 @@ LocustLeaders.{ "$lookup" : { "from" : "LocustHighCommands", "localField" : "Hig
 #if EF9 || (EF10 || EF11)
     public override async Task Nested_contains_with_enum(bool async)
     {
-        // Fails: Join key selector that is a sub-query: serializer cannot be created for MongoQuery EF-X534
-        await SpecFails.ThrowsAsync(() => base.Nested_contains_with_enum(async), "BsonSerializationException");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Nested_contains_with_enum(async));
     }
 #endif
 
@@ -5731,7 +5726,7 @@ Tags.
 #if EF8 || EF9
     public override async Task Include_multiple_one_to_one_optional_and_one_to_one_required(bool async)
     {
-        // Fails: Query translates natively but returns different data than the expected result EF-X600
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
         await SpecFails.TranslationFailedAsync(() => base.Include_multiple_one_to_one_optional_and_one_to_one_required(async));
     }
 #endif
@@ -5992,24 +5987,24 @@ Gears.{ "$match" : { "$expr" : { "$eq" : [{ "$bitAnd" : [2, "$Rank"] }, { "$ifNu
 #if EF8 || EF9
     public override async Task Where_enum_has_flag_subquery(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Where_enum_has_flag_subquery(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Where_enum_has_flag_subquery(async));
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Where_enum_has_flag_subquery_with_pushdown(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Where_enum_has_flag_subquery_with_pushdown(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Where_enum_has_flag_subquery_with_pushdown(async));
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Where_enum_has_flag_subquery_client_eval(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Where_enum_has_flag_subquery_client_eval(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Where_enum_has_flag_subquery_client_eval(async));
     }
 #endif
 
@@ -6081,7 +6076,7 @@ Gears.{ "$match" : { "Rank" : { "$bitsAllSet" : 2 } } }, { "$limit" : 1 }, { "$p
 #if EF8 || EF9
     public override async Task Select_null_propagation_negative8(bool async)
     {
-        // Fails: Query translates natively but returns different data than the expected result EF-X600
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
         await SpecFails.TranslationFailedAsync(() => base.Select_null_propagation_negative8(async));
     }
 #endif
@@ -6097,7 +6092,7 @@ Gears.{ "$match" : { "Rank" : { "$bitsAllSet" : 2 } } }, { "$limit" : 1 }, { "$p
 #if EF8 || EF9
     public override async Task Select_null_propagation_works_for_multiple_navigations_with_composite_keys(bool async)
     {
-        // Fails: Query translates natively but returns different data than the expected result EF-X600
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
         await SpecFails.TranslationFailedAsync(() => base.Select_null_propagation_works_for_multiple_navigations_with_composite_keys(async));
     }
 #endif
@@ -6125,8 +6120,8 @@ Weapons.{ "$sort" : { "_id" : 1 } }, { "$limit" : 1 }, { "$lookup" : { "from" : 
 #if EF8 || EF9
     public override async Task Select_Where_Navigation_Client(bool async)
     {
-        // Fails: Query translates natively but returns different data than the expected result EF-X600
-        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Select_Where_Navigation_Client(async));
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Select_Where_Navigation_Client(async), "NativeTranslationNotSupportedException");
     }
 #endif
 
@@ -6189,7 +6184,7 @@ Weapons.{ "$sort" : { "_id" : 1 } }, { "$limit" : 1 }, { "$lookup" : { "from" : 
 #if EF8 || EF9
     public override async Task Collection_with_inheritance_and_join_include_source(bool async)
     {
-        // Fails: Query translates natively but returns different data than the expected result EF-X600
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
         await SpecFails.TranslationFailedAsync(() => base.Collection_with_inheritance_and_join_include_source(async));
     }
 #endif
@@ -6378,8 +6373,8 @@ Gears.{ "$lookup" : { "from" : "Gears", "localField" : "LeaderNickname", "foreig
 #if EF8 || EF9
     public override async Task Optional_navigation_type_compensation_works_with_DTOs(bool async)
     {
-        // Fails: InvalidOperationException from query execution or materialization EF-X604
-        await SpecFails.ThrowsAsync<global::System.InvalidOperationException>(() => base.Optional_navigation_type_compensation_works_with_DTOs(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_type_compensation_works_with_DTOs(async));
     }
 #endif
 
@@ -6702,8 +6697,8 @@ Missions.{ "$match" : { "$and" : [{ "Timeline" : { "$gte" : { "DateTime" : { "$d
 #if EF8 || EF9
     public override async Task Sum_with_optional_navigation_is_translated_to_sql(bool async)
     {
-        // Fails: InvalidOperationException from query execution or materialization EF-X604
-        await SpecFails.ThrowsAsync<global::System.InvalidOperationException>(() => base.Sum_with_optional_navigation_is_translated_to_sql(async));
+        // Fails: Average/aggregate over a navigation without selector not translated EF-X541
+        await SpecFails.TranslationFailedAsync(() => base.Sum_with_optional_navigation_is_translated_to_sql(async));
     }
 #endif
 
@@ -6862,7 +6857,7 @@ Gears.{ "$lookup" : { "from" : "Cities", "localField" : "AssignedCityName", "for
 #if EF8 || EF9
     public override async Task Include_reference_on_derived_type_using_string_nested1(bool async)
     {
-        // Fails: Query translates natively but returns different data than the expected result EF-X600
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
         await SpecFails.TranslationFailedAsync(() => base.Include_reference_on_derived_type_using_string_nested1(async));
     }
 #endif
@@ -7230,16 +7225,16 @@ Tags.{ "$match" : { "_id" : { "$eq" : { "$binary" : { "base64" : "3zb0k0Y/QSOD+W
 #if EF8 || EF9
     public override async Task Nav_rewrite_Distinct_with_convert()
     {
-        // Fails: an unsupported query throws ArgumentException where the upstream test expects InvalidOperationException; the exception type of an unsupported query is not contract EF-X705
-        await SpecFails.ThrowsAsync<global::Xunit.Sdk.XunitException>(() => base.Nav_rewrite_Distinct_with_convert(), "typeof(System.ArgumentException)");
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Nav_rewrite_Distinct_with_convert(), "NativeTranslationNotSupportedException");
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Nav_rewrite_Distinct_with_convert_anonymous()
     {
-        // Fails: an unsupported query throws ArgumentException where the upstream test expects InvalidOperationException; the exception type of an unsupported query is not contract EF-X705
-        await SpecFails.ThrowsAsync<global::Xunit.Sdk.XunitException>(() => base.Nav_rewrite_Distinct_with_convert_anonymous(), "typeof(System.ArgumentException)");
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Nav_rewrite_Distinct_with_convert_anonymous(), "NativeTranslationNotSupportedException");
     }
 #endif
 
@@ -7354,23 +7349,23 @@ Factions.{ "$match" : { "_t" : { "$eq" : "LocustHorde" } } }, { "$lookup" : { "f
 #if EF9
     public override async Task Navigation_based_on_complex_expression5(bool async)
     {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.ThrowsAsync(() => base.Navigation_based_on_complex_expression5(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated; the base test expects its own EqualException EF-X526
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Navigation_based_on_complex_expression5(async), "NativeTranslationNotSupportedException");
     }
 #endif
 
 #if EF9
     public override async Task Navigation_based_on_complex_expression6(bool async)
     {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.ThrowsAsync(() => base.Navigation_based_on_complex_expression6(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated; the base test expects its own EqualException EF-X526
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Navigation_based_on_complex_expression6(async), "NativeTranslationNotSupportedException");
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Reference_include_chain_loads_correctly_when_middle_is_null(bool async)
     {
-        // Fails: Query translates natively but returns different data than the expected result EF-X600
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
         await SpecFails.TranslationFailedAsync(() => base.Reference_include_chain_loads_correctly_when_middle_is_null(async));
     }
 #endif
@@ -7391,14 +7386,14 @@ Factions.{ "$lookup" : { "from" : "Cities", "localField" : "CapitalName", "forei
 #if EF8
     public override async Task Complex_GroupBy_after_set_operator_using_result_selector(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603
-        await SpecFails.ThrowsAsync<global::System.ArgumentException>(() => base.Complex_GroupBy_after_set_operator_using_result_selector(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Complex_GroupBy_after_set_operator_using_result_selector(async));
     }
 #else
     public override async Task Complex_GroupBy_after_set_operator_using_result_selector(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603
-        await SpecFails.ThrowsAsync<global::System.ArgumentException>(() => base.Complex_GroupBy_after_set_operator_using_result_selector(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Complex_GroupBy_after_set_operator_using_result_selector(async));
     }
 #endif
 #endif
@@ -7406,40 +7401,40 @@ Factions.{ "$lookup" : { "from" : "Cities", "localField" : "CapitalName", "forei
 #if EF8 || EF9
     public override async Task FirstOrDefault_navigation_access_entity_equality_in_where_predicate_apply_peneding_selector(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603
-        await SpecFails.ThrowsAsync<global::System.ArgumentException>(() => base.FirstOrDefault_navigation_access_entity_equality_in_where_predicate_apply_peneding_selector(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.FirstOrDefault_navigation_access_entity_equality_in_where_predicate_apply_peneding_selector(async));
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Byte_array_contains_literal(bool async)
     {
-        // Fails: byte[] element access / element collection: ByteArraySerializer is not an IBsonArraySerializer EF-X510
-        await SpecFails.ThrowsAsync(() => base.Byte_array_contains_literal(async), "must implement IBsonArraySerializer");
+        // Fails: byte[] element access / element collection not translated EF-X510
+        await SpecFails.TranslationFailedAsync(() => base.Byte_array_contains_literal(async));
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Byte_array_contains_parameter(bool async)
     {
-        // Fails: byte[] element access / element collection: ByteArraySerializer is not an IBsonArraySerializer EF-X510
-        await SpecFails.ThrowsAsync(() => base.Byte_array_contains_parameter(async), "must implement IBsonArraySerializer");
+        // Fails: byte[] element access / element collection not translated EF-X510
+        await SpecFails.TranslationFailedAsync(() => base.Byte_array_contains_parameter(async));
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Byte_array_filter_by_length_literal(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Byte_array_filter_by_length_literal(async), "Failure");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Byte_array_filter_by_length_literal(async));
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Byte_array_filter_by_length_parameter(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Byte_array_filter_by_length_parameter(async), "Failure");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Byte_array_filter_by_length_parameter(async));
     }
 #endif
 
@@ -7458,16 +7453,16 @@ Weapons.{ "$lookup" : { "from" : "Weapons", "localField" : "SynergyWithId", "for
 #if EF8 || EF9
     public override void Byte_array_filter_by_length_parameter_compiled()
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        SpecFails.Throws(() => base.Byte_array_filter_by_length_parameter_compiled(), "Failure");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        SpecFails.TranslationFailed(() => base.Byte_array_filter_by_length_parameter_compiled());
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Byte_array_filter_by_SequenceEqual(bool async)
     {
-        // Fails: Server error executing the generated pipeline EF-X528
-        await SpecFails.ThrowsAsync(() => base.Byte_array_filter_by_SequenceEqual(async), "MongoCommandException");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Byte_array_filter_by_SequenceEqual(async));
     }
 #endif
 
@@ -7522,32 +7517,32 @@ Missions.
 #if EF8 || EF9
     public override async Task Where_TimeSpan_Hours(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Where_TimeSpan_Hours(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Where_TimeSpan_Hours(async));
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Where_TimeSpan_Minutes(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Where_TimeSpan_Minutes(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Where_TimeSpan_Minutes(async));
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Where_TimeSpan_Seconds(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Where_TimeSpan_Seconds(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Where_TimeSpan_Seconds(async));
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Where_TimeSpan_Milliseconds(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Where_TimeSpan_Milliseconds(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Where_TimeSpan_Milliseconds(async));
     }
 #endif
 
@@ -7574,24 +7569,24 @@ Weapons.{ "$lookup" : { "from" : "Weapons", "localField" : "SynergyWithId", "for
 #if EF8 || EF9
     public override async Task Trying_to_access_unmapped_property_inside_join_key_selector(bool async)
     {
-        // Fails: Query translates natively but returns different data than the expected result EF-X600
-        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Trying_to_access_unmapped_property_inside_join_key_selector(async));
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Trying_to_access_unmapped_property_inside_join_key_selector(async), "NativeTranslationNotSupportedException");
     }
 #endif
 
 #if EF8 || EF9
     public override async Task First_on_byte_array(bool async)
     {
-        // Fails: byte[] element access / element collection: ByteArraySerializer is not an IBsonArraySerializer EF-X510
-        await SpecFails.ThrowsAsync(() => base.First_on_byte_array(async), "must implement IBsonArraySerializer");
+        // Fails: byte[] element access / element collection not translated EF-X510
+        await SpecFails.TranslationFailedAsync(() => base.First_on_byte_array(async));
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Array_access_on_byte_array(bool async)
     {
-        // Fails: byte[] element access / element collection: ByteArraySerializer is not an IBsonArraySerializer EF-X510
-        await SpecFails.ThrowsAsync(() => base.Array_access_on_byte_array(async), "must implement IBsonArraySerializer");
+        // Fails: byte[] element access / element collection not translated EF-X510
+        await SpecFails.TranslationFailedAsync(() => base.Array_access_on_byte_array(async));
     }
 #endif
 
@@ -7662,16 +7657,16 @@ Weapons.{ "$lookup" : { "from" : "Weapons", "localField" : "SynergyWithId", "for
 #if EF8 || EF9
     public override async Task Projecting_property_converted_to_nullable_into_element_init(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603
-        await SpecFails.ThrowsAsync<global::System.ArgumentException>(() => base.Projecting_property_converted_to_nullable_into_element_init(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Projecting_property_converted_to_nullable_into_element_init(async));
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Projecting_property_converted_to_nullable_into_member_assignment(bool async)
     {
-        // Fails: InvalidOperationException from query execution or materialization EF-X604
-        await SpecFails.ThrowsAsync<global::System.InvalidOperationException>(() => base.Projecting_property_converted_to_nullable_into_member_assignment(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Projecting_property_converted_to_nullable_into_member_assignment(async));
     }
 #endif
 
@@ -7710,136 +7705,136 @@ Weapons.{ "$lookup" : { "from" : "Weapons", "localField" : "SynergyWithId", "for
 #if EF8 || EF9
     public override async Task Where_DateOnly_Year(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Where_DateOnly_Year(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Where_DateOnly_Year(async));
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Where_DateOnly_Month(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Where_DateOnly_Month(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Where_DateOnly_Month(async));
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Where_DateOnly_Day(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Where_DateOnly_Day(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Where_DateOnly_Day(async));
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Where_DateOnly_DayOfYear(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Where_DateOnly_DayOfYear(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Where_DateOnly_DayOfYear(async));
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Where_DateOnly_DayOfWeek(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Where_DateOnly_DayOfWeek(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Where_DateOnly_DayOfWeek(async));
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Where_DateOnly_AddYears(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Where_DateOnly_AddYears(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Where_DateOnly_AddYears(async));
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Where_DateOnly_AddMonths(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Where_DateOnly_AddMonths(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Where_DateOnly_AddMonths(async));
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Where_DateOnly_AddDays(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Where_DateOnly_AddDays(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Where_DateOnly_AddDays(async));
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Where_TimeOnly_Hour(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Where_TimeOnly_Hour(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Where_TimeOnly_Hour(async));
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Where_TimeOnly_Minute(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Where_TimeOnly_Minute(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Where_TimeOnly_Minute(async));
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Where_TimeOnly_Second(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Where_TimeOnly_Second(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Where_TimeOnly_Second(async));
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Where_TimeOnly_Millisecond(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Where_TimeOnly_Millisecond(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Where_TimeOnly_Millisecond(async));
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Where_TimeOnly_AddHours(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Where_TimeOnly_AddHours(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Where_TimeOnly_AddHours(async));
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Where_TimeOnly_AddMinutes(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Where_TimeOnly_AddMinutes(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Where_TimeOnly_AddMinutes(async));
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Where_TimeOnly_Add_TimeSpan(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Where_TimeOnly_Add_TimeSpan(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Where_TimeOnly_Add_TimeSpan(async));
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Where_TimeOnly_IsBetween(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Where_TimeOnly_IsBetween(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Where_TimeOnly_IsBetween(async));
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Where_TimeOnly_subtract_TimeOnly(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Where_TimeOnly_subtract_TimeOnly(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Where_TimeOnly_subtract_TimeOnly(async));
     }
 #endif
 
@@ -7862,8 +7857,8 @@ Weapons.{ "$lookup" : { "from" : "Weapons", "localField" : "SynergyWithId", "for
 #if EF9
     public override async Task Where_TimeOnly_FromDateTime_compared_to_constant(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Where_TimeOnly_FromDateTime_compared_to_constant(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Where_TimeOnly_FromDateTime_compared_to_constant(async));
     }
 #endif
 
@@ -7878,8 +7873,8 @@ Weapons.{ "$lookup" : { "from" : "Weapons", "localField" : "SynergyWithId", "for
 #if EF9
     public override async Task Where_TimeOnly_FromTimeSpan_compared_to_parameter(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Where_TimeOnly_FromTimeSpan_compared_to_parameter(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Where_TimeOnly_FromTimeSpan_compared_to_parameter(async));
     }
 #endif
 
@@ -7902,8 +7897,8 @@ Weapons.{ "$lookup" : { "from" : "Weapons", "localField" : "SynergyWithId", "for
 #if EF9
     public override async Task Where_DateOnly_FromDateTime_compared_to_constant_and_parameter(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Where_DateOnly_FromDateTime_compared_to_constant_and_parameter(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Where_DateOnly_FromDateTime_compared_to_constant_and_parameter(async));
     }
 #endif
 
@@ -8059,7 +8054,7 @@ Gears.{ "$sort" : { "_id.SquadId" : 1, "_id.Nickname" : 1 } }
         public override async LifetimeTask InitializeAsync()
         {
             var server = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(server, pinDefaultQueryProvider: true);
+            _testStoreFactory = new MongoTestStoreFactory(server);
 
             await base.InitializeAsync();
         }
