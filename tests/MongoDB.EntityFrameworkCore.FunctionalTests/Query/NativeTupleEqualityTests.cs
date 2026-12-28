@@ -135,17 +135,18 @@ public class NativeTupleEqualityTests(TemporaryDatabaseFixture database) : IClas
     }
 
     [Fact]
-    public void Guid_element_against_computed_counterpart_declines_cleanly()
+    public void Guid_element_against_computed_counterpart()
     {
         var g = G1;
-        var collection = Seed(nameof(Guid_element_against_computed_counterpart_declines_cleanly));
-        NativeModeAssert.Refused(mode =>
+        var collection = Seed(nameof(Guid_element_against_computed_counterpart));
+        var result = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.AsNoTracking()
                 .Where(d => new Tuple<Guid, int>(g, d.N + 0) == new Tuple<Guid, int>(g, 1))
                 .OrderBy(d => d.Code).Select(d => d.Code).ToList();
         });
+        Assert.Equal(["abc", "def"], result);
     }
 
     [Theory]

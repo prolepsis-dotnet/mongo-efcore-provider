@@ -57,6 +57,15 @@ internal enum MongoArrayOperation
     /// <summary><c>Take</c>: the first <see cref="MongoArrayExpression.Argument"/> elements.</summary>
     Take,
 
+    /// <summary><c>TakeWhile</c>: the elements ahead of the first one <see cref="MongoArrayExpression.Argument"/> isn't true for.</summary>
+    TakeWhile,
+
+    /// <summary><c>SkipWhile</c>: the elements from the first one <see cref="MongoArrayExpression.Argument"/> isn't true for.</summary>
+    SkipWhile,
+
+    /// <summary><c>DefaultIfEmpty</c>: the source, or <see cref="MongoArrayExpression.Second"/> if it has no elements.</summary>
+    DefaultIfEmpty,
+
     /// <summary><c>Distinct</c>, in no particular order.</summary>
     Distinct,
 
@@ -95,8 +104,8 @@ internal sealed record MongoArraySortKey(string? Path, bool Descending);
 /// array there: a missing or null stored array reads as an empty one.
 /// </summary>
 /// <remarks>
-/// The <see cref="Argument"/> of a <see cref="MongoArrayOperation.Filter"/> or <see cref="MongoArrayOperation.Map"/> is relative to the
-/// element (<see cref="MongoCurrentElementExpression"/>, or element-relative field paths), so <c>MongoFieldPrefixRewriter</c> must not prefix
+/// The <see cref="Argument"/> of a <see cref="MongoArrayOperation.Filter"/>, <see cref="MongoArrayOperation.TakeWhile"/>,
+/// <see cref="MongoArrayOperation.SkipWhile"/> or <see cref="MongoArrayOperation.Map"/> is relative to the element (<see cref="MongoCurrentElementExpression"/>, or element-relative field paths), so <c>MongoFieldPrefixRewriter</c> must not prefix
 /// it. The argument of a <see cref="MongoArrayOperation.Skip"/> or <see cref="MongoArrayOperation.Take"/>, <see cref="Second"/> and
 /// <see cref="Items"/> belong to the enclosing scope.
 /// </remarks>
@@ -131,7 +140,7 @@ internal sealed class MongoArrayExpression : MongoExpression
     /// <summary>The predicate, selector or count of an operator.</summary>
     public MongoExpression? Argument { get; private init; }
 
-    /// <summary>The other array of a <see cref="MongoArrayOperation.Concat"/> or set operator.</summary>
+    /// <summary>The other array of a <see cref="MongoArrayOperation.Concat"/>, <see cref="MongoArrayOperation.DefaultIfEmpty"/> or set operator.</summary>
     public MongoArrayExpression? Second { get; private init; }
 
     /// <summary>The elements of a <see cref="MongoArrayOperation.Values"/> list written in the query.</summary>
@@ -165,6 +174,16 @@ internal sealed class MongoArrayExpression : MongoExpression
 
     public MongoArrayExpression Take(MongoExpression count)
         => new(MongoArrayOperation.Take, Element, IsOrdered) { Source = this, Argument = count };
+
+    public MongoArrayExpression TakeWhile(MongoExpression predicate)
+        => new(MongoArrayOperation.TakeWhile, Element, IsOrdered) { Source = this, Argument = predicate };
+
+    public MongoArrayExpression SkipWhile(MongoExpression predicate)
+        => new(MongoArrayOperation.SkipWhile, Element, IsOrdered) { Source = this, Argument = predicate };
+
+    /// <summary><c>DefaultIfEmpty</c>, where <paramref name="defaults"/> holds the one default item.</summary>
+    public MongoArrayExpression DefaultIfEmpty(MongoArrayExpression defaults)
+        => new(MongoArrayOperation.DefaultIfEmpty, Element, IsOrdered) { Source = this, Second = defaults };
 
     public MongoArrayExpression Distinct()
         => new(MongoArrayOperation.Distinct, Element, isOrdered: false) { Source = this };

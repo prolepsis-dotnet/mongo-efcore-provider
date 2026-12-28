@@ -18,7 +18,9 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+using MongoDB.Bson.Serialization;
 using MongoDB.EntityFrameworkCore.Extensions;
+using MongoDB.EntityFrameworkCore.Serializers;
 
 namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
@@ -41,7 +43,13 @@ internal static class StoredSerialization
     internal static bool HasDefaultKeySerialization(IProperty property)
         => property.GetValueConverter() == null
            && property.GetTypeMapping().Converter == null
-           && property.GetBsonRepresentation() == null;
+           && (property.GetBsonRepresentation() == null || IsRepresentationIgnored(property));
+
+    // A representation is one of a scalar: the serializer of a collection doesn't take it, so its items are stored as if there were none.
+    private static bool IsRepresentationIgnored(IProperty property)
+        => property.ClrType != typeof(string)
+           && property.ClrType.TryGetEnumerableElementType() is not null
+           && BsonSerializerFactory.GetPropertySerializationInfo(property).Serializer is IBsonArraySerializer and not IRepresentationConfigurable;
 
     /// <summary>
     /// Equal <see cref="MongoPropertyExtensions.GetBsonRepresentation"/> and equivalent effective converters. The configured

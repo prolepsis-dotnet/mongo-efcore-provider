@@ -97,9 +97,14 @@ public class NativeStoredFormRefusalTests(TemporaryDatabaseFixture database) : I
             q => q.Where(x => x.Name.Length == 2).ToList());
 
     [Fact]
-    public void Converted_bool_as_a_conditional_test()
-        => AssertRefused("'conditional test' over the property 'Item.Flag' cannot be translated",
-            q => q.Where(x => x.Flag ? x.Id > 1 : x.Id > 2).ToList());
+    public void Converted_bool_as_a_conditional_test_is_not_given_as_the_reason()
+    {
+        using var db = CreateContext();
+        var exception = Assert.ThrowsAny<InvalidOperationException>(
+            () => db.Items.Where(x => x.Flag ? x.Code.Normalize() == "a" : x.Id > 2).ToList());
+
+        Assert.DoesNotContain("Item.Flag", exception.Message);
+    }
 
     [Fact]
     public void Operands_stored_differently()

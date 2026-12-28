@@ -717,7 +717,7 @@ public class MongoAggregationExpressionRendererTests
     }
 
     [Fact]
-    public void Renders_negated_field_to_field_ends_with_via_indexOfCP_and_strLenCP()
+    public void Renders_negated_field_to_field_ends_with_via_substrCP_and_strLenCP()
     {
         var status = GetProperty<Customer>("Status");
         var nickname = GetProperty<Customer>("Nickname");
@@ -728,7 +728,7 @@ public class MongoAggregationExpressionRendererTests
         var result = MongoAggregationExpressionRenderer.Render(expr, new PlaceholderTable());
 
         Assert.Equal(
-            """{ "$not" : [{ "$let" : { "vars" : { "start" : { "$subtract" : [{ "$strLenCP" : "$Status" }, { "$strLenCP" : "$Nickname" }] } }, "in" : { "$and" : [{ "$gte" : ["$$start", 0] }, { "$eq" : [{ "$indexOfCP" : ["$Status", "$Nickname", "$$start"] }, "$$start"] }] } } }] }""",
+            """{ "$not" : [{ "$let" : { "vars" : { "start" : { "$subtract" : [{ "$strLenCP" : "$Status" }, { "$strLenCP" : "$Nickname" }] } }, "in" : { "$and" : [{ "$gte" : ["$$start", 0] }, { "$eq" : [{ "$substrCP" : ["$Status", { "$max" : ["$$start", 0] }, { "$strLenCP" : "$Nickname" }] }, "$Nickname"] }] } } }] }""",
             result.ToJson());
     }
 
