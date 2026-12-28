@@ -780,7 +780,12 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
                 StripPushedDownSelect(mongoQueryExpression.CapturedExpression);
         }
 
+        // The rows of `Posts.SelectMany(p => p.Notes)` carry the key of their owner and their position, which only the DOM shaper reads. The one-pass
+        // shaper gives every row the same key, so with identity resolution they would all be the first one (#410).
+        var resolvesOwnedRows = rootEntityType.IsOwned() && trackingBehavior != QueryTrackingBehavior.NoTracking;
+
         var streaming = allowStreaming
+            && !resolvesOwnedRows
             && nativeFactory != null
             && StreamingEligibility.IsEligible(rootEntityType, GetStreamingLookupCollections(mongoQueryExpression))
             // A bare join-INNER entity leaf (`Clients.Select(c => c.Company)`) materializes the joined entity, not the root, so
@@ -910,6 +915,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
 
         // A whole entity wrapped in client code (`x => new Dto(x)`) is read by the cursor as a whole entity; the wrapper runs per row at MoveNext.
         if (allowWrappedEntityStreaming
+            && !resolvesOwnedRows
             && nativeFactory != null
             && !useFallbackBindingRemover
             && TryBuildWrappedEntityPlan(mongoQueryExpression, rootEntityType, injectedBody, trackingBehavior)

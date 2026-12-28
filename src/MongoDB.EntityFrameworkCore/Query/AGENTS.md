@@ -293,7 +293,8 @@ Scope, joins, grouping:
   values, never the constructed elements; #121).
 - **A collection Include on a join's inner entity** is the array inside the joined document and streams with it; a REFERENCE Include on it is a `$lookup`
   of its own at the root, which a single-document reader cannot see, so it keeps the DOM. A whole-element `SelectMany` over an owned collection streams: its
-  documents are the elements, with no owner document to take keys from.
+  documents are the elements, with no owner document to take keys from. Not with `AsNoTrackingWithIdentityResolution`, where EF Core looks up each row by its
+  key: only the DOM shaper reads the owner's key and the position that the pipeline adds to a row (`MongoReplaceRootStage.ShadowField`, #410).
 - **A reference or collection Include on an entity that is a slot of its own** (a join's inner entity, the root beside other values) is done by the row reader
   once both slots are read (`MongoStreamedIncludeExpression`, `MongoIncludeFixups` while the row's tracking is deferred): the including entity's tracking is replayed
   AFTER the entities it includes (`MongoQueryContext.TrackAfterIncluded`), which is what makes the state manager wire the graph. A root's own included
