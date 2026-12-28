@@ -676,6 +676,31 @@ The stored data or the deleted documents could be wrong.
 
 Write the filter or value with operations that translate, compute values before the call and pass them in, or load the entities, change them and call `SaveChanges`.
 
+### `ExecuteUpdate` and `ExecuteDelete` with `DriverLinq` select the documents that `Where` selects
+
+This applies to `MongoQueryProvider.DriverLinq`, which released versions used by default.
+
+#### Old behavior
+
+With `ToUpper`, `ToLower` or `Substring` of a null or missing string in the filter, a bulk operation could change documents that the same `Where` didn't return:
+
+```csharp
+db.Users.Where(u => u.Nick!.ToUpper() + "!" != "!").ToList();          // didn't return the user with no nickname
+db.Users.Where(u => u.Nick!.ToUpper() + "!" != "!").ExecuteDelete();   // deleted that user too
+```
+
+#### New behavior
+
+The bulk operation changes the documents that `Where` returns. With the default `Native` provider, the `ToUpper` and `ToLower` filters above are refused (see the previous entry).
+
+#### Why
+
+A delete removed documents that the filter, run as a query, did not select.
+
+#### Mitigations
+
+If documents with no value should be changed too, say so in the filter: `u => u.Nick == null || ...`.
+
 ### `ExecuteUpdate` no longer stores a computed number that doesn't fit the property
 
 This applies to the `Native` (default) and `NativeOnly` query providers, not to `MongoQueryProvider.DriverLinq`.
