@@ -287,6 +287,21 @@ internal static class ExpressionExtensionMethods
     }
 
     /// <summary>
+    /// Removes the <c>.Value</c> of a <see cref="Nullable{T}"/> from the receiver of a member (<c>c.Pin.Value</c> in
+    /// <c>c.Pin.Value.Lat</c>): it names no stored element. A user type's own <c>Value</c> member stays.
+    /// </summary>
+    internal static Expression RemoveNullableValue(this Expression expression)
+    {
+        while (expression is MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: { } nullable }
+               && Nullable.GetUnderlyingType(nullable.Type) is not null)
+        {
+            expression = nullable;
+        }
+
+        return expression;
+    }
+
+    /// <summary>
     /// Whether <paramref name="expression"/> anywhere references <paramref name="parameter"/> (by identity).
     /// </summary>
     /// <remarks>

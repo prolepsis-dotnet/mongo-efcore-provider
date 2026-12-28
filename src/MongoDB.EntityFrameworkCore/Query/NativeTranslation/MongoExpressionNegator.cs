@@ -152,9 +152,14 @@ internal static class MongoExpressionNegator
             MongoBinaryExpression { IsComparison: true } or MongoQuantifierExpression when MongoClockExpression.IsReadBy(node)
                 => MongoAggregationExpressionRenderer.CanRender(node),
             MongoArrayAnyExpression any => MongoAggregationExpressionRenderer.CanRender(any),
+            _ when IsRuntimeCondition(node) => true,
             _ when MongoExpressionTranslator.ComparesStoredInstant(node) => MongoAggregationExpressionRenderer.CanRender(node),
             _ => MongoQueryLanguageRenderer.IsQueryDialectRenderable(node)
         };
+
+    // A condition on the parameters alone, such as whether a captured complex value is null: true or false, never null.
+    private static bool IsRuntimeCondition(MongoExpression node)
+        => node is MongoParameterExpression { RuntimeEvaluator: not null, ForSerialization: null, ValueType: { } type } && type == typeof(bool);
 
     /// <summary>Whether <paramref name="node"/>, or a value in it, is the number of elements of an array.</summary>
     internal static bool ReadsCount(MongoExpression node)
@@ -325,6 +330,10 @@ internal static class MongoExpressionNegator
 
             case MongoConstantExpression { Value: bool literalBool }:
                 negated = new MongoConstantExpression(!literalBool, forSerialization: null);
+                return true;
+
+            case var condition when IsRuntimeCondition(condition):
+                negated = new MongoUnaryExpression(MongoUnaryOperator.Not, condition);
                 return true;
 
             default:

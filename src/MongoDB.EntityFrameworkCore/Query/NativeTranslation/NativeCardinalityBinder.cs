@@ -398,7 +398,7 @@ internal static class NativeCardinalityBinder
                 // read side uses (incl. projected set-op operands), so the null-behind-non-nullable guard below sees the flag through the reference.
                 operand = new MongoElementRefExpression(
                     bareSource.Alias, bareSource.Expression.Type,
-                    throwsOnNull: select.FindThrowOnNullProjection(bareSource.Alias) is not null,
+                    throwsOnNull: select.FindThrowOnNullProjection(bareSource.Alias, out _) is not null,
                     isTimeOfDay: reducesTimeOfDay);
                 if (convertsStoredNumber)
                     operand = new MongoConvertExpression(operand, bareSource.Expression.Type);

@@ -154,7 +154,7 @@ public static class ComplexEqualityTranslationTests
         => AssertDeclines(h => h.Home == new Addr { City = h.Work.City, Zip = 7, Geo = new Pt { Lat = 1, Lon = 2 } });
 
     [Fact]
-    public static void Collection_typed_leaf_declines_for_a_constant_and_a_captured_comparand()
+    public static void Collection_typed_leaf_declines_for_a_constant_and_allows_only_a_null_captured_comparand()
     {
         // Reaches the leaf guard (the list initializer form declines earlier, as an unbound/computed member).
         var box = new LabelBox { Labels = ["a"] };
@@ -162,8 +162,21 @@ public static class ComplexEqualityTranslationTests
         var constant = Expression.Equal(Expression.Property(parameter, nameof(Holder.Box)), Expression.Constant(box));
         Assert.False(new MongoExpressionTranslator(Model(), parameter).TryTranslate(constant, out _));
 
-        var captured = Expression.Equal(Expression.Property(parameter, nameof(Holder.Box)), QueryParameter("__box_0", typeof(LabelBox)));
-        Assert.False(new MongoExpressionTranslator(Model(), parameter).TryTranslate(captured, out _));
+        var boxParameter = QueryParameter("__box_0", typeof(LabelBox));
+#if EF8 || EF9
+        var name = ((ParameterExpression)boxParameter).Name!;
+#else
+        var name = ((Microsoft.EntityFrameworkCore.Query.QueryParameterExpression)boxParameter).Name;
+#endif
+        var captured = Expression.Equal(Expression.Property(parameter, nameof(Holder.Box)), boxParameter);
+        Assert.True(new MongoExpressionTranslator(Model(), parameter).TryTranslate(captured, out var node));
+        var table = new PlaceholderTable();
+        Assert.Equal("""{ "$and" : [{ "$expr" : { "__mongoef_param__" : 0 } }, { "Box" : null }] }""",
+            new MongoQueryLanguageRenderer().Render(node, table).ToJson());
+
+        var isNull = Assert.Single(table.RuntimeEvaluators!).Value;
+        Assert.Equal(true, isNull(new Dictionary<string, object?> { [name] = null }));
+        Assert.Throws<NativeTranslationNotSupportedException>(() => isNull(new Dictionary<string, object?> { [name] = box }));
     }
 
     [Fact]

@@ -336,7 +336,7 @@ public class NativeProjectionBinderBareBodyTests
         Assert.Equal("_v", projection.Alias);
         Assert.IsType<MongoStringLengthExpression>(projection.Expression);
         Assert.True(projection.ThrowsOnNull);
-        Assert.Equal(projection, mongoQ.Select.FindThrowOnNullProjection("_v"));
+        Assert.Equal(projection, mongoQ.Select.FindThrowOnNullProjection("_v", out _));
     }
 
     // One walker classifies both "may be null" and "may absorb the null": a Math.Max nested under arithmetic still

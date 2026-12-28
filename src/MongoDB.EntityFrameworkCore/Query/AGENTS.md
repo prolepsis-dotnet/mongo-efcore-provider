@@ -755,6 +755,11 @@ Rendering (null/missing/dialect semantics):
   else is left (`NativeAggregateReadBack.SkipsUnmatched`). So does `Min(o => o.Customer.Rank)` itself (`MongoCardinality.SkipsUnmatched`).
   The driver-LINQ push-down still answers `default`, so a shape that falls back (a converter) does too. Binding another one natively must go through
   `CreateValueProjection`, or skip the null.
+- **`!o.Customer.Active` is null, not true, for a row without the reference** (#404), but a `$not` or `$ne: true` over the missing field is true.
+  `MissingBoolNegation` rewrites the expression before a filter, a conditional's test, a sort key, a `Select` or an aggregate over the rows of a join, of a
+  `SelectMany` or of a `Distinct` over the reference is translated, following C#'s lifted operators (`&&`, `||`, `&`, `|`, `^`, `==` between bools). A new
+  place that translates such a lambda must call it. `!(o.Customer.Rank > 5)` is true there in C# too, so comparisons are left alone. Only a missing
+  reference counts, not a missing owned object: `!o.Ship.Open` still matches an order without a `Ship`.
 - **A null parameter for a non-nullable property serializes as BSON null** (`BsonValueSerializer.SerializeNullAware`), so
   `x.Rank == p` with `int? p = null` matches null/missing rows, as driver-LINQ did.
 - **`StructuralPath` is the single walker of mixed owned/complex hop chains for the native translator's member-chain and
@@ -843,7 +848,16 @@ Rendering (null/missing/dialect semantics):
   in `$expr`; flips exactly); each comparison is built with its complement (`EqualityPair`), so negation never wraps; stored
   pairs need the same mapped members (both orders agree) and `StoredAlike` leaves; a captured comparand is read per execution
   (`RuntimeEvaluator` parameters). A value with ANY optional ancestor (owned or complex) equals an instance only when its
-  own element is present; leaves are `NullSafe` so element scopes agree with the null check.
+  own element is present; leaves are `NullSafe` so element scopes agree with the null check. A value that has a member which can't be
+  compared (a collection) can still be compared with a variable that is null. That is known only per execution, and the execution is
+  refused if it isn't (`IsNullLikeParameter`).
+- **The `.Value` of a nullable struct complex property names no stored element** (`c.Pin.Value.Lat` is `Pin.Lat`), so a walker of member
+  chains takes it off the receiver (`RemoveNullableValue`). One that doesn't, and guards against an optional parent, lets the read through:
+  in `ExecuteUpdate` it would remove the field.
+  The read side must resolve the same hops (`TryResolveFieldAccessSource`, `ResolveComplexHopType`): when it doesn't, the value is read by
+  alias as its CLR type's default, without its converter.
+- **A non-nullable member of an optional complex value that isn't there throws, or is null where it is cast to a nullable type**, also where
+  the client computes the `Select` (`CreateGetScalarExpression`). A flagged value (`ThrowsOnNull`) of a converted property is read through the property.
 - **Complex COLLECTIONS (EF10) share the owned-collection element machinery through one resolver**
   (`StructuralPath.TryResolveCollection` → `TryResolveEmbeddedCollectionPath`): the array path plus the element's structural
   type (`IComplexType` for a complex collection); the translator's scope is an `ITypeBase`, so an element-scoped predicate

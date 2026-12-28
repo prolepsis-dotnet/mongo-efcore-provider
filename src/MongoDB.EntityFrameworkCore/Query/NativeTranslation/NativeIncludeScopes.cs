@@ -110,6 +110,7 @@ internal sealed class NativeIncludeScopes(IEntityType elementType)
                     r.Parameter, r.Lookup.TargetEntityType, r.Lookup.As, r.IsOptional))
             ]);
 
+        body = MissingBoolNegation.Rewrite([.. references.Where(r => r.IsOptional).Select(r => r.Parameter)], body);
         if (!translator.TryTranslate(body, out var result))
         {
             return null;
