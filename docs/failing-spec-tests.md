@@ -163,7 +163,7 @@ These entries appear in `// Fails:` comments without an `EF-` or `CSHARP-` refer
 | EF-X403 | Entity types reachable only through a navigation are made owned, so ModelBuilder relationship tests see a different model (NRE in the base assertions) |
 | EF-X404 | Collection-typed properties (`List<T>`, `T[]`, `ObservableCollection<T>`) in ModelBuilder tests fail model validation as unmapped |
 | EF-X405 | Primary key must be mapped to `_id`: composite, shadow and field-backed keys are rejected in model validation |
-| EF-X406 | `HasData` on owned types fails seed validation (required key property has no value) |
+| EF-X406 | `HasData` on owned types fails seed validation (required key property has no value). Fixed by #342 |
 | EF-X407 | Owned type used from multiple navigations with different element names is rejected |
 | EF-X408 | EF convention/validation exceptions the base tests expect are not thrown |
 | EF-X409 | Many-to-many navigations (`[ForeignKey]` attribute shapes) cannot be determined (fixed for EF9 and later by #65; still pinned on EF8) |
@@ -213,7 +213,7 @@ These entries appear in `// Fails:` comments without an `EF-` or `CSHARP-` refer
 | EF-X101 | Entities added without an explicit key get `Id` 0 (no `int`/`long` key generation), so tracking/saving them collides on the same key |
 | EF-X102 | Relationship discovery between root entity types fails at model build (`Unable to determine the relationship represented by navigation`) |
 | EF-X103 | No value generator for `int`/`long`/enum/value-converted keys (`NotSupportedException` on `Add`) |
-| EF-X104 | Dependent key is null because the principal key (`string`/`Uri`/`Guid` wrapper) was not generated |
+| EF-X104 | No value is generated for the `Id` (`string`/`Uri`/`Guid` wrapper) of a dependent that is embedded |
 | EF-X105 | Bulk write fails with a duplicate `_id` when saving entities that rely on default `int` keys |
 | EF-X106 | Unique index build fails on null/missing values (`createIndexes` duplicate `null`). `NullKeysMongoFixture` relaxes the indexes (`RelaxNullableUniqueIndexes`, `RelaxUniqueForeignKeyIndexes`), so the `NullKeys` tests run (no test is tagged) |
 | EF-X107 | Entity types used by the test are missing from the model (`entity type '...' was not found`) |
@@ -587,10 +587,10 @@ The ModelBuilder test bases (`MongoModelBuilder{Generic,NonGeneric}Test`, EF9+) 
 Composite keys, shadow keys and field-backed keys configured by the relationship tests are rejected by `MongoModelValidator.ValidateEntityPrimaryKey` (`primary key property 'X' must be mapped to element '_id'`). 36 cases.
 
 ### EF-X406 — `HasData` on owned types fails seed validation
-12 cases in the `OwnedTypes` ModelBuilder tests: `The seed entity for entity type 'OrderDetails' cannot be added because no value was provided for the required property`.
+Fixed by #342. The property was the placeholder (`OrderId1`) that the key of an owned type was left on.
 
 ### EF-X407 — Owned type used from multiple navigations with different element names
-12 cases in the `OwnedTypes` ModelBuilder tests: `Owned entity type 'Order' is used in multiple navigations ('Customer.Orders#Order' and 'OrderDetails.Order#Order') with different BSON element ...` is thrown by `MongoModelValidator.ValidateOwnedTypeMappingConsistency`.
+`OwnedTypes` ModelBuilder tests: `Owned entity type 'Order' is used in multiple navigations ('Customer.Orders#Order' and 'OrderDetails.Order#Order') with different BSON element ...` is thrown by `MongoModelValidator.ValidateOwnedTypeMappingConsistency`. The cases where the names differed only because the key was left on a placeholder were fixed by #342.
 
 ### EF-X408 — Expected EF convention/validation exceptions are not thrown
 8 cases (e.g. `Navigation_to_shared_type_is_not_discovered_by_convention`): `Assert.Throws() Failure: No exception was thrown`. The base test expects model finalization to reject a shape that the provider accepts.
@@ -602,7 +602,7 @@ Composite keys, shadow keys and field-backed keys configured by the relationship
 `Properties_can_set_row_version` (2 cases): `NotSupportedException: Entity 'Quarks' has multiple properties 'Charm, Up' configured as row versions. Only one row version property per entity is supported.`
 
 ### EF-X411 — Model metadata differs from the relational baseline
-24 cases across `NonRelationship` and `OwnedTypes` ModelBuilder tests where a metadata assertion differs: owned-type key/name shapes (`Strings differ`, `Collections differ`, `Sequence contains ...`) and `ValueGenerated` (`Expected: OnAdd, Actual: Never`) for properties the relational providers default to generating.
+Cases across `NonRelationship` and `OwnedTypes` ModelBuilder tests where a metadata assertion differs: owned-type key/name shapes (`Strings differ`, `Collections differ`, `Sequence contains ...`) and `ValueGenerated` (`Expected: OnAdd, Actual: Never`) for properties the relational providers default to generating.
 
 ### EF-X412 — `CompiledModelTestBase`: unmapped CLR types are discovered as owned entity types
 `MongoCompiledModelTest.No_NativeAOT`, `BigModel` and `ComplexTypes` (3 tests). The base model has `IPAddress`, `PhysicalAddress` and similar properties that the relational providers map with value converters; the Mongo provider discovers them as owned entity types and the model build fails with `No suitable constructor was found for ...`. `SimpleModel` passes. The test project needed `<PreserveCompilationContext>true</PreserveCompilationContext>` and extra Roslyn references to the provider and driver assemblies for the generated model to compile.
@@ -758,9 +758,10 @@ navigations between root entity types that the provider's convention does not pi
 `The property 'Gumball.Id' does not have a value set and no value generator is available for properties of type 'int'`
 (`StoreGenerated`; also the `long`-to-`int`, enum, wrapped-int and composite-key-cycle tests, `CompositeKeyEndToEnd` on EF8).
 
-### EF-X104 — Dependent key is null because the principal key was not generated
-`Unable to track an entity of type 'UriDependentOptional' because its primary key property 'PrincipalId' is null` and the wrapped `string`/`Uri`/`Guid`
-variants (`StoreGenerated`, 4 tests).
+### EF-X104 — No value is generated for the `Id` of an embedded dependent
+The dependents of `UriPrincipal` and of the wrapped `string`/`Uri`/`Guid` principals (`StoreGenerated`, 4 tests) are only reached through navigations, so they
+are embedded. Their key is the principal's, and their `Id` is an ordinary property that stays null. Until #342 the tests failed earlier, with `Unable to track an
+entity of type ... because its primary key property ... is null`.
 
 ### EF-X105 — Duplicate `_id` bulk write
 `MongoBulkWriteException ... DuplicateKey ... dup key: { _id: 0 }` when several entities with default `int` keys are saved

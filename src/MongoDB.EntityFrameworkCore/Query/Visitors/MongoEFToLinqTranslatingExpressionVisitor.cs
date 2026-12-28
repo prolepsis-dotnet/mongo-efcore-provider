@@ -481,7 +481,7 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
                     {
                         var doc = source;
 
-                        var isCompositeKeyAccess = efProperty.IsPrimaryKey() && entityType.FindPrimaryKey()?.Properties.Count > 1;
+                        var isCompositeKeyAccess = efProperty.IsCompositeKeyPart();
                         if (isCompositeKeyAccess)
                         {
                             doc = MqlField(source, typeof(BsonValue), "_id", BsonValueSerializer.Instance);
@@ -539,8 +539,7 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
                      && !ReadStoredForm
                      && StoredValueConversion.RequiresConversion(convertedProperty)
                      && !_storedFormOperands.Contains(convertedMember)
-                     && !(convertedProperty.IsPrimaryKey() && convertedProperty.DeclaringType is IEntityType convertedEntity
-                         && convertedEntity.FindPrimaryKey()?.Properties.Count > 1):
+                     && !convertedProperty.IsCompositeKeyPart():
                 return StoredValueConversion.CreateConvertedField(
                     convertedProperty, Visit(convertedSource)!, MqlFieldMethodInfo).ConvertIfRequired(convertedMember.Type);
 
@@ -563,8 +562,7 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
                     {
                         var doc = memberSource;
 
-                        var isCompositeKeyAccess = memberProperty.IsPrimaryKey()
-                                                   && memberEntityType.FindPrimaryKey()?.Properties.Count > 1;
+                        var isCompositeKeyAccess = memberProperty.IsCompositeKeyPart();
                         if (isCompositeKeyAccess)
                         {
                             doc = MqlField(memberSource, typeof(BsonValue), "_id", BsonValueSerializer.Instance);
@@ -771,7 +769,7 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
         doc = Visit(source)!;
 
         // Composite keys are stored inside the _id document, so go via it as EF.Property access does.
-        if (property.IsPrimaryKey() && entityType!.FindPrimaryKey()?.Properties.Count > 1)
+        if (property.IsCompositeKeyPart())
         {
             var mqlFieldDoc = MqlFieldMethodInfo.MakeGenericMethod(doc.Type, typeof(BsonValue));
             doc = Expression.Call(null, mqlFieldDoc, doc, Expression.Constant("_id"),

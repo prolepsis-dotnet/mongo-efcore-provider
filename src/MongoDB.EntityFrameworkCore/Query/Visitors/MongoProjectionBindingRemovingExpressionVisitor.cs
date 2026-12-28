@@ -930,16 +930,23 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             if (entityType == _rootEntityType)
             {
                 // Nested under the ShadowField wrapper: a two-segment path (CreateGetElementValue would treat it as one key).
-                string[] sentinelPath =
+                List<string> sentinelPath =
                 [
                     MongoReplaceRootStage.ShadowField,
                     property.IsOwnedTypeOrdinalKey()
                         ? MongoReplaceRootStage.OrdinalField
                         : MongoReplaceRootStage.OwnerKeyField
                 ];
+
+                // The owner key is the owner's whole _id, which is a document when the key has several properties.
+                if (property.FindFirstPrincipal() is { } ownerKeyPart && ownerKeyPart.IsCompositeKeyPart())
+                {
+                    sentinelPath.Add(ownerKeyPart.GetElementName());
+                }
+
                 // includeArrayIndex writes the ordinal as a BSON int64; read the owner key at its own CLR type.
                 var readClrType = property.IsOwnedTypeOrdinalKey() ? typeof(long) : property.ClrType;
-                Expression read = BsonBinding.CreateGetElementValueAtPath(DocParameter, sentinelPath, readClrType);
+                Expression read = BsonBinding.CreateGetElementValueAtPath(DocParameter, sentinelPath.ToArray(), readClrType);
                 if (readClrType != property.ClrType)
                 {
                     read = Expression.Convert(read, property.ClrType);
@@ -994,14 +1001,25 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                 }
             }
 
-            return Expression.Default(type);
+            // There is no owner to take the key from.
+            if (!property.IsStoredOwnedTypeKey())
+            {
+                return Expression.Default(type);
+            }
         }
 
-        return Expression.Convert(
+        return CreateGetStoredValueExpression(docExpression, property, type);
+    }
+
+    /// <summary>
+    /// Reads the property from its own element, also if it is a key of an owned type that is stored
+    /// (<see cref="MongoPropertyExtensions.IsStoredOwnedTypeKey"/>) and that an entity takes from its owner.
+    /// </summary>
+    protected Expression CreateGetStoredValueExpression(Expression docExpression, IProperty property, Type type)
+        => Expression.Convert(
             CreateGetValueExpression(docExpression, property.Name, !type.IsNullableType(), type, property.DeclaringType,
                 property.GetTypeMapping()),
             type);
-    }
 
     /// <summary>
     /// Whether an <see cref="ObjectAccessExpression"/> refers to a cross-collection Include result

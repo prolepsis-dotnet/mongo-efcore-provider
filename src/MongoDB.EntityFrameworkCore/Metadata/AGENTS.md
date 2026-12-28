@@ -24,6 +24,17 @@ Query/Storage/Serializers/ValueGeneration; fluent entry points to `Extensions/`.
   Removing one silently lets the attribute through.
 - **Owned-collection ordinal keys**: `PrimaryKeyDiscoveryConvention` synthesizes an ordinal `Id`; a user who
   configures a PK there takes over that responsibility.
+- **The key of an owned type follows its foreign key** (#342): EF Core gives the ownership a placeholder foreign key first and the
+  real one when the owner's key or a foreign key property (`Line.OrderId`) is found, so `OwnedTypeKeyConvention` makes the key again when
+  the model is finalized. A key left on the placeholder is 0 for every owner: the second owned entity loaded is dropped, and the next
+  save erases it. Do not do this earlier: a type can be owned for a part of model building only (`OwnedTypeDemotion`), and changing its
+  key in that time made a required relationship optional. An owned type with a collection of its own (`DbSet`) keeps its `_id` key. The
+  foreign keys it touches are pinned, or EF Core would look for better ones afterwards and could take the user's own `Item.LineOrderId`.
+- **`Mongo:StoredOwnedTypeKey` marks a foreign key property (`Line.OrderId`, shadow `SeatRow`) that became part of an owned key
+  that way.** Key properties of an owned type have the element name `""` and are not stored; a marked one is stored under its own
+  name, as before #342, because indexes in the database and queries use it (a unique index on a field that is no longer written
+  breaks inserts). Entities get its value from the owner, queries read the stored one. Only a key chosen by convention has marks. A
+  key part is under `_id` only if `IsCompositeKeyPart()`, which a marked one is not.
 - **Complex properties reuse `Mongo:ElementName`** (no new key); read it only through
   `MongoStructuralMemberExtensions.GetElementName(IReadOnlyComplexProperty)`. Naming conventions implement
   `IComplexPropertyAddedConvention` and set the name through the builder (`propertyBuilder.HasAnnotation(...,

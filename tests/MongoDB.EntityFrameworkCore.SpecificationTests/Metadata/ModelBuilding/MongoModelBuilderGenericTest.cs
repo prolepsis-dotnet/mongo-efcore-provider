@@ -92,79 +92,37 @@ public class MongoModelBuilderGenericTest : MongoModelBuilderTest
 #if EF10 || EF11
         public override void Can_call_Property_on_a_field()
         {
-#if EF10 || EF11
-            // Fails: Model builder fixture reuses one owned type under several navigations #35
-            global::MongoDB.EntityFrameworkCore.SpecificationTests.Query.MongoSpecTestHelpers.AssertKnownGap(() => base.Can_call_Property_on_a_field());
-#else
             base.Can_call_Property_on_a_field();
-        
-#endif
         }
 
         public override void Can_ignore_a_field()
         {
-#if EF10 || EF11
-            // Fails: Model builder fixture reuses one owned type under several navigations #35
-            global::MongoDB.EntityFrameworkCore.SpecificationTests.Query.MongoSpecTestHelpers.AssertKnownGap(() => base.Can_ignore_a_field());
-#else
             base.Can_ignore_a_field();
-        
-#endif
         }
 
         public override void IEnumerable_properties_with_value_converter_set_are_not_discovered_as_complex_properties()
         {
-#if EF10 || EF11
-            // Fails: Model builder fixture reuses one owned type under several navigations #35
-            global::MongoDB.EntityFrameworkCore.SpecificationTests.Query.MongoSpecTestHelpers.AssertKnownGap(() => base.IEnumerable_properties_with_value_converter_set_are_not_discovered_as_complex_properties());
-#else
             base.IEnumerable_properties_with_value_converter_set_are_not_discovered_as_complex_properties();
-        
-#endif
         }
 
         public override void Properties_can_be_ignored()
         {
-#if EF10 || EF11
-            // Fails: Model builder fixture reuses one owned type under several navigations #35
-            global::MongoDB.EntityFrameworkCore.SpecificationTests.Query.MongoSpecTestHelpers.AssertKnownGap(() => base.Properties_can_be_ignored());
-#else
             base.Properties_can_be_ignored();
-        
-#endif
         }
 
         public override void Properties_can_have_field_set()
         {
-#if EF10 || EF11
-            // Fails: Model builder fixture reuses one owned type under several navigations #35
-            global::MongoDB.EntityFrameworkCore.SpecificationTests.Query.MongoSpecTestHelpers.AssertKnownGap(() => base.Properties_can_have_field_set());
-#else
             base.Properties_can_have_field_set();
-        
-#endif
         }
 
         public override void Properties_can_have_value_converter_configured_by_type()
         {
-#if EF10 || EF11
-            // Fails: Model builder fixture reuses one owned type under several navigations #35
-            global::MongoDB.EntityFrameworkCore.SpecificationTests.Query.MongoSpecTestHelpers.AssertKnownGap(() => base.Properties_can_have_value_converter_configured_by_type());
-#else
             base.Properties_can_have_value_converter_configured_by_type();
-        
-#endif
         }
 
         public override void Value_converter_type_is_checked()
         {
-#if EF10 || EF11
-            // Fails: Model builder fixture reuses one owned type under several navigations #35
-            global::MongoDB.EntityFrameworkCore.SpecificationTests.Query.MongoSpecTestHelpers.AssertKnownGap(() => base.Value_converter_type_is_checked());
-#else
             base.Value_converter_type_is_checked();
-        
-#endif
         }
 #else
         public override void Can_add_shadow_primitive_collections_when_they_have_been_ignored()
@@ -342,35 +300,17 @@ public class MongoModelBuilderGenericTest : MongoModelBuilderTest
 
         public override void Properties_can_be_ignored()
         {
-#if EF10 || EF11
-            // Fails: Model builder fixture reuses one owned type under several navigations #35
-            global::MongoDB.EntityFrameworkCore.SpecificationTests.Query.MongoSpecTestHelpers.AssertKnownGap(() => base.Properties_can_be_ignored());
-#else
             base.Properties_can_be_ignored();
-        
-#endif
         }
 
         public override void Properties_can_have_field_set()
         {
-#if EF10 || EF11
-            // Fails: Model builder fixture reuses one owned type under several navigations #35
-            global::MongoDB.EntityFrameworkCore.SpecificationTests.Query.MongoSpecTestHelpers.AssertKnownGap(() => base.Properties_can_have_field_set());
-#else
             base.Properties_can_have_field_set();
-        
-#endif
         }
 
         public override void Value_converter_type_is_checked()
         {
-#if EF10 || EF11
-            // Fails: Model builder fixture reuses one owned type under several navigations #35
-            global::MongoDB.EntityFrameworkCore.SpecificationTests.Query.MongoSpecTestHelpers.AssertKnownGap(() => base.Value_converter_type_is_checked());
-#else
             base.Value_converter_type_is_checked();
-        
-#endif
         }
     }
 #endif
