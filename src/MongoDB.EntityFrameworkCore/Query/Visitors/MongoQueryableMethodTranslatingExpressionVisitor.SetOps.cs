@@ -498,7 +498,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
 
     // The entity field whose stored value a projected operand's alias carries: the projected field itself, or, for a
     // projected Distinct/GroupBy operand, the key part its flattened "_id.<alias>" (or single-key "_id") reads.
-    private static MongoFieldExpression? StoredField(MongoSelectDefinition select, MongoExpression value)
+    internal static MongoFieldExpression? StoredField(MongoSelectDefinition select, MongoExpression value)
         => value switch
         {
             MongoFieldExpression field => field,

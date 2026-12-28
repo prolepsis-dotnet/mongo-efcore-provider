@@ -690,14 +690,8 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
     // spelling, through embedded owned references) over an entity shaper; null otherwise.
     private static IComplexType? ResolveComplexHopType(Expression source)
     {
-        source = source.RemoveConvert();
-
         // `x.Pin.Value.Inner`: an optional struct's members are those of its stored value.
-        if (source is MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: { } nullable } && nullable.Type.IsNullableValueType())
-        {
-            source = nullable.RemoveConvert();
-        }
-
+        source = source.RemoveConvert().RemoveNullableValue().RemoveConvert();
         var (owner, name) = source switch
         {
             MemberExpression { Expression: { } memberOwner } member => (memberOwner, member.Member.Name),

@@ -386,7 +386,7 @@ internal sealed partial class MongoExpressionTranslator
             {
                 var members = TryBuildMemberEquality(complexProperty.ComplexType, path, mayBeAbsent, runtime);
                 if (members is null)
-                    return null;
+                    return runtime.Getters.Count == 0 ? IsNullLikeParameter(complexProperty, path, runtime.ParameterName) : null;
 
                 // Which branch applies is known only per execution: (value is null AND stored is null/missing) OR
                 // (value is not null AND the value is present with matching members).
@@ -422,6 +422,26 @@ internal sealed partial class MongoExpressionTranslator
             default:
                 return null;
         }
+    }
+
+    /// <summary>
+    /// The equality with a variable of a value that has a member that can't be compared (a collection). The answer is known only if
+    /// the variable is null, as <c>c.Address == null</c>; the execution is refused if it isn't.
+    /// </summary>
+    private static EqualityPair IsNullLikeParameter(IComplexProperty complexProperty, string path, string parameterName)
+    {
+        var name = $"{complexProperty.DeclaringType.DisplayName()}.{complexProperty.Name}";
+        var typeName = complexProperty.ComplexType.DisplayName();
+        // True, or the evaluation throws, so it is a condition of both forms.
+        var parameterIsNull = new MongoParameterExpression(
+            NextComplexParameterName(), forSerialization: null, valueType: typeof(bool),
+            runtimeEvaluator: values => values[parameterName] is null
+                ? true
+                : throw new NativeTranslationNotSupportedException(ComplexTypeRefusals.ComparedWithNullOnly(name, typeName)));
+        var isNull = IsNullValue(complexProperty, path);
+        return new EqualityPair(
+            new MongoBinaryExpression(MongoBinaryOperator.AndAlso, parameterIsNull, isNull.Equal),
+            new MongoBinaryExpression(MongoBinaryOperator.AndAlso, parameterIsNull, isNull.NotEqual));
     }
 
     // A constant-false predicate and its complement, for a side that is never absent. Simplified away below.

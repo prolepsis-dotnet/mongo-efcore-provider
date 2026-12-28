@@ -1368,12 +1368,12 @@ internal static partial class MongoAggregationExpressionRenderer
     }
 
     private static int OptionalComplexAncestorCount(MongoExpression node)
-    {
-        if (node is not MongoFieldExpression field)
-            return 0;
+        => node is MongoFieldExpression field ? OptionalComplexAncestorCount(field.Property) : 0;
 
+    internal static int OptionalComplexAncestorCount(Microsoft.EntityFrameworkCore.Metadata.IProperty property)
+    {
         var count = 0;
-        var type = field.Property.DeclaringType;
+        var type = property.DeclaringType;
         while (type is Microsoft.EntityFrameworkCore.Metadata.IComplexType complexType)
         {
             if (complexType.ComplexProperty.IsOptional())

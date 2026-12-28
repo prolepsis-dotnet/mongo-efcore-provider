@@ -567,7 +567,7 @@ internal sealed class StoredFormRefusals(IModel model, bool readStoredForm)
     {
         string hopName;
         Expression hopOwner;
-        switch (StripConverts(expression))
+        switch (StripConverts(expression).RemoveNullableValue())
         {
             case ComplexCollectionElementExpression element:
                 return element.ElementTypes;

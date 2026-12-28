@@ -386,7 +386,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             while (current.TryGetMemberOrEFProperty(out var receiver, out var name))
             {
                 names.Insert(0, name);
-                current = receiver.RemoveConvert()!;
+                current = receiver.RemoveConvert()!.RemoveNullableValue();
             }
 
             if (names.Count < 2 || current is not ParameterExpression parameter || !parameters.Contains(parameter))
