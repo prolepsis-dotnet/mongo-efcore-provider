@@ -524,8 +524,9 @@ internal sealed class MongoSelectLowerer
                     stages.Add(new MongoUnsetStage([exclude]));
                 }
 
-                stages.Add(new MongoGroupByRootStage());
-                stages.Add(new MongoReplaceRootStage("_id", mergeOwnerKeySentinels: false));
+                stages.Add(new MongoGroupByRootStage(distinctOp.By));
+                stages.Add(
+                    new MongoReplaceRootStage(distinctOp.By is null ? "_id" : MongoGroupByRootStage.FirstField, mergeOwnerKeySentinels: false));
                 continue;
             }
 

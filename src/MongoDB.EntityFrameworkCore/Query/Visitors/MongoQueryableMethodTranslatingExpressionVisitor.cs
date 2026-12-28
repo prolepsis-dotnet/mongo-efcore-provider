@@ -227,6 +227,9 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         if (!AllowedQueryableExtensions.Contains(method.DeclaringType) && !IsEf8Ef9LeftJoinShim(method))
             return QueryCompilationContext.NotTranslatedExpression;
 
+        if (OwnedDistinctRewriter.IsDistinctBy(methodCallExpression))
+            return TranslateDistinctBy(methodCallExpression);
+
         var source = Visit(methodCallExpression.Arguments[0]);
         if (source is ShapedQueryExpression shapedQueryExpression)
         {
@@ -1822,10 +1825,112 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             return null;
 
         var mongoQ = (MongoQueryExpression)source.QueryExpression;
+        // OwnedDistinctRewriter left it: the driver would return null for the objects.
+        mongoQ.Select.HasDistinctOfOwnedValues |= mongoQ.Select.Projection.Any(p => p.Expression is MongoElementRefExpression { OwnedValue: not null });
         if (!NativeGroupByBinder.TryBindDistinctFromProjection(mongoQ) && !TryBindWholeEntityDistinct(mongoQ))
             mongoQ.Select.MarkNotNativelyRepresentable(
                     "'Distinct' can't be applied to these values.");
         return source; // shaper unchanged: either path leaves the existing shaper (projection or entity) valid
+    }
+
+    // A Distinct over whole owned objects, as OwnedDistinctRewriter writes it. They are value objects: equal by their mapped members, whatever else is
+    // stored (#407). The rows stay the documents that hold them, so what follows translates as over any other query of these entities.
+    private Expression TranslateDistinctBy(MethodCallExpression call)
+    {
+        if (Visit(call.Arguments[0]) is not ShapedQueryExpression source)
+            return QueryCompilationContext.NotTranslatedExpression;
+
+        var mongoQ = (MongoQueryExpression)source.QueryExpression;
+        mongoQ.Select.HasDistinctOfOwnedValues = true;
+        if (TryGetDistinctValues(mongoQ, call.Arguments[1].UnwrapLambdaFromQuote()) is { } values)
+        {
+            if (mongoQ.IsJoinQuery)
+                mongoQ.Select.AppendPostJoinDistinct(new MongoDistinctOp(By: values));
+            else
+                mongoQ.Select.AppendDistinct(values);
+        }
+        else
+        {
+            mongoQ.Select.MarkNotNativelyRepresentable("'Distinct' can't be applied to these values.");
+        }
+
+        mongoQ.CapturedExpression = _finalExpression;
+        return source;
+    }
+
+    // What the server compares for `selector`, or null if it can't.
+    private static IReadOnlyList<MongoProjection>? TryGetDistinctValues(MongoQueryExpression mongoQ, LambdaExpression selector)
+    {
+        var select = mongoQ.Select;
+        if (select.Projection.Count > 0 || select.Grouping != null || select.Cardinality != null || select.PendingGroupKey != null)
+            return null;
+
+        // Of a join only the entity that the query started with (OwnedDistinctRewriter selects it), and no paging that would run after the Distinct (see
+        // TryBindWholeEntityDistinct).
+        if (mongoQ.IsJoinQuery
+            && (!select.HasConfirmedJoinLookup || select.HasBareJoinInnerEntityLeaf || select.PostLookupPagingOps.Count > 0))
+            return null;
+
+        List<MongoProjection> values;
+        if (select.UnwindSources.Count > 0)
+        {
+            // The elements of a SelectMany.
+            if (select.SetOperation != null
+                || TryGetWholeEntityScope(selector, select.UnwindSources.Count) is not { } scope
+                || scope == 0
+                || select.UnwindSources[scope - 1] is not { Kind: MongoUnwindSourceKind.Owned } element)
+                return null;
+
+            values =
+            [
+                new MongoProjection(
+                    element.InnerScopePath,
+                    new MongoElementRefExpression(
+                        element.InnerScopePath, element.InnerEntityType.ClrType,
+                        ownedValue: new MongoOwnedValue(element.InnerEntityType, IsCollection: false)))
+            ];
+        }
+        else
+        {
+            // The projection that a Select would make of the documents.
+            var projected = new MongoQueryExpression(mongoQ.CollectionExpression.EntityType);
+            if (!NativeProjectionBinder.TryPopulateNativeProjection(projected, selector)
+                || projected.Lookups.Count > 0
+                // The client would make other values of what the server compares.
+                || projected.Select.HasStringSequenceProjectionLeaf
+                || projected.Select.HasClientCaseMappingProjectionLeaf
+                || projected.Select.HasClientEvaluatedProjectionLeaf
+                || projected.Select.HasClientWrappedWholeEntityShaper
+                || projected.Select.HasComplexValueProjectionLeaf)
+                return null;
+
+            values = [];
+            foreach (var projection in projected.Select.Projection)
+            {
+                // A value inside an owned object that is there too adds nothing.
+                if (projection.IsOwnerKey || projection.InsideProjectedDocument)
+                    continue;
+
+                // An entity is equal to itself, by its key.
+                if (MongoElementRefExpression.IsWholeRootDocument(projection.Expression))
+                {
+                    values.Add(new MongoProjection(projection.Alias, new MongoElementRefExpression("_id", projection.Expression.Type)));
+                    continue;
+                }
+
+                // Another list or document, such as a list that the client makes from the stored one.
+                if (projection.Expression is MongoElementRefExpression { OwnedValue: null } || MongoExpressionTranslator.MixesCharForms(projection.Expression))
+                    return null;
+
+                values.Add(projection);
+            }
+        }
+
+        return values.Exists(
+            value => value.Expression is MongoElementRefExpression { OwnedValue: { } owned, Path: var path }
+                     && MongoAggregationExpressionRenderer.TryRenderOwnedContents(owned, path) is null)
+            ? null
+            : values;
     }
 
     // The shaper chooses the entity (`x.Parent ?? x.Node`), so the rows on the server still hold all of them. `Distinct` or a set operation there, or

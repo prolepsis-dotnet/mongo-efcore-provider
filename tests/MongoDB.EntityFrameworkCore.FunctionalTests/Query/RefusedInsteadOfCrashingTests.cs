@@ -122,12 +122,17 @@ public class RefusedInsteadOfCrashingTests(RefusedInsteadOfCrashingTests.Fixture
             },
             ["1:2:S2:1:S1", "2:1:S1:2:S2"]);
 
-    [Theory, InlineData(MongoQueryProvider.NativeOnly), InlineData(MongoQueryProvider.Native)]
-    public void Embedded_object_of_distinct_embedded_objects(MongoQueryProvider mode)
-        => AssertRefused(
-            mode,
-            orders => orders.OrderBy(o => o.Id).Select(o => o.Address).Take(10).Distinct().Select(a => a.Street),
-            "read from the result of a subquery");
+    // Refused after #409, and translated since #252.
+    [Fact]
+    public void Embedded_object_of_distinct_embedded_objects()
+        => NativeModeAssert.NativeAndExpected(
+            mode =>
+            {
+                using var db = fixture.CreateContext(mode);
+                return db.Set<Order>().AsNoTracking().OrderBy(o => o.Id).Select(o => o.Address).Take(10).Distinct().Select(a => a.Street)
+                    .ToList().Select(s => s.Name).Order().ToList();
+            },
+            ["S1", "S2", "S9"]);
 
     [Theory, InlineData(MongoQueryProvider.NativeOnly), InlineData(MongoQueryProvider.Native)]
     public void Collection_nested_in_a_projected_collection(MongoQueryProvider mode)

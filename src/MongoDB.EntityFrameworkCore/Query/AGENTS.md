@@ -228,7 +228,8 @@ Scope, joins, grouping:
     driver runs the join itself, so the compile step gives the bridge the joined collection as a join source instead. `DriverLinq` still takes
     `TranslateJoinCore`.
   - The whole element can be any source, not only the last (`join p in products .. select i`): ask `WholeElementSource`, not `UnwindSource`.
-  - Whole-element `Distinct` is a no-op, because each row is an element of its own; not after a join, which can repeat a document.
+  - Whole-element `Distinct` over a referenced collection is a no-op, because each row is a document of its own; not after a join, which can repeat one. Over an
+    owned collection it compares contents (`OwnedDistinctRewriter`, below).
   - A `GroupBy` of the rows is one over a join scope (below), with the scope of the rows as `GroupByJoinScope`. The joins among the sources are not confirmed.
   - A `Select` in the collection selector (`SelectMany(o => o.Items.Select(i => ..))`) is moved to the result selector before navigation expansion
     (`InnerSelectHoistingVisitor`), with a `Where` after it, so there is one form to translate.
@@ -1115,7 +1116,18 @@ Shapers and projections:
     where LINQ to objects compares instances or a relational provider includes the key. A synthesized key never counts; a key property the user declared
     does, unless it isn't stored (an `int` that takes the place of the position, `IsOwnedTypeKey`). Never compare the stored documents: an unmapped element, their order, or missing instead
     of null would count (`RenderSetOperand` rebuilds each one from its mapped members). A required property stays missing or null as stored, because the two are read differently.
-    After it, whether a member was stored can't be asked (`MongoArrayElementInfo.IsRebuilt`, `Mql.Exists`). Not there yet: `SelectMany(..).Distinct()` over owned objects keeps every row.
+    After it, whether a member was stored can't be asked (`MongoArrayElementInfo.IsRebuilt`, `Mql.Exists`).
+  - **A `Distinct` whose rows hold whole owned objects** (#252; `Select(o => new { o.Title, o.Address }).Distinct()`, a DTO, the elements of a `SelectMany`) is moved
+    ahead of its `Select` after navigation expansion (`OwnedDistinctRewriter`): `DistinctBy(s).Where(p of s).Select(f of s)`. `MongoDistinctOp.By` groups by the values
+    that `s` reads and keeps the first document of each group, so whatever follows is an operator over an ordinary entity query and needs no arm of its own.
+    - Every operator with a lambda over the rows must be composed with `s` or refused there (`VisitMethodCall`). One left on top of the `Select` finds the members of
+      the rows by name in the entity below it, and answers with other values. `GroupBy`, joins, `SelectMany` and set operations are refused.
+    - `s` is bound in a scratch `MongoQueryExpression` to find the values (`TryGetDistinctValues`). One that the client would change afterwards declines.
+    - Navigation expansion leaves out the includes of an entity's or owned object's own owned types where it doesn't recognize the object after a `Distinct`; the
+      rewriter adds them wherever the result reads a whole one (`IncludeAdder`). Without them the result holds nulls.
+    - A filter or sort on a navigation makes the rows a join's. If `s` reads only the entity the query started with, `Select(ti => ti.Outer)` goes in first. Refused: values
+      of a joined entity, and paging deferred past the joins.
+    - The fallback would return null for the objects, so such a query never falls back (`HasDistinctOfOwnedValues`).
   - **`Distinct` and the set operators have no order**, so nothing positional composes after them (`MongoArrayExpression.IsOrdered`); a sort restores one.
   - **A set operator compares stored forms**, an embedded object by its mapped members, so both arrays must be stored alike (`AreStoredAlike`). A list from the query is
     serialized with the stored array's item serializer, so translate the stored side first.

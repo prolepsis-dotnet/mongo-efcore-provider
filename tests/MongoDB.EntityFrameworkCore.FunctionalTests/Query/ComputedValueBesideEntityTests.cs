@@ -258,8 +258,18 @@ public class ComputedValueBesideEntityTests(TemporaryDatabaseFixture database) :
 
         Assert.Throws<NativeTranslationNotSupportedException>(() => orders.Select(o => new { o.Lines, N = o.Lines.Count }).ToList());
         Assert.Throws<NativeTranslationNotSupportedException>(() => orders.Select(o => new { o.Ship, Twice = o.Total * 2 }).ToList());
-        Assert.Throws<NativeTranslationNotSupportedException>(
-            () => db.Orders.Where(o => o.Id < 4).Select(o => new { o.Lines, N = o.Lines.Count }).Distinct().ToList());
+    }
+
+    [Fact]
+    public void A_computed_value_beside_an_owned_list_can_be_distinct()
+    {
+        using var db = Create(MongoQueryProvider.NativeOnly, Seed(), QueryTrackingBehavior.NoTracking);
+
+        // Orders 3, 4 and 5 have no lines.
+        var rows = db.Orders.Select(o => new { o.Lines, N = o.Lines.Count }).Distinct().ToList();
+
+        Assert.Equal(["", "a2,b3", "c4"], rows.Select(r => string.Join(",", r.Lines.Select(l => l.Code + l.Count))).Order());
+        Assert.All(rows, r => Assert.Equal(r.Lines.Count, r.N));
     }
 
     private Db Create(MongoQueryProvider mode, string suffix, QueryTrackingBehavior tracking = QueryTrackingBehavior.TrackAll)
