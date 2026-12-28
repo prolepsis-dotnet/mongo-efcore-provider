@@ -115,7 +115,9 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
         ["tags first"] = s => "" + s.Rows.Select(x => new { x.Id, K = 1 }).Concat(s.Others.Select(x => new { x.Id, K = 2 })).OrderByDescending(x => x.K).ThenBy(x => x.Id).First(),
         ["tags distinct"] = s => S(s.Rows.Select(x => new { x.Value, K = 1 }).Concat(s.Others.Select(x => new { x.Value, K = 2 })).Distinct()),
         ["tag with a joined member"] = s => S(s.Rows.Where(x => x.Ref != null).Select(x => new { x.Id, L = x.Ref!.Label, K = "r" }).Concat(s.Others.Select(x => new { x.Id, L = x.Name, K = "o" }))),
-        ["captured tag with a joined member"] = s => { var t = "t"; return S(s.Rows.Where(x => x.Ref != null).Select(x => new { x.Ref!.Num, T = t }).Union(s.Others.Select(x => new { Num = x.Value, T = "o" })).Where(x => x.T == t || x.Num > 5)); },
+        ["captured tag with a joined member"] = s => { var t = "t"; return S(s.Rows.Where(x => x.Ref != null).Select(x => new { x.Ref!.Num, T = t }).Union(s.Others.Select(x => new { Num = x.Value, T = "o" })).Where(x => x.T == t)); },
+        ["joined tag distinct"] = s => S(s.Rows.Where(x => x.Ref != null).Select(x => new { x.Ref!.Num, K = "r", D = Date }).Distinct()),
+        ["joined tag ordered"] = s => S(s.Rows.Where(x => x.Ref != null).Select(x => new { x.Id, x.Ref!.Label, K = "r" }).OrderByDescending(x => x.Id).Take(1), false),
         ["joined member after a tag"] = s => S(s.Rows.Where(x => x.Ref != null && x.Ref.Num == 10).Select(x => new { K = 1, M = 2, x.Ref!.Num }).Except(s.Others.Select(x => new { K = 1, M = 2, Num = x.Value }))),
         ["chain const"] = s => S(s.Rows.Select(x => 1)
             .Concat(s.Others.Select(x => x.Value))

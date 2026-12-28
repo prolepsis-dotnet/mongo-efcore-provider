@@ -241,6 +241,7 @@ internal static class NativeJoinScopeProjectionBinder
                 continue;
             }
 
+            // A constant or captured value stays with the shaper; a set operation projects it after all (ProjectJoinedConstants).
             MongoExpression? computedLeaf;
             if (scope.Levels.Count > 1)
             {
@@ -258,7 +259,7 @@ internal static class NativeJoinScopeProjectionBinder
                 if (!NativeJoinScopeTranslator.TryTranslateSingleScope(scope, rootParam, leafBody, valueMode: true, out computedLeaf)
                     && !TryTranslateJoinedValue(mongoQ, rootParam, leafBody, out computedLeaf))
                 {
-                    if (TryStageClientMember(mongoQ, scope, rootParam, alias, leafBody, staged, seenAliases, clientMembers))
+                    if (TryStageClientMember(mongoQ, scope, rootParam, alias, leafBody, staged, seenAliases, clientMembers, allowRowIndependent: true))
                     {
                         continue;
                     }
@@ -271,7 +272,7 @@ internal static class NativeJoinScopeProjectionBinder
                      || (!NativeJoinScopeTranslator.TryTranslateValue(scope, rootParam, leafBody, out computedLeaf)
                          && !TryTranslateJoinedValue(mongoQ, rootParam, leafBody, out computedLeaf)))
             {
-                if (TryStageClientMember(mongoQ, scope, rootParam, alias, leafBody, staged, seenAliases, clientMembers))
+                if (TryStageClientMember(mongoQ, scope, rootParam, alias, leafBody, staged, seenAliases, clientMembers, allowRowIndependent: true))
                 {
                     continue;
                 }
