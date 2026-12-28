@@ -127,8 +127,9 @@ internal static class StreamingEligibility
         return true;
     }
 
-    // A discriminated hierarchy whose derived types add properties and owned navigations. Two derived types (or a derived type and the root) that
-    // store an owned navigation under one element name would make the fill loop's dispatch ambiguous, so they are not read by one plan.
+    // A discriminated hierarchy whose derived types add properties and owned navigations. An element name that one type uses for an owned navigation
+    // and another for an owned navigation or a property would make the fill loop's dispatch ambiguous, so they are not read by one plan. Properties
+    // that share a name are left to the rewriter, which reads them once if they are stored alike.
     private static bool IsReadableHierarchy(IEntityType entityType)
         => entityType.FindDiscriminatorProperty() != null
            && entityType.GetDerivedTypes().All(
@@ -137,7 +138,9 @@ internal static class StreamingEligibility
 
     private static bool HasDistinctOwnedElementNames(IEntityType entityType)
     {
-        var seen = new HashSet<string>();
+        var seen = entityType.GetProperties().Concat(entityType.GetDerivedTypes().SelectMany(t => t.GetDeclaredProperties()))
+            .Select(p => p.GetElementName())
+            .ToHashSet();
         return entityType.GetNavigations().Concat(entityType.GetDerivedTypes().SelectMany(t => t.GetDeclaredNavigations()))
             .Where(n => n.TargetEntityType.IsOwned())
             .All(n => n.TargetEntityType.GetContainingElementName() is not { } name || seen.Add(name));
