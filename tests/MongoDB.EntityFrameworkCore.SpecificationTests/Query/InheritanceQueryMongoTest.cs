@@ -574,8 +574,8 @@ Animals.{ "$match" : { "_t" : { "$eq" : "Kiwi" } } }, { "$sort" : { "Name" : 1 }
 
     public override async Task Is_operator_on_result_of_FirstOrDefault(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Is_operator_on_result_of_FirstOrDefault(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Is_operator_on_result_of_FirstOrDefault(async));
     }
 
     public override async Task Selecting_only_base_properties_on_base_type(bool async)
@@ -771,7 +771,7 @@ Animals.{ "$match" : { "_t" : { "$eq" : "Kiwi" } } }, { "$sort" : { "Name" : 1 }
         public override async LifetimeTask InitializeAsync()
         {
             var server = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(server, pinDefaultQueryProvider: true);
+            _testStoreFactory = new MongoTestStoreFactory(server);
 
             await base.InitializeAsync();
         }

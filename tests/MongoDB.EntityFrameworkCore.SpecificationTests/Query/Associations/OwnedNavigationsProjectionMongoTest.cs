@@ -69,9 +69,12 @@ public class OwnedNavigationsProjectionMongoTest(OwnedNavigationsMongoFixture fi
                 () => base.Select_required_associate_via_optional_navigation(queryTrackingBehavior), "without a corresponding owner")
             : base.Select_required_associate_via_optional_navigation(queryTrackingBehavior);
 
-    // Fails: Different exception type than the relational providers throw (NullReference / ExpressionNotSupported / NotSupported) EF-X853
+    // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
     public override Task Select_unmapped_associate_scalar_property(QueryTrackingBehavior queryTrackingBehavior)
-        => SpecFails.ThrowsAsync(() => base.Select_unmapped_associate_scalar_property(queryTrackingBehavior));
+        => queryTrackingBehavior == QueryTrackingBehavior.TrackAll
+            ? SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(
+                () => base.Select_unmapped_associate_scalar_property(queryTrackingBehavior), "NativeTranslationNotSupportedException")
+            : SpecFails.TranslationFailedAsync(() => base.Select_unmapped_associate_scalar_property(queryTrackingBehavior));
 
     public override async Task Select_untranslatable_method_on_associate_scalar_property(QueryTrackingBehavior queryTrackingBehavior)
     {

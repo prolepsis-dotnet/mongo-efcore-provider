@@ -45,14 +45,10 @@ public class MongoBasicTypesQueryFixture : BasicTypesQueryFixtureBase
     public override async LifetimeTask InitializeAsync()
     {
         TestServer = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-        _testStoreFactory = new MongoTestStoreFactory(TestServer, PinDefaultQueryProvider);
+        _testStoreFactory = new MongoTestStoreFactory(TestServer);
 
         await base.InitializeAsync();
     }
-
-    /// <summary>True to run this fixture's contexts in the default query provider whatever <c>MONGODB_EF_QUERY_PROVIDER</c> says.</summary>
-    protected virtual bool PinDefaultQueryProvider
-        => false;
 
     protected override bool UsePooling
         => false;
