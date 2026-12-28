@@ -570,10 +570,19 @@ public class MongoDatabaseWrapper : Database
     }
 
     /// <summary>
-    /// Adds any entries that were promoted to Modified during save preparation
-    /// (root entity promotion and FK cascade from ordinal key reassignment)
+    /// Adds any entries that were changed during save preparation (root entity promotion and ordinal key reassignment)
     /// into the entries list so EF Core's AcceptAllChanges will reset them after save.
     /// </summary>
+    /// <remarks>
+    /// Reassigning the ordinal of an item leaves three kinds of entries that EF Core did not ask to save:
+    /// <list type="bullet">
+    /// <item>What the item owns is Modified, as its foreign key changed.</item>
+    /// <item>The item itself can still be Unchanged. Its new ordinal is only store-generated until it is accepted, and an object assigned
+    /// to the item later would get it as such, and lose it when it is saved.</item>
+    /// <item>An owned object that was replaced is Deleted. EF Core accepts it with the new one, which has the same key, but not after the
+    /// key of the new one has changed. It would then be saved again, with its document.</item>
+    /// </list>
+    /// </remarks>
     private static void AddEntriesPromotedDuringSave(IList<IUpdateEntry> entries)
     {
         if (entries.Count == 0) return;
@@ -581,13 +590,22 @@ public class MongoDatabaseWrapper : Database
         var existingEntries = new HashSet<IUpdateEntry>(entries);
         var stateManager = ((InternalEntityEntry)entries[0]).StateManager;
 
-        foreach (var entry in stateManager.GetEntriesForState(modified: true))
+        foreach (var entry in stateManager.GetEntriesForState(modified: true, deleted: true, unchanged: true))
         {
-            if (!existingEntries.Contains(entry) && !entry.EntityType.IsDocumentRoot())
+            if (!existingEntries.Contains(entry) && !entry.EntityType.IsDocumentRoot() && IsChangedDuringSave(entry))
             {
                 entries.Add(entry);
             }
         }
+
+        static bool IsChangedDuringSave(InternalEntityEntry entry)
+            => entry.EntityState switch
+            {
+                EntityState.Deleted => entry.SharedIdentityEntry == null,
+                EntityState.Unchanged => entry.EntityType.FindPrimaryKey()!.Properties
+                    .Any(p => entry.FlaggedAsStoreGenerated(p.GetIndex())),
+                _ => true
+            };
     }
 
     private static IUpdateEntry GetRootEntry(InternalEntityEntry entry)
