@@ -491,6 +491,11 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
         Assert.Equal(
             [2, 2, 9],
             db.Owners.Where(o => o.Score != null).SelectMany(o => o.Items, (o, i) => new { X = o.Score!.Value }).ToList().Select(r => r.X).Order());
+
+        // An aggregate skips the null, as it does over other values that the server reads.
+        Assert.Equal(9, db.Owners.SelectMany(o => o.Items, (o, i) => o.Score!.Value).Max());
+        Assert.Equal(
+            13d / 3, db.Owners.Where(o => o.Score != null).SelectMany(o => o.Items, (o, i) => o.Score!.Value).Average(), precision: 10);
     }
 
     [Fact]

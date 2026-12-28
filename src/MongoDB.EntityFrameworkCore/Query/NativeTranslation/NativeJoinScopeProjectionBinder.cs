@@ -594,10 +594,7 @@ internal static class NativeJoinScopeProjectionBinder
             return false;
         }
 
-        staged.Add(
-            CreateValueProjection(
-                scope, alias, leafBody, value,
-                throwsOnNull: read == NonNullableValueRead.ThrowOnNull || TryMatchNullableRead(leafBody, out _)));
+        staged.Add(CreateValueProjection(scope, alias, leafBody, value, throwsOnNull: read == NonNullableValueRead.ThrowOnNull));
         return true;
     }
 
@@ -742,7 +739,8 @@ internal static class NativeJoinScopeProjectionBinder
             ? value
             : NullWhenUnmatched(scope, value, presentPrefix: null);
 
-        return ReferenceEquals(rendered, value)
+        // The value itself can be null too in `x.Score.Value`. Only reading it back throws: an aggregate skips it, as it does the null of a missing document.
+        return ReferenceEquals(rendered, value) && (throwsOnNull || !TryMatchNullableRead(leafBody, out _))
             ? new MongoProjection(alias, value, ThrowsOnNull: throwsOnNull)
             : new MongoProjection(alias, value, RenderedAs: rendered, ThrowsWhenUnmatched: true);
     }
