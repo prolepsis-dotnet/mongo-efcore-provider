@@ -465,11 +465,14 @@ internal static class MongoBulkPlanBuilder
             return ComplexValueWriter.SerializeDetachedComplexValue(complexProperty, value);
         }
 
-        // A null for a REQUIRED member of a complex value is refused for the same reason (the leaf path of the whole-value
-        // check above). Root scalars keep their pre-existing behaviour.
-        if (value is null && setter.ElementPath is not null && setter.Property is IReadOnlyProperty { IsNullable: false })
+        // A null for a required property, of the entity or of a complex value, is refused for the same reason.
+        if (value is null && setter.Property is IReadOnlyProperty { IsNullable: false } property)
         {
-            throw new InvalidOperationException(ComplexTypeRefusals.BulkSetRequiredComplexLeafToNull(setter.ElementPath));
+            throw new InvalidOperationException(
+                setter.ElementPath is null
+                    ? $"ExecuteUpdate cannot set the required property '{property.DeclaringType.DisplayName()}.{property.Name}' to null: the "
+                      + "stored document would no longer be readable. No document was modified."
+                    : ComplexTypeRefusals.BulkSetRequiredComplexLeafToNull(setter.ElementPath));
         }
 
         var serializationInfo = BsonSerializerFactory.GetPropertySerializationInfo((IReadOnlyProperty)setter.Property);
