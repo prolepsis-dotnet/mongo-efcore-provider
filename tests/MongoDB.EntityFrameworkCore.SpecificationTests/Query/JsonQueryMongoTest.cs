@@ -594,9 +594,9 @@ JsonEntitiesBasic.{ "$sort" : { "_id" : 1 } }, { "$limit" : 3 }, { "$group" : { 
 """);
     }
 
-    // Fails: InvalidCastException while translating or materializing the query EF-X526 #409
+    // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
     public override Task Json_subquery_reference_pushdown_reference(bool async)
-        => SpecFails.ThrowsAsync<InvalidCastException>(() => base.Json_subquery_reference_pushdown_reference(async), "ProjectionBindingExpression");
+        => SpecFails.TranslationFailedAsync(() => base.Json_subquery_reference_pushdown_reference(async));
 
     public override async Task Json_subquery_reference_pushdown_reference_anonymous_projection(bool async)
     {
@@ -612,13 +612,13 @@ JsonEntitiesBasic.{ "$sort" : { "_id" : 1 } }, { "$limit" : 3 }, { "$group" : { 
         AssertMql();
     }
 
-    // Fails: InvalidCastException while translating or materializing the query EF-X526 #409
+    // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
     public override Task Json_subquery_reference_pushdown_reference_pushdown_reference(bool async)
-        => SpecFails.ThrowsAsync<InvalidCastException>(() => base.Json_subquery_reference_pushdown_reference_pushdown_reference(async), "ProjectionBindingExpression");
+        => SpecFails.TranslationFailedAsync(() => base.Json_subquery_reference_pushdown_reference_pushdown_reference(async));
 
-    // Fails: InvalidCastException while translating or materializing the query EF-X526 #409
+    // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
     public override Task Json_subquery_reference_pushdown_reference_pushdown_collection(bool async)
-        => SpecFails.ThrowsAsync<InvalidCastException>(() => base.Json_subquery_reference_pushdown_reference_pushdown_collection(async), "ProjectionBindingExpression");
+        => SpecFails.TranslationFailedAsync(() => base.Json_subquery_reference_pushdown_reference_pushdown_collection(async));
 
     public override async Task Json_subquery_reference_pushdown_property(bool async)
     {
@@ -1045,9 +1045,9 @@ JsonEntitiesBasic.{ "$sort" : { "_id" : 1 } }, { "$project" : { "OwnedCollection
     public override Task Json_nested_collection_filter_in_projection(bool async)
         => SpecFails.ThrowsAsync(() => base.Json_nested_collection_filter_in_projection(async), "could not be translated");
 
-    // Fails: InvalidOperationException while translating or materializing the query EF-X526 #409
+    // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
     public override Task Json_nested_collection_anonymous_projection_in_projection(bool async)
-        => SpecFails.ThrowsAsync<InvalidOperationException>(() => base.Json_nested_collection_anonymous_projection_in_projection(async), "bsonArray1Ordinal");
+        => SpecFails.TranslationFailedAsync(() => base.Json_nested_collection_anonymous_projection_in_projection(async));
 
     // Fails: a JSON-owned collection that is indexed (ElementAt/indexer), projected or composed in a subquery is not translated EF-X549
     public override Task Json_collection_skip_take_in_projection(bool async)
@@ -1681,9 +1681,9 @@ JsonEntitiesBasic.{ "$project" : { "Id" : "$_id", "x" : "$$ROOT", "_id" : 0 } }
 """);
     }
 
-    // Fails: InvalidOperationException while translating or materializing the query EF-X526 #409
+    // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
     public override Task Json_nested_collection_anonymous_projection_of_primitives_in_projection_NoTrackingWithIdentityResolution(bool async)
-        => SpecFails.ThrowsAsync<InvalidOperationException>(() => base.Json_nested_collection_anonymous_projection_of_primitives_in_projection_NoTrackingWithIdentityResolution(async), "bsonArray1Ordinal");
+        => SpecFails.TranslationFailedAsync(() => base.Json_nested_collection_anonymous_projection_of_primitives_in_projection_NoTrackingWithIdentityResolution(async));
 
     // Fails: a JSON-owned collection that is indexed (ElementAt/indexer), projected or composed in a subquery is not translated EF-X549
     public override Task Json_projection_second_element_through_collection_element_constant_projected_after_owner_nested_AsNoTrackingWithIdentityResolution(bool async)

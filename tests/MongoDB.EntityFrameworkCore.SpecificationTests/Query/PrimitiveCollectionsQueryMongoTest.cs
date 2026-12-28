@@ -61,9 +61,8 @@ public class PrimitiveCollectionsQueryMongoTest : PrimitiveCollectionsQueryTestB
     public override Task Static_readonly_collection_FrozenSet_of_ints_Contains_int()
         => base.Static_readonly_collection_FrozenSet_of_ints_Contains_int();
 
-    // Fails: ArgumentException while translating Contains on an ImmutableArray EF-X603 #409
     public override Task Static_readonly_collection_ImmutableArray_of_ints_Contains_int()
-        => SpecFails.ThrowsAsync<ArgumentException>(() => base.Static_readonly_collection_ImmutableArray_of_ints_Contains_int(), "ImmutableArray");
+        => base.Static_readonly_collection_ImmutableArray_of_ints_Contains_int();
 
     public override Task Column_collection_of_strings_Contains()
         => base.Column_collection_of_strings_Contains();
@@ -586,13 +585,6 @@ PrimitiveCollectionsEntity.{ "$match" : { "Int" : { "$nin" : [10, 999] } } }
 #endif
 
 #if (EF10 || EF11)
-#if EF11
-    public override async Task Parameter_collection_ImmutableArray_of_ints_Contains_int()
-    {
-        // Fails: ArgumentException while translating Contains on an ImmutableArray EF-X603 #409
-        await SpecFails.ThrowsAsync<ArgumentException>(() => base.Parameter_collection_ImmutableArray_of_ints_Contains_int(), "ImmutableArray");
-    }
-#else
     public override async Task Parameter_collection_ImmutableArray_of_ints_Contains_int()
     {
         await base.Parameter_collection_ImmutableArray_of_ints_Contains_int();
@@ -606,7 +598,6 @@ PrimitiveCollectionsEntity.{ "$match" : { "Int" : { "$in" : [10, 999] } } }
 PrimitiveCollectionsEntity.{ "$match" : { "Int" : { "$nin" : [10, 999] } } }
 """);
     }
-#endif
 #endif
 
 #if (EF10 || EF11)

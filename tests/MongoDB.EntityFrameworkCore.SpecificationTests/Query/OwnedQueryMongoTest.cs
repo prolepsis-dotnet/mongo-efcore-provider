@@ -758,8 +758,8 @@ Star.
 #if (EF10 || EF11)
     public override async Task Left_join_on_entity_with_owned_navigations_complex(bool async)
     {
-        // Fails: Left join on entity with owned navigations throws ArgumentNullException (key) EF-X521
-        await SpecFails.ThrowsAsync(() => base.Left_join_on_entity_with_owned_navigations_complex(async), "Parameter 'key'");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Left_join_on_entity_with_owned_navigations_complex(async));
     }
 #endif
 
@@ -960,8 +960,8 @@ Fink.{ "$limit" : 2 }, { "$lookup" : { "from" : "Barton", "localField" : "Barton
 #if EF8 || EF9
     public override async Task Left_join_on_entity_with_owned_navigations_complex(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603
-        await SpecFails.ThrowsAsync<global::System.ArgumentNullException>(() => base.Left_join_on_entity_with_owned_navigations_complex(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Left_join_on_entity_with_owned_navigations_complex(async));
     }
 #endif
 

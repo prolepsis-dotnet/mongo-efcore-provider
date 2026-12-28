@@ -1418,16 +1418,16 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if (EF10 || EF11)
     public override async Task Select_join_subquery_containing_filter_and_distinct(bool async)
     {
-        // Fails: ArgumentNullException (null string/source argument) during translation or materialization EF-X531 #409
-        await SpecFails.ThrowsAsync(() => base.Select_join_subquery_containing_filter_and_distinct(async), "ArgumentNullException");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Select_join_subquery_containing_filter_and_distinct(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Select_join_with_key_selector_being_a_subquery(bool async)
     {
-        // Fails: ArgumentNullException (null string/source argument) during translation or materialization EF-X531 #409
-        await SpecFails.ThrowsAsync(() => base.Select_join_with_key_selector_being_a_subquery(async), "ArgumentNullException");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Select_join_with_key_selector_being_a_subquery(async));
     }
 #endif
 
@@ -1504,8 +1504,8 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if (EF10 || EF11)
     public override async Task Null_reference_protection_complex_materialization(bool async)
     {
-        // Fails: ArgumentNullException (null string/source argument) during translation or materialization EF-X531 #409
-        await SpecFails.ThrowsAsync(() => base.Null_reference_protection_complex_materialization(async), "ArgumentNullException");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Null_reference_protection_complex_materialization(async));
     }
 #endif
 
@@ -2209,8 +2209,8 @@ LevelOne.{ "$match" : { "Name" : { "$eq" : "Foo" } } }, { "$limit" : 1 }, { "$pr
 #if (EF10 || EF11)
     public override async Task Join_with_navigations_in_the_result_selector1(bool async)
     {
-        // Fails: ArgumentNullException (null string/source argument) during translation or materialization EF-X531 #409
-        await SpecFails.ThrowsAsync(() => base.Join_with_navigations_in_the_result_selector1(async), "ArgumentNullException");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Join_with_navigations_in_the_result_selector1(async));
     }
 #endif
 
@@ -2253,8 +2253,8 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if (EF10 || EF11)
     public override async Task Union_over_entities_with_different_nullability(bool async)
     {
-        // Fails: ArgumentNullException (null string/source argument) during translation or materialization EF-X531 #409
-        await SpecFails.ThrowsAsync(() => base.Union_over_entities_with_different_nullability(async), "ArgumentNullException");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Union_over_entities_with_different_nullability(async));
     }
 #endif
 
@@ -2439,8 +2439,8 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if EF8 || EF9 || (EF10 || EF11)
     public override async Task Multiple_joins_groupby_predicate(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603 #409
-        await SpecFails.ThrowsAsync<global::System.ArgumentNullException>(() => base.Multiple_joins_groupby_predicate(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Multiple_joins_groupby_predicate(async));
     }
 #else
     public override async Task Multiple_joins_groupby_predicate(bool async)
@@ -3531,16 +3531,16 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if EF8 || EF9
     public override async Task Select_join_subquery_containing_filter_and_distinct(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603 #409
-        await SpecFails.ThrowsAsync<global::System.ArgumentNullException>(() => base.Select_join_subquery_containing_filter_and_distinct(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Select_join_subquery_containing_filter_and_distinct(async));
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Select_join_with_key_selector_being_a_subquery(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603 #409
-        await SpecFails.ThrowsAsync<global::System.ArgumentNullException>(() => base.Select_join_with_key_selector_being_a_subquery(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Select_join_with_key_selector_being_a_subquery(async));
     }
 #endif
 
@@ -3587,8 +3587,8 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if EF8 || EF9
     public override async Task Null_reference_protection_complex_materialization(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603 #409
-        await SpecFails.ThrowsAsync<global::System.ArgumentNullException>(() => base.Null_reference_protection_complex_materialization(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Null_reference_protection_complex_materialization(async));
     }
 #endif
 
@@ -4115,8 +4115,8 @@ LevelOne.{ "$sort" : { "_id" : 1 } }, { "$limit" : 10 }, { "$lookup" : { "from" 
 #if EF8 || EF9
     public override async Task Join_with_navigations_in_the_result_selector1(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603 #409
-        await SpecFails.ThrowsAsync<global::System.ArgumentNullException>(() => base.Join_with_navigations_in_the_result_selector1(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Join_with_navigations_in_the_result_selector1(async));
     }
 #endif
 
@@ -4147,8 +4147,8 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if EF8 || EF9
     public override async Task Union_over_entities_with_different_nullability(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603 #409
-        await SpecFails.ThrowsAsync<global::System.ArgumentNullException>(() => base.Union_over_entities_with_different_nullability(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Union_over_entities_with_different_nullability(async));
     }
 #endif
 

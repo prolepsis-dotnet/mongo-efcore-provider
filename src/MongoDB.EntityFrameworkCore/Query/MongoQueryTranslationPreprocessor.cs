@@ -94,6 +94,18 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
 
 #endif
 
+#if EF11
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// The provider turns no collection into a query root, so there is nothing to do. The base implementation removes the cast from a collection
+    /// to <c>IEnumerable&lt;T&gt;</c> all the same, and then fails for one that is a struct, such as <c>ImmutableArray&lt;T&gt;</c> (#409).
+    /// </remarks>
+    protected override Expression ProcessQueryRoots(Expression expression)
+        => expression;
+
+#endif
+
     /// <summary>Rewrites <c>x.Rank as int?</c> to the conversion it is when <c>Rank</c> is an <c>int</c>, which every translator handles.</summary>
     private sealed class NullableTypeAsRewriter : ExpressionVisitor
     {
