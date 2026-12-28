@@ -21,6 +21,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 using MongoDB.EntityFrameworkCore.Infrastructure;
 
@@ -70,20 +71,219 @@ public class NativeFieldToFieldRegexTests(TemporaryDatabaseFixture database) : I
             [new Row { A = "Hello world", B = "Hello" }, new Row { A = "Hello world", B = "xyz" }],
             r => !r.A.StartsWith(r.B));
 
-    // Pins current behavior for a missing/null term column (the term is deliberately not $ifNull-guarded; see
-    // RenderRegexAsExpr): the server throws rather than returning wrong rows.
-    [Fact]
-    public void StartsWith_with_null_term_column_throws_a_server_error()
+    public class NullableRow
     {
-        var collection = Seed([new Row { A = "Hello world", B = null! }]);
-        Expression<Func<Row, bool>> predicate = r => r.A.StartsWith(r.B);
+        public string Id { get; set; } = null!;
+        public string? A { get; set; }
+        public string? B { get; set; }
+    }
 
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
-        var nativeEx = Record.Exception(
-            () => nativeOnly.Entities.AsNoTracking().Where(predicate).Select(r => r.Id).ToList());
+    // B is a prefix, a suffix and a substring of A in "match" and "empty term".
+    private static readonly BsonDocument[] NullAndMissingRows =
+    [
+        new() { { "_id", "match" }, { "A", "aba" }, { "B", "a" } },
+        new() { { "_id", "no match" }, { "A", "aba" }, { "B", "x" } },
+        new() { { "_id", "empty term" }, { "A", "aba" }, { "B", "" } },
+        new() { { "_id", "null term" }, { "A", "aba" }, { "B", BsonNull.Value } },
+        new() { { "_id", "missing term" }, { "A", "aba" } },
+        new() { { "_id", "null receiver" }, { "A", BsonNull.Value }, { "B", "a" } },
+        new() { { "_id", "missing receiver" }, { "B", "a" } },
+        new() { { "_id", "both null" }, { "A", BsonNull.Value }, { "B", BsonNull.Value } },
+        new() { { "_id", "both missing" } }
+    ];
 
-        Assert.IsType<MongoCommandException>(nativeEx);
-        Assert.Contains("found: null", nativeEx.Message);
+    public static TheoryData<string> StringMethods => new() { "StartsWith", "Contains", "EndsWith" };
+
+    // #408: a null or missing term used to fail the whole query with a server error. It matches nothing, like a null receiver.
+    [Theory]
+    [MemberData(nameof(StringMethods))]
+    public void A_null_or_missing_column_on_either_side_does_not_match(string method)
+    {
+        using var db = CreateNullableContext(method);
+        var rows = db.Entities.AsNoTracking();
+
+        var matches = method switch
+        {
+            "StartsWith" => rows.Where(r => r.A!.StartsWith(r.B!)),
+            "Contains" => rows.Where(r => r.A!.Contains(r.B!)),
+            _ => rows.Where(r => r.A!.EndsWith(r.B!))
+        };
+
+        Assert.Equal(["empty term", "match"], matches.Select(r => r.Id).ToList().Order(StringComparer.Ordinal));
+    }
+
+    [Theory]
+    [MemberData(nameof(StringMethods))]
+    public void A_negated_match_includes_the_rows_with_a_null_or_missing_column(string method)
+    {
+        using var db = CreateNullableContext(method);
+        var rows = db.Entities.AsNoTracking();
+
+        var matches = method switch
+        {
+            "StartsWith" => rows.Where(r => !r.A!.StartsWith(r.B!)),
+            "Contains" => rows.Where(r => !r.A!.Contains(r.B!)),
+            _ => rows.Where(r => !r.A!.EndsWith(r.B!))
+        };
+
+        Assert.Equal(
+            ["both missing", "both null", "missing receiver", "missing term", "no match", "null receiver", "null term"],
+            matches.Select(r => r.Id).ToList().Order(StringComparer.Ordinal));
+    }
+
+    // Followed by a sort on the value, so that the match is computed on the server.
+    [Theory]
+    [MemberData(nameof(StringMethods))]
+    public void A_match_with_a_null_or_missing_column_sorts_as_false(string method)
+    {
+        using var db = CreateNullableContext(method);
+        var rows = db.Entities.AsNoTracking();
+
+        var sorted = method switch
+        {
+            "StartsWith" => rows.OrderByDescending(r => r.A!.StartsWith(r.B!)),
+            "Contains" => rows.OrderByDescending(r => r.A!.Contains(r.B!)),
+            _ => rows.OrderByDescending(r => r.A!.EndsWith(r.B!))
+        };
+
+        Assert.Equal(["empty term", "match"], sorted.ThenBy(r => r.Id).Select(r => r.Id).ToList().Take(2));
+        Assert.Equal("both missing", sorted.ThenBy(r => r.Id).Select(r => r.Id).ToList()[2]);
+    }
+
+    [Fact]
+    public void A_null_column_compared_with_itself_does_not_match()
+    {
+        using var db = CreateNullableContext("Same");
+
+        Assert.Equal(
+            ["empty term", "match", "missing term", "no match", "null term"],
+            db.Entities.AsNoTracking().Where(r => r.A!.StartsWith(r.A!)).Select(r => r.Id).ToList().Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void All_is_false_when_a_column_is_null()
+    {
+        using var db = CreateNullableContext("All");
+        var rows = db.Entities.AsNoTracking();
+
+        Assert.True(rows.Where(r => r.Id == "match").All(r => r.A!.EndsWith(r.B!)));
+        Assert.False(rows.Where(r => r.Id == "match" || r.Id == "null term").All(r => r.A!.EndsWith(r.B!)));
+        Assert.False(rows.Where(r => r.Id == "match" || r.Id == "missing receiver").All(r => r.A!.StartsWith(r.B!)));
+        Assert.True(rows.Where(r => r.Id == "both missing").All(r => !r.A!.Contains(r.B!)));
+    }
+
+    public class Order
+    {
+        public int Id { get; set; }
+        public string? Label { get; set; }
+        public int? CustomerId { get; set; }
+        public Customer? Customer { get; set; }
+        public List<Part> Parts { get; set; } = [];
+    }
+
+    public class Customer
+    {
+        public int Id { get; set; }
+        public string? Name { get; set; }
+    }
+
+    public class Part
+    {
+        public string? A { get; set; }
+        public string? B { get; set; }
+    }
+
+    private class OrderContext(DbContextOptions options, string suffix) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<Order>(b =>
+            {
+                b.ToCollection("orders" + suffix);
+                b.Property(o => o.Id).ValueGeneratedNever();
+                b.HasOne(o => o.Customer).WithMany().HasForeignKey(o => o.CustomerId);
+                b.OwnsMany(o => o.Parts);
+            });
+            modelBuilder.Entity<Customer>(b =>
+            {
+                b.ToCollection("customers" + suffix);
+                b.Property(c => c.Id).ValueGeneratedNever();
+            });
+        }
+    }
+
+    private OrderContext CreateOrderContext()
+    {
+        var builder = new DbContextOptionsBuilder<OrderContext>()
+            .EnableServiceProviderCaching(false)
+            .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName,
+                o => o.UseQueryProvider(MongoQueryProvider.NativeOnly));
+        var db = new OrderContext(builder.Options, Guid.NewGuid().ToString("N")[..8]);
+        db.AddRange(new Customer { Id = 1, Name = "a" }, new Customer { Id = 2, Name = null });
+        db.AddRange(
+            new Order { Id = 1, Label = "aba", CustomerId = 1, Parts = [new Part { A = "aba", B = "a" }, new Part { A = "aba", B = null }] },
+            new Order { Id = 2, Label = "xyz", CustomerId = 1, Parts = [new Part { A = null, B = "a" }] },
+            new Order { Id = 3, Label = "aba", CustomerId = 2, Parts = [new Part { A = "aba", B = "a" }] },
+            new Order { Id = 4, Label = "aba" });
+        db.SaveChanges();
+        db.ChangeTracker.Clear();
+        return db;
+    }
+
+    [Theory]
+    [MemberData(nameof(StringMethods))]
+    public void A_null_or_unmatched_reference_does_not_match(string method)
+    {
+        using var db = CreateOrderContext();
+        var orders = db.Set<Order>();
+
+        var (matches, others) = method switch
+        {
+            "StartsWith" => (orders.Where(o => o.Label!.StartsWith(o.Customer!.Name!)), orders.Where(o => !o.Label!.StartsWith(o.Customer!.Name!))),
+            "Contains" => (orders.Where(o => o.Label!.Contains(o.Customer!.Name!)), orders.Where(o => !o.Label!.Contains(o.Customer!.Name!))),
+            _ => (orders.Where(o => o.Label!.EndsWith(o.Customer!.Name!)), orders.Where(o => !o.Label!.EndsWith(o.Customer!.Name!)))
+        };
+
+        Assert.Equal([1], matches.Select(o => o.Id).ToList());
+        Assert.Equal([2, 3, 4], others.Select(o => o.Id).ToList().Order());
+    }
+
+    [Theory]
+    [MemberData(nameof(StringMethods))]
+    public void An_owned_element_with_a_null_column_does_not_match(string method)
+    {
+        using var db = CreateOrderContext();
+        var orders = db.Set<Order>();
+
+        var (any, all, anyNot) = method switch
+        {
+            "StartsWith" => (orders.Where(o => o.Parts.Any(p => p.A!.StartsWith(p.B!))), orders.Where(o => o.Parts.All(p => p.A!.StartsWith(p.B!))),
+                orders.Where(o => o.Parts.Any(p => !p.A!.StartsWith(p.B!)))),
+            "Contains" => (orders.Where(o => o.Parts.Any(p => p.A!.Contains(p.B!))), orders.Where(o => o.Parts.All(p => p.A!.Contains(p.B!))),
+                orders.Where(o => o.Parts.Any(p => !p.A!.Contains(p.B!)))),
+            _ => (orders.Where(o => o.Parts.Any(p => p.A!.EndsWith(p.B!))), orders.Where(o => o.Parts.All(p => p.A!.EndsWith(p.B!))),
+                orders.Where(o => o.Parts.Any(p => !p.A!.EndsWith(p.B!))))
+        };
+
+        Assert.Equal([1, 3], any.Select(o => o.Id).ToList().Order());
+        Assert.Equal([3, 4], all.Select(o => o.Id).ToList().Order());
+        Assert.Equal([1, 2], anyNot.Select(o => o.Id).ToList().Order());
+    }
+
+    private SingleEntityDbContext<NullableRow> CreateNullableContext(string name)
+    {
+        var collection = database.OpenCollection<NullableRow>(
+            TemporaryDatabaseFixtureBase.CreateCollectionName(name + Guid.NewGuid().ToString("N")[..8]));
+        collection.Insert(NullAndMissingRows.Select(d => (BsonDocument)d.DeepClone()).ToArray());
+
+        return SingleEntityDbContext.Create(
+            collection,
+            optionsBuilderAction: b =>
+            {
+                b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
+                new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
+            });
     }
 
     // All(pred): the consumer of MongoExpressionNegator.TryNegate's field-to-field-regex exemption. Lowers to a

@@ -589,7 +589,7 @@ public class MongoQueryLanguageRendererTests
         var result = new MongoQueryLanguageRenderer().Render(expr, new PlaceholderTable());
 
         Assert.Equal(
-            """{ "$expr" : { "$eq" : [{ "$indexOfCP" : ["$Name", "$Nickname"] }, 0] } }""",
+            """{ "$expr" : { "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$Nickname", null] }, null] }, "then" : false, "else" : { "$eq" : [{ "$indexOfCP" : ["$Name", "$Nickname"] }, 0] } } } }""",
             result.ToJson());
     }
 

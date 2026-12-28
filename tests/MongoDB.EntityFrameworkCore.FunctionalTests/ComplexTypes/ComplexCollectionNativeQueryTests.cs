@@ -553,9 +553,7 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
         // Field-to-field string operators: a null receiver is false.
         Native(Q(q => N(q.Where(h => h.Ps.Any(p => p.City.IndexOf(p.Note!) >= 0)))), ["full", "mixed"]);
         Native(Q(q => N(q.Where(h => h.Ps.Any(p => p.City.Contains(p.Note!))))), ["full", "mixed"]);
-        // Field-to-field EndsWith: $strLenCP over the null element's missing strings is a server error.
-        Fails(Q(q => N(q.Where(h => h.Ps.Any(p => p.City.EndsWith(p.Note!))))),
-            Throws<MongoDB.Driver.MongoCommandException>("$strLenCP requires a string argument"));
+        Native(Q(q => N(q.Where(h => h.Ps.Any(p => p.City.EndsWith(p.Note!))))), ["full", "mixed"]);
         Native(Q(q => N(q.Where(h => h.Ps.Any(p => Regex.IsMatch(p.City, pattern))))), ["full", "mixed"]);
         // A null field PATTERN reads null: no match (C# would throw).
         Native(Q(q => N(q.Where(h => h.Ps.Any(p => Regex.IsMatch("Oslo", p.Note!))))), ["full", "mixed"]);

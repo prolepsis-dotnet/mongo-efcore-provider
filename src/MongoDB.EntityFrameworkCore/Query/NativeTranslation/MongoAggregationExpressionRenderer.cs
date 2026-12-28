@@ -487,6 +487,11 @@ internal static partial class MongoAggregationExpressionRenderer
     // rendered values are cloned, not re-rendered, so a parameter keeps a single placeholder-table entry. $trim,
     // $replaceAll, $toString and a $indexOfCP haystack already propagate and aren't wrapped.
     private static BsonValue NullPropagating(BsonValue rendered, params (MongoExpression Node, BsonValue Rendered)[] operands)
+        => IfAnyNull(BsonNull.Value, rendered, operands);
+
+    // $cond, because $and and $or may evaluate every operand, and so don't protect an operator that fails for null.
+    private static BsonValue IfAnyNull(
+        BsonValue whenNull, BsonValue rendered, params (MongoExpression Node, BsonValue Rendered)[] operands)
     {
         var tests = new BsonArray();
         foreach (var (node, operand) in operands)
@@ -503,7 +508,7 @@ internal static partial class MongoAggregationExpressionRenderer
             : new BsonDocument("$cond", new BsonDocument
             {
                 { "if", tests.Count == 1 ? tests[0] : new BsonDocument("$or", tests) },
-                { "then", BsonNull.Value },
+                { "then", whenNull },
                 { "else", rendered }
             });
     }
@@ -767,7 +772,7 @@ internal static partial class MongoAggregationExpressionRenderer
     }
 
     // Constant/parameter terms render as $regexMatch (RenderLiteralRegexAsExpr). Other terms mirror the driver's
-    // StartsWithContainsOrEndsWithMethodToAggregationExpressionTranslator.CreateAst; field-to-field has no null guarding, as there.
+    // StartsWithContainsOrEndsWithMethodToAggregationExpressionTranslator.CreateAst, plus a null guard (#408).
     private static BsonValue RenderRegexAsExpr(MongoRegexExpression regex, PlaceholderTable placeholders, string? elementVariable)
     {
         var field = RenderOperand(regex.Field, placeholders, elementVariable);
@@ -816,22 +821,14 @@ internal static partial class MongoAggregationExpressionRenderer
         };
 
         // A null term is a server error for all three, and a null field for $strLenCP. Null matches nothing.
-        if (regex.Kind != MongoRegexKind.IsMatch && regex is not { Field: MongoFieldExpression, Term: MongoFieldExpression })
+        test = regex.Kind switch
         {
-            var guarded = new BsonArray();
-            if (MayBeNull(regex.Term))
-                guarded.Add(NotNull(term));
-            if (regex.Kind == MongoRegexKind.EndsWith && MayBeNull(regex.Field))
-                guarded.Add(NotNull(field));
-
-            if (guarded.Count > 0)
-                test = new BsonDocument("$and", guarded.Add(test));
-        }
+            MongoRegexKind.IsMatch => test,
+            MongoRegexKind.EndsWith => IfAnyNull(false, test, (regex.Term, term), (regex.Field, field)),
+            _ => IfAnyNull(false, test, (regex.Term, term))
+        };
 
         return NotIf(regex.Negated, test);
-
-        static BsonDocument NotNull(BsonValue value)
-            => new("$ne", new BsonArray { IfNull(value.DeepClone(), BsonNull.Value), BsonNull.Value });
     }
 
     // Matches MongoQueryLanguageRenderer.RenderRegex's constant/parameter handling (including Like's "is"). A
