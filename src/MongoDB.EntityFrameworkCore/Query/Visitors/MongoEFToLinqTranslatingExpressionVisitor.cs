@@ -948,6 +948,23 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
         return base.VisitMethodCall(node);
     }
 
+    /// <summary>
+    /// Visits the body of a predicate that isn't reached through its <c>Where</c> call (a bulk filter), so that it is translated as
+    /// the query translates that <c>Where</c> and selects the same documents (#367).
+    /// </summary>
+    internal Expression VisitPredicateBody(Expression body)
+    {
+        _predicateDepth++;
+        try
+        {
+            return Visit(body)!;
+        }
+        finally
+        {
+            _predicateDepth--;
+        }
+    }
+
     private void MarkJoinKeyOperands(Expression key)
     {
         key = key.RemoveConvert();
