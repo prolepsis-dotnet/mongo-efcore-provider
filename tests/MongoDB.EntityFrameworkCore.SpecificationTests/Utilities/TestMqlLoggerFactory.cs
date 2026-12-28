@@ -24,22 +24,15 @@ public class TestMqlLoggerFactory : ListLoggerFactory
         BuildParseOptions(),
         File.GetLastWriteTimeUtc(typeof(TestMqlLoggerFactory).Assembly.Location));
 
-    private readonly bool _pinnedToNative;
-
     public TestMqlLoggerFactory()
         : this(_ => true)
     {
     }
 
     /// <param name="shouldLogCategory">Which log categories are captured besides the database command.</param>
-    /// <param name="pinnedToNative">
-    /// True when the stores this factory serves are pinned to <c>Native</c> (<c>pinDefaultQueryProvider</c>): they do not
-    /// follow the process-wide provider, so their baselines stay asserted in a diagnostic <c>DriverLinq</c> run.
-    /// </param>
-    public TestMqlLoggerFactory(Func<string, bool> shouldLogCategory, bool pinnedToNative = false)
+    public TestMqlLoggerFactory(Func<string, bool> shouldLogCategory)
         : base(c => shouldLogCategory(c) || c == DbLoggerCategory.Database.Command.Name)
     {
-        _pinnedToNative = pinnedToNative;
         Logger = new TestMqlLogger();
     }
 
@@ -47,7 +40,7 @@ public class TestMqlLoggerFactory : ListLoggerFactory
     /// Whether <see cref="AssertBaseline"/> skips its assertions: see <c>TestQueryProvider.SkipMqlAssertionsFor</c>.
     /// </summary>
     public bool SkipsMqlAssertions
-        => FunctionalTests.Utilities.TestQueryProvider.SkipMqlAssertionsFor(_pinnedToNative);
+        => FunctionalTests.Utilities.TestQueryProvider.SkipMqlAssertionsFor(pinnedToNative: false);
 
     public IReadOnlyList<string> MqlStatements
         => ((TestMqlLogger)Logger).MqlStatements;

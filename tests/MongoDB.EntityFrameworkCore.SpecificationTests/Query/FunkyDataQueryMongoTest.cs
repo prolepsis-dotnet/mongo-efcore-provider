@@ -101,7 +101,7 @@ public class FunkyDataQueryMongoTest : FunkyDataQueryTestBase<FunkyDataQueryMong
 
     public override async Task String_starts_with_on_argument_with_bracket(bool async)
     {
-        // Fails: Server error executing the generated pipeline EF-X528
+        // Fails: Server error executing the generated pipeline EF-X528 #408
         await SpecFails.ThrowsAsync(() => base.String_starts_with_on_argument_with_bracket(async), "MongoCommandException");
     }
 
@@ -174,7 +174,7 @@ public class FunkyDataQueryMongoTest : FunkyDataQueryTestBase<FunkyDataQueryMong
 #if EF8 || EF9 || (EF10 || EF11)
     public override async Task String_FirstOrDefault_and_LastOrDefault(bool async)
     {
-        // Fails: Query translates natively but returns different data than the expected result EF-X600
+        // Fails: Query translates natively but returns different data than the expected result EF-X600 #406
         await SpecFails.ThrowsAsync<global::Xunit.Sdk.EqualException>(() => base.String_FirstOrDefault_and_LastOrDefault(async));
     }
 #else
@@ -213,7 +213,7 @@ FunkyCustomers.{ "$match" : { "$or" : [{ "FirstName" : { "$regularExpression" : 
         public override async LifetimeTask InitializeAsync()
         {
             var server = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(server, pinDefaultQueryProvider: true);
+            _testStoreFactory = new MongoTestStoreFactory(server);
 
             await base.InitializeAsync();
         }

@@ -22,9 +22,9 @@ using Microsoft.EntityFrameworkCore.TestUtilities;
 using Microsoft.EntityFrameworkCore.Query.Translations.Temporal;
 namespace MongoDB.EntityFrameworkCore.SpecificationTests.Query.Translations;
 
-public class DateTimeOffsetTranslationsMongoTest : DateTimeOffsetTranslationsTestBase<MongoPinnedBasicTypesQueryFixture>
+public class DateTimeOffsetTranslationsMongoTest : DateTimeOffsetTranslationsTestBase<MongoBasicTypesQueryFixture>
 {
-    public DateTimeOffsetTranslationsMongoTest(MongoPinnedBasicTypesQueryFixture fixture)
+    public DateTimeOffsetTranslationsMongoTest(MongoBasicTypesQueryFixture fixture)
         : base(fixture)
         => Fixture.TestMqlLoggerFactory.Clear();
 
@@ -41,17 +41,21 @@ public class DateTimeOffsetTranslationsMongoTest : DateTimeOffsetTranslationsTes
     public override Task UtcDateTime()
         => SpecFails.EitherAsync(() => base.UtcDateTime());
 
+    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated EF-X321
     public override Task LocalDateTime()
-        => SpecFails.ThrowsAsync(() => base.LocalDateTime());
+        => SpecFails.TranslationFailedAsync(() => base.LocalDateTime());
 
+    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated EF-X321
     public override Task ToOffset()
-        => SpecFails.ThrowsAsync(() => base.ToOffset());
+        => SpecFails.TranslationFailedAsync(() => base.ToOffset());
 
+    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated EF-X321
     public override Task Ctor_DateTime()
-        => SpecFails.ThrowsAsync(() => base.Ctor_DateTime());
+        => SpecFails.TranslationFailedAsync(() => base.Ctor_DateTime());
 
+    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated EF-X321
     public override Task Ctor_DateTime_TimeSpan()
-        => SpecFails.ThrowsAsync(() => base.Ctor_DateTime_TimeSpan());
+        => SpecFails.TranslationFailedAsync(() => base.Ctor_DateTime_TimeSpan());
 #endif
 
     // <generated>
@@ -165,9 +169,9 @@ BasicTypesEntities.{ "$match" : { "$expr" : { "$and" : [{ "$gt" : [{ "$literal" 
     """);
     }
 
-    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated by the driver EF-X321
+    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated EF-X321
     public override Task Microsecond()
-        => SpecFails.Async<global::MongoDB.Driver.Linq.ExpressionNotSupportedException>(() => base.Microsecond(), "Expression not supported: b.DateTimeOffset.Microsecond because seriali");
+        => SpecFails.TranslationFailedAsync(() => base.Microsecond());
 
     public override async Task Millisecond()
     {
@@ -209,9 +213,9 @@ BasicTypesEntities.{ "$match" : { "$and" : [{ "DateTimeOffset" : { "$gte" : { "D
     """);
     }
 
-    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated by the driver EF-X321
+    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated EF-X321
     public override Task Nanosecond()
-        => SpecFails.Async<global::MongoDB.Driver.Linq.ExpressionNotSupportedException>(() => base.Nanosecond(), "Expression not supported: b.DateTimeOffset.Nanosecond because serializ");
+        => SpecFails.TranslationFailedAsync(() => base.Nanosecond());
 
     public override async Task Now()
     {
@@ -243,13 +247,13 @@ BasicTypesEntities.{ "$match" : { "$expr" : { "$ne" : ["$DateTimeOffset.DateTime
     """);
     }
 
-    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated by the driver EF-X321
+    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated EF-X321
     public override Task ToUnixTimeMilliseconds()
-        => SpecFails.Async<global::MongoDB.Driver.Linq.ExpressionNotSupportedException>(() => base.ToUnixTimeMilliseconds(), "Expression not supported: b.DateTimeOffset.ToUnixTimeMilliseconds().");
+        => SpecFails.TranslationFailedAsync(() => base.ToUnixTimeMilliseconds());
 
-    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated by the driver EF-X321
+    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated EF-X321
     public override Task ToUnixTimeSecond()
-        => SpecFails.Async<global::MongoDB.Driver.Linq.ExpressionNotSupportedException>(() => base.ToUnixTimeSecond(), "Expression not supported: b.DateTimeOffset.ToUnixTimeSeconds().");
+        => SpecFails.TranslationFailedAsync(() => base.ToUnixTimeSecond());
 
     public override async Task UtcNow()
     {

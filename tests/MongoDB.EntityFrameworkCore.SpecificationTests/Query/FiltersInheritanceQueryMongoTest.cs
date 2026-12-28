@@ -204,7 +204,7 @@ Animals.{ "$match" : { "_t" : { "$eq" : "Eagle" }, "_id" : { "$eq" : 1000019 } }
         public override async LifetimeTask InitializeAsync()
         {
             var server = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(server, pinDefaultQueryProvider: true);
+            _testStoreFactory = new MongoTestStoreFactory(server);
 
             await base.InitializeAsync();
         }

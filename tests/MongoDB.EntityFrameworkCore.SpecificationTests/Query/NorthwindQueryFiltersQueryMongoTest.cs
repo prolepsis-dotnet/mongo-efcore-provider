@@ -43,14 +43,14 @@ public class NorthwindQueryFiltersQueryMongoTest
     {
         // Fails: GroupBy aggregates through navigation properties are not supported. https://github.com/prolepsis-dotnet/mongo-efcore-provider/issues/17
         await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
-            () => base.GroupBy_aggregate_through_filtered_navigation(async), typeof(ArgumentException));
+            () => base.GroupBy_aggregate_through_filtered_navigation(async));
     }
 
     public override async Task GroupBy_aggregate_through_filtered_navigation_with_total(bool async)
     {
         // Fails: GroupBy aggregates through navigation properties are not supported. https://github.com/prolepsis-dotnet/mongo-efcore-provider/issues/17
         await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
-            () => base.GroupBy_aggregate_through_filtered_navigation_with_total(async), typeof(ArgumentException));
+            () => base.GroupBy_aggregate_through_filtered_navigation_with_total(async));
     }
 
     public override async Task GroupBy_aggregate_through_filtered_navigation_ignore_query_filters(bool async)
@@ -166,7 +166,7 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
     public override async Task Project_reference_that_itself_has_query_filter_with_another_reference(bool async)
     {
         await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
-            () => base.Project_reference_that_itself_has_query_filter_with_another_reference(async), typeof(ArgumentException));
+            () => base.Project_reference_that_itself_has_query_filter_with_another_reference(async));
 
         AssertMql(
         );

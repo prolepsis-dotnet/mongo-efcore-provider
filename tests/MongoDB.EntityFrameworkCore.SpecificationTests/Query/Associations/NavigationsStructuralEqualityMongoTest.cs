@@ -66,26 +66,26 @@ public class NavigationsStructuralEqualityMongoTest(NavigationsMongoFixture fixt
 
     // Fails: Unsupported cross-DbSet query: the associate is a separate collection and the query needs a join EF-X851
     public override Task Nested_collection_with_inline()
-        => SpecFails.ThrowsAsync(() => base.Nested_collection_with_inline());
+        => SpecFails.TranslationFailedAsync(() => base.Nested_collection_with_inline());
 
     // Fails: Unsupported cross-DbSet query: the associate is a separate collection and the query needs a join EF-X851
     public override Task Nested_collection_with_parameter()
-        => SpecFails.ThrowsAsync(() => base.Nested_collection_with_parameter());
+        => SpecFails.TranslationFailedAsync(() => base.Nested_collection_with_parameter());
 
     // Fails: Unsupported cross-DbSet query: the associate is a separate collection and the query needs a join EF-X851
     public override Task Contains_with_inline()
-        => SpecFails.ThrowsAsync(() => base.Contains_with_inline());
+        => SpecFails.TranslationFailedAsync(() => base.Contains_with_inline());
 
     // Fails: Unsupported cross-DbSet query: the associate is a separate collection and the query needs a join EF-X851
     public override Task Contains_with_parameter()
-        => SpecFails.ThrowsAsync(() => base.Contains_with_parameter());
+        => SpecFails.TranslationFailedAsync(() => base.Contains_with_parameter());
 
     // Fails: Unsupported cross-DbSet query: the associate is a separate collection and the query needs a join EF-X851
     public override Task Contains_with_operators_composed_on_the_collection()
-        => SpecFails.ThrowsAsync(() => base.Contains_with_operators_composed_on_the_collection());
+        => SpecFails.TranslationFailedAsync(() => base.Contains_with_operators_composed_on_the_collection());
 
     // Fails: Unsupported cross-DbSet query: the associate is a separate collection and the query needs a join EF-X851
     public override Task Contains_with_nested_and_composed_operators()
-        => SpecFails.ThrowsAsync(() => base.Contains_with_nested_and_composed_operators());
+        => SpecFails.TranslationFailedAsync(() => base.Contains_with_nested_and_composed_operators());
 }
 #endif

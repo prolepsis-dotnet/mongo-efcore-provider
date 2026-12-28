@@ -53,12 +53,12 @@ area. Connection and encryption env vars: see root `AGENTS.md`.
   `InsertOne(new T ...)`, `Find(x => ...)`, `AsQueryable()`) back into a test.
 - The container server is cached per test process (random port). `ATLAS_URI="Disabled"` skips Atlas tests.
 - With `MONGODB_EF_QUERY_PROVIDER` unset the suites run under `NativeOnly`, the only tested mode. The spec MQL baselines are native
-  pipelines and are asserted by default; only a diagnostic `DriverLinq` run skips them (`TestQueryProvider.SkipMqlAssertionsFor`),
-  except for stores pinned to `Native` (`pinDefaultQueryProvider`). `MONGODB_EF_SKIP_MQL_ASSERTIONS=1` skips all of them
+  pipelines and are asserted by default; only a diagnostic `DriverLinq` run skips them
+  (`TestQueryProvider.SkipMqlAssertionsFor`). `MONGODB_EF_SKIP_MQL_ASSERTIONS=1` skips all of them
   (the differential runner sets it) and `=0` asserts all of them; any other non-empty value throws.
-- **Specification tests don't branch on the query provider (#183).** They assert the native result and its MQL, or the native refusal, so an
-  unpinned suite is expected to fail in places in a diagnostic `DriverLinq` or `Native` run. `MongoSpecTestHelpers.AssertNativeTranslationFailedAsync`
-  accepts only a native refusal. `SpecFails.TranslationFailed` also accepts the driver's failure, for the suites still pinned to `Native`.
+- **Specification tests don't branch on the query provider (#183).** They assert the native result and its MQL, or the native refusal, so they
+  are expected to fail in places in a diagnostic `DriverLinq` or `Native` run. `SpecFails.TranslationFailed` and
+  `MongoSpecTestHelpers.AssertNativeTranslationFailedAsync` accept only a native refusal, not an exception from the driver.
 - `MONGODB_EF_QUERY_PROVIDER=Native|NativeOnly|DriverLinq` (case-insensitive) sets the query provider for every spec and
   functional context (`TestQueryProvider`, the single resolver); `NativeOnly` makes any fallback throw.
   `MONGODB_EF_NATIVE_ONLY=1` is an alias for `NativeOnly`. An unrecognised value, or the alias combined with a
@@ -82,8 +82,9 @@ in behavior (including the test starting to pass) is detected.
 - **Assert the failure with `Utilities/SpecFails`**: `Throws`/`ThrowsAsync` (any exception, optional message fragment),
   `Throws<T>`/`ThrowsAsync<T>` (exact type; with a fragment it also checks the message; fails if the test unexpectedly passes),
   `Sync<T>`/`Async<T>` (unwrap `TargetInvocationException`/`AggregateException`), `SyncSomeRows<T>`/`AsyncSomeRows<T>` for theories
-  where only some rows fail or fail only in some environments, and `TranslationFailed`/`TranslationFailedAsync` (the translation fails
-  in whichever form the active query provider reports it).
+  where only some rows fail or fail only in some environments, and `TranslationFailed`/`TranslationFailedAsync` (the query is
+  refused; use this for every query that is not translated). Where the upstream test itself expects a refusal but asks for exactly
+  `InvalidOperationException`, use `ThrowsAsync<Xunit.Sdk.ThrowsException>(..., "NativeTranslationNotSupportedException")` (EF-X705).
   `Capture<T>`/`CaptureAsync<T>` return the exception when the override must inspect it. Never use raw `Assert.Throws*` in a `// Fails:`
   method: `python tests/tools/count-spec-fails.py --check` rejects it.
 - **Model adaptation lives in `Utilities/MongoSpecModelHelpers`**: `MapSingleKeysToId(modelBuilder, generateIntegerKeys, temporaryIntegerKeys)` (single-property
@@ -99,13 +100,9 @@ in behavior (including the test starting to pass) is detected.
 - **On EF11 (xUnit v3) a `new` hiding method is rejected** ("has overloads, which is not supported"). The hides are wrapped in `#if !EF11`,
   and an inherited test that fails as base is skipped at run time by `Ef11TestSkips.SkipIfListed(...)` from a field initializer in the test
   class (EF-X711). Upstream tests that exist only on some versions are wrapped the same way.
-- **Pin the default query provider for a ported suite.** CI runs the specification tests under `NativeOnly` (no fallback). Ported
-  suites are baselined in the default `Native` mode, so build their store with `new MongoTestStoreFactory(server, pinDefaultQueryProvider: true)`
-  (or a fixture that does). Without the pin, every test whose fallback is refused fails in that CI job. A pinned store keeps
-  asserting its MQL baselines; moving the pinned suites to `NativeOnly` is part of #183.
 - **Time zone dependent assertions.** CI runs in UTC; a developer machine often does not. A `DateTime` of kind Unspecified is treated as local
   time (EF-X006), so some known failures only appear outside UTC. `SpecFails.Either`/`EitherAsync` require a pass in a UTC environment and accept the
-  known failure elsewhere (see EF-X720). To reproduce CI on Linux/WSL, run with `TZ=UTC`.
+  known failure elsewhere, but never a refused query (see EF-X720). To reproduce CI on Linux/WSL, run with `TZ=UTC`.
 - **A ported fixture's database is shared, and a suite that writes to it must either roll back or reseed.** The relational providers roll back: EF begins a transaction on one context and never commits it, and the test class's `UseTransaction(DatabaseFacade, IDbContextTransaction)` hook enlists the other contexts. Override the hook with `facade.UseTransaction(transaction)` (`GraphUpdatesMongoTest`, `StoreGeneratedMongoTest`, `FieldMappingMongoTest`, ...) and the suite needs no reseed, keeps the model's unique indexes (a reseed drops them, which changes what some tests do) and runs far faster. A failed write aborts the whole MongoDB transaction, so this does not suit a test that carries on after an expected `SaveChanges` exception (none of the ported tracking suites needed to reseed). If a test writes (or a test that relational providers expect to throw succeeds here), later tests
   see its rows, in an order dependent way (EF-X700 was this). Reset the data afterwards (see `InheritanceQueryMongoFixture.ResetDatabaseAsync`) and, before
   reporting wrong results as a provider bug, run the test on its own.
@@ -147,8 +144,6 @@ var to confirm green.
   row's baseline. Restore the expression and edit its arms by hand.
 - Review what a rewrite records: a longer pipeline, a stage moved behind a `$lookup` or a filter turned into `$expr` may be a translation
   regression. The pipeline alone does not prove one: the cursor drops rows for a required reference Include, and the server reorders some stages.
-- Ported suites are pinned to the default query provider, so `NativeOnly` does not reveal fallbacks. To find them, temporarily set
-  `pinDefaultQueryProvider: false`, run with `MONGODB_EF_QUERY_PROVIDER=NativeOnly`, note the failing tests in a comment, then restore the pin.
 - Always scope with a tight `--filter`, then `git diff` and rebuild before trusting it. The rewriter (`Utilities/QueryBaselineRewriter`,
   tested by `QueryBaselineRewriterTests`, #64) changes only the argument list of the `AssertMql(...)` call that *starts* on the line the
   stack trace names, and otherwise leaves the file untouched and prints `Baseline NOT rewritten (...)` in the test output. It refuses when
