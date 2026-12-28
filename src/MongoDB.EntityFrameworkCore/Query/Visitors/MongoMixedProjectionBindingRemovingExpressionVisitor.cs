@@ -790,6 +790,8 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
         private IEnumerable<Expression> NullForcingValues(Expression node)
             => node switch
             {
+                // A member of an optional complex value (CreateGetScalarExpression).
+                MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: ConditionalExpression value } when reads.Contains(node) => [value],
                 _ when reads.Contains(node) => node.Type.IsNullableType()
                     ? [node]
                     // A value that can't be null itself has none when the complex or owned value it belongs to isn't there.
@@ -877,10 +879,38 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
             : docExpr;
     }
 
+    // `(int?)c.Address.Rank`: a cast of the member itself is null where the optional value isn't there (see CreateGetScalarExpression).
+    protected override Expression VisitUnary(UnaryExpression node)
+    {
+        var visited = base.VisitUnary(node);
+        return node.Operand is ProjectionBindingExpression
+               && visited is UnaryExpression
+               {
+                   NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked,
+                   Operand: MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: ConditionalExpression value }
+               }
+               && visited.Type.IsNullableValueType()
+            ? value.Type == visited.Type ? value : Expression.MakeUnary(node.NodeType, value, visited.Type)
+            : visited;
+    }
+
     // Reads a property as a value of its own. If the document belongs to a joined entity (or to something it owns) and the join matched nothing,
     // a value that can be null is null, also when the property can't be; any other value can't be read.
     private Expression CreateGetScalarExpression(Expression document, IProperty property, Type type)
     {
+        // The same goes for a member of an optional complex value that isn't there. NullPropagatingCastRewriter knows this form of it.
+        if (property.ClrType.IsValueType
+            && !property.ClrType.IsNullableValueType()
+            && MongoAggregationExpressionRenderer.OptionalComplexAncestorCount(property) > 0)
+        {
+            var nullableType = property.ClrType.MakeNullable();
+            var value = Expression.Condition(
+                Expression.Equal(document, Expression.Constant(null, document.Type)),
+                Expression.Constant(null, nullableType),
+                CreateGetValueExpression(document, property, property.ClrType).ConvertIfRequired(nullableType));
+            return (type.IsNullableType() ? (Expression)value : Expression.Property(value, nameof(Nullable<int>.Value))).ConvertIfRequired(type);
+        }
+
         if (property.IsOwnedTypeKey() || !BsonBinding.TryRequireJoinedDocument(document, out var requiredDocument))
         {
             return CreateGetValueExpression(document, property, type);

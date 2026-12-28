@@ -2747,15 +2747,6 @@ internal static class NativeProjectionBinder
         outerConditions ??= [];
         nestedLookups ??= [];
 
-        // A TPH-derived target needs the lookup narrowed by discriminator, as the navigation lookup's constructor does; a keyed lookup has no such stage and would count sibling-type documents. Declined.
-        if (targetEntityType.BaseType is not null)
-        {
-            // For an element leaf: defensive; believed unreachable because DerivedEntityRootNarrower rewrites Set<Derived>() to an OfType the
-            // matcher does not recognize. The other callers can reach this decline.
-            onDecline?.Invoke(ElementLeafDeclineReasons.DerivedElementType);
-            return false;
-        }
-
         MongoExpression? filterPredicate = null;
         var aliasSuffix = "";
 
@@ -2852,8 +2843,7 @@ internal static class NativeProjectionBinder
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Declines, so the query is not natively translatable rather than wrong: a TPH-derived target (a keyed lookup has no discriminator
-    /// narrowing), a target with an eagerly loaded cross-collection navigation (the element shaper does not load it), a filter that
+    /// Declines, so the query is not natively translatable rather than wrong: a target with an eagerly loaded cross-collection navigation (the element shaper does not load it), a filter that
     /// references the outer entity (a second correlation), and an ordering key that is not a plain, default-stored scalar of the element
     /// whose stored order is the CLR order. The correlation is the same strict equality of two stored-alike scalar properties as the
     /// aggregate arms (<see cref="NativeCorrelationMatcher.TryMatchRawKeyCorrelation"/>), whether or not a navigation exists for it.
@@ -3072,7 +3062,7 @@ internal static class NativeProjectionBinder
             return false;
         }
 
-        // As for the Count leaf: a TPH-derived target declines, a bare Include lookup for the same nav is reused, and a different PipelineKind (filtered Include) declines rather than read the wrong shape.
+        // As for the Count leaf: a bare Include lookup for the same nav is reused, and a different PipelineKind (filtered Include) declines rather than read the wrong shape.
         if (!NativeCorrelationMatcher.TryStageNativeCollectionLookup(
                 mongoQ, new LookupExpression(matchedNavigation), staged.Lookups, out var stagedLookup))
         {
@@ -3133,7 +3123,6 @@ internal static class NativeProjectionBinder
     /// Emits <c>$match</c>, <c>$sort</c>, <c>$limit: 1</c> (filter-then-sort picks the same first row as the tree's order). There is no driver-LINQ oracle for this family, so each decline surfaces as EF's "could not be translated". Declines:
     /// <list type="bullet">
     /// <item>A parameterized predicate: <see cref="LookupExpression.PipelineStages"/> is rendered once with no placeholder substitution, so a parameter would reach the server as a sentinel (<see cref="IsConstantOnlyPredicate"/>, and the <see cref="PlaceholderTable"/> must stay empty).</item>
-    /// <item>A TPH-derived target (the lookup constructor would add a discriminator <c>$match</c> / <see cref="LookupPipelineKind.DiscriminatorNarrowed"/>, which the initializer would silently overwrite).</item>
     /// <item>Two-hop chains and non-scalar reduced members (they arrive with a <c>Queryable.Join</c>), owned collections (not an <see cref="EntityQueryRootExpression"/>), and whole-element reductions (no inner <c>Select</c>).</item>
     /// <item>Anything referencing <paramref name="outerParameter"/>: the sub-pipeline runs in the foreign collection's scope, so <c>a.Id</c> would silently resolve against the target's own <c>Id</c>.</item>
     /// <item>A second reducer over the same navigation: <see cref="MongoQueryExpression.AddLookup"/> dedupes by <see cref="LookupExpression.As"/>, silently dropping the second sub-pipeline.</item>
@@ -3274,13 +3263,6 @@ internal static class NativeProjectionBinder
 
         var targetEntityType = navigation.TargetEntityType;
 
-        // TPH-derived target: the LookupExpression constructor would add a discriminator $match (DiscriminatorNarrowed).
-        if (targetEntityType.FindDiscriminatorProperty() is not null
-            && targetEntityType != targetEntityType.GetRootType())
-        {
-            return false;
-        }
-
         // Nothing in the sub-pipeline may reach back out to the enclosing document.
         if (memberBody.ReferencesParameter(outerParameter)
             || (predicate is not null && predicate.Body.ReferencesParameter(outerParameter))
@@ -3306,13 +3288,8 @@ internal static class NativeProjectionBinder
             return false;
         }
 
+        // For a derived type, the constructor has added the $match on the discriminator, which stays ahead of the stages added below.
         var lookup = new LookupExpression(navigation) { PipelineKind = LookupPipelineKind.CorrelatedReducer };
-
-        // Fail closed structurally: the initializer above silently overwrites a constructor-chosen DiscriminatorNarrowed kind (the TPH discriminator $match), leaving an unaccounted stage ahead of ours; the TPH gate covers today's case, this doesn't depend on ordering.
-        if (lookup.PipelineStages.Count > 0)
-        {
-            return false;
-        }
 
         // AddLookup dedupes by As (first wins), which would silently drop this leaf's sub-pipeline (the mirror case is guarded in TryTranslateProjectedCollectionCount).
         if (NativeCorrelationMatcher.FindStagedOrPendingLookup(mongoQ, staged.Lookups, lookup.As) is not null)

@@ -58,35 +58,35 @@ public class ManyToManyNoTrackingQueryMongoTest : ManyToManyNoTrackingQueryTestB
 
     // Fails: the query crosses collection boundaries EF-216
     public override Task Skip_navigation_all(bool async)
-        => SpecFails.ThrowsAsync(() => base.Skip_navigation_all(async), "Unsupported cross-DbSet");
+        => SpecFails.TranslationFailedAsync(() => base.Skip_navigation_all(async));
 
     // Fails: the query crosses collection boundaries EF-216
     public override Task Skip_navigation_any_without_predicate(bool async)
-        => SpecFails.ThrowsAsync(() => base.Skip_navigation_any_without_predicate(async), "Unsupported cross-DbSet");
+        => SpecFails.TranslationFailedAsync(() => base.Skip_navigation_any_without_predicate(async));
 
     // Fails: the query crosses collection boundaries EF-216
     public override Task Skip_navigation_any_with_predicate(bool async)
-        => SpecFails.ThrowsAsync(() => base.Skip_navigation_any_with_predicate(async), "Unsupported cross-DbSet");
+        => SpecFails.TranslationFailedAsync(() => base.Skip_navigation_any_with_predicate(async));
 
     // Fails: the query crosses collection boundaries EF-216
     public override Task Skip_navigation_contains(bool async)
-        => SpecFails.ThrowsAsync(() => base.Skip_navigation_contains(async), "Unsupported cross-DbSet");
+        => SpecFails.TranslationFailedAsync(() => base.Skip_navigation_contains(async));
 
     // Fails: the query crosses collection boundaries EF-216
     public override Task Skip_navigation_count_without_predicate(bool async)
-        => SpecFails.ThrowsAsync(() => base.Skip_navigation_count_without_predicate(async), "Unsupported cross-DbSet");
+        => SpecFails.TranslationFailedAsync(() => base.Skip_navigation_count_without_predicate(async));
 
     // Fails: the query crosses collection boundaries EF-216
     public override Task Skip_navigation_count_with_predicate(bool async)
-        => SpecFails.ThrowsAsync(() => base.Skip_navigation_count_with_predicate(async), "Unsupported cross-DbSet");
+        => SpecFails.TranslationFailedAsync(() => base.Skip_navigation_count_with_predicate(async));
 
     // Fails: the query crosses collection boundaries EF-216
     public override Task Skip_navigation_long_count_without_predicate(bool async)
-        => SpecFails.ThrowsAsync(() => base.Skip_navigation_long_count_without_predicate(async), "Unsupported cross-DbSet");
+        => SpecFails.TranslationFailedAsync(() => base.Skip_navigation_long_count_without_predicate(async));
 
     // Fails: the query crosses collection boundaries EF-216
     public override Task Skip_navigation_long_count_with_predicate(bool async)
-        => SpecFails.ThrowsAsync(() => base.Skip_navigation_long_count_with_predicate(async), "Unsupported cross-DbSet");
+        => SpecFails.TranslationFailedAsync(() => base.Skip_navigation_long_count_with_predicate(async));
 
     // Fails: the query is not translated EF-X526
     public override Task Skip_navigation_select_many_average(bool async)
@@ -146,11 +146,11 @@ public class ManyToManyNoTrackingQueryMongoTest : ManyToManyNoTrackingQueryTestB
 
     // Fails: the query crosses collection boundaries EF-216
     public override Task Join_with_skip_navigation(bool async)
-        => SpecFails.ThrowsAsync(() => base.Join_with_skip_navigation(async), "Unsupported cross-DbSet");
+        => SpecFails.TranslationFailedAsync(() => base.Join_with_skip_navigation(async));
 
     // Fails: the query crosses collection boundaries EF-216
     public override Task Left_join_with_skip_navigation(bool async)
-        => SpecFails.ThrowsAsync(() => base.Left_join_with_skip_navigation(async), "Unsupported cross-DbSet");
+        => SpecFails.TranslationFailedAsync(() => base.Left_join_with_skip_navigation(async));
 
     // Fails: the query is not translated EF-X526
     public override Task Select_many_over_skip_navigation(bool async)
@@ -305,7 +305,7 @@ public class ManyToManyNoTrackingQueryMongoTest : ManyToManyNoTrackingQueryTestB
 
     // Fails: the query crosses collection boundaries EF-216
     public override Task Contains_on_skip_collection_navigation(bool async)
-        => SpecFails.ThrowsAsync(() => base.Contains_on_skip_collection_navigation(async), "Unsupported cross-DbSet");
+        => SpecFails.TranslationFailedAsync(() => base.Contains_on_skip_collection_navigation(async));
 
     public override async Task GetType_in_hierarchy_in_base_type(bool async)
     {
@@ -349,23 +349,23 @@ EntityRoots.{ "$match" : { "_t" : { "$in" : ["EntityBranch", "EntityLeaf"], "$eq
 
     // Fails: the query crosses collection boundaries EF-216
     public override Task Skip_navigation_all_unidirectional(bool async)
-        => SpecFails.ThrowsAsync(() => base.Skip_navigation_all_unidirectional(async), "Unsupported cross-DbSet");
+        => SpecFails.TranslationFailedAsync(() => base.Skip_navigation_all_unidirectional(async));
 
     // Fails: the query crosses collection boundaries EF-216
     public override Task Skip_navigation_any_with_predicate_unidirectional(bool async)
-        => SpecFails.ThrowsAsync(() => base.Skip_navigation_any_with_predicate_unidirectional(async), "Unsupported cross-DbSet");
+        => SpecFails.TranslationFailedAsync(() => base.Skip_navigation_any_with_predicate_unidirectional(async));
 
     // Fails: the query crosses collection boundaries EF-216
     public override Task Skip_navigation_contains_unidirectional(bool async)
-        => SpecFails.ThrowsAsync(() => base.Skip_navigation_contains_unidirectional(async), "Unsupported cross-DbSet");
+        => SpecFails.TranslationFailedAsync(() => base.Skip_navigation_contains_unidirectional(async));
 
     // Fails: the query crosses collection boundaries EF-216
     public override Task Skip_navigation_count_without_predicate_unidirectional(bool async)
-        => SpecFails.ThrowsAsync(() => base.Skip_navigation_count_without_predicate_unidirectional(async), "Unsupported cross-DbSet");
+        => SpecFails.TranslationFailedAsync(() => base.Skip_navigation_count_without_predicate_unidirectional(async));
 
     // Fails: the query crosses collection boundaries EF-216
     public override Task Skip_navigation_count_with_predicate_unidirectional(bool async)
-        => SpecFails.ThrowsAsync(() => base.Skip_navigation_count_with_predicate_unidirectional(async), "Unsupported cross-DbSet");
+        => SpecFails.TranslationFailedAsync(() => base.Skip_navigation_count_with_predicate_unidirectional(async));
 
     // Fails: the query is not translated EF-X526
     public override Task Skip_navigation_select_subquery_average_unidirectional(bool async)
@@ -381,11 +381,11 @@ EntityRoots.{ "$match" : { "_t" : { "$in" : ["EntityBranch", "EntityLeaf"], "$eq
 
     // Fails: the query crosses collection boundaries EF-216
     public override Task Join_with_skip_navigation_unidirectional(bool async)
-        => SpecFails.ThrowsAsync(() => base.Join_with_skip_navigation_unidirectional(async), "Unsupported cross-DbSet");
+        => SpecFails.TranslationFailedAsync(() => base.Join_with_skip_navigation_unidirectional(async));
 
     // Fails: the query crosses collection boundaries EF-216
     public override Task Left_join_with_skip_navigation_unidirectional(bool async)
-        => SpecFails.ThrowsAsync(() => base.Left_join_with_skip_navigation_unidirectional(async), "Unsupported cross-DbSet");
+        => SpecFails.TranslationFailedAsync(() => base.Left_join_with_skip_navigation_unidirectional(async));
 
     // Fails: the query is not translated EF-X526
     public override Task Select_many_over_skip_navigation_unidirectional(bool async)
@@ -475,7 +475,7 @@ EntityRoots.{ "$match" : { "_t" : { "$in" : ["EntityBranch", "EntityLeaf"], "$eq
 
     // Fails: the query crosses collection boundaries EF-216
     public override Task Contains_on_skip_collection_navigation_unidirectional(bool async)
-        => SpecFails.ThrowsAsync(() => base.Contains_on_skip_collection_navigation_unidirectional(async), "Unsupported cross-DbSet");
+        => SpecFails.TranslationFailedAsync(() => base.Contains_on_skip_collection_navigation_unidirectional(async));
 
     public override async Task GetType_in_hierarchy_in_base_type_unidirectional(bool async)
     {
@@ -535,7 +535,7 @@ UnidirectionalEntityRoots.{ "$match" : { "_t" : { "$in" : ["UnidirectionalEntity
         public override async LifetimeTask InitializeAsync()
         {
             var server = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(server, pinDefaultQueryProvider: true);
+            _testStoreFactory = new MongoTestStoreFactory(server);
 
             await base.InitializeAsync();
         }

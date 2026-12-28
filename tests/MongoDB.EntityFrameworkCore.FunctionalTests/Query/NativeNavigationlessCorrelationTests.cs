@@ -221,14 +221,15 @@ public class NativeNavigationlessCorrelationTests(TemporaryDatabaseFixture datab
             ["A1:1:2", "A2:1:0", "B1:0:1", "C0:0:0"]);
 
     [Fact]
-    public void Count_over_a_navigation_to_a_derived_type_is_refused()
+    public void Count_over_a_navigation_to_a_derived_type_leaves_out_its_siblings()
     {
         // Owner A1 has dogs Rex and Zed and the cat Tom (all with OwnerId A1). A lookup that isn't narrowed by discriminator would count
-        // the cat too (3), so a derived target is refused.
+        // the cat too (3).
         var names = SeedAnimals();
         using var db = CreateAnimals(names, MongoQueryProvider.NativeOnly);
-        Assert.Throws<NativeTranslationNotSupportedException>(
-            () => db.Set<Owner>().Select(o => new { o.Id, N = o.Dogs.Count }).AsEnumerable().ToList());
+        Assert.Equal(
+            ["A1:2", "B1:1"],
+            Rows(db.Set<Owner>().Select(o => new { o.Id, N = o.Dogs.Count }).AsEnumerable(), z => z.Id + ":" + z.N));
     }
 
     private static List<string> CountAbove(Ctx db, int cutoff)

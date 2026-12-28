@@ -619,6 +619,15 @@ internal static class NativeCorrelationMatcher
             };
         }
 
+        // A derived type is narrowed by discriminator, as a navigation's lookup is. It is part of the filter, so it comes before any sort or limit.
+        if (targetEntityType.BaseType is not null
+            && MongoDiscriminatorPredicate.TryBuild(targetEntityType, includeDerived: true, negated: false, out var isOfType))
+        {
+            filterPredicate = filterPredicate is null
+                ? isOfType
+                : new MongoBinaryExpression(MongoBinaryOperator.AndAlso, isOfType, filterPredicate);
+        }
+
         // Uncorrelated filters ride inside the lookup's sub-pipeline (LookupPipelineKind.FilteredJoinInner), so a parameter in one is read per execution.
         if (filterPredicate is not null)
         {
@@ -787,9 +796,10 @@ internal static class NativeCorrelationMatcher
     /// <summary>
     /// Stages <paramref name="lookup"/> into <paramref name="pendingLookups"/>, or reuses an existing lookup at the same alias (staged
     /// or pending on the query) of the same kind; <paramref name="stagedLookup"/> is whichever backs the leaf. Declines a lookup that
-    /// isn't a plain native collection lookup (TPH-derived target, <see cref="LookupPipelineKind.DiscriminatorNarrowed"/>) and a
-    /// collision with a different kind (filtered Include, or a <see cref="LookupPipelineKind.CorrelatedReducer"/> lookup, which
-    /// unwinds to one document): reading it would silently read the wrong shape.
+    /// isn't a plain native collection lookup, and a collision with one that doesn't hold the whole navigation (a filtered Include, or a
+    /// <see cref="LookupPipelineKind.CorrelatedReducer"/> lookup, which unwinds to one document): reading it would silently read the
+    /// wrong shape. The kind alone doesn't tell, because a paged Include of a derived type is a
+    /// <see cref="LookupPipelineKind.DiscriminatorNarrowed"/> one, as the plain lookup is.
     /// </summary>
     internal static bool TryStageNativeCollectionLookup(
         MongoQueryExpression mongoQ,
@@ -808,7 +818,7 @@ internal static class NativeCorrelationMatcher
             pendingLookups.Add(lookup);
             stagedLookup = lookup;
         }
-        else if (collidingLookup.PipelineKind != lookup.PipelineKind)
+        else if (collidingLookup.PipelineKind != lookup.PipelineKind || collidingLookup.HasStagesAfterNarrowing)
         {
             return false;
         }

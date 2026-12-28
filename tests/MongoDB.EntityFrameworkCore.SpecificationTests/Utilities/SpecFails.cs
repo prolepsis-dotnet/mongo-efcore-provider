@@ -14,7 +14,6 @@
  */
 
 using System.Reflection;
-using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 using Xunit.Sdk;
 
 namespace MongoDB.EntityFrameworkCore.SpecificationTests.Utilities;
@@ -145,43 +144,14 @@ public static class SpecFails
 
     /// <summary>
     /// The query fails to translate, in whichever form the active query provider reports it (see
-    /// <c>MongoSpecTestHelpers.AssertNativeTranslationFailed</c>). The suites pinned to <c>Native</c> can still fall back, so the driver's
-    /// own failure and the cross-<c>DbSet</c> guard are accepted here until those suites are converted (#183). A wrong-data failure from the test body is not accepted.
+    /// <c>MongoSpecTestHelpers.AssertNativeTranslationFailed</c>). A wrong-data failure from the test body is not accepted.
     /// </summary>
     public static void TranslationFailed(Action test, params Type[] additionalAcceptedTypes)
-        => Query.MongoSpecTestHelpers.AssertNativeTranslationFailed(() => RethrowFallbackFailure(test), additionalAcceptedTypes);
+        => Query.MongoSpecTestHelpers.AssertNativeTranslationFailed(test, additionalAcceptedTypes);
 
     /// <inheritdoc cref="TranslationFailed(Action, Type[])"/>
     public static Task TranslationFailedAsync(Func<Task> test, params Type[] additionalAcceptedTypes)
-        => Query.MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(() => RethrowFallbackFailureAsync(test), additionalAcceptedTypes);
-
-    private static void RethrowFallbackFailure(Action test)
-    {
-        try
-        {
-            test();
-        }
-        catch (Exception exception) when (IsFallbackFailure(exception))
-        {
-            throw new NativeTranslationNotSupportedException(exception.Message);
-        }
-    }
-
-    private static async Task RethrowFallbackFailureAsync(Func<Task> test)
-    {
-        try
-        {
-            await test();
-        }
-        catch (Exception exception) when (IsFallbackFailure(exception))
-        {
-            throw new NativeTranslationNotSupportedException(exception.Message);
-        }
-    }
-
-    private static bool IsFallbackFailure(Exception exception)
-        => exception is MongoDB.Driver.Linq.ExpressionNotSupportedException
-            || exception is InvalidOperationException && exception.Message.Contains("Unsupported cross-DbSet query", StringComparison.Ordinal);
+        => Query.MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(test, additionalAcceptedTypes);
 
     /// <summary>
     /// True when the machine time zone is UTC without daylight saving time, as on the CI runners.
@@ -192,7 +162,8 @@ public static class SpecFails
     /// <summary>
     /// For tests whose outcome depends on the machine time zone (EF-X720): a <c>DateTime</c> of kind Unspecified is treated as local
     /// time (EF-X006), so queries over such data return shifted values wherever the zone is not UTC. In a UTC environment (CI) the
-    /// test must pass; elsewhere it may pass or fail with the known failure, so a developer's machine stays green.
+    /// test must pass; elsewhere it may pass or fail with the known failure, so a developer's machine stays green. A query that is
+    /// refused is never accepted: that does not depend on the time zone, so it would fail in CI.
     /// </summary>
     public static void Either(Action test, string? reason = null)
     {
@@ -206,7 +177,7 @@ public static class SpecFails
         {
             test();
         }
-        catch (Exception)
+        catch (Exception e) when (!IsRefusal(e))
         {
             // Known failure in a non-UTC time zone.
         }
@@ -225,7 +196,7 @@ public static class SpecFails
         {
             await test();
         }
-        catch (Exception)
+        catch (Exception e) when (!IsRefusal(e))
         {
             // Known failure in a non-UTC time zone.
         }
@@ -313,6 +284,21 @@ public static class SpecFails
         {
             CheckUnwrapped<TException>(e, messageFragment);
         }
+    }
+
+    // The same refusals that TranslationFailed accepts, also when upstream wrapped one in an assertion failure
+    // ("Exception type was not an exact match").
+    private static bool IsRefusal(Exception exception)
+    {
+        for (var e = exception; e != null; e = e.InnerException)
+        {
+            if (Query.MongoSpecTestHelpers.IsTranslationFailure(e))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static void CheckAnyException(Exception exception, string? messageFragment)

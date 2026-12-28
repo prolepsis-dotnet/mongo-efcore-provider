@@ -80,7 +80,7 @@ Customers.{ "$match" : { } }, { "$count" : "v" }
     {
         // Fails: translation of Like issue EF-222
         await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
-            () => base.Like_all_literals_with_escape(async), typeof(TargetInvocationException));
+            () => base.Like_all_literals_with_escape(async));
 
         AssertMql();
     }

@@ -70,11 +70,11 @@ GeoPointEntity.
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task Area(bool async)
-        => SpecFails.ThrowsAsync(() => base.Area(async));
+        => SpecFails.TranslationFailedAsync(() => base.Area(async));
 
-    // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
+    // Fails: the last Select computes the spatial operation on the client, where a null geometry throws; the base test expects null EF-X320
     public override Task AsBinary(bool async)
-        => SpecFails.ThrowsAsync(() => base.AsBinary(async));
+        => SpecFails.ThrowsAsync<NullReferenceException>(() => base.AsBinary(async));
 
     public override async Task AsBinary_with_null_check(bool async)
     {
@@ -86,77 +86,77 @@ PointEntity.
 """);
     }
 
-    // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
+    // Fails: the last Select computes the spatial operation on the client, where a null geometry throws; the base test expects null EF-X320
     public override Task AsText(bool async)
-        => SpecFails.ThrowsAsync(() => base.AsText(async));
+        => SpecFails.ThrowsAsync<NullReferenceException>(() => base.AsText(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task Boundary(bool async)
-        => SpecFails.ThrowsAsync(() => base.Boundary(async));
+        => SpecFails.TranslationFailedAsync(() => base.Boundary(async));
 
-    // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
+    // Fails: the last Select computes the spatial operation on the client, where a null geometry throws; the base test expects null EF-X320
     public override Task Buffer(bool async)
-        => SpecFails.ThrowsAsync(() => base.Buffer(async));
+        => SpecFails.ThrowsAsync<NullReferenceException>(() => base.Buffer(async));
 
-    // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
+    // Fails: the last Select computes the spatial operation on the client, where a null geometry throws; the base test expects null EF-X320
     public override Task Buffer_quadrantSegments(bool async)
-        => SpecFails.ThrowsAsync(() => base.Buffer_quadrantSegments(async));
+        => SpecFails.ThrowsAsync<NullReferenceException>(() => base.Buffer_quadrantSegments(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task Centroid(bool async)
-        => SpecFails.ThrowsAsync(() => base.Centroid(async));
+        => SpecFails.TranslationFailedAsync(() => base.Centroid(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task Combine_aggregate(bool async)
-        => SpecFails.ThrowsAsync(() => base.Combine_aggregate(async));
+        => SpecFails.TranslationFailedAsync(() => base.Combine_aggregate(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task EnvelopeCombine_aggregate(bool async)
-        => SpecFails.ThrowsAsync(() => base.EnvelopeCombine_aggregate(async));
+        => SpecFails.TranslationFailedAsync(() => base.EnvelopeCombine_aggregate(async));
 
-    // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
+    // Fails: the last Select computes the spatial operation on the client, where a null geometry throws; the base test expects null EF-X320
     public override Task Contains(bool async)
-        => SpecFails.ThrowsAsync(() => base.Contains(async));
+        => SpecFails.ThrowsAsync<NullReferenceException>(() => base.Contains(async));
 
-    // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
+    // Fails: the last Select computes the spatial operation on the client, where a null geometry throws; the base test expects null EF-X320
     public override Task ConvexHull(bool async)
-        => SpecFails.ThrowsAsync(() => base.ConvexHull(async));
+        => SpecFails.ThrowsAsync<NullReferenceException>(() => base.ConvexHull(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task ConvexHull_aggregate(bool async)
-        => SpecFails.ThrowsAsync(() => base.ConvexHull_aggregate(async));
+        => SpecFails.TranslationFailedAsync(() => base.ConvexHull_aggregate(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task IGeometryCollection_Count(bool async)
-        => SpecFails.ThrowsAsync(() => base.IGeometryCollection_Count(async));
+        => SpecFails.TranslationFailedAsync(() => base.IGeometryCollection_Count(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task LineString_Count(bool async)
-        => SpecFails.ThrowsAsync(() => base.LineString_Count(async));
+        => SpecFails.TranslationFailedAsync(() => base.LineString_Count(async));
 
-    // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
+    // Fails: the last Select computes the spatial operation on the client, where a null geometry throws; the base test expects null EF-X320
     public override Task CoveredBy(bool async)
-        => SpecFails.ThrowsAsync(() => base.CoveredBy(async));
+        => SpecFails.ThrowsAsync<NullReferenceException>(() => base.CoveredBy(async));
 
-    // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
+    // Fails: the last Select computes the spatial operation on the client, where a null geometry throws; the base test expects null EF-X320
     public override Task Covers(bool async)
-        => SpecFails.ThrowsAsync(() => base.Covers(async));
+        => SpecFails.ThrowsAsync<NullReferenceException>(() => base.Covers(async));
 
-    // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
+    // Fails: the last Select computes the spatial operation on the client, where a null geometry throws; the base test expects null EF-X320
     public override Task Crosses(bool async)
-        => SpecFails.ThrowsAsync(() => base.Crosses(async));
+        => SpecFails.ThrowsAsync<NullReferenceException>(() => base.Crosses(async));
 
-    // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
+    // Fails: the last Select computes the spatial operation on the client, where a null geometry throws; the base test expects null EF-X320
     public override Task Difference(bool async)
-        => SpecFails.ThrowsAsync(() => base.Difference(async));
+        => SpecFails.ThrowsAsync<NullReferenceException>(() => base.Difference(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task Dimension(bool async)
-        => SpecFails.ThrowsAsync(() => base.Dimension(async));
+        => SpecFails.TranslationFailedAsync(() => base.Dimension(async));
 
-    // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
+    // Fails: the last Select computes the spatial operation on the client, where a null geometry throws; the base test expects null EF-X320
     public override Task Disjoint_with_cast_to_nullable(bool async)
-        => SpecFails.ThrowsAsync(() => base.Disjoint_with_cast_to_nullable(async));
+        => SpecFails.ThrowsAsync<NullReferenceException>(() => base.Disjoint_with_cast_to_nullable(async));
 
     public override async Task Disjoint_with_null_check(bool async)
     {
@@ -168,29 +168,29 @@ PolygonEntity.
 """);
     }
 
-    // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
+    // Fails: the last Select computes the spatial operation on the client, where a null geometry throws; the base test expects null EF-X320
     public override Task Distance_with_null_check(bool async)
-        => SpecFails.ThrowsAsync(() => base.Distance_with_null_check(async));
+        => SpecFails.ThrowsAsync<NullReferenceException>(() => base.Distance_with_null_check(async));
 
-    // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
+    // Fails: the last Select computes the spatial operation on the client, where a null geometry throws; the base test expects null EF-X320
     public override Task Distance_with_cast_to_nullable(bool async)
-        => SpecFails.ThrowsAsync(() => base.Distance_with_cast_to_nullable(async));
+        => SpecFails.ThrowsAsync<NullReferenceException>(() => base.Distance_with_cast_to_nullable(async));
 
-    // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
+    // Fails: the last Select computes the spatial operation on the client, where a null geometry throws; the base test expects null EF-X320
     public override Task Distance_geometry(bool async)
-        => SpecFails.ThrowsAsync(() => base.Distance_geometry(async));
+        => SpecFails.ThrowsAsync<NullReferenceException>(() => base.Distance_geometry(async));
 
-    // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
+    // Fails: the last Select computes the spatial operation on the client, where a null geometry throws; the base test expects null EF-X320
     public override Task Distance_constant(bool async)
-        => SpecFails.ThrowsAsync(() => base.Distance_constant(async));
+        => SpecFails.ThrowsAsync<NullReferenceException>(() => base.Distance_constant(async));
 
-    // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
+    // Fails: the last Select computes the spatial operation on the client, where a null geometry throws; the base test expects null EF-X320
     public override Task Distance_constant_srid_4326(bool async)
-        => SpecFails.ThrowsAsync(() => base.Distance_constant_srid_4326(async));
+        => SpecFails.ThrowsAsync<NullReferenceException>(() => base.Distance_constant_srid_4326(async));
 
-    // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
+    // Fails: the last Select computes the spatial operation on the client, where a null geometry throws; the base test expects null EF-X320
     public override Task Distance_constant_lhs(bool async)
-        => SpecFails.ThrowsAsync(() => base.Distance_constant_lhs(async));
+        => SpecFails.ThrowsAsync<ApplicationException>(() => base.Distance_constant_lhs(async));
 
     public override async Task Distance_on_converted_geometry_type(bool async)
     {
@@ -234,203 +234,207 @@ GeoPointEntity.
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task EndPoint(bool async)
-        => SpecFails.ThrowsAsync(() => base.EndPoint(async));
+        => SpecFails.TranslationFailedAsync(() => base.EndPoint(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task Envelope(bool async)
-        => SpecFails.ThrowsAsync(() => base.Envelope(async));
+        => SpecFails.TranslationFailedAsync(() => base.Envelope(async));
 
-    // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
+    // Fails: the last Select computes the spatial operation on the client, where a null geometry throws; the base test expects null EF-X320
     public override Task EqualsTopologically(bool async)
-        => SpecFails.ThrowsAsync(() => base.EqualsTopologically(async));
+        => SpecFails.ThrowsAsync<NullReferenceException>(() => base.EqualsTopologically(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task ExteriorRing(bool async)
-        => SpecFails.ThrowsAsync(() => base.ExteriorRing(async));
+        => SpecFails.TranslationFailedAsync(() => base.ExteriorRing(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task GeometryType(bool async)
-        => SpecFails.ThrowsAsync(() => base.GeometryType(async));
+        => SpecFails.TranslationFailedAsync(() => base.GeometryType(async));
 
-    // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
+    // Fails: the last Select computes the spatial operation on the client, where a null geometry throws; the base test expects null EF-X320
     public override Task GetGeometryN(bool async)
-        => SpecFails.ThrowsAsync(() => base.GetGeometryN(async));
+        => SpecFails.ThrowsAsync<NullReferenceException>(() => base.GetGeometryN(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task GetGeometryN_with_null_argument(bool async)
-        => SpecFails.ThrowsAsync(() => base.GetGeometryN_with_null_argument(async));
+        => SpecFails.TranslationFailedAsync(() => base.GetGeometryN_with_null_argument(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task GetInteriorRingN(bool async)
-        => SpecFails.ThrowsAsync(() => base.GetInteriorRingN(async));
+        => SpecFails.TranslationFailedAsync(() => base.GetInteriorRingN(async));
 
-    // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
+    // Fails: the last Select computes the spatial operation on the client, where a null geometry throws; the base test expects null EF-X320
     public override Task GetPointN(bool async)
-        => SpecFails.ThrowsAsync(() => base.GetPointN(async));
+        => SpecFails.ThrowsAsync<NullReferenceException>(() => base.GetPointN(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task InteriorPoint(bool async)
-        => SpecFails.ThrowsAsync(() => base.InteriorPoint(async));
+        => SpecFails.TranslationFailedAsync(() => base.InteriorPoint(async));
 
-    // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
+    // Fails: the last Select computes the spatial operation on the client, where a null geometry throws; the base test expects null EF-X320
     public override Task Intersection(bool async)
-        => SpecFails.ThrowsAsync(() => base.Intersection(async));
+        => SpecFails.ThrowsAsync<NullReferenceException>(() => base.Intersection(async));
 
-    // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
+    // Fails: the last Select computes the spatial operation on the client, where a null geometry throws; the base test expects null EF-X320
     public override Task Intersects(bool async)
-        => SpecFails.ThrowsAsync(() => base.Intersects(async));
+        => SpecFails.ThrowsAsync<NullReferenceException>(() => base.Intersects(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task ICurve_IsClosed(bool async)
-        => SpecFails.ThrowsAsync(() => base.ICurve_IsClosed(async));
+        => SpecFails.TranslationFailedAsync(() => base.ICurve_IsClosed(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task IMultiCurve_IsClosed(bool async)
-        => SpecFails.ThrowsAsync(() => base.IMultiCurve_IsClosed(async));
+        => SpecFails.TranslationFailedAsync(() => base.IMultiCurve_IsClosed(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task IsEmpty(bool async)
-        => SpecFails.ThrowsAsync(() => base.IsEmpty(async));
+        => SpecFails.TranslationFailedAsync(() => base.IsEmpty(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task IsRing(bool async)
-        => SpecFails.ThrowsAsync(() => base.IsRing(async));
+        => SpecFails.TranslationFailedAsync(() => base.IsRing(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task IsSimple(bool async)
-        => SpecFails.ThrowsAsync(() => base.IsSimple(async));
+        => SpecFails.TranslationFailedAsync(() => base.IsSimple(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task IsValid(bool async)
-        => SpecFails.ThrowsAsync(() => base.IsValid(async));
+        => SpecFails.TranslationFailedAsync(() => base.IsValid(async));
 
-    // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
+    // Fails: the last Select computes the spatial operation on the client, where a null geometry throws; the base test expects null EF-X320
     public override Task IsWithinDistance(bool async)
-        => SpecFails.ThrowsAsync(() => base.IsWithinDistance(async));
+        => SpecFails.ThrowsAsync<NullReferenceException>(() => base.IsWithinDistance(async));
 
-    // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
+    // Fails: the last Select computes the spatial operation on the client, where a null geometry throws; the base test expects null EF-X320
     public override Task Item(bool async)
-        => SpecFails.ThrowsAsync(() => base.Item(async));
+#if EF8 || EF9
+        => SpecFails.ThrowsAsync<NullReferenceException>(() => base.Item(async));
+#else
+        => SpecFails.ThrowsAsync<ArgumentNullException>(() => base.Item(async));
+#endif
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task Length(bool async)
-        => SpecFails.ThrowsAsync(() => base.Length(async));
+        => SpecFails.TranslationFailedAsync(() => base.Length(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task M(bool async)
-        => SpecFails.ThrowsAsync(() => base.M(async));
+        => SpecFails.TranslationFailedAsync(() => base.M(async));
 
-    // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
+    // Fails: the last Select computes the spatial operation on the client, where a null geometry throws; the base test expects null EF-X320
     public override Task Normalized(bool async)
-        => SpecFails.ThrowsAsync(() => base.Normalized(async));
+        => SpecFails.ThrowsAsync<NullReferenceException>(() => base.Normalized(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task NumGeometries(bool async)
-        => SpecFails.ThrowsAsync(() => base.NumGeometries(async));
+        => SpecFails.TranslationFailedAsync(() => base.NumGeometries(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task NumInteriorRings(bool async)
-        => SpecFails.ThrowsAsync(() => base.NumInteriorRings(async));
+        => SpecFails.TranslationFailedAsync(() => base.NumInteriorRings(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task NumPoints(bool async)
-        => SpecFails.ThrowsAsync(() => base.NumPoints(async));
+        => SpecFails.TranslationFailedAsync(() => base.NumPoints(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task OgcGeometryType(bool async)
-        => SpecFails.ThrowsAsync(() => base.OgcGeometryType(async));
+        => SpecFails.TranslationFailedAsync(() => base.OgcGeometryType(async));
 
-    // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
+    // Fails: the last Select computes the spatial operation on the client, where a null geometry throws; the base test expects null EF-X320
     public override Task Overlaps(bool async)
-        => SpecFails.ThrowsAsync(() => base.Overlaps(async));
+        => SpecFails.ThrowsAsync<NullReferenceException>(() => base.Overlaps(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task PointOnSurface(bool async)
-        => SpecFails.ThrowsAsync(() => base.PointOnSurface(async));
+        => SpecFails.TranslationFailedAsync(() => base.PointOnSurface(async));
 
-    // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
+    // Fails: the last Select computes the spatial operation on the client, where a null geometry throws; the base test expects null EF-X320
     public override Task Relate(bool async)
-        => SpecFails.ThrowsAsync(() => base.Relate(async));
+        => SpecFails.ThrowsAsync<NullReferenceException>(() => base.Relate(async));
 
-    // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
+    // Fails: the last Select computes the spatial operation on the client, where a null geometry throws; the base test expects null EF-X320
     public override Task Reverse(bool async)
-        => SpecFails.ThrowsAsync(() => base.Reverse(async));
+        => SpecFails.ThrowsAsync<NullReferenceException>(() => base.Reverse(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task SRID(bool async)
-        => SpecFails.ThrowsAsync(() => base.SRID(async));
+        => SpecFails.TranslationFailedAsync(() => base.SRID(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task SRID_geometry(bool async)
-        => SpecFails.ThrowsAsync(() => base.SRID_geometry(async));
+        => SpecFails.TranslationFailedAsync(() => base.SRID_geometry(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task StartPoint(bool async)
-        => SpecFails.ThrowsAsync(() => base.StartPoint(async));
+        => SpecFails.TranslationFailedAsync(() => base.StartPoint(async));
 
-    // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
+    // Fails: the last Select computes the spatial operation on the client, where a null geometry throws; the base test expects null EF-X320
     public override Task SymmetricDifference(bool async)
-        => SpecFails.ThrowsAsync(() => base.SymmetricDifference(async));
+        => SpecFails.ThrowsAsync<NullReferenceException>(() => base.SymmetricDifference(async));
 
-    // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
+    // Fails: the last Select computes the spatial operation on the client, where a null geometry throws; the base test expects null EF-X320
     public override Task ToBinary(bool async)
-        => SpecFails.ThrowsAsync(() => base.ToBinary(async));
+        => SpecFails.ThrowsAsync<NullReferenceException>(() => base.ToBinary(async));
 
-    // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
+    // Fails: the last Select computes the spatial operation on the client, where a null geometry throws; the base test expects null EF-X320
     public override Task ToText(bool async)
-        => SpecFails.ThrowsAsync(() => base.ToText(async));
+        => SpecFails.ThrowsAsync<NullReferenceException>(() => base.ToText(async));
 
-    // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
+    // Fails: the last Select computes the spatial operation on the client, where a null geometry throws; the base test expects null EF-X320
     public override Task Touches(bool async)
-        => SpecFails.ThrowsAsync(() => base.Touches(async));
+        => SpecFails.ThrowsAsync<NullReferenceException>(() => base.Touches(async));
 
-    // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
+    // Fails: the last Select computes the spatial operation on the client, where a null geometry throws; the base test expects null EF-X320
     public override Task Union(bool async)
-        => SpecFails.ThrowsAsync(() => base.Union(async));
+        => SpecFails.ThrowsAsync<NullReferenceException>(() => base.Union(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task Union_aggregate(bool async)
-        => SpecFails.ThrowsAsync(() => base.Union_aggregate(async));
+        => SpecFails.TranslationFailedAsync(() => base.Union_aggregate(async));
 
-    // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
+    // Fails: the last Select computes the spatial operation on the client, where a null geometry throws; the base test expects null EF-X320
     public override Task Union_void(bool async)
-        => SpecFails.ThrowsAsync(() => base.Union_void(async));
+        => SpecFails.ThrowsAsync<NullReferenceException>(() => base.Union_void(async));
 
-    // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
+    // Fails: the last Select computes the spatial operation on the client, where a null geometry throws; the base test expects null EF-X320
     public override Task Within(bool async)
-        => SpecFails.ThrowsAsync(() => base.Within(async));
+        => SpecFails.ThrowsAsync<NullReferenceException>(() => base.Within(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task X(bool async)
-        => SpecFails.ThrowsAsync(() => base.X(async));
+        => SpecFails.TranslationFailedAsync(() => base.X(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task Y(bool async)
-        => SpecFails.ThrowsAsync(() => base.Y(async));
+        => SpecFails.TranslationFailedAsync(() => base.Y(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task Z(bool async)
-        => SpecFails.ThrowsAsync(() => base.Z(async));
+        => SpecFails.TranslationFailedAsync(() => base.Z(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task XY_with_collection_join(bool async)
-        => SpecFails.ThrowsAsync(() => base.XY_with_collection_join(async));
+        => SpecFails.TranslationFailedAsync(() => base.XY_with_collection_join(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task IsEmpty_equal_to_null(bool async)
-        => SpecFails.ThrowsAsync(() => base.IsEmpty_equal_to_null(async));
+        => SpecFails.TranslationFailedAsync(() => base.IsEmpty_equal_to_null(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task IsEmpty_not_equal_to_null(bool async)
-        => SpecFails.ThrowsAsync(() => base.IsEmpty_not_equal_to_null(async));
+        => SpecFails.TranslationFailedAsync(() => base.IsEmpty_not_equal_to_null(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task Intersects_equal_to_null(bool async)
-        => SpecFails.ThrowsAsync(() => base.Intersects_equal_to_null(async));
+        => SpecFails.TranslationFailedAsync(() => base.Intersects_equal_to_null(async));
 
     // Fails: NetTopologySuite types are stored as well-known binary through a value converter, so the spatial operation is not translated EF-X320
     public override Task Intersects_not_equal_to_null(bool async)
-        => SpecFails.ThrowsAsync(() => base.Intersects_not_equal_to_null(async));
+        => SpecFails.TranslationFailedAsync(() => base.Intersects_not_equal_to_null(async));
 
     private void AssertMql(params string[] expected)
         => Fixture.TestMqlLoggerFactory.AssertBaseline(expected);
@@ -450,7 +454,7 @@ GeoPointEntity.
         public override async LifetimeTask InitializeAsync()
         {
             var server = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(server, pinDefaultQueryProvider: true);
+            _testStoreFactory = new MongoTestStoreFactory(server);
 
             await base.InitializeAsync();
         }

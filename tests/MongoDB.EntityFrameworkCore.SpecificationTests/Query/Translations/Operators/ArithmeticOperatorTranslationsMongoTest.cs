@@ -23,9 +23,9 @@ using Microsoft.EntityFrameworkCore.TestUtilities;
 
 namespace MongoDB.EntityFrameworkCore.SpecificationTests.Query.Translations.Operators;
 
-public class ArithmeticOperatorTranslationsMongoTest : ArithmeticOperatorTranslationsTestBase<MongoPinnedBasicTypesQueryFixture>
+public class ArithmeticOperatorTranslationsMongoTest : ArithmeticOperatorTranslationsTestBase<MongoBasicTypesQueryFixture>
 {
-    public ArithmeticOperatorTranslationsMongoTest(MongoPinnedBasicTypesQueryFixture fixture)
+    public ArithmeticOperatorTranslationsMongoTest(MongoBasicTypesQueryFixture fixture)
         : base(fixture)
         => Fixture.TestMqlLoggerFactory.Clear();
 

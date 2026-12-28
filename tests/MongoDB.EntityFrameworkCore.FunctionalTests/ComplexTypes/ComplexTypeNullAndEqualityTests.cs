@@ -359,7 +359,7 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
     public void Primitive_collection_leaf_declines()
     {
         // `{ Box.Labels: [..] }` would also match an array CONTAINING the value, and C# compares lists by reference: no
-        // member-wise answer, so the comparison is refused.
+        // member-wise answer, so a comparison with a value that isn't null is refused.
         var collection = database.NewCollection<LabelHolder>(Unique(nameof(Primitive_collection_leaf_declines)));
         Raw(collection).InsertOne(new BsonDocument
         {

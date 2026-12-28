@@ -902,12 +902,7 @@ Entities.{ "$match" : { "_id" : { "$eq" : 4 } } }, { "$project" : { "Id" : "$_id
     public override async LifetimeTask InitializeAsync()
     {
         var server = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-#if EF10
-        // The EF10 overrides of this class were added by the spec port and are baselined in the default query provider only.
-        _testStoreFactory = new MongoTestStoreFactory(server, pinDefaultQueryProvider: true);
-#else
         _testStoreFactory = new MongoTestStoreFactory(server);
-#endif
 
         await base.InitializeAsync();
     }

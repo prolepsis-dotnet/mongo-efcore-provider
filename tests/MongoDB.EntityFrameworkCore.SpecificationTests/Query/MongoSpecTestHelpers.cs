@@ -34,7 +34,7 @@ internal static class MongoSpecTestHelpers
     /// <see cref="InvalidOperationException"/> (e.g. a materialization bug) is not accepted, and neither is an exception
     /// from the driver's LINQ provider.
     /// </summary>
-    private static bool IsTranslationFailure(Exception exception)
+    internal static bool IsTranslationFailure(Exception exception)
         => exception is NativeTranslationNotSupportedException
             || exception is InvalidOperationException
             {

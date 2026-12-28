@@ -16,7 +16,6 @@
 using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.EntityFrameworkCore.TestUtilities;
 using Xunit.Sdk;
-using static MongoDB.EntityFrameworkCore.SpecificationTests.Utilities.MongoAssert;
 
 namespace MongoDB.EntityFrameworkCore.SpecificationTests.Query;
 
@@ -1103,10 +1102,10 @@ Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^F", "o
     public override async Task Include_collection_with_client_filter(bool async)
     {
         // Fails: Throws with Mongo-specific message rather than the generic EF message. EF-X010
-        // The provider throws the driver's ExpressionNotSupportedException rather than the base test's expected
-        // InvalidOperationException, so base fails with ThrowsException. Pin the wrapper and the driver type.
-        await SpecFails.ThrowsAsync<ThrowsException>(() =>
-            base.Include_collection_with_client_filter(async));
+        // The query is refused, but the base test asks for exactly InvalidOperationException and the provider throws a type derived
+        // from it, so base fails with a ThrowsException that names that type.
+        await SpecFails.ThrowsAsync<ThrowsException>(
+            () => base.Include_collection_with_client_filter(async), "NativeTranslationNotSupportedException");
         AssertMql();
     }
 

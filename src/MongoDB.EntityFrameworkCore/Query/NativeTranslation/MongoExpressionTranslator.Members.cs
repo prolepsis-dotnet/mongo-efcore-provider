@@ -640,12 +640,10 @@ internal sealed partial class MongoExpressionTranslator
         var current = node;
         while (current.TryGetMemberOrEFProperty(out var inner, out var name))
         {
+            hopNames.Add(name);
             // `x.Pin.Value.Lat`: an optional struct's members are those of its stored value.
-            if (hopNames.Count == 0 || !IsNullableValue(current))
-                hopNames.Add(name);
-
             // EF.Property takes an object, so a complex value that is a struct is boxed.
-            current = NativeProjectionBinder.UnwrapContainerElementBoxing(inner);
+            current = NativeProjectionBinder.UnwrapContainerElementBoxing(inner).RemoveNullableValue();
         }
 
         IEntityType? derivedType = null;

@@ -658,7 +658,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if (EF10 || EF11)
     public override async Task LeftJoin_with_Any_on_outer_source_and_projecting_collection_from_inner(bool async)
     {
-        // Fails: ArgumentNullException (null string/source argument) during translation or materialization EF-X531
+        // Fails: ArgumentNullException (null string/source argument) during translation or materialization EF-X531 #409
         await SpecFails.ThrowsAsync(() => base.LeftJoin_with_Any_on_outer_source_and_projecting_collection_from_inner(async), "ArgumentNullException");
     }
 #endif
@@ -1247,7 +1247,7 @@ LevelOne.{ "$sort" : { "_id" : 1 } }, { "$match" : { "$expr" : { "$eq" : [{ "$co
 #if EF8 || EF9
     public override async Task LeftJoin_with_Any_on_outer_source_and_projecting_collection_from_inner(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603
+        // Fails: Argument exception while translating or materializing EF-X603 #409
         await SpecFails.ThrowsAsync<global::System.ArgumentNullException>(() => base.LeftJoin_with_Any_on_outer_source_and_projecting_collection_from_inner(async));
     }
 #endif

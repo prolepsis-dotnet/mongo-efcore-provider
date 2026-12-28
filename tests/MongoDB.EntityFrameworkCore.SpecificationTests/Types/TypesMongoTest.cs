@@ -73,7 +73,7 @@ public abstract class MongoTypeFixture<T> : TypeFixtureBase<T>
     public override async LifetimeTask InitializeAsync()
     {
         TestServer = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-        _testStoreFactory = new MongoTestStoreFactory(TestServer, pinDefaultQueryProvider: true);
+        _testStoreFactory = new MongoTestStoreFactory(TestServer);
 
         await base.InitializeAsync();
     }
@@ -108,9 +108,9 @@ public class ByteTypeMongoTest(ByteTypeMongoTest.ByteTypeMongoFixture fixture)
     }
 
 #if EF11
-    // Fails: A byte[] primitive collection (byte array) cannot be queried as an array: ByteArraySerializer is not an IBsonArraySerializer EF-X815
+    // Fails: A byte[] primitive collection (byte array) cannot be queried as an array EF-X815
     public override Task Primitive_collection_in_query()
-        => SpecFails.ThrowsAsync<System.InvalidOperationException>(() => base.Primitive_collection_in_query(), "must implement IBsonArraySerializer");
+        => SpecFails.TranslationFailedAsync(() => base.Primitive_collection_in_query());
 #endif
 }
 

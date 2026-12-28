@@ -308,7 +308,7 @@ Scope, joins, grouping:
     mode, on any join side or subquery. Not applied with a vector search.
     After nav-expansion, `DerivedNavigationSubqueryRootRestorer` puts `Set<Dog>()` back under a `Where` whose correlation is
     that of a collection navigation to `Dog` (#359): the binders know that form, and its `$lookup` narrows by discriminator
-    itself. Restore no other shape, because a keyed lookup has no narrowing.
+    itself. Restore no other shape, because a navigation-less join's lookup (`SelectMany`) has no narrowing.
   - **Paging written before a join stays ahead of its `$lookup` whenever the join can drop rows**
     (`JoinInfo.PagingBeforeItMustStayAhead`): collection/navigation-less joins, inner joins onto optional or
     principal-side references, any lookup with an `InnerPredicate`. Only a REQUIRED dependent-side reference defers it
@@ -363,7 +363,8 @@ Scope, joins, grouping:
     null; `TryExpandAnonymousKeys` expands it to unguarded pairs. Each version's own rewrite is answered, so the two differ for a null
     part. A composite lookup renders `let` + `$match $expr` and can carry an element filter, ordering and paging in the same
     sub-pipeline (`LookupExpression.CompositeKeyLetAndMatch`).
-  - **A keyed lookup has no TPH discriminator narrowing**, so `TryStageKeyedArrayLookup` declines a derived target.
+  - **A keyed array lookup to a derived type is narrowed by discriminator** where it is built (`BuildCorrelatedArrayLookup`), as part of its
+    element filter, so before any ordering or paging. A navigation-less join hop is not.
   - **Element leaves, `ToList`/`FirstOrDefault` of the group** (`c.Orders.Where(..).OrderBy(..).Skip(..).Take(..).ToList()`,
     `.FirstOrDefault(pred)`, off a GroupJoin group, `Select(o => o.Total).ToList()`) match `NativeReferencedElementMatcher` (structural,
     shared by both sides) and stage ONE keyed array lookup, whether or not a navigation exists
@@ -509,7 +510,7 @@ Scope, joins, grouping:
       keyed lookup in `LookupExpression.ElementNestedLookups`, rendered as a `$lookup` stage inside the element array's sub-pipeline (after the element
       filter, before the element ordering), so every element carries the arrays the key reads; the element-relative key then reads them as `$$e.<alias>`.
       The array gets its own `_fN` alias (never the shared navigation lookup, which holds no nested arrays); `SameNestedLookups` is part of what makes two
-      arrays the same. Only a plain correlation resolves in the element scope (no extra filter, no condition on a side, no derived target), the key
+      arrays the same. Only a plain correlation resolves in the element scope (no extra filter, no condition on a side), the key
       and member lambdas may not read the enclosing entity (single-scope translation resolves a member by name), and the key must be CLR-ordered
       (`SortKeyPreservesClrOrdering`). A lookup with nested lookups has `HasElementStages`, so the driver-LINQ bridge refuses it, as for other element stages.
   - **The driver-LINQ bridge answers the aggregate, quantifier and count leaves itself**
@@ -842,7 +843,16 @@ Rendering (null/missing/dialect semantics):
   in `$expr`; flips exactly); each comparison is built with its complement (`EqualityPair`), so negation never wraps; stored
   pairs need the same mapped members (both orders agree) and `StoredAlike` leaves; a captured comparand is read per execution
   (`RuntimeEvaluator` parameters). A value with ANY optional ancestor (owned or complex) equals an instance only when its
-  own element is present; leaves are `NullSafe` so element scopes agree with the null check.
+  own element is present; leaves are `NullSafe` so element scopes agree with the null check. A value that has a member which can't be
+  compared (a collection) can still be compared with a variable that is null. That is known only per execution, and the execution is
+  refused if it isn't (`IsNullLikeParameter`).
+- **The `.Value` of a nullable struct complex property names no stored element** (`c.Pin.Value.Lat` is `Pin.Lat`), so a walker of member
+  chains takes it off the receiver (`RemoveNullableValue`). One that doesn't, and guards against an optional parent, lets the read through:
+  in `ExecuteUpdate` it would remove the field.
+  The read side must resolve the same hops (`TryResolveFieldAccessSource`, `ResolveComplexHopType`): when it doesn't, the value is read by
+  alias as its CLR type's default, without its converter.
+- **A non-nullable member of an optional complex value that isn't there throws, or is null where it is cast to a nullable type**, also where
+  the client computes the `Select` (`CreateGetScalarExpression`). A flagged value (`ThrowsOnNull`) of a converted property is read through the property.
 - **Complex COLLECTIONS (EF10) share the owned-collection element machinery through one resolver**
   (`StructuralPath.TryResolveCollection` → `TryResolveEmbeddedCollectionPath`): the array path plus the element's structural
   type (`IComplexType` for a complex collection); the translator's scope is an `ITypeBase`, so an element-scoped predicate
@@ -1034,9 +1044,10 @@ Shapers and projections:
   has no place for the filter. A filter carried natively is refused earlier, by `LookupExpression.IsJoinWithNativeOnlyInnerFilter`; this guard
   covers a filter that could not be carried, such as one on a narrowed reference.
 - **TPH `$lookup` to a derived type must narrow by discriminator** (in `LookupExpression`'s constructor). The kind
-  `LookupPipelineKind.DiscriminatorNarrowed` is write-once; native for a top-level collection Include and for a reference
-  (`LookupExpression.IsNarrowedReference`, when the type test is the join inner's only filter). Renamed-to-avoid-collision lookups and
-  correlated reducers still decline.
+  `LookupPipelineKind.DiscriminatorNarrowed` is write-once; native for a reference (`LookupExpression.IsNarrowedReference`, when the type
+  test is the join inner's only filter) and for a collection. A collection lookup with only that stage holds the whole navigation, so
+  everything that reads an array reads it (#378). A filtered, paged or nested Include of a derived type has the same kind, so ask
+  `HasStagesAfterNarrowing`, not the kind or `HasPipeline`, whether an array is the whole navigation.
 - **Primitive collections, dictionaries and composite-key `Contains` are query-dialect only**, except `arrayField.Contains(item)`
   (`MongoArrayContainsExpression`), which also has an aggregation form `{$in: [item, {$ifNull: [<array>, []]}]}` (negation wraps `$not`).
   The `$ifNull` matters: `$in` over a missing array is a server error, and a NULL complex element reads every member as missing (#40).

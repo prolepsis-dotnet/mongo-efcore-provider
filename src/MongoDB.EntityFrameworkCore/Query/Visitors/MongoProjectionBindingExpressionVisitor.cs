@@ -690,14 +690,8 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
     // spelling, through embedded owned references) over an entity shaper; null otherwise.
     private static IComplexType? ResolveComplexHopType(Expression source)
     {
-        source = source.RemoveConvert();
-
         // `x.Pin.Value.Inner`: an optional struct's members are those of its stored value.
-        if (source is MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: { } nullable } && nullable.Type.IsNullableValueType())
-        {
-            source = nullable.RemoveConvert();
-        }
-
+        source = source.RemoveConvert().RemoveNullableValue().RemoveConvert();
         var (owner, name) = source switch
         {
             MemberExpression { Expression: { } memberOwner } member => (memberOwner, member.Member.Name),
@@ -984,12 +978,12 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                         // The Include's navigation can share an alias with a join's lookup (`Include(o => o.Orders).Join(
                         // db.Orders, ...)`). AddLookup keeps the first registration (the join's, $unwind-ed) but the Include
                         // needs the bare array: use a distinct alias. Likewise for a bare Count/LongCount lookup
-                        // (IsBareCountSizeSource) when this Include is paged (HasPipeline): it would corrupt the Count's $size; and for a
+                        // (IsBareCountSizeSource) when this Include is paged or nested: it would corrupt the Count's $size; and for a
                         // selected collection, which would lose the elements the Include leaves out.
                         var existingIncompatibleLookup = QueryExpression.GetPendingLookups()
                             .FirstOrDefault(l => l.As == lookup.As
                                 && (l.ShouldUnwind
-                                    || (l.IsBareCountSizeSource && lookup.HasPipeline)
+                                    || (l.IsBareCountSizeSource && lookup.HasStagesAfterNarrowing)
                                     || (l.IsProjectedCollection && lookup.IsPaged)));
                         var readAlias = plainLookupAlias;
                         if (existingIncompatibleLookup != null)
