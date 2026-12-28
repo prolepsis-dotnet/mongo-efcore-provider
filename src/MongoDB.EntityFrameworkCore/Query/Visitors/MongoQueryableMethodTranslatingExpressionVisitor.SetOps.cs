@@ -93,6 +93,9 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             && TryFindBakedInLeaves(source1, mongo1, out var bakedInLeaves)
             && IsProjectedOperandSelect(mongo2)
             && (kind == MongoSetOperationKind.Concat || !HoldsAGroupedList(mongo1.Select) && !HoldsAGroupedList(mongo2.Select))
+            // A row of the second operand that C# can't read, because the reference isn't there, would not be in the result, and so not throw.
+            && (kind is not (MongoSetOperationKind.Intersect or MongoSetOperationKind.Except)
+                || !mongo2.Select.Projection.Any(p => mongo2.Select.ThrowsWhenUnmatched(p.Alias)))
             && ((ProjectionShapesMatch(mongo1.Select.Projection, mongo2.Select.Projection)
                  && OperandSerializationsMatch(mongo1.Select, mongo2.Select))
                 // Aligned bare scalars already require default serialization on both sides (ReadsOnlyDefaultSerializedFields).
@@ -232,7 +235,16 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
     // re-running it (it may defer PipelineOps). It is defence in depth: an unconfirmed candidate already makes Route Fallback.
     private static bool HasOnlyPreCombineLookups(MongoQueryExpression mongo)
         => (!mongo.IsJoinQuery || mongo.Select is { HasConfirmedJoinLookup: true, JoinScope: { } scope } && scope.Levels.Count == mongo.Joins.Count)
-           && mongo.Lookups.All(l => l.InjectAfterRoot || mongo.Joins.Any(j => ReferenceEquals(j.Lookup, l)));
+           && mongo.Lookups.All(l => l.InjectAfterRoot || mongo.Joins.Any(j => ReferenceEquals(j.Lookup, l)))
+           && !(mongo.Lookups.Count > 0 && HoldsAnEntity(mongo));
+
+    // Whether an operand projects an entity beside other values. The root has the joined documents in it, which would be compared too, and a joined
+    // entity is projected under its join's alias, not its member's, so another operand's entity there may belong to another member.
+    private static bool HoldsAnEntity(MongoQueryExpression mongo)
+        => mongo.Select.Projection.Any(
+            p => KeyValue(mongo.Select, p.Expression).AnyNode(
+                node => MongoElementRefExpression.IsWholeRootDocument(node)
+                        || node is MongoElementRefExpression { Path: var path } && mongo.Lookups.Any(l => l.As == path)));
 
     // A projected Distinct (Select(new {...}).Distinct(), Route == GroupBy) as a set-op operand; its $group + flattening
     // $project become its pre-combine pipeline. IsDistinct and IsGroupBy are mutually exclusive (a real GroupBy is

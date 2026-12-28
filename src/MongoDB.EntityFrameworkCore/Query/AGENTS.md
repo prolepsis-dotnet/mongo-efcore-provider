@@ -603,6 +603,9 @@ Scope, joins, grouping:
   (`OperandSerializationsMatch`), also in the members of a constructed object. A missing member is read as null like the others, except where C# reads a non-nullable type:
   that has to throw. A null of source2 behind one declines. A `Distinct` keeps a missing required member apart from a null one, but not under a joined
   or owned document, which is missing in ordinary data (`WithNullUnderMissingParent`).
+  An operand with lookups that projects a whole entity declines (`HoldsAnEntity`): the root holds the joined documents, and a joined entity is under its
+  join's alias, so both would be compared wrongly, also where only a `Count` follows. A read flag of one operand's projection counts for the rows of all
+  (`FindThrowOnNullProjection`, `ThrowsWhenUnmatched`).
 - **Operators after a projected set op read its aliases, in `TrailingOps`** (`IsProjectedSetOpOutput`, `MongoProjectedAliasScope.For`): `Where`,
   sorting, paging, `First`/`Single`/`Last`, scalar aggregates, `Contains`, `Distinct` and further set ops. An alias's rows come from every
   operand, so check all of them (`Operands`): each must be a property stored alike, which then serializes the other side of a comparison, or a

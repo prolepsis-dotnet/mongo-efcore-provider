@@ -553,6 +553,14 @@ internal sealed class MongoSelectDefinition
         return null;
     }
 
+    /// <summary>
+    /// Whether the output under <paramref name="alias"/> has <see cref="MongoProjection.ThrowsWhenUnmatched"/> set, in <see cref="Projection"/> or, as
+    /// for <see cref="FindThrowOnNullProjection"/>, in a projected set-op operand.
+    /// </summary>
+    internal bool ThrowsWhenUnmatched(string alias)
+        => _projections.Any(p => p.Alias == alias && p.ThrowsWhenUnmatched)
+           || !GroupsSetOperation && _setOperations.Any(link => link.OperandsProjected && link.OperandSelect.ThrowsWhenUnmatched(alias));
+
     /// <summary><see langword="true"/> when a bare selector body populated <see cref="Projection"/>.</summary>
     internal bool IsBareProjection
         => _projectionAliasOverrides?.ContainsKey(BareProjectionMemberKey) == true;

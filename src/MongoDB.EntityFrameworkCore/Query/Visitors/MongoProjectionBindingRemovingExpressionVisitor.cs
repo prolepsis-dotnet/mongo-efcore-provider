@@ -187,7 +187,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                && Nullable.GetUnderlyingType(read.Type) is null
                && !ReadsUnprojectedDocuments
                && GetProjection(binding).Alias is { } alias
-               && _queryExpression.Select.Projection.Any(p => p.Alias == alias && p.ThrowsWhenUnmatched)
+               && _queryExpression.Select.ThrowsWhenUnmatched(alias)
             ? ThrowWhenUnmatched(alias, read)
             : read;
     }

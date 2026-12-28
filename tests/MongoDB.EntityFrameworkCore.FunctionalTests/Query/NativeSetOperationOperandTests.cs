@@ -322,17 +322,57 @@ public class NativeSetOperationOperandTests(NativeSetOperationOperandTests.Fixtu
     public void Combines_the_rows_of_the_operands(string name)
         => Cases[name](this);
 
-    // Over objects each of these throws. The rows of both operands are read as the first one's are.
+    // Over objects each of these throws, because two orders have no reviewer. A row of either operand is read as the first one's are.
     [Fact]
     public void A_null_behind_a_non_nullable_type_throws()
     {
-        using var db = fixture.CreateContext();
-        var totals = db.Orders.Select(o => new { N = o.Total });
-        var reviewers = db.Orders.Select(o => new { N = o.Reviewer!.Id });
+        Throws(s => s.Orders.Select(o => new { N = o.Total }), s => s.Orders.Select(o => new { N = o.Reviewer!.Id }));
+        Throws(s => s.Orders.Select(o => new { N = 5 }), s => s.Orders.Select(o => new { N = o.Reviewer!.Id }));
+        Throws(s => s.Orders.Select(o => 5), s => s.Orders.Select(o => o.Reviewer!.Id));
+        Throws(s => s.Orders.Select(o => new { N = o.Total * 2 }), s => s.Orders.Select(o => new { N = o.Reviewer!.Id }).Distinct());
+        Throws(s => s.Orders.GroupBy(o => o.Tag).Select(g => new { N = g.Count() }), s => s.Orders.Select(o => new { N = o.Reviewer!.Id }));
+        Throws(s => s.Orders.Select(o => new { N = o.Flag }), s => s.Orders.Select(o => new { N = o.Reviewer!.Flag }));
 
-        Assert.Throws<InvalidOperationException>(() => totals.Concat(reviewers).ToList());
-        Assert.Throws<InvalidOperationException>(() => reviewers.Concat(totals).ToList());
+        void Throws<T>(Func<Context, IQueryable<T>> a, Func<Context, IQueryable<T>> b)
+        {
+            using var db = fixture.CreateContext();
+            Assert.IsNotType<NativeTranslationNotSupportedException>(Assert.Throws<InvalidOperationException>(() => a(db).Concat(b(db)).ToList()));
+            Assert.IsNotType<NativeTranslationNotSupportedException>(Assert.Throws<InvalidOperationException>(() => b(db).Union(a(db)).ToList()));
+
+            // The result would not have the row that can't be read.
+            AssertNotTranslated(() => a(db).Intersect(b(db)).ToList());
+            AssertNotTranslated(() => a(db).Except(b(db)).ToList());
+        }
     }
+
+    // The root has the joined documents in it, and a joined entity is known by its join, so the server would compare something else.
+    [Fact]
+    public void An_entity_in_the_rows_of_a_joined_operand_is_refused()
+    {
+        using var db = fixture.CreateContext();
+
+        Refused(
+            db.Orders.Select(o => new { W = o.Owner, V = o.Reviewer }), db.Orders.Select(o => new { W = o.Reviewer, V = o.Owner }));
+        Refused(
+            db.Orders.Where(o => o.Owner!.Name == "Alice").Select(o => new { E = o, N = o.Id }), db.Orders.Select(o => new { E = o, N = o.Id }));
+        Refused(
+            db.Orders.Where(o => o.Owner!.Name == "Alice").Select(o => new { E = o, N = o.Id }).Distinct(),
+            db.Orders.Select(o => new { E = o, N = o.Id }));
+        Refused(
+            db.Owners.Where(o => o.Orders.Count > 1).Select(o => new { E = o, o.Name }), db.Owners.Select(o => new { E = o, o.Name }));
+
+        static void Refused<T>(IQueryable<T> a, IQueryable<T> b)
+        {
+            AssertNotTranslated(() => a.Union(b).Count());
+            AssertNotTranslated(() => b.Union(a).Count());
+            AssertNotTranslated(() => a.Except(b).Count());
+            AssertNotTranslated(() => b.Intersect(a).Count());
+        }
+    }
+
+    // Intersect and Except are refused by EF Core's own exception.
+    private static void AssertNotTranslated(Action query)
+        => Assert.Contains("could not be translated", Assert.ThrowsAny<InvalidOperationException>(query).Message);
 
     // A required value that is null in the document stays an error where no operand can give null.
     [Fact]
@@ -420,6 +460,7 @@ public class NativeSetOperationOperandTests(NativeSetOperationOperandTests.Fixtu
         public int? RegionId { get; set; }
         public Region? Region { get; set; }
         public List<Order> Orders { get; set; } = [];
+        public bool Flag { get; set; }
     }
 
     public class Box
@@ -436,6 +477,7 @@ public class NativeSetOperationOperandTests(NativeSetOperationOperandTests.Fixtu
         public int? ReviewerId { get; set; }
         public Owner? Reviewer { get; set; }
         public int Total { get; set; }
+        public bool Flag { get; set; }
 
         // Can be null (see OnModelCreating). Declared so that the projections of two operands have one type.
         public string Tag { get; set; } = null!;
@@ -493,7 +535,7 @@ public class NativeSetOperationOperandTests(NativeSetOperationOperandTests.Fixtu
             // Without the elements that can be null.
             OpenCollection("Orders").Insert(new BsonDocument
             {
-                { "_id", 7 }, { "OwnerId", 4 }, { "Total", 4 }, { "Span", "00:00:00" }, { "When", new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc) }
+                { "_id", 7 }, { "OwnerId", 4 }, { "Total", 4 }, { "Flag", true }, { "Span", "00:00:00" }, { "When", new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc) }
             });
         }
 
