@@ -39,8 +39,6 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
     // Shapes that only the driver LINQ fallback answers: it runs the join from the element itself, as if no native translation had been tried.
     private static readonly Dictionary<string, Func<Source, IEnumerable<object?>>> OnlyWithFallback = new()
     {
-        ["Join_then_GroupBy"] = s => from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id group p by o.Name into g select new { g.Key, N = g.Count() },
-        ["Join_then_GroupBy_joined"] = s => from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id group i by p.Name into g select new { g.Key, N = g.Sum(x => x.Price) },
         ["Join_then_Union"] = s => (from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id select p.Name).Union(s.Products.Select(x => x.Name)),
         ["Join_reads_the_unwound_array"] = s => from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id where o.Items.Count > 1 select new { i.Name, P = p.Name },
         ["Join_then_client_value"] = s => from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id select new { X = i.Grade.ToString(), p.Name },
@@ -210,6 +208,96 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
 
         ["Join_count"] = s => [(from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id select new { o.Name, p.Id }).Count()],
         ["Join_from_joined_element"] = s => from o in s.Owners from r in o.Refs join p in s.Products on r.ProductId equals p.Id select new { o.Name, Ref = r.Name, Product = p.Name },
+
+        // Grouped rows
+        ["Group_by_owner"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price }).GroupBy(r => r.Name).Select(g => new { g.Key, N = g.Count(), T = g.Sum(x => x.Price) }),
+        ["Group_by_element"] = s => s.Owners.SelectMany(o => o.Items).GroupBy(i => i.Name).Select(g => new { g.Key, N = g.Count(), M = g.Max(x => x.Price) }),
+        ["Group_query_syntax"] = s => from o in s.Owners from i in o.Items group i by o.Name into g select new { g.Key, N = g.Sum(x => x.Price), A = g.Average(x => x.Quantity) },
+        ["Group_after_Where"] = s => from o in s.Owners from i in o.Items where i.Price > o.Rank group i by o.Name into g select new { g.Key, N = g.Count() },
+        ["Group_after_inner_filter"] = s => s.Owners.SelectMany(o => o.Items.Where(i => i.Price > o.Rank)).GroupBy(i => i.Name).Select(g => new { g.Key, N = g.Sum(x => x.Quantity) }),
+        ["Group_after_paging"] = s => s.Owners.SelectMany(o => o.Items).OrderBy(i => i.Price).Take(4).GroupBy(i => i.Name).Select(g => new { g.Key, N = g.Count() }),
+        ["Group_after_Distinct"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o.Name, Item = i.Name }).Distinct().GroupBy(r => r.Name).Select(g => new { g.Key, N = g.Count() }),
+        ["Group_composite_key"] = s => from o in s.Owners from i in o.Items group i by new { o.Name, Item = i.Name } into g select new { g.Key.Name, g.Key.Item, N = g.Count() },
+        ["Group_computed_key_across"] = s => from o in s.Owners from i in o.Items group i by o.Name + i.Name into g select new { g.Key, N = g.Count() },
+        ["Group_condition_key"] = s => from o in s.Owners from i in o.Items group i by i.Note == null into g select new { g.Key, N = g.Count() },
+        ["Group_nullable_condition_key"] = s => from o in s.Owners from i in o.Items group i by o.Score < 5 into g select new { g.Key, N = g.Count() },
+        ["Group_nullable_key"] = s => from o in s.Owners from i in o.Items group i by i.Note into g select new { g.Key, N = g.Min(x => x.Price) },
+        ["Group_constant_key"] = s => s.Owners.SelectMany(o => o.Items).GroupBy(i => 1).Select(g => new { N = g.Count(), T = g.Sum(x => x.Price) }),
+        ["Group_converted_key"] = s => s.Owners.SelectMany(o => o.Items).GroupBy(i => i.Grade).Select(g => new { g.Key, N = g.Count() }),
+        ["Group_renamed_key"] = s => s.Owners.SelectMany(o => o.Items).GroupBy(i => i.Quantity).Select(g => new { g.Key, N = g.Count() }),
+        ["Group_date_part_key"] = s => s.Owners.SelectMany(o => o.Items).GroupBy(i => i.When.Year).Select(g => new { g.Key, N = g.Count() }),
+        ["Group_date_key"] = s => s.Owners.SelectMany(o => o.Items).GroupBy(i => i.When.Date).Select(g => new { g.Key, N = g.Count() }),
+        ["Group_time_of_day_key"] = s => s.Owners.SelectMany(o => o.Items).GroupBy(i => i.When.TimeOfDay).Select(g => new { g.Key, N = g.Count() }),
+        ["Group_nested_member_key"] = s => from o in s.Owners from i in o.Items group i by new { o.Address.City, i.Size.Width } into g select new { g.Key.City, g.Key.Width, N = g.Count() },
+        ["Group_collection_count_key"] = s => s.Owners.SelectMany(o => o.Items).GroupBy(i => i.Parts.Count).Select(g => new { g.Key, N = g.Count() }),
+        ["Group_owner_id_key"] = s => from o in s.Owners from i in o.Items group i by o.Id into g select new { g.Key, N = g.Count() },
+        ["Group_of_owners"] = s => from o in s.Owners from i in o.Items group o by i.Name into g select new { g.Key, N = g.Sum(x => x.Rank) },
+        ["Group_of_values"] = s => from o in s.Owners from i in o.Items group i.Price by o.Name into g select new { g.Key, N = g.Sum() },
+        ["Group_sum_across"] = s => from o in s.Owners from i in o.Items group new { o, i } by o.Name into g select new { g.Key, N = g.Sum(x => x.i.Price * x.o.Rank) },
+        ["Group_count_condition"] = s => from o in s.Owners from i in o.Items group new { o, i } by i.Name into g select new { g.Key, N = g.Count(x => x.o.Name == x.i.Name), M = g.Count(x => x.i.Price > 5) },
+        ["Group_nullable_count_condition"] = s => from o in s.Owners from i in o.Items group new { o, i } by i.Name into g select new { g.Key, N = g.Count(x => x.o.Score < x.i.Price), M = g.Count(x => !(x.o.Score < 5)) },
+        ["Group_nullable_aggregates"] = s => from o in s.Owners from i in o.Items group new { o, i } by i.Name into g select new { g.Key, N = g.Sum(x => x.o.Score), M = g.Max(x => x.o.Score) },
+        ["Group_condition_on_key"] = s => from o in s.Owners from i in o.Items group i by o.Name into g select new { g.Key, N = g.Count(x => x.Name == g.Key) },
+        ["Group_Any_All"] = s => from o in s.Owners from i in o.Items group i by o.Name into g select new { g.Key, A = g.Any(x => x.Price > 5), B = g.All(x => x.Price > 5) },
+        ["Group_having"] = s => from o in s.Owners from i in o.Items group new { o, i } by o.Name into g where g.Max(x => x.i.Price - x.o.Rank) > 5 select new { g.Key, N = g.Count() },
+        ["Group_distinct_values"] = s => from o in s.Owners from i in o.Items group i by o.Name into g select new { g.Key, N = g.Select(x => x.Name).Distinct().Count(), T = g.Select(x => x.Quantity).Distinct().Sum() },
+        ["Group_list"] = s => (from o in s.Owners from i in o.Items group i by o.Name into g select new { g.Key, L = g.Select(x => x.Note).ToList() }).AsEnumerable().Select(x => new { x.Key, L = x.L.Order().ToList() }),
+        ["Group_list_of_objects"] = s => (from o in s.Owners from i in o.Items group new { o, i } by o.Name into g select new { g.Key, L = g.Where(x => x.i.Price > 3).Select(x => new { x.i.Name, x.i.Grade, x.o.Rank }).ToList() }).AsEnumerable().Select(x => new { x.Key, L = x.L.OrderBy(y => y.Name).ToList() }),
+        ["Group_ordered_first"] = s => from o in s.Owners from i in o.Items group i by i.Name into g select new { g.Key, F = g.OrderByDescending(x => x.Price).First().Price },
+        ["Group_ordered_first_across"] = s => from o in s.Owners from i in o.Items group new { o, i } by i.Name into g select new { g.Key, F = g.OrderByDescending(x => x.i.Price).ThenBy(x => x.o.Id).Select(x => x.o.Name).First() },
+        ["Group_ordered_first_by_owner"] = s => from o in s.Owners from i in o.Items group new { o, i } by i.Name into g select new { g.Key, F = g.OrderBy(x => x.o.Rank).ThenBy(x => x.i.Price).Select(x => x.o.Name).First(), G = g.OrderBy(x => x.o.Rank).Last().i.Price },
+        ["Group_ordered_list"] = s => from o in s.Owners from i in o.Items group i by o.Name into g select new { g.Key, L = g.OrderBy(x => x.Price).Select(x => x.Name).ToList() },
+        ["Group_top_two"] = s => from o in s.Owners from i in o.Items group new { o, i } by o.Name into g select new { g.Key, L = g.OrderByDescending(x => x.i.Price).Take(2).Select(x => new { x.i.Name, x.i.Grade, x.i.Size.Width, x.o.Rank }).ToList() },
+        ["Group_filtered_top_two_count"] = s => from o in s.Owners from i in o.Items group i by o.Name into g select new { g.Key, N = g.Where(x => x.Price > 3).OrderBy(x => x.Price).Take(2).Count(), T = g.OrderBy(x => x.Price).Take(2).Sum(x => x.Price) },
+        ["Group_ordered_by_first"] = s => from o in s.Owners from i in o.Items group i by i.Name into g where g.OrderBy(x => x.Price).Select(x => x.Price).First() > 2 select new { g.Key },
+        ["Ref_Group_ordered_list"] = s => from o in s.Owners from r in o.Refs group new { o, r } by o.Name into g select new { g.Key, L = g.OrderBy(x => x.r.Value).Select(x => x.r.Name + x.o.Name).ToList() },
+        ["Join_then_GroupBy_ordered_list"] = s => from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id group new { i, p } by p.Id into g select new { g.Key, L = g.OrderBy(x => x.i.Price).Select(x => new { x.i.Name, P = x.p.Name }).ToList() },
+        ["Plain_join_Group_ordered_list"] = s => from o in s.Owners join p in s.Products on o.ProductId equals p.Id group new { o, p } by p.Name into g select new { g.Key, L = g.OrderBy(x => x.o.Id).Select(x => new { x.o.Name, P = x.p.Name }).ToList(), F = g.OrderByDescending(x => x.o.Id).First().o.Name },
+        ["Group_Count_of_groups"] = s => [s.Owners.SelectMany(o => o.Items).GroupBy(i => i.Name).Count()],
+        ["Group_LongCount_having"] = s => [s.Owners.SelectMany(o => o.Items).GroupBy(i => i.Name).Where(g => g.Count() > 1).LongCount()],
+        ["Group_then_Max"] = s => [s.Owners.SelectMany(o => o.Items).GroupBy(i => i.Name).Select(g => g.Count()).Max()],
+        ["Group_then_Where_Distinct"] = s => (from o in s.Owners from i in o.Items group i by o.Name into g select new { N = g.Count() }).Distinct().Where(x => x.N > 1),
+        ["Group_twice"] = s => (from o in s.Owners from i in o.Items group i by o.Name into g select new { g.Key, N = g.Count() }).GroupBy(x => x.N).Select(g => new { g.Key, C = g.Count() }),
+        ["Ref_Group"] = s => from o in s.Owners from r in o.Refs group new { o, r } by o.Name into g select new { g.Key, N = g.Count(), T = g.Sum(x => x.r.Value - x.o.Rank) },
+        ["Ref_Group_key"] = s => from o in s.Owners from r in o.Refs group r by r.Id into g select new { g.Key, N = g.Count() },
+        ["Ref_nested_Group"] = s => from o in s.Owners from r in o.Refs from l in r.Leaves group new { o, r, l } by o.Name into g select new { g.Key, N = g.Sum(x => x.r.Value + x.o.Rank), M = g.Max(x => x.l.Name) },
+        ["Join_then_GroupBy"] = s => from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id group p by o.Name into g select new { g.Key, N = g.Count() },
+        ["Join_then_GroupBy_joined"] = s => from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id group i by p.Name into g select new { g.Key, N = g.Sum(x => x.Price) },
+        ["Join_then_GroupBy_across"] = s => from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id group new { i, p } by new { o.Name, P = p.Name } into g select new { g.Key.Name, g.Key.P, N = g.Sum(x => x.i.Price * x.p.Rank) },
+        ["Join_after_paging_GroupBy"] = s => from r in s.Owners.SelectMany(o => o.Items).OrderBy(i => i.Price).Take(4) join p in s.Products on r.ProductId equals p.Id group r by p.Name into g select new { g.Key, N = g.Count() },
+        ["Left_join_then_GroupBy"] = s => from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id into j from p in j.DefaultIfEmpty() group new { i, p } by o.Name into g select new { g.Key, N = g.Count(), M = g.Max(x => x.p == null ? (decimal?)null : x.p.Rank) },
+
+        // Grouped rows of a join without a SelectMany, reading both documents
+        ["Plain_join_Group_sum_across"] = s => from o in s.Owners join p in s.Products on o.ProductId equals p.Id group new { o, p } by p.Name into g select new { g.Key, N = g.Sum(x => x.o.Rank * x.p.Rank), M = g.Count(x => x.o.Score < x.p.Rank) },
+        ["Plain_join_Group_key_across"] = s => from o in s.Owners join p in s.Products on o.ProductId equals p.Id group o by o.Score < p.Rank into g select new { g.Key, N = g.Count() },
+        ["Plain_join_Group_concatenated_key"] = s => from o in s.Owners join p in s.Products on o.ProductId equals p.Id group o by o.Name + p.Name into g select new { g.Key, N = g.Count() },
+        ["Plain_join_Group_list_across"] = s => (from o in s.Owners join p in s.Products on o.ProductId equals p.Id group new { o, p } by p.Name into g select new { g.Key, L = g.Select(x => x.o.Name + x.p.Name).ToList() }).AsEnumerable().Select(x => new { x.Key, L = x.L.Order().ToList() }),
+
+        // A Select inside the collection selector
+        ["Inner_Select"] = s => s.Owners.SelectMany(o => o.Items.Select(i => new { o.Name, i.Price })),
+        ["Inner_Select_Where"] = s => s.Owners.SelectMany(o => o.Items.Select(i => new { o.Name, i.Price })).Where(r => r.Price > 5),
+        ["Inner_Select_bare_Where"] = s => s.Owners.SelectMany(o => o.Items.Select(i => i.Name)).Where(n => n != "Bob"),
+        ["Inner_Select_bare_Distinct"] = s => s.Owners.SelectMany(o => o.Items.Select(i => i.Name)).Distinct(),
+        ["Inner_Select_Select"] = s => s.Owners.SelectMany(o => o.Items.Select(i => new { o.Name, i.Price })).Select(r => new { r.Name }),
+        ["Inner_Select_GroupBy"] = s => s.Owners.SelectMany(o => o.Items.Select(i => new { o.Name, i.Price })).GroupBy(r => r.Name).Select(g => new { g.Key, N = g.Sum(x => x.Price) }),
+        ["Inner_Select_computed"] = s => s.Owners.SelectMany(o => o.Items.Select(i => new { Total = o.Rank * i.Price })).Where(r => r.Total > 10),
+        ["Inner_Select_type"] = s => s.Owners.SelectMany(o => o.Items.Select(i => new Pair { Left = o.Name, Right = i.Name })).Where(p => p.Left != "Bob"),
+        ["Inner_Select_whole_element"] = s => s.Owners.SelectMany(o => o.Items.Select(i => i)),
+        ["Inner_Select_AsQueryable"] = s => s.Owners.SelectMany(o => o.Items.Select(i => new { o.Name, i.Price }).AsQueryable()).Where(r => r.Price > 5),
+        ["Inner_Select_filtered"] = s => s.Owners.SelectMany(o => o.Items.Where(i => i.Price > 3).Select(i => new { i.Name, i.Price }).Where(r => r.Price < 10)),
+        ["Inner_Select_twice"] = s => s.Owners.SelectMany(o => o.Items.Select(i => new { i.Name, i.Price }).Select(x => new { x.Name, o.Rank })),
+        ["Inner_Select_result_selector"] = s => s.Owners.SelectMany(o => o.Items.Select(i => new { i.Name, i.Price }).Where(r => r.Price > 5), (o, x) => new { o.Name, Item = x.Name, x.Price }),
+        ["Inner_Select_query_syntax"] = s => from o in s.Owners from x in o.Items.Select(i => new { i.Name, T = i.Price * 2 }) where x.T > 5 select new { o.Name, Item = x.Name, x.T },
+        ["Inner_Select_join"] = s => from x in s.Owners.SelectMany(o => o.Items.Select(i => new { o.Name, i.ProductId })) join p in s.Products on x.ProductId equals p.Id select new { x.Name, P = p.Name },
+        ["Inner_Select_Sum"] = s => [s.Owners.SelectMany(o => o.Items.Select(i => new { o.Name, i.Price })).Sum(r => r.Price)],
+        ["Inner_Select_bare_Sum"] = s => [s.Owners.SelectMany(o => o.Items.Select(i => i.Price)).Sum()],
+        ["Inner_Select_Max_owner"] = s => [s.Owners.SelectMany(o => o.Items.Select(i => new { o.Rank, i.Price })).Max(r => r.Rank)],
+        ["Inner_Select_Any"] = s => [s.Owners.SelectMany(o => o.Items.Select(i => new { o.Name, i.Price })).Any(r => r.Price > 5)],
+        ["Inner_Select_All"] = s => [s.Owners.SelectMany(o => o.Items.Select(i => new { o.Name, i.Price })).All(r => r.Price > 5)],
+        ["Inner_Select_Count"] = s => [s.Owners.SelectMany(o => o.Items.Select(i => new { o.Name, i.Price })).Count(r => r.Price > 5)],
+        ["Inner_Select_Contains"] = s => [s.Owners.SelectMany(o => o.Items.Select(i => i.Name)).Contains("Bob")],
+        ["Inner_Select_First"] = s => [s.Owners.SelectMany(o => o.Items.Select(i => new { o.Name, i.Price })).First(r => r.Price == 9)],
+        ["Ref_Inner_Select"] = s => s.Owners.SelectMany(o => o.Refs.Select(r => new { o.Name, r.Value })).Where(r => r.Value > 5),
     };
 
     // Rows in the order the query says.
@@ -241,6 +329,10 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
         ["OrderBy_before_Last"] = s => [s.Owners.OrderBy(o => o.Id).SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price }).Last()],
         ["Ref_First_whole"] = s => [.. s.Owners.SelectMany(o => o.Refs).OrderBy(r => r.Value).Take(1).ToList().Select(r => r.Name)],
         ["Join_from_element_ordered"] = s => (from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id select new { p.Name, i.Price }).OrderBy(r => r.Name).ThenBy(r => r.Price).Take(3),
+        ["Group_ordered"] = s => (from o in s.Owners from i in o.Items group i by i.Name into g orderby g.Sum(x => x.Price) descending select new { g.Key, T = g.Sum(x => x.Price) }).Take(2),
+        ["Group_ordered_by_key"] = s => (from o in s.Owners from i in o.Items group i by o.Name into g select new { g.Key, N = g.Count() }).OrderByDescending(x => x.Key),
+        ["Inner_Select_OrderBy"] = s => s.Owners.SelectMany(o => o.Items.Select(i => new { o.Name, i.Price })).OrderBy(r => r.Price),
+        ["Inner_Select_Take"] = s => s.Owners.OrderBy(o => o.Id).SelectMany(o => o.Items.Select(i => new { o.Name, i.Price })).Take(2),
     };
 
     public static TheoryData<string> UnorderedNames => new(Unordered.Keys);
@@ -283,11 +375,42 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
             () => db.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Max(r => r.o.Items.Count));
         Assert.ThrowsAny<Exception>(
             () => db.Owners.SelectMany(o => o.Items.Where(i => o.Items.Count > 1), (o, i) => i.Name).ToList());
+        Assert.ThrowsAny<Exception>(
+            () => db.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).GroupBy(r => r.o.Items.Count).Select(g => new { g.Key, N = g.Count() }).ToList());
+        Assert.ThrowsAny<Exception>(
+            () => db.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).GroupBy(r => r.o.Name).Select(g => new { g.Key, N = g.Max(r => r.o.Items.Count) }).ToList());
+        Assert.ThrowsAny<Exception>(
+            () => db.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).GroupBy(r => r.o.Name)
+                .Select(g => new { g.Key, L = g.OrderBy(r => r.i.Price).Select(r => r.o.Items.Count).ToList() }).ToList());
 
         // Ahead of the SelectMany it still is an array.
         Assert.Equal(
             CreateData().Owners.Where(o => o.Items.Count > 1).SelectMany(o => o.Items).Select(i => i.Name).Order(),
             db.Owners.Where(o => o.Items.Count > 1).SelectMany(o => o.Items).Select(i => i.Name).ToList().Order());
+    }
+
+    [Fact]
+    public void Refuses_a_group_that_would_read_a_missing_document_or_compare_a_whole_one()
+    {
+        using var db = CreateContext();
+        var joined =
+            from o in db.Owners
+            from i in o.Items
+            join p in db.Products on i.ProductId equals p.Id into g
+            from p in g.DefaultIfEmpty()
+            select new { o, i, p };
+
+        // Without a product there is no value to group, compare or list, and a default one would look like a real one.
+        Assert.ThrowsAny<Exception>(() => joined.GroupBy(r => r.p.Rank).Select(g => new { g.Key, N = g.Count() }).ToList());
+        Assert.ThrowsAny<Exception>(() => joined.GroupBy(r => r.i.Price > r.p.Rank).Select(g => new { g.Key, N = g.Count() }).ToList());
+        Assert.ThrowsAny<Exception>(() => joined.GroupBy(r => r.o.Name).Select(g => new { g.Key, N = g.Count(r => r.p.Rank < r.i.Price) }).ToList());
+        Assert.ThrowsAny<Exception>(() => joined.GroupBy(r => r.o.Name).Select(g => new { g.Key, N = g.Max(r => r.p.Rank * r.i.Price) }).ToList());
+        Assert.ThrowsAny<Exception>(
+            () => joined.GroupBy(r => r.o.Name).Select(g => new { g.Key, L = g.OrderBy(r => r.i.Price).Select(r => r.p.Rank).ToList() }).ToList());
+
+        // Whole owned objects are not compared (#280).
+        Assert.ThrowsAny<Exception>(
+            () => db.Owners.SelectMany(o => o.Items).GroupBy(i => i.Size).Select(g => new { g.Key.Width, N = g.Count() }).ToList());
     }
 
 #if !EF8

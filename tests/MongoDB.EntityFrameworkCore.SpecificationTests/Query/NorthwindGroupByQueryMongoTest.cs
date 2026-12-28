@@ -1133,11 +1133,12 @@ Orders.{ "$group" : { "_id" : { "OrderID" : "$_id", "EmployeeID" : { "$ifNull" :
 
     public override async Task SelectMany_GroupBy_Aggregate(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.SelectMany_GroupBy_Aggregate(async));
+        await base.SelectMany_GroupBy_Aggregate(async);
 
         AssertMql(
-        );
+            """
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$unwind" : { "path" : "$_lookup_Orders", "preserveNullAndEmptyArrays" : false } }, { "$group" : { "_id" : "$_lookup_Orders.EmployeeID", "c" : { "$sum" : 1 } } }, { "$project" : { "Key" : "$_id", "c" : "$c", "_id" : 0 } }
+""");
     }
 
     public override async Task Join_GroupBy_Aggregate(bool async)

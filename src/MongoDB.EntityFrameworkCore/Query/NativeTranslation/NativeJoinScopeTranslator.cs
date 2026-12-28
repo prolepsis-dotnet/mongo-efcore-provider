@@ -304,6 +304,12 @@ internal static class NativeJoinScopeTranslator
     /// <param name="ReadsAcross">Whether it reads more than one document.</param>
     internal sealed record JoinedBody(MongoExpressionTranslator Translator, Expression Body, bool ReadsJoined, bool ReadsAcross)
     {
+        /// <summary>Whether it reads a document that a left join, its own or an earlier one, can leave out of the row.</summary>
+        public bool MayReadMissing { get; init; }
+
+        /// <summary>The documents that it reads.</summary>
+        public IReadOnlyList<MongoExpressionTranslator.JoinedScope> Read { get; init; } = [];
+
         /// <summary>Translates the expression as a value, which for a condition is its boolean result.</summary>
         public bool TryTranslateValue([NotNullWhen(true)] out MongoExpression? result)
             => Translator.TryTranslateValue(Body, out result)
@@ -319,14 +325,15 @@ internal static class NativeJoinScopeTranslator
     /// </summary>
     /// <remarks>
     /// The result is valid only after every <c>$lookup</c>, and only if <see cref="JoinedBody.ReadsJoined"/> does it need them. An expression that
-    /// reads no document (a captured flag) is one only with <paramref name="allowRowIndependent"/>.
+    /// reads no document (a captured flag) is one only with <paramref name="allowRowIndependent"/>. Expressions that belong together
+    /// are resolved with the same <paramref name="rowScopes"/>, which are otherwise those of <see cref="TryGetJoinedScopes"/>.
     /// </remarks>
     public static bool TryRewriteJoined(
         MongoQueryExpression mongoQ, ParameterExpression rootParam, Expression body, [NotNullWhen(true)] out JoinedBody? joined,
-        bool allowRowIndependent = false)
+        bool allowRowIndependent = false, MongoExpressionTranslator.JoinedScope[]? rowScopes = null)
     {
         joined = null;
-        if (!rootParam.Type.IsTransparentIdentifierType() || TryGetJoinedScopes(mongoQ) is not { } scopes)
+        if (!rootParam.Type.IsTransparentIdentifierType() || (rowScopes ?? TryGetJoinedScopes(mongoQ)) is not { } scopes)
         {
             return false;
         }
@@ -341,7 +348,11 @@ internal static class NativeJoinScopeTranslator
         }
 
         joined = new JoinedBody(
-            new MongoExpressionTranslator(scopes), rewritten, visitor.Read.Any(i => i > 0), visitor.Read.Count > 1);
+            new MongoExpressionTranslator(scopes), rewritten, visitor.Read.Any(i => i > 0), visitor.Read.Count > 1)
+        {
+            MayReadMissing = scopes.Take(visitor.Read.DefaultIfEmpty().Max() + 1).Any(s => s.MayBeMissing),
+            Read = visitor.Read.Select(i => scopes[i]).ToList()
+        };
         return true;
     }
 
