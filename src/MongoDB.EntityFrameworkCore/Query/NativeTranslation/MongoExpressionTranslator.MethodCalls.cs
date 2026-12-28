@@ -175,8 +175,11 @@ internal sealed partial class MongoExpressionTranslator
         if (!preserved || (property.GetValueConverter() is not null && !StoredSerialization.HasDefaultKeySerialization(property)))
             return null;
 
-        return new MongoArrayReduceExpression(
-            mqlOperator, $"{referenced.ArrayPath}.{LookupExpression.GetFieldPath(property)}", call.Type);
+        var field = new MongoFieldExpression(property, LookupExpression.GetFieldPath(property));
+        var reduced = ExactDecimal.EnsureReduced(mqlOperator, field, call.Type);
+        return ReferenceEquals(reduced, field)
+            ? new MongoArrayReduceExpression(mqlOperator, $"{referenced.ArrayPath}.{field.ElementName}", call.Type)
+            : new MongoMappedArrayReduceExpression(mqlOperator, referenced.ArrayPath, reduced, call.Type);
     }
 
     /// <summary>
@@ -207,7 +210,8 @@ internal sealed partial class MongoExpressionTranslator
             return null;
         }
 
-        return new MongoMappedArrayReduceExpression(mqlOperator, referenced.ArrayPath, element, call.Type);
+        return new MongoMappedArrayReduceExpression(
+            mqlOperator, referenced.ArrayPath, ExactDecimal.EnsureReduced(mqlOperator, element, call.Type), call.Type);
     }
 
     /// <summary>
