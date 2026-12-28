@@ -1053,6 +1053,9 @@ Shapers and projections:
   test is the join inner's only filter) and for a collection. A collection lookup with only that stage holds the whole navigation, so
   everything that reads an array reads it (#378). A filtered, paged or nested Include of a derived type has the same kind, so ask
   `HasStagesAfterNarrowing`, not the kind or `HasPipeline`, whether an array is the whole navigation.
+- **A widening cast is dropped, so a decimal calculation can reach the server as one of whole numbers** (#271): `$divide` and `$avg` then answer a
+  double, and so does a sum or product that overflows a long. Pass the operand of decimal arithmetic, and of a `$sum` or `$avg` with a decimal
+  result, through `ExactDecimal`. Don't convert a cast that is only projected, compared or sorted by.
 - **Primitive collections, dictionaries and composite-key `Contains` are query-dialect only**, except `arrayField.Contains(item)`
   (`MongoArrayContainsExpression`), which also has an aggregation form `{$in: [item, {$ifNull: [<array>, []]}]}` (negation wraps `$not`).
   The `$ifNull` matters: `$in` over a missing array is a server error, and a NULL complex element reads every member as missing (#40).

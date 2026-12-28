@@ -1174,7 +1174,7 @@ Orders.{ "$match" : { "CustomerID" : { "$eq" : "ALFKI" } } }, { "$lookup" : { "f
 
         AssertMql(
             """
-Orders.{ "$match" : { "_id" : { "$eq" : 10250 } } }, { "$project" : { "_v" : { "$divide" : ["$_id", { "$add" : ["$_id", 1000] }] }, "_id" : 0 } }
+Orders.{ "$match" : { "_id" : { "$eq" : 10250 } } }, { "$project" : { "_v" : { "$divide" : [{ "$toDecimal" : "$_id" }, { "$add" : ["$_id", 1000] }] }, "_id" : 0 } }
 """);
     }
 

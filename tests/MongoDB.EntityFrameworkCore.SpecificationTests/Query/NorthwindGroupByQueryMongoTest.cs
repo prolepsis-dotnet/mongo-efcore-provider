@@ -2095,7 +2095,7 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
 
         AssertMql(
             """
-Orders.{ "$group" : { "_id" : { }, "_nestedAgg1" : { "$sum" : "$_id" } } }, { "$project" : { "Container" : { "Name" : { "$literal" : "TotalAmount" }, "Value" : "$_nestedAgg1" }, "_id" : 0 } }
+Orders.{ "$group" : { "_id" : { }, "_nestedAgg1" : { "$sum" : { "$toDecimal" : "$_id" } } } }, { "$project" : { "Container" : { "Name" : { "$literal" : "TotalAmount" }, "Value" : "$_nestedAgg1" }, "_id" : 0 } }
 """);
     }
 

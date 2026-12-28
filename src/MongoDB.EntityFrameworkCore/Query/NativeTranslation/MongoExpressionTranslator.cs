@@ -2175,6 +2175,7 @@ internal sealed partial class MongoExpressionTranslator
     // One operand of a field-to-field/arithmetic comparison ($expr) or a computed value. By default a numeric cast
     // becomes an explicit $toX, matching the driver; TryTranslateValue passes allowNumericWidening: MongoDB arithmetic
     // acts on the raw numeric value, so unwrapping a widening (never narrowing) conversion reproduces C#'s promotion.
+    // Not that of whole numbers to decimal: see ExactDecimal.
     private MongoExpression? TranslateOperand(Expression node, bool allowNumericWidening = false)
     {
         // `DateTime.Now.AddMonths(-1)`: see MongoExpressionTranslator.Clock.cs. A clock deeper in the node is reached by the arms below.
@@ -2502,7 +2503,7 @@ internal sealed partial class MongoExpressionTranslator
             if (right is null)
                 return null;
 
-            return new MongoBinaryExpression(arithOp, left, right);
+            return new MongoBinaryExpression(arithOp, ExactDecimal.EnsureLeft(arithOp, left, right, arith.Type), right);
         }
 
         // Unary minus → $subtract:[0, x], matching the driver's shape. Numeric only, so e.g. TimeSpan negation
