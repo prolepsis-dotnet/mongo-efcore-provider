@@ -160,18 +160,11 @@ internal sealed class MongoSelectLowerer
             // dropping them would silently return source1's unfiltered joined rows.
             AppendLookupAndPostJoinStages(query, stages, sortFields);
 
-            // A GroupBy composed after this set op over a Grouping-bearing source1 moved source1's grouping to the prior stage, so Grouping and
-            // Projection are the outer GroupBy's and are emitted by the Grouping block of Lower.
-            if (select.PriorStage is { } source1Grouping)
-            {
-                AppendGroupingStages(source1Grouping, stages, sortFields);
-            }
-            else
-            {
-                // source1's own $group/$project. Ops composed on source1's projected Distinct/GroupBy output
-                // before the set op (Distinct().Where(..).Union(..)) belong to source1, ahead of the combine.
-                AppendProjectedOperandStages(select, stages, sortFields);
-            }
+            // source1's own $group/$project. Ops composed on source1's projected Distinct/GroupBy output
+            // before the set op (Distinct().Where(..).Union(..)) belong to source1, ahead of the combine.
+            // A GroupBy composed after this set op moved them to the prior stage: Grouping and Projection are then that GroupBy's and are
+            // emitted by the Grouping block of Lower.
+            AppendProjectedOperandStages(select.PriorStage ?? select, stages, sortFields);
         }
 
         AppendSetOpChainStages(select, stages, sortFields);

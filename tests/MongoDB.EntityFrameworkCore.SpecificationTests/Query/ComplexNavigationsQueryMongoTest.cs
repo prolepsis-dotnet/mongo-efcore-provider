@@ -1850,7 +1850,7 @@ LevelTwo.{ "$sort" : { "_id" : 1 } }, { "$limit" : 1 }
 
         AssertMql(
             """
-InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "SameTypeReference_InheritanceDerived2Id", "as" : "_lookup_ReferenceSameType_1" } }, { "$unwind" : { "path" : "$_lookup_ReferenceSameType_1", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "SameTypeReference_InheritanceDerived1Id", "as" : "_lookup_ReferenceSameType" } }, { "$unwind" : { "path" : "$_lookup_ReferenceSameType", "preserveNullAndEmptyArrays" : true } }
+InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "SameTypeReference_InheritanceDerived2Id", "as" : "_lookup_InheritanceDerived2_ReferenceSameType" } }, { "$unwind" : { "path" : "$_lookup_InheritanceDerived2_ReferenceSameType", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "SameTypeReference_InheritanceDerived1Id", "as" : "_lookup_InheritanceDerived1_ReferenceSameType" } }, { "$unwind" : { "path" : "$_lookup_InheritanceDerived1_ReferenceSameType", "preserveNullAndEmptyArrays" : true } }
 """);
     }
 #endif
@@ -1862,7 +1862,7 @@ InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_i
 
         AssertMql(
             """
-InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafTwo", "localField" : "_id", "foreignField" : "DifferentTypeReference_InheritanceDerived2Id", "as" : "_lookup_ReferenceDifferentType_1" } }, { "$unwind" : { "path" : "$_lookup_ReferenceDifferentType_1", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "DifferentTypeReference_InheritanceDerived1Id", "as" : "_lookup_ReferenceDifferentType" } }, { "$unwind" : { "path" : "$_lookup_ReferenceDifferentType", "preserveNullAndEmptyArrays" : true } }
+InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafTwo", "localField" : "_id", "foreignField" : "DifferentTypeReference_InheritanceDerived2Id", "as" : "_lookup_InheritanceDerived2_ReferenceDifferentType" } }, { "$unwind" : { "path" : "$_lookup_InheritanceDerived2_ReferenceDifferentType", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "DifferentTypeReference_InheritanceDerived1Id", "as" : "_lookup_InheritanceDerived1_ReferenceDifferentType" } }, { "$unwind" : { "path" : "$_lookup_InheritanceDerived1_ReferenceDifferentType", "preserveNullAndEmptyArrays" : true } }
 """);
     }
 #endif
@@ -1874,34 +1874,50 @@ InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafTwo", "localField" : "_i
 
         AssertMql(
             """
-InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafTwo", "localField" : "_id", "foreignField" : "DifferentTypeReference_InheritanceDerived2Id", "as" : "_lookup_ReferenceDifferentType_1" } }, { "$unwind" : { "path" : "$_lookup_ReferenceDifferentType_1", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "DifferentTypeReference_InheritanceDerived1Id", "as" : "_lookup_ReferenceDifferentType" } }, { "$unwind" : { "path" : "$_lookup_ReferenceDifferentType", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "InheritanceTwo", "localField" : "_lookup_ReferenceDifferentType_1._id", "foreignField" : "InheritanceLeaf2Id", "pipeline" : [{ "$match" : { "InheritanceLeaf2Id" : { "$ne" : null } } }], "as" : "_lookup_ReferenceDifferentType_1._lookup_BaseCollection" } }
+InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafTwo", "localField" : "_id", "foreignField" : "DifferentTypeReference_InheritanceDerived2Id", "as" : "_lookup_InheritanceDerived2_ReferenceDifferentType" } }, { "$unwind" : { "path" : "$_lookup_InheritanceDerived2_ReferenceDifferentType", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "DifferentTypeReference_InheritanceDerived1Id", "as" : "_lookup_InheritanceDerived1_ReferenceDifferentType" } }, { "$unwind" : { "path" : "$_lookup_InheritanceDerived1_ReferenceDifferentType", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "InheritanceTwo", "localField" : "_lookup_InheritanceDerived2_ReferenceDifferentType._id", "foreignField" : "InheritanceLeaf2Id", "pipeline" : [{ "$match" : { "InheritanceLeaf2Id" : { "$ne" : null } } }], "as" : "_lookup_InheritanceDerived2_ReferenceDifferentType._lookup_BaseCollection" } }
 """);
     }
 #endif
 
     public override async Task String_include_multiple_derived_collection_navigation_with_same_name_and_same_type(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530 #405
-        await SpecFails.ThrowsAsync(() => base.String_include_multiple_derived_collection_navigation_with_same_name_and_same_type(async), "Failure");
+        await base.String_include_multiple_derived_collection_navigation_with_same_name_and_same_type(async);
+
+        AssertMql(
+            """
+InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "InheritanceDerived2Id", "as" : "_lookup_InheritanceDerived2_CollectionSameType" } }, { "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "InheritanceDerived1Id1", "as" : "_lookup_InheritanceDerived1_CollectionSameType" } }
+""");
     }
 
     public override async Task String_include_multiple_derived_collection_navigation_with_same_name_and_different_type(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530 #405
-        await SpecFails.ThrowsAsync(() => base.String_include_multiple_derived_collection_navigation_with_same_name_and_different_type(async), "Failure");
+        await base.String_include_multiple_derived_collection_navigation_with_same_name_and_different_type(async);
+
+        AssertMql(
+            """
+InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafTwo", "localField" : "_id", "foreignField" : "InheritanceDerived2Id", "as" : "_lookup_InheritanceDerived2_CollectionDifferentType" } }, { "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "InheritanceDerived1Id", "as" : "_lookup_InheritanceDerived1_CollectionDifferentType" } }
+""");
     }
 
     public override async Task String_include_multiple_derived_collection_navigation_with_same_name_and_different_type_nested_also_includes_partially_matching_navigation_chains(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530 #405
-        await SpecFails.ThrowsAsync(() => base.String_include_multiple_derived_collection_navigation_with_same_name_and_different_type_nested_also_includes_partially_matching_navigation_chains(async), "Failure");
+        await base.String_include_multiple_derived_collection_navigation_with_same_name_and_different_type_nested_also_includes_partially_matching_navigation_chains(async);
+
+        AssertMql(
+            """
+InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafTwo", "let" : { "localField" : "$_id" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$InheritanceDerived2Id", "$$localField"] } } }, { "$lookup" : { "from" : "InheritanceTwo", "localField" : "_id", "foreignField" : "InheritanceLeaf2Id", "as" : "_lookup_BaseCollection" } }], "as" : "_lookup_InheritanceDerived2_CollectionDifferentType" } }, { "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "InheritanceDerived1Id", "as" : "_lookup_InheritanceDerived1_CollectionDifferentType" } }
+""");
     }
 
 #if (EF10 || EF11)
     public override async Task String_include_multiple_derived_navigations_complex(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530 #405
-        await SpecFails.ThrowsAsync(() => base.String_include_multiple_derived_navigations_complex(async), "Failure");
+        await base.String_include_multiple_derived_navigations_complex(async);
+
+        AssertMql(
+            """
+InheritanceTwo.{ "$lookup" : { "from" : "InheritanceOne", "localField" : "_id", "foreignField" : "InheritanceBase2Id", "as" : "_lookup_Reference" } }, { "$unwind" : { "path" : "$_lookup_Reference", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "InheritanceOne", "let" : { "localField" : "$_id" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$InheritanceBase2Id1", "$$localField"] } } }, { "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "SameTypeReference_InheritanceDerived2Id", "as" : "_lookup_InheritanceDerived2_ReferenceSameType" } }, { "$unwind" : { "path" : "$_lookup_InheritanceDerived2_ReferenceSameType", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "SameTypeReference_InheritanceDerived1Id", "as" : "_lookup_InheritanceDerived1_ReferenceSameType" } }, { "$unwind" : { "path" : "$_lookup_InheritanceDerived1_ReferenceSameType", "preserveNullAndEmptyArrays" : true } }], "as" : "_lookup_Collection" } }, { "$lookup" : { "from" : "InheritanceLeafTwo", "localField" : "_lookup_Reference._id", "foreignField" : "InheritanceDerived2Id", "pipeline" : [{ "$match" : { "InheritanceDerived2Id" : { "$ne" : null } } }], "as" : "_lookup_Reference._lookup_InheritanceDerived2_CollectionDifferentType" } }, { "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_lookup_Reference._id", "foreignField" : "InheritanceDerived1Id", "pipeline" : [{ "$match" : { "InheritanceDerived1Id" : { "$ne" : null } } }], "as" : "_lookup_Reference._lookup_InheritanceDerived1_CollectionDifferentType" } }
+""");
     }
 #endif
 
@@ -3770,7 +3786,7 @@ LevelTwo.{ "$lookup" : { "from" : "LevelOne", "localField" : "OneToOne_Optional_
 
         AssertMql(
             """
-InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "SameTypeReference_InheritanceDerived2Id", "as" : "_lookup_ReferenceSameType_1" } }, { "$unwind" : { "path" : "$_lookup_ReferenceSameType_1", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "SameTypeReference_InheritanceDerived1Id", "as" : "_lookup_ReferenceSameType" } }, { "$unwind" : { "path" : "$_lookup_ReferenceSameType", "preserveNullAndEmptyArrays" : true } }
+InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "SameTypeReference_InheritanceDerived2Id", "as" : "_lookup_InheritanceDerived2_ReferenceSameType" } }, { "$unwind" : { "path" : "$_lookup_InheritanceDerived2_ReferenceSameType", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "SameTypeReference_InheritanceDerived1Id", "as" : "_lookup_InheritanceDerived1_ReferenceSameType" } }, { "$unwind" : { "path" : "$_lookup_InheritanceDerived1_ReferenceSameType", "preserveNullAndEmptyArrays" : true } }
 """);
     }
 #endif
@@ -3782,7 +3798,7 @@ InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_i
 
         AssertMql(
             """
-InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafTwo", "localField" : "_id", "foreignField" : "DifferentTypeReference_InheritanceDerived2Id", "as" : "_lookup_ReferenceDifferentType_1" } }, { "$unwind" : { "path" : "$_lookup_ReferenceDifferentType_1", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "DifferentTypeReference_InheritanceDerived1Id", "as" : "_lookup_ReferenceDifferentType" } }, { "$unwind" : { "path" : "$_lookup_ReferenceDifferentType", "preserveNullAndEmptyArrays" : true } }
+InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafTwo", "localField" : "_id", "foreignField" : "DifferentTypeReference_InheritanceDerived2Id", "as" : "_lookup_InheritanceDerived2_ReferenceDifferentType" } }, { "$unwind" : { "path" : "$_lookup_InheritanceDerived2_ReferenceDifferentType", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "DifferentTypeReference_InheritanceDerived1Id", "as" : "_lookup_InheritanceDerived1_ReferenceDifferentType" } }, { "$unwind" : { "path" : "$_lookup_InheritanceDerived1_ReferenceDifferentType", "preserveNullAndEmptyArrays" : true } }
 """);
     }
 #endif
@@ -3794,7 +3810,7 @@ InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafTwo", "localField" : "_i
 
         AssertMql(
             """
-InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafTwo", "localField" : "_id", "foreignField" : "DifferentTypeReference_InheritanceDerived2Id", "as" : "_lookup_ReferenceDifferentType_1" } }, { "$unwind" : { "path" : "$_lookup_ReferenceDifferentType_1", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "DifferentTypeReference_InheritanceDerived1Id", "as" : "_lookup_ReferenceDifferentType" } }, { "$unwind" : { "path" : "$_lookup_ReferenceDifferentType", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "InheritanceTwo", "localField" : "_lookup_ReferenceDifferentType_1._id", "foreignField" : "InheritanceLeaf2Id", "pipeline" : [{ "$match" : { "InheritanceLeaf2Id" : { "$ne" : null } } }], "as" : "_lookup_ReferenceDifferentType_1._lookup_BaseCollection" } }
+InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafTwo", "localField" : "_id", "foreignField" : "DifferentTypeReference_InheritanceDerived2Id", "as" : "_lookup_InheritanceDerived2_ReferenceDifferentType" } }, { "$unwind" : { "path" : "$_lookup_InheritanceDerived2_ReferenceDifferentType", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "DifferentTypeReference_InheritanceDerived1Id", "as" : "_lookup_InheritanceDerived1_ReferenceDifferentType" } }, { "$unwind" : { "path" : "$_lookup_InheritanceDerived1_ReferenceDifferentType", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "InheritanceTwo", "localField" : "_lookup_InheritanceDerived2_ReferenceDifferentType._id", "foreignField" : "InheritanceLeaf2Id", "pipeline" : [{ "$match" : { "InheritanceLeaf2Id" : { "$ne" : null } } }], "as" : "_lookup_InheritanceDerived2_ReferenceDifferentType._lookup_BaseCollection" } }
 """);
     }
 #endif
@@ -3802,8 +3818,12 @@ InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafTwo", "localField" : "_i
 #if EF8 || EF9
     public override async Task String_include_multiple_derived_navigations_complex(bool async)
     {
-        // Fails: Query translates natively but returns different data than the expected result EF-X600 #405
-        await SpecFails.ThrowsAsync<global::Xunit.Sdk.EqualException>(() => base.String_include_multiple_derived_navigations_complex(async));
+        await base.String_include_multiple_derived_navigations_complex(async);
+
+        AssertMql(
+            """
+InheritanceTwo.{ "$lookup" : { "from" : "InheritanceOne", "localField" : "_id", "foreignField" : "InheritanceBase2Id", "as" : "_lookup_Reference" } }, { "$unwind" : { "path" : "$_lookup_Reference", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "InheritanceOne", "let" : { "localField" : "$_id" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$InheritanceBase2Id1", "$$localField"] } } }, { "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "SameTypeReference_InheritanceDerived2Id", "as" : "_lookup_InheritanceDerived2_ReferenceSameType" } }, { "$unwind" : { "path" : "$_lookup_InheritanceDerived2_ReferenceSameType", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "SameTypeReference_InheritanceDerived1Id", "as" : "_lookup_InheritanceDerived1_ReferenceSameType" } }, { "$unwind" : { "path" : "$_lookup_InheritanceDerived1_ReferenceSameType", "preserveNullAndEmptyArrays" : true } }], "as" : "_lookup_Collection" } }, { "$lookup" : { "from" : "InheritanceLeafTwo", "localField" : "_lookup_Reference._id", "foreignField" : "InheritanceDerived2Id", "pipeline" : [{ "$match" : { "InheritanceDerived2Id" : { "$ne" : null } } }], "as" : "_lookup_Reference._lookup_InheritanceDerived2_CollectionDifferentType" } }, { "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_lookup_Reference._id", "foreignField" : "InheritanceDerived1Id", "pipeline" : [{ "$match" : { "InheritanceDerived1Id" : { "$ne" : null } } }], "as" : "_lookup_Reference._lookup_InheritanceDerived1_CollectionDifferentType" } }
+""");
     }
 #endif
 

@@ -664,10 +664,13 @@ public static class MongoPropertyExtensions
         => property[MongoAnnotationNames.StoredOwnedTypeKey] is true && property.IsOwnedTypeKey();
 
     /// <summary>
-    /// Whether the property is stored inside the <c>_id</c> document of a key that has several properties.
+    /// Whether the property is stored inside the <c>_id</c> document of a key that has several properties. The key properties that an owned
+    /// type gets from its owner don't count (<see cref="IsOwnedTypeKey"/>): with the key <c>{ OrderId, Sku }</c>, <c>Sku</c> is a plain element.
     /// </summary>
     internal static bool IsCompositeKeyPart(this IReadOnlyProperty property)
-        => property.FindContainingPrimaryKey() is { Properties.Count: > 1 } && !property.IsStoredOwnedTypeKey();
+        => property.FindContainingPrimaryKey() is { Properties.Count: > 1 } key
+           && !property.IsOwnedTypeKey()
+           && key.Properties.Count(p => !p.IsOwnedTypeKey()) > 1;
 
     internal static bool IsOwnedTypeOrdinalKey(this IReadOnlyProperty property) =>
         property.DeclaringType as IReadOnlyEntityType is { } entityType

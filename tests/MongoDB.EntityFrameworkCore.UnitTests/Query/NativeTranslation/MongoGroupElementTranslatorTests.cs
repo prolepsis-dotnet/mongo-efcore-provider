@@ -52,7 +52,7 @@ public class MongoGroupElementTranslatorTests
     {
         var (outer, inner) = GetEntityTypes();
         var scope = new MongoJoinScope(outer, [new MongoJoinScopeLevel(inner, InnerPrefix, isLeftOuter: false)]);
-        return new MongoGroupElementTranslator(outer, scope, priorStage: null);
+        return new MongoGroupElementTranslator(outer, scope, priorRows: []);
     }
 
     private static ParameterExpression NewElementParam()
@@ -62,7 +62,7 @@ public class MongoGroupElementTranslatorTests
     public void Root_mode_translates_a_root_entity_member()
     {
         var (outer, _) = GetEntityTypes();
-        var translator = new MongoGroupElementTranslator(outer, joinScope: null, priorStage: null);
+        var translator = new MongoGroupElementTranslator(outer, joinScope: null, priorRows: []);
         var e = Expression.Parameter(typeof(OuterEntity), "e");
 
         Assert.False(translator.IsJoinScoped);

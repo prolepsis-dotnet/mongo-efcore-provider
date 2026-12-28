@@ -35,10 +35,10 @@ internal static partial class NativeGroupByBinder
 {
     private const string GroupIdFieldName = "_id";
 
-    // Join mode (GroupByJoinScope) and PriorGrouping are mutually exclusive: TranslateGroupBy sets the scope only when there is no finalized prior grouping.
+    // Join mode (GroupByJoinScope) and PriorRows are mutually exclusive: TranslateGroupBy sets the scope only when no operator before it gave rows of its own.
     private static MongoGroupElementTranslator CreateElementTranslator(MongoQueryExpression mongoQ)
         => new(
-            mongoQ.CollectionExpression.EntityType, mongoQ.Select.GroupByJoinScope, mongoQ.Select.PriorStage,
+            mongoQ.CollectionExpression.EntityType, mongoQ.Select.GroupByJoinScope, mongoQ.Select.PriorRows,
             elementIsInnerEntity: mongoQ.Select.HasPostJoinDistinct,
             joinedRows: mongoQ);
 
@@ -75,7 +75,7 @@ internal static partial class NativeGroupByBinder
         var select = mongoQ.Select;
 
         // A GroupBy over a prior finalized grouping resolves its key against that stage's flattened output alias, never the entity (DistinctAliasScope); the
-        // PriorGrouping handling lives in the MongoGroupElementTranslator constructor.
+        // handling of PriorRows lives in the MongoGroupElementTranslator constructor.
         var translator = CreateElementTranslator(mongoQ);
 
         var parts = new List<MongoGroupingKeyPart>();
@@ -979,14 +979,31 @@ internal static partial class NativeGroupByBinder
         if (reduceOp is null)
             return false;
 
-        if (MongoExpressionTranslator.Unwrap(call.Arguments[0]) is not MethodCallExpression { Method.IsGenericMethod: true } selectCall
-            || selectCall.Method.GetGenericMethodDefinition() != QueryableMethods.Select
-            || selectCall.Arguments.Count != 2
-            || !IsGroupingSource(selectCall.Arguments[0], scope.GroupingParameter))
-            return false;
+        LambdaExpression? selector;
+        if (IsGroupingSource(call.Arguments[0], scope.GroupingParameter))
+        {
+            // g.Sum() over bare values.
+            var element = Expression.Parameter(scope.GroupingParameter.Type.GetGenericArguments()[1], "e");
+            if (!IsPushableScalarElementType(element.Type))
+                return false;
 
-        if (selectCall.Arguments[1].UnwrapLambdaFromQuote() is not { } selector
-            || !TryTranslateAccumulatorOperand(ref selector, scope, out var operand))
+            selector = Expression.Lambda(element, element);
+        }
+        else if (MongoExpressionTranslator.Unwrap(call.Arguments[0]) is MethodCallExpression { Method.IsGenericMethod: true, Arguments.Count: 2 } selectCall
+                 && selectCall.Method.GetGenericMethodDefinition() == QueryableMethods.Select
+                 && IsGroupingSource(selectCall.Arguments[0], scope.GroupingParameter))
+        {
+            selector = selectCall.Arguments[1].UnwrapLambdaFromQuote();
+        }
+        else
+        {
+            return false;
+        }
+
+        if (selector is null
+            || !TryTranslateAccumulatorOperand(ref selector, scope, out var operand)
+            // Reading that value throws, which a $sum would hide.
+            || operand is MongoElementRefExpression { ThrowsOnNull: true })
             return false;
 
         if (ReducesPossiblyUnmatchedJoinSideToDefault(reduceOp, call.Method.ReturnType, selector.Body, operand, scope.Translator, out var readsStrictly)
@@ -1256,7 +1273,7 @@ internal static partial class NativeGroupByBinder
             return false;
 
         var projections = select.Projection.ToList();
-        select.MoveGroupingToPriorStage();
+        select.MoveRowsToPriorStage();
 
         var keyParts = new List<MongoGroupingKeyPart>();
         foreach (var projection in projections)

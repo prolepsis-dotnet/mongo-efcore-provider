@@ -110,7 +110,7 @@ internal static class MongoFieldPrefixRewriter
                 Rewrite(r.Input, prefix), Rewrite(r.Find, prefix), Rewrite(r.Replacement, prefix)),
             MongoStringCompareExpression cmp => new MongoStringCompareExpression(
                 Rewrite(cmp.Left, prefix), Rewrite(cmp.Right, prefix)),
-            MongoStringFirstOrLastExpression fl => new MongoStringFirstOrLastExpression(Rewrite(fl.Source, prefix), fl.Kind),
+            MongoStringFirstOrLastExpression fl => new MongoStringFirstOrLastExpression(Rewrite(fl.Source, prefix), fl.Kind, fl.IsNullable),
             MongoDateTimeOffsetLocalExpression l => new MongoDateTimeOffsetLocalExpression(
                 (MongoFieldExpression)Rewrite(l.Operand, prefix)),
             // Carry NullSafe: dropping it removes the $ifNull, so a missing element stops comparing equal to null

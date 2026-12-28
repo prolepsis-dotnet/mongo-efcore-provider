@@ -53,6 +53,12 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
         }
     }
 
+    /// <summary>
+    /// Whether a <c>GroupBy</c> reads the rows. Numbers of any type can then be a key or be aggregated, also where an operand stores a narrower one
+    /// (<c>(long)x.Value</c>): the server groups equal numbers together.
+    /// </summary>
+    public bool IsGrouped { get; init; }
+
     /// <summary>Whether the rows come from more than one operand.</summary>
     public bool IsSetOperation
         => Operands.Count > 1;
@@ -119,8 +125,7 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
     private bool TryGetNestedProjection(Expression node, out MongoProjection projection)
     {
         projection = default;
-        if (IsSetOperation
-            || node is not MemberExpression { Expression: MemberExpression owner, Member.Name: var name }
+        if (node is not MemberExpression { Expression: MemberExpression owner, Member.Name: var name }
             || !TryGetProjection(owner, out var ownerProjection))
         {
             return false;
@@ -130,8 +135,7 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
         {
             MongoDocumentConstructionExpression { OriginalExpression: not NewExpression { Members: null } } construction
                 => construction.Members.FirstOrDefault(m => m.MemberName == name).Value,
-            MongoElementRefExpression { Path: "_id" } => ReadKeyMember(null),
-            MongoElementRefExpression { Path: var path } when path.StartsWith("_id.", StringComparison.Ordinal) => ReadKeyMember(path["_id.".Length..]),
+            MongoElementRefExpression reference => ReadKeyMember(Operands[0], reference, name, node.Type),
             _ => null
         };
 
@@ -140,16 +144,19 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
 
         projection = new MongoProjection(ownerProjection.Alias + "." + name, value);
         return true;
+    }
 
-        MongoElementRefExpression? ReadKeyMember(string? ownerPart)
-        {
-            var partName = ownerPart is null ? name : ownerPart + "." + name;
-            return Operands[0].Grouping?.Key.FirstOrDefault(part => part.Name == partName) is { } key
-                ? new MongoElementRefExpression(
-                    "_id." + partName, node.Type, valueProperty: NativeGroupByBinder.ValuePropertyOf(key.FieldRef, node.Type), throwsOnNull: key.ThrowsOnNull,
-                    isTimeOfDay: MongoDatePartExpression.IsTimeOfDay(key.FieldRef))
-                : null;
-        }
+    // A member of a key, or of a part of one, that `owner` reads whole.
+    private static MongoElementRefExpression? ReadKeyMember(MongoSelectDefinition operand, MongoElementRefExpression owner, string name, Type? type)
+    {
+        var partName = owner.Path == "_id" ? name
+            : owner.Path.StartsWith("_id.", StringComparison.Ordinal) ? owner.Path["_id.".Length..] + "." + name
+            : null;
+        return partName is not null && operand.Grouping?.Key.FirstOrDefault(part => part.Name == partName) is { } key
+            ? new MongoElementRefExpression(
+                "_id." + partName, type ?? key.FieldRef.Type, valueProperty: NativeGroupByBinder.ValuePropertyOf(key.FieldRef, type ?? key.FieldRef.Type),
+                throwsOnNull: key.ThrowsOnNull, isTimeOfDay: MongoDatePartExpression.IsTimeOfDay(key.FieldRef))
+            : null;
     }
 
     /// <summary>
@@ -205,7 +212,7 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
     public bool HasValueInEveryRow(string alias, Type readType, bool orThrowsOnNull = false)
         => Operands.All(operand =>
         {
-            var projection = operand.Projection.FirstOrDefault(p => p.Alias == alias);
+            var projection = ProjectionOf(operand, alias);
             return projection is { Expression: { } expression, ThrowsWhenUnmatched: false }
                    && (projection.ThrowsOnNull
                        ? orThrowsOnNull
@@ -214,14 +221,14 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
 
     /// <summary>Whether every operand stores the value under <paramref name="alias"/> in its type's default form.</summary>
     public bool HasDefaultStorage(string alias)
-        => Operands.All(operand => operand.Projection.FirstOrDefault(p => p.Alias == alias).Expression is { } expression
+        => Operands.All(operand => ProjectionOf(operand, alias).Expression is { } expression
                                    && MongoExpressionTranslator.AllFieldsDefaultSerialized(ValueOf(operand, expression))
                                    && (AccumulatorOf(operand, expression)?.Operand is not { } accumulated
                                        || MongoExpressionTranslator.AllFieldsDefaultSerialized(accumulated)));
 
     /// <summary>The types of the values under <paramref name="alias"/>, which is read as <paramref name="readType"/>, one for each operand.</summary>
     public IEnumerable<Type> Types(string alias, Type readType)
-        => Operands.Select(operand => TypeOf(operand.Projection.First(p => p.Alias == alias).Expression, readType));
+        => Operands.Select(operand => TypeOf(ProjectionOf(operand, alias).Expression, readType));
 
     /// <summary>The type of a projected value. A captured value knows it apart from its serialization, and a constant null has none of its own.</summary>
     public static Type TypeOf(MongoExpression value, Type readType)
@@ -233,7 +240,35 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
         };
 
     private IEnumerable<MongoExpression> Values(string alias)
-        => Operands.Select(operand => ValueOf(operand, operand.Projection.First(p => p.Alias == alias).Expression));
+        => Operands.Select(operand => ValueOf(operand, ProjectionOf(operand, alias).Expression));
+
+    // What an operand projects under an alias, or under the path of a member of an object that it constructs there or of its key (`N.Value`); default
+    // if it doesn't.
+    private static MongoProjection ProjectionOf(MongoSelectDefinition operand, string alias)
+    {
+        // A bare column of an owned object has its whole path as its alias.
+        var projection = operand.Projection.FirstOrDefault(p => p.Alias == alias);
+        if (projection.Expression is not null)
+            return projection;
+
+        var names = alias.Split('.');
+        projection = operand.Projection.FirstOrDefault(p => p.Alias == names[0]);
+        foreach (var name in names.Skip(1))
+        {
+            projection = new MongoProjection(
+                alias,
+                projection.Expression switch
+                {
+                    MongoDocumentConstructionExpression construction => construction.Members.FirstOrDefault(m => m.MemberName == name).Value,
+                    MongoElementRefExpression reference => ReadKeyMember(operand, reference, name, type: null)!,
+                    _ => null!
+                },
+                ThrowsOnNull: projection.ThrowsOnNull,
+                ThrowsWhenUnmatched: projection.ThrowsWhenUnmatched);
+        }
+
+        return projection;
+    }
 
     // What a leaf stores: a projected Distinct's and a GroupBy's leaves read the $group output, so a key is followed to the value it groups by.
     private static MongoExpression ValueOf(MongoSelectDefinition operand, MongoExpression expression)

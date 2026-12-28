@@ -158,7 +158,7 @@ internal static partial class MongoAggregationExpressionRenderer
                     { "replacement", IfNull(RenderBranch(replace.Replacement, placeholders, elementVariable), "") }
                 }),
             MongoStringFirstOrLastExpression firstOrLast
-                => RenderStringFirstOrLast(firstOrLast, placeholders, elementVariable, nullForNullSource: false),
+                => RenderStringFirstOrLast(firstOrLast, placeholders, elementVariable, nullForNullSource: firstOrLast.IsNullable),
             MongoQuantifierExpression quantifier => RenderQuantifier(quantifier, placeholders, elementVariable),
             // Members go through RenderBranch so constants/parameters get $literal-wrapped; otherwise MongoDB reads a
             // bare number/bool as an inclusion flag and a "$"-prefixed string as a field path.
@@ -526,7 +526,7 @@ internal static partial class MongoAggregationExpressionRenderer
     // $cond. Both branches yield a one-char string (the empty branch is "\0", not Int32 0) so a comparison against
     // '\0' never crosses BSON type brackets.
     // nullForNullSource: a comparison operand answers null for a null/missing source, as EF's comparison over a null
-    // receiver does; elsewhere a null source behaves like empty and yields '\0'.
+    // receiver does, and so does a cast to char?; elsewhere a null source behaves like empty and yields '\0'.
     private static BsonValue RenderStringFirstOrLast(
         MongoStringFirstOrLastExpression node, PlaceholderTable placeholders, string? elementVariable, bool nullForNullSource)
     {
@@ -1105,12 +1105,25 @@ internal static partial class MongoAggregationExpressionRenderer
     /// operand). Left alone for the root key, which every document has, and for a non-nullable member of the document itself, where
     /// a document without it is malformed and the read side tells it from a null one. A member under a parent is wrapped whatever
     /// its type: the parent may be an absent optional value. Left alone too where a Distinct removed the member on purpose
-    /// (<c>$$REMOVE</c>), so it reads as the Distinct's own result does.
+    /// (<c>$$REMOVE</c>), so it reads as the Distinct's own result does. The members of a constructed object are each read so,
+    /// but not where C# reads a non-nullable type: a missing value throws there, and a null would be read as its default.
     /// </summary>
     internal static BsonValue ComparedMissingAsNull(MongoExpression node, BsonValue rendered)
-        => !IsRootPrimaryKey(node) && !RemovesMissing(node) && (IsNullableClrType(node.Type) || IsUnderParent(node))
+        => node is MongoDocumentConstructionExpression construction && rendered is BsonDocument document
+            ? RewriteMembers(
+                construction, document,
+                (value, member, readType) => value is MongoDocumentConstructionExpression || readType.IsNullableType()
+                    ? ComparedMissingAsNull(value, member)
+                    : member)
+            : !IsRootPrimaryKey(node) && !RemovesMissing(node) && (IsNullableClrType(node.Type) || IsUnderParent(node))
             ? MissingAsNull(node, rendered)
             : rendered;
+
+    /// <summary>Applies <paramref name="rewrite"/> to each member of a rendered construction, given the type that C# reads it as.</summary>
+    internal static BsonDocument RewriteMembers(
+        MongoDocumentConstructionExpression construction, BsonDocument rendered, Func<MongoExpression, BsonValue, Type, BsonValue> rewrite)
+        => new(construction.Members.Select(
+            m => new BsonElement(m.MemberName, rewrite(m.Value, rendered[m.MemberName], construction.TypeOfMember(m.MemberName)))));
 
     private static bool RemovesMissing(MongoExpression node)
         => node is MongoConditionalExpression { IfTrue: MongoElementRefExpression { Path: MongoElementRefExpression.RemoveSentinelPath } };
