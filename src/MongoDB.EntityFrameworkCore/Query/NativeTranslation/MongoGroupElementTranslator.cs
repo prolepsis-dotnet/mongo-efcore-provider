@@ -40,7 +40,7 @@ internal sealed class MongoGroupElementTranslator
 {
     private readonly MongoExpressionTranslator _rootTranslator;
     private readonly MongoJoinScope? _joinScope;
-    private readonly MongoSelectDefinition? _priorGroups;
+    private readonly IReadOnlyList<MongoSelectDefinition>? _priorRows;
 
     // Whether the elements are the inner entities of the join scope (`Join(..).Select(x => x.Inner).Distinct()`), and not its rows.
     private readonly bool _elementIsInnerEntity;
@@ -49,29 +49,30 @@ internal sealed class MongoGroupElementTranslator
     private readonly MongoQueryExpression? _joinedRows;
 
     internal MongoGroupElementTranslator(
-        IEntityType rootEntityType, MongoJoinScope? joinScope, MongoSelectDefinition? priorStage, bool elementIsInnerEntity = false,
+        IEntityType rootEntityType, MongoJoinScope? joinScope, IReadOnlyList<MongoSelectDefinition> priorRows, bool elementIsInnerEntity = false,
         MongoQueryExpression? joinedRows = null)
     {
         _elementIsInnerEntity = elementIsInnerEntity;
-        _joinedRows = joinScope is null || priorStage is not null || elementIsInnerEntity ? null : joinedRows;
+        _joinedRows = joinScope is null || priorRows.Count > 0 || elementIsInnerEntity ? null : joinedRows;
         _rootTranslator = new MongoExpressionTranslator(rootEntityType);
-        RootClrType = rootEntityType.ClrType;
-        ElementEntityType = joinScope == null && priorStage == null ? rootEntityType : null;
+        RootClrType = priorRows is [] or [{ GroupsToWholeDocument: true }] ? rootEntityType.ClrType : null;
+        ElementEntityType = joinScope == null && priorRows.Count == 0 ? rootEntityType : null;
 
         // A GroupBy over a prior finalized grouping reads the rows that stage gives, not the entity: the key parts of a projected Distinct, or the members of a
-        // grouped Select (TryTranslateCore sets that scope for each lambda). A group of whole documents gives entities. TranslateGroupBy never enables join mode then.
-        if (priorStage is { IsDistinct: true })
-            _rootTranslator.DistinctAliasScope = priorStage.Grouping;
-        else if (priorStage is { GroupsToWholeDocument: false })
-            _priorGroups = priorStage;
+        // grouped Select or of a set operation, which can come from any operand (TryTranslateCore sets that scope for each lambda). A group of whole documents gives
+        // entities. TranslateGroupBy never enables join mode then.
+        if (priorRows is [{ IsDistinct: true, Grouping: var distinct }])
+            _rootTranslator.DistinctAliasScope = distinct;
+        else if (priorRows is [{ GroupsToWholeDocument: false }, ..])
+            _priorRows = priorRows;
 
-        _joinScope = priorStage == null ? joinScope : null;
+        _joinScope = priorRows.Count == 0 ? joinScope : null;
     }
 
     internal bool IsJoinScoped => _joinScope != null;
 
-    /// <summary>The CLR type of the grouped root entity.</summary>
-    internal Type RootClrType { get; }
+    /// <summary>The CLR type of the grouped root entity, if the elements are its documents: not the rows of a projection, also one that constructs the entity's class.</summary>
+    internal Type? RootClrType { get; }
 
     /// <summary>The entity type of the grouped rows, if they are whole documents of the collection.</summary>
     internal IEntityType? ElementEntityType { get; }
@@ -203,7 +204,7 @@ internal sealed class MongoGroupElementTranslator
             return row.Translator.TryTranslateTimeOfDayLeaf(row.Body, out result);
 
         return (_joinScope == null || FreeParameters.Of(body).Count == 0)
-               && TryEnterPriorGroups(body)
+               && TryEnterPriorRows(body)
                && _rootTranslator.TryTranslateTimeOfDayLeaf(body, out result);
     }
 
@@ -217,7 +218,7 @@ internal sealed class MongoGroupElementTranslator
             return row.Translator.TryTranslateField(row.Body, out result);
 
         // NativeJoinScopeTranslator has no field mode, so a distinct accumulator over the join element declines.
-        if (_joinScope != null && FreeParameters.Of(body).Count > 0 || !TryEnterPriorGroups(body))
+        if (_joinScope != null && FreeParameters.Of(body).Count > 0 || !TryEnterPriorRows(body))
             return false;
 
         return _rootTranslator.TryTranslateField(body, out result);
@@ -227,7 +228,7 @@ internal sealed class MongoGroupElementTranslator
     {
         result = null;
 
-        if (!TryEnterPriorGroups(body))
+        if (!TryEnterPriorRows(body))
             return false;
 
         if (_joinScope == null)
@@ -282,14 +283,14 @@ internal sealed class MongoGroupElementTranslator
             ? ReplacingExpressionVisitor.Replace(element, NativeJoinScopeTranslator.CreateInnerAccess(_joinScope), body)
             : body;
 
-    // The rows of a grouped Select are known by the lambda's parameter.
-    private bool TryEnterPriorGroups(Expression body)
+    // The rows of a grouped Select, or of a set operation, are known by the lambda's parameter.
+    private bool TryEnterPriorRows(Expression body)
     {
-        if (_priorGroups == null)
+        if (_priorRows == null)
             return true;
 
         var parameters = FreeParameters.Of(body);
-        _rootTranslator.ProjectedAliasScope = new MongoProjectedAliasScope(parameters.Count == 1 ? parameters[0] : null, [_priorGroups]);
+        _rootTranslator.ProjectedAliasScope = new MongoProjectedAliasScope(parameters.Count == 1 ? parameters[0] : null, _priorRows) { IsGrouped = true };
         return parameters.Count <= 1;
     }
 

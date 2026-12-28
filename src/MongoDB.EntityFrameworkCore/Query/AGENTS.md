@@ -574,7 +574,7 @@ Scope, joins, grouping:
   conditional, whose reads the fallback's rows don't have.
 - **Operators after a grouped `Select` resolve by its output alias** (`MongoProjectedAliasScope`), never key-part name or entity property, and are
   recorded in `PostGroupOps` after the flatten `$project`, also over a join.
-- **A grouping can be grouped once more** (`PriorStage`); a third level declines.
+- **A grouping, or the rows of a projected set op, can be grouped once more** (`PriorStage`); a third level declines.
 - **A null has to stay distinguishable.** A value read as non-nullable that the server can make null is flagged `ThrowsOnNull` and read strictly, as
   LINQ throws; where a filter or sort would answer instead of throwing, or where only an outer value is read strictly, it declines. A pushed list
   keeps a missing value as null.
@@ -588,13 +588,18 @@ Scope, joins, grouping:
   (`TryFindBakedInLeaves`, `ReadLeavesFromDocument`); a type that doesn't read back as the same C# value declines (`IsReadBackUnchanged`). A joined
   `Select` leaves such values to the shaper altogether, and a set operation projects them after all (`ProjectJoinedConstants`).
   source1 may be a single-level confirmed join scope; source2 has no lookups. Operands must store each alias the same way
-  (`OperandSerializationsMatch`).
+  (`OperandSerializationsMatch`), also in the members of a constructed object. A missing member is read as null like the others, except where C# reads a non-nullable type:
+  that has to throw. A null of source2 behind one declines.
 - **Operators after a projected set op read its aliases, in `TrailingOps`** (`IsProjectedSetOpOutput`, `MongoProjectedAliasScope.For`): `Where`,
   sorting, paging, `First`/`Single`/`Last`, scalar aggregates, `Contains`, `Distinct` and further set ops. An alias's rows come from every
   operand, so check all of them (`Operands`): each must be a property stored alike, which then serializes the other side of a comparison, or a
   default-serialized value of a type `BsonValue.Create` maps. A value that some operand can store as null behind a non-nullable type declines,
-  because a filter would silently drop or keep the row that reading must throw for (`HasValueInEveryRow`). `GroupBy` declines unless source1
-  is itself a `Distinct` or `GroupBy`, and EF rejects a second `Select`.
+  because a filter would silently drop or keep the row that reading must throw for (`HasValueInEveryRow`). A member of an object that an
+  operand constructs, or of its whole key (`x.N.Value`), is looked up by its path (`ProjectionOf`). EF rejects a second `Select`.
+- **A `GroupBy` after a set op** groups the combined rows (`GroupsSetOperation`). `MoveRowsToPriorStage` moves source1's projection, and its own
+  `$group` if it has one, to `PriorStage`, which the lowerer emits ahead of the combine. The key and aggregates read the rows of every operand
+  (`PriorRows`), not source1's alone. Numbers of different widths can be grouped and aggregated (`IsGrouped`). `g.First()` is an entity only where the rows
+  are documents (`RootClrType`), not where a projection constructs the entity's class. After whole-entity operands the rows are documents, and `OfType` filters them in `TrailingOps`.
 - **A composite `$group` `_id` omits a missing sub-key**; `RenderCompositeKeyPart` `$ifNull`-normalizes every possibly-null
   part once. Key-only accumulator conditions use `NullSafeKeyRead`.
 

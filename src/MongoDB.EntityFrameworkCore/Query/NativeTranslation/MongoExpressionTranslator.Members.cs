@@ -550,12 +550,13 @@ internal sealed partial class MongoExpressionTranslator
             ? MongoProjectedAliasScope.TypeOf(projection.Expression, viewType)
             : projection.Expression.Type;
         var scalarType = readType.UnwrapNullableType();
-        if (scalarType != viewType.UnwrapNullableType())
+        var isGroupedNumber = scope is { IsSetOperation: true, IsGrouped: true } && IsNumericType(viewType) && IsNumericType(scalarType);
+        if (scalarType != viewType.UnwrapNullableType() && !isGroupedNumber)
             return false;
 
         // No IProperty: a constant/parameter compared with the alias serializes by CLR type (BsonValue.Create),
         // which throws for e.g. Guid, so admit only types it maps to their default stored form.
-        if (!IsRawComparableAliasType(scalarType))
+        if (!IsRawComparableAliasType(scalarType) && !isGroupedNumber)
             return false;
 
         if (scope.IsSetOperation)
@@ -564,12 +565,13 @@ internal sealed partial class MongoExpressionTranslator
             if (scalarType == typeof(DateTime)
                 || !scope.HasValueInEveryRow(projection.Alias, viewType)
                 || !scope.HasDefaultStorage(projection.Alias)
-                || scope.Types(projection.Alias, viewType).Any(type => type.UnwrapNullableType() != scalarType))
+                || scope.Types(projection.Alias, viewType).Any(
+                    type => type.UnwrapNullableType() != scalarType && !(isGroupedNumber && IsNumericType(type))))
             {
                 return false;
             }
 
-            readType = scope.Types(projection.Alias, viewType).FirstOrDefault(type => Nullable.GetUnderlyingType(type) is not null, readType);
+            readType = isGroupedNumber ? viewType : scope.Types(projection.Alias, viewType).FirstOrDefault(type => Nullable.GetUnderlyingType(type) is not null, readType);
         }
 
         var type = Nullable.GetUnderlyingType(viewType) is not null ? viewType : readType;

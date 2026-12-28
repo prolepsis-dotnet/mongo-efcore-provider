@@ -509,7 +509,7 @@ public class NativeGroupByBinderTests
         Assert.True(BindCompositeKeyAndProjection(
             mongoQ, x => new { x.Country, Yr = x.OrderDate.Year }, g => new { g.Key.Country, g.Key.Yr }, out _));
 
-        mongoQ.Select.MoveGroupingToPriorStage();
+        mongoQ.Select.MoveRowsToPriorStage();
         Assert.NotNull(mongoQ.Select.PriorGrouping);
 
         Expression<Func<Order, string>> secondKey = x => x.Country;
@@ -531,7 +531,7 @@ public class NativeGroupByBinderTests
         var filter = SingleGroupFilter(mongoQ);
         var firstGrouping = mongoQ.Select.Grouping;
 
-        mongoQ.Select.MoveGroupingToPriorStage();
+        mongoQ.Select.MoveRowsToPriorStage();
 
         // Everything of the first grouping moves, and the second one starts empty.
         var prior = mongoQ.Select.PriorStage!;

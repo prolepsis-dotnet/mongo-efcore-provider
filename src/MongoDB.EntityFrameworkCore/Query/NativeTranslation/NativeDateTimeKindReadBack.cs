@@ -53,7 +53,7 @@ internal static class NativeDateTimeKindReadBack
         // The select's $group output: "_id", "_id.<Name>" or an accumulator field.
         GroupOutput,
 
-        // The select's $group input when it nests on a prior grouping: the prior stage's flattened aliases.
+        // The select's $group input when it follows a prior stage: the aliases that stage projects.
         GroupInput,
 
         // The prior grouping's own $group output.
@@ -132,8 +132,9 @@ internal static class NativeDateTimeKindReadBack
 
         foreach (var setOperation in select.SetOperations)
         {
+            // A GroupBy after the set operation moved the first operand's projection.
             if (HasUnreproducibleReadBack(setOperation.OperandSelect)
-                || HasKindMismatch(select, setOperation.OperandSelect))
+                || HasKindMismatch(select is { GroupsSetOperation: true, PriorStage: { } first } ? first : select, setOperation.OperandSelect))
                 return true;
         }
 
@@ -196,9 +197,9 @@ internal static class NativeDateTimeKindReadBack
         => Find(value, select, level) != null
            || (IsDateTimeTyped(value) && ReferencesKindSensitiveDate(value, select, level));
 
-    // The level a $group's input is evaluated at: the prior grouping's output when one exists, else the document.
+    // The level a $group's input is evaluated at: the prior stage's output when one exists, else the document.
     private static Level GroupInputLevel(MongoSelectDefinition select)
-        => select.PriorGrouping != null ? Level.GroupInput : Level.Document;
+        => select.PriorStage != null ? Level.GroupInput : Level.Document;
 
     private static Level ProjectionLevel(MongoSelectDefinition select)
         => select.Grouping != null ? Level.GroupOutput : Level.Document;
@@ -436,7 +437,7 @@ internal static class NativeDateTimeKindReadBack
                     if (priorProjection.Alias == elementRef.Path)
                     {
                         target = priorProjection.Expression;
-                        targetLevel = Level.PriorGroupOutput;
+                        targetLevel = select.PriorGrouping != null ? Level.PriorGroupOutput : Level.Document;
                         return true;
                     }
                 }

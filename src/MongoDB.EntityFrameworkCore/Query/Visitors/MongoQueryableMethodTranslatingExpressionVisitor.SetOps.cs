@@ -243,7 +243,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
 
     // A projected Distinct (Select(new {...}).Distinct(), Route == GroupBy) as a set-op operand; its $group + flattening
     // $project become its pre-combine pipeline. IsDistinct and IsGroupBy are mutually exclusive (a real GroupBy is
-    // IsPlainGroupBySelect); PriorGrouping excludes a GroupBy nested on the Distinct.
+    // IsPlainGroupBySelect); PriorStage excludes a GroupBy nested on the Distinct.
     private static bool IsPlainDistinctSelect(MongoQueryExpression mongo, bool allowPreCombineLookups = false)
         => IsPlainGroupedOperandSelect(mongo, allowPreCombineLookups)
            && mongo.Select.IsDistinct
@@ -270,7 +270,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
     private static bool IsPlainGroupedOperandSelect(MongoQueryExpression mongo, bool allowPreCombineLookups)
         => mongo.Select.Route == NativeRoute.GroupBy
            && mongo.Select.Grouping != null
-           && mongo.Select.PriorGrouping == null
+           && mongo.Select.PriorStage == null
            // Grouped or distinct whole-entity set operation: the lowerer goes by the first link, so a further link would be
            // combined before the $group instead of after it.
            && mongo.Select.SetOperation is not { OperandsProjected: false }
@@ -461,26 +461,44 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         foreach (var projection1 in select1.Projection)
         {
             // MongoProjection is a struct: an absent alias is default, with a null Expression.
-            var expression2 = select2.Projection.FirstOrDefault(p => p.Alias == projection1.Alias).Expression as MongoExpression;
-
-            // A TimeOfDay is a number of ticks, unlike any other TimeSpan (default string form): the combine would never find
-            // them equal. Both sides TimeOfDay store it the same way.
-            if (MongoDatePartExpression.IsTimeOfDay(projection1.Expression)
-                != (expression2 is not null && MongoDatePartExpression.IsTimeOfDay(expression2)))
-            {
+            if (!Match(projection1.Expression, select2.Projection.FirstOrDefault(p => p.Alias == projection1.Alias).Expression))
                 return false;
-            }
-
-            var field1 = StoredField(select1, projection1.Expression);
-            var field2 = expression2 is not null ? StoredField(select2, expression2) : null;
-
-            if (!StoredSerializationsMatch(field1, field2))
-            {
-                return false;
-            }
         }
 
         return true;
+
+        bool Match(MongoExpression value1, MongoExpression? value2)
+        {
+            // The members of an object that an operand makes are stored one by one. Another operand's whole key has them in their default form
+            // (NativeGroupByBinder.ReadKeyMember).
+            var (object1, object2) = (KeyValue(select1, value1) as MongoDocumentConstructionExpression,
+                value2 is null ? null : KeyValue(select2, value2) as MongoDocumentConstructionExpression);
+            if ((object1 ?? object2) is { } made)
+            {
+                return made.Members.All(m =>
+                {
+                    var (member1, member2) = (Member(object1, m.MemberName), Member(object2, m.MemberName));
+                    return (member1 is null ? Match(member2!, null) : Match(member1, member2))
+                           // The first operand's shaper would read the other's null as the default of a non-nullable type.
+                           && !(member2 is not null && !made.TypeOfMember(m.MemberName).IsNullableType()
+                                && (Nullable.GetUnderlyingType(member2.Type) is not null
+                                    || MongoAggregationExpressionRenderer.ReadsNullAsDefault(made.TypeOfMember(m.MemberName), member2)));
+                });
+            }
+
+            // A TimeOfDay is a number of ticks, unlike any other TimeSpan (default string form): the combine would never find
+            // them equal. Both sides TimeOfDay store it the same way.
+            // Nor a character of a string and any other char, which TryStoreCharsAlike makes alike outside of an object.
+            if (value2 is not null && !select1.Projection.Any(p => ReferenceEquals(p.Expression, value1))
+                && MongoExpressionTranslator.IsCharAsString(value1) != MongoExpressionTranslator.IsCharAsString(value2))
+                return false;
+
+            return MongoDatePartExpression.IsTimeOfDay(value1) == (value2 is not null && MongoDatePartExpression.IsTimeOfDay(value2))
+                   && StoredSerializationsMatch(StoredField(select1, value1), value2 is not null ? StoredField(select2, value2) : null);
+        }
+
+        static MongoExpression? Member(MongoDocumentConstructionExpression? made, string name)
+            => made?.Members.FirstOrDefault(m => m.MemberName == name).Value;
     }
 
     // A list of a group's values is equal only to itself in C#, but the server would deduplicate, intersect or subtract lists by their values.
@@ -532,16 +550,16 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             select.ReplaceProjectionExpression(index, text);
 
         return true;
-
-        // The value that a projected Distinct or GroupBy operand reads back from its key.
-        static MongoExpression KeyValue(MongoSelectDefinition select, MongoExpression value)
-            => value is MongoElementRefExpression { Path: var path } && select.Grouping is { } grouping
-               && (path == "_id" && grouping.Key.Count == 1
-                   ? grouping.Key[0]
-                   : grouping.Key.FirstOrDefault(k => k.Name != null && path == "_id." + k.Name)) is { FieldRef: { } key }
-                ? key
-                : value;
     }
+
+    // The value that a projected Distinct or GroupBy operand reads back from its key.
+    private static MongoExpression KeyValue(MongoSelectDefinition select, MongoExpression value)
+        => value is MongoElementRefExpression { Path: var path } && select.Grouping is { } grouping
+           && (path == "_id" && grouping.Key.Count == 1
+               ? grouping.Key[0]
+               : grouping.Key.FirstOrDefault(k => k.Name != null && path == "_id." + k.Name)) is { FieldRef: { } key }
+            ? key
+            : value;
 
     // Both sides default-serialized (a computed value, null here, has no property and so no converter); or the same property;
     // or two properties stored identically (StoredSerialization.StoredAlike, shared with the anonymous-key join), e.g. two
