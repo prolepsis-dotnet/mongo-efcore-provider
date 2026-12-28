@@ -111,15 +111,7 @@ public class NestedSearchIndexBuilder(SearchIndexDefinitionWithFields indexDefin
     /// <returns>This builder, so that method calls can be chained.</returns>
     public NestedSearchIndexBuilder StoreSourceFor(string memberName, bool store = true)
     {
-        var property = SearchIndexBuilder.GetSearchIndexProperty(IndexDefinition.EntityType, memberName);
-        var fieldName = property.GetElementName();
-
-        IndexDefinition.IncludeAll = null;
-        var names = store ? IndexDefinition.IncludedFieldNames : IndexDefinition.ExcludedFieldNames;
-        if (!names.Contains(fieldName))
-        {
-            names.Add(fieldName);
-        }
+        IndexDefinition.StoreSourceFor(SearchIndexBuilder.GetSearchIndexProperty(IndexDefinition.EntityType, memberName), store);
         return this;
     }
 

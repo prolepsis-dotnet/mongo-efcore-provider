@@ -29,8 +29,20 @@ namespace MongoDB.EntityFrameworkCore.Metadata.Search.Definitions;
 /// </remarks>
 public abstract class SearchIndexDefinitionBase : ISearchIndexDefinition
 {
+    private string _name = null!;
+
     /// <inheritdoc />
-    public virtual string Name { get; init; } = null!;
+    public virtual string Name
+    {
+        get => _name;
+        init => _name = value;
+    }
+
+    /// <summary>
+    /// Changes the name when the element that this is the definition for turns out to have another one.
+    /// </summary>
+    internal void Rename(string name)
+        => _name = name;
 
     /// <inheritdoc />
     public abstract BsonValue ToBson();
