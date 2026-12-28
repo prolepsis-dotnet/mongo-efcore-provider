@@ -1112,7 +1112,7 @@ Shapers and projections:
     rejects a null one. Ignoring case declines: `$toLower` only folds ASCII.
   - **`string.FirstOrDefault()` is a `char` that the server holds as a string**, but a `char` in an array is stored as a number (`IsCharAsString`). A
     list item or `Contains` item of that kind declines. `Select(t => t.FirstOrDefault())` gives an array of strings (`CharAsString`), which can be
-    counted, projected and searched for a constant.
+    counted, projected and searched for a constant. Cast to `char?` it is null for a null string (`IsNullable`, #406), and without the cast `'\0'`.
   - **A null list parameter is empty in a set operator, but equals no array.** An array expression itself is never null.
   - **`array == list` is `{ "Nums": { $eq: [..] } }`** for a stored array and a list of values, which an index can serve; anything else compares in `$expr`.
     Not for an empty list, which a missing array equals.

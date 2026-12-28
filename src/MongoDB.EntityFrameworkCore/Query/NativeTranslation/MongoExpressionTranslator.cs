@@ -2233,7 +2233,10 @@ internal sealed partial class MongoExpressionTranslator
                     : new MongoConvertExpression(converted, toType);
             }
 
-            return TranslateOperand(unary.Operand, allowNumericWidening);
+            var uncast = TranslateOperand(unary.Operand, allowNumericWidening);
+            return unary.Type == typeof(char?) && uncast is MongoStringFirstOrLastExpression { IsNullable: false } character
+                ? new MongoStringFirstOrLastExpression(character.Source, character.Kind, isNullable: true)
+                : uncast;
         }
 
         if (node is ConditionalExpression conditional)
