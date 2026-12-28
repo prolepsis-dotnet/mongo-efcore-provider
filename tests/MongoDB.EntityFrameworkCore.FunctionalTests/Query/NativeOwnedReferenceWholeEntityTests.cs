@@ -717,26 +717,27 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
                 .ToList());
     }
 
-    // Like the set-op gate, a native projected Distinct declines: its $group would include the leaked owner _id.
     [Fact]
-    public void Owned_reference_entity_leaf_in_anonymous_type_with_Distinct_declines_under_NativeOnly()
+    public void Owned_reference_entity_leaf_in_anonymous_type_with_Distinct_under_NativeOnly()
     {
-        var collection = SeedBlogs(nameof(Owned_reference_entity_leaf_in_anonymous_type_with_Distinct_declines_under_NativeOnly));
+        var collection = SeedBlogs(nameof(Owned_reference_entity_leaf_in_anonymous_type_with_Distinct_under_NativeOnly));
         using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() =>
-            db.Entities.AsNoTracking().Select(b => new { b.Address }).Distinct().ToList());
+        var rows = db.Entities.AsNoTracking().Select(b => new { b.Address }).Distinct().ToList();
+
+        Assert.Equal(["LA 90001", "NYC 10001"], rows.Select(r => r.Address.City + " " + r.Address.Zip).Order());
     }
 
-    // Two distinct blogs with equal Title and Address, which a dedup including the owner _id would keep apart.
+    // Two blogs with equal Title and Address, which a dedup including the owner _id would keep apart.
     [Fact]
-    public void Owned_reference_entity_leaf_beside_field_leaf_Distinct_declines_under_NativeOnly()
+    public void Owned_reference_entity_leaf_beside_field_leaf_Distinct_ignores_the_owner_under_NativeOnly()
     {
-        var collection = SeedDuplicateBlogs(nameof(Owned_reference_entity_leaf_beside_field_leaf_Distinct_declines_under_NativeOnly));
+        var collection = SeedDuplicateBlogs(nameof(Owned_reference_entity_leaf_beside_field_leaf_Distinct_ignores_the_owner_under_NativeOnly));
         using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() =>
-            db.Entities.AsNoTracking().Select(b => new { b.Title, b.Address }).Distinct().ToList());
+        var row = Assert.Single(db.Entities.AsNoTracking().Select(b => new { b.Title, b.Address }).Distinct().ToList());
+
+        Assert.Equal(("Same", "NYC", "10001"), (row.Title, row.Address.City, row.Address.Zip));
     }
 
     // Tracking and identity resolution need the real owner key; the Concat is declined, so it can't merge rows.

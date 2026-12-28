@@ -269,6 +269,7 @@ internal sealed class MongoPipelineFactory
             MongoGroupAccumulatorStage group => RenderGroup(group, placeholders),
             MongoGroupStage keyedGroup => RenderKeyedGroup(keyedGroup, placeholders),
             // First half of the whole-entity Distinct() dedup, shared with RenderUnionWith's Union dedup.
+            MongoGroupByRootStage { By: { } by } => RenderGroupByValues(by, placeholders),
             MongoGroupByRootStage => GroupByRootStage(),
             // First half of the unordered Last()/LastOrDefault() pattern.
             MongoLastRowStage => new BsonDocument("$group",
@@ -446,6 +447,27 @@ internal sealed class MongoPipelineFactory
             });
 
         return new BsonDocument("$cond", new BsonArray { new BsonDocument("$isArray", array), map, array });
+    }
+
+    // The first document for each combination of the values. A missing value counts as null, unless it can't be null: then it is read differently.
+    private static BsonDocument RenderGroupByValues(IReadOnlyList<MongoProjection> values, PlaceholderTable placeholders)
+    {
+        var key = new BsonDocument();
+        foreach (var value in values)
+        {
+            key.Add(
+                "k" + key.ElementCount,
+                value.Expression is MongoElementRefExpression { OwnedValue: { } owned, Path: var path }
+                    ? MongoAggregationExpressionRenderer.TryRenderOwnedContents(owned, path)
+                      ?? throw new NativeTranslationNotSupportedException("The members of an owned object can't be compared.")
+                    : RenderField(
+                        value.ServerExpression, placeholders,
+                        missingAsNull: value.ServerExpression is not MongoFieldExpression { Property.IsNullable: false }));
+        }
+
+        return new BsonDocument(
+            "$group",
+            new BsonDocument { { "_id", key }, { MongoGroupByRootStage.FirstField, new BsonDocument("$first", "$$ROOT") } });
     }
 
     private static BsonDocument RenderUnset(MongoUnsetStage stage)

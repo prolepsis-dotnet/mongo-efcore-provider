@@ -253,13 +253,18 @@ internal sealed class MongoSelectDefinition
     internal void AppendLimitAfterJoins(MongoExpression count) => _postLookupPagingOps.Add(new MongoLimitOp(count));
 
     /// <summary>Whole-entity <c>Distinct()</c>; a projected Distinct uses <see cref="Grouping"/>.</summary>
-    public void AppendDistinct() => ActiveOps.Add(new MongoDistinctOp());
+    public void AppendDistinct(IReadOnlyList<MongoProjection>? by = null) => ActiveOps.Add(new MongoDistinctOp(By: by));
 
     /// <summary>
     /// Whole-entity <c>Distinct()</c> over a bare join leaf (<see cref="BareJoinEntityLeaf"/>): goes in
     /// <see cref="PostJoinOps"/> so it dedups the joined rows, not the un-joined outer rows.
     /// </summary>
-    internal void AppendPostJoinDistinct(MongoDistinctOp op) => _postJoinOps.Add(op);
+    internal void AppendPostJoinDistinct(MongoDistinctOp op)
+    {
+        _postJoinOps.Add(op);
+        // Whatever follows, such as the $limit of a Single, has to run after it.
+        MarkJoinInnerAccessConfirmed();
+    }
 
     // HasPaging/HasOrdering scan _pipelineOps only: they gate a pre-terminal GroupBy, which is unreachable
     // after a set op, so they must not see _trailingOps.
@@ -1198,8 +1203,14 @@ internal sealed class MongoSelectDefinition
         MarkNotNativelyRepresentable("A GroupBy is combined with a Join.");
     }
 
-    /// <summary>The driver-LINQ fallback is known to return wrong rows (currently only <see cref="IsGroupByFallbackUnsafe"/>); the gate hard-declines.</summary>
-    internal bool IsFallbackWrongData => _isGroupByFallbackUnsafe;
+    /// <summary>
+    /// A <c>Distinct</c> compares whole owned objects of a projection (#252). The driver would compare the stored documents, and return null for the
+    /// objects, so there is no fallback.
+    /// </summary>
+    internal bool HasDistinctOfOwnedValues { get; set; }
+
+    /// <summary>The driver-LINQ fallback is known to return wrong rows; the gate hard-declines.</summary>
+    internal bool IsFallbackWrongData => _isGroupByFallbackUnsafe || HasDistinctOfOwnedValues && Route == NativeRoute.Fallback;
 
     /// <summary>Copies wrong-data provenance from a join's inner select; the gate reads only the outermost select, so a nested offending shape would silently run the fallback.</summary>
     internal void PropagateFallbackWrongDataFrom(MongoSelectDefinition inner)
@@ -1208,6 +1219,8 @@ internal sealed class MongoSelectDefinition
         {
             MarkGroupByFallbackUnsafe();
         }
+
+        HasDistinctOfOwnedValues |= inner.HasDistinctOfOwnedValues;
     }
 
     private bool _hasUnsupportedOperator;

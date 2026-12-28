@@ -155,24 +155,7 @@ internal static partial class MongoAggregationExpressionRenderer
                 return false;
             }
 
-            var field = $"{path}.{name}";
-            var nestedVariable = NestedElementVariable(variable);
-            BsonDocument? member;
-            if (isCollection)
-            {
-                // A list that can't be null is read as empty when it is.
-                member = TryRenderItemContents(memberType, "$$" + nestedVariable, nestedVariable) is { } item
-                    ? canBeNull
-                        ? NullOr(field, RenderMap(field, nestedVariable, item))
-                        : RenderMap(IfNull(field, new BsonArray()), nestedVariable, item)
-                    : null;
-            }
-            else
-            {
-                member = TryRenderContents(memberType, field, variable) is { } nested ? NullOr(field, nested) : null;
-            }
-
-            if (member is null)
+            if (TryRenderMemberContents(memberType, $"{path}.{name}", isCollection, canBeNull, variable) is not { } member)
             {
                 return false;
             }
@@ -187,6 +170,32 @@ internal static partial class MongoAggregationExpressionRenderer
             return true;
         }
     }
+
+    private static BsonDocument? TryRenderMemberContents(ITypeBase type, string field, bool isCollection, bool canBeNull, string variable)
+    {
+        if (!isCollection)
+        {
+            return TryRenderContents(type, field, variable) is { } contents ? NullOr(field, contents) : null;
+        }
+
+        var nestedVariable = NestedElementVariable(variable);
+        if (TryRenderItemContents(type, "$$" + nestedVariable, nestedVariable) is not { } item)
+        {
+            return null;
+        }
+
+        // A list that can't be null is read as empty when it is.
+        return canBeNull
+            ? NullOr(field, RenderMap(field, nestedVariable, item))
+            : RenderMap(IfNull(field, new BsonArray()), nestedVariable, item);
+    }
+
+    /// <summary>
+    /// What a whole owned object, or a list of them, contains, in a form that is equal when the contents are. <see langword="null"/> if a member can't be
+    /// written as a field.
+    /// </summary>
+    internal static BsonDocument? TryRenderOwnedContents(MongoOwnedValue value, string path)
+        => TryRenderMemberContents(value.EntityType, "$" + path, value.IsCollection, canBeNull: false, NestedElementVariable(null));
 
     // A key that EF Core made up: it says which object this is, not what it contains.
     private static bool IsSynthesizedKey(IReadOnlyProperty property)

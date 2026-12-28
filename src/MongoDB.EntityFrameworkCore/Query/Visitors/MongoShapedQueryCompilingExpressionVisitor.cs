@@ -225,6 +225,14 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         var mode = ((MongoQueryCompilationContext)QueryCompilationContext).QueryProvider;
         if (ClassifyNativeDisposition(mongoQueryExpression, mode) == NativeDisposition.HardDecline)
         {
+            if (!mongoQueryExpression.Select.IsGroupByFallbackUnsafe)
+            {
+                throw QueryRefusal.Explicit(
+                    ((MongoQueryCompilationContext)QueryCompilationContext).OriginalExpression,
+                    $"{mongoQueryExpression.Select.DeclineReason} The query has a 'Distinct' over whole owned objects, for which there is no "
+                    + "driver-LINQ fallback.");
+            }
+
             // Wrong-data provenances are independent and can co-occur; list every cause that applies.
             var causes = new List<string>();
             if (mongoQueryExpression.Select.IsGroupByFallbackUnsafe)
@@ -430,7 +438,8 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
                         rootEntityType, mongoQueryExpression, bsonDoc, behavior, refusesUnresolvedLeaves: true),
                     allowStreaming: false);
             }
-            catch (NativeTranslationNotSupportedException) when (queryProvider != MongoQueryProvider.NativeOnly)
+            catch (NativeTranslationNotSupportedException)
+                when (queryProvider != MongoQueryProvider.NativeOnly && !mongoQueryExpression.Select.HasDistinctOfOwnedValues)
             {
                 // The driver may translate the value that the reader can't find in a document.
             }
@@ -1189,7 +1198,8 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
             var stages = new MongoSelectLowerer().Lower(mongoQueryExpression);
             return MongoPipelineFactory.Create(stages, new MongoQueryLanguageRenderer());
         }
-        catch (NativeTranslationNotSupportedException) when (mode != MongoQueryProvider.NativeOnly)
+        catch (NativeTranslationNotSupportedException)
+            when (mode != MongoQueryProvider.NativeOnly && !mongoQueryExpression.Select.HasDistinctOfOwnedValues)
         {
             return null;
         }
