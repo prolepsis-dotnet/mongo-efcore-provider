@@ -456,10 +456,9 @@ public class NativeSelectManyBinderTests
     }
 
     [Fact]
-    public void TryBindTransparentIdentifierProjection_constant_only_leaf_still_returns_false()
+    public void TryBindTransparentIdentifierProjection_constant_only_leaf_is_left_to_the_shaper()
     {
-        // The single-scope entry point must pass `requireScopeRooted: true`, so a leaf with no scope-rooted member
-        // (2 * 3) declines rather than pushing a constant-only $project leaf down.
+        // A leaf with no scope-rooted member (2 * 3) is not projected. There still is a result for each row, for which a placeholder is.
         var mongoQ = TestQuery();
         mongoQ.Select.AddUnwindSource(MongoUnwindSource.Owned("Items", ItemEntityType(mongoQ)));
 
@@ -469,8 +468,8 @@ public class NativeSelectManyBinderTests
                 Expression.Multiply(Expression.Constant(2m), Expression.Constant(3m))));
         var selector = Expression.Lambda(body, ti);
 
-        Assert.False(NativeSelectManyBinder.TryBindTransparentIdentifierProjection(mongoQ, selector, out _));
-        Assert.Empty(mongoQ.Select.Projection);
+        Assert.True(NativeSelectManyBinder.TryBindTransparentIdentifierProjection(mongoQ, selector, out _));
+        Assert.Equal(NativeProjectionBinder.ClientEvaluatedSentinelAlias, Assert.Single(mongoQ.Select.Projection).Alias);
     }
 
     [Fact]

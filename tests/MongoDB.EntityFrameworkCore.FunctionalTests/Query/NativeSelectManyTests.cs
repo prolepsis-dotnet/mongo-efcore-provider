@@ -2373,17 +2373,15 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
                 .AsEnumerable().OrderBy(x => x.Name).Select(x => $"{x.Name}:{x.N}").ToList());
     }
 
-    // `r.Tag.ToUpper()` is a MethodCallExpression, so NativeProjectionBinder.IsArithmeticLeafShape declines it. (String `+` goes native
-    // via $concat; see Reference_form_string_concat_computed_leaf_goes_native.)
     [Fact]
-    public void Reference_form_computed_leaf_is_refused()
+    public void Reference_form_change_of_case_is_evaluated_by_the_shaper()
     {
-        // TryBindReferenceNavUnwind succeeds on structure, then the trailing projection rejects the computed leaf and
-        // calls MarkNotNativelyRepresentable().
-        using var db = CreateRefContext(MongoQueryProvider.NativeOnly, nameof(Reference_form_computed_leaf_is_refused), out _, out _);
+        using var db = CreateRefContext(MongoQueryProvider.NativeOnly,
+            nameof(Reference_form_change_of_case_is_evaluated_by_the_shaper), out var owners, out var items);
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() =>
-            db.Owners.SelectMany(o => o.Refs, (o, r) => new { X = r.Tag.ToUpper() }).ToList());
+        Assert.Equal(
+            owners.SelectMany(o => items.Where(r => r.OwnerId == o.Id), (o, r) => new { X = r.Tag.ToUpper() }).OrderBy(x => x.X),
+            db.Owners.SelectMany(o => o.Refs, (o, r) => new { X = r.Tag.ToUpper() }).ToList().OrderBy(x => x.X));
     }
 
     [Fact]
