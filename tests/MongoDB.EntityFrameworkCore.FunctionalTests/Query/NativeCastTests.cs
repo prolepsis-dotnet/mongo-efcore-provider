@@ -254,13 +254,11 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     private static readonly Action<ModelBuilder> QuantBlogModel = mb => mb.Entity<QuantBlog>().OwnsMany(b => b.Posts);
 
     [Fact]
-    public void Cast_inside_a_quantifier_element_predicate_declines()
+    public void Cast_inside_a_quantifier_element_predicate_goes_native()
     {
-        // Field-to-field (Weight vs Rank), not member-vs-constant: `(int)p.Weight > 5` would be declined earlier by
-        // HasNumericConvert and prove nothing. This shape builds a MongoConvertExpression, which
-        // IsQueryDialectRenderable must decline because $expr is a server error inside $elemMatch.
+        // $elemMatch can't hold the conversion, so this is $anyElementTrue over the array.
         var collection = database.OpenCollection<QuantBlog>(
-            UniqueCollectionName(nameof(Cast_inside_a_quantifier_element_predicate_declines)));
+            UniqueCollectionName(nameof(Cast_inside_a_quantifier_element_predicate_goes_native)));
         collection.Seed(
         [
             new QuantBlog
@@ -274,9 +272,10 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         ]);
 
         using var nativeOnly = CreateQuantContext(collection, MongoQueryProvider.NativeOnly);
-        Assert.Throws<NativeTranslationNotSupportedException>(
-            () => nativeOnly.Entities.AsNoTracking()
-                .Where(b => b.Posts.Any(p => (int)p.Weight > p.Rank)).ToList());
+        var titles = nativeOnly.Entities.AsNoTracking()
+            .Where(b => b.Posts.Any(p => (int)p.Weight > p.Rank)).Select(b => b.Title).ToList();
+
+        Assert.Equal(["match"], titles);
     }
 
     //

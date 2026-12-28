@@ -128,9 +128,6 @@ public class ConvertedPropertyPairTests(TemporaryDatabaseFixture database) : ICl
     // The server would compare the names, or a name with a number.
     private static readonly HashSet<string> Refused = ["<", ">= nullable", "joined <", "== a plain enum", "!= a plain enum"];
 
-    // Two members of the same element can't be compared, however they are stored (#282).
-    private static readonly HashSet<string> NotTranslated = ["element == element", "plain element == element"];
-
     public static TheoryData<Storage, string> Names
     {
         get
@@ -160,7 +157,7 @@ public class ConvertedPropertyPairTests(TemporaryDatabaseFixture database) : ICl
         }
 
         using var db = Create();
-        if (Refused.Contains(name) || NotTranslated.Contains(name))
+        if (Refused.Contains(name))
             Assert.Throws<NativeTranslationNotSupportedException>(() => Text(query(db.Set<Order>(), db.Set<Customer>())));
         else
             Assert.Equal(Text(query(orders.AsQueryable(), customers.AsQueryable())), Text(query(db.Set<Order>(), db.Set<Customer>())));

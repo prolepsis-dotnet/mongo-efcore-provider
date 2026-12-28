@@ -463,13 +463,15 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     }
 
     [Fact]
-    public void All_with_a_field_to_field_predicate_is_refused()
+    public void All_with_a_field_to_field_predicate_goes_native()
     {
-        // A field-to-field comparison has no exact complement, so TryNegate declines.
-        AssertAggregateRefused(
-            [(5, 3), (2, 2), (1, 4)],
-            t => new ValueEntity { Id = ObjectId.GenerateNewId(), Value = t.Item1, OtherValue = t.Item2 },
-            q => q.All(e => e.Value > e.OtherValue));
+        // Two fields compare only in $expr, so the complement is $not over the comparison.
+        Func<(int, int), ValueEntity> project =
+            t => new ValueEntity { Id = ObjectId.GenerateNewId(), Value = t.Item1, OtherValue = t.Item2 };
+
+        Assert.False(AssertAggregateNativeAndParity([(5, 3), (2, 2), (1, 4)], project, q => q.All(e => e.Value > e.OtherValue)));
+        Assert.True(AssertAggregateNativeAndParity(
+            [(5, 3), (2, 1)], project, q => q.All(e => e.Value > e.OtherValue), "All_field_to_field_true"));
     }
 
     [Fact]

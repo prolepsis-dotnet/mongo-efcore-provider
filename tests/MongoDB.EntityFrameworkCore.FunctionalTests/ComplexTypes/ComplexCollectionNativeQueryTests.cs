@@ -491,8 +491,7 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
     public void Owned_collection_element_shapes_are_not_refused_by_the_null_element_rule()
     {
         // The null-element refusal is keyed on a COMPLEX element scope. The same declined shape over an OWNED collection (an entity
-        // element; EF never stores a null owned element) keeps its pre-existing per-mode behaviour: declines natively and
-        // the fallback serves.
+        // element; EF never stores a null owned element) is served natively.
         var collection = database.NewCollection<OwnedRoute>(Unique(nameof(Owned_collection_element_shapes_are_not_refused_by_the_null_element_rule)));
         Raw(collection).InsertMany(
         [
@@ -501,7 +500,7 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
         ]);
         static void Configure(ModelBuilder mb) => mb.Entity<OwnedRoute>().OwnsMany(r => r.Stops);
         IEnumerable<string> N(IQueryable<OwnedRoute> q) => q.Select(r => r.Name).ToList().Order(StringComparer.Ordinal);
-        PerMode(m => Run(collection, m, Configure, q => N(q.Where(r => r.Stops.Any(s => s.When.AddDays(1).Year < 2030)))), ["o-one"], NotNative, Serves, Serves);
+        PerMode(m => Run(collection, m, Configure, q => N(q.Where(r => r.Stops.Any(s => s.When.AddDays(1).Year < 2030)))), ["o-one"], Serves, Serves, Serves);
     }
 
     [Fact]

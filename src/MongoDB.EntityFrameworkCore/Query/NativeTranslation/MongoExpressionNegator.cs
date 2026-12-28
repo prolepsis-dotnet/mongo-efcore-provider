@@ -109,6 +109,35 @@ internal static class MongoExpressionNegator
         return TryNegateCore(node, out negated, inAggregationContext: false);
     }
 
+    /// <summary>
+    /// <see cref="TryNegate"/> for a predicate that stands in a <c>$match</c>, where <c>$expr</c> is legal. A side with no
+    /// query-dialect form (two fields, a computed value) selects its documents in <c>$expr</c>, so <c>$not</c> over it selects
+    /// exactly the others. Never for the inside of an <c>$elemMatch</c>.
+    /// </summary>
+    public static bool TryNegateInMatch(MongoExpression node, [NotNullWhen(true)] out MongoExpression? negated)
+    {
+        if (TryNegate(node, out negated))
+            return true;
+
+        if (node is MongoBinaryExpression { Operator: MongoBinaryOperator.AndAlso or MongoBinaryOperator.OrElse } junction)
+        {
+            if (!TryNegateInMatch(junction.Left, out var left) || !TryNegateInMatch(junction.Right, out var right))
+                return false;
+
+            var dual = junction.Operator is MongoBinaryOperator.AndAlso ? MongoBinaryOperator.OrElse : MongoBinaryOperator.AndAlso;
+            negated = new MongoBinaryExpression(dual, left, right);
+            return true;
+        }
+
+        if (MongoQueryLanguageRenderer.IsQueryDialectRenderable(node)
+            || !MongoAggregationExpressionRenderer.CanRender(node)
+            || MongoExpressionTranslator.IsUnsafeTruthinessRoot(node, out _))
+            return false;
+
+        negated = new MongoUnaryExpression(MongoUnaryOperator.Not, node);
+        return true;
+    }
+
     // A comparison that reads a count renders in one dialect or the other whatever it compares with, so its negation (and that of its
     // $not, which a root All meets) is decided here rather than by IsQueryDialectRenderable. For a $lookup that answer can change after
     // the comparison is translated.

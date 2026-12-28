@@ -401,25 +401,21 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
     }
 
     [Fact]
-    public void All_with_a_field_to_field_element_predicate_declines_and_falls_back_to_correct_rows()
+    public void All_with_a_field_to_field_element_predicate_goes_native()
     {
-        // The negator has no exact complement for a field-to-field comparison; the decline is only safe if the
-        // fallback returns correct rows.
-        var collection = SeedWellFormed(
-            nameof(All_with_a_field_to_field_element_predicate_declines_and_falls_back_to_correct_rows));
+        // $elemMatch can't compare two fields, so this is $allElementsTrue over the array.
+        var collection = SeedWellFormed(nameof(All_with_a_field_to_field_element_predicate_goes_native));
 
-        var titles = AssertDeclinesCleanly(collection, q => q.Where(b => b.Posts.All(p => p.Rank > p.Other)));
+        var titles = AssertNativeOnlyMatches(collection, q => q.Where(b => b.Posts.All(p => p.Rank > p.Other)));
         Assert.Equal(new[] { "allpass", "empty", "onefails" }, titles);
     }
 
     [Fact]
-    public void All_with_an_arithmetic_element_predicate_declines_and_falls_back_to_correct_rows()
+    public void All_with_an_arithmetic_element_predicate_goes_native()
     {
-        // p.Rank + 1 renders as an $expr node, which the negator has no complement for.
-        var collection = SeedWellFormed(
-            nameof(All_with_an_arithmetic_element_predicate_declines_and_falls_back_to_correct_rows));
+        var collection = SeedWellFormed(nameof(All_with_an_arithmetic_element_predicate_goes_native));
 
-        var titles = AssertDeclinesCleanly(collection, q => q.Where(b => b.Posts.All(p => p.Rank + 1 > 5)));
+        var titles = AssertNativeOnlyMatches(collection, q => q.Where(b => b.Posts.All(p => p.Rank + 1 > 5)));
         Assert.Equal(new[] { "allpass", "empty" }, titles);
     }
 

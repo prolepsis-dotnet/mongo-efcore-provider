@@ -596,6 +596,9 @@ Rendering (null/missing/dialect semantics):
 - **A count comparison is inverted only against a value that can't be null** (`IsInvertibleSizeComparison`), and `$not`-wrapped otherwise
   (#365). In an element predicate, one with no query-dialect form makes the quantifier a `MongoQuantifierExpression` instead of `$elemMatch`
   (`ComparesCountOutsideQueryDialect`): a decline there leaves it to driver LINQ, where `Count > null` matches everything (#371).
+- **An owned quantifier uses `$elemMatch` only if that can express it** (`TryCreateElemMatch`). Two fields of the element, a computed
+  value, a cast, or an `All` whose predicate has no exact complement make it a `MongoQuantifierExpression` instead (#282), which no
+  index serves. A root `All` negates an `$expr`-only condition with `$not` (`MongoExpressionNegator.TryNegateInMatch`).
 - **`$expr` inside `$elemMatch` is a hard server error**; reject at `IsQueryDialectRenderable`. `$size` on a missing/null
   array also errors: `$ifNull` around `$size`/`$filter` is mandatory.
 - **Relational comparisons, sort keys and aggregates run on the stored form**: over a converted or non-default-represented

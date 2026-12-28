@@ -472,11 +472,12 @@ internal static class NativeCardinalityBinder
                 if (!translator.TryTranslate(predicate.Body, out var predicateNode))
                     return false;
 
-                // The query-dialect negator declines a bare-accumulator-alias comparison, so post-group aggregates fall back to
-                // NativeGroupByBinder.TryNegateGroupComparison; row-level predicates use TryNegate only (All_with_a_field_to_field_predicate_still_falls_back).
+                // The query-dialect negator declines a bare-accumulator-alias comparison, so post-group aggregates go to
+                // NativeGroupByBinder.TryNegateGroupComparison first. The complement is a $match conjunct, so $expr is legal.
                 if (!MongoExpressionNegator.TryNegate(predicateNode, out var negatedNode)
                     && !((isPostGroupTerminalAggregate || isPostSetOpAggregate)
-                         && NativeGroupByBinder.TryNegateGroupComparison(predicateNode, out negatedNode)))
+                         && NativeGroupByBinder.TryNegateGroupComparison(predicateNode, out negatedNode))
+                    && !MongoExpressionNegator.TryNegateInMatch(predicateNode, out negatedNode))
                     return false; // no exact complement — decline, so the query falls back to driver-LINQ
 
                 select.AddPredicateConjunct(negatedNode);
