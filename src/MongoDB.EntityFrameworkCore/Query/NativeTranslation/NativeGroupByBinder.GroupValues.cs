@@ -20,6 +20,7 @@ using System.Linq;
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Query;
+using Microsoft.EntityFrameworkCore.Metadata;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -185,7 +186,8 @@ internal static partial class NativeGroupByBinder
     /// Replaces the keys and aggregates in an expression over a group by <see cref="MongoGroupValueExpression"/>s, adding an accumulator for each aggregate.
     /// </summary>
     private sealed class GroupValueRewriter(
-        GroupBindingScope scope, List<MongoGroupAccumulator> accumulators, Func<string> nextOutputField, bool readsValue) : ExpressionVisitor
+        GroupBindingScope scope, List<MongoGroupAccumulator> accumulators, Func<string> nextOutputField, bool readsValue,
+        bool readsWholeElements = false) : ExpressionVisitor
     {
         private bool _failed;
         private GroupElementList? _elements;
@@ -340,10 +342,17 @@ internal static partial class NativeGroupByBinder
             if (!ReferenceEquals(node, scope.GroupingParameter))
                 return node;
 
-            if (_elements is null && !GroupElementList.TryCreate(scope, accumulators, nextOutputField, out _elements))
+            if (_elements is null)
             {
-                _failed = true;
-                return node;
+                if (!GroupElementList.TryCreate(scope, accumulators, nextOutputField, out _elements))
+                {
+                    _failed = true;
+                    return node;
+                }
+
+                // Elements that are read back as entities need all that is stored, whatever the lambdas read.
+                if (readsWholeElements)
+                    _elements.ReadWhole();
             }
 
             return new MongoGroupValueExpression(_elements.Array, node.Type);
@@ -731,10 +740,13 @@ internal static partial class NativeGroupByBinder
         return true;
     }
 
-    /// <summary>A list of values or objects made of the group's elements, as a member of the result.</summary>
+    /// <summary>
+    /// A list of values or objects made of the group's elements, as a member of the result. With <paramref name="allowEntities"/> also a list of the
+    /// elements themselves, which the shaper reads back as entities.
+    /// </summary>
     private static bool TryBindGroupList(
         MongoQueryExpression mongoQ, Expression value, GroupBindingScope scope, List<MongoGroupAccumulator> accumulators,
-        Func<string> nextOutputField, [NotNullWhen(true)] out MongoArrayExpression? result)
+        Func<string> nextOutputField, bool allowEntities, [NotNullWhen(true)] out MongoArrayExpression? result)
     {
         result = null;
         if (value.Type.TryGetEnumerableElementType() is not { } elementType
@@ -744,13 +756,111 @@ internal static partial class NativeGroupByBinder
             && value.Type != typeof(IQueryable<>).MakeGenericType(elementType))
             return false;
 
+        // Only rows as the collection holds them: after a set operation or an unwind they can repeat, or not be the document.
+        var entityType = allowEntities && mongoQ.Select.SetOperations.Count == 0 && mongoQ.Select.UnwindSources.Count == 0
+                         && scope.Translator.ElementEntityType is { } root && elementType == root.ClrType
+            ? root
+            : null;
+        if (entityType is not null)
+            value = SimplifyEntityList(value, scope.GroupingParameter);
+
         var added = new List<MongoGroupAccumulator>();
-        if (!new GroupValueRewriter(scope, added, nextOutputField, readsValue: true).TryRewrite(value, out var body)
-            || !CreateGroupValueTranslator(mongoQ).TryTranslateGroupList(body, out result))
+        if (!new GroupValueRewriter(scope, added, nextOutputField, readsValue: true, readsWholeElements: entityType is not null)
+                .TryRewrite(value, out var body)
+            || !CreateGroupValueTranslator(mongoQ).TryTranslateGroupList(body, entityType, out result))
             return false;
 
         accumulators.AddRange(added);
         return true;
+    }
+
+    // Takes out of a list of the group's elements the operators that change nothing about it: the Select by which EF includes owned types, which the
+    // entities are read with anyway, and a Distinct, the documents that are read from the collection being all different.
+    private static Expression SimplifyEntityList(Expression source, ParameterExpression grouping)
+    {
+        if (source is not MethodCallExpression { Method.IsStatic: true, Arguments: [var inner, ..] } call)
+            return source;
+
+        var name = call.Method.Name;
+        if (name is not (nameof(Enumerable.ToList) or nameof(Enumerable.ToArray)) && !IsElementOperator(name))
+            return source;
+
+        var simplified = SimplifyEntityList(inner, grouping);
+        if ((name == nameof(Queryable.Distinct) && call.Arguments.Count == 1
+             || name == nameof(Queryable.Select) && call.Arguments.Count == 2 && IncludesOwnedOnly(call.Arguments[1].UnwrapLambdaFromQuote()))
+            && ReadsOnlyElements(simplified, grouping))
+            return simplified;
+
+        return ReferenceEquals(simplified, inner) || !call.Method.GetParameters()[0].ParameterType.IsAssignableFrom(simplified.Type)
+            ? source
+            : call.Update(null, new[] { simplified }.Concat(call.Arguments.Skip(1)));
+
+        static bool IsElementOperator(string operatorName)
+            => operatorName is nameof(Queryable.AsQueryable) or nameof(Queryable.Select) or nameof(Queryable.Distinct) or nameof(Queryable.Where)
+                or nameof(Queryable.OrderBy) or nameof(Queryable.OrderByDescending) or nameof(Queryable.ThenBy)
+                or nameof(Queryable.ThenByDescending) or nameof(Queryable.Skip) or nameof(Queryable.Take) or nameof(Queryable.Reverse);
+
+        // Whether every operator down to the group gives elements of the group, each at most once.
+        static bool ReadsOnlyElements(Expression node, ParameterExpression grouping)
+        {
+            while (!IsGroupingSource(node, grouping))
+            {
+                if (node is not MethodCallExpression { Method: { IsStatic: true, Name: var operatorName }, Arguments: [var next, ..] }
+                    || !IsElementOperator(operatorName)
+                    || operatorName == nameof(Queryable.Select))
+                    return false;
+
+                node = next;
+            }
+
+            return true;
+        }
+
+        static bool IncludesOwnedOnly(LambdaExpression selector)
+        {
+            var body = selector.Body;
+            while (body is IncludeExpression { Navigation: INavigation navigation } include && navigation.IsEmbedded()
+                   && !OtherReadFinder.Finds(include.NavigationExpression))
+                body = include.EntityExpression;
+
+            return body != selector.Body && body == selector.Parameters[0];
+        }
+    }
+
+    // Whether an included owned navigation is filtered or sorted, or includes something of another collection.
+    private sealed class OtherReadFinder : ExpressionVisitor
+    {
+        private bool _found;
+
+        internal static bool Finds(Expression navigationExpression)
+        {
+            var finder = new OtherReadFinder();
+            finder.Visit(navigationExpression);
+            return finder._found;
+        }
+
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+        {
+            _found |= node.Method.DeclaringType == typeof(Queryable) || node.Method.DeclaringType == typeof(Enumerable);
+            return base.VisitMethodCall(node);
+        }
+
+        protected override Expression VisitExtension(Expression node)
+        {
+            switch (node)
+            {
+                case IncludeExpression include:
+                    _found |= include.Navigation is not INavigation navigation || !navigation.IsEmbedded();
+                    Visit(include.EntityExpression);
+                    Visit(include.NavigationExpression);
+                    break;
+                case MaterializeCollectionNavigationExpression materialize:
+                    Visit(materialize.Subquery);
+                    break;
+            }
+
+            return node;
+        }
     }
 
     // Nothing in a rewritten lambda reads the entity, so an aliasless scope keeps a member that is left over from resolving against it by name.

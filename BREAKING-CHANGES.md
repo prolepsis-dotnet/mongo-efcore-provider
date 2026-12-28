@@ -727,6 +727,31 @@ The stored document couldn't be read, or held another number.
 
 Use a wider property type, or load the entities, change them and call `SaveChanges`. Run the update in a transaction if a failure must leave every document unchanged.
 
+### A computed `ExecuteUpdate` value no longer writes `null` into a required property
+
+This applies to the `Native` (default) and `NativeOnly` query providers, not to `MongoQueryProvider.DriverLinq`.
+
+#### Old behavior
+
+A computed value that was `null` or missing was stored in a required property, or the field was removed from the document. A required string or owned value then couldn't be read, and a required number, `bool` or date was read as `0`, `false` or `0001-01-01`.
+
+```csharp
+db.Items.ExecuteUpdate(u => u.SetProperty(i => i.Count, i => i.OptionalCount.Value));  // stored null, read back as 0
+db.Items.ExecuteUpdate(u => u.SetProperty(i => i.Name, i => i.OptionalPart.Title));    // removed Name
+```
+
+#### New behavior
+
+A value that turns out to be `null` or missing for a document fails the update with `MongoWriteException`. Documents whose value is there are updated as before. As with any server error outside a transaction, documents updated before the failing one stay updated. A constant or captured value set directly (`SetProperty(i => i.Name, name)`) is written as before.
+
+#### Why
+
+.NET throws for such a value, and a relational database rejects it.
+
+#### Mitigations
+
+Say what to store instead (`i => i.OptionalCount ?? 0`), or leave such documents out (`.Where(i => i.OptionalCount != null)`).
+
 ### A bulk operation that would write or match the wrong text throws
 
 This applies to `ExecuteUpdate` and `ExecuteDelete` with the `Native` (default) and `NativeOnly` query providers.

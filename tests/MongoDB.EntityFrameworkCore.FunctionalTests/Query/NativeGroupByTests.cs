@@ -3680,21 +3680,24 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     [Theory]
     [InlineData("g.ToList()")]
     [InlineData("g.Select(e => e).ToList()")]
-    public void Push_list_of_whole_entity_elements_declines(string shape)
+    public void Push_list_of_whole_entity_elements_reads_them_as_entities(string shape)
     {
-        // Pushing whole entities needs per-element entity materialization and tracking, which the $push arm doesn't
-        // do; an entity-typed element must never be taken as a scalar $push. NativeOnly only: driver-LINQ fails to
-        // deserialize the pushed entities (FormatException wrapping NotImplementedException, pre-existing), so there is
-        // no oracle for DeclinesCleanly; the throw is pinned so a driver fix is noticed.
-        var name = nameof(Push_list_of_whole_entity_elements_declines) + shape.Length;
-        List<(string, int)> Run(MongoQueryProvider mode) => RunOrders(mode, name, q =>
-            (shape == "g.ToList()"
-                ? q.GroupBy(o => o.Country).Select(g => new { g.Key, Items = g.ToList() })
-                : q.GroupBy(o => o.Country).Select(g => new { g.Key, Items = g.Select(e => e).ToList() }))
-            .AsEnumerable().Select(x => (x.Key, x.Items.Count)).ToList());
+        // Each pushed document is read back as an entity; an entity-typed element must never be taken as a scalar $push.
+        var seed = SeedOrders();
+        using var db = CreateContext(
+            seed, MongoQueryProvider.NativeOnly, nameof(Push_list_of_whole_entity_elements_reads_them_as_entities) + shape.Length);
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() => Run(MongoQueryProvider.NativeOnly));
-        Assert.ThrowsAny<FormatException>(() => Run(MongoQueryProvider.DriverLinq));
+        var result = (shape == "g.ToList()"
+                ? db.Entities.GroupBy(o => o.Country).Select(g => new { g.Key, Items = g.ToList() })
+                : db.Entities.GroupBy(o => o.Country).Select(g => new { g.Key, Items = g.Select(e => e).ToList() }))
+            .AsEnumerable().OrderBy(x => x.Key).ToList();
+
+        Assert.Equal(
+            seed.GroupBy(o => o.Country).OrderBy(g => g.Key).Select(g => string.Join(";", g.Select(Describe).Order())),
+            result.Select(x => string.Join(";", x.Items.Select(Describe).Order())));
+        Assert.Equal(seed.Length, db.ChangeTracker.Entries<Order>().Count());
+
+        static string Describe(Order o) => $"{o.Id} {o.Country} {o.Year} {o.Amount} {o.Status}";
     }
 
     [Fact]

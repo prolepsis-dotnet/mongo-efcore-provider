@@ -1892,86 +1892,48 @@ Employees.{ "$match" : { "_id" : { "$eq" : 1 } } }, { "$group" : { "_id" : "$_id
 
     public override async Task GroupBy_select_grouping_list(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.GroupBy_select_grouping_list(async));
+        await base.GroupBy_select_grouping_list(async);
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Customers.{ "$group" : { "_id" : "$City", "_elements" : { "$push" : "$$ROOT" } } }, { "$project" : { "Key" : "$_id", "List" : "$_elements", "_id" : 0 } }
-            """);
-        }
+        AssertMql(
+            """
+Customers.{ "$group" : { "_id" : "$City", "_nestedAgg2" : { "$push" : "$$ROOT" } } }, { "$project" : { "Key" : "$_id", "List" : { "$ifNull" : ["$_nestedAgg2", []] }, "_id" : 0 } }
+""");
     }
 
     public override async Task GroupBy_select_grouping_array(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.GroupBy_select_grouping_array(async));
+        await base.GroupBy_select_grouping_array(async);
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Customers.{ "$group" : { "_id" : "$City", "_elements" : { "$push" : "$$ROOT" } } }, { "$project" : { "Key" : "$_id", "List" : "$_elements", "_id" : 0 } }
-            """);
-        }
+        AssertMql(
+            """
+Customers.{ "$group" : { "_id" : "$City", "_nestedAgg2" : { "$push" : "$$ROOT" } } }, { "$project" : { "Key" : "$_id", "List" : { "$ifNull" : ["$_nestedAgg2", []] }, "_id" : 0 } }
+""");
     }
 
     public override async Task GroupBy_select_grouping_composed_list(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.GroupBy_select_grouping_composed_list(async));
+        await base.GroupBy_select_grouping_composed_list(async);
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Customers.{ "$group" : { "_id" : "$City", "_elements" : { "$push" : "$$ROOT" } } }, { "$project" : { "Key" : "$_id", "List" : { "$filter" : { "input" : "$_elements", "as" : "e", "cond" : { "$eq" : [{ "$indexOfCP" : ["$$e._id", "A"] }, 0] } } }, "_id" : 0 } }
-            """);
-        }
+        AssertMql(
+            """
+Customers.{ "$group" : { "_id" : "$City", "_nestedAgg3" : { "$push" : "$$ROOT" } } }, { "$project" : { "Key" : "$_id", "List" : { "$filter" : { "input" : { "$ifNull" : ["$_nestedAgg3", []] }, "as" : "e", "cond" : { "$regexMatch" : { "input" : { "$ifNull" : ["$$e._id", null] }, "regex" : { "$regularExpression" : { "pattern" : "^A", "options" : "s" } } } } } }, "_id" : 0 } }
+""");
     }
 
     public override async Task GroupBy_select_grouping_composed_list_2(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        // The driver-LINQ fallback pipeline uses $sortArray (server 5.2+); on older servers the
-        // aggregate command itself is rejected ("Unknown expression $sortArray") rather than
-        // failing at translation time, so that failure mode needs to be accepted too.
-        if (Fixture.TestServer.SupportsSortArray)
+        // The sort is $sortArray (server 5.2+).
+        if (!Fixture.TestServer.SupportsSortArray)
         {
-            await AssertTranslationFailed(() => base.GroupBy_select_grouping_composed_list_2(async));
-        }
-        else
-        {
-            await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
-                () => base.GroupBy_select_grouping_composed_list_2(async),
-                typeof(ArgumentException), typeof(FormatException), typeof(MongoCommandException));
+            return;
         }
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Customers.{ "$group" : { "_id" : "$City", "_elements" : { "$push" : "$$ROOT" } } }, { "$project" : { "Key" : "$_id", "List" : { "$sortArray" : { "input" : "$_elements", "sortBy" : { "_id" : 1 } } }, "_id" : 0 } }
-            """);
-        }
+        await base.GroupBy_select_grouping_composed_list_2(async);
+
+        AssertMql(
+            """
+Customers.{ "$group" : { "_id" : "$City", "_nestedAgg3" : { "$push" : "$$ROOT" } } }, { "$project" : { "Key" : "$_id", "List" : { "$sortArray" : { "input" : { "$ifNull" : ["$_nestedAgg3", []] }, "sortBy" : { "_id" : 1 } } }, "_id" : 0 } }
+""");
     }
 
     public override async Task Select_GroupBy_SelectMany(bool async)
