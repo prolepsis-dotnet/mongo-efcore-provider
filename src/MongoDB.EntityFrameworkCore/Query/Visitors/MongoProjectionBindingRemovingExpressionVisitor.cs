@@ -1214,8 +1214,14 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         var valueType = type.IsValueType && Nullable.GetUnderlyingType(type) is null
             ? type
             : flagged.Expression.Type.UnwrapNullableType();
-        Expression value = Expression.Property(
-            CreateAliasRead(alias, valueType.MakeNullable()), valueType.MakeNullable().GetProperty(nameof(Nullable<int>.Value))!);
+
+        // A stored value is read as its property is stored (`x.Pin.Value.Lat`, where Lat has a converter).
+        var nullableRead = flagged.Expression is MongoFieldExpression { Property: var property }
+                           && !StoredSerialization.HasDefaultKeySerialization(property)
+                           && property.ClrType.UnwrapNullableType() == valueType
+            ? BsonBinding.CreateGetScalarProjectionValueExpression(DocParameter, alias, property, valueType.MakeNullable())
+            : CreateAliasRead(alias, valueType.MakeNullable());
+        Expression value = Expression.Property(nullableRead, valueType.MakeNullable().GetProperty(nameof(Nullable<int>.Value))!);
         read = value.ConvertIfRequired(type);
         return true;
     }
@@ -1762,6 +1768,13 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             return source.EntityType == null
                 ? source
                 : (MemberOwnerType.Narrow(source.EntityType, expression), source.DocumentExpression);
+        }
+
+        // `x.Pin.Value.Lat`: an optional struct's members are those of its stored value (MongoExpressionTranslator.TryBeginOwnedHopWalk).
+        if (expression is MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: { } nullable }
+            && Nullable.GetUnderlyingType(nullable.Type) is not null)
+        {
+            return TryResolveFieldAccessSource(nullable);
         }
 
         if (expression is EntityTypedExpression entityTypedExpression)

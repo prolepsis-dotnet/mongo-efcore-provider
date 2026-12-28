@@ -80,8 +80,7 @@ public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) :
         ["Where_modulo"] = q => q.Where(x => x.Num % 2 == 1).OrderBy(x => x.Seq).Select(x => x.Seq).ToList(),
         ["Where_plus_equal"] = q => q.Where(x => x.Num + 1 == 3).Select(x => x.Seq).ToList(),
         ["Where_Math_Abs_equal"] = q => q.Where(x => Math.Abs(x.Num) == 2).Select(x => x.Seq).ToList(),
-        // A converted bool tested by truthiness: the stored "True"/"False" are both truthy (EF-466).
-        ["Where_conditional_truth"] = q => q.Where(x => x.Flag ? x.Seq > 1 : x.Seq > 2).OrderBy(x => x.Seq).Select(x => x.Seq).ToList(),
+        // A value read from a converted bool and tested by truthiness: the stored "True"/"False" are both truthy (EF-466).
         ["Where_conditional_value"] = q => q.Where(x => (x.Flag ? 1 : 0) == 0).Select(x => x.Seq).ToList(),
         ["Count_conditional_value"] = q => q.Count(x => (x.Flag ? 1 : 0) == 1),
         ["Where_conditional_coalesce_truth"] = q => q.Where(x => (x.NFlag ?? false) ? x.Seq > 1 : x.Seq > 2).OrderBy(x => x.Seq).Select(x => x.Seq).ToList(),

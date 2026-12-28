@@ -240,8 +240,8 @@ Customers.{ "$match" : { "ContactName" : { "$regularExpression" : { "pattern" : 
 
         AssertMql(
             """
-            Customers.{ "$match" : { "$expr" : { "$let" : { "vars" : { "start" : { "$subtract" : [{ "$strLenCP" : "$ContactName" }, { "$strLenCP" : "$ContactName" }] } }, "in" : { "$and" : [{ "$gte" : ["$$start", 0] }, { "$eq" : [{ "$indexOfCP" : ["$ContactName", "$ContactName", "$$start"] }, "$$start"] }] } } } } }
-            """);
+Customers.{ "$match" : { "$expr" : { "$let" : { "vars" : { "start" : { "$subtract" : [{ "$strLenCP" : "$ContactName" }, { "$strLenCP" : "$ContactName" }] } }, "in" : { "$and" : [{ "$gte" : ["$$start", 0] }, { "$eq" : [{ "$substrCP" : ["$ContactName", { "$max" : ["$$start", 0] }, { "$strLenCP" : "$ContactName" }] }, "$ContactName"] }] } } } } }
+""");
     }
 
     public override async Task String_EndsWith_Column(bool async)
@@ -250,8 +250,8 @@ Customers.{ "$match" : { "ContactName" : { "$regularExpression" : { "pattern" : 
 
         AssertMql(
             """
-            Customers.{ "$match" : { "$expr" : { "$let" : { "vars" : { "start" : { "$subtract" : [{ "$strLenCP" : "$ContactName" }, { "$strLenCP" : "$ContactName" }] } }, "in" : { "$and" : [{ "$gte" : ["$$start", 0] }, { "$eq" : [{ "$indexOfCP" : ["$ContactName", "$ContactName", "$$start"] }, "$$start"] }] } } } } }
-            """);
+Customers.{ "$match" : { "$expr" : { "$let" : { "vars" : { "start" : { "$subtract" : [{ "$strLenCP" : "$ContactName" }, { "$strLenCP" : "$ContactName" }] } }, "in" : { "$and" : [{ "$gte" : ["$$start", 0] }, { "$eq" : [{ "$substrCP" : ["$ContactName", { "$max" : ["$$start", 0] }, { "$strLenCP" : "$ContactName" }] }, "$ContactName"] }] } } } } }
+""");
     }
 
     public override async Task String_EndsWith_MethodCall(bool async)

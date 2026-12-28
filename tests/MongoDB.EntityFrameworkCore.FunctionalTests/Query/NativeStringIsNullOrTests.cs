@@ -96,14 +96,16 @@ public class NativeStringIsNullOrTests(TemporaryDatabaseFixture database) : ICla
     }
 
     [Fact]
-    public void IsNullOrWhiteSpace_negated_declines_natively_rather_than_render_wrongly_for_a_missing_field()
+    public void IsNullOrWhiteSpace_negated_leaves_out_a_missing_field()
     {
-        using var context = CreateSeededContext(
-            nameof(IsNullOrWhiteSpace_negated_declines_natively_rather_than_render_wrongly_for_a_missing_field));
+        using var context = CreateSeededContext(nameof(IsNullOrWhiteSpace_negated_leaves_out_a_missing_field));
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() =>
-            context.Entities.AsNoTracking().Where(x => !string.IsNullOrWhiteSpace(x.Text))
-                .Select(x => x.Label).OrderBy(l => l).ToList());
+        var expected = Rows.Where(r => !string.IsNullOrWhiteSpace(r.Text)).Select(r => r.Label).OrderBy(l => l, StringComparer.Ordinal).ToList();
+        var actual = context.Entities.AsNoTracking().Where(x => !string.IsNullOrWhiteSpace(x.Text)).Select(x => x.Label).ToList()
+            .OrderBy(l => l, StringComparer.Ordinal).ToList();
+
+        Assert.NotEmpty(expected);
+        Assert.Equal(expected, actual);
     }
 
     private SingleEntityDbContext<Row> CreateSeededContext(string testName)

@@ -312,6 +312,43 @@ public class MongoExpressionTranslatorTests
         Assert.Equal(paramName, mongoParam.Name);
     }
 
+    private class Message
+    {
+        public ObjectId Id { get; set; }
+        public DateTimeOffset Sent { get; set; }
+    }
+
+    // Asserted here rather than by a query's result, which is the same without the kind on a machine whose local time is UTC.
+    [Fact]
+    public void Unspecified_value_compared_with_UtcDateTime_is_utc()
+    {
+        var translator = NewTranslator(GetEntityType<Message>());
+        var unspecified = new DateTime(2026, 7, 4, 10, 30, 0);
+        var message = Expression.Parameter(typeof(Message), "m");
+        var utcDateTime = Expression.Property(Expression.Property(message, nameof(Message.Sent)), nameof(DateTimeOffset.UtcDateTime));
+
+        Assert.True(translator.TryTranslate(Expression.Equal(utcDateTime, Expression.Constant(unspecified)), out var withConstant));
+        var constant = Assert.IsType<DateTime>(Assert.IsType<MongoConstantExpression>(((MongoBinaryExpression)withConstant).Right).Value);
+        Assert.Equal((unspecified.Ticks, DateTimeKind.Utc), (constant.Ticks, constant.Kind));
+
+#if EF8 || EF9
+        const string paramName = QueryCompilationContext.QueryParameterPrefix + "at_0";
+        Expression efParam = Expression.Parameter(typeof(DateTime), paramName);
+#else
+        const string paramName = "__at_0";
+        Expression efParam = new QueryParameterExpression(paramName, typeof(DateTime));
+#endif
+        Assert.True(translator.TryTranslate(Expression.LessThan(efParam, utcDateTime), out var withParameter));
+        var evaluator = Assert.IsType<MongoParameterExpression>(((MongoBinaryExpression)withParameter).Left).RuntimeEvaluator;
+        Assert.NotNull(evaluator);
+        var value = Assert.IsType<DateTime>(evaluator(new Dictionary<string, object?> { [paramName] = unspecified }));
+        Assert.Equal((unspecified.Ticks, DateTimeKind.Utc), (value.Ticks, value.Kind));
+
+        // A Local value keeps its kind, and is sent as the instant it is.
+        var local = DateTime.SpecifyKind(unspecified, DateTimeKind.Local);
+        Assert.Equal(DateTimeKind.Local, Assert.IsType<DateTime>(evaluator(new Dictionary<string, object?> { [paramName] = local })).Kind);
+    }
+
     // EF hoists a predicate subtree that doesn't reference the source (e.g. `data.Contains(x + "c")`) into one
     // bool parameter; it must translate like a literal true/false root, not decline.
 
@@ -412,15 +449,19 @@ public class MongoExpressionTranslatorTests
         Assert.IsType<MongoBinaryExpression>(result);
     }
 
-    // A negated conjunction with a field-to-field (aggregation-only) leaf has no exact query-dialect De Morgan
-    // complement, and a $not wrap would change rows for missing/null fields, so the whole predicate declines.
+    // A $not around a conjunction with a field-to-field (aggregation-only) leaf would change rows for missing/null fields, so each side is
+    // negated in its own dialect.
     [Fact]
-    public void Negated_mixed_dialect_conjunction_declines()
+    public void Negated_mixed_dialect_conjunction_negates_each_side()
     {
         var translator = NewTranslator(GetEntityType<Customer>());
         Expression<Func<Customer, bool>> predicate = c => !(c.Age == c.Score && c.NullableAge == 1);
 
-        Assert.False(translator.TryTranslate(predicate.Body, out _));
+        Assert.True(translator.TryTranslate(predicate.Body, out var result));
+        var or = Assert.IsType<MongoBinaryExpression>(result);
+        Assert.Equal(MongoBinaryOperator.OrElse, or.Operator);
+        Assert.IsType<MongoUnaryExpression>(or.Left);
+        Assert.Equal(MongoBinaryOperator.NotEqual, Assert.IsType<MongoBinaryExpression>(or.Right).Operator);
     }
 
     [Fact]

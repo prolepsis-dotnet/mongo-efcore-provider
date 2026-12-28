@@ -47,6 +47,7 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
         query = new EntityFrameworkDetourExpressionVisitor(QueryCompilationContext).Visit(query);
         query = new LocalCollectionFilterFoldingVisitor(QueryCompilationContext).Visit(query);
         query = new NullableTypeAsRewriter().Visit(query);
+        query = new InterfaceMemberRewriter().Visit(query);
         query = ParameterExpressionEvaluatingVisitor.Evaluate(query, QueryCompilationContext, Dependencies.EvaluatableExpressionFilter);
 #if EF11
         query = DefaultIfEmptyBeforeFirstRewriter.Rewrite(query);
@@ -73,6 +74,8 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
         }
 
         query = base.Process(query);
+        // Again, for the query filters that nav-expansion added.
+        query = new InterfaceMemberRewriter().Visit(query);
         query = new DerivedNavigationSubqueryRootRestorer().Visit(query);
 #if EF8 || EF9
         query = new ComplexMemberIncludeRemover().Visit(query);

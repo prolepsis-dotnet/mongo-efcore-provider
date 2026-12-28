@@ -154,19 +154,19 @@ public class NativeBoolBitwiseTests(TemporaryDatabaseFixture database) : IClassF
     }
 
     [Fact]
-    public void Where_or_with_a_nullable_bool_operand_declines_cleanly()
+    public void Where_or_with_a_nullable_bool_operand()
     {
-        var collection = Seed(nameof(Where_or_with_a_nullable_bool_operand_declines_cleanly));
-        NativeModeAssert.Refused(mode =>
+        var collection = Seed(nameof(Where_or_with_a_nullable_bool_operand));
+        var result = NativeModeAssert.NativeRows(mode =>
         {
             using var db = Create(collection, mode);
             return db.Entities.AsNoTracking().Where(x => (x.NullableFlag | x.Flag) == true)
                 .Select(x => x.Label).OrderBy(l => l).ToList();
         });
+        Assert.Equal(["r1", "r2", "r4"], result);
     }
 
-    // Three-valued `|` / `&` over bool? differ from logical or/and (null | true == true, null & false == false), so a
-    // projected value must not render a two-valued $or/$and.
+    // null | true is true and null & false is false; otherwise null decides.
     [Fact]
     public void Select_or_with_a_nullable_bool_operand_has_three_values()
     {
@@ -185,18 +185,18 @@ public class NativeBoolBitwiseTests(TemporaryDatabaseFixture database) : IClassF
             db.Entities.AsNoTracking().OrderBy(x => x.Label).Select(x => x.NullableFlag & x.Other).ToList());
     }
 
-    // Operands that are non-null in practice but typed bool? via a Convert the translator unwraps: the node's own type
-    // is bool?, so it must still decline (this is the shape that discriminates the operand-type check).
+    // Operands that are non-null in practice but typed bool? by a cast.
     [Fact]
-    public void Where_or_of_a_bool_converted_to_nullable_bool_declines_cleanly()
+    public void Where_or_of_a_bool_converted_to_nullable_bool()
     {
-        var collection = Seed(nameof(Where_or_of_a_bool_converted_to_nullable_bool_declines_cleanly));
-        NativeModeAssert.Refused(mode =>
+        var collection = Seed(nameof(Where_or_of_a_bool_converted_to_nullable_bool));
+        var result = NativeModeAssert.NativeRows(mode =>
         {
             using var db = Create(collection, mode);
             return db.Entities.AsNoTracking().Where(x => (x.Flag | (bool?)x.Other) == true)
                 .Select(x => x.Label).OrderBy(l => l).ToList();
         });
+        Assert.Equal(["r1", "r2", "r3"], result);
     }
 
     // A value-converted bool must take the same route and give the same result as the `||` form.

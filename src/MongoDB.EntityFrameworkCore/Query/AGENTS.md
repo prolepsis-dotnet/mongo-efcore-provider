@@ -69,6 +69,7 @@ Gate and fallback:
   `CanBeNull` for a required property is wrapped in `$ifNull` with an expression that fails the command. A copied field must be in every document (required hops only), or be the left of `??`. All or nothing
   (`MongoBulkPlan.IsNative`): any declined part fails the translation; `DriverLinq` never tries. `MongoBulkUpdate`/`MongoBulkTargetQuery` are plain data, so the plan holds no
   driver update or LINQ type. The refusals below still run before a native render (a deliberately conservative net).
+  A checked narrowing cast is refused, because .NET throws for a value that doesn't fit.
   A bulk operation refuses text the server forms differently from .NET (`BulkTextFormRefusal`, #298), in the native render too:
   `ToString()`/concatenation over `bool`, numeric enum, `char`, dates and empty nullables.
   The rest of this bullet is a guard from when the driver rendered these operations. Over a
@@ -601,8 +602,9 @@ Rendering (null/missing/dialect semantics):
 - **Every string constant/parameter in the aggregation dialect is `$literal`-wrapped** (else `"$Field"` user input is read
   as a field path). New operand positions must go through `RenderBranch` or `RenderOperand`.
 - **Negation is exact complement or decline.** `$eq`/`$ne` may be inverted; `$lt/$lte/$gt/$gte` must be `$not`-wrapped
-  (they don't partition missing/null). A negated `&&`/`||` is De Morgan'd by `MongoExpressionNegator` or declines, never
-  an aggregation `$not`.
+  (they don't partition missing/null). A negated `&&`/`||` is De Morgan'd by `MongoExpressionNegator`, never one
+  aggregation `$not` around both sides: a side with only an `$expr` form gets a `$not` of its own (`TryNegateInMatch`, #283), and the other
+  keeps its query-dialect complement.
 - **The aggregation dialect orders null/missing below every value**, so bare `$lt`/`$lte` (or `$gt`/`$gte` vs null) answer
   true where C# answers false. The renderer conjoins `$gt: [<lower side>, null]` when `MayBeNull`. Non-nullable values
   that may be *missing* (unmatched left-join side) get no guard; conditions over them decline.
@@ -640,9 +642,9 @@ Rendering (null/missing/dialect semantics):
     require `AllFieldsDefaultSerialized`, and `IsRegexSearchableString` (Contains/StartsWith/EndsWith/Like/case-folded
     equality) declines any converter. Reading the property and equality stay exact. Not covered: properties of EF complex types
     (`FindMappedProperties` only sees entity types; the ordering checks share the gap).
-  - **A converted bool as a conditional test is refused** (EF-466): `$cond` tests by truthiness, so the renderer
-    (`RenderConditionTest`, `CanRender`) declines an `IsUnsafeTruthinessRoot` test and the bridge refuses a conditional whose test
-    reads a non-preserving property.
+  - **A conditional test that yields the stored value of a converted bool is refused** (EF-466), such as `(x.NFlag ?? false) ? a : b`
+    (`RenderBoolean`, `CanRender`): `$cond` tests by truthiness. A bare converted bool is compared instead (see "Non-default-serialized bools" below). The bridge refuses a
+    conditional whose test reads a non-preserving property.
   - **Equality or `Contains` between two stored operands must be stored alike** (EF-467, `ThrowIfStoredDifferently`): a property
     and a stored primitive collection (or its element) with different converter/representation compare stored forms, unless both
     store the CLR value (`PreservesClrValueForComputation`). A constant, parameter or captured list goes through the property's
@@ -650,7 +652,8 @@ Rendering (null/missing/dialect semantics):
     Best-effort: operands reached through `Where`/`Distinct` receivers, anonymous projections, `g.Key` or dictionary values are not
     resolved for this check.
 - **Non-default-serialized bools are truthiness-tested wrongly** (`HasConversion<string>()` stores `"True"`/`"False"`, both
-  truthy): gate `$not`/`$and`/`$or` operands and bare boolean roots via `MongoExpressionTranslator.IsUnsafeTruthinessRoot`.
+  truthy). Whatever the server tests by truthiness (`$and`/`$or` operands, a `$filter`, a quantifier's `$map`, a `$cond` test) is rendered by `RenderBoolean`, which
+  compares a bare converted bool with its stored `true` (`MongoExpressionTranslator.AsBoolean`); `RenderUnary` does the same for `$not`.
 - **Negator, dialect classifier and both renderers must agree** (`MongoExpressionNodeCoverageTests` checks every
   `MongoExpression` subtype x dispatcher). It is blind to shape-conditional dispatch (e.g. `MongoRegexExpression`
   constant vs field-to-field); those need dedicated tests.
@@ -1065,6 +1068,10 @@ Shapers and projections:
   - **A constant index into an array of scalars compared with a value is `{ "Nums.1": { $eq: v } }`**, which an index can serve. Never use the dotted
     form for a member of a document (`"Addresses.0.City"` also matches a field named `0`), and never read it as `$arrayElemAt: ["$Addresses.City", 0]`:
     `"$Addresses.City"` drops the elements that have no `City`, which shifts the rest. It is `$let` over the element.
+  - **`TakeWhile` and `SkipWhile` cut the array at the first element the predicate isn't true for** (`RenderWhile`: `$indexOfArray` over a `$map` of
+    `$not`, then `$slice`), so they need an order. `DefaultIfEmpty` holds its item as `Second`; an array of documents has no default to put there.
+  - **A `HasBsonRepresentation` on a collection has no effect on its items**, so `StoredSerialization.HasDefaultKeySerialization` ignores it. A `byte[]` is binary
+    data, not an array: its items can't be read, and the refusal says so (`QueryLimitations.ByteArrayItems`).
   - **Values are serialized by the array's ITEM serializer** (`TranslateElementValue`), and relational operators, `Max` and `Min` need
     `IsServerOrdered`: a `Guid`, `TimeSpan` or `DateTimeOffset` does not sort as in .NET.
   - **`Distinct` and the set operators have no order**, so nothing positional composes after them (`MongoArrayExpression.IsOrdered`); a sort restores one.
@@ -1094,7 +1101,16 @@ Shapers and projections:
     `MongoProjectionBindingExpressionVisitor.Visit`): the element lambda has no client form over the projected value.
   - The vectorSearch pre-filter language has neither `$elemMatch` nor `$expr`, so `NativeVectorSearchBinder` declines a filter that reads an array value,
     and `IsVectorSearchFilter` keeps `Contains` of a value that can be null as `{ field: value }`.
+- **A member read through an interface** (`((ISoftDelete)e).IsDeleted`, #283) becomes a read of the member that implements it (`InterfaceMemberRewriter`), before
+  nav-expansion and again after it, which adds the query filters. An explicit implementation is left as it is, and declines.
 - **Spec scalar functions.**
+  - `|`, `&` and `^` over `bool?` have three values (`TranslateLiftedBoolLogical`): `$or`/`$and` would read a null as false, and answer false where .NET answers null.
+  - `captured.Contains(x.Name)`, `StartsWith` and `EndsWith` take the text from the query and the term from the row. `EndsWith` with a term from the row
+    compares the end of the text (`$substrCP`), because `$indexOfCP` doesn't find an empty term there.
+  - A checked cast to a type with no server conversion (`checked((byte)x.Level)`) is dropped: a value that fits keeps its number, and .NET throws for any other. An unchecked
+    one wraps, and declines.
+  - `x.Sent.UtcDateTime` beside a `DateTime` of unspecified kind reads that as UTC (`TranslateUtcComparand`). A result can't show this on a machine whose
+    local time is UTC, so a unit test covers it.
   - Integer and enum `&`/`|`/`^`/`~` are `$bitAnd`/`$bitOr`/`$bitXor`/`$bitNot` (server 6.3+), in filters, sort and group keys and `Select` leaves
     (`MongoExpressionTranslator.Bitwise.cs`). An enum stored by its default serializer is its number, so the casts C# puts around the operands
     are dropped (`IsBitwiseShape`, shared with the projection binder); `HasFlag` is `(value & flag) == flag`, with `flag ?? false` for a

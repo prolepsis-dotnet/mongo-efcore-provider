@@ -440,6 +440,19 @@ internal static class BsonBinding
         = typeof(BsonBinding).GetMethods(BindingFlags.Static | BindingFlags.NonPublic)
             .Single(mi => mi.Name == nameof(GetKindAwareElementValueAtPath));
 
+    /// <summary>
+    /// The nested document that <paramref name="read"/> takes a property's value from. When it is absent, the value reads as <c>default</c>.
+    /// </summary>
+    internal static bool TryGetNestedDocumentOfRead(Expression read, [NotNullWhen(true)] out Expression? document)
+    {
+        document = read.RemoveConvert() is MethodCallExpression { Method: { IsGenericMethod: true } method, Arguments: [MethodCallExpression source, _] }
+                   && method.GetGenericMethodDefinition() == GetPropertyValueMethodInfo
+                   && source.Method == GetBsonDocumentMethodInfo
+            ? source
+            : null;
+        return document is not null;
+    }
+
     internal static T? GetPropertyValue<T>(BsonDocument? document, PropertyReadInfo property)
     {
         // A null parent document means the owning entity is absent (e.g. a nested optional reference whose $lookup

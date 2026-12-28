@@ -644,14 +644,14 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
            && ClientLeafChecker.Check(expression, acceptsConsumedToString, out var hasRead)
            && hasRead;
 
-    // A scalar property read off an entity shaper, directly or through owned reference navigations (`x.O.W`, `EF.Property`).
+    // A scalar property read off an entity shaper, directly or through owned references and single complex properties (`x.O.W`, `EF.Property`).
     private static bool IsPropertyRead(Expression expression)
         => expression switch
         {
             MemberExpression { Expression: { } source } member
-                => ResolveReadSource(source) is { } entityType && entityType.FindProperty(member.Member) != null,
+                => ResolveHopType(source)?.FindProperty(member.Member) != null,
             MethodCallExpression call when call.TryGetEFPropertyArguments(out var source, out var name)
-                => ResolveReadSource(source) is { } entityType && entityType.FindProperty(name) != null,
+                => ResolveHopType(source)?.FindProperty(name) != null,
             _ => false
         };
 
@@ -691,6 +691,13 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
     private static IComplexType? ResolveComplexHopType(Expression source)
     {
         source = source.RemoveConvert();
+
+        // `x.Pin.Value.Inner`: an optional struct's members are those of its stored value.
+        if (source is MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: { } nullable } && nullable.Type.IsNullableValueType())
+        {
+            source = nullable.RemoveConvert();
+        }
+
         var (owner, name) = source switch
         {
             MemberExpression { Expression: { } memberOwner } member => (memberOwner, member.Member.Name),

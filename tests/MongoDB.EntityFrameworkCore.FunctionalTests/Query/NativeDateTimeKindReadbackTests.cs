@@ -676,7 +676,7 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
         => DatePartShapes.Select(s => new object[] { s.Name });
 
     public static IEnumerable<object[]> UtcShapeNames()
-        => DatePartShapes.Where(s => s.Name is not ("Owned_Hour" or "GroupKey_Hour" or "GroupKey_Composite_Hour")).Select(s => new object[] { s.Name });
+        => DatePartShapes.Where(s => s.Name is not "Owned_Hour").Select(s => new object[] { s.Name });
 
     private static Func<IQueryable<Order>, List<string>> LocalShape(string name)
         => DatePartShapes.Single(s => s.Name == name).Local;
@@ -779,16 +779,6 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
         var reference = Reference(seed, (o, _) => query(o));
         var native = NativeModeAssert.NativeRows(mode => Execute(seed, mode, (o, _) => query(o)));
         Assert.Equal(reference, native);
-    }
-
-    // A grouped Hour projection has no native translation, even over a Utc-kind key.
-    [Fact]
-    public void Group_key_date_part_over_a_utc_kind_property_is_refused()
-    {
-        var seed = Seed();
-        var query = DatePartShapes.Single(s => s.Name == "GroupKey_Hour").Utc;
-        Assert.Throws<NativeTranslationNotSupportedException>(
-            () => Execute(seed, MongoQueryProvider.NativeOnly, (o, _) => query(o)));
     }
 
     [Fact]

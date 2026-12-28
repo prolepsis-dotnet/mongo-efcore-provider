@@ -142,11 +142,12 @@ internal static class MongoFieldPrefixRewriter
             MongoArrayOperation.ItemMember => MongoArrayExpression.ForItemMember(RewriteArrayItem(array.Item!, prefix), array.Element),
             // The predicate or selector is relative to the array's element.
             MongoArrayOperation.Filter or MongoArrayOperation.Map or MongoArrayOperation.Distinct or MongoArrayOperation.Sort
-                or MongoArrayOperation.Reverse
+                or MongoArrayOperation.Reverse or MongoArrayOperation.TakeWhile or MongoArrayOperation.SkipWhile
                 => array.With(RewriteArray(array.Source!, prefix), array.Argument),
             MongoArrayOperation.Skip or MongoArrayOperation.Take
                 => array.With(RewriteArray(array.Source!, prefix), Rewrite(array.Argument!, prefix)),
             MongoArrayOperation.Concat or MongoArrayOperation.Union or MongoArrayOperation.Intersect or MongoArrayOperation.Except
+                or MongoArrayOperation.DefaultIfEmpty
                 => array.With(RewriteArray(array.Source!, prefix), second: RewriteArray(array.Second!, prefix)),
             MongoArrayOperation.Values
                 => array.Items is null ? array : MongoArrayExpression.ForItems(array.Items.Select(i => Rewrite(i, prefix)).ToList(), array.Element),
