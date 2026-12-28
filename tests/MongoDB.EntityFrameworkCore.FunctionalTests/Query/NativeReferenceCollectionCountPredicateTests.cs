@@ -124,10 +124,10 @@ public class NativeReferenceCollectionCountPredicateTests(TemporaryDatabaseFixtu
     }
 
     //
-    // The predicate binder registers its $lookup eagerly, before a later Union/Concat, projected Distinct or Join is
-    // known. Those MongoSelectLowerer branches don't flush PostJoinOps where this $match needs it, so
-    // MongoSelectDefinition.Route declines the combination: driver-LINQ fallback under Native, a clean throw under
-    // NativeOnly. Each test checks against an in-memory oracle.
+    // The predicate binder registers its $lookup eagerly, before a later set operation is known. That lowering doesn't
+    // flush PostJoinOps where this $match needs it, so MongoSelectDefinition.Route declines the combination: driver-LINQ
+    // fallback under Native, a clean throw under NativeOnly. A projected Distinct or keyed GroupBy does run after the
+    // $match, and goes native. Each test checks against an in-memory oracle.
     [Fact]
     public void Union_after_count_predicate_falls_back_to_correct_data_under_Native()
     {
@@ -196,47 +196,80 @@ public class NativeReferenceCollectionCountPredicateTests(TemporaryDatabaseFixtu
     }
 
     [Fact]
-    public void Count_predicate_before_projected_Distinct_OrderBy_Take_falls_back_to_correct_data_under_Native()
+    public void Count_predicate_before_projected_Distinct_OrderBy_Take_is_native()
     {
         var seed = SeedThreeOwnersAndOrders();
-        using var native = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(Count_predicate_before_projected_Distinct_OrderBy_Take_falls_back_to_correct_data_under_Native));
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+            nameof(Count_predicate_before_projected_Distinct_OrderBy_Take_is_native));
 
-        var result = native.Owners.Where(o => o.Orders.Count > 1).Select(o => new { N = o.Name })
+        var result = db.Owners.Where(o => o.Orders.Count > 0).Select(o => new { N = o.Name })
             .Distinct().OrderByDescending(x => x.N).Take(1).ToList();
 
-        var oracle = InMemoryOracle(seed, o => o.Orders.Count > 1).Select(o => o.Name)
+        var oracle = InMemoryOracle(seed, o => o.Orders.Count > 0).Select(o => o.Name)
             .Distinct().OrderByDescending(n => n).Take(1).ToList();
 
         Assert.Equal(oracle, result.Select(r => r.N).ToList());
     }
 
     [Fact]
-    public void Count_predicate_before_projected_Distinct_Where_falls_back_to_correct_data_under_Native()
+    public void Count_predicate_before_projected_Distinct_Where_is_native()
     {
         var seed = SeedThreeOwnersAndOrders();
-        using var native = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(Count_predicate_before_projected_Distinct_Where_falls_back_to_correct_data_under_Native));
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+            nameof(Count_predicate_before_projected_Distinct_Where_is_native));
 
-        var result = native.Owners.Where(o => o.Orders.Count > 1).Select(o => new { N = o.Name })
+        var result = db.Owners.Where(o => o.Orders.Count > 0).Select(o => new { N = o.Name })
             .Distinct().Where(x => x.N != "Alice").ToList();
 
-        var oracle = InMemoryOracle(seed, o => o.Orders.Count > 1).Select(o => o.Name)
+        var oracle = InMemoryOracle(seed, o => o.Orders.Count > 0).Select(o => o.Name)
             .Distinct().Where(n => n != "Alice").OrderBy(n => n).ToList();
 
         Assert.Equal(oracle, result.Select(r => r.N).OrderBy(n => n).ToList());
     }
 
+    // Paging recorded after the count predicate runs after its $lookup and $match, ahead of the Distinct's $group.
     [Fact]
-    public void Count_predicate_before_projected_Distinct_declines_cleanly_under_NativeOnly()
+    public void Count_predicate_then_paging_before_projected_Distinct_is_native()
     {
         var seed = SeedThreeOwnersAndOrders();
         using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
-            nameof(Count_predicate_before_projected_Distinct_declines_cleanly_under_NativeOnly));
+            nameof(Count_predicate_then_paging_before_projected_Distinct_is_native));
 
-        Assert.ThrowsAny<Exception>(() =>
-            db.Owners.Where(o => o.Orders.Count > 1).Select(o => new { N = o.Name })
-                .Distinct().OrderByDescending(x => x.N).Take(1).ToList());
+        var result = db.Owners.Where(o => o.Orders.Count > 0).OrderBy(o => o.Name).Take(2)
+            .Select(o => new { o.Name }).Distinct().ToList();
+
+        var oracle = InMemoryOracle(seed, o => o.Orders.Count > 0).Select(o => o.Name).OrderBy(n => n).Take(2).ToList();
+
+        Assert.Equal(oracle, result.Select(r => r.Name).OrderBy(n => n).ToList());
+    }
+
+    [Fact]
+    public void Count_predicate_before_GroupBy_is_native()
+    {
+        var seed = SeedThreeOwnersAndOrders();
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(Count_predicate_before_GroupBy_is_native));
+
+        var result = db.Owners.Where(o => o.Orders.Count > 0).GroupBy(o => o.Name)
+            .Select(g => new { g.Key, Count = g.Count() }).ToList();
+
+        var oracle = InMemoryOracle(seed, o => o.Orders.Count > 0).GroupBy(o => o.Name)
+            .Select(g => (g.Key, Count: g.Count())).OrderBy(x => x.Key).ToList();
+
+        Assert.Equal(oracle, result.Select(r => (r.Key, r.Count)).OrderBy(x => x.Key).ToList());
+    }
+
+    // The group's first document still carries the looked-up array, which the entity shaper must ignore.
+    [Fact]
+    public void Count_predicate_before_GroupBy_First_is_native()
+    {
+        var seed = SeedThreeOwnersAndOrders();
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+            nameof(Count_predicate_before_GroupBy_First_is_native));
+
+        var result = db.Owners.Where(o => o.Orders.Count > 0).GroupBy(o => o.Name)
+            .Select(g => g.OrderBy(o => o.Id).First()).ToList();
+
+        AssertSameOwnersByName(InMemoryOracle(seed, o => o.Orders.Count > 0), result);
     }
 
     [Fact]
