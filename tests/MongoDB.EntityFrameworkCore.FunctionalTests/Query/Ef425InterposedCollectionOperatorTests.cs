@@ -172,6 +172,19 @@ public class Ef425InterposedCollectionOperatorTests(TemporaryDatabaseFixture dat
             ["", "b,b,a"]);
     }
 
+#if EF8 || EF9
+    [Fact]
+    public void Interposed_DefaultIfEmpty_declines_cleanly_in_every_mode()
+    {
+        // EF Core moves DefaultIfEmpty ahead of the Select here, so it applies to documents, which have no default.
+        var collection = Seed(nameof(Interposed_DefaultIfEmpty_declines_cleanly_in_every_mode));
+
+        AssertDeclinesCleanlyInEveryMode(
+            collection,
+            "DefaultIfEmpty",
+            q => q.Select(b => b.Posts.Select(p => p.Heading).DefaultIfEmpty().ToList()).Cast<object>());
+    }
+#else
     [Fact]
     public void Interposed_DefaultIfEmpty_is_served_natively()
     {
@@ -182,6 +195,7 @@ public class Ef425InterposedCollectionOperatorTests(TemporaryDatabaseFixture dat
         var headings = db.Entities.AsNoTracking().Select(b => b.Posts.Select(p => p.Heading).DefaultIfEmpty().ToList()).ToList();
         Assert.Equal(["<null>", "a,b,b"], headings.Select(h => string.Join(",", h.Select(v => v ?? "<null>"))).Order(StringComparer.Ordinal));
     }
+#endif
 
     [Fact]
     public void Interposed_Concat_declines_cleanly_in_every_mode()

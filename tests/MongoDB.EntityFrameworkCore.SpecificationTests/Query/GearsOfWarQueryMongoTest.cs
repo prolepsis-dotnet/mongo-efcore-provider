@@ -7966,7 +7966,7 @@ LocustLeaders.{ "$lookup" : { "from" : "LocustHighCommands", "localField" : "Hig
 
         AssertMql(
             """
-Weapons.{ "$match" : { "$expr" : { "$ifNull" : ["$IsAutomatic", false] } } }
+Weapons.{ "$match" : { "$expr" : { "$eq" : [{ "$ifNull" : ["$IsAutomatic", { "$literal" : false }] }, true] } } }
 """);
     }
 #endif
@@ -7978,7 +7978,7 @@ Weapons.{ "$match" : { "$expr" : { "$ifNull" : ["$IsAutomatic", false] } } }
 
         AssertMql(
             """
-Weapons.{ "$match" : { "$and" : [{ "AmmunitionType" : 1 }, { "$expr" : { "$ifNull" : ["$IsAutomatic", false] } }] } }
+Weapons.{ "$match" : { "$and" : [{ "AmmunitionType" : { "$eq" : 1 } }, { "$expr" : { "$eq" : [{ "$ifNull" : ["$IsAutomatic", { "$literal" : false }] }, true] } }] } }
 """);
     }
 #endif
@@ -7990,7 +7990,7 @@ Weapons.{ "$match" : { "$and" : [{ "AmmunitionType" : 1 }, { "$expr" : { "$ifNul
 
         AssertMql(
             """
-Weapons.
+Weapons.{ "$project" : { "_v" : { "$and" : [{ "$eq" : ["$AmmunitionType", 1] }, { "$eq" : [{ "$ifNull" : ["$IsAutomatic", { "$literal" : false }] }, true] }] }, "_id" : 0 } }
 """);
     }
 #endif

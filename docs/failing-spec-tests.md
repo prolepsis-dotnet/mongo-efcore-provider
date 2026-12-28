@@ -146,7 +146,6 @@ These entries appear in `// Fails:` comments without an `EF-` or `CSHARP-` refer
 | EF-X010 | Provider-specific Include error message differs from EF baseline |
 | EF-X011 | ~~Compiled query with non-query operator — wrong exception~~ — fixed by EF-233 |
 | EF-X012 | ~~`OfType` translation unsupported~~ — resolved, no remaining tags |
-| EF-X013 | MongoDB has no `$xor` operator (`Where_bitwise_xor`) |
 | EF-X014 | Server-side projection conflict with cast-to-nullable |
 | EF-X015 | Sub-second `DateTime` component translation (nanosecond/microsecond) |
 | EF-X023 | GroupJoin shapes not translated |
@@ -430,10 +429,6 @@ One incidental side effect: `NorthwindCompiledQueryMongoTest.Multiple_queries` (
 Status: no `// Fails:` tags remain in the spec tests and the formerly-failing tests pass; the text below is historical.
 Comment pattern: `// Fails: OfType translation EF-X012`.
 Affected: 2 tests in `NorthwindAggregateOperatorsQueryMongoTest.cs` (`OfType_Select`, `OfType_Select_OfType_Select`). `Queryable.OfType<T>()` is not translated; the failure surfaces as a generic `AssertTranslationFailed`.
-
-### EF-X013 — MongoDB has no `$xor` operator
-Comment pattern: `// Fails: MongoDB does not have an xor operator EF-X013`.
-Affected: 1 test (`NorthwindWhereQueryMongoTest.Where_bitwise_xor`). The provider throws `ExpressionNotSupportedException` with message `"because MongoDB does not have a boolean $xor operator"`.
 
 ### EF-X014 — Server-side projection conflict with cast-to-nullable
 Comment pattern: `// Fails: Server-side projection conflict with cast-to-nullable EF-X014`.

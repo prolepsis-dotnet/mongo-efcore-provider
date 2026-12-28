@@ -2207,11 +2207,12 @@ Customers.{ "$match" : { "$and" : [{ "_id" : { "$eq" : "ALFKI" } }, { "_id" : { 
 
     public override async Task Where_bitwise_xor(bool async)
     {
-        // Fails: MongoDB does not have an xor operator EF-X013
-        await AssertTranslationFailed(() =>
-            base.Where_bitwise_xor(async));
+        await base.Where_bitwise_xor(async);
 
-        AssertMql();
+        AssertMql(
+            """
+Customers.{ "$match" : { "$expr" : { "$ne" : [{ "$eq" : ["$_id", { "$literal" : "ALFKI" }] }, true] } } }
+""");
     }
 
 #endif
