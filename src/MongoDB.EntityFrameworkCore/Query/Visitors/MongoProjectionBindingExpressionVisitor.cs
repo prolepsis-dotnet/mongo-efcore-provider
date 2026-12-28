@@ -1923,7 +1923,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
     /// eager embedded navigation (recursively), as nav-expansion builds it for a whole owned entity; without them a
     /// nested owned collection would never be populated. Those declared on derived types are included too, as nav-expansion does.
     /// </summary>
-    private static Expression CreateElementShaperWithOwnedIncludes(IEntityType elementType, EntityProjectionExpression elementProjection)
+    internal static Expression CreateElementShaperWithOwnedIncludes(IEntityType elementType, EntityProjectionExpression elementProjection)
     {
         Expression shaper = CreateNullableEntityShaper(elementType, elementProjection);
         foreach (var nested in elementType.GetNavigations().Concat(elementType.GetDerivedNavigations())

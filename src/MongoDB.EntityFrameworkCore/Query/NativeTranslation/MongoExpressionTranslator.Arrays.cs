@@ -127,9 +127,10 @@ internal sealed partial class MongoExpressionTranslator
     /// A list made of a group's elements, as a member of the grouped result. Its elements are read back one by one, through the serializer they are
     /// stored with or as the members of what they are made into.
     /// </summary>
-    internal bool TryTranslateGroupList(Expression leaf, [NotNullWhen(true)] out MongoArrayExpression? list)
+    internal bool TryTranslateGroupList(Expression leaf, IEntityType? entityType, [NotNullWhen(true)] out MongoArrayExpression? list)
         => TryTranslateArray(leaf, out list)
-           && list.Element is { Serializer: not null } or { Construction: not null }
+           && (list.Element is { Serializer: not null } or { Construction: not null }
+               || entityType is not null && list.Element.Construction is null && list.Element.StructuralType == entityType)
            && list.Element.ClrType == leaf.Type.TryGetEnumerableElementType()
            && MongoAggregationExpressionRenderer.CanRender(list);
 
