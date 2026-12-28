@@ -30,13 +30,15 @@ namespace MongoDB.EntityFrameworkCore.Query.Visitors;
 /// Replaces the key of an owned entity, which its document doesn't store. For an owned reference it is the key of the owner:
 /// <c>o.Address.OrderId</c> becomes <c>o.Id</c>. For an element of an owned collection it is that and the element's position, so a query for
 /// one element, <c>orders.SelectMany(o => o.Lines).Where(l => l.OrderId == 1 &amp;&amp; l.Id == 2)</c>, reads the second element of the array.
-/// The collection can also be below an owned reference, <c>o.Shipping.Lines</c>.
+/// The collection can also be below an owned reference, <c>o.Shipping.Lines</c>, or inside an element, and the key of an entity below an element
+/// is a copy of the element's, so <c>l.Product.LineId</c> is a position too.
 /// </summary>
 /// <remarks>
 /// EF Core reads an owned entity by that key in <c>Reload</c> and <c>GetDatabaseValues</c>. An owned entity that isn't there has no key, so
 /// a comparison also tests that it is there. Otherwise an owner without an address would match, and EF Core would take the address for
-/// one whose values are all null. A key compared with a parameter that is null throws when the query runs. Runs after navigation expansion, which has moved everything onto the root entity. What is not rewritten
-/// here, such as a collection inside a collection, is still refused (<c>UnstoredOwnedKeyRefusal</c>).
+/// one whose values are all null. A key compared with a parameter that is null throws when the query runs. Runs after navigation expansion, which
+/// has moved everything onto the root entity. What is not rewritten here, such as an element without its position, is still refused
+/// (<c>UnstoredOwnedKeyRefusal</c>).
 /// </remarks>
 internal sealed class OwnedKeyRewritingVisitor : ExpressionVisitor
 {
@@ -215,14 +217,14 @@ internal sealed class OwnedKeyRewritingVisitor : ExpressionVisitor
         if (TryGetPath(owned, out var row, out var names) && _present.TryGetValue(row, out var present) && present.Contains(string.Join(".", names)))
             return ownerKey.ConvertIfRequired(node.Type);
 
-        return KeyOrNull(ownerKey, owned, node.Type);
+        return KeyOrNull(ownerKey, IsThere(owned), node.Type);
     }
 
-    private static Expression KeyOrNull(Expression ownerKey, Expression owned, Type type)
+    private static Expression KeyOrNull(Expression ownerKey, Expression isThere, Type type)
     {
         var nullableType = type.IsValueType ? type.MakeNullable() : type;
         var key = Expression.Condition(
-            IsThere(owned), ownerKey.ConvertIfRequired(nullableType), Expression.Constant(null, nullableType));
+            isThere, ownerKey.ConvertIfRequired(nullableType), Expression.Constant(null, nullableType));
 
         return key.ConvertIfRequired(type);
     }
@@ -343,92 +345,91 @@ internal sealed class OwnedKeyRewritingVisitor : ExpressionVisitor
     /// <summary>
     /// Rewrites <c>owners.SelectMany(o => o.Lines, ..).Where(ti => [key of ti.Inner]).Select(ti => [values of ti.Inner])</c> to
     /// <c>owners.Where(o => o.Id == .. &amp;&amp; o.Lines.Count() >= position).Select(o => [values of o.Lines.ElementAt(position - 1)])</c>.
+    /// What is read can also be below the element, <c>ti.Inner.Product</c>, and there can be a list in a list, each with its position.
     /// </summary>
     private MethodCallExpression? TryRewriteElementQuery(MethodCallExpression node)
     {
         if (!IsQueryable(node, nameof(Queryable.Select))
             || node.Arguments[0] is not MethodCallExpression where || !IsQueryable(where, nameof(Queryable.Where))
-            || where.Arguments[0] is not MethodCallExpression { Arguments.Count: 3 } selectMany
-            || !IsQueryable(selectMany, nameof(Queryable.SelectMany))
-            || FindRowType(selectMany.Arguments[0]) is not { } ownerType)
+            || UnwoundLists.Find(where.Arguments[0]) is not { } lists)
         {
             return null;
         }
 
-        var collectionSelector = selectMany.Arguments[1].UnwrapLambdaFromQuote();
-        var owner = collectionSelector.Parameters[0];
-        var array = collectionSelector.Body;
-        while (array is MethodCallExpression { Method.Name: nameof(Queryable.AsQueryable), Arguments: [var inner] })
-            array = inner;
-
-        // o.Lines, or o.Shipping.Lines
-        if (!TryGetPath(array, out var row, out var names)
-            || row != owner
-            || FindOwnedType(ownerType, names.SkipLast(1))?.FindNavigation(names[^1]) is not { IsCollection: true } navigation
-            || !navigation.IsEmbedded())
-        {
-            return null;
-        }
-
+        // Every list has one position, or there would be more than one row.
         var predicate = where.Arguments[1].UnwrapLambdaFromQuote();
-        var conjuncts = predicate.Body.FlattenAndAlso();
-        var positions = conjuncts.Select(c => FindPosition(c, predicate.Parameters[0], navigation.TargetEntityType)).OfType<Expression>().ToList();
-        if (positions is not [var position])
+        var positions = new Expression?[lists.Count];
+        var conditions = new List<Expression>();
+        var positioned = new List<Expression>();
+        foreach (var conjunct in predicate.Body.FlattenAndAlso())
+        {
+            if (FindPosition(conjunct, predicate.Parameters[0], lists) is not { } found)
+            {
+                conditions.Add(conjunct);
+                continue;
+            }
+
+            if (positions[found.List] is not null)
+                return null;
+
+            positions[found.List] = found.Value;
+            positioned.Add(found.Owned);
+        }
+
+        if (positions.Contains(null))
             return null;
 
-        var exists = RegisterParameter("position", Expression.GreaterThan(position, Expression.Constant(0)));
-        var index = RegisterParameter("position", Expression.Subtract(position, Expression.Constant(1)));
-        var elementReader = new ElementReader(this, navigation.TargetEntityType, owner, array, position, index);
+        var elements = new Expression[lists.Count];
+        var onlyElements = new Expression[lists.Count];
+        var exist = new List<Expression>();
+        for (var i = 0; i < lists.Count; i++)
+        {
+            var exists = RegisterParameter("position", Expression.GreaterThan(positions[i]!, Expression.Constant(0)));
+            var index = RegisterParameter("position", Expression.Subtract(positions[i]!, Expression.Constant(1)));
+            var array = lists.ReadArray(i, elements);
+            var elementType = lists.GetElementType(i).ClrType;
+            elements[i] = Expression.Call(typeof(Enumerable), nameof(Enumerable.ElementAt), [elementType], array, index);
+            onlyElements[i] = Expression.Call(
+                typeof(Enumerable), nameof(Enumerable.Take), [elementType],
+                Expression.Call(typeof(Enumerable), nameof(Enumerable.Skip), [elementType], array, index), Expression.Constant(1));
+            exist.Add(exists);
+            exist.Add(Expression.GreaterThan(Expression.Call(typeof(Enumerable), nameof(Enumerable.Count), [elementType], array), index));
+        }
 
-        var condition = conjuncts
-            .Where(c => FindPosition(c, predicate.Parameters[0], navigation.TargetEntityType) is null)
-            .Select(c => elementReader.Read(c, predicate.Parameters[0]))
-            .Append(exists)
-            .Append(
-                Expression.GreaterThan(
-                    Expression.Call(typeof(Enumerable), nameof(Enumerable.Count), [navigation.TargetEntityType.ClrType], array), index))
-            .Aggregate(Expression.AndAlso);
-
+        var elementReader = new ElementReader(this, lists, elements, onlyElements, positions!);
+        var condition = elementReader.ReadConditions(conditions, positioned, exist, predicate.Parameters[0]);
         var selector = node.Arguments[1].UnwrapLambdaFromQuote();
         var body = elementReader.Read(selector.Body, selector.Parameters[0]);
         if (elementReader.Failed)
             return null;
 
         return Expression.Call(
-            QueryableMethods.Select.MakeGenericMethod(owner.Type, body.Type),
+            QueryableMethods.Select.MakeGenericMethod(lists.Owner.Type, body.Type),
             Expression.Call(
-                QueryableMethods.Where.MakeGenericMethod(owner.Type),
-                selectMany.Arguments[0],
-                Expression.Quote(Expression.Lambda(condition, owner))),
-            Expression.Quote(Expression.Lambda(body, owner)));
+                QueryableMethods.Where.MakeGenericMethod(lists.Owner.Type),
+                lists.Source,
+                Expression.Quote(Expression.Lambda(condition, lists.Owner))),
+            Expression.Quote(Expression.Lambda(body, lists.Owner)));
     }
 
     private static bool IsQueryable(MethodCallExpression call, string name)
         => call.Method.DeclaringType == typeof(Queryable) && call.Method.Name == name;
 
-    // The value that a condition compares the position of the element with.
-    private static Expression? FindPosition(Expression condition, ParameterExpression row, IEntityType elementType)
+    // The value that a condition compares the position in one of the lists with, and the entity whose key that position is part of.
+    private static (int List, Expression Value, Expression Owned)? FindPosition(Expression condition, ParameterExpression row, UnwoundLists lists)
     {
         if (condition is not BinaryExpression { NodeType: ExpressionType.Equal } equal)
             return null;
 
-        return IsPosition(equal.Left) && IsValue(equal.Right) ? equal.Right
-            : IsPosition(equal.Right) && IsValue(equal.Left) ? equal.Left
-            : null;
+        return Find(equal.Left, equal.Right) ?? Find(equal.Right, equal.Left);
 
-        bool IsPosition(Expression side)
+        (int, Expression, Expression)? Find(Expression side, Expression value)
             => side.Type == typeof(int)
-               && side.TryGetMemberOrEFProperty(out var receiver, out var name)
-               && IsElement(receiver, row)
-               && elementType.FindProperty(name) is { } property
-               && property.IsOwnedTypeOrdinalKey();
-
-        static bool IsValue(Expression side)
-            => side is ConstantExpression || NativeQueryParameter.TryGetQueryParameterName(side, out _);
+               && (value is ConstantExpression || NativeQueryParameter.TryGetQueryParameterName(value, out _))
+               && lists.FindKey(side, row, lists.Count) is { List: { } list } key
+                ? (list, value, key.Owned)
+                : null;
     }
-
-    private static bool IsElement(Expression expression, ParameterExpression row)
-        => expression.RemoveConvert() is MemberExpression { Member.Name: "Inner", Expression: { } instance } && instance == row;
 
     private Expression RegisterParameter(string kind, Expression value)
         => _queryCompilationContext.RegisterRuntimeParameter(
@@ -438,16 +439,193 @@ internal sealed class OwnedKeyRewritingVisitor : ExpressionVisitor
                 QueryCompilationContext.QueryContextParameter));
 
     /// <summary>
-    /// Replaces what is read from the element of the unwound collection with a read from the array of the owner.
+    /// The owned lists that a chain of <c>SelectMany</c> calls over the root collection unwinds, in the order of the calls.
+    /// </summary>
+    private sealed class UnwoundLists
+    {
+        // Stands for the owner where the index of a list is expected.
+        private const int OwnerIndex = -1;
+
+        private readonly IEntityType _ownerType;
+        private readonly List<UnwoundList> _lists = [];
+
+        private UnwoundLists(Expression source, IEntityType ownerType, ParameterExpression owner)
+        {
+            Source = source;
+            _ownerType = ownerType;
+            Owner = owner;
+        }
+
+        /// <summary>The query for the owners.</summary>
+        public Expression Source { get; }
+
+        public ParameterExpression Owner { get; }
+
+        public int Count => _lists.Count;
+
+        public IEntityType GetElementType(int list) => _lists[list].ElementType;
+
+        public static UnwoundLists? Find(Expression source)
+        {
+            var selectors = new List<LambdaExpression>();
+            while (source is MethodCallExpression { Arguments.Count: 3 } selectMany && IsQueryable(selectMany, nameof(Queryable.SelectMany)))
+            {
+                selectors.Insert(0, selectMany.Arguments[1].UnwrapLambdaFromQuote());
+                source = selectMany.Arguments[0];
+            }
+
+            if (selectors.Count == 0 || FindRowType(source) is not { } ownerType)
+                return null;
+
+            var lists = new UnwoundLists(source, ownerType, selectors[0].Parameters[0]);
+            foreach (var selector in selectors)
+            {
+                var array = selector.Body;
+                while (array is MethodCallExpression { Method.Name: nameof(Queryable.AsQueryable), Arguments: [var inner] })
+                    array = inner;
+
+                // o.Lines, o.Shipping.Lines, or ti.Inner.Parts
+                if (lists.Locate(array, selector.Parameters[0], lists.Count) is not { Names.Count: > 0 } place
+                    || FindOwnedType(lists.GetTypeAt(place.List), place.Names.SkipLast(1))?.FindNavigation(place.Names[^1])
+                        is not { IsCollection: true } navigation
+                    || !navigation.IsEmbedded())
+                {
+                    return null;
+                }
+
+                lists._lists.Add(new UnwoundList(navigation.TargetEntityType, array, place));
+            }
+
+            return lists;
+        }
+
+        /// <summary>The list as it is read from the owner, given the elements of the lists before it.</summary>
+        public Expression ReadArray(int list, Expression[] elements)
+            => ReadFromOwner(_lists[list].Array, _lists[list].Place, elements);
+
+        public Expression ReadFromOwner(Expression expression, Place place, Expression[] elements)
+            => ReplacingExpressionVisitor.Replace(place.Start, place.List == OwnerIndex ? Owner : elements[place.List], expression);
+
+        /// <summary>
+        /// Which part of the row <paramref name="expression"/> reads, and the members read from it. The row of a lambda after
+        /// <paramref name="unwound"/> calls of <c>SelectMany</c> has the element of the last one as <c>Inner</c> and the row before it as <c>Outer</c>.
+        /// </summary>
+        public Place? Locate(Expression expression, ParameterExpression row, int unwound)
+        {
+            var names = new List<string>();
+            expression = expression.RemoveConvert();
+            while (expression != row && !IsTransparentIdentifierAccess(expression))
+            {
+                if (!expression.TryGetMemberOrEFProperty(out var receiver, out var name))
+                    return null;
+
+                names.Insert(0, name);
+                expression = receiver.RemoveConvert();
+            }
+
+            var hops = new Stack<string>();
+            var current = expression;
+            while (current is MemberExpression { Expression: { } instance } member && IsTransparentIdentifierAccess(member))
+            {
+                hops.Push(member.Member.Name);
+                current = instance;
+            }
+
+            if (current != row)
+                return null;
+
+            while (hops.TryPop(out var hop))
+            {
+                unwound--;
+                if (hop == "Inner")
+                    return hops.Count == 0 && unwound >= 0 ? new Place(unwound, names, expression) : null;
+            }
+
+            return unwound == 0 ? new Place(OwnerIndex, names, expression) : null;
+        }
+
+        /// <summary>
+        /// What the unstored key read by <paramref name="node"/> is: the position in one of the lists, or the stored key of the owner.
+        /// </summary>
+        public Key? FindKey(Expression node, ParameterExpression row, int unwound)
+        {
+            // An owned entity of the owner itself has no position. OwnedKeyRewritingVisitor replaces its key after this.
+            if (!node.TryGetMemberOrEFProperty(out var receiver, out var name)
+                || Locate(receiver, row, unwound) is not { List: not OwnerIndex } place
+                || FindOwnedType(GetTypeAt(place.List), place.Names)?.FindProperty(name) is not { } key)
+            {
+                return null;
+            }
+
+            // The key of an owned entity is a copy of the key of the entity above it, and for an element also has its position.
+            while (key.IsOwnedTypeKey() && key.GetElementName().Length == 0)
+            {
+                if (key.IsOwnedTypeOrdinalKey())
+                {
+                    var list = place.List;
+                    while (list != OwnerIndex && _lists[list].ElementType != key.DeclaringType)
+                        list = _lists[list].Place.List;
+
+                    return list == OwnerIndex ? null : new Key(list, null, receiver.RemoveConvert(), place);
+                }
+
+                if (key.FindFirstPrincipal() is not { } principal || principal == key)
+                    return null;
+
+                key = principal;
+                if (key.DeclaringType is IEntityType declaringType && declaringType.IsDocumentRoot())
+                    return CanReadAs(key, node.Type) ? new Key(null, key, receiver.RemoveConvert(), place) : null;
+            }
+
+            return null;
+        }
+
+        private IEntityType GetTypeAt(int list)
+            => list == OwnerIndex ? _ownerType : _lists[list].ElementType;
+
+        private static bool IsTransparentIdentifierAccess(Expression expression)
+            => expression is MemberExpression member && member.IsTransparentIdentifierOuterOrInnerAccess();
+
+        private sealed record UnwoundList(IEntityType ElementType, Expression Array, Place Place);
+    }
+
+    /// <summary>
+    /// A part of a row: <paramref name="Start"/> is the element of a list, or the owner, and <paramref name="Names"/> are the members read from it.
+    /// </summary>
+    private sealed record Place(int List, List<string> Names, Expression Start);
+
+    /// <summary>
+    /// The unstored key of <paramref name="Owned"/>: the position in <paramref name="List"/>, or <paramref name="OwnerKey"/>.
+    /// </summary>
+    private sealed record Key(int? List, IProperty? OwnerKey, Expression Owned, Place Place);
+
+    /// <summary>
+    /// Replaces what is read from the elements of the unwound lists with a read from the arrays of the owner.
     /// </summary>
     private sealed class ElementReader(
-        OwnedKeyRewritingVisitor visitor, IEntityType elementType, ParameterExpression owner, Expression array, Expression position, Expression index)
+        OwnedKeyRewritingVisitor visitor, UnwoundLists lists, Expression[] elements, Expression[] onlyElements, Expression[] positions)
         : ExpressionVisitor
     {
+        // The owned references below an element that the conditions have found to be there. The element itself is there, so it has a key.
+        private readonly Dictionary<string, Expression> _present = [];
         private ParameterExpression _row = null!;
 
         /// <summary>Whether something is read that can't be replaced.</summary>
         public bool Failed { get; private set; }
+
+        /// <summary>
+        /// The conditions of the query, that the elements exist, and that the references whose key was compared are there.
+        /// </summary>
+        public Expression ReadConditions(
+            IEnumerable<Expression> conditions, IEnumerable<Expression> positioned, IEnumerable<Expression> exist, ParameterExpression row)
+        {
+            _row = row;
+            var read = conditions.Select(ReadCondition).ToList();
+            foreach (var owned in positioned)
+                AddPresent(owned);
+
+            return read.Concat(exist).Concat(_present.Values).Aggregate(Expression.AndAlso);
+        }
 
         public Expression Read(Expression expression, ParameterExpression row)
         {
@@ -455,69 +633,124 @@ internal sealed class OwnedKeyRewritingVisitor : ExpressionVisitor
             return Visit(expression);
         }
 
+        private Expression ReadCondition(Expression condition)
+        {
+            Key? key = null;
+            if (visitor.TryMatchKeyComparison(condition, side => ReadKey(side, out key)) is not { IsEqual: true, Value: { } value } comparison
+                || MayHaveNoValue(value))
+            {
+                return Visit(condition);
+            }
+
+            AddPresent(key!.Owned);
+            return AreEqual(comparison.Key, Visit(value));
+        }
+
+        private void AddPresent(Expression owned)
+        {
+            var place = lists.Locate(owned, _row, lists.Count)!;
+            if (place.Names.Count > 0)
+                _present.TryAdd(GetPath(place), IsThere(owned, place));
+        }
+
+        // The translator can't compare o.Lines.ElementAt(index).Product with null, so: o.Lines.Skip(index).Take(1).Any(e => e.Product != null)
+        private MethodCallExpression IsThere(Expression owned, Place place)
+        {
+            var element = Expression.Parameter(lists.GetElementType(place.List).ClrType, "e");
+            return Expression.Call(
+                typeof(Enumerable), nameof(Enumerable.Any), [element.Type], onlyElements[place.List],
+                Expression.Lambda(
+                    OwnedKeyRewritingVisitor.IsThere(ReplacingExpressionVisitor.Replace(place.Start, element, owned)), element));
+        }
+
+        private bool IsAlwaysThere(Place place)
+            => place.Names.Count == 0 || _present.ContainsKey(GetPath(place));
+
+        private static string GetPath(Place place)
+            => place.List + "." + string.Join(".", place.Names);
+
         [return: NotNullIfNotNull(nameof(node))]
         public override Expression? Visit(Expression? node)
         {
             if (node is null)
                 return node;
 
-            // The element is there, so it has a key.
-            if (visitor.TryMatchKeyComparison(node, FindOwnerKey) is { } comparison)
+            Key? key = null;
+            if (visitor.TryMatchKeyComparison(node, side => ReadKey(side, out key)) is { } comparison)
             {
+                var there = IsAlwaysThere(key!.Place) ? null : IsThere(key.Owned, key.Place);
                 if (comparison.Value is null)
-                    return Expression.Constant(!comparison.IsEqual);
+                    return there is null ? Expression.Constant(!comparison.IsEqual) : comparison.IsEqual ? Expression.Not(there) : there;
 
+                // A missing entity has no key, which would equal a value that is null.
+                Failed |= there is not null && MayHaveNoValue(comparison.Value);
                 var equal = AreEqual(comparison.Key, Visit(comparison.Value));
+                if (there is not null)
+                    equal = Expression.AndAlso(equal, there);
+
                 return comparison.IsEqual ? equal : Expression.Not(equal);
             }
 
-            if (!node.TryGetMemberOrEFProperty(out var receiver, out var name))
+            if (ReadKey(node, out key) is { } read)
+            {
+                return IsAlwaysThere(key!.Place)
+                    ? read.ConvertIfRequired(node.Type)
+                    : KeyOrNull(read, IsThere(key.Owned, key.Place), node.Type);
+            }
+
+            // A member of a key, l.Product.LineId.HasValue, is read from what replaces the key.
+            if (!node.TryGetMemberOrEFProperty(out var receiver, out _)
+                || ReadsUnstoredKeyInside(receiver)
+                || lists.Locate(node, _row, lists.Count) is not { } place)
+            {
                 return base.Visit(node);
-
-            if (receiver == _row && name == "Outer")
-                return owner;
-
-            var names = new List<string> { name };
-            var current = receiver.RemoveConvert();
-            while (!IsElement(current, _row))
-            {
-                if (!current.TryGetMemberOrEFProperty(out var next, out var hop))
-                    return base.Visit(node);
-
-                names.Add(hop);
-                current = next.RemoveConvert();
             }
 
-            if (names.Count == 1 && elementType.FindProperty(name) is { } property && property.IsOwnedTypeKey()
-                && property.GetElementName().Length == 0)
-            {
-                if (property.IsOwnedTypeOrdinalKey())
-                    return position;
-
-                if (FindOwnerKey(node) is { } ownerKey)
-                    return ownerKey.ConvertIfRequired(node.Type);
-
-                Failed = true;
-                return node;
-            }
-
-            // o.Lines.ElementAt(index).Product.Name
-            return ReplacingExpressionVisitor.Replace(
-                current, Expression.Call(typeof(Enumerable), nameof(Enumerable.ElementAt), [elementType.ClrType], array, index), node);
+            // o.Lines.ElementAt(index).Product.Name; an element as a whole can't be read.
+            Failed |= place is { List: >= 0, Names.Count: 0 } || ReadsUnstoredKey(node);
+            return lists.ReadFromOwner(node, place, elements);
         }
 
-        private Expression? FindOwnerKey(Expression node)
+        // The key of another entity that may be missing is null too.
+        private bool MayHaveNoValue(Expression value)
+            => CanBeNull(value) || lists.FindKey(value.RemoveConvert(), _row, lists.Count) is { Place.Names.Count: > 0 };
+
+        private bool ReadsUnstoredKeyInside(Expression? node)
+        {
+            while (node is not null)
+            {
+                node = node.RemoveConvert();
+                if (ReadsUnstoredKey(node))
+                    return true;
+
+                node = node.TryGetMemberOrEFProperty(out var receiver, out _) ? receiver : null;
+            }
+
+            return false;
+        }
+
+        // Whether the key of an element, or of an entity below it, is read.
+        private bool ReadsUnstoredKey(Expression node)
             => node.TryGetMemberOrEFProperty(out var receiver, out var name)
-               && IsElement(receiver, _row)
-               && elementType.FindProperty(name) is { } key
-               && FindStoredKey(key) is { } storedKey
-               && CanReadAs(storedKey, node.Type)
-                ? ReadKey(owner, storedKey)
-                : null;
+               && lists.Locate(receiver, _row, lists.Count) is { List: >= 0 } place
+               && FindOwnedType(lists.GetElementType(place.List), place.Names)?.FindProperty(name) is { } property
+               && property.IsOwnedTypeKey()
+               && property.GetElementName().Length == 0;
+
+        private Expression? ReadKey(Expression node, out Key? key)
+        {
+            key = lists.FindKey(node, _row, lists.Count);
+            return key switch
+            {
+                { List: { } list } => positions[list],
+                { OwnerKey: { } ownerKey } => OwnedKeyRewritingVisitor.ReadKey(lists.Owner, ownerKey),
+                _ => null
+            };
+        }
 
         protected override Expression VisitParameter(ParameterExpression node)
         {
-            // The element, or the row, as a whole.
+            // The row as a whole.
             Failed |= node == _row;
             return node;
         }
