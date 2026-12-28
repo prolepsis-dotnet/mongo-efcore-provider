@@ -83,7 +83,7 @@ internal sealed class OwnedDistinctRewriter(MongoQueryCompilationContext compila
 
         if (TryRewrite(node.Arguments[0]) is not var (rows, values))
         {
-            return node.Arguments.Skip(1).Any(argument => TryRewrite(argument) is not null)
+            return node.Arguments.Skip(1).Any(argument => HasDistinct(argument) && TryRewrite(argument) is not null)
                 ? throw Refuse($"'{node.Method.Name}' can't take the result of a 'Distinct' over whole owned objects.")
                 : base.VisitMethodCall(node);
         }
@@ -103,11 +103,18 @@ internal sealed class OwnedDistinctRewriter(MongoQueryCompilationContext compila
         }
 
         // Any other lambda, and the other sequence of a join or a set operation, is about the rows of the Select. The translator would look up their
-        // members in the entity that is below it.
-        return node.Arguments.Skip(1).Any(argument => argument.NodeType == ExpressionType.Quote || typeof(IQueryable).IsAssignableFrom(argument.Type))
-            ? throw Refuse($"'{node.Method.Name}' can't follow a 'Distinct' over whole owned objects.")
-            : base.VisitMethodCall(node);
+        // members in the entity that is below it. Without a Distinct the query stays as it was written.
+        return !node.Arguments.Skip(1).Any(argument => argument.NodeType == ExpressionType.Quote || typeof(IQueryable).IsAssignableFrom(argument.Type))
+            ? base.VisitMethodCall(node)
+            : HasDistinct(node.Arguments[0])
+                ? throw Refuse($"'{node.Method.Name}' can't follow a 'Distinct' over whole owned objects.")
+                : node;
     }
+
+    private static bool HasDistinct(Expression query)
+        => query is MethodCallExpression call
+           && (IsMethod(call, QueryableMethods.Distinct)
+               || call.Arguments.Any(argument => typeof(IQueryable).IsAssignableFrom(argument.Type) && HasDistinct(argument)));
 
     private NativeTranslationNotSupportedException Refuse(string reason)
         => QueryRefusal.Create(compilationContext.OriginalExpression, reason, compilationContext.QueryProvider);
@@ -131,6 +138,11 @@ internal sealed class OwnedDistinctRewriter(MongoQueryCompilationContext compila
         }
 
         var definition = call.Method.GetGenericMethodDefinition();
+        if (definition == QueryableMethods.Concat || definition == QueryableMethods.Union)
+        {
+            return TryRewriteSetOperation(call.Arguments[0], call.Arguments[1], definition);
+        }
+
         if (call.Arguments.Count == 0 || TryRewrite(call.Arguments[0]) is not var (source, selector))
         {
             return definition == QueryableMethods.Distinct ? TryRewriteFirstDistinct(call.Arguments[0]) : null;
@@ -161,6 +173,27 @@ internal sealed class OwnedDistinctRewriter(MongoQueryCompilationContext compila
 
     // A Distinct over `rows`, if they are a Select of owned objects.
     private (Expression Source, LambdaExpression Selector)? TryRewriteFirstDistinct(Expression rows)
+        => TryGetOwnedRows(rows) is var (source, values) ? (CreateDistinctBy(source, values), values) : null;
+
+    // `A.Select(s).Concat(B.Select(s))` is `A.Concat(B).Select(s)`, and a Union is a Concat with a Distinct after it. Both sides must be made the same way from
+    // entities of one type. Any other set operation is left as it is.
+    private (Expression Source, LambdaExpression Selector)? TryRewriteSetOperation(Expression first, Expression second, MethodInfo definition)
+    {
+        if ((TryRewrite(first) ?? TryGetOwnedRows(first)) is not var (source1, selector1)
+            || (TryRewrite(second) ?? TryGetOwnedRows(second)) is not var (source2, selector2)
+            || HasSelectMany(source1)
+            || HasSelectMany(source2)
+            || !ExpressionEqualityComparer.Instance.Equals(selector1, selector2))
+        {
+            return null;
+        }
+
+        var source = Expression.Call(QueryableMethods.Concat.MakeGenericMethod(selector1.Parameters[0].Type), source1, source2);
+        return (definition == QueryableMethods.Union ? CreateDistinctBy(source, selector1) : source, selector1);
+    }
+
+    // `rows` as a selector over documents, if they are a Select of owned objects.
+    private (Expression Source, LambdaExpression Selector)? TryGetOwnedRows(Expression rows)
     {
         if (rows is not MethodCallExpression select
             || !IsMethod(select, QueryableMethods.Select)
@@ -176,7 +209,7 @@ internal sealed class OwnedDistinctRewriter(MongoQueryCompilationContext compila
             (source, values) = (CreateSelect(source, entity), valuesOfEntity);
         }
 
-        return (CreateDistinctBy(source, values), values);
+        return (source, values);
     }
 
     // The rows of a SelectMany repeat the entity it started from, and can't be made that entity again.

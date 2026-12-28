@@ -55,7 +55,7 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
     public static TheoryData<string> Cases => [.. Shapes.Keys];
 
     // Each shape gives the text of its rows; `distinct` applies Distinct where the shape does, or returns the rows as they are.
-    private static readonly Dictionary<string, Func<IQueryable<Order>, bool, IEnumerable<string>>> Shapes = new()
+    private static readonly Dictionary<string, Func<IQueryable<Order>, Operator, IEnumerable<string>>> Shapes = new()
     {
         ["owned"] = (q, d) => Rows(q.Select(o => o.Address), d, Text),
         ["owned, required"] = (q, d) => Rows(q.Select(o => o.Home), d, Text),
@@ -98,16 +98,42 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
 
     private static string Suffix => "s";
 
-    private static IEnumerable<string> Rows<T>(IQueryable<T> rows, bool distinct, Func<T, string> text)
-        => (distinct ? rows.Distinct() : rows).AsEnumerable().Select(text).ToList();
+    public enum Operator { None, Distinct, Concat, Union }
+
+    private static IEnumerable<string> Rows<T>(IQueryable<T> rows, Operator applied, Func<T, string> text)
+        => (applied switch
+        {
+            Operator.Distinct => rows.Distinct(),
+            Operator.Concat => rows.Concat(rows),
+            Operator.Union => rows.Union(rows),
+            _ => rows
+        }).AsEnumerable().Select(text).ToList();
+
+    [Theory, MemberData(nameof(Cases))]
+    public void Concat_gives_the_rows_of_both_sides(string shape)
+    {
+        using var db = Create();
+
+        var all = Shapes[shape](db.Orders.AsNoTracking(), Operator.None).ToList();
+        Assert.Equal(all.Concat(all).Order(), Shapes[shape](db.Orders.AsNoTracking(), Operator.Concat).Order());
+    }
+
+    [Theory, MemberData(nameof(Cases))]
+    public void Union_gives_objects_with_equal_contents_once(string shape)
+    {
+        using var db = Create();
+
+        var all = Shapes[shape](db.Orders.AsNoTracking(), Operator.None).ToList();
+        Assert.Equal(all.Distinct().Order(), Shapes[shape](db.Orders.AsNoTracking(), Operator.Union).Order());
+    }
 
     [Theory, MemberData(nameof(Cases))]
     public void Objects_with_equal_contents_are_one_row(string shape)
     {
         using var db = Create();
 
-        var all = Shapes[shape](db.Orders.AsNoTracking(), false).ToList();
-        Assert.Equal(all.Distinct().Order(), Shapes[shape](db.Orders.AsNoTracking(), true).Order());
+        var all = Shapes[shape](db.Orders.AsNoTracking(), Operator.None).ToList();
+        Assert.Equal(all.Distinct().Order(), Shapes[shape](db.Orders.AsNoTracking(), Operator.Distinct).Order());
         Assert.NotEmpty(all);
     }
 
