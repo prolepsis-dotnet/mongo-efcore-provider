@@ -250,6 +250,7 @@ Scope, joins, grouping:
   document form) and returns `default` for a row whose reference is absent, which `QueryingEnumerable` skips (`isDropped`). The lowerer keeps
   the server `$match` + `$set` when any stage after the first such lookup is not a further lookup/unwind (paging, sort or `Where` over
   the join, set operations, a count), because those depend on the dropped rows. Dropped rows must record no tracking.
+  A `Distinct` of the outer entity removes the joined document from the rows, so the shaper must not look for it (`IsRemovedByDistinct`, #439).
 - **ThenInclude off a reference Include is streamed** (`IsStreamableThenIncludeLookup`, `LookupReferencePlan.AtRoot`). A further reference is a
   `$lookup` of its own at the document's ROOT (`_lookup_Customer`, `localField` `_lookup_Order.CustomerID`), so the root fill loop reads it and
   the parent target's materializer uses it. A collection is an array INSIDE its parent's document (`_lookup_Customer._lookup_Notes`) and is

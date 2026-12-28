@@ -809,11 +809,12 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
                 // A reference a document must have (a required navigation to a collection the lookup matches by `_id`): the reader drops a row
                 // whose lookup found nothing, so the pipeline need not filter on the server (see MongoUnwindStage.ClientFiltered).
                 // A ThenInclude reads its parent's lookup, which the cursor must then see unwound by the server: it filters nothing itself.
+                // Nor can it look for a document that a Distinct has removed from the rows: it would drop them all (#439).
                 var referenceAliases = GetStreamingReferenceAliases(mongoQueryExpression);
                 var requiredReferences = referenceAliases.Keys.Any(key => key.ParentAlias != null)
                     ? []
                     : mongoQueryExpression.GetStreamingReferenceLookups()
-                        .Where(lookup => lookup.CanBeFilteredOnClient)
+                        .Where(lookup => lookup.CanBeFilteredOnClient && !mongoQueryExpression.Select.IsRemovedByDistinct(lookup))
                         .Select(lookup => lookup.Navigation!)
                         .ToList();
                 var rewriter = new MongoStreamingEntityMaterializerRewriter(
