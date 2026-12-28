@@ -81,6 +81,9 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
 #if EF8 || EF9
         query = new ComplexMemberIncludeRemover().Visit(query);
 #endif
+        // The driver has no DistinctBy.
+        if (QueryCompilationContext is MongoQueryCompilationContext { QueryProvider: not Infrastructure.MongoQueryProvider.DriverLinq } context)
+            query = new OwnedDistinctRewriter(context).Visit(query);
         query = OwnedKeyRewritingVisitor.Rewrite(query, QueryCompilationContext);
         query = VectorSearchReplacer.ReplaceVectorSearchCalls(query, removed);
 

@@ -630,11 +630,12 @@ internal static class NativeProjectionBinder
             // An owned element with a shadow key reads its owner's key from the shaped document (via _ownerMappings), so a $project without _id fails per row ("Document element
             // is missing for required non-nullable property"). Emit the root key too; it is inert for the result shape and suppresses RenderProject's default `_id: 0`.
             // IsPlainProjectedSelect declines these as set-op operands (HasArrayProjectionLeaf) because this _id would leak into the comparison key: change both together.
+            // Distinct leaves it out (IsOwnerKey).
             if ((_hasArrayLeaf || _hasOwnedNavEntityLeaf) && _seenAliases.Add("_id"))
             {
                 // Properties[0] is only an approximate Type for a composite key (stored nested under _id); inert, nothing reads it.
                 var keyProperty = _mongoQ.CollectionExpression.EntityType.FindPrimaryKey()!.Properties[0];
-                _projections.Add(new MongoProjection("_id", new MongoElementRefExpression("_id", keyProperty.ClrType)));
+                _projections.Add(new MongoProjection("_id", new MongoElementRefExpression("_id", keyProperty.ClrType), IsOwnerKey: true));
             }
 
             // An owned array read only through an element Select keeps just the owned navigations that Select touches (MongoProjection.PrunedElementFields).
@@ -1440,7 +1441,8 @@ internal static class NativeProjectionBinder
         if (TryGetOwnedReferenceNavigationLeaf(mongoQ, outerParameter, PeelEmbeddedIncludes(leafExpression), out var ownedNav, out var ownedNavPath)
             && alias == ownedNavPath)
         {
-            result = new MongoElementRefExpression(ownedNavPath, ownedNav.TargetEntityType.ClrType);
+            result = new MongoElementRefExpression(
+                ownedNavPath, ownedNav.TargetEntityType.ClrType, ownedValue: new MongoOwnedValue(ownedNav.TargetEntityType, IsCollection: false));
             isOwnedNavEntityLeaf = true;
             return true;
         }
@@ -1478,7 +1480,10 @@ internal static class NativeProjectionBinder
                 materializeCollection.Navigation as INavigation, mongoQ.CollectionExpression.EntityType, alias)
             && translator.TryTranslateOwnedCollectionArray(PeelOwnedIncludeSelect(materializeCollection.Subquery), out var arrayRef))
         {
-            result = arrayRef;
+            result = arrayRef is MongoElementRefExpression { Path: var arrayPath, Type: var arrayType }
+                ? new MongoElementRefExpression(
+                    arrayPath, arrayType, ownedValue: new MongoOwnedValue(((INavigation)materializeCollection.Navigation).TargetEntityType, IsCollection: true))
+                : arrayRef;
             isArrayLeaf = true;
             return true;
         }

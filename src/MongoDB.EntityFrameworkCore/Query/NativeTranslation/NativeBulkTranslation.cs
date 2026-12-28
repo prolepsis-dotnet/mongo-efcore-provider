@@ -271,7 +271,7 @@ internal sealed class NativeBulkTranslation
                     lookupAliases.Add(lookup.Lookup.As);
                     break;
 
-                case MongoSortStage or MongoAddFieldsStage or MongoUnsetStage or MongoGroupByRootStage:
+                case MongoSortStage or MongoAddFieldsStage or MongoUnsetStage or MongoGroupByRootStage { By: null }:
                 case MongoReplaceRootStage { MergeOwnerKeySentinels: false }:
                 case MongoUnwindStage { PreserveNullAndEmptyArrays: true }:
                     break;

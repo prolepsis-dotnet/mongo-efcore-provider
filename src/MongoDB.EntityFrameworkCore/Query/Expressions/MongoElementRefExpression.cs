@@ -26,7 +26,7 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 /// </summary>
 internal sealed class MongoElementRefExpression(
     string path, Type clrType, bool nullSafe = false, IProperty? valueProperty = null, bool throwsOnNull = false,
-    IComplexProperty? complexValue = null, bool isTimeOfDay = false)
+    IComplexProperty? complexValue = null, bool isTimeOfDay = false, MongoOwnedValue? ownedValue = null)
     : MongoExpression
 {
     /// <summary>
@@ -87,6 +87,12 @@ internal sealed class MongoElementRefExpression(
     public IComplexProperty? ComplexValue { get; } = complexValue;
 
     /// <summary>
+    /// Set when the element is a whole owned object, or a whole list of them. Operators that compare it go by its mapped members, not by the stored
+    /// document (<c>MongoAggregationExpressionRenderer.TryRenderOwnedContents</c>).
+    /// </summary>
+    public MongoOwnedValue? OwnedValue { get; } = ownedValue;
+
+    /// <summary>
     /// The element holds a <c>TimeOfDay</c> computed by an earlier stage, so it is a number of ticks, unlike a stored
     /// <see cref="TimeSpan"/> (<see cref="MongoDatePartExpression.IsTimeOfDay"/>).
     /// </summary>
@@ -99,3 +105,8 @@ internal sealed class MongoElementRefExpression(
     /// <inheritdoc />
     public override Type Type { get; } = clrType;
 }
+
+/// <summary>What a <see cref="MongoElementRefExpression"/> to a whole owned object, or a list of them, holds.</summary>
+/// <param name="EntityType">The owned type, of the items if it is a list.</param>
+/// <param name="IsCollection">Whether it is a list.</param>
+internal sealed record MongoOwnedValue(IEntityType EntityType, bool IsCollection);
