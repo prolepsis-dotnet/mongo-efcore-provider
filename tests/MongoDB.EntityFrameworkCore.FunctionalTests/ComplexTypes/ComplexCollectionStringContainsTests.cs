@@ -1,4 +1,4 @@
-/* Copyright 2023-present MongoDB Inc.
+﻿/* Copyright 2023-present MongoDB Inc.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -85,10 +85,16 @@ public class ComplexCollectionStringContainsTests(TemporaryDatabaseFixture datab
         => Assert.Equal(seed.Select(d => d.ToJson()),
             Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList().OrderBy(d => d["_id"]).Select(d => d.ToJson()));
 
+    // Refused either when the query is compiled, for a shape with no native translation, or by the element check before any write.
     private static void AssertRefused(Func<int> operation)
     {
         var ex = Assert.Throws<InvalidOperationException>(() => operation());
-        var refusal = Assert.IsType<NativeTranslationNotSupportedException>(ex.InnerException);
+        if (ex.InnerException is not NativeTranslationNotSupportedException refusal)
+        {
+            Assert.Contains("don't fall back to the driver's LINQ provider", ex.Message + ex.InnerException?.Message);
+            return;
+        }
+
         Assert.Contains(Refusal, refusal.Message);
         Assert.Contains("the element predicate", refusal.Message);
         Assert.Contains("No document was modified", refusal.Message);

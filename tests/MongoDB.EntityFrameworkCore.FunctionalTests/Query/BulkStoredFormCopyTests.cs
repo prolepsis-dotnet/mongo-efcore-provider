@@ -195,7 +195,6 @@ public class BulkStoredFormCopyTests(TemporaryDatabaseFixture database) : IClass
     [InlineData(MongoQueryProvider.Native, "Rank=Kids.ElementAt", "Rank")]
     [InlineData(MongoQueryProvider.Native, "Rank=IRanked.Scaled", "Rank")]
     [InlineData(MongoQueryProvider.Native, "Title=Name+Initial", "Title")]
-    [InlineData(MongoQueryProvider.Native, "AsText=?3:4", "AsText")]
     public void A_value_in_another_form_is_refused_and_nothing_is_written(MongoQueryProvider mode, string setter, string target)
     {
         var (db, raw) = Seed(mode);
@@ -212,24 +211,39 @@ public class BulkStoredFormCopyTests(TemporaryDatabaseFixture database) : IClass
         }
     }
 
-    // A plain copy between two properties stored alike keeps the form, as does a number written into a number.
+    // A plain copy between two properties stored alike keeps the form, as does a number written into a number. A constant or a captured
+    // value in a branch is written in the target's form.
     [Theory]
+    [InlineData(MongoQueryProvider.Native, "AsText=?3:4", "AsText", "\"3\"")]
+    [InlineData(MongoQueryProvider.NativeOnly, "AsText=?3:4", "AsText", "\"3\"")]
     [InlineData(MongoQueryProvider.Native, "AsText=OtherAsText", "AsText", "\"5\"")]
     [InlineData(MongoQueryProvider.NativeOnly, "AsText=OtherAsText", "AsText", "\"5\"")]
     [InlineData(MongoQueryProvider.Native, "AsText=EF.Property", "AsText", "\"5\"")]
     [InlineData(MongoQueryProvider.NativeOnly, "AsText=EF.Property", "AsText", "\"5\"")]
     [InlineData(MongoQueryProvider.Native, "AsText=?OtherAsText", "AsText", "\"5\"")]
+    [InlineData(MongoQueryProvider.NativeOnly, "AsText=?OtherAsText", "AsText", "\"5\"")]
     [InlineData(MongoQueryProvider.Native, "Wide=Rank", "Wide", "7")]
+    [InlineData(MongoQueryProvider.NativeOnly, "Wide=Rank", "Wide", "7")]
     [InlineData(MongoQueryProvider.Native, "AsText=?captured", "AsText", "\"3\"")]
+    [InlineData(MongoQueryProvider.NativeOnly, "AsText=?captured", "AsText", "\"3\"")]
     [InlineData(MongoQueryProvider.Native, "AsText=?(?3:4):AsText", "AsText", "\"3\"")]
+    [InlineData(MongoQueryProvider.NativeOnly, "AsText=?(?3:4):AsText", "AsText", "\"3\"")]
     [InlineData(MongoQueryProvider.Native, "AsText=?AsText:(?3:4)", "AsText", "\"3\"")]
+    [InlineData(MongoQueryProvider.NativeOnly, "AsText=?AsText:(?3:4)", "AsText", "\"3\"")]
     [InlineData(MongoQueryProvider.Native, "AsText=?3:Other", "AsText", "\"3\"")]
+    [InlineData(MongoQueryProvider.NativeOnly, "AsText=?3:Other", "AsText", "\"3\"")]
     [InlineData(MongoQueryProvider.Native, "AsText=?Other:3", "AsText", "\"3\"")]
+    [InlineData(MongoQueryProvider.NativeOnly, "AsText=?Other:3", "AsText", "\"3\"")]
     [InlineData(MongoQueryProvider.Native, "KindName=?Second", "KindName", "\"Second\"")]
+    [InlineData(MongoQueryProvider.NativeOnly, "KindName=?Second", "KindName", "\"Second\"")]
     [InlineData(MongoQueryProvider.Native, "MaybeAsText=?null", "MaybeAsText", "null")]
+    [InlineData(MongoQueryProvider.NativeOnly, "MaybeAsText=?null", "MaybeAsText", "null")]
     [InlineData(MongoQueryProvider.Native, "AsText=MaybeAsText??0", "AsText", "\"13\"")]
+    [InlineData(MongoQueryProvider.NativeOnly, "AsText=MaybeAsText??0", "AsText", "\"13\"")]
     [InlineData(MongoQueryProvider.Native, "AsText=Shipping.Zip", "AsText", "\"11\"")]
+    [InlineData(MongoQueryProvider.NativeOnly, "AsText=Shipping.Zip", "AsText", "\"11\"")]
     [InlineData(MongoQueryProvider.Native, "Rank=Billing.Zip", "Rank", "12")]
+    [InlineData(MongoQueryProvider.NativeOnly, "Rank=Billing.Zip", "Rank", "12")]
     public void A_value_in_the_targets_form_is_written(MongoQueryProvider mode, string setter, string target, string expected)
     {
         var (db, raw) = Seed(mode);
@@ -239,6 +253,114 @@ public class BulkStoredFormCopyTests(TemporaryDatabaseFixture database) : IClass
 
             Assert.Equal(expected, Stored(raw)[target].ToJson());
         }
+    }
+
+    // The condition must be answered as over objects ("9" sorts after "10", and "5" after "10"), or the update refused.
+    [Theory]
+    [InlineData("OtherAsText>10", "\"1\"")]
+    [InlineData("Converted>10", "\"1\"")]
+    [InlineData("Scaled>100", "\"1\"")]
+    [InlineData("OtherScaled==Scaled", "\"3\"")]
+    [InlineData("KindName==First", "\"3\"")]
+    [InlineData("MaybeAsText>2", "\"3\"")]
+    public void A_condition_over_a_converted_property_is_right_or_refused(string condition, string expected)
+    {
+        var (db, raw) = Seed(MongoQueryProvider.Native);
+        using (db)
+        {
+            var before = Stored(raw);
+            var items = db.Entities;
+            Exception? refusal = Record.Exception(() => _ = condition switch
+            {
+                "OtherAsText>10" => items.ExecuteUpdate(s => s.SetProperty(i => i.AsText, i => i.OtherAsText > 10 ? 3 : i.AsText)),
+                "Converted>10" => items.ExecuteUpdate(s => s.SetProperty(i => i.AsText, i => i.Converted > 10 ? 3 : i.AsText)),
+                "Scaled>100" => items.ExecuteUpdate(s => s.SetProperty(i => i.AsText, i => i.Scaled > 100 ? 3 : i.AsText)),
+                "OtherScaled==Scaled" => items.ExecuteUpdate(
+                    s => s.SetProperty(i => i.AsText, i => i.MaybeScaled == i.Scaled * 2 ? i.AsText : 3)),
+                "KindName==First" => items.ExecuteUpdate(s => s.SetProperty(i => i.AsText, i => i.KindName == Kind.First ? 3 : i.AsText)),
+                "MaybeAsText>2" => items.ExecuteUpdate(s => s.SetProperty(i => i.AsText, i => i.MaybeAsText > 2 ? 3 : i.AsText)),
+                _ => throw new ArgumentOutOfRangeException(nameof(condition))
+            });
+
+            if (refusal is null)
+            {
+                Assert.Equal(expected, Stored(raw)["AsText"].ToJson());
+            }
+            else
+            {
+                Assert.IsAssignableFrom<InvalidOperationException>(refusal);
+                Assert.Equal(before, Stored(raw));
+            }
+        }
+    }
+
+    private class Owned
+    {
+        public int Zip { get; set; }
+        public Kind Kind { get; set; }
+    }
+
+    private class Holder
+    {
+        public ObjectId Id { get; set; }
+        public double Ratio { get; set; }
+        public double RatioAsDecimal { get; set; }
+        public decimal Price { get; set; }
+        public decimal PriceAsDouble { get; set; }
+        public int Zip { get; set; }
+        public string Text { get; set; } = "";
+        public Owned? Maybe { get; set; }
+    }
+
+    private static void ConfigureHolder(ModelBuilder modelBuilder)
+    {
+        var holder = modelBuilder.Entity<Holder>();
+        holder.Property(h => h.RatioAsDecimal).HasBsonRepresentation(BsonType.Decimal128);
+        holder.Property(h => h.PriceAsDouble).HasBsonRepresentation(BsonType.Double);
+        holder.Property(h => h.Zip).HasBsonRepresentation(BsonType.String);
+        holder.OwnsOne(h => h.Maybe, o =>
+        {
+            o.Property(x => x.Zip).HasBsonRepresentation(BsonType.String);
+            o.Property(x => x.Kind).HasBsonRepresentation(BsonType.String);
+        });
+    }
+
+    private static int UpdateHolder(IQueryable<Holder> holders, string setter)
+        => setter switch
+        {
+            // The server computes a double, or a decimal, which is another number than the target's form of it.
+            "RatioAsDecimal=Ratio" => holders.ExecuteUpdate(s => s.SetProperty(h => h.RatioAsDecimal, h => h.Ratio)),
+            "RatioAsDecimal=Ratio*3" => holders.ExecuteUpdate(s => s.SetProperty(h => h.RatioAsDecimal, h => h.Ratio * 3)),
+            "PriceAsDouble=Price" => holders.ExecuteUpdate(s => s.SetProperty(h => h.PriceAsDouble, h => h.Price)),
+            // A document without the owned object would lose the target field.
+            "Zip=Maybe.Zip" => holders.ExecuteUpdate(s => s.SetProperty(h => h.Zip, h => h.Maybe!.Zip)),
+            "Text=Maybe.Kind.ToString" => holders.ExecuteUpdate(s => s.SetProperty(h => h.Text, h => h.Maybe!.Kind.ToString())),
+            _ => throw new ArgumentOutOfRangeException(nameof(setter))
+        };
+
+    [Theory]
+    [InlineData(MongoQueryProvider.Native, "RatioAsDecimal=Ratio")]
+    [InlineData(MongoQueryProvider.NativeOnly, "RatioAsDecimal=Ratio")]
+    [InlineData(MongoQueryProvider.NativeOnly, "RatioAsDecimal=Ratio*3")]
+    [InlineData(MongoQueryProvider.NativeOnly, "PriceAsDouble=Price")]
+    [InlineData(MongoQueryProvider.Native, "Zip=Maybe.Zip")]
+    [InlineData(MongoQueryProvider.NativeOnly, "Zip=Maybe.Zip")]
+    [InlineData(MongoQueryProvider.Native, "Text=Maybe.Kind.ToString")]
+    [InlineData(MongoQueryProvider.NativeOnly, "Text=Maybe.Kind.ToString")]
+    public void A_value_that_would_be_stored_wrongly_is_refused(MongoQueryProvider mode, string setter)
+    {
+        var collection = database.NewCollection<Holder>($"Holder{ObjectId.GenerateNewId()}");
+        using var db = SingleEntityDbContext.Create(
+            collection, ConfigureHolder,
+            optionsBuilderAction: b => new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode));
+        db.Add(new Holder { Ratio = 0.1, Price = 0.1m, Text = "t" });
+        db.SaveChanges();
+        var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
+        var before = raw.Find(FilterDefinition<BsonDocument>.Empty).Single();
+
+        Assert.ThrowsAny<InvalidOperationException>(() => UpdateHolder(db.Entities, setter));
+
+        Assert.Equal(before, raw.Find(FilterDefinition<BsonDocument>.Empty).Single());
     }
 
     // The other way round: a number stored as text is converted on the server.

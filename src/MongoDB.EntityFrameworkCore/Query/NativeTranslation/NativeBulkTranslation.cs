@@ -38,8 +38,8 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// </summary>
 /// <remarks>
 /// All or nothing: <see cref="TryCreate"/> returns <see langword="null"/> when any part (the source, or one value) is not natively
-/// representable, so a plan is never half native. Under <see cref="MongoQueryProvider.Native"/> the caller then falls back to the
-/// driver-LINQ bridge; under <see cref="MongoQueryProvider.NativeOnly"/> it fails the translation.
+/// representable, so a plan is never half native. The caller then fails the translation: a bulk operation is not handed to driver LINQ,
+/// which answers differently and would write or delete the wrong data.
 /// </remarks>
 internal sealed class NativeBulkTranslation
 {
@@ -103,24 +103,29 @@ internal sealed class NativeBulkTranslation
             var fields = new Dictionary<string, MongoProjection>(StringComparer.Ordinal);
             foreach (var setter in selfReferencing)
             {
-                // The server computes the CLR value, which is not what a converted property stores ("9" for 9).
-                if (setter.Property is IProperty property && !StoredOrdering.PreservesClrValueForComputation(property))
-                {
-                    // A property stored the same way, copied as it is, is already in the target's form.
-                    if (TryGetCopiedField(entityType, setter.ValueExpression, property) is { } copied)
-                    {
-                        fields[setter.StoredPath] = new MongoProjection(setter.StoredPath, copied);
-                        continue;
-                    }
-
-                    declined = $"the property '{setter.Property.Name}' is stored in another form than the value the server computes for it";
-                    return null;
-                }
-
                 var entityParameter = Expression.Parameter(entityType.ClrType, "e");
                 var body = MongoBulkPlanBuilder.RebindSetterValueParameters(setter.ValueExpression, entityParameter, setter.Property);
                 var translator = new MongoExpressionTranslator(entityType, entityParameter);
-                if (!translator.TryTranslateClockOffset(body, out var value) && !translator.TryTranslateValue(body, out value))
+                var property = setter.Property as IProperty;
+
+                MongoExpression? value = null;
+                if (property != null && !StoredOrdering.PreservesClrValueForComputation(property))
+                {
+                    // The server computes the CLR value, which is not what a converted property stores ("9" for 9), so the value must
+                    // be in the stored form already. A number stored as another type of number takes a computed number too.
+                    if (!translator.TryTranslateInStoredForm(body, property, out value) && !StoredOrdering.StoresClrValue(property))
+                    {
+                        declined = $"the property '{property.DeclaringType.DisplayName()}.{property.Name}' is stored in another form than the value the server computes for it";
+                        return null;
+                    }
+                }
+                else if (property != null)
+                {
+                    translator.TryTranslateStoredEnumName(body, property, out value);
+                }
+
+                if (value is null
+                    && !translator.TryTranslateClockOffset(body, out value) && !translator.TryTranslateValue(body, out value))
                 {
                     declined = $"the value of the setter for '{setter.Property.Name}' ({ExpressionShapePrinter.Print(body)}) is not natively representable";
                     return null;
@@ -133,24 +138,6 @@ internal sealed class NativeBulkTranslation
         }
 
         return new NativeBulkTranslation(filter, targets, values);
-    }
-
-    private static MongoFieldExpression? TryGetCopiedField(IReadOnlyEntityType entityType, Expression value, IProperty target)
-    {
-        var name = value switch
-        {
-            MemberExpression { Expression: ParameterExpression } member => member.Member.Name,
-            MethodCallExpression { Arguments: [ParameterExpression, ConstantExpression { Value: string property }] } call
-                when call.Method.IsEFPropertyMethod() => property,
-            _ => null
-        };
-
-        return name != null
-               && entityType.FindProperty(name) is IProperty source
-               && !(source.IsPrimaryKey() && source.FindContainingPrimaryKey()!.Properties.Count > 1)
-               && BulkStoredFormRefusal.IsStoredAsTargetIs(source, target)
-            ? new MongoFieldExpression(source, source.GetElementName())
-            : null;
     }
 
     // The single-command filter is the AND of every Where's predicate. The stages left out change no document's membership in the

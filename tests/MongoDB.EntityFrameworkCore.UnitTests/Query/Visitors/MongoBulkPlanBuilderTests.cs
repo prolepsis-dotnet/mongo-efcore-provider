@@ -1,4 +1,4 @@
-/* Copyright 2023-present MongoDB Inc.
+﻿/* Copyright 2023-present MongoDB Inc.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -103,8 +103,10 @@ public class MongoBulkPlanBuilderTests
         Assert.Equal(native, plan.IsNative);
     }
 
-    [Fact]
-    public void A_source_the_translator_declines_falls_back_under_Native_and_is_refused_under_NativeOnly()
+    [Theory]
+    [InlineData(MongoQueryProvider.Native)]
+    [InlineData(MongoQueryProvider.NativeOnly)]
+    public void A_source_the_translator_declines_is_refused_rather_than_handed_to_the_driver(MongoQueryProvider mode)
     {
         using var db = new BulkDbContext();
         var entityType = db.Model.FindEntityType(typeof(Product))!;
@@ -116,16 +118,16 @@ public class MongoBulkPlanBuilderTests
             return new MongoNonQueryExpression(source, MongoNonQueryExpression.BulkStrategy.SingleCommand);
         }
 
-        var native = MongoBulkPlanBuilder.Create(entityType, new BsonSerializerFactory(), Declined(), MongoQueryProvider.Native);
-        Assert.False(native.IsNative);
-        Assert.NotNull(native.BuildFilter);
+        var driver = MongoBulkPlanBuilder.Create(entityType, new BsonSerializerFactory(), Declined(), MongoQueryProvider.DriverLinq);
+        Assert.False(driver.IsNative);
+        Assert.NotNull(driver.BuildFilter);
 
         var refused = Assert.Throws<InvalidOperationException>(
-            () => MongoBulkPlanBuilder.Create(entityType, new BsonSerializerFactory(), Declined(), MongoQueryProvider.NativeOnly));
+            () => MongoBulkPlanBuilder.Create(entityType, new BsonSerializerFactory(), Declined(), mode));
         // EF11 carries the details as the inner exception rather than in the message.
         var all = refused.Message + " " + refused.InnerException?.Message;
         Assert.Contains("could not be translated", all);
-        Assert.Contains("NativeOnly forbids the driver-LINQ fallback", all);
+        Assert.Contains("don't fall back to the driver's LINQ provider", all);
     }
 
     [Fact]

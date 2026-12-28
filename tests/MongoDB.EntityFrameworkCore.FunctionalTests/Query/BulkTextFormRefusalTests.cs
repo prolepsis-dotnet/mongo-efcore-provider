@@ -1,4 +1,4 @@
-/* Copyright 2023-present MongoDB Inc.
+﻿/* Copyright 2023-present MongoDB Inc.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -25,6 +25,7 @@ using Microsoft.EntityFrameworkCore.Query;
 #endif
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Infrastructure;
 using Xunit;
 
@@ -47,6 +48,7 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         public Kind Kind { get; set; }
         public Kind? MaybeKind { get; set; }
         public Kind NamedKind { get; set; }
+        public Kind RepresentedKind { get; set; }
         public char Letter { get; set; }
         public float Ratio { get; set; }
         public DateTime When { get; set; }
@@ -57,8 +59,11 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         public Guid Key { get; set; }
     }
 
-    private static readonly Action<ModelBuilder> ConfigureModel
-        = mb => mb.Entity<Item>().Property(e => e.NamedKind).HasConversion<string>();
+    private static readonly Action<ModelBuilder> ConfigureModel = mb =>
+    {
+        mb.Entity<Item>().Property(e => e.NamedKind).HasConversion<string>();
+        mb.Entity<Item>().Property(e => e.RepresentedKind).HasBsonRepresentation(BsonType.String);
+    };
 
     public static TheoryData<MongoQueryProvider> NativeModes => new() { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly };
 
@@ -124,7 +129,7 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         });
         db.Add(new Item
         {
-            _id = ObjectId.GenerateNewId(), Name = "n", Flag = true, Kind = Kind.B, MaybeKind = Kind.B, NamedKind = Kind.B,
+            _id = ObjectId.GenerateNewId(), Name = "n", Flag = true, Kind = Kind.B, MaybeKind = Kind.B, NamedKind = Kind.B, RepresentedKind = Kind.A,
             Letter = 'a', Ratio = 1.1f, When = new DateTime(2024, 3, 15, 13, 45, 0, DateTimeKind.Utc), Day = new DateOnly(2024, 3, 15),
             Time = new TimeOnly(13, 45), Number = 7, Key = new Guid("11111111-2222-3333-4444-555555555555")
         });
@@ -162,7 +167,7 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         // A refusal, not a driver failure. NativeOnly may refuse first, for having no native translation. EF11 puts the reason in the
         // inner exception.
         Assert.True(
-            exception.ToString().Contains("different text") || exception.ToString().Contains("only ASCII") || exception.ToString().Contains("NativeOnly forbids"), exception.ToString());
+            exception.ToString().Contains("different text") || exception.ToString().Contains("only ASCII") || exception.ToString().Contains("don't fall back"), exception.ToString());
         Assert.Equal("", raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Out"].AsString);
     }
 
@@ -229,14 +234,18 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         Assert.Equal(1, db.Entities.Where(i => i.Name.ToUpper() == captured && i.Name.ToUpper().StartsWith("É")).ExecuteDelete());
     }
 
-    // Only the driver translates the enum's name, so only Native answers it. The Guid needs MongoDB 8.0.
-    [Fact]
-    public void Update_still_writes_the_name_of_an_enum_stored_as_a_string_and_a_Guid()
+    // The text of an enum that is stored as a string is what is stored. The Guid needs MongoDB 8.0.
+    [Theory]
+    [MemberData(nameof(NativeModes))]
+    public void Update_still_writes_the_name_of_an_enum_stored_as_a_string_and_a_Guid(MongoQueryProvider mode)
     {
-        using var db = Seed(MongoQueryProvider.Native, out var raw);
+        using var db = Seed(mode, out var raw);
 
         db.Entities.ExecuteUpdate(s => s.SetProperty(i => i.Out, i => i.NamedKind.ToString()));
         Assert.Equal("B", raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Out"].AsString);
+
+        db.Entities.ExecuteUpdate(s => s.SetProperty(i => i.Out, i => i.RepresentedKind.ToString()));
+        Assert.Equal("A", raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Out"].AsString);
 
         db.Entities.ExecuteUpdate(s => s.SetProperty(i => i.Out, i => i.Key.ToString()));
         Assert.Equal("11111111-2222-3333-4444-555555555555", raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Out"].AsString);
