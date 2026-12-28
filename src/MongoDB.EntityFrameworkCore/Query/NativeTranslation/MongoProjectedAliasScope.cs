@@ -219,9 +219,18 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
                                    && (AccumulatorOf(operand, expression)?.Operand is not { } accumulated
                                        || MongoExpressionTranslator.AllFieldsDefaultSerialized(accumulated)));
 
-    /// <summary>The types of the values under <paramref name="alias"/>, one for each operand.</summary>
-    public IEnumerable<Type> Types(string alias)
-        => Operands.Select(operand => operand.Projection.First(p => p.Alias == alias).Expression.Type);
+    /// <summary>The types of the values under <paramref name="alias"/>, which is read as <paramref name="readType"/>, one for each operand.</summary>
+    public IEnumerable<Type> Types(string alias, Type readType)
+        => Operands.Select(operand => TypeOf(operand.Projection.First(p => p.Alias == alias).Expression, readType));
+
+    /// <summary>The type of a projected value. A captured value knows it apart from its serialization, and a constant null has none of its own.</summary>
+    public static Type TypeOf(MongoExpression value, Type readType)
+        => value switch
+        {
+            MongoParameterExpression { ForSerialization: null, ValueType: { } type } => type,
+            MongoConstantExpression { Value: null } when readType.IsNullableType() => readType,
+            _ => value.Type
+        };
 
     private IEnumerable<MongoExpression> Values(string alias)
         => Operands.Select(operand => ValueOf(operand, operand.Projection.First(p => p.Alias == alias).Expression));
