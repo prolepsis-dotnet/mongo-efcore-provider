@@ -186,6 +186,7 @@ internal static class NativeSlotPopulator
         else if (methodDefinition == QueryableMethods.Where)
         {
             var predicate = call.Arguments[1].UnwrapLambdaFromQuote();
+            predicate = Expression.Lambda(MissingBoolNegation.Rewrite(mongoQ, predicate.Parameters[0], predicate.Body), predicate.Parameters);
             // Lets a nested correlated element predicate over this root parameter build a two-scope translator instead of declining (MongoExpressionTranslator.SelfParam).
             translator.SelfParam = predicate.Parameters[0];
             // After a projected Distinct, resolve against its output alias, never the entity (a renamed member can collide with an unrelated entity property).
@@ -690,6 +691,8 @@ internal static class NativeSlotPopulator
         Action<MongoOrdering> record)
     {
         var keySelector = call.Arguments[1].UnwrapLambdaFromQuote();
+        keySelector = Expression.Lambda(
+            MissingBoolNegation.RewriteValue(mongoQ, keySelector.Parameters[0], keySelector.Body, isSortKey: true), keySelector.Parameters);
         translator.SelfParam = keySelector.Parameters[0];
 
         // Post-Distinct: resolve against the Distinct's own output via TryResolveDistinctOrderingKey; otherwise fall through with DistinctAliasScope set so a

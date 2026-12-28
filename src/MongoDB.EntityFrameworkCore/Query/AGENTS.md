@@ -751,6 +751,9 @@ Rendering (null/missing/dialect semantics):
   else is left (`NativeAggregateReadBack.SkipsUnmatched`). So does `Min(o => o.Customer.Rank)` itself (`MongoCardinality.SkipsUnmatched`).
   The driver-LINQ push-down still answers `default`, so a shape that falls back (a converter) does too. Binding another one natively must go through
   `CreateValueProjection`, or skip the null.
+- **`!o.Customer.Active` is null, not true, for a row without the reference** (#404), but a `$not` or `$ne: true` over the missing field is true.
+  `MissingBoolNegation` adds the null check before a filter, a conditional's test, a sort key, a `Select` or an aggregate over a join is translated. Only a
+  bare `bool` needs it: `!(o.Customer.Rank > 5)` is true there in C# too.
 - **A null parameter for a non-nullable property serializes as BSON null** (`BsonValueSerializer.SerializeNullAware`), so
   `x.Rank == p` with `int? p = null` matches null/missing rows, as driver-LINQ did.
 - **`StructuralPath` is the single walker of mixed owned/complex hop chains for the native translator's member-chain and

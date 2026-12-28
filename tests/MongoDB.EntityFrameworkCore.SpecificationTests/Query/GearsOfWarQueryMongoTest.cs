@@ -1611,13 +1611,15 @@ Tags.{ "$sort" : { "Note" : 1 } }, { "$lookup" : { "from" : "Gears", "localField
         AssertMql();
     }
 
-#if (EF10 || EF11)
     public override async Task Complex_predicate_with_AndAlso_and_nullable_bool_property(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Complex_predicate_with_AndAlso_and_nullable_bool_property(async), "Failure");
+        await base.Complex_predicate_with_AndAlso_and_nullable_bool_property(async);
+
+        AssertMql(
+            """
+Weapons.{ "$lookup" : { "from" : "Gears", "localField" : "OwnerFullName", "foreignField" : "FullName", "as" : "_lookup_Owner" } }, { "$unwind" : { "path" : "$_lookup_Owner", "preserveNullAndEmptyArrays" : true } }, { "$match" : { "$and" : [{ "_id" : { "$ne" : 50 }, "_lookup_Owner" : { "$ne" : null } }, { "_lookup_Owner.HasSoulPatch" : { "$ne" : true } }] } }
+""");
     }
-#endif
 
 #if (EF10 || EF11)
     public override async Task Distinct_with_optional_navigation_is_translated_to_sql(bool async)
@@ -6667,14 +6669,6 @@ Missions.
             """
 Missions.{ "$match" : { "$and" : [{ "Timeline" : { "$gte" : { "DateTime" : { "$date" : { "$numberLong" : "-2145799799876" } } }, "$lte" : { "DateTime" : { "$date" : { "$numberLong" : "-2145799799876" } }, "Ticks" : { "$maxKey" : 1 } } } }, { "$expr" : { "$eq" : [{ "$subtract" : ["$Timeline.Ticks", { "$multiply" : ["$Timeline.Offset", 600000000] }] }, { "$literal" : 599897970001234567 }] } }] } }, { "$count" : "v" }
 """);
-    }
-#endif
-
-#if EF8 || EF9
-    public override async Task Complex_predicate_with_AndAlso_and_nullable_bool_property(bool async)
-    {
-        // Fails: Query translates natively but returns different data than the expected result EF-X600
-        await SpecFails.ThrowsAsync<global::Xunit.Sdk.EqualException>(() => base.Complex_predicate_with_AndAlso_and_nullable_bool_property(async));
     }
 #endif
 

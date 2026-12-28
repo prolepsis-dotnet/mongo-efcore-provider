@@ -726,6 +726,11 @@ internal static class NativeJoinScopeProjectionBinder
                         : field,
                     level);
 
+            // `!o.Customer.Active`: a $not answers true for a missing operand.
+            case MongoUnaryExpression { Operator: MongoUnaryOperator.Not, Operand: MongoFieldExpression negated }
+                when !underOperator && LevelsRead(scope, negated).SingleOrDefault() is { } level && level.InnerPrefix != presentPrefix:
+                return NullWithoutKey(value, level);
+
             default:
                 return value;
         }

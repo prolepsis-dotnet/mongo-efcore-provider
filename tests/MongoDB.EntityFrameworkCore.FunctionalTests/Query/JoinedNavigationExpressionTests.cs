@@ -172,6 +172,31 @@ public class JoinedNavigationExpressionTests(TemporaryDatabaseFixture database)
         ["Where_not_null_check"] = Where(o => o.Where(x => !(x.Customer == null)), x => x.Customer != null),
         ["Where_or_two_references"] = Where(o => o.Where(x => x.Customer!.Rank == 9 || x.Other!.Rank == 9), x => x.Customer?.Rank == 9 || x.Other?.Rank == 9),
         ["Where_and_or"] = Where(o => o.Where(x => (x.Total > 3 && x.Customer!.Rank < 5) || x.Customer!.Name == null), x => (x.Total > 3 && x.Customer?.Rank < 5) || x.Customer?.Name == null),
+        // The negation of a missing value is missing too, so neither `x.Customer.Active` nor its negation keeps an order without a customer.
+        ["Where_not_bool"] = Where(o => o.Where(x => !x.Customer!.Active), x => !x.Customer?.Active == true),
+        ["Where_not_bool_or"] = Where(o => o.Where(x => !x.Customer!.Active || x.Total == 5), x => !x.Customer?.Active == true || x.Total == 5),
+        ["Where_not_bool_and"] = Where(o => o.Where(x => x.Id != 1 && !x.Customer!.Active), x => x.Id != 1 && !x.Customer?.Active == true),
+        ["Where_not_of_bool_or"] = Where(o => o.Where(x => !(x.Customer!.Active || x.Total == 5)), x => !(x.Customer?.Active | x.Total == 5) == true),
+        ["Where_not_of_bool_and"] = Where(o => o.Where(x => !(x.Customer!.Active && x.Total > 5)), x => !(x.Customer?.Active & x.Total > 5) == true),
+        ["Where_not_of_not_bool_and"] = Where(o => o.Where(x => !(!x.Customer!.Active && x.Total > 5)), x => !(!x.Customer?.Active & x.Total > 5) == true),
+        ["Where_not_bool_two_references"] = Where(o => o.Where(x => !x.Customer!.Active && !x.Other!.Active), x => !x.Customer?.Active == true && !x.Other?.Active == true),
+        ["Where_not_bool_either_reference"] = Where(o => o.Where(x => !x.Customer!.Active || !x.Other!.Active), x => !x.Customer?.Active == true || !x.Other?.Active == true),
+        ["Where_not_bool_beside_two_levels"] = Where(o => o.Where(x => !x.Customer!.Active && x.Customer.Region!.Name != "North"), x => !x.Customer?.Active == true && x.Customer?.Region?.Name != "North"),
+        ["Where_not_bool_with_include"] = (db => db.Orders.Include(x => x.Customer).Where(x => !x.Customer!.Active).OrderBy(x => x.Id).ToList().Select(x => (object)$"{x.Id}:{x.Customer!.Name}"), o => o.Where(x => !x.Customer?.Active == true).Select(x => (object)$"{x.Id}:{x.Customer!.Name}")),
+        ["Where_not_bool_paged"] = (db => db.Orders.OrderBy(x => x.Id).Take(5).Where(x => !x.Customer!.Active).OrderBy(x => x.Id).Select(x => (object)x.Id), o => o.Take(5).Where(x => !x.Customer?.Active == true).Select(x => (object)x.Id)),
+        ["Count_not_bool"] = One(db => db.Orders.Count(x => !x.Customer!.Active), o => o.Count(x => !x.Customer?.Active == true)),
+        ["Any_not_bool"] = One(db => db.Orders.Where(x => x.Customer == null).Any(x => !x.Customer!.Active), o => false),
+        ["All_not_bool"] = One(db => db.Orders.Where(x => x.Customer == null || !x.Customer.Active).All(x => !x.Customer!.Active), o => false),
+        ["All_not_bool_present"] = One(db => db.Orders.Where(x => x.Customer != null && !x.Customer.Active).All(x => !x.Customer!.Active), o => true),
+        ["Select_conditional_not_bool"] = (db => db.Orders.OrderBy(x => x.Id).Select(x => !x.Customer!.Active ? "no" : "other"), o => o.Select(x => (object?)(!x.Customer?.Active == true ? "no" : "other"))),
+        ["Sum_conditional_not_bool"] = One(db => db.Orders.Sum(x => !x.Customer!.Active ? 1 : 0), o => o.Sum(x => !x.Customer?.Active == true ? 1 : 0)),
+        ["Select_nullable_not_bool"] = (db => db.Orders.OrderBy(x => x.Id).Select(x => (object?)(bool?)!x.Customer!.Active), o => o.Select(x => (object?)!x.Customer?.Active)),
+        ["Select_member_nullable_not_bool"] = (db => db.Orders.OrderBy(x => x.Id).Select(x => new { V = (bool?)!x.Customer!.Active }).AsEnumerable().Select(x => (object?)x.V), o => o.Select(x => (object?)!x.Customer?.Active)),
+        ["Select_member_conditional_not_bool"] = (db => db.Orders.OrderBy(x => x.Id).Select(x => new { x.Id, V = !x.Customer!.Active && x.Total > 1 ? "no" : "other" }).AsEnumerable().Select(x => (object?)x.V), o => o.Select(x => (object?)(!x.Customer?.Active == true && x.Total > 1 ? "no" : "other"))),
+        ["Select_not_bool_filtered"] = (db => db.Orders.Where(x => x.Customer != null).OrderBy(x => x.Id).Select(x => (object)!x.Customer!.Active), o => o.Where(x => x.Customer != null).Select(x => (object)!x.Customer!.Active)),
+        ["OrderBy_conditional_not_bool"] = (db => db.Orders.OrderBy(x => !x.Customer!.Active ? 0 : 1).ThenBy(x => x.Id).Select(x => (object)x.Id), o => o.OrderBy(x => !x.Customer?.Active == true ? 0 : 1).ThenBy(x => x.Id).Select(x => (object)x.Id)),
+        ["OrderByDescending_not_bool"] = (db => db.Orders.OrderByDescending(x => !x.Customer!.Active).ThenBy(x => x.Id).Select(x => (object)x.Id), o => o.OrderByDescending(x => !x.Customer?.Active).ThenBy(x => x.Id).Select(x => (object)x.Id)),
+        ["OrderBy_not_bool"] = (db => db.Orders.OrderBy(x => !x.Customer!.Active).ThenBy(x => x.Id).Select(x => (object)x.Id), o => o.OrderBy(x => !x.Customer?.Active).ThenBy(x => x.Id).Select(x => (object)x.Id)),
         ["Where_bool"] = Where(o => o.Where(x => x.Customer!.Active || x.Total == 5), x => x.Customer?.Active == true || x.Total == 5),
         ["Where_conditional"] = Where(o => o.Where(x => (x.Customer != null ? x.Customer.Name : "none") == "none"), x => (x.Customer != null ? x.Customer.Name : "none") == "none"),
 
@@ -423,6 +448,8 @@ public class JoinedNavigationExpressionTests(TemporaryDatabaseFixture database)
     [InlineData("construction")]
     [InlineData("min_of_none")]
     [InlineData("max_of_none")]
+    [InlineData("not_bool")]
+    [InlineData("not_bool_member")]
     public void A_value_of_a_missing_reference_throws(string shape)
     {
         foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
@@ -439,6 +466,8 @@ public class JoinedNavigationExpressionTests(TemporaryDatabaseFixture database)
                 "construction" => missing.Select(x => new Outer { Key = x.Total, Inner = new IdDto { Id = x.Customer!.Id } }).ToList(),
                 "min_of_none" => (object)missing.Min(x => x.Customer!.Rank),
                 "max_of_none" => missing.Max(x => x.Customer!.Rank),
+                "not_bool" => missing.Select(x => !x.Customer!.Active).ToList(),
+                "not_bool_member" => missing.Select(x => new { x.Id, V = !x.Customer!.Active }).ToList(),
                 _ => throw new ArgumentOutOfRangeException(nameof(shape))
             });
             Assert.IsNotType<NativeTranslationNotSupportedException>(exception);

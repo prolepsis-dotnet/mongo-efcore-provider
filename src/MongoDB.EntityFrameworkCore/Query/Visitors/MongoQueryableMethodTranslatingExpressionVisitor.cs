@@ -669,10 +669,29 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         ThrowIfConditionalBetweenWholeComplexValues(source, selector);
 
         (source, selector) = OverRowOfJoinedEntityDistinct(source, selector);
+        selector = RewriteMissingBoolNegations(source, selector);
 
         var translated = TranslateSelectCore(source, selector);
         RecordComplexValueShaperLeaf(translated);
         return translated;
+    }
+
+    private LambdaExpression RewriteMissingBoolNegations(ShapedQueryExpression source, LambdaExpression selector)
+    {
+        var row = selector.Parameters[0];
+        var body = MissingBoolNegation.RewriteValue((MongoQueryExpression)source.QueryExpression, row, selector.Body);
+        if (body == selector.Body)
+        {
+            return selector;
+        }
+
+        var rewritten = Expression.Lambda(body, row);
+        if (_selectorsReadByAnOperator.Contains(selector))
+        {
+            _selectorsReadByAnOperator.Add(rewritten);
+        }
+
+        return rewritten;
     }
 
     /// <summary>
@@ -2013,6 +2032,16 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         LambdaExpression? selector, LambdaExpression? predicate, Type resultType)
     {
         var mongoQ = (MongoQueryExpression)source.QueryExpression;
+        if (selector is not null)
+        {
+            selector = Expression.Lambda(MissingBoolNegation.RewriteValue(mongoQ, selector.Parameters[0], selector.Body), selector.Parameters);
+        }
+
+        if (predicate is not null)
+        {
+            predicate = Expression.Lambda(MissingBoolNegation.Rewrite(mongoQ, predicate.Parameters[0], predicate.Body), predicate.Parameters);
+        }
+
         var bareSource = selector is null && predicate is null
             ? NativeCardinalityBinder.TryGetBareServerValueProjection(mongoQ, source.ShaperExpression)
             : null;
