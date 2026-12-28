@@ -742,7 +742,7 @@ db.Items.ExecuteUpdate(u => u.SetProperty(i => i.Name, i => i.OptionalPart.Title
 
 #### New behavior
 
-A value that turns out to be `null` or missing for a document fails the update with `MongoWriteException`. Documents whose value is there are updated as before. As with any server error outside a transaction, documents updated before the failing one stay updated. A constant or captured value set directly (`SetProperty(i => i.Name, name)`) is written as before.
+A value that turns out to be `null` or missing for a document fails the update with `MongoWriteException`. Documents whose value is there are updated as before. As with any server error outside a transaction, documents updated before the failing one stay updated. A constant or captured `null` set directly is refused before anything is written, see below.
 
 #### Why
 
@@ -751,6 +751,31 @@ A value that turns out to be `null` or missing for a document fails the update w
 #### Mitigations
 
 Say what to store instead (`i => i.OptionalCount ?? 0`), or leave such documents out (`.Where(i => i.OptionalCount != null)`).
+
+### `ExecuteUpdate` refuses `null` for a required property
+
+This applies to every query provider.
+
+#### Old behavior
+
+A constant or captured `null` was stored in a required property, and the entity could then not be loaded:
+
+```csharp
+string name = null;
+db.Items.ExecuteUpdate(u => u.SetProperty(i => i.Name, name));  // Name is required
+```
+
+#### New behavior
+
+The update throws `InvalidOperationException` before any document is changed, as it already did for a required member of a complex property.
+
+#### Why
+
+`SaveChanges` rejects such an entity, and a relational database rejects the update.
+
+#### Mitigations
+
+Make the property optional (`string?` or `IsRequired(false)`), or set another value.
 
 ### A bulk operation that would write or match the wrong text throws
 
