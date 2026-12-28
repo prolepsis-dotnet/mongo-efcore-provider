@@ -104,6 +104,63 @@ public class EmbeddedSetOperatorTests(TemporaryDatabaseFixture database) : IClas
         Assert.Equal(2, Count(db, x => x.Parts.Select(p => p.Items).Distinct().Count()));
     }
 
+    [Theory]
+    [InlineData(false)]
+#if EF10 || EF11
+    [InlineData(true)]
+#endif
+    public void Whether_a_member_is_stored_cannot_be_asked_afterwards(bool complex)
+    {
+        using var db = Create(complex, "{ _id: 1, Parts: [{ Name: 'a', Items: [], Size: null }] }");
+
+        Assert.Equal(0, Count(db, x => x.Parts.Count(p => Mql.Exists(p.Note))));
+        Assert.ThrowsAny<InvalidOperationException>(() => Count(db, x => x.Parts.Distinct().Count(p => Mql.Exists(p.Note))));
+        Assert.ThrowsAny<InvalidOperationException>(() => db.Roots.Count(x => x.Parts.Distinct().Any(p => Mql.IsMissing(p.Note))));
+    }
+
+#if EF10 || EF11
+    [Fact]
+    public void A_null_item_and_a_null_list_are_not_empty_ones()
+    {
+        using var db = Create(
+            complex: true,
+            """
+            { _id: 1, Parts: [
+              { Name: 'a', Note: null, Items: [], Size: null, Tags: null },
+              { Name: 'a', Note: null, Items: [], Size: null },
+              { Name: 'a', Note: null, Items: [], Size: null, Tags: [] },
+              { Name: 'a', Note: null, Items: [], Size: null, Tags: [null] },
+              { Name: 'a', Note: null, Items: [], Size: null, Tags: [{ T: null }] },
+              { Name: 'a', Note: null, Items: [], Size: null, Tags: [{}] }] }
+            """);
+
+        // The first two are equal, and so are the last two.
+        Assert.Equal(4, Count(db, x => x.Parts.Distinct().Count()));
+    }
+#endif
+
+    [Fact]
+    public void A_key_that_the_user_declared_counts_and_a_synthesized_one_does_not()
+    {
+        var name = "Embedded" + Guid.NewGuid().ToString("N");
+        database.MongoDatabase.GetCollection<BsonDocument>(name).InsertOne(
+            BsonDocument.Parse(
+                """
+                { _id: 1,
+                  Declared: [{ KeyedRootId: 1, V: 1 }, { KeyedRootId: 2, V: 1 }],
+                  Shadow: [{ OwnerKey: 1, V: 1 }, { OwnerKey: 2, V: 1 }] }
+                """));
+        using var db = new KeyedDb(database, name);
+
+        Assert.Equal(
+            ["OwnerKey"],
+            db.Model.FindEntityType(typeof(ShadowKeyItem))!.GetProperties().Where(p => p.IsShadowProperty() && p.IsStoredOwnedTypeKey()).Select(p => p.Name));
+        Assert.True(db.Model.FindEntityType(typeof(DeclaredKeyItem))!.FindProperty("KeyedRootId")!.IsStoredOwnedTypeKey());
+
+        Assert.Equal(2, db.Roots.Select(x => x.Declared.Distinct().Count()).Single());
+        Assert.Equal(1, db.Roots.Select(x => x.Shadow.Distinct().Count()).Single());
+    }
+
     private static int Count(Db db, System.Linq.Expressions.Expression<Func<Root, int>> count)
         => db.Roots.Select(count).Single();
 
@@ -130,6 +187,49 @@ public class EmbeddedSetOperatorTests(TemporaryDatabaseFixture database) : IClas
         public string? Note { get; set; }
         public List<Item> Items { get; set; } = [];
         public Size? Size { get; set; }
+        public List<Tag?>? Tags { get; set; }
+    }
+
+    public class Tag
+    {
+        public string? T { get; set; }
+    }
+
+    public class KeyedRoot
+    {
+        public int Id { get; set; }
+        public List<DeclaredKeyItem> Declared { get; set; } = [];
+        public List<ShadowKeyItem> Shadow { get; set; } = [];
+    }
+
+    public class DeclaredKeyItem
+    {
+        public int KeyedRootId { get; set; }
+        public int V { get; set; }
+    }
+
+    public class ShadowKeyItem
+    {
+        public int V { get; set; }
+    }
+
+    private sealed class KeyedDb(TemporaryDatabaseFixture fixture, string collection) : DbContext
+    {
+        public DbSet<KeyedRoot> Roots { get; set; } = null!;
+
+        protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+            => optionsBuilder
+                .UseMongoDB(
+                    fixture.Client, fixture.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(MongoQueryProvider.NativeOnly))
+                .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+            => modelBuilder.Entity<KeyedRoot>(b =>
+            {
+                b.ToCollection(collection);
+                b.OwnsMany(r => r.Declared);
+                b.OwnsMany(r => r.Shadow, i => i.WithOwner().HasForeignKey("OwnerKey"));
+            });
     }
 
     public class Item
@@ -163,7 +263,7 @@ public class EmbeddedSetOperatorTests(TemporaryDatabaseFixture database) : IClas
             => modelBuilder.Entity<Root>(b =>
             {
                 b.ToCollection(Collection);
-                b.OwnsMany(r => r.Parts, p => { p.OwnsMany(x => x.Items); p.OwnsOne(x => x.Size); });
+                b.OwnsMany(r => r.Parts, p => { p.OwnsMany(x => x.Items); p.OwnsOne(x => x.Size); p.Ignore(x => x.Tags); });
             });
     }
 
@@ -174,7 +274,7 @@ public class EmbeddedSetOperatorTests(TemporaryDatabaseFixture database) : IClas
             => modelBuilder.Entity<Root>(b =>
             {
                 b.ToCollection(Collection);
-                b.ComplexCollection(r => r.Parts, p => { p.ComplexCollection(x => x.Items); p.ComplexProperty(x => x.Size); });
+                b.ComplexCollection(r => r.Parts, p => { p.ComplexCollection(x => x.Items); p.ComplexProperty(x => x.Size); p.ComplexCollection(x => x.Tags); });
             });
     }
 #endif

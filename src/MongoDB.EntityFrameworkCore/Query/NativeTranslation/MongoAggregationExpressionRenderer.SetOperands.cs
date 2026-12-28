@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.EntityFrameworkCore;
@@ -28,8 +29,8 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// </summary>
 /// <remarks>
 /// Owned and complex objects are equal by their contents (#407), but the server compares stored documents, in which elements that aren't mapped, their
-/// order, and the difference between a null and a missing value count too. So each document is built again from its mapped members. A key that EF Core
-/// made up is not one of them (<see cref="IsSynthesizedKey"/>); a key property that the user declared is.
+/// order, and the difference between a null and a missing value count too. So each document is built again from its mapped members, in the order of
+/// their names. A key that EF Core made up is not one of them (<see cref="IsSynthesizedKey"/>); a key property that the user declared is, if it is stored.
 /// </remarks>
 internal static partial class MongoAggregationExpressionRenderer
 {
@@ -47,7 +48,7 @@ internal static partial class MongoAggregationExpressionRenderer
     {
         if (array.Element.StructuralType is { } type)
         {
-            return TryRenderContents(type, path, variable);
+            return array.Element.ComparesContents ? TryRenderItemContents(type, path, variable) : null;
         }
 
         // `x.Posts.Select(p => p.Comments)`: each element is a list.
@@ -74,6 +75,18 @@ internal static partial class MongoAggregationExpressionRenderer
 
     private static BsonDocument RenderMap(BsonValue input, string variable, BsonValue result)
         => new("$map", new BsonDocument { { "input", input }, { "as", variable }, { "in", result } });
+
+    // One item of a list. A complex collection can hold nulls.
+    private static BsonDocument? TryRenderItemContents(ITypeBase type, string path, string variable)
+        => TryRenderContents(type, path, variable) is { } contents
+            ? type is IComplexType ? NullOr(path, contents) : contents
+            : null;
+
+    private static BsonDocument NullOr(BsonValue field, BsonValue otherwise)
+        => new("$cond", new BsonArray
+        {
+            new BsonDocument("$eq", new BsonArray { IfNull(field, BsonNull.Value), BsonNull.Value }), BsonNull.Value, otherwise
+        });
 
     // The mapped members of the document at `path`, or null if one can't be written as a field.
     private static BsonDocument? TryRenderContents(ITypeBase type, string path, string variable)
@@ -104,7 +117,7 @@ internal static partial class MongoAggregationExpressionRenderer
 
             foreach (var complexProperty in declaringType.GetComplexProperties())
             {
-                if (!TryAdd(complexProperty.GetElementName(), complexProperty.ComplexType, complexProperty.IsCollection))
+                if (!TryAdd(complexProperty.GetElementName(), complexProperty.ComplexType, complexProperty.IsCollection, complexProperty.IsNullable))
                 {
                     return null;
                 }
@@ -117,7 +130,7 @@ internal static partial class MongoAggregationExpressionRenderer
 
             foreach (var navigation in owner.GetNavigations().Where(n => n.IsEmbedded()))
             {
-                if (!TryAdd(navigation.TargetEntityType.GetContainingElementName(), navigation.TargetEntityType, navigation.IsCollection))
+                if (!TryAdd(navigation.TargetEntityType.GetContainingElementName(), navigation.TargetEntityType, navigation.IsCollection, canBeNull: false))
                 {
                     return null;
                 }
@@ -126,12 +139,16 @@ internal static partial class MongoAggregationExpressionRenderer
 
         if (keyParts.ElementCount > 0)
         {
-            contents["_id"] = keyParts;
+            contents["_id"] = InNameOrder(keyParts);
         }
 
-        return contents;
+        // The server compares the order too, and two types with different keys list their properties differently.
+        return InNameOrder(contents);
 
-        bool TryAdd(string? name, ITypeBase memberType, bool isCollection)
+        static BsonDocument InNameOrder(BsonDocument document)
+            => new(document.OrderBy(member => member.Name, StringComparer.Ordinal));
+
+        bool TryAdd(string? name, ITypeBase memberType, bool isCollection, bool canBeNull)
         {
             if (name is null || !NativeProjectionBinder.IsPrunableFieldName(name))
             {
@@ -140,17 +157,25 @@ internal static partial class MongoAggregationExpressionRenderer
 
             var field = $"{path}.{name}";
             var nestedVariable = NestedElementVariable(variable);
-            if (TryRenderContents(memberType, isCollection ? "$$" + nestedVariable : field, isCollection ? nestedVariable : variable) is not { } nested)
+            BsonDocument? member;
+            if (isCollection)
+            {
+                // A list that can't be null is read as empty when it is.
+                member = TryRenderItemContents(memberType, "$$" + nestedVariable, nestedVariable) is { } item
+                    ? canBeNull
+                        ? NullOr(field, RenderMap(field, nestedVariable, item))
+                        : RenderMap(IfNull(field, new BsonArray()), nestedVariable, item)
+                    : null;
+            }
+            else
+            {
+                member = TryRenderContents(memberType, field, variable) is { } nested ? NullOr(field, nested) : null;
+            }
+
+            if (member is null)
             {
                 return false;
             }
-
-            BsonValue member = isCollection
-                ? RenderMap(IfNull(field, new BsonArray()), nestedVariable, nested)
-                : new BsonDocument("$cond", new BsonArray
-                {
-                    new BsonDocument("$eq", new BsonArray { IfNull(field, BsonNull.Value), BsonNull.Value }), BsonNull.Value, nested
-                });
 
             // Types that derive from one another repeat a member. Two siblings can use one element for different things.
             if (contents.TryGetValue(name, out var existing))

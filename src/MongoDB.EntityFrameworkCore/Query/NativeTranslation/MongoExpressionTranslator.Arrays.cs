@@ -774,7 +774,8 @@ internal sealed partial class MongoExpressionTranslator
                && !first.GetComplexProperties().Any() && !second.GetComplexProperties().Any()
                && HaveSame(
                    first.GetProperties().Where(IsStored), second.GetProperties().Where(IsStored),
-                   (p1, p2) => p1.ClrType == p2.ClrType && p1.GetElementName() == p2.GetElementName() && AreStoredAlike(p1, p2))
+                   (p1, p2) => p1.ClrType == p2.ClrType && p1.GetElementName() == p2.GetElementName()
+                               && p1.IsCompositeKeyPart() == p2.IsCompositeKeyPart() && AreStoredAlike(p1, p2))
                && HaveSame(
                    firstEntity.GetNavigations().Where(n => n.IsEmbedded()), secondEntity.GetNavigations().Where(n => n.IsEmbedded()),
                    (n1, n2) => n1.IsCollection == n2.IsCollection
@@ -935,11 +936,19 @@ internal sealed partial class MongoExpressionTranslator
         => TranslateElementPredicate(source.Element, predicate) is { } translated ? source.Filter(translated) : null;
 
     private MongoExpression? TranslateElementPredicate(MongoArrayElementInfo element, LambdaExpression predicate)
-        => CreateElementTranslator(element, predicate) is { } translator && translator.TryTranslate(predicate.Body, out var translated)
+        => CreateElementTranslator(element, predicate) is { } translator
+           && translator.TryTranslate(predicate.Body, out var translated)
+           && !(element.IsRebuilt && ReadsFieldPresence(translated))
             ? translated
             : null;
 
+    private static bool ReadsFieldPresence(MongoExpression expression)
+        => expression is MongoFieldPresenceExpression || expression.Children.Any(ReadsFieldPresence);
+
     private MongoArrayExpression? TranslateMap(MongoArrayExpression source, LambdaExpression selector)
+        => TranslateMapCore(source, selector) is { } map && !(source.Element.IsRebuilt && ReadsFieldPresence(map.Argument!)) ? map : null;
+
+    private MongoArrayExpression? TranslateMapCore(MongoArrayExpression source, LambdaExpression selector)
     {
         if (CreateElementTranslator(source.Element, selector) is not { } translator)
             return null;

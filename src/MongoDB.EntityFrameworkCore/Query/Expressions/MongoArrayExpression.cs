@@ -16,8 +16,10 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using MongoDB.Bson.Serialization;
+using MongoDB.EntityFrameworkCore.Extensions;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -32,9 +34,21 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 /// <param name="Construction">
 /// The object an element is made into (<c>g.Select(e =&gt; new { e.Id, e.Year })</c>); the element is a document of its members.
 /// </param>
+/// <param name="IsRebuilt">
+/// Whether a set operator has made the document again from its mapped members, so whether a member was stored can't be asked any more.
+/// </param>
 internal sealed record MongoArrayElementInfo(
     Type ClrType, IBsonSerializer? Serializer, IProperty? Property, ITypeBase? StructuralType, bool IsDefaultSerialized,
-    MongoDocumentConstructionExpression? Construction = null);
+    MongoDocumentConstructionExpression? Construction = null, bool IsRebuilt = false)
+{
+    /// <summary>The element as a set operator compares it. An entity keeps its document: its key says which one it is.</summary>
+    public MongoArrayElementInfo AsSetElement()
+        => ComparesContents ? this with { IsRebuilt = true } : this;
+
+    /// <summary>Whether it is an embedded object, which is equal to another by its contents.</summary>
+    public bool ComparesContents
+        => StructuralType is IComplexType || StructuralType is IEntityType entityType && !entityType.IsDocumentRoot();
+}
 
 /// <summary>The step a <see cref="MongoArrayExpression"/> performs.</summary>
 internal enum MongoArrayOperation
@@ -186,7 +200,7 @@ internal sealed class MongoArrayExpression : MongoExpression
         => new(MongoArrayOperation.DefaultIfEmpty, Element, IsOrdered) { Source = this, Second = defaults };
 
     public MongoArrayExpression Distinct()
-        => new(MongoArrayOperation.Distinct, Element, isOrdered: false) { Source = this };
+        => new(MongoArrayOperation.Distinct, Element.AsSetElement(), isOrdered: false) { Source = this };
 
     /// <summary>
     /// <c>OrderBy(key)</c>. Elements with equal keys come in no particular order, as for a sort of documents.
@@ -203,7 +217,9 @@ internal sealed class MongoArrayExpression : MongoExpression
 
     /// <summary><c>Concat</c> or a set operator with <paramref name="second"/>, whose elements are stored as this array's are.</summary>
     public MongoArrayExpression Combine(MongoArrayOperation operation, MongoArrayExpression second)
-        => new(operation, Element, operation == MongoArrayOperation.Concat && IsOrdered && second.IsOrdered) { Source = this, Second = second };
+        => operation == MongoArrayOperation.Concat
+            ? new(operation, second.Element.IsRebuilt ? Element.AsSetElement() : Element, IsOrdered && second.IsOrdered) { Source = this, Second = second }
+            : new(operation, Element.AsSetElement(), isOrdered: false) { Source = this, Second = second };
 
     public static MongoArrayExpression ForParameter(MongoParameterExpression list, MongoArrayElementInfo element)
         => new(MongoArrayOperation.Values, element, isOrdered: true) { Argument = list };
