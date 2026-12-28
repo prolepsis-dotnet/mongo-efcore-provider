@@ -83,9 +83,8 @@ internal sealed class MongoSelectLowerer
         AppendSelectOpStages(select.PipelineOps, stages, sortFields);
 
         // Lookups follow filter/sort/page ops and precede $project so a projected collection-nav Count's _lookup_<Nav> exists for $size.
-        // A set-op query defers lookups until after the combine: the operand's nested pipeline carries none, so joining here
-        // would leave every operand row with an empty joined array. With a set op, only a projected source1 over a confirmed
-        // join scope can carry PostJoinOps/PostLookupPagingOps; the OperandsProjected branch in AppendSetOperationStages emits them.
+        // A set op of whole entities defers lookups until after the combine: they are for the combined rows, and a joined array would be compared.
+        // Projected operands have their own, which the OperandsProjected branch in AppendSetOperationStages emits with what follows them.
         if (select.SetOperation == null)
         {
             AppendLookupAndPostJoinStages(query, stages, sortFields);

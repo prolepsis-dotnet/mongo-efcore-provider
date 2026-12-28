@@ -591,13 +591,18 @@ Scope, joins, grouping:
   (`A.Concat(B.Union(C))` differs from a left chain). Ops recorded between links go to `TrailingOps`, then move to the new
   link's `PrecedingOps` (`AppendSetOperation`). Whole-entity `Intersect`/`Except` never nest; projected operands nest and chain with all
   four operators (`IsProjectedSetOpChainSelect`).
+- **A projected set-op operand runs whole in its own pipeline, on either side**: its joins and what reads them (`MongoSetOperation.OperandQuery`,
+  `AppendLookupAndPostJoinStages`), its `$group` with the filter, sort and paging on the groups, its `$project`, and the operators on that. A new
+  kind of stage has to be emitted there, or `IsProjectedOperandSelect` has to decline it: one that is left out is silently wrong.
 - **Projected set-op operands are read through source1's shaper.** Bare scalars with different aliases re-alias source2
-  (`CanAlignBareScalarAliases`). That shaper holds a constant or captured value of source1 as it is, so it is made to read it from the document
+  (`CanAlignBareScalarAliases`); one with operators or a set operation of its own keeps its alias for them (`EmittedAlias`) and is renamed at the
+  end (`RenamedFrom`). A required property of source1 reads a null where some operand can give one (`AnOperandCanGiveNull`). That shaper holds a constant or captured value of source1 as it is, so it is made to read it from the document
   (`TryFindBakedInLeaves`, `ReadLeavesFromDocument`); a type that doesn't read back as the same C# value declines (`IsReadBackUnchanged`). A joined
   `Select` leaves such values to the shaper altogether, and a set operation projects them after all (`ProjectJoinedConstants`).
-  source1 may be a single-level confirmed join scope; source2 has no lookups. Operands must store each alias the same way
+  Operands must store each alias the same way
   (`OperandSerializationsMatch`), also in the members of a constructed object. A missing member is read as null like the others, except where C# reads a non-nullable type:
-  that has to throw. A null of source2 behind one declines.
+  that has to throw. A null of source2 behind one declines. A `Distinct` keeps a missing required member apart from a null one, but not under a joined
+  or owned document, which is missing in ordinary data (`WithNullUnderMissingParent`).
 - **Operators after a projected set op read its aliases, in `TrailingOps`** (`IsProjectedSetOpOutput`, `MongoProjectedAliasScope.For`): `Where`,
   sorting, paging, `First`/`Single`/`Last`, scalar aggregates, `Contains`, `Distinct` and further set ops. An alias's rows come from every
   operand, so check all of them (`Operands`): each must be a property stored alike, which then serializes the other side of a comparison, or a
