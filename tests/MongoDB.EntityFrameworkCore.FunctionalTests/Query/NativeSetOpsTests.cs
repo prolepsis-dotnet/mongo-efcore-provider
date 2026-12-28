@@ -922,8 +922,8 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
         Assert.Equal(2, result.Single(g => g.Key).Count); // {2,4}
     }
 
-    // OfType after a Union: its discriminator conjunct would land in the outer Predicate (a pre-$unionWith $match),
-    // leaving the operand unfiltered so base rows leak in. It must be refused.
+    // OfType after a Union: its discriminator conjunct has to filter the combined documents (TrailingOps). Ahead of the $unionWith it would
+    // leave the operand unfiltered, so that base rows leak in.
 
     private class SetOpBase
     {
@@ -967,14 +967,26 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     }
 
     [Fact]
-    public void OfType_after_union_is_refused()
+    public void OfType_after_a_set_operation()
     {
         var collection = database.NewCollection<SetOpBase>();
         SeedSetOpTphData(MakeTph(collection, MongoQueryProvider.NativeOnly));
 
         using var db = MakeTph(collection, MongoQueryProvider.NativeOnly);
-        Assert.Throws<NativeTranslationNotSupportedException>(() =>
-            db.Entities.Union(db.Entities).OfType<SetOpDerived>().ToList());
+        Assert.Equal(["x", "y"], db.Entities.Union(db.Entities).OfType<SetOpDerived>().ToList().Select(d => d.Extra).Order());
+        Assert.Equal(["x", "x", "y", "y"], db.Entities.Concat(db.Entities).OfType<SetOpDerived>().Select(d => d.Extra).ToList().Order());
+        Assert.Equal(1, db.Entities.Union(db.Entities).OfType<SetOpDerived>().Count(d => d.Extra == "y"));
+        Assert.Equal(
+            [3, 2], db.Entities.Union(db.Entities).OfType<SetOpDerived>().OrderByDescending(d => d.Extra).Select(d => d.Value).ToList());
+        // Paging before it counts the rows of the other types.
+        Assert.Equal(2, db.Entities.Union(db.Entities).OrderBy(e => e.Value).Take(2).OfType<SetOpDerived>().Single().Value);
+        // As an operand of another set operation, on either side.
+        Assert.Equal(
+            [2, 2, 3], db.Entities.Except(db.Entities.Where(e => e.Value == 3)).OfType<SetOpDerived>()
+                .Concat(db.Entities.OfType<SetOpDerived>()).ToList().Select(d => d.Value).Order());
+        Assert.Equal(
+            [2, 2, 3, 3], db.Entities.OfType<SetOpDerived>().Concat(db.Entities.Union(db.Entities).OfType<SetOpDerived>())
+                .ToList().Select(d => d.Value).Order());
     }
 
     [Fact]
@@ -1511,18 +1523,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     }
 
     [Fact]
-    public void GroupBy_after_projected_operand_union_is_refused()
-    {
-        var collection = SeedCollection(nameof(GroupBy_after_projected_operand_union_is_refused));
-        using var db = Make(collection, MongoQueryProvider.NativeOnly);
-
-        Assert.Throws<NativeTranslationNotSupportedException>(() =>
-            db.Entities.Where(i => i.Value <= 3).Select(i => new { i.Name, i.Value })
-                .Union(db.Entities.Where(i => i.Value >= 3).Select(i => new { i.Name, i.Value }))
-                .GroupBy(x => x.Value).Select(g => new { g.Key, Count = g.Count() }).ToList());
-    }
-
-    [Fact]
     public void Chained_set_op_after_projected_operand_union_goes_native()
     {
         var collection = SeedCollection(nameof(Chained_set_op_after_projected_operand_union_goes_native));
@@ -2019,22 +2019,22 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     }
 
     [Fact]
-    public void GroupBy_after_Union_of_plain_projected_operand_is_refused()
+    public void GroupBy_after_Union_of_plain_projected_operands()
     {
-        // A plain projected operand (OperandsProjected: true, no operand-side Grouping) declines via
-        // `hadTerminalGrouping && !hasFinalizedPriorGrouping`.
-        var collection = SeedCollection(nameof(GroupBy_after_Union_of_plain_projected_operand_is_refused));
+        // The first operand's $project moves to PriorStage, so it stays ahead of the $unionWith, and the $group reads the names it gives.
+        var collection = SeedCollection(nameof(GroupBy_after_Union_of_plain_projected_operands));
         using var db = Make(collection, MongoQueryProvider.NativeOnly);
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() =>
-            db.Entities.Select(i => new { i.Name })
-                .Union(db.Entities.Select(i => new { i.Name }))
-                .GroupBy(x => x.Name)
+        Assert.Equal(
+            [("Five", 1), ("Four", 1), ("One", 1), ("Three", 1), ("Two", 1)],
+            db.Entities.Select(i => new { Label = i.Name })
+                .Union(db.Entities.Select(i => new { Label = i.Name }))
+                .GroupBy(x => x.Label)
                 .Select(g => new { g.Key, Total = g.Count() })
-                .ToList());
+                .ToList().Select(r => (r.Key, r.Total)).Order());
     }
 
-    // A Grouping-bearing source1 has its $group/$project snapshotted into PriorGrouping when an outer GroupBy composes
+    // A Grouping-bearing source1 has its $group/$project snapshotted into PriorStage when an outer GroupBy composes
     // after the set op. The lowerer must emit source1's own $group/$project before $unionWith and the outer $group
     // after it (the reverse failed with "Document element '...' is missing but required").
     [Theory]
