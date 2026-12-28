@@ -49,13 +49,6 @@ public class NorthwindSetOperationsQueryMongoTest : NorthwindSetOperationsQueryT
 
     public override async Task Intersect_non_entity(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Subquery selection EF-X001
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Intersect_non_entity(async));
-            return;
-        }
-
         await base.Intersect_non_entity(async);
 
         AssertMql(
@@ -72,13 +65,6 @@ public class NorthwindSetOperationsQueryMongoTest : NorthwindSetOperationsQueryT
 
     public override async Task Intersect(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Subquery selection EF-X001
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Intersect(async));
-            return;
-        }
-
         await base.Intersect(async);
 
         AssertMql(
@@ -109,13 +95,6 @@ Customers.{ "$match" : { "City" : { "$eq" : "Berlin" } } }, { "$unionWith" : { "
 
     public override async Task Except(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Cross-document navigation access issue EF-216
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Except(async));
-            return;
-        }
-
         await base.Except(async);
 
         AssertMql(
@@ -734,13 +713,6 @@ Orders.{ "$lookup" : { "from" : "Customers", "localField" : "CustomerID", "forei
 
     public override async Task Except_non_entity(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Cross-document navigation access issue EF-216
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Except_non_entity(async));
-            return;
-        }
-
         await base.Except_non_entity(async);
 
         AssertMql(
@@ -751,13 +723,6 @@ Orders.{ "$lookup" : { "from" : "Customers", "localField" : "CustomerID", "forei
 
     public override async Task Except_simple_followed_by_projecting_constant(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Cross-document navigation access issue EF-216
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Except_simple_followed_by_projecting_constant(async));
-            return;
-        }
-
         // A constant projected after the combine is safe (unlike a constant leaf in an operand, see
         // HasShaperUnsafeConstantLeaf): it is the same for every row whichever operand contributed it.
         await base.Except_simple_followed_by_projecting_constant(async);
@@ -844,16 +809,7 @@ Customers.{ "$match" : { "City" : { "$eq" : "México D.F." } } }, { "$project" :
 
     public override async Task Intersect_on_distinct(bool async)
     {
-#if EF10 || EF9 || EF11
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Subquery selection EF-X001
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Intersect_on_distinct(async));
-            return;
-        }
-#endif
-
-        // Projected Distinct() operand (IsPlainDistinctSelect); Intersect/Except have no driver-LINQ fallback.
+        // Projected Distinct() operand (IsPlainDistinctSelect).
         await base.Intersect_on_distinct(async);
 
         AssertMql(
@@ -874,15 +830,6 @@ Customers.{ "$match" : { "City" : { "$eq" : "México D.F." } } }, { "$group" : {
 
     public override async Task Except_on_distinct(bool async)
     {
-#if EF10 || EF9 || EF11
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Cross-document navigation access issue EF-216
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Except_on_distinct(async));
-            return;
-        }
-#endif
-
         // Projected Distinct() operand (IsPlainDistinctSelect); see Intersect_on_distinct.
         await base.Except_on_distinct(async);
 
@@ -964,17 +911,7 @@ Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^A", "o
         await AssertTranslationFailed(() =>
             base.Client_eval_Union_FirstOrDefault(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Customers.
-            """);
-        }
+        AssertMql();
     }
 
     private void AssertMql(params string[] expected)
@@ -987,8 +924,7 @@ Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^A", "o
     private static Task AssertNoMultiCollectionQuerySupport(Func<Task> query)
         => MongoSpecTestHelpers.AssertNoMultiCollectionQuerySupportAsync(query);
 
-    // Unsupported shapes must fail as a translation failure; the exception type depends on query provider and how
-    // far the driver-LINQ fallback gets. Data-assertion failures are not accepted, so wrong data stays red.
+    // An unsupported shape must fail as a translation failure. Data-assertion failures aren't accepted, so wrong data stays red.
     protected new static Task AssertTranslationFailed(Func<Task> query)
         => MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(query);
 }

@@ -14,6 +14,7 @@
  */
 
 using System.Reflection;
+using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 using Xunit.Sdk;
 
 namespace MongoDB.EntityFrameworkCore.SpecificationTests.Utilities;
@@ -144,14 +145,43 @@ public static class SpecFails
 
     /// <summary>
     /// The query fails to translate, in whichever form the active query provider reports it (see
-    /// <c>MongoSpecTestHelpers.AssertNativeTranslationFailed</c>). A wrong-data failure from the test body is not accepted.
+    /// <c>MongoSpecTestHelpers.AssertNativeTranslationFailed</c>). The suites pinned to <c>Native</c> can still fall back, so the driver's
+    /// own failure and the cross-<c>DbSet</c> guard are accepted here until those suites are converted (#183). A wrong-data failure from the test body is not accepted.
     /// </summary>
     public static void TranslationFailed(Action test, params Type[] additionalAcceptedTypes)
-        => Query.MongoSpecTestHelpers.AssertNativeTranslationFailed(test, additionalAcceptedTypes);
+        => Query.MongoSpecTestHelpers.AssertNativeTranslationFailed(() => RethrowFallbackFailure(test), additionalAcceptedTypes);
 
     /// <inheritdoc cref="TranslationFailed(Action, Type[])"/>
     public static Task TranslationFailedAsync(Func<Task> test, params Type[] additionalAcceptedTypes)
-        => Query.MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(test, additionalAcceptedTypes);
+        => Query.MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(() => RethrowFallbackFailureAsync(test), additionalAcceptedTypes);
+
+    private static void RethrowFallbackFailure(Action test)
+    {
+        try
+        {
+            test();
+        }
+        catch (Exception exception) when (IsFallbackFailure(exception))
+        {
+            throw new NativeTranslationNotSupportedException(exception.Message);
+        }
+    }
+
+    private static async Task RethrowFallbackFailureAsync(Func<Task> test)
+    {
+        try
+        {
+            await test();
+        }
+        catch (Exception exception) when (IsFallbackFailure(exception))
+        {
+            throw new NativeTranslationNotSupportedException(exception.Message);
+        }
+    }
+
+    private static bool IsFallbackFailure(Exception exception)
+        => exception is MongoDB.Driver.Linq.ExpressionNotSupportedException
+            || exception is InvalidOperationException && exception.Message.Contains("Unsupported cross-DbSet query", StringComparison.Ordinal);
 
     /// <summary>
     /// True when the machine time zone is UTC without daylight saving time, as on the CI runners.

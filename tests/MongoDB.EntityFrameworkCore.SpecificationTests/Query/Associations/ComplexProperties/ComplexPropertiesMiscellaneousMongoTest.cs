@@ -75,19 +75,8 @@ ValueRootEntity.?
 
     public override async Task Where_property_on_nullable_value_type_Value()
     {
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            // NativeOnly: the shape is not natively representable, so the driver-LINQ fallback it needs is refused.
-            await AssertTranslationFailed(() => base.Where_property_on_nullable_value_type_Value());
-            return;
-        }
-
-        await base.Where_property_on_nullable_value_type_Value();
-
-        AssertMql(
-"""
-ValueRootEntity.?
-""");
+        // Fails: A member of a nullable value-type complex property's Value is not translated #183
+        await AssertTranslationFailed(() => base.Where_property_on_nullable_value_type_Value());
     }
 
     public override async Task Where_HasValue_on_nullable_value_type()
