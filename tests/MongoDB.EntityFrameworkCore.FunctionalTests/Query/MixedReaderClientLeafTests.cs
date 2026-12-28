@@ -33,7 +33,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// reads as the last one bound (<c>S.IndexOf(T)</c> as <c>T.IndexOf(T)</c>).
 /// </summary>
 /// <remarks>
-/// Hand oracle: C# over the stored values, except that a member access or instance call on a null string answers null
+/// Expected values: C# over the stored values, except that a member access or instance call on a null string answers null
 /// where its result is nullable (EF's null propagation) and throws where it is not (as EF throws reading a null into a
 /// non-nullable value). Rows: missing (no elements), null (all null), sNull (S null), tNull (T null) and value
 /// (S = "Abc", T = "b"); each row is queried on its own, and <see cref="Throws"/> marks a row that must throw.
@@ -269,37 +269,33 @@ public class MixedReaderClientLeafTests(TemporaryDatabaseFixture database) : ICl
             ["<null>:<null>:<null>", "<null>:<null>:<null>", "<null>:b:B", "ABC:<null>:<null>", "ABC:b:B"]);
     }
 
-    // A Select that an operator composes over (Distinct, Union) is retained, so the driver returns projected documents
-    // rather than whole ones; a leaf can't be re-evaluated over them, and must not read the missing S as null. C# answers
-    // ["<null>:<null>", "<null>:<null>", "b:<null>", "<null>:bc", "b:bc"]; until that is reachable (EF-460) every row
-    // must fail translation rather than answer anything: the mixed reader looks V up as an entity property.
+    // A Select that an operator composes over (Distinct, Union) is retained; a computed leaf in it can't be re-evaluated
+    // over the projected documents, so it must be refused rather than read the missing S as null (EF-460).
     [Theory]
-    [InlineData(nameof(MongoQueryProvider.Native))]
-    public void Computed_leaf_under_a_retained_pushed_down_Select(string mode)
+    [InlineData(nameof(MongoQueryProvider.NativeOnly))]
+    public void Computed_leaf_under_a_retained_pushed_down_Select_is_refused(string mode)
     {
-        AssertEveryRowThrows(mode, q => q.Select(x => new { R = x.O, V = x.S!.Substring(1) }).Distinct()
+        AssertEveryRowRefused(mode, q => q.Select(x => new { R = x.O, V = x.S!.Substring(1) }).Distinct()
                 .AsEnumerable().Select(x => Show(x.R?.W) + ":" + Show(x.V)));
-        AssertEveryRowThrows(mode, q => q.Select(x => new { R = x.O, V = x.S!.Substring(1) })
+        AssertEveryRowRefused(mode, q => q.Select(x => new { R = x.O, V = x.S!.Substring(1) })
                 .Union(q.Select(x => new { R = x.O, V = x.S!.Substring(1) }))
                 .AsEnumerable().Select(x => Show(x.R?.W) + ":" + Show(x.V)));
     }
 
-    // EF-460: a concatenation or arithmetic leaf under the same retained Select used to be re-evaluated over the
-    // projected documents' missing S/T/I1/I2 and answer silently wrong values ("<null>:" for every row, where C# answers
-    // "b:b", "<null>:Abc", "b:Abcb"). It now fails translation like the Substring leaf above. Reading the projected V by
-    // name instead is not an option: the driver's $concat answers null where C# treats a null operand as empty.
+    // EF-460: concatenation and arithmetic leaves under the same retained Select, which would otherwise be re-evaluated
+    // over the projected documents' missing S/T/I1/I2 and answer silently wrong values.
     [Theory]
-    [InlineData(nameof(MongoQueryProvider.Native))]
-    public void Concat_and_arithmetic_leaf_under_a_retained_pushed_down_Select(string mode)
+    [InlineData(nameof(MongoQueryProvider.NativeOnly))]
+    public void Concat_and_arithmetic_leaf_under_a_retained_pushed_down_Select_is_refused(string mode)
     {
-        AssertEveryRowThrows(mode, q => q.Select(x => new { R = x.O, V = x.S + x.T }).Distinct()
+        AssertEveryRowRefused(mode, q => q.Select(x => new { R = x.O, V = x.S + x.T }).Distinct()
                 .AsEnumerable().Select(x => Show(x.R?.W) + ":" + Show(x.V)));
-        AssertEveryRowThrows(mode, q => q.Select(x => new { R = x.O, V = x.S + x.T })
+        AssertEveryRowRefused(mode, q => q.Select(x => new { R = x.O, V = x.S + x.T })
                 .Union(q.Select(x => new { R = x.O, V = x.S + x.T }))
                 .AsEnumerable().Select(x => Show(x.R?.W) + ":" + Show(x.V)));
-        AssertEveryRowThrows(mode, q => q.Select(x => new { R = x.O, V = x.I1 + x.I2 }).Distinct()
+        AssertEveryRowRefused(mode, q => q.Select(x => new { R = x.O, V = x.I1 + x.I2 }).Distinct()
                 .AsEnumerable().Select(x => Show(x.R?.W) + ":" + Show(x.V)));
-        AssertEveryRowThrows(mode, q => q.Select(x => new { R = x.O, V = x.I1 * 2 + x.I2 })
+        AssertEveryRowRefused(mode, q => q.Select(x => new { R = x.O, V = x.I1 * 2 + x.I2 })
                 .Union(q.Select(x => new { R = x.O, V = x.I1 * 2 + x.I2 }))
                 .AsEnumerable().Select(x => Show(x.R?.W) + ":" + Show(x.V)));
     }
@@ -325,38 +321,12 @@ public class MixedReaderClientLeafTests(TemporaryDatabaseFixture database) : ICl
                 .AsEnumerable().Select(x => Show(x.R?.W) + ":" + Show(x.V)));
 
     // The server's $toUpper answers "" for a null S where C# answers null, and the projected document no longer holds the raw
-    // value to re-apply the mapping to: fail loudly rather than answer "" (EF-469).
+    // value to re-apply the mapping to: refuse rather than answer "" (EF-469).
     [Theory]
-    [InlineData(nameof(MongoQueryProvider.Native))]
-    public void Case_mapping_under_a_retained_pushed_down_Select_fails_loudly(string mode)
-    {
-        var collection = Seed(nameof(Case_mapping_under_a_retained_pushed_down_Select_fails_loudly) + mode);
-        foreach (var label in new[] { "missing", "null", "sNull", "tNull", "value" })
-        {
-            using var db = CreateContext(collection, Enum.Parse<MongoQueryProvider>(mode));
-            var exception = Assert.Throws<InvalidOperationException>(
-                () => db.Entities.AsNoTracking().Where(x => x.Label == label)
-                    .Select(x => new { R = x.O, V = x.S!.ToUpper() }).Distinct().ToList());
-            Assert.StartsWith("The projected value 'V' applies ToLower/ToUpper", exception.Message);
-        }
-    }
-
-    private void AssertEveryRowThrows(
-        string mode,
-        Func<IQueryable<Row>, IEnumerable<string>> query,
-        [System.Runtime.CompilerServices.CallerMemberName] string name = "")
-    {
-        var collection = Seed(name + mode + Guid.NewGuid().ToString("N")[..4]);
-        foreach (var label in new[] { "missing", "null", "sNull", "tNull", "value" })
-        {
-            using var db = CreateContext(collection, Enum.Parse<MongoQueryProvider>(mode));
-            var exception = Assert.Throws<InvalidOperationException>(
-                () => query(db.Entities.AsNoTracking().Where(x => x.Label == label)).ToList());
-            Assert.Equal(
-                "The property 'Row.V' could not be found. Ensure that the property exists and has been included in the model.",
-                exception.Message);
-        }
-    }
+    [InlineData(nameof(MongoQueryProvider.NativeOnly))]
+    public void Case_mapping_under_a_retained_pushed_down_Select_is_refused(string mode)
+        => AssertEveryRowRefused(mode, q => q.Select(x => new { R = x.O, V = x.S!.ToUpper() }).Distinct()
+                .AsEnumerable().Select(x => Show(x.R?.W) + ":" + Show(x.V)));
 
     private void AssertEveryRowRefused(
         string mode,

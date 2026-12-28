@@ -32,7 +32,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// <c>All</c> over an owned (embedded) collection translates natively to a negated <c>$elemMatch</c> over the
 /// exact complement of the element predicate. Admitted shapes assert a NativeOnly routing proof; excluded
-/// shapes a clean decline.
+/// shapes a refusal.
 /// </summary>
 public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -216,9 +216,8 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
         => Seed(name, AllPassRow(), OneFailsRow(), MissingFieldRow(), NullFieldRow(),
                       EmptyPostsRow(), MissingPostsRow(), NullPostsRow());
 
-    // Rows whose Posts is a real, non-null array. The driver's All translation ($allElementsTrue over $map) only
-    // aborts on an array-level missing/null Posts, so element-level missing/null Rank rows belong here and get a
-    // parity cross-check where a wrong complement would show up.
+    // Rows whose Posts is a real, non-null array, including element-level missing/null Rank rows where a wrong
+    // complement would show up.
     private TestCollection<Blog> SeedWellFormed(string name)
         => Seed(name, AllPassRow(), OneFailsRow(), MissingFieldRow(), NullFieldRow(), EmptyPostsRow());
 
@@ -229,18 +228,15 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
         return query(db.Entities.AsNoTracking()).ToList().Select(b => b.Title).OrderBy(t => t).ToList();
     }
 
-    private List<string> AssertNativeAndParity(
+    private List<string> NativeTitles(
         TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
-        => NativeModeAssert.NativeAndParity(mode => RunTitles(collection, query, mode));
+        => NativeModeAssert.NativeRows(mode => RunTitles(collection, query, mode));
 
-    // Asserts a clean decline under NativeOnly and that the fallback is correct; returns the rows for a
-    // hand-verified expectation.
-    private List<string> AssertDeclinesCleanly(
+    private void AssertRefused(
         TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
-        => NativeModeAssert.DeclinesCleanly(mode => RunTitles(collection, query, mode));
+        => NativeModeAssert.Refused(mode => RunTitles(collection, query, mode));
 
-    // NativeOnly-only (no parity check), for seeds whose missing/null Posts rows abort the driver's
-    // $allElementsTrue translation.
+    // Unlike NativeTitles, permits an empty result.
     private List<string> AssertNativeOnlyMatches(
         TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
         => RunTitles(collection, query, MongoQueryProvider.NativeOnly);
@@ -259,7 +255,7 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
     public void Owned_collection_All_is_correct_on_well_formed_rows()
     {
         var collection = SeedWellFormed(nameof(Owned_collection_All_is_correct_on_well_formed_rows));
-        var titles = AssertNativeAndParity(collection, q => q.Where(b => b.Posts.All(p => p.Rank > 5)));
+        var titles = NativeTitles(collection, q => q.Where(b => b.Posts.All(p => p.Rank > 5)));
         Assert.Equal(new[] { "allpass", "empty" }, titles);
     }
 
@@ -273,7 +269,7 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
         var collection = SeedWellFormed(
             nameof(Owned_collection_All_with_captured_parameter_element_predicate_goes_native));
 
-        var titles = AssertNativeAndParity(collection, q => q.Where(b => b.Posts.All(p => p.Rank > threshold)));
+        var titles = NativeTitles(collection, q => q.Where(b => b.Posts.All(p => p.Rank > threshold)));
         Assert.Equal(new[] { "allpass", "empty" }, titles);
     }
 
@@ -401,26 +397,21 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
     }
 
     [Fact]
-    public void All_with_a_field_to_field_element_predicate_declines_and_falls_back_to_correct_rows()
+    public void All_with_a_field_to_field_element_predicate_is_refused()
     {
-        // The negator has no exact complement for a field-to-field comparison; the decline is only safe if the
-        // fallback returns correct rows.
-        var collection = SeedWellFormed(
-            nameof(All_with_a_field_to_field_element_predicate_declines_and_falls_back_to_correct_rows));
+        // The negator has no exact complement for a field-to-field comparison.
+        var collection = SeedWellFormed(nameof(All_with_a_field_to_field_element_predicate_is_refused));
 
-        var titles = AssertDeclinesCleanly(collection, q => q.Where(b => b.Posts.All(p => p.Rank > p.Other)));
-        Assert.Equal(new[] { "allpass", "empty", "onefails" }, titles);
+        AssertRefused(collection, q => q.Where(b => b.Posts.All(p => p.Rank > p.Other)));
     }
 
     [Fact]
-    public void All_with_an_arithmetic_element_predicate_declines_and_falls_back_to_correct_rows()
+    public void All_with_an_arithmetic_element_predicate_is_refused()
     {
         // p.Rank + 1 renders as an $expr node, which the negator has no complement for.
-        var collection = SeedWellFormed(
-            nameof(All_with_an_arithmetic_element_predicate_declines_and_falls_back_to_correct_rows));
+        var collection = SeedWellFormed(nameof(All_with_an_arithmetic_element_predicate_is_refused));
 
-        var titles = AssertDeclinesCleanly(collection, q => q.Where(b => b.Posts.All(p => p.Rank + 1 > 5)));
-        Assert.Equal(new[] { "allpass", "empty" }, titles);
+        AssertRefused(collection, q => q.Where(b => b.Posts.All(p => p.Rank + 1 > 5)));
     }
 
     [Fact]
@@ -487,7 +478,7 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
 
     // Differential matrix — the primary correctness bar for the negator
     //
-    // A mis-negated element predicate returns wrong rows rather than declining. The oracle is in-memory LINQ: the
+    // A mis-negated element predicate returns wrong rows rather than declining. The expected rows come from in-memory LINQ: the
     // same expression is sent to the server and compiled client-side.
 
     public static TheoryData<string, Expression<Func<Blog, bool>>> AllMatrixCases() => new()
@@ -503,7 +494,7 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
         { "not",             b => b.Posts.All(p => !(p.Rank > 5)) },
         { "eq-null",         b => b.Posts.All(p => p.Rank == null) },
         { "ne-null",         b => b.Posts.All(p => p.Rank != null) },
-        // Null-guarded because `p.Heading!` has no runtime effect, so the in-memory oracle would throw on the
+        // Null-guarded because `p.Heading!` has no runtime effect, so the in-memory evaluation would throw on the
         // "headingNull" row. The `!= null` conjunct also exercises De Morgan over a mixed null-guard/StartsWith pair.
         { "startswith",      b => b.Posts.All(p => p.Heading != null && p.Heading.StartsWith("a")) },
         { "nested-any",      b => b.Posts.All(p => p.Comments.Any(c => c.Age > 5)) },
@@ -517,13 +508,13 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
 
     [Theory]
     [MemberData(nameof(AllMatrixCases))]
-    public void Quantifier_result_equals_the_in_memory_oracle_for_every_element_and_array_state(
+    public void Quantifier_result_equals_in_memory_LINQ_for_every_element_and_array_state(
         string name, Expression<Func<Blog, bool>> predicate)
     {
         var collection = Seed($"diff_{name}", DifferentialRows());
 
         List<string> expected;
-        using (var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
+        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
         {
             expected = db.Entities.AsNoTracking().ToList()
                 .Where(predicate.Compile()).Select(b => b.Title).OrderBy(t => t).ToList();
@@ -552,7 +543,7 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
         var collection = SeedWellFormed(
             nameof(All_with_a_nullable_leaf_Contains_predicate_goes_native_since_EF400));
 
-        var titles = AssertNativeAndParity(
+        var titles = NativeTitles(
             collection, q => q.Where(b => b.Posts.All(p => new[] { 7, 9 }.Contains(p.Rank!.Value))));
         Assert.Equal(new[] { "allpass", "empty" }, titles);
     }

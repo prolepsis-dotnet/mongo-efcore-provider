@@ -239,12 +239,12 @@ public class NativeJoinScopeNestedProjectionTests(TemporaryDatabaseFixture datab
     }
 
     [Fact]
-    public void Entity_and_reference_navigation_into_object_array_goes_native_with_parity()
+    public void Entity_and_reference_navigation_into_object_array_goes_native()
     {
         var (ordersName, customersName) = SeedMatchedAndDangling(
-            nameof(Entity_and_reference_navigation_into_object_array_goes_native_with_parity));
+            nameof(Entity_and_reference_navigation_into_object_array_goes_native));
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = new JoinScopeDbContext(database, ordersName, customersName, mode);
             return db.Set<Order>().OrderBy(o => o.OrderNo).Select(o => new object?[] { o, o.Customer }).ToList()
@@ -274,12 +274,12 @@ public class NativeJoinScopeNestedProjectionTests(TemporaryDatabaseFixture datab
     }
 
     [Fact]
-    public void Scalars_over_reference_navigation_into_object_array_go_native_with_parity()
+    public void Scalars_over_reference_navigation_into_object_array_go_native()
     {
         var (ordersName, customersName) = SeedMatchedAndDangling(
-            nameof(Scalars_over_reference_navigation_into_object_array_go_native_with_parity));
+            nameof(Scalars_over_reference_navigation_into_object_array_go_native));
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = new JoinScopeDbContext(database, ordersName, customersName, mode);
             return db.Set<Order>().OrderBy(o => o.OrderNo)
@@ -321,8 +321,7 @@ public class NativeJoinScopeNestedProjectionTests(TemporaryDatabaseFixture datab
         {
             base.OnModelCreating(modelBuilder);
 
-            // Tier is value-converted (stored as its enum name) so
-            // Nested_projection_with_value_converted_member_falls_back can pin that it never reaches the nested arm.
+            // Tier is value-converted (stored as its enum name), for the "Converted" shapes.
             modelBuilder.Entity<Customer>().ToCollection(_customersCollection)
                 .Property(c => c.Tier).HasConversion<string>();
             modelBuilder.Entity<Order>(b =>

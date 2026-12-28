@@ -126,8 +126,8 @@ public class NativeChainedReferenceNavigationFilterTests(TemporaryDatabaseFixtur
         }, [1, 4, 5]);
     }
 
-    // paging written BEFORE the second-hop filter must page first. Asserts results only (native or
-    // fallback both acceptable); first three orders are 1,2,3, of which 2 and 3 have no region.
+    // paging written BEFORE the second-hop filter must page first; the first three orders are 1,2,3, of which 2 and 3
+    // have no region.
     [Fact]
     public void Paging_before_a_second_hop_filter_pages_first()
     {
@@ -142,7 +142,7 @@ public class NativeChainedReferenceNavigationFilterTests(TemporaryDatabaseFixtur
                 .AsEnumerable().Select(o => o.OrderNo).OrderBy(n => n).ToList();
         }
 
-        Assert.Equal([2, 3], Run(MongoQueryProvider.Native));
+        Assert.Equal([2, 3], Run(MongoQueryProvider.NativeOnly));
     }
 
     // a self-referencing chain must test the SECOND level's own $lookup alias.
@@ -163,7 +163,7 @@ public class NativeChainedReferenceNavigationFilterTests(TemporaryDatabaseFixtur
         // NativeOnly proves it went native; the explicit expected rows (in the caller) prove it's correct. Whole entities are materialized and projected client-side: a server-side scalar
         // Select over a chained scope is a different (still depth-1-only) arm, and would decline regardless of the
         // filter under test. Sorted client-side so the comparison doesn't depend on pipeline order.
-        return NativeModeAssert.NativeAndParity(mode =>
+        return NativeModeAssert.NativeRows(mode =>
         {
             using var db = new ChainDbContext(database, orders, customers, regions, employees, mode);
             return query(db.Set<Order>()).AsEnumerable().Select(o => o.OrderNo).OrderBy(n => n).ToList();
@@ -184,7 +184,7 @@ public class NativeChainedReferenceNavigationFilterTests(TemporaryDatabaseFixtur
             seed.SaveChanges();
         }
 
-        return NativeModeAssert.NativeAndParity(mode =>
+        return NativeModeAssert.NativeRows(mode =>
         {
             using var db = new ChainDbContext(database, orders, customers, regions, employees, mode);
             return query(db.Set<Employee>()).AsEnumerable().Select(e => e.Name).OrderBy(n => n, StringComparer.Ordinal).ToList();

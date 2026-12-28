@@ -199,11 +199,11 @@ public class NativeThenIncludeStreamingTests(TemporaryDatabaseFixture database)
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void A_reference_then_a_reference_streams_and_matches_driver_linq(bool tracked)
+    public void A_reference_then_a_reference_streams(bool tracked)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = Db(mode, suffix);
             var query = tracked ? db.Lines.AsTracking() : db.Lines.AsNoTracking();
@@ -224,7 +224,7 @@ public class NativeThenIncludeStreamingTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = Db(mode, suffix);
             var query = tracked ? db.Orders.AsTracking() : db.Orders.AsNoTracking();
@@ -241,11 +241,11 @@ public class NativeThenIncludeStreamingTests(TemporaryDatabaseFixture database)
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void A_required_reference_then_a_collection_streams_and_matches_driver_linq(bool tracked)
+    public void A_required_reference_then_a_collection_streams(bool tracked)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = Db(mode, suffix);
             var query = tracked ? db.Tickets.AsTracking() : db.Tickets.AsNoTracking();
@@ -262,11 +262,11 @@ public class NativeThenIncludeStreamingTests(TemporaryDatabaseFixture database)
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void Three_levels_of_required_references_and_a_collection_stream_and_match_driver_linq(bool tracked)
+    public void Three_levels_of_required_references_and_a_collection_stream(bool tracked)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = Db(mode, suffix);
             var query = tracked ? db.Shipments.AsTracking() : db.Shipments.AsNoTracking();
@@ -285,7 +285,7 @@ public class NativeThenIncludeStreamingTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = Db(mode, suffix);
             var lines = db.Lines.AsTracking().Include(l => l.Order).ThenInclude(o => o!.Customer).OrderBy(l => l.Id).ToList();

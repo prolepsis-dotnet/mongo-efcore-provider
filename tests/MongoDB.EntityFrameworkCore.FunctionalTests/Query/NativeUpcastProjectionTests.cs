@@ -72,7 +72,7 @@ public class NativeUpcastProjectionTests(TemporaryDatabaseFixture database) : IC
     public void First_over_covariant_dto_query_goes_native()
     {
         var collection = Seed(nameof(First_over_covariant_dto_query_goes_native));
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             IQueryable<IdDto> query = db.Entities.Where(r => r.Name == "b")
@@ -87,7 +87,7 @@ public class NativeUpcastProjectionTests(TemporaryDatabaseFixture database) : IC
     public void Last_over_covariant_dto_query_goes_native()
     {
         var collection = Seed(nameof(Last_over_covariant_dto_query_goes_native));
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             IQueryable<IdDto> query = db.Entities.OrderBy(r => r.Name)

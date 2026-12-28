@@ -22,6 +22,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 using MongoDB.EntityFrameworkCore.Infrastructure;
+using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 using Xunit;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -140,37 +141,28 @@ public class DerivedDbSetRegressionTests(TemporaryDatabaseFixture database)
         return () => new AnimalContext(options, prefix);
     }
 
-    // #359. Pinned to a provider with a fallback: the navigation these become, k.Dogs, is not translated natively yet.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void Count_of_a_correlated_derived_set_is_translated(MongoQueryProvider queryProvider)
+    // A count of a correlated derived set has no native translation (#359).
+    [Fact]
+    public void Count_of_a_correlated_derived_set_is_refused()
     {
-        using var db = Seed(queryProvider)();
+        using var db = Seed(MongoQueryProvider.NativeOnly)();
 
-        var counts = db.Set<Kennel>()
+        Assert.Throws<NativeTranslationNotSupportedException>(() => db.Set<Kennel>()
             .OrderBy(k => k.Id)
             .Select(k => new { k.Id, Dogs = db.Set<Dog>().Where(d => d.KennelId == k.Id).Count() })
-            .ToList();
-
-        Assert.Equal([2, 0], counts.Select(c => c.Dogs));
+            .ToList());
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void GroupJoin_count_over_a_derived_set_is_translated(MongoQueryProvider queryProvider)
+    [Fact]
+    public void GroupJoin_count_over_a_derived_set_is_refused()
     {
-        using var db = Seed(queryProvider)();
+        using var db = Seed(MongoQueryProvider.NativeOnly)();
 
-        var counts = db.Set<Kennel>()
+        Assert.Throws<NativeTranslationNotSupportedException>(() => db.Set<Kennel>()
             .GroupJoin(db.Set<Dog>(), k => k.Id, d => d.KennelId, (k, dogs) => new { k.Id, Dogs = dogs.Count() })
-            .ToList();
-
-        Assert.Equal([2, 0], counts.OrderBy(c => c.Id).Select(c => c.Dogs));
+            .ToList());
     }
 
-    // Not under DriverLinq, which can't run a SelectMany over a correlated set, derived or not.
     [Fact]
     public void SelectMany_over_a_correlated_derived_set_is_translated()
     {

@@ -24,9 +24,8 @@ using MongoDB.EntityFrameworkCore.Infrastructure;
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
-/// EF-375: two joins onto the SAME target entity type must still flatten. Flattening was triggered by counting
-/// distinct inner entity types, so a same-typed pair collapsed to one entry and the driver's second <c>LeftJoin</c>
-/// re-nested the document a level deeper than the shaper expected.
+/// EF-375: two joins onto the SAME target entity type must give a document of their own each: a same-typed pair must not
+/// collapse to one.
 /// </summary>
 public class SameTargetTypeJoinTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
@@ -94,7 +93,7 @@ public class SameTargetTypeJoinTests(TemporaryDatabaseFixture database)
     {
         var names = Seed();
 
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(mode =>
         {
             using var db = new StJoinDbContext(database, names, null, mode);
             var rows = db.Employees.OrderBy(e => e.Id).Select(e => new object[] { e, e.Manager }).ToList();

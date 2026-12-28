@@ -30,16 +30,9 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// Boundary and over-decline coverage for a Join/GroupJoin/LeftJoin whose inner sequence is not a bare
 /// collection scan.
 /// <para>
-/// Driver 3.10 mis-folded an uncorrelated inner's $sort/$skip/$limit into the correlated $lookup sub-pipeline
-/// (CSHARP-6017), returning silently wrong rows. The pinned driver (3.11+) rejects such shapes with
-/// <c>ExpressionNotSupportedException</c>, so no provider-side guard is needed. The native translator joins a bare,
-/// projected, filtered or sorted inner; one with paging, a <c>Distinct</c> or a grouping is refused (EF-X022 in
-/// docs/failing-spec-tests.md).
-/// </para>
-/// <para>
-/// Also pins the provider's own driver-independent GroupBy+Join wrong-data decline
-/// (<c>MongoSelectDefinition.PropagateFallbackWrongDataFrom</c> and its message), and the join-then-group
-/// counterpart, which the driver rejection already closes.
+/// The native translator joins a bare, projected, filtered or sorted inner; one with paging, a <c>Distinct</c> or a grouping is
+/// refused (EF-X022 in docs/failing-spec-tests.md). Paging folded into the <c>$lookup</c> would page the matches of each outer row,
+/// not the inner sequence: silently wrong rows.
 /// </para>
 /// </summary>
 public class NativeJoinInnerDeclineTests(TemporaryDatabaseFixture database)
@@ -48,8 +41,7 @@ public class NativeJoinInnerDeclineTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Join_with_paged_outer_still_runs_and_is_correct()
     {
-        // Control for an over-broad guard: outer paging is emitted at top level, before the $lookup, and is
-        // correct.
+        // Control for an over-broad guard: outer paging is emitted at top level, before the $lookup.
         using var db = CreateContext(MongoQueryProvider.Native, nameof(Join_with_paged_outer_still_runs_and_is_correct));
 
         var rows = db.Orders.OrderBy(o => o.Amount).Take(2)
@@ -65,8 +57,7 @@ public class NativeJoinInnerDeclineTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Join_with_reshaped_unpaged_inner_still_runs_and_is_correct()
     {
-        // Over-decline net: a projection-only inner still translates on driver 3.11, so no provider guard may
-        // decline it.
+        // Over-decline net: a projection-only inner must not be declined.
         using var db = CreateContext(MongoQueryProvider.Native,
             nameof(Join_with_reshaped_unpaged_inner_still_runs_and_is_correct));
 
@@ -178,31 +169,25 @@ public class NativeJoinInnerDeclineTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Join_with_grouped_outer_and_paged_inner_reports_the_GroupBy_cause()
+    public void Join_with_grouped_outer_and_paged_inner_is_refused()
     {
-        // The native path can't represent GroupBy+Join, and its driver-LINQ fallback returns an empty joined
-        // entity per grouped row, so the gate must throw (IsGroupByFallbackUnsafe) and name the GroupBy cause.
-        using var db = CreateContext(MongoQueryProvider.Native,
-            nameof(Join_with_grouped_outer_and_paged_inner_reports_the_GroupBy_cause));
+        using var db = CreateContext(MongoQueryProvider.NativeOnly,
+            nameof(Join_with_grouped_outer_and_paged_inner_is_refused));
 
-        var ex = Assert.Throws<NativeTranslationNotSupportedException>(() =>
+        Assert.Throws<NativeTranslationNotSupportedException>(() =>
             db.Orders.GroupBy(o => o.Country).Select(g => new { g.Key, Max = g.Max(o => o.Amount) })
                 .Join(db.Regions.OrderBy(r => r.Country).Take(2), a => a.Key, r => r.Country, (a, r) => new { r.Continent })
                 .ToArray());
-
-        Assert.Contains("Query combines GroupBy with a Join", ex.Message);
     }
 
     [Fact]
-    public void Join_whose_inner_subquery_is_grouped_and_joined_declines_under_native()
+    public void Join_whose_inner_subquery_is_grouped_and_joined_is_refused()
     {
         // Mirrors the spec's Join_GroupBy_Aggregate_in_subquery, projecting i.r rather than the aggregate
         // (re-projecting the aggregate through two join levels hits an unrelated "ProjectionBindingExpression: 1
-        // could not be translated" crash in every mode). The grouped join is in a subquery, so
-        // MarkGroupByFallbackUnsafe lands on the intermediate MongoQueryExpression; only
-        // PropagateFallbackWrongDataFrom makes this decline instead of returning wrong rows.
-        using var db = CreateContext(MongoQueryProvider.Native,
-            nameof(Join_whose_inner_subquery_is_grouped_and_joined_declines_under_native));
+        // could not be translated" crash). The grouped join is in a subquery, and the outer query must be refused for it too.
+        using var db = CreateContext(MongoQueryProvider.NativeOnly,
+            nameof(Join_whose_inner_subquery_is_grouped_and_joined_is_refused));
 
         Assert.Throws<NativeTranslationNotSupportedException>(() =>
             (from o in db.Orders
@@ -216,24 +201,21 @@ public class NativeJoinInnerDeclineTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void GroupBy_over_Join_with_uncorrelated_ordered_paged_inner_never_returns_wrong_data()
+    public void GroupBy_over_Join_with_uncorrelated_ordered_paged_inner_is_refused()
     {
-        // GroupBy over a Join whose inner has an uncorrelated OrderBy/Skip/Take (join-then-group). On driver 3.10
-        // this returned silently wrong data via the fallback (CSHARP-6017); the pinned driver (a minimum
-        // version, so 3.10 can't resolve) rejects it, so it fails cleanly under Native. If a future driver
-        // accepts it again, it must return correct data or this fails.
-        using var db = CreateContext(MongoQueryProvider.Native,
-            nameof(GroupBy_over_Join_with_uncorrelated_ordered_paged_inner_never_returns_wrong_data));
+        // GroupBy over a Join whose inner has an uncorrelated OrderBy/Skip/Take (join-then-group).
+        using var db = CreateContext(MongoQueryProvider.NativeOnly,
+            nameof(GroupBy_over_Join_with_uncorrelated_ordered_paged_inner_is_refused));
 
-        Assert.Throws<MongoDB.Driver.Linq.ExpressionNotSupportedException>(() => db.Orders
+        Assert.Throws<NativeTranslationNotSupportedException>(() => db.Orders
             .Join(db.Regions.OrderBy(r => r.Country).Skip(0).Take(2), o => o.Country, r => r.Country,
                 (o, r) => new { o.Country, r.Continent, o.Amount })
             .GroupBy(x => x.Continent)
             .Select(g => new { g.Key, Count = g.Count() })
             .ToArray());
 
-        // Same hazard with a Where between the join and the GroupBy.
-        Assert.Throws<MongoDB.Driver.Linq.ExpressionNotSupportedException>(() => db.Orders
+        // The same with a Where between the join and the GroupBy.
+        Assert.Throws<NativeTranslationNotSupportedException>(() => db.Orders
             .Join(db.Regions.OrderBy(r => r.Country).Take(2), o => o.Country, r => r.Country,
                 (o, r) => new { o.Country, r.Continent, o.Amount })
             .Where(x => x.Amount > 0)
@@ -245,8 +227,7 @@ public class NativeJoinInnerDeclineTests(TemporaryDatabaseFixture database)
     [Fact]
     public void GroupBy_over_Join_with_bare_inner_still_returns_correct_data()
     {
-        // Over-decline net: a bare inner has no CSHARP-6017 hazard and must keep returning correct results; a
-        // guard keyed merely on "GroupBy over a Join" would fail this.
+        // Over-decline net: a bare inner must not be declined; a guard keyed merely on "GroupBy over a Join" would fail this.
         using var db = CreateContext(MongoQueryProvider.Native,
             nameof(GroupBy_over_Join_with_bare_inner_still_returns_correct_data));
 

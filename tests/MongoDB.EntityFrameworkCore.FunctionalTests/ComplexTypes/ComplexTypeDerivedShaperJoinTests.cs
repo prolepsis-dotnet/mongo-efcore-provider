@@ -110,45 +110,37 @@ public class ComplexTypeDerivedShaperJoinTests(TemporaryDatabaseFixture database
         return query(db).ToList();
     }
 
-    // Pins EACH mode through the shared CompositionAssert.PerMode: serves the hand-written rows, or declines natively
-    // (a NativeTranslationNotSupportedException). A mode that starts throwing where it served, or serving where it threw,
-    // fails the test; a wrong-document read is a value difference in a serving mode.
-    private void AssertPerMode(
-        string collection, Func<PeopleContext, IEnumerable<string>> query, string[] expected,
-        Outcome nativeOnly, Outcome native, Outcome driverLinq)
-        => CompositionAssert.PerMode(mode => Outcome(collection, mode, query), expected, nativeOnly, native, driverLinq);
-
-    private static readonly Outcome Serves = CompositionAssert.Serves;
+    private void AssertNative(string collection, Func<PeopleContext, IEnumerable<string>> query, string[] expected)
+        => CompositionAssert.Native(mode => Outcome(collection, mode, query), expected);
 
     [Fact]
     public void Mixed_projection_through_a_derived_reference_reads_the_joined_document()
     {
         var collection = Seed(nameof(Mixed_projection_through_a_derived_reference_reads_the_joined_document));
-        AssertPerMode(collection,
+        AssertNative(collection,
             db => db.People.Where(p => p.ReferrerId != null).OrderBy(p => p.Name)
                 .Select(p => new { p, R = p.Referrer!.Name, L = p.Referrer.Level }).ToList()
                 .Select(x => $"{x.p.Name}|{x.p.Badge.Code}|{x.R}|{x.L}"),
-            ["Dev|B-dev|Boss|9", "Guest|B-guest|Boss|9"], Serves, Serves, Serves);
+            ["Dev|B-dev|Boss|9", "Guest|B-guest|Boss|9"]);
     }
 
     [Fact]
     public void Mixed_projection_of_a_derived_reference_entity_reads_its_complex_values_from_the_joined_document()
     {
         var collection = Seed(nameof(Mixed_projection_of_a_derived_reference_entity_reads_its_complex_values_from_the_joined_document));
-        AssertPerMode(collection,
+        AssertNative(collection,
             db => db.People.Where(p => p.ReferrerId != null).OrderBy(p => p.Name)
                 .Select(p => new { p.Name, p.Referrer, D = p.Referrer!.Desk }).ToList()
                 .Select(x => $"{x.Name}|{x.Referrer!.Name}|{x.Referrer.Badge.Code}|{x.Referrer.Desk.Lat}|{x.D.Lat}"),
-            ["Dev|Boss|B-boss|9|9", "Guest|Boss|B-boss|9|9"], Serves, Serves, Serves);
+            ["Dev|Boss|B-boss|9|9", "Guest|Boss|B-boss|9|9"]);
     }
 
     [Fact]
     public void Explicit_self_join_mixed_projection_of_inner_members_reads_the_inner_document()
     {
-        // Was `..._is_a_known_pre_existing_wrong_read` (pinned with Assert.NotEqual): a same-type self-join whose mixed
-        // projection holds the whole outer entity beside an inner-side hop leaf read the leaf off the OUTER document (at
-        // 5547cfa2 shape 0 answered `Dev|B-dev ; Guest|B-guest` in Native and DriverLinq; reproduced at 040cecdf with an
-        // OWNED Badge). The read side recognised the root shaper by CLR type; it is now structural, so the inner side reads the joined document. Hand-written answers.
+        // A same-type self-join whose mixed projection holds the whole outer entity beside an inner-side hop leaf: the leaf
+        // must be read off the joined (inner) document, not the outer one. The root shaper is recognised structurally, not by
+        // CLR type. Hand-written answers.
         var collection = Seed(nameof(Explicit_self_join_mixed_projection_of_inner_members_reads_the_inner_document));
         IEnumerable<string> Run(PeopleContext db, int shape)
         {
@@ -161,15 +153,14 @@ public class ComplexTypeDerivedShaperJoinTests(TemporaryDatabaseFixture database
             };
         }
 
-        AssertPerMode(collection, db => Run(db, 0), ["Dev|B-boss", "Guest|B-boss"], Serves, Serves, Serves);
-        AssertPerMode(collection, db => Run(db, 1), ["Dev|Boss|B-boss", "Guest|Boss|B-boss"], Serves, Serves, Serves);
+        AssertNative(collection, db => Run(db, 0), ["Dev|B-boss", "Guest|B-boss"]);
+        AssertNative(collection, db => Run(db, 1), ["Dev|Boss|B-boss", "Guest|Boss|B-boss"]);
         NativeModeAssert.NativeAndExpected(m => Outcome(collection, m, db => Run(db, 2)), ["Dev|Boss|B-boss|9", "Guest|Boss|B-boss|9"]);
     }
 
     [Fact]
     public void Explicit_join_to_an_OfType_set_reads_the_derived_type_only()
     {
-        // The driver can't express a Join whose inner source is OfType<TDerived>() ("Expression not supported").
         var collection = Seed(nameof(Explicit_join_to_an_OfType_set_reads_the_derived_type_only));
         var expected = Outcome(collection, MongoQueryProvider.NativeOnly, db =>
         {
@@ -181,8 +172,6 @@ public class ComplexTypeDerivedShaperJoinTests(TemporaryDatabaseFixture database
         {
             Assert.Equal(expected.Order(), Run(mode).Order());
         }
-
-        Assert.ThrowsAny<Exception>(() => Run(MongoQueryProvider.DriverLinq));
 
         List<string> Run(MongoQueryProvider mode)
             => Outcome(collection, mode,
@@ -196,18 +185,18 @@ public class ComplexTypeDerivedShaperJoinTests(TemporaryDatabaseFixture database
         // Reverse direction: the OUTER root is the derived type (OfType<Employee>()) and the join's target is Employee too, so
         // an outer member must not be resolved into the joined (referrer's) sub-document. Dev's referrer is Boss.
         var collection = Seed(nameof(Derived_outer_root_in_a_join_reads_its_own_members_from_the_root_document));
-        AssertPerMode(collection,
+        AssertNative(collection,
             db => db.People.OfType<Employee>().Where(e => e.ReferrerId != null)
                 .Select(e => new { e.Name, e.Level, R = e.Referrer!.Name }).ToList().Select(x => $"{x.Name}|{x.Level}|{x.R}"),
-            ["Dev|2|Boss"], Serves, Serves, Serves);
-        AssertPerMode(collection,
+            ["Dev|2|Boss"]);
+        AssertNative(collection,
             db => db.People.OfType<Employee>().Where(e => e.ReferrerId != null)
                 .Select(e => new { e.Name, e.Desk, R = e.Referrer!.Name }).ToList().Select(x => $"{x.Name}|{x.Desk.Lat}|{x.R}"),
-            ["Dev|2|Boss"], Serves, Serves, Serves);
-        AssertPerMode(collection,
+            ["Dev|2|Boss"]);
+        AssertNative(collection,
             db => db.People.OfType<Employee>().Where(e => e.ReferrerId != null)
                 .Select(e => new { e, R = e.Referrer!.Name }).ToList().Select(x => $"{x.e.Name}|{x.e.Desk.Lat}|{x.e.Badge.Code}|{x.R}"),
-            ["Dev|2|B-dev|Boss"], Serves, Serves, Serves);
+            ["Dev|2|B-dev|Boss"]);
     }
 
     // ── The same reverse-direction shape with NO complex properties in the model ─────────────────────
@@ -256,11 +245,10 @@ public class ComplexTypeDerivedShaperJoinTests(TemporaryDatabaseFixture database
     [Fact]
     public void Derived_outer_root_in_a_join_without_complex_properties()
     {
-        // The structural root-shaper fix also corrects this NON-complex mixed projection (`x.e` the derived
-        // outer root, `e.Name` the OUTER name, `R` the referrer's): at 040cecdf it answered `Dev|Boss|Boss` (the outer Name
-        // read off the joined referrer document; observed). Hand-written answer.
+        // A NON-complex mixed projection (`x.e` the derived outer root, `e.Name` the OUTER name, `R` the referrer's).
+        // Hand-written answer.
         var collection = Seed(nameof(Derived_outer_root_in_a_join_without_complex_properties));
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
             Assert.Equal(["Dev|Dev|Boss"], PlainOutcome(collection, mode, db => db.People.OfType<PlainEmployee>().Where(e => e.ReferrerId != null)
                 .Select(e => new { e, e.Name, R = e.Referrer!.Name }).ToList().Select(x => $"{x.e.Name}|{x.Name}|{x.R}")));
@@ -317,19 +305,19 @@ public class ComplexTypeDerivedShaperJoinTests(TemporaryDatabaseFixture database
         // Seed: Boss (E) <- Dev (E), Guest (P). OfType<StaffDev>() keeps Dev only; its referrer is Boss.
         // Hand-written answer: e.Name = Dev, R = Boss.
         var collection = Seed(nameof(Derived_outer_root_in_a_join_with_a_base_typed_referrer));
-        CompositionAssert.PerMode(m => StaffOutcome(collection, m, db => db.People.OfType<StaffDev>().Where(e => e.ReferrerId != null)
+        CompositionAssert.Native(m => StaffOutcome(collection, m, db => db.People.OfType<StaffDev>().Where(e => e.ReferrerId != null)
                 .Select(e => new { e, e.Name, R = e.Referrer!.Name }).ToList().Select(x => $"{x.e.Name}|{x.Name}|{x.R}")),
-            ["Dev|Dev|Boss"], Serves, Serves, Serves);
-        CompositionAssert.PerMode(m => StaffOutcome(collection, m, db => db.People.OfType<StaffDev>().Where(e => e.ReferrerId != null)
+            ["Dev|Dev|Boss"]);
+        CompositionAssert.Native(m => StaffOutcome(collection, m, db => db.People.OfType<StaffDev>().Where(e => e.ReferrerId != null)
                 .Select(e => new { e, R = e.Referrer!.Name }).ToList().Select(x => $"{x.e.Name}|{x.R}")),
-            ["Dev|Boss"], Serves, Serves, Serves);
+            ["Dev|Boss"]);
     }
 
     [Fact]
     public void Derived_shaper_with_complex_values_in_a_non_join_query_reads_the_root_document()
     {
         // The non-join case the derived-shaper arm exists for: after OfType<Employee>() the root shaper is the derived type,
-        // and the mixed (fallback) reader must resolve its declared complex value off the root document.
+        // and the mixed reader must resolve its declared complex value off the root document.
         var collection = Seed(nameof(Derived_shaper_with_complex_values_in_a_non_join_query_reads_the_root_document));
         NativeModeAssert.NativeAndExpected(m => Outcome(collection, m,
                 db => db.People.OfType<Employee>().Select(e => e.Desk).ToList().Select(d => d.Lat.ToString()).Order()),

@@ -27,7 +27,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 /// <summary>
 /// A whole complex value compared with <c>null</c>, with a captured or constant instance, and with another stored complex
 /// value: member-wise equality (a conjunction of leaf equalities, recursing into nested complex values) with C# null
-/// semantics, on the native path. Each shape is pinned per mode against a hand-written answer.
+/// semantics. Each shape is pinned against a hand-written answer.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -35,20 +35,12 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 /// (<c>c.Opt == null</c> matches both; a nullable leaf equals a null member either way); <c>{}</c> is a present value.
 /// </para>
 /// <para>
-/// Driver-LINQ cannot compare a whole complex value (the complex serializer refuses it; two stored values are
-/// "serialized differently"), so wherever the native path now serves an instance comparison, <c>DriverLinq</c> is pinned
-/// to that refusal. Documents are seeded as raw BSON so null, missing, reordered and extra elements can be expressed.
+/// Documents are seeded as raw BSON so null, missing, reordered and extra elements can be expressed.
 /// </para>
 /// </remarks>
 [XUnitCollection("QueryTests")]
 public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
-    // The complex serializer's whole-value refusal and the driver's refusal of two stored complex values.
-    private const string WholeValueRefusedMessage = "as a whole value is not supported";
-    private static readonly Outcome WholeValueRefused = Throws<NotSupportedException>(WholeValueRefusedMessage);
-    private const string SerializedDifferentlyMessage = "serialized differently";
-
-    private static readonly Outcome SerializedDifferently = Throws<MongoDB.Driver.Linq.ExpressionNotSupportedException>(SerializedDifferentlyMessage);
     public enum Grade
     {
         Low,
@@ -144,16 +136,16 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
     public void Equal_to_a_captured_instance()
     {
         var other = AnnAddress;
-        PerMode(Eq(q => Names(q.Where(c => c.Home == other))), ["ann"], Serves, Serves, WholeValueRefused);
+        Native(Eq(q => Names(q.Where(c => c.Home == other))), ["ann"]);
     }
 
     [Fact]
     public void Not_equal_and_negated_equal_are_exact_complements()
     {
         var other = AnnAddress;
-        PerMode(Eq(q => Names(q.Where(c => c.Home != other))), ["bob", "cid", "dee"], Serves, Serves, WholeValueRefused);
-        PerMode(Eq(q => Names(q.Where(c => !(c.Home == other)))), ["bob", "cid", "dee"], Serves, Serves, WholeValueRefused);
-        PerMode(Eq(q => Names(q.Where(c => !c.Home.Equals(other)))), ["bob", "cid", "dee"], Serves, Serves, WholeValueRefused);
+        Native(Eq(q => Names(q.Where(c => c.Home != other))), ["bob", "cid", "dee"]);
+        Native(Eq(q => Names(q.Where(c => !(c.Home == other)))), ["bob", "cid", "dee"]);
+        Native(Eq(q => Names(q.Where(c => !c.Home.Equals(other)))), ["bob", "cid", "dee"]);
     }
 
     [Fact]
@@ -162,88 +154,81 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
         // EF.Constant bakes the instance into the tree: its members are read at translation time, not per execution.
         var other = AnnAddress;
         var bob = BobAddress;
-        PerMode(Eq(q => Names(q.Where(c => c.Home == EF.Constant(other)))), ["ann"], Serves, Serves, WholeValueRefused);
-        PerMode(Eq(q => Names(q.Where(c => c.Home != EF.Constant(bob)))), ["ann", "cid", "dee"], Serves, Serves, WholeValueRefused);
+        Native(Eq(q => Names(q.Where(c => c.Home == EF.Constant(other)))), ["ann"]);
+        Native(Eq(q => Names(q.Where(c => c.Home != EF.Constant(bob)))), ["ann", "cid", "dee"]);
     }
 
     [Fact]
     public void Equality_projected_as_a_value()
     {
-        // Driver-LINQ evaluates a projected `c.Home == other` client-side over a materialized copy, by C# reference
-        // equality (EqAddress doesn't override Equals): always False, wrong rows. Native compares member-wise on the
-        // server. Pinned as known wrong so the test breaks if the driver path changes.
+        // EqAddress doesn't override Equals: the comparison is member-wise on the server.
         var other = AnnAddress;
         var run = Eq(q => q.OrderBy(c => c.Name).Select(c => new { c.Name, Same = c.Home == other }).ToList().Select(x => x.Name + ":" + x.Same));
         Assert.Equal(["ann:True", "bob:False", "cid:False", "dee:False"], run(MongoQueryProvider.NativeOnly));
         Assert.Equal(["ann:True", "bob:False", "cid:False", "dee:False"], run(MongoQueryProvider.Native));
-        Assert.Equal(["ann:False", "bob:False", "cid:False", "dee:False"], run(MongoQueryProvider.DriverLinq));
-        // Driver-LINQ materializes both values client-side and compares them by C# reference equality, as for `other`
-        // above: always False (known wrong, explicit DriverLinq only). It used to throw "Document element is missing ..."
-        // because both operands shared one projection member and Work was read through Home's registration (the same-type shared-member mechanism); each operand now reads its own element.
+        // Each operand reads its own element, though Home and Work share a CLR type.
         var sameRun = Eq(q => q.OrderBy(c => c.Name).Select(c => c.Home == c.Work).ToList().Select(x => x.ToString()));
         Assert.Equal(["True", "True", "False", "False"], sameRun(MongoQueryProvider.NativeOnly));
         Assert.Equal(["True", "True", "False", "False"], sameRun(MongoQueryProvider.Native));
-        Assert.Equal(["False", "False", "False", "False"], sameRun(MongoQueryProvider.DriverLinq));
     }
 
     [Fact]
     public void Equals_method_spelling()
     {
         var other = AnnAddress;
-        PerMode(Eq(q => Names(q.Where(c => c.Home.Equals(other)))), ["ann"], Serves, Serves, WholeValueRefused);
+        Native(Eq(q => Names(q.Where(c => c.Home.Equals(other)))), ["ann"]);
     }
 
     [Fact]
     public void Inline_constructed_instance_with_a_null_member_matches_a_missing_leaf_regardless_of_element_order_and_extra_elements()
         // bob's Home has no Zip element, its elements are reordered, and it carries an unmapped element.
-        => PerMode(Eq(q => Names(q.Where(c => c.Home
+        => Native(Eq(q => Names(q.Where(c => c.Home
                 == new EqAddress { City = "London", Zip = null, Geo = new GeoPoint { Lat = 3, Lon = 4 }, Grade = Grade.Low }))),
-            ["bob"], Serves, Serves, WholeValueRefused);
+            ["bob"]);
 
     [Fact]
     public void String_leaves_compare_ordinally()
     {
         // cid's Home City is "paris": not equal to "Paris".
         var other = AnnAddress;
-        PerMode(Eq(q => Names(q.Where(c => c.Home == other))), ["ann"], Serves, Serves, WholeValueRefused);
+        Native(Eq(q => Names(q.Where(c => c.Home == other))), ["ann"]);
         var lower = new EqAddress { City = "paris", Zip = 7, Geo = new GeoPoint { Lat = 1, Lon = 2 }, Grade = Grade.High };
-        PerMode(Eq(q => Names(q.Where(c => c.Home == lower))), ["cid"], Serves, Serves, WholeValueRefused);
+        Native(Eq(q => Names(q.Where(c => c.Home == lower))), ["cid"]);
     }
 
     [Fact]
     public void Two_stored_values_of_the_same_type_under_different_element_names()
         // bob: Zip MISSING on Home, BSON null on Work: equal, as C#'s null == null.
-        => PerMode(Eq(q => Names(q.Where(c => c.Home == c.Work))), ["ann", "bob"], Serves, Serves, SerializedDifferently);
+        => Native(Eq(q => Names(q.Where(c => c.Home == c.Work))), ["ann", "bob"]);
 
     [Fact]
     public void Two_stored_values_not_equal()
-        => PerMode(Eq(q => Names(q.Where(c => c.Home != c.Work))), ["cid", "dee"], Serves, Serves, SerializedDifferently);
+        => Native(Eq(q => Names(q.Where(c => c.Home != c.Work))), ["cid", "dee"]);
 
     [Fact]
     public void Nested_struct_and_root_struct_complex_values()
     {
         var geo = new GeoPoint { Lat = 1, Lon = 2 };
         var pin = new GeoPoint { Lat = 3, Lon = 4 };
-        PerMode(Eq(q => Names(q.Where(c => c.Home.Geo.Equals(geo)))), ["ann", "cid"], Serves, Serves, WholeValueRefused);
-        PerMode(Eq(q => Names(q.Where(c => c.Pin.Equals(pin)))), ["bob"], Serves, Serves, WholeValueRefused);
+        Native(Eq(q => Names(q.Where(c => c.Home.Geo.Equals(geo)))), ["ann", "cid"]);
+        Native(Eq(q => Names(q.Where(c => c.Pin.Equals(pin)))), ["bob"]);
     }
 
     [Fact]
     public void Required_complex_value_compared_with_null()
     {
         // Every row holds Home; `!= null` is the complement.
-        PerMode(Eq(q => Names(q.Where(c => c.Home == null))), [], Serves, Serves, Serves);
-        PerMode(Eq(q => Names(q.Where(c => c.Home != null))), ["ann", "bob", "cid", "dee"], Serves, Serves, Serves);
+        Native(Eq(q => Names(q.Where(c => c.Home == null))), []);
+        Native(Eq(q => Names(q.Where(c => c.Home != null))), ["ann", "bob", "cid", "dee"]);
     }
 
     [Fact]
     public void Cardinality_operators_over_a_complex_equality()
     {
         var other = AnnAddress;
-        PerMode(Eq(q => [q.Count(c => c.Home == other).ToString()]), ["1"], Serves, Serves, WholeValueRefused);
-        PerMode(Eq(q => [q.Any(c => c.Home == BobAddressCopy()).ToString()]), ["True"], Serves, Serves, WholeValueRefused);
-        PerMode(Eq(q => [q.Where(c => c.Home != other).OrderBy(c => c.Name).Select(c => c.Name).First()]), ["bob"], Serves, Serves,
-            WholeValueRefused);
+        Native(Eq(q => [q.Count(c => c.Home == other).ToString()]), ["1"]);
+        Native(Eq(q => [q.Any(c => c.Home == BobAddressCopy()).ToString()]), ["True"]);
+        Native(Eq(q => [q.Where(c => c.Home != other).OrderBy(c => c.Name).Select(c => c.Name).First()]), ["bob"]);
     }
 
     private static EqAddress BobAddressCopy()
@@ -268,11 +253,6 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
             NativeModeAssert.TwiceWithDifferentValues(RunWith, AnnAddress, ["ann"], BobAddress, ["bob"]);
             NativeModeAssert.TwiceWithDifferentValues(RunWith, null, [], AnnAddress, ["ann"]);
         }
-
-        using var driverDb = Context(collection, MongoQueryProvider.DriverLinq, ConfigureEq);
-        var captured = AnnAddress;
-        var ex = Assert.Throws<NotSupportedException>(() => Names(driverDb.Entities.AsNoTracking().Where(c => c.Home == captured)).ToList());
-        Assert.Contains(WholeValueRefusedMessage, ex.FullMessage());
     }
 
     // ── Leaf kinds: converters, BsonRepresentation, Guid, DateTime, decimal, enum ──────────────────────────────────
@@ -347,20 +327,19 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
     {
         var x = BoxX();
         var y = BoxY(6);
-        PerMode(Typed(q => q.Where(h => h.A == x).Select(h => h.Name)), ["x"], Serves, Serves, WholeValueRefused);
-        PerMode(Typed(q => q.Where(h => h.A == y).Select(h => h.Name)), ["y"], Serves, Serves, WholeValueRefused);
-        PerMode(Typed(q => q.Where(h => h.C == y).Select(h => h.Name)), ["y"], Serves, Serves, WholeValueRefused);
+        Native(Typed(q => q.Where(h => h.A == x).Select(h => h.Name)), ["x"]);
+        Native(Typed(q => q.Where(h => h.A == y).Select(h => h.Name)), ["y"]);
+        Native(Typed(q => q.Where(h => h.C == y).Select(h => h.Name)), ["y"]);
     }
 
     [Fact]
     public void Two_stored_values_stored_alike_compare_member_wise()
-        => PerMode(Typed(q => q.Where(h => h.A == h.B).Select(h => h.Name)), ["x"], Serves, Serves, SerializedDifferently);
+        => Native(Typed(q => q.Where(h => h.A == h.B).Select(h => h.Name)), ["x"]);
 
     [Fact]
     public void Two_stored_values_not_stored_alike_decline()
-        // A stores Code as a string, C as an int: compared in stored form "5" is never 5. The decline falls back to driver
-        // LINQ, which refuses the comparison too.
-        => PerMode(Typed(q => q.Where(h => h.A == h.C).Select(h => h.Name)), [], NotNative, SerializedDifferently, SerializedDifferently);
+        // A stores Code as a string, C as an int: compared in stored form "5" is never 5.
+        => Refuses(Typed(q => q.Where(h => h.A == h.C).Select(h => h.Name)));
 
     // ── Leaves member-wise equality can't compare ──────────────────────────────────────────────────────────────
 
@@ -380,7 +359,7 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
     public void Primitive_collection_leaf_declines()
     {
         // `{ Box.Labels: [..] }` would also match an array CONTAINING the value, and C# compares lists by reference: no
-        // member-wise answer, so the comparison declines and the fallback refuses it.
+        // member-wise answer, so the comparison is refused.
         var collection = database.NewCollection<LabelHolder>(Unique(nameof(Primitive_collection_leaf_declines)));
         Raw(collection).InsertOne(new BsonDocument
         {
@@ -388,9 +367,8 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
         });
         var other = new LabelBox { Name = "n", Labels = ["a"] };
 
-        PerMode(mode => Run(collection, mode, mb => mb.Entity<LabelHolder>().ComplexProperty(h => h.Box),
-                q => q.Where(h => h.Box == other).Select(h => h.Box.Name)),
-            [], NotNative, WholeValueRefused, WholeValueRefused);
+        Refuses(mode => Run(collection, mode, mb => mb.Entity<LabelHolder>().ComplexProperty(h => h.Box),
+                q => q.Where(h => h.Box == other).Select(h => h.Box.Name)));
     }
 
 #if EF8 || EF9
@@ -410,7 +388,7 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
     public void Shadow_leaf_declines_against_an_instance_but_not_against_null()
     {
         // EF8/EF9 allow a shadow leaf on a complex type (EF10 rejects it). A captured instance has no value for it, so a
-        // member-wise comparison can't be built: it declines and the fallback refuses. Against null no leaf is read.
+        // member-wise comparison can't be built and is refused. Against null no leaf is read.
         var collection = database.NewCollection<ShadowHolder>(Unique(nameof(Shadow_leaf_declines_against_an_instance_but_not_against_null)));
         Raw(collection).InsertOne(new BsonDocument
         {
@@ -421,10 +399,9 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
             => mb.Entity<ShadowHolder>().ComplexProperty(h => h.Address, a => a.Property<string>("Hidden"));
 
         var other = new ShadowAddress { City = "c" };
-        PerMode(mode => Run(collection, mode, Configure, q => q.Where(h => h.Address == other).Select(h => h.Name)),
-            [], NotNative, WholeValueRefused, WholeValueRefused);
-        PerMode(mode => Run(collection, mode, Configure, q => q.Where(h => h.Address != null).Select(h => h.Name)),
-            ["s"], Serves, Serves, Serves);
+        Refuses(mode => Run(collection, mode, Configure, q => q.Where(h => h.Address == other).Select(h => h.Name)));
+        Native(mode => Run(collection, mode, Configure, q => q.Where(h => h.Address != null).Select(h => h.Name)),
+            ["s"]);
     }
 #endif
 
@@ -598,8 +575,7 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
     public static TheoryData<string> OptionalNullShapeNames => [.. OptionalNullShapes.Keys];
 
     /// <summary>
-    /// The carry-forward requirement: null and missing answer alike, <c>{}</c> is present, in all three
-    /// modes (find-filter <c>{ Opt: null }</c> on the driver path, the same query dialect natively).
+    /// The carry-forward requirement: null and missing answer alike, <c>{}</c> is present.
     /// </summary>
     [Theory]
     [MemberData(nameof(OptionalNullShapeNames))]
@@ -610,61 +586,46 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
     }
 
     [Fact]
-    public void Optional_struct_Value_leaf_declines_cleanly()
-        // `c.OptPin.Value.Lat` has no native field resolution (a `.Value` hop); the fallback answers it.
-        => Declines(Opt(q => Names(q.Where(c => c.OptPin != null && c.OptPin.Value.Lat == 1))), "d-paris");
+    public void Optional_struct_Value_leaf_is_refused()
+        // `c.OptPin.Value.Lat` has no native field resolution (a `.Value` hop).
+        => Refuses(Opt(q => Names(q.Where(c => c.OptPin != null && c.OptPin.Value.Lat == 1))));
 
     [Fact]
     public void Null_check_in_a_projection_renders_null_and_missing_alike()
     {
-        // In the aggregation dialect `$eq: ["$Opt", null]` is false for a MISSING Opt; native $ifNull-normalizes it, so
-        // a-missing answers like b-null. Driver-LINQ reads a-missing as present (its ternary then reads the missing City as
-        // null): pinned as known wrong, so the test breaks when it is fixed.
-        AssertNativeServesAndDriverDiffers(
+        // In the aggregation dialect `$eq: ["$Opt", null]` is false for a MISSING Opt; it is $ifNull-normalized, so
+        // a-missing answers like b-null.
+        Native(
             Opt(q => q.OrderBy(c => c.Name).Select(c => c.Opt == null ? "none" : c.Opt.City).ToList().Select(x => x ?? "<null>")),
-            ["none", "none", "<null>", "Paris", "Rome", "Oslo", "Lima"],
-            ["<null>", "none", "<null>", "Paris", "Rome", "Oslo", "Lima"]);
-        // The bare boolean: driver-LINQ evaluates `c.Opt != null` client-side over the materialized value, which throws for
-        // `{}` (a present Opt missing its required City); native computes it on the server.
-        PerMode(Opt(q => q.OrderBy(c => c.Name).Select(c => c.Opt != null).ToList().Select(x => x.ToString())),
-            ["False", "False", "True", "True", "True", "True", "True"], Serves, Serves,
-            Throws<InvalidOperationException>("Document element is missing for required non-nullable property 'City'"));
-    }
-
-    private static void AssertNativeServesAndDriverDiffers(Func<MongoQueryProvider, List<string>> run, string[] expected, string[] driverObserved)
-    {
-        Assert.Equal(expected, run(MongoQueryProvider.NativeOnly));
-        Assert.Equal(expected, run(MongoQueryProvider.Native));
-        var driver = run(MongoQueryProvider.DriverLinq);
-        Assert.NotEqual(expected, driver);
-        Assert.Equal(driverObserved, driver);
+            ["none", "none", "<null>", "Paris", "Rome", "Oslo", "Lima"]);
+        // The bare boolean is computed on the server, so `{}` (a present Opt missing its required City) is never materialized.
+        Native(Opt(q => q.OrderBy(c => c.Name).Select(c => c.Opt != null).ToList().Select(x => x.ToString())),
+            ["False", "False", "True", "True", "True", "True", "True"]);
     }
 
     [Fact]
     public void Optional_equal_to_a_captured_instance()
     {
         var other = ParisAddress;
-        PerMode(Opt(q => Names(q.Where(c => c.Opt == other))), ["d-paris"], Serves, Serves, WholeValueRefused);
-        PerMode(Opt(q => Names(q.Where(c => c.Opt != other))), ["a-missing", "b-null", "c-empty", "e-rome", "f-oslo", "g-lima"], Serves,
-            Serves, WholeValueRefused);
+        Native(Opt(q => Names(q.Where(c => c.Opt == other))), ["d-paris"]);
+        Native(Opt(q => Names(q.Where(c => c.Opt != other))), ["a-missing", "b-null", "c-empty", "e-rome", "f-oslo", "g-lima"]);
     }
 
     [Fact]
     public void Optional_values_compared_with_each_other()
         // a-missing and b-null: both absent, equal (null == null). c-empty: present vs absent. d-paris: equal although Alt is
         // stored reordered with an extra element. Every other row has Opt present and Alt absent.
-        => PerMode(Opt(q => Names(q.Where(c => c.Opt == c.Alt))), ["a-missing", "b-null", "d-paris"], Serves, Serves, SerializedDifferently);
+        => Native(Opt(q => Names(q.Where(c => c.Opt == c.Alt))), ["a-missing", "b-null", "d-paris"]);
 
     [Fact]
     public void Optional_nested_value_equal_to_an_all_null_instance_requires_presence()
     {
         // `new InnerBits()` has every member null; only a PRESENT Inner equals it (g-lima's `{}`), never an absent one.
         var empty = new InnerBits();
-        PerMode(Opt(q => Names(q.Where(c => c.Opt!.Inner == empty))), ["g-lima"], Serves, Serves, WholeValueRefused);
+        Native(Opt(q => Names(q.Where(c => c.Opt!.Inner == empty))), ["g-lima"]);
         // The same through the translation-time arms: an inline construction and a constant.
-        PerMode(Opt(q => Names(q.Where(c => c.Opt!.Inner == new InnerBits { Text = null, Num = null }))), ["g-lima"], Serves, Serves,
-            WholeValueRefused);
-        PerMode(Opt(q => Names(q.Where(c => c.Opt!.Inner == EF.Constant(empty)))), ["g-lima"], Serves, Serves, WholeValueRefused);
+        Native(Opt(q => Names(q.Where(c => c.Opt!.Inner == new InnerBits { Text = null, Num = null }))), ["g-lima"]);
+        Native(Opt(q => Names(q.Where(c => c.Opt!.Inner == EF.Constant(empty)))), ["g-lima"]);
     }
 
     [Fact]
@@ -672,14 +633,12 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
     {
         // Opt.Req is required, but Opt is optional: an absent Opt reads Req (and its members) as null.
         // c-empty's Opt is present but its required Req is missing: the compared path is absent, so not equal.
-        PerMode(Opt(q => Names(q.Where(c => c.Opt!.Req == new InnerBits { Text = null, Num = null }))), ["e-rome", "f-oslo", "g-lima"],
-            Serves, Serves, WholeValueRefused);
-        PerMode(Opt(q => Names(q.Where(c => c.Opt!.Req != new InnerBits { Text = null, Num = null }))), ["a-missing", "b-null", "c-empty", "d-paris"],
-            Serves, Serves, WholeValueRefused);
+        Native(Opt(q => Names(q.Where(c => c.Opt!.Req == new InnerBits { Text = null, Num = null }))), ["e-rome", "f-oslo", "g-lima"]);
+        Native(Opt(q => Names(q.Where(c => c.Opt!.Req != new InnerBits { Text = null, Num = null }))), ["a-missing", "b-null", "c-empty", "d-paris"]);
         var empty = new InnerBits();
-        PerMode(Opt(q => Names(q.Where(c => c.Opt!.Req == empty))), ["e-rome", "f-oslo", "g-lima"], Serves, Serves, WholeValueRefused);
-        PerMode(Opt(q => Names(q.Where(c => c.Opt!.Req != empty))), ["a-missing", "b-null", "c-empty", "d-paris"], Serves, Serves, WholeValueRefused);
-        PerMode(Opt(q => Names(q.Where(c => c.Opt!.Req == EF.Constant(empty)))), ["e-rome", "f-oslo", "g-lima"], Serves, Serves, WholeValueRefused);
+        Native(Opt(q => Names(q.Where(c => c.Opt!.Req == empty))), ["e-rome", "f-oslo", "g-lima"]);
+        Native(Opt(q => Names(q.Where(c => c.Opt!.Req != empty))), ["a-missing", "b-null", "c-empty", "d-paris"]);
+        Native(Opt(q => Names(q.Where(c => c.Opt!.Req == EF.Constant(empty)))), ["e-rome", "f-oslo", "g-lima"]);
     }
 
     [Fact]
@@ -688,11 +647,9 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
         // Opt.Req vs Main.Req (Main required, no optional ancestor: always a value; its Req is missing, members null): equal
         // only where Opt.Req is present with null members. Opt.Req vs Alt.Req: absent on both sides (a, b, c: null == null),
         // present on both with equal members (d), present on one side only (e, f, g: not equal).
-        PerMode(Opt(q => Names(q.Where(c => c.Opt!.Req == c.Main.Req))), ["e-rome", "f-oslo", "g-lima"], Serves, Serves,
-            SerializedDifferently);
-        PerMode(Opt(q => Names(q.Where(c => c.Opt!.Req == c.Alt!.Req))), ["a-missing", "b-null", "c-empty", "d-paris"], Serves, Serves,
-            SerializedDifferently);
-        PerMode(Opt(q => Names(q.Where(c => c.Opt!.Req != c.Alt!.Req))), ["e-rome", "f-oslo", "g-lima"], Serves, Serves, SerializedDifferently);
+        Native(Opt(q => Names(q.Where(c => c.Opt!.Req == c.Main.Req))), ["e-rome", "f-oslo", "g-lima"]);
+        Native(Opt(q => Names(q.Where(c => c.Opt!.Req == c.Alt!.Req))), ["a-missing", "b-null", "c-empty", "d-paris"]);
+        Native(Opt(q => Names(q.Where(c => c.Opt!.Req != c.Alt!.Req))), ["e-rome", "f-oslo", "g-lima"]);
     }
 
     [Fact]
@@ -701,7 +658,7 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
         // `{}` is a present Opt whose required members are all MISSING (materializing it throws). Member-wise its
         // required nested values (Geo, Req) are absent under an optional ancestor, so it never equals an instance: no row.
         var nullCity = new OptAddress { City = null!, Zip = null, Geo = new GeoPoint(), Inner = null, Req = new InnerBits() };
-        PerMode(Opt(q => Names(q.Where(c => c.Opt == nullCity))), [], Serves, Serves, WholeValueRefused);
+        Native(Opt(q => Names(q.Where(c => c.Opt == nullCity))), []);
     }
 
     public class SymComplexHolder
@@ -745,8 +702,8 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
         Expression<Func<SymComplexHolder, SymBox?>> right = pair[1] switch { 'B' => h => h.B, 'P' => h => h.P, _ => h => h.O };
         var predicate = SymPredicate(left, right, form);
         var expected = form.StartsWith("eq") ? SymEqual[pair] : [.. NotIn(SymEqual[pair])];
-        PerMode(mode => Run(collection, mode, ConfigureSymComplex, q => q.Where(predicate).Select(h => h.Name).ToList().Order(StringComparer.Ordinal)),
-            expected, Serves, Serves, SerializedDifferently);
+        Native(mode => Run(collection, mode, ConfigureSymComplex, q => q.Where(predicate).Select(h => h.Name).ToList().Order(StringComparer.Ordinal)),
+            expected);
     }
 
     public class DeepLeaf
@@ -812,36 +769,33 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
             }
         }
 
-        PerMode(mode => Run(collection, mode, Configure, q => q.Where(h => h.L == h.R).Select(h => h.Name).ToList().Order(StringComparer.Ordinal)),
-            ["m2", "m3"], Serves, Serves, SerializedDifferently);
-        PerMode(mode => Run(collection, mode, Configure, q => q.Where(h => h.R == h.L).Select(h => h.Name).ToList().Order(StringComparer.Ordinal)),
-            ["m2", "m3"], Serves, Serves, SerializedDifferently);
-        PerMode(mode => Run(collection, mode, Configure, q => q.Where(h => h.R != h.L).Select(h => h.Name).ToList().Order(StringComparer.Ordinal)),
-            ["m1", "m4"], Serves, Serves, SerializedDifferently);
+        Native(mode => Run(collection, mode, Configure, q => q.Where(h => h.L == h.R).Select(h => h.Name).ToList().Order(StringComparer.Ordinal)),
+            ["m2", "m3"]);
+        Native(mode => Run(collection, mode, Configure, q => q.Where(h => h.R == h.L).Select(h => h.Name).ToList().Order(StringComparer.Ordinal)),
+            ["m2", "m3"]);
+        Native(mode => Run(collection, mode, Configure, q => q.Where(h => h.R != h.L).Select(h => h.Name).ToList().Order(StringComparer.Ordinal)),
+            ["m1", "m4"]);
     }
 
     [Fact]
     public void Captured_null_instance_takes_the_null_branch()
     {
-        // The driver serializes a null comparand as BSON null, so every mode serves it.
         InnerBits? none = null;
-        PerMode(Opt(q => Names(q.Where(c => c.Opt!.Inner == none))), ["a-missing", "b-null", "c-empty", "e-rome", "f-oslo"], Serves, Serves,
-            Serves);
+        Native(Opt(q => Names(q.Where(c => c.Opt!.Inner == none))), ["a-missing", "b-null", "c-empty", "e-rome", "f-oslo"]);
     }
 
     [Fact]
     public void Null_and_instance_comparisons_in_one_predicate()
     {
         var empty = new InnerBits();
-        PerMode(Opt(q => Names(q.Where(c => c.Opt == null || c.Opt.Inner == empty))), ["a-missing", "b-null", "g-lima"], Serves, Serves,
-            WholeValueRefused);
+        Native(Opt(q => Names(q.Where(c => c.Opt == null || c.Opt.Inner == empty))), ["a-missing", "b-null", "g-lima"]);
     }
 
     [Fact]
     public void Optional_struct_equal_to_a_captured_value()
     {
         var pin = new GeoPoint { Lat = 1, Lon = 2 };
-        PerMode(Opt(q => Names(q.Where(c => c.OptPin.Equals(pin)))), ["d-paris"], Serves, Serves, WholeValueRefused);
+        Native(Opt(q => Names(q.Where(c => c.OptPin.Equals(pin)))), ["d-paris"]);
     }
 
     [Fact]
@@ -867,7 +821,7 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
     [Fact]
     public void ExecuteDelete_and_ExecuteUpdate_filtered_on_an_optional_null_check()
     {
-        // The find filter `{ Opt: null }` matches null and missing alike, rendered by the native translator or by the driver-LINQ bridge.
+        // The find filter `{ Opt: null }` matches null and missing alike.
         var deleteCollection = SeedOpt(nameof(ExecuteDelete_and_ExecuteUpdate_filtered_on_an_optional_null_check) + "d");
         using (var db = Context(deleteCollection, MongoQueryProvider.Native, ConfigureOpt))
         {
@@ -886,20 +840,8 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
         Assert.Equal(["a-missing", "b-null", "c-empty!", "d-paris!", "e-rome!", "f-oslo!", "g-lima!"],
             Raw(updateCollection).Find(FilterDefinition<BsonDocument>.Empty).ToList().Select(d => d["Name"].AsString).Order(StringComparer.Ordinal));
 
-        // A NON-null comparand: the bridge can't compare a whole complex value (the serializer refuses); the
-        // bulk path reports it as EF's canonical "could not be translated" error, not the raw NotSupportedException.
+        // A NON-null comparand: a whole complex value is compared member by member in a bulk filter too.
         var other = ParisAddress;
-        using (var db = Context(updateCollection, MongoQueryProvider.DriverLinq, ConfigureOpt))
-        {
-            var ex = Assert.Throws<InvalidOperationException>(() => db.Entities.Where(c => c.Opt == other).ExecuteDelete());
-            Assert.Contains("could not be translated", ex.FullMessage());
-            Assert.Contains(WholeValueRefusedMessage, ex.FullMessage());
-            Assert.IsType<NotSupportedException>(ex.InnerException);
-        }
-
-        Assert.Equal(7, Raw(updateCollection).CountDocuments(FilterDefinition<BsonDocument>.Empty));
-
-        // The native translator compares a whole complex value member by member, so the same bulk filter is served (as a query is).
         using (var db = Context(updateCollection, MongoQueryProvider.Native, ConfigureOpt))
         {
             Assert.Equal(1, db.Entities.Where(c => c.Opt == other).ExecuteDelete());
@@ -973,23 +915,20 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
     [Fact]
     public void Required_value_under_an_absent_optional_owner_is_not_equal_to_an_all_null_instance()
     {
-        PerMode(Notes(q => Names(q.Where(c => c.Owned!.Note == new Note { Text = null, N = null }))), ["o-empty-note"], Serves, Serves,
-            WholeValueRefused);
-        PerMode(Notes(q => Names(q.Where(c => c.Owned!.Note != new Note { Text = null, N = null }))), ["o-missing", "o-null", "o-value"],
-            Serves, Serves, WholeValueRefused);
+        Native(Notes(q => Names(q.Where(c => c.Owned!.Note == new Note { Text = null, N = null }))), ["o-empty-note"]);
+        Native(Notes(q => Names(q.Where(c => c.Owned!.Note != new Note { Text = null, N = null }))), ["o-missing", "o-null", "o-value"]);
         var empty = new Note();
-        PerMode(Notes(q => Names(q.Where(c => c.Owned!.Note == empty))), ["o-empty-note"], Serves, Serves, WholeValueRefused);
-        PerMode(Notes(q => Names(q.Where(c => c.Owned!.Note != empty))), ["o-missing", "o-null", "o-value"], Serves, Serves, WholeValueRefused);
-        PerMode(Notes(q => Names(q.Where(c => c.Owned!.Note == EF.Constant(empty)))), ["o-empty-note"], Serves, Serves, WholeValueRefused);
+        Native(Notes(q => Names(q.Where(c => c.Owned!.Note == empty))), ["o-empty-note"]);
+        Native(Notes(q => Names(q.Where(c => c.Owned!.Note != empty))), ["o-missing", "o-null", "o-value"]);
+        Native(Notes(q => Names(q.Where(c => c.Owned!.Note == EF.Constant(empty)))), ["o-empty-note"]);
     }
 
     [Fact]
     public void Stored_pair_with_optional_owners_follows_null_propagation()
     {
         // Both owners absent: each side reads null, null == null. One absent, one present: not equal. o-value: N differs.
-        PerMode(Notes(q => Names(q.Where(c => c.Owned!.Note == c.Other!.Note))), ["o-empty-note", "o-missing", "o-null"], Serves, Serves,
-            SerializedDifferently);
-        PerMode(Notes(q => Names(q.Where(c => c.Owned!.Note != c.Other!.Note))), ["o-value"], Serves, Serves, SerializedDifferently);
+        Native(Notes(q => Names(q.Where(c => c.Owned!.Note == c.Other!.Note))), ["o-empty-note", "o-missing", "o-null"]);
+        Native(Notes(q => Names(q.Where(c => c.Owned!.Note != c.Other!.Note))), ["o-value"]);
     }
 
     // Home ignores Scratch, Work maps it; both operand orders must answer alike.
@@ -1022,10 +961,8 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
             mb.Entity<ScratchHolder>().ComplexProperty(h => h.Work);
         }
 
-        PerMode(mode => Run(collection, mode, Configure, q => q.Where(h => h.Home == h.Work).Select(h => h.Home.City)),
-            [], NotNative, SerializedDifferently, SerializedDifferently);
-        PerMode(mode => Run(collection, mode, Configure, q => q.Where(h => h.Work == h.Home).Select(h => h.Home.City)),
-            [], NotNative, SerializedDifferently, SerializedDifferently);
+        Refuses(mode => Run(collection, mode, Configure, q => q.Where(h => h.Home == h.Work).Select(h => h.Home.City)));
+        Refuses(mode => Run(collection, mode, Configure, q => q.Where(h => h.Work == h.Home).Select(h => h.Home.City)));
     }
 
     // Nested-complex half: Home ignores a NESTED COMPLEX property (Geo), Work maps it. Both operand orders must
@@ -1064,10 +1001,8 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
             mb.Entity<GeoScratchHolder>().ComplexProperty(h => h.Work, a => a.ComplexProperty(x => x.Geo));
         }
 
-        PerMode(mode => Run(collection, mode, Configure, q => q.Where(h => h.Home == h.Work).Select(h => h.Home.City)),
-            [], NotNative, SerializedDifferently, SerializedDifferently);
-        PerMode(mode => Run(collection, mode, Configure, q => q.Where(h => h.Work == h.Home).Select(h => h.Home.City)),
-            [], NotNative, SerializedDifferently, SerializedDifferently);
+        Refuses(mode => Run(collection, mode, Configure, q => q.Where(h => h.Home == h.Work).Select(h => h.Home.City)));
+        Refuses(mode => Run(collection, mode, Configure, q => q.Where(h => h.Work == h.Home).Select(h => h.Home.City)));
     }
 
     // Complex values inside owned-collection elements ($elemMatch, $filter/$map scopes).
@@ -1127,10 +1062,10 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
     {
         // The member-wise leaves go through MongoFieldPrefixRewriter, which must carry their NullSafe. The rows are those of the same test in
         // Any() (Complex_null_check_and_all_null_instance_agree_inside_element_scopes).
-        PerMode(Items(q => q.SelectMany(h => h.Items.Where(i => i.Pos == new Pos { Zip = null, Tag = null }), (h, i) => h.Name).ToList()
-                .Order(StringComparer.Ordinal)), ["h-empty", "h-missing", "h-null"], Serves, Serves, WholeValueRefused);
-        PerMode(Items(q => q.SelectMany(h => h.Items.Where(i => i.Pos.Zip == 1 && i.Pos.Tag == "t"), (h, i) => h.Name).ToList()
-                .Order(StringComparer.Ordinal)), ["h-value"], Serves, Serves, Serves);
+        Native(Items(q => q.SelectMany(h => h.Items.Where(i => i.Pos == new Pos { Zip = null, Tag = null }), (h, i) => h.Name).ToList()
+                .Order(StringComparer.Ordinal)), ["h-empty", "h-missing", "h-null"]);
+        Native(Items(q => q.SelectMany(h => h.Items.Where(i => i.Pos.Zip == 1 && i.Pos.Tag == "t"), (h, i) => h.Name).ToList()
+                .Order(StringComparer.Ordinal)), ["h-value"]);
     }
 
     [Fact]
@@ -1139,64 +1074,58 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
         // Pos is REQUIRED with no optional ancestor: a missing/null Pos is malformed and reads its members as null, as at the
         // root (`{Pos.Zip: null}` matches it). `{}` reads every member null. The two dialects ($elemMatch, $filter) agree.
         var blank = new Pos();
-        // $elemMatch (query dialect). Driver-LINQ misses the element whose Pos is MISSING (pinned observed value).
+        // $elemMatch (query dialect).
         var nullCheck = Items(q => Names(q.Where(h => h.Items.Any(i => i.Pos == null))));
         Assert.Equal(["h-missing", "h-null"], nullCheck(MongoQueryProvider.NativeOnly));
         Assert.Equal(["h-missing", "h-null"], nullCheck(MongoQueryProvider.Native));
-        Assert.Equal(["h-null"], nullCheck(MongoQueryProvider.DriverLinq));
-        PerMode(Items(q => Names(q.Where(h => h.Items.Any(i => i.Pos == new Pos { Zip = null, Tag = null })))), ["h-empty", "h-missing", "h-null"],
-            Serves, Serves, WholeValueRefused);
+        Native(Items(q => Names(q.Where(h => h.Items.Any(i => i.Pos == new Pos { Zip = null, Tag = null })))), ["h-empty", "h-missing", "h-null"]);
         // A captured class comparand carries a per-execution `{ $expr: <is-null parameter> }` branch, which is illegal in
-        // $elemMatch: it declines and the fallback refuses.
-        PerMode(Items(q => Names(q.Where(h => h.Items.Any(i => i.Pos == blank)))), [], NotNative, WholeValueRefused, WholeValueRefused);
+        // $elemMatch: it is refused.
+        Refuses(Items(q => Names(q.Where(h => h.Items.Any(i => i.Pos == blank)))));
         // $filter scope (filtered Count).
-        // Driver-LINQ's $filter `$eq: ["$$e.Pos", null]` misses the MISSING Pos (pinned observed value).
         var nullCount = Items(q => q.OrderBy(h => h.Name).Select(h => h.Items.Count(i => i.Pos == null)).ToList().Select(x => x.ToString()));
         Assert.Equal(["0", "1", "1", "0"], nullCount(MongoQueryProvider.NativeOnly));
         Assert.Equal(["0", "1", "1", "0"], nullCount(MongoQueryProvider.Native));
-        Assert.Equal(["0", "0", "1", "0"], nullCount(MongoQueryProvider.DriverLinq));
-        PerMode(Items(q => q.OrderBy(h => h.Name).Select(h => h.Items.Count(i => i.Pos == blank)).ToList().Select(x => x.ToString())),
-            ["1", "1", "1", "0"], Serves, Serves, WholeValueRefused);
-        PerMode(Items(q => q.OrderBy(h => h.Name).Select(h => h.Items.Count(i => i.Pos == new Pos { Zip = null, Tag = null })).ToList()
-            .Select(x => x.ToString())), ["1", "1", "1", "0"], Serves, Serves, WholeValueRefused);
+        Native(Items(q => q.OrderBy(h => h.Name).Select(h => h.Items.Count(i => i.Pos == blank)).ToList().Select(x => x.ToString())),
+            ["1", "1", "1", "0"]);
+        Native(Items(q => q.OrderBy(h => h.Name).Select(h => h.Items.Count(i => i.Pos == new Pos { Zip = null, Tag = null })).ToList()
+            .Select(x => x.ToString())), ["1", "1", "1", "0"]);
 
         // A bare scalar leaf compared with null inside a $filter scope: a missing Zip is null, as C# and the two complex
-        // predicates above answer. Driver-LINQ compares MISSING with null and counts none.
+        // predicates above answer.
         var leafCount = Items(q => q.OrderBy(h => h.Name).Select(h => h.Items.Count(i => i.Pos.Zip == null)).ToList().Select(x => x.ToString()));
         Assert.Equal(["1", "1", "1", "0"], leafCount(MongoQueryProvider.NativeOnly));
         Assert.Equal(["1", "1", "1", "0"], leafCount(MongoQueryProvider.Native));
-        Assert.Equal(["0", "0", "0", "0"], leafCount(MongoQueryProvider.DriverLinq));
     }
 
     [Fact]
     public void Correlated_element_equality_to_an_outer_complex_value()
     {
-        // Two scopes: the element's Pos against the root's Home. Pinned per mode.
-        PerMode(Items(q => Names(q.Where(h => h.Items.Any(i => i.Pos == h.Home)))), ["h-value"], NotNative, SerializedDifferently,
-            SerializedDifferently);
+        // Two scopes: the element's Pos against the root's Home.
+        Refuses(Items(q => Names(q.Where(h => h.Items.Any(i => i.Pos == h.Home)))));
     }
 
     [Fact]
     public void All_over_a_complex_equality()
     {
         // All(pred) $matches the complement of pred, and only a query-dialect predicate has one (MongoExpressionNegator). A
-        // captured comparand's per-execution null branch is `{ $expr: <bool parameter> }`, so All over it declines and the
-        // fallback refuses; a constant comparand is pure query dialect and stays native.
+        // captured comparand's per-execution null branch is `{ $expr: <bool parameter> }`, so All over it is refused; a
+        // constant comparand is pure query dialect and is served.
         var other = AnnAddress;
-        PerMode(Eq(q => [q.All(c => c.Home == other).ToString()]), [], NotNative, WholeValueRefused, WholeValueRefused);
-        PerMode(Eq(q => [q.All(c => c.Home == new EqAddress { City = "Paris", Zip = 7, Geo = new GeoPoint { Lat = 1, Lon = 2 }, Grade = Grade.High })
-            .ToString()]), ["False"], Serves, Serves, WholeValueRefused);
-        PerMode(Eq(q => [q.All(c => c.Home != new EqAddress { City = "x", Zip = null, Geo = new GeoPoint(), Grade = Grade.Low }).ToString()]),
-            ["True"], Serves, Serves, WholeValueRefused);
-        PerMode(Eq(q => [q.All(c => c.Home != null).ToString()]), ["True"], Serves, Serves, Serves);
+        Refuses(Eq(q => [q.All(c => c.Home == other).ToString()]));
+        Native(Eq(q => [q.All(c => c.Home == new EqAddress { City = "Paris", Zip = 7, Geo = new GeoPoint { Lat = 1, Lon = 2 }, Grade = Grade.High })
+            .ToString()]), ["False"]);
+        Native(Eq(q => [q.All(c => c.Home != new EqAddress { City = "x", Zip = null, Geo = new GeoPoint(), Grade = Grade.Low }).ToString()]),
+            ["True"]);
+        Native(Eq(q => [q.All(c => c.Home != null).ToString()]), ["True"]);
     }
 
     [Fact]
     public void Default_struct_construction_is_a_known_value()
     {
         // `new GeoPoint()` has no bindings: every member is default (0, 0). No row's Pin is 0/0.
-        PerMode(Eq(q => Names(q.Where(c => c.Pin.Equals(new GeoPoint())))), [], Serves, Serves, WholeValueRefused);
-        PerMode(Eq(q => Names(q.Where(c => !c.Pin.Equals(new GeoPoint())))), ["ann", "bob", "cid", "dee"], Serves, Serves, WholeValueRefused);
+        Native(Eq(q => Names(q.Where(c => c.Pin.Equals(new GeoPoint())))), []);
+        Native(Eq(q => Names(q.Where(c => !c.Pin.Equals(new GeoPoint())))), ["ann", "bob", "cid", "dee"]);
     }
 
     [Fact]
@@ -1205,8 +1134,7 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
         // The second disjunct (an inline construction reading the row) declines, so the whole predicate declines; the
         // translator-level residue check is the unit test of the same name.
         var other = AnnAddress;
-        PerMode(Eq(q => Names(q.Where(c => c.Home == other || c.Home == new EqAddress { City = c.Name }).Where(c => c.Pin.Lat == 1))),
-            ["ann"], NotNative, WholeValueRefused, WholeValueRefused);
+        Refuses(Eq(q => Names(q.Where(c => c.Home == other || c.Home == new EqAddress { City = c.Name }).Where(c => c.Pin.Lat == 1))));
     }
 
     // ── Stored-pair symmetry matrix (each side keeps its own presence flag) ─────────────────────────
@@ -1357,9 +1285,9 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
         Expression<Func<SymOwnedHolder, SymBox?>> right = pair[1] switch { 'B' => h => h.B.Box, 'P' => h => h.P!.Box, _ => h => h.O!.Box };
         var predicate = SymPredicate(left, right, form);
         var expected = form.StartsWith("eq") ? SymEqual[pair] : [.. NotIn(SymEqual[pair])];
-        PerMode(SymOwned(q => q.Where(predicate).Select(h => h.Name).ToList().Order(StringComparer.Ordinal),
+        Native(SymOwned(q => q.Where(predicate).Select(h => h.Name).ToList().Order(StringComparer.Ordinal),
                 nameof(Stored_pair_through_owned_slots_is_symmetric) + pair + form),
-            expected, Serves, Serves, SerializedDifferently);
+            expected);
     }
 
     // ── Plumbing ───────────────────────────────────────────────────────────────────────────────────────────────

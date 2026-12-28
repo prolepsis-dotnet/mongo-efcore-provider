@@ -109,7 +109,7 @@ public class ComplexTypeCompiledQueryParameterTests(TemporaryDatabaseFixture dat
         [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
         var collection = Seed(name);
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
             using var db = Context(collection, mode);
             var compiled = EF.CompileQuery(query);
@@ -148,11 +148,6 @@ public class ComplexTypeCompiledQueryParameterTests(TemporaryDatabaseFixture dat
                 using var db = Context(collection, mode);
                 Assert.Equal(expected, Assert.Single(EF.CompileQuery(query)(db, Probe).ToList()));
             }
-
-            // Driver LINQ refuses a whole complex value.
-            using var driverLinq = Context(collection, MongoQueryProvider.DriverLinq);
-            var ex = Assert.Throws<NotSupportedException>(() => EF.CompileQuery(query)(driverLinq, Probe).ToList());
-            Assert.Contains("as a whole value is not supported", ex.Message);
         }
     }
 
@@ -166,7 +161,7 @@ public class ComplexTypeCompiledQueryParameterTests(TemporaryDatabaseFixture dat
 
     [Fact]
     public void Root_scalar_equal_to_a_compiled_entity_parameters_member()
-        // NON-complex (pre-existing at origin/EF-322c on EF8/EF9): [ann, bob] natively, now [] (no Name "x").
+        // NON-complex: [] (no Name "x").
         => Returns(Scalar, []);
 
     [Fact]

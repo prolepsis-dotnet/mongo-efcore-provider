@@ -83,10 +83,8 @@ public class LoggingTests(SampleGuidesFixture fixture, ITestOutputHelper testOut
 
         Assert.NotNull(item);
         Assert.Contains(logs, l => l.Contains("Executed MQL query"));
-        var expected = TestQueryProvider.IsDriverLinq
-            ? ".moons.aggregate([{ \"$match\" : { \"$and\" : [{ \"yearOfDiscovery\" : 1949 }, { \"yearOfDiscovery\" : { \"$ne\" : 1202 } }] } }, "
-              + "{ \"$limit\" : 2 }]"
-            : ".moons.aggregate([{ \"$match\" : { \"yearOfDiscovery\" : { \"$eq\" : 1949, \"$ne\" : 1202 } } }, { \"$limit\" : 2 }]";
+        const string expected =
+            ".moons.aggregate([{ \"$match\" : { \"yearOfDiscovery\" : { \"$eq\" : 1949, \"$ne\" : 1202 } } }, { \"$limit\" : 2 }]";
         Assert.Contains(logs, l => l.Contains(_dbName + expected));
     }
 
@@ -670,6 +668,5 @@ public class LoggingTests(SampleGuidesFixture fixture, ITestOutputHelper testOut
     private static IEnumerable<string> ExcludingContextInitialized(List<string> logs)
         => logs.Where(l => !l.Contains("CoreEventId.ContextInitialized"));
 
-    // The native translator renders an equality as { "$eq" : v }; the driver's LINQ provider as the bare value.
-    private static string Eq1949 => TestQueryProvider.IsDriverLinq ? "1949" : "{ \"$eq\" : 1949 }";
+    private const string Eq1949 = "{ \"$eq\" : 1949 }";
 }

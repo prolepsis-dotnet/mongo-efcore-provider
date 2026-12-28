@@ -803,8 +803,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         }
         // A bare `x.Outer`/`x.Inner` selector over an eligible single-level join, recorded as an unconfirmed candidate.
         // Confirming here rather than in TranslateJoinCore defers AddLookup until the consuming Select is known; registering
-        // eagerly would flip UsesDriverJoinFields and change the driver-LINQ fallback's document shape (see
-        // Recording_join_scope_does_not_change_driver_LINQ_fallback_MQL). Depth-1 only; a root leaf over a chain is the next arm.
+        // eagerly would flip UsesDriverJoinFields and change the driver-LINQ fallback's document shape.
+        // Depth-1 only; a root leaf over a chain is the next arm.
         else if (IsTransparentIdentifierMemberAccessSelector(selector)
                  && mongoQueryExpression.Select.JoinScope is { Levels.Count: 1 } bareLeafScope
                  && NativeJoinScopeGate.TryAdmitSingleEligibleNativeJoinScope(mongoQueryExpression, out var bareLeafJoin))

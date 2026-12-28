@@ -77,8 +77,7 @@ public class ComplexTypeSameTypeReferenceTests(TemporaryDatabaseFixture database
                 b.HasOne(p => p.Referrer).WithMany(p => p.Referrals).HasForeignKey(p => p.ReferrerId);
                 b.ComplexProperty(p => p.Badge);
                 b.ComplexProperty(p => p.Desk);
-                // EF8/EF9 send complex projections of an entity with an owned navigation to the fallback, so the
-                // owned Card is mapped only for the tests that read it.
+                // The owned Card is mapped only for the tests that read it.
                 if (withOwned)
                 {
                     b.OwnsOne(p => p.Card);
@@ -156,7 +155,7 @@ public class ComplexTypeSameTypeReferenceTests(TemporaryDatabaseFixture database
     [Fact]
     public void Whole_complex_value_through_a_same_type_reference_navigation()
     {
-        // RED (5547cfa2): `B-dev ; B-guest` (the outer row's Badge) in Native and DriverLinq.
+        // RED (5547cfa2): `B-dev ; B-guest` (the outer row's Badge).
         var run = Seed(db => [.. Referred(db).Select(p => p.Referrer!.Badge).ToList().Select(b => b.Code)]);
         Native(NoTracking(run), "B-boss", "B-boss");
         Native(Tracking(run), "B-boss", "B-boss");
@@ -236,7 +235,7 @@ public class ComplexTypeSameTypeReferenceTests(TemporaryDatabaseFixture database
         Native(NoTracking(SeedOwned(db => [.. db.People.Join(db.People, p => p.ReferrerId, e => (ObjectId?)e.Id, (p, e) => new { p, e })
             .OrderBy(x => x.p.Name).Select(x => new { x.p, x.e.Card.Tag }).ToList().Select(x => x.p.Name + "|" + x.Tag)])),
             "Dev|c-boss", "Guest|c-boss");
-        // Served natively (no owned navigation in this model), and on the fallback through the fixed arm.
+        // No owned navigation in this model.
         Native(NoTracking(Seed(db => [.. db.People.Join(db.People, p => p.ReferrerId, e => (ObjectId?)e.Id, (p, e) => new { p, e })
             .OrderBy(x => x.p.Name).Select(x => new { x.p, x.e.Name }).ToList().Select(x => x.p.Name + "|" + x.Name)])),
             "Dev|Boss", "Guest|Boss");

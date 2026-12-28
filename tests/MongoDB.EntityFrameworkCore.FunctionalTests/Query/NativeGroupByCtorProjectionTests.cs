@@ -68,8 +68,8 @@ public class NativeGroupByCtorProjectionTests(TemporaryDatabaseFixture database)
         public int EmployeeId { get; set; }
     }
 
-    // MemberInit key with a member whose element name is renamed via [BsonElement]; must decline rather than
-    // crash g.Key's readback. Two field-ref members so the guard is shown to check every member.
+    // MemberInit key with a member whose element name is renamed via [BsonElement]. Two field-ref members, so both are
+    // read back.
     private class RenamedElementCustomerKey
     {
         [BsonElement("cid")]

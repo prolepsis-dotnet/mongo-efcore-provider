@@ -33,9 +33,8 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// Native <c>Select(...).Distinct()</c>: a degenerate <c>$group</c> (group by the projected value(s), no
 /// accumulators) plus a flattening <c>$project</c>, including bare-scalar projections, whole-entity Distinct,
-/// and operators composed after it. Unsupported shapes (e.g. a BsonRepresentation key) fall back under
-/// <see cref="MongoQueryProvider.Native"/> and throw <see cref="NativeTranslationNotSupportedException"/> under
-/// <see cref="MongoQueryProvider.NativeOnly"/>, the only reliable "went native" signal.
+/// and operators composed after it. Unsupported shapes throw
+/// <see cref="NativeTranslationNotSupportedException"/>.
 /// </summary>
 public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -97,17 +96,15 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     }
 
     [Fact]
-    public void Distinct_composite_projection_matches_driver_linq()
+    public void Distinct_composite_projection_dedups()
     {
-        using var nativeDb = CreateContext(SeedOrders(), MongoQueryProvider.Native,
-            nameof(Distinct_composite_projection_matches_driver_linq) + "N");
-        using var driverDb = CreateContext(SeedOrders(), MongoQueryProvider.DriverLinq,
-            nameof(Distinct_composite_projection_matches_driver_linq) + "D");
+        using var nativeDb = CreateContext(SeedOrders(), MongoQueryProvider.NativeOnly,
+            nameof(Distinct_composite_projection_dedups) + "N");
 
         Func<SingleEntityDbContext<Order>, object[]> run = db => db.Entities.Select(o => new { o.Country, o.Year }).Distinct()
             .AsEnumerable().OrderBy(r => r.Country).ThenBy(r => r.Year).Select(r => (object)(r.Country, r.Year)).ToArray();
 
-        Assert.Equal(run(driverDb), run(nativeDb));
+        Assert.Equal(new object[] { ("FR", 2021), ("UK", 2020), ("US", 2020), ("US", 2021) }, run(nativeDb));
     }
 
     [Fact]
@@ -130,28 +127,10 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
         Assert.Equal(["FR", "UK", "US"], result);
     }
 
-    [Fact]
-    public void Bare_scalar_projection_Distinct_then_OrderBy_with_identity_selector_matches_driver_linq()
-    {
-        var seed = SeedOrders();
-
-        using var nativeDb = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(Bare_scalar_projection_Distinct_then_OrderBy_with_identity_selector_matches_driver_linq) + "N");
-        using var driverDb = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Bare_scalar_projection_Distinct_then_OrderBy_with_identity_selector_matches_driver_linq) + "D");
-
-        string[] Run(SingleEntityDbContext<Order> db) =>
-            db.Entities.Select(o => o.Country).Distinct().OrderBy(c => c).ToArray();
-
-        var native = Run(nativeDb);
-        Assert.Equal(["FR", "UK", "US"], native);
-        Assert.Equal(Run(driverDb), native);
-    }
-
     private List<T> RunDistinct<T>(string name, Func<SingleEntityDbContext<Order>, List<T>> query)
     {
         var seed = SeedOrders();
-        return NativeModeAssert.NativeAndParity(mode =>
+        return NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(seed, mode, name + mode);
             return query(db);
@@ -200,7 +179,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     }
 
     // Rows that are anonymous objects or tuples are equal when their members are, as over objects. The expected result is
-    // LINQ over the seed: the driver answers some of these shapes wrongly (a Contains finds nothing).
+    // LINQ over the seed.
     private static readonly Dictionary<string, Func<IQueryable<Order>, object>> RowEqualityQueries = new()
     {
         ["computed Where"] = q => q.Select(o => new { S = o.Year * 2 }).Distinct().Where(v => v.Equals(new { S = 4042 })).ToList(),
@@ -315,14 +294,13 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
         }
     }
 
-    // The client's values are not in the database, so an operator that reads them still runs through the driver.
+    // The client's values are not in the database, so an operator that reads them is refused.
     [Theory]
     [InlineData("Distinct")]
     [InlineData("Take then Distinct")]
     [InlineData("Count of a value")]
-    public void Operator_reading_a_Select_after_Distinct_is_not_evaluated_on_the_client(string shape)
+    public void Operator_reading_a_Select_after_Distinct_is_refused(string shape)
     {
-        var seed = SeedOrders();
         Func<IQueryable<Order>, object> query = shape switch
         {
             "Distinct" => q => q.Select(o => o.Country).Distinct().Select(x => x.Length).Distinct().ToList(),
@@ -330,11 +308,8 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
             _ => q => q.Select(o => o.Country).Distinct().Select(x => x.Length).Contains(2)
         };
 
-        using var native = CreateContext(seed, MongoQueryProvider.Native, nameof(Operator_reading_a_Select_after_Distinct_is_not_evaluated_on_the_client) + shape);
-        Assert.Equal(Text(query(seed.AsQueryable())), Text(query(native.Entities)));
-
-        using var nativeOnly = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(Operator_reading_a_Select_after_Distinct_is_not_evaluated_on_the_client) + shape + "Only");
-        Assert.ThrowsAny<InvalidOperationException>(() => query(nativeOnly.Entities));
+        using var db = CreateContext(SeedOrders(), MongoQueryProvider.NativeOnly, nameof(Operator_reading_a_Select_after_Distinct_is_refused) + shape);
+        Assert.ThrowsAny<InvalidOperationException>(() => query(db.Entities));
     }
 
     [Fact]
@@ -357,9 +332,9 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    public async Task Row_Contains_the_driver_would_misread_is_refused_when_it_cannot_run_natively(MongoQueryProvider mode)
+    public async Task Row_Contains_that_cannot_run_natively_is_refused(MongoQueryProvider mode)
     {
-        await using var db = CreateContext(SeedOrders(), mode, nameof(Row_Contains_the_driver_would_misread_is_refused_when_it_cannot_run_natively) + mode);
+        await using var db = CreateContext(SeedOrders(), mode, nameof(Row_Contains_that_cannot_run_natively_is_refused) + mode);
 
         var exception = Assert.ThrowsAny<NotSupportedException>(
             () => db.Entities.Select(o => new { o.Country }).Distinct().Distinct().Contains(new { Country = "US" }));
@@ -387,10 +362,10 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     }
 
     //
-    // The $group dedups the STORED values (as driver-LINQ does) and the shaper reads them back through the property's
-    // converter. Comparisons serialize their constant/parameter through the converter; ordering and relational
-    // comparisons act on the stored value, as for the same property in an ordinary native Where/OrderBy and on
-    // driver-LINQ (enum-as-string sorts Cancelled < New < Shipped; int-as-string sorts "2020" < "2021" < "999").
+    // The $group dedups the STORED values and the shaper reads them back through the property's converter. Comparisons
+    // serialize their constant/parameter through the converter; ordering and relational comparisons act on the stored
+    // value, as for the same property in an ordinary Where/OrderBy (enum-as-string sorts Cancelled < New < Shipped;
+    // int-as-string sorts "2020" < "2021" < "999").
 
     private class ConvertedOrder
     {
@@ -446,7 +421,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
         var collection = database.OpenCollection<ConvertedOrder>(
             TemporaryDatabaseFixtureBase.CreateCollectionName(name) + Guid.NewGuid().ToString("N")[..8]);
 
-        using (var seedDb = MakeConverted(collection, MongoQueryProvider.Native, configure))
+        using (var seedDb = MakeConverted(collection, MongoQueryProvider.NativeOnly, configure))
         {
             seedDb.Entities.AddRange(SeedConvertedOrders());
             seedDb.SaveChanges();
@@ -472,8 +447,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
 
 
     // A second entity type in its own collection, so a projected set op can combine two properties with the same
-    // name (hence the same projected alias) but different stored forms. Driver-LINQ rejects every cross-DbSet query
-    // ("Unsupported cross-DbSet query"), so these shapes have no driver oracle: NativeOnly against a hand oracle.
+    // name (hence the same projected alias) but different stored forms.
     private class OtherOrder
     {
         public ObjectId Id { get; set; }
@@ -512,7 +486,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     private Func<MongoQueryProvider, CrossCollectionContext> CrossCollection(string name, Action<ModelBuilder> configureOther)
     {
         var prefix = TemporaryDatabaseFixtureBase.CreateCollectionName(name) + Guid.NewGuid().ToString("N")[..8];
-        using (var seed = new CrossCollectionContext(database, prefix, MongoQueryProvider.Native, configureOther))
+        using (var seed = new CrossCollectionContext(database, prefix, MongoQueryProvider.NativeOnly, configureOther))
         {
             seed.Converted.AddRange(SeedConvertedOrders());
             seed.Others.AddRange(
@@ -527,41 +501,27 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
 
     private static List<OrderStatus> Sorted(IQueryable<OrderStatus> query) => query.ToList().OrderBy(v => v).ToList();
 
-    // EF-337: an order-sensitive operator over a converted Distinct key declines natively, and Native and DriverLinq both
-    // hit the driver-LINQ bridge's refusal naming the property, never an answer computed from the stored form.
+    // EF-337: an order-sensitive operator over a converted Distinct key is refused, never answered from the stored form.
+    // `expected` is what C# answers over the materialized rows.
     private void AssertStoredOrderingRefusal<T>(
-        string name, Func<IQueryable<ConvertedOrder>, List<T>> query, string property, List<T> expected)
+        string name, Func<IQueryable<ConvertedOrder>, List<T>> query, List<T> expected)
     {
-        var run = ConvertedRunner(name, query);
-        Assert.Equal(typeof(NotSupportedException), DeclinesToSameFailure(run));
-        Assert.Contains($"'{property}'", Assert.Throws<NotSupportedException>(() => run(MongoQueryProvider.Native)).Message);
+        NativeModeAssert.Refused(ConvertedRunner(name, query));
 
-        Assert.Equal(expected, ConvertedRunner(name + "_oracle", q => query(q.ToList().AsQueryable()))(MongoQueryProvider.Native));
+        Assert.Equal(expected, ConvertedRunner(name + "_objects", q => query(q.ToList().AsQueryable()))(MongoQueryProvider.NativeOnly));
     }
 
-    // An int stored as a string is converted on the server, in every mode (EF-337, #292).
+    // An int stored as a string is converted on the server (EF-337, #292).
     private void AssertConvertedNumber<T>(string name, Func<IQueryable<ConvertedOrder>, List<T>> query, List<T> expected)
     {
         var run = ConvertedRunner(name, query);
         Assert.Equal(expected, run(MongoQueryProvider.NativeOnly).OrderBy(v => v).ToList());
-        Assert.Equal(expected, run(MongoQueryProvider.DriverLinq).OrderBy(v => v).ToList());
-    }
-
-    private static Type DeclinesToSameFailure<T>(Func<MongoQueryProvider, List<T>> run)
-    {
-        Assert.Throws<NativeTranslationNotSupportedException>(() => run(MongoQueryProvider.NativeOnly));
-        var driver = Record.Exception(() => run(MongoQueryProvider.DriverLinq));
-        var native = Record.Exception(() => run(MongoQueryProvider.Native));
-        Assert.NotNull(driver);
-        Assert.NotNull(native);
-        Assert.Equal(driver.GetType(), native.GetType());
-        return native.GetType();
     }
 
     [Fact]
     public void Bare_scalar_value_converted_enum_Distinct_materializes_converted_values()
     {
-        var result = NativeModeAssert.NativeAndParity(ConvertedRunner(
+        var result = NativeModeAssert.NativeRows(ConvertedRunner(
             nameof(Bare_scalar_value_converted_enum_Distinct_materializes_converted_values),
             q => q.Select(o => o.Status).Distinct().ToList().OrderBy(v => v).ToList()));
 
@@ -571,7 +531,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     [Fact]
     public void Bare_scalar_value_converted_Distinct_then_Where_on_bare_parameter_goes_native()
     {
-        var result = NativeModeAssert.NativeAndParity(ConvertedRunner(
+        var result = NativeModeAssert.NativeRows(ConvertedRunner(
             nameof(Bare_scalar_value_converted_Distinct_then_Where_on_bare_parameter_goes_native),
             q => q.Select(o => o.Status).Distinct().Where(v => v == OrderStatus.Shipped).ToList()));
 
@@ -581,7 +541,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     [Fact]
     public void Bare_scalar_value_converted_Distinct_then_Where_not_equal_goes_native()
     {
-        var result = NativeModeAssert.NativeAndParity(ConvertedRunner(
+        var result = NativeModeAssert.NativeRows(ConvertedRunner(
             nameof(Bare_scalar_value_converted_Distinct_then_Where_not_equal_goes_native),
             q => q.Select(o => o.Status).Distinct().Where(v => v != OrderStatus.Shipped).ToList()
                 .OrderBy(v => v).ToList()));
@@ -593,7 +553,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     public void Bare_scalar_value_converted_Distinct_then_Where_on_captured_parameter_goes_native()
     {
         var status = OrderStatus.Cancelled;
-        var result = NativeModeAssert.NativeAndParity(ConvertedRunner(
+        var result = NativeModeAssert.NativeRows(ConvertedRunner(
             nameof(Bare_scalar_value_converted_Distinct_then_Where_on_captured_parameter_goes_native),
             q => q.Select(o => o.Status).Distinct().Where(v => v == status).ToList()));
 
@@ -606,7 +566,6 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
         AssertStoredOrderingRefusal(
             nameof(Bare_scalar_value_converted_Distinct_then_OrderBy_is_refused),
             q => q.Select(o => o.Status).Distinct().OrderBy(v => v).ToList(),
-            "ConvertedOrder.Status",
             [OrderStatus.New, OrderStatus.Shipped, OrderStatus.Cancelled]);
     }
 
@@ -616,7 +575,6 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
         AssertStoredOrderingRefusal(
             nameof(Bare_scalar_value_converted_Distinct_then_OrderByDescending_Take_is_refused),
             q => q.Select(o => o.Status).Distinct().OrderByDescending(v => v).Take(2).ToList(),
-            "ConvertedOrder.Status",
             [OrderStatus.Cancelled, OrderStatus.Shipped]);
     }
 
@@ -638,7 +596,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
                 mb.Entity<ConvertedOrder>().Property(o => o.Year).HasConversion<long>();
             });
 
-        var result = NativeModeAssert.NativeAndParity(run);
+        var result = NativeModeAssert.NativeRows(run);
 
         Assert.Equal([999, 2020, 2021], result[0]);
         Assert.Equal([2021, 2020], result[1]);
@@ -647,7 +605,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     [Fact]
     public void Bare_scalar_value_converted_Distinct_then_Count_and_Any_go_native()
     {
-        var result = NativeModeAssert.NativeAndParity(ConvertedRunner<int>(
+        var result = NativeModeAssert.NativeRows(ConvertedRunner<int>(
             nameof(Bare_scalar_value_converted_Distinct_then_Count_and_Any_go_native),
             q =>
             {
@@ -668,7 +626,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     [Fact]
     public void Bare_scalar_int_to_string_converted_Distinct_materializes_and_compares_goes_native()
     {
-        var result = NativeModeAssert.NativeAndParity(ConvertedRunner<int[]>(
+        var result = NativeModeAssert.NativeRows(ConvertedRunner<int[]>(
             nameof(Bare_scalar_int_to_string_converted_Distinct_materializes_and_compares_goes_native),
             q =>
             {
@@ -699,7 +657,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     [Fact]
     public void Bare_scalar_bool_to_string_converted_Distinct_goes_native()
     {
-        var result = NativeModeAssert.NativeAndParity(ConvertedRunner(
+        var result = NativeModeAssert.NativeRows(ConvertedRunner(
             nameof(Bare_scalar_bool_to_string_converted_Distinct_goes_native),
             q => q.Select(o => o.Paid).Distinct().ToList().OrderBy(v => v).ToList()));
 
@@ -708,18 +666,16 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
         AssertStoredOrderingRefusal(
             nameof(Bare_scalar_bool_to_string_converted_Distinct_goes_native) + "_OrderByDescending",
             q => q.Select(o => o.Paid).Distinct().OrderByDescending(v => v).ToList(),
-            "ConvertedOrder.Paid",
             [true, false]);
     }
 
     [Fact]
-    public void Bare_scalar_bool_to_string_converted_Distinct_then_bool_predicates_go_native_with_hand_oracle()
+    public void Bare_scalar_bool_to_string_converted_Distinct_then_bool_predicates_go_native()
     {
-        // NativeOnly against a hand oracle: driver-LINQ is WRONG here. It renders `v`/`v == true` against the raw
-        // BSON true instead of the converted "Y", so Where(v => v) returns [] and Where(v => !v) returns both values.
-        // Native serializes the comparison through the converter (as Where(o => o.Paid) over the entity does).
+        // The comparison is serialized through the converter ("Y", not BSON true), as Where(o => o.Paid) over the
+        // entity does.
         var run = ConvertedRunner<bool[]>(
-            nameof(Bare_scalar_bool_to_string_converted_Distinct_then_bool_predicates_go_native_with_hand_oracle),
+            nameof(Bare_scalar_bool_to_string_converted_Distinct_then_bool_predicates_go_native),
             q =>
             {
                 var distinct = q.Select(o => o.Paid).Distinct();
@@ -741,13 +697,11 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     }
 
     [Fact]
-    public void Bare_scalar_nullable_converted_Distinct_goes_native_with_hand_oracle()
+    public void Bare_scalar_nullable_converted_Distinct_goes_native()
     {
-        // NativeOnly against a hand oracle: driver-LINQ can't run this shape at all (it throws "Serializer value type
-        // IQueryable<Int32> is incompatible with expression value type IQueryable<Nullable<Int32>>" for a converted
-        // int? projection). Distinct stored values: "7", null, "3".
+        // Distinct stored values: "7", null, "3".
         var run = ConvertedRunner<int?[]>(
-            nameof(Bare_scalar_nullable_converted_Distinct_goes_native_with_hand_oracle),
+            nameof(Bare_scalar_nullable_converted_Distinct_goes_native),
             q =>
             {
                 var distinct = q.Select(o => o.Rank).Distinct();
@@ -772,20 +726,18 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     public void Bare_scalar_value_converted_Distinct_then_selectorless_aggregate_is_refused()
     {
         // A selector-less Max/Min/Sum/Average would reduce the stored values and read the result through a generic
-        // CLR serializer (Max over the enum stored as a string throws InvalidCastException natively); it declines,
-        // like the ungrouped Select(o => o.Status).Max(), and the driver-LINQ fallback refuses it (EF-337) instead of
-        // reducing the stored strings ("Shipped").
+        // CLR serializer (Max over the enum stored as a string would throw InvalidCastException), so it is refused,
+        // like the ungrouped Select(o => o.Status).Max() (EF-337), rather than reducing the stored strings ("Shipped").
         AssertStoredOrderingRefusal(
             nameof(Bare_scalar_value_converted_Distinct_then_selectorless_aggregate_is_refused),
             q => new List<OrderStatus> { q.Select(o => o.Status).Distinct().Max() },
-            "ConvertedOrder.Status",
             [OrderStatus.Cancelled]);
     }
 
     [Fact]
     public void Bare_scalar_value_converted_Distinct_then_arithmetic_predicate_uses_the_number()
     {
-        // "$mod" over the stored strings used to match nothing on the fallback (EF-465).
+        // "$mod" must apply to the number, not the stored string (EF-465).
         AssertConvertedNumber(
             nameof(Bare_scalar_value_converted_Distinct_then_arithmetic_predicate_uses_the_number),
             q => q.Select(o => o.Year).Distinct().Where(v => v % 2 == 1).ToList(),
@@ -795,7 +747,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     [Fact]
     public void One_member_anonymous_value_converted_Distinct_goes_native()
     {
-        var result = NativeModeAssert.NativeAndParity(ConvertedRunner(
+        var result = NativeModeAssert.NativeRows(ConvertedRunner(
             nameof(One_member_anonymous_value_converted_Distinct_goes_native),
             q => q.Select(o => new { o.Status }).Distinct().ToList().Select(r => r.Status).OrderBy(v => v).ToList()));
 
@@ -805,7 +757,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     [Fact]
     public void Bare_scalar_bson_represented_Distinct_goes_native()
     {
-        var result = NativeModeAssert.NativeAndParity(ConvertedRunner(
+        var result = NativeModeAssert.NativeRows(ConvertedRunner(
             nameof(Bare_scalar_bson_represented_Distinct_goes_native),
             q => q.Select(o => o.Status).Distinct().Where(v => v != OrderStatus.New).ToList().OrderBy(v => v).ToList(),
             mb => mb.Entity<ConvertedOrder>().Property(o => o.Status).HasBsonRepresentation(BsonType.String)));
@@ -816,7 +768,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     [Fact]
     public void Bare_scalar_value_converted_Distinct_then_Contains_compares_the_stored_value()
     {
-        // The driver compares the stored "Shipped" with the unconverted enum, and answers false.
+        // The argument is compared in its stored form, "Shipped".
         var run = ConvertedRunner(
             nameof(Bare_scalar_value_converted_Distinct_then_Contains_compares_the_stored_value),
             q => new List<bool> { q.Select(o => o.Status).Distinct().Contains(OrderStatus.Shipped) });
@@ -828,7 +780,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     [Fact]
     public void Bare_scalar_int_to_string_converted_Distinct_then_selectorless_Average_uses_the_numbers()
     {
-        // Native once answered 0 here (a $avg over the stored strings, read back as a number).
+        // A $avg over the stored strings, read back as a number, would answer 0.
         AssertConvertedNumber(
             nameof(Bare_scalar_int_to_string_converted_Distinct_then_selectorless_Average_uses_the_numbers),
             q => new List<double> { q.Select(o => o.Year).Distinct().Average() },
@@ -851,27 +803,23 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
         AssertStoredOrderingRefusal(
             nameof(Bare_scalar_value_converted_enum_Distinct_then_relational_Where_is_refused) + "_gt",
             q => q.Select(o => o.Status).Distinct().Where(v => v > OrderStatus.New).ToList(),
-            "ConvertedOrder.Status",
             [OrderStatus.Shipped, OrderStatus.Cancelled]);
         AssertStoredOrderingRefusal(
             nameof(Bare_scalar_value_converted_enum_Distinct_then_relational_Where_is_refused) + "_lt",
             q => q.Select(o => o.Status).Distinct().Where(v => v < OrderStatus.Shipped).ToList(),
-            "ConvertedOrder.Status",
             [OrderStatus.New]);
         AssertStoredOrderingRefusal(
             nameof(Bare_scalar_value_converted_enum_Distinct_then_relational_Where_is_refused) + "_ge",
             q => q.Select(o => o.Status).Distinct().Where(v => v >= OrderStatus.New).ToList(),
-            "ConvertedOrder.Status",
             [OrderStatus.New, OrderStatus.Shipped, OrderStatus.Cancelled]);
     }
 
     [Fact]
-    public void Bare_scalar_nullable_converted_Distinct_then_Count_counts_null_group_with_hand_oracle()
+    public void Bare_scalar_nullable_converted_Distinct_then_Count_counts_null_group()
     {
-        // NativeOnly against a hand oracle: driver-LINQ throws for a converted int? projection (see
-        // Bare_scalar_nullable_converted_Distinct_goes_native_with_hand_oracle). Distinct stored values: "7", null, "3".
+        // Distinct stored values: "7", null, "3".
         var run = ConvertedRunner<long>(
-            nameof(Bare_scalar_nullable_converted_Distinct_then_Count_counts_null_group_with_hand_oracle),
+            nameof(Bare_scalar_nullable_converted_Distinct_then_Count_counts_null_group),
             q =>
             {
                 var distinct = q.Select(o => o.Rank).Distinct();
@@ -884,12 +832,12 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     //
     // Dedup and Intersect/Except compare the STORED values and source1's shaper reads every combined row, so each
     // alias must be stored the same way on both operands: the same property, both default-serialized, or stored alike
-    // (StoredSerialization.StoredAlike). Otherwise the set op declines (Union/Concat fall back; Intersect/Except hard-fail).
+    // (StoredSerialization.StoredAlike). Otherwise the set op is refused.
 
     [Fact]
     public void Converted_Distinct_set_ops_over_the_same_property_go_native()
     {
-        var result = NativeModeAssert.NativeAndParity(ConvertedRunner<OrderStatus[]>(
+        var result = NativeModeAssert.NativeRows(ConvertedRunner<OrderStatus[]>(
             nameof(Converted_Distinct_set_ops_over_the_same_property_go_native),
             q =>
             [
@@ -900,7 +848,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
         Assert.Equal([OrderStatus.New, OrderStatus.Shipped, OrderStatus.Cancelled], result[0]);
         Assert.Equal([OrderStatus.New, OrderStatus.New, OrderStatus.New, OrderStatus.Shipped, OrderStatus.Cancelled], result[1]);
 
-        var years = NativeModeAssert.NativeAndParity(ConvertedRunner(
+        var years = NativeModeAssert.NativeRows(ConvertedRunner(
             nameof(Converted_Distinct_set_ops_over_the_same_property_go_native) + "Y",
             q => q.Select(o => o.Year).Distinct().Union(q.Where(o => o.Status == OrderStatus.New).Select(o => o.Year).Distinct())
                 .ToList().OrderBy(v => v).ToList()));
@@ -909,10 +857,10 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     }
 
     [Fact]
-    public void Converted_Distinct_Intersect_Except_over_the_same_property_go_native_with_hand_oracle()
+    public void Converted_Distinct_Intersect_Except_over_the_same_property_go_native()
     {
         var run = ConvertedRunner<OrderStatus[]>(
-            nameof(Converted_Distinct_Intersect_Except_over_the_same_property_go_native_with_hand_oracle),
+            nameof(Converted_Distinct_Intersect_Except_over_the_same_property_go_native),
             q =>
             [
                 Sorted(q.Select(o => o.Status).Distinct().Intersect(q.Where(o => o.Year == 2020).Select(o => o.Status).Distinct())).ToArray(),
@@ -926,48 +874,39 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     }
 
     [Fact]
-    public void Converted_Distinct_set_op_with_a_differently_named_plain_operand_declines()
+    public void Converted_Distinct_set_op_with_a_differently_named_plain_operand_is_refused()
     {
-        // Status.Distinct() against PlainStatus (no converter, stored as an int): the aliases differ, so
-        // ProjectionShapesMatch already declines. The fallback fails reading the int through Status's string converter
-        // (both modes), or with PlainStatus first dedups nothing across the stored forms (both modes; wrong, since
-        // the true Union is New, Shipped, Cancelled).
-        DeclinesToSameFailure(ConvertedRunner(
-            nameof(Converted_Distinct_set_op_with_a_differently_named_plain_operand_declines),
+        // Status.Distinct() against PlainStatus (no converter, stored as an int): the aliases differ, and the stored
+        // forms can't be deduplicated against each other.
+        NativeModeAssert.Refused(ConvertedRunner(
+            nameof(Converted_Distinct_set_op_with_a_differently_named_plain_operand_is_refused),
             q => Sorted(q.Select(o => o.Status).Distinct().Union(q.Select(o => o.PlainStatus)))));
 
-        var reversed = NativeModeAssert.DeclinesCleanly(ConvertedRunner(
-            nameof(Converted_Distinct_set_op_with_a_differently_named_plain_operand_declines) + "R",
+        NativeModeAssert.Refused(ConvertedRunner(
+            nameof(Converted_Distinct_set_op_with_a_differently_named_plain_operand_is_refused) + "R",
             q => Sorted(q.Select(o => o.PlainStatus).Distinct().Union(q.Select(o => o.Status).Distinct()))));
-
-        Assert.Equal(5, reversed.Count);
     }
 
     [Fact]
-    public void Wrapped_set_op_mixing_converted_and_plain_properties_under_one_alias_declines_cleanly()
+    public void Wrapped_set_op_mixing_converted_and_plain_properties_under_one_alias_is_refused()
     {
         // Base hazard (not Distinct-specific): new { S = o.Status } (stored "New") and new { S = o.PlainStatus }
-        // (stored 0) share the alias S. Natively this threw reading 0 through Status's converter; driver-LINQ reads
-        // each side through its own member serializer and returns all ten values.
-        var result = NativeModeAssert.DeclinesCleanly(ConvertedRunner(
-            nameof(Wrapped_set_op_mixing_converted_and_plain_properties_under_one_alias_declines_cleanly),
+        // (stored 0) share the alias S, so one converter would have to read both forms.
+        NativeModeAssert.Refused(ConvertedRunner(
+            nameof(Wrapped_set_op_mixing_converted_and_plain_properties_under_one_alias_is_refused),
             q => q.Select(o => new { S = o.Status }).Concat(q.Select(o => new { S = o.PlainStatus }))
                 .ToList().Select(r => r.S).OrderBy(v => v).ToList()));
-
-        Assert.Equal(10, result.Count);
     }
 
     [Fact]
-    public void Wrapped_set_op_mixing_different_converters_of_one_converter_type_declines_cleanly()
+    public void Wrapped_set_op_mixing_different_converters_of_one_converter_type_is_refused()
     {
         // AltStatus ("cancelled") and UpperStatus ("CANCELLED") are both ValueConverter<OrderStatus, string> with the
         // same provider type; only the conversion expressions differ, so this pins the expression comparison.
-        var result = NativeModeAssert.DeclinesCleanly(ConvertedRunner(
-            nameof(Wrapped_set_op_mixing_different_converters_of_one_converter_type_declines_cleanly),
+        NativeModeAssert.Refused(ConvertedRunner(
+            nameof(Wrapped_set_op_mixing_different_converters_of_one_converter_type_is_refused),
             q => q.Select(o => new { S = o.AltStatus }).Union(q.Select(o => new { S = o.UpperStatus }))
                 .ToList().Select(r => r.S).OrderBy(v => v).ToList()));
-
-        Assert.NotEmpty(result);
     }
 
     [Fact]
@@ -975,7 +914,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     {
         // Status and PrevStatus both HasConversion<string>(): different properties, equivalent converters (same type,
         // structurally equal conversions), so dedup over the stored strings is right.
-        var result = NativeModeAssert.NativeAndParity(ConvertedRunner(
+        var result = NativeModeAssert.NativeRows(ConvertedRunner(
             nameof(Wrapped_set_op_over_two_properties_with_equivalent_converters_goes_native),
             q => q.Select(o => new { S = o.Status }).Union(q.Select(o => new { S = o.PrevStatus }))
                 .ToList().Select(r => r.S).OrderBy(v => v).ToList()));
@@ -988,7 +927,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     {
         // The same property on both sides is always compatible, including a BsonRepresentation (which the converter
         // equivalence doesn't cover).
-        var result = NativeModeAssert.NativeAndParity(ConvertedRunner(
+        var result = NativeModeAssert.NativeRows(ConvertedRunner(
             nameof(Bare_set_op_over_the_same_bson_represented_property_goes_native),
             q => Sorted(q.Select(o => o.Status).Union(q.Where(o => o.Year == 2020).Select(o => o.Status))),
             mb => mb.Entity<ConvertedOrder>().Property(o => o.Status).HasBsonRepresentation(BsonType.String)));
@@ -1011,7 +950,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     [Fact]
     public void Union_over_two_properties_with_the_same_bson_representation_goes_native()
     {
-        var wrapped = NativeModeAssert.NativeAndParity(ConvertedRunner(
+        var wrapped = NativeModeAssert.NativeRows(ConvertedRunner(
             nameof(Union_over_two_properties_with_the_same_bson_representation_goes_native),
             q => q.Select(o => new { S = o.Status }).Union(q.Select(o => new { S = o.PrevStatus }))
                 .ToList().Select(r => r.S).OrderBy(v => v).ToList(),
@@ -1019,7 +958,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
 
         Assert.Equal([OrderStatus.New, OrderStatus.Shipped, OrderStatus.Cancelled], wrapped);
 
-        var concat = NativeModeAssert.NativeAndParity(ConvertedRunner(
+        var concat = NativeModeAssert.NativeRows(ConvertedRunner(
             nameof(Union_over_two_properties_with_the_same_bson_representation_goes_native) + "C",
             q => q.Select(o => new { S = o.Status }).Concat(q.Select(o => new { S = o.PrevStatus }))
                 .ToList().Select(r => r.S).OrderBy(v => v).ToList(),
@@ -1036,10 +975,10 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     }
 
     [Fact]
-    public void Intersect_and_Except_over_two_properties_with_the_same_bson_representation_go_native_with_hand_oracle()
+    public void Intersect_and_Except_over_two_properties_with_the_same_bson_representation_go_native()
     {
         var run = ConvertedRunner<OrderStatus[]>(
-            nameof(Intersect_and_Except_over_two_properties_with_the_same_bson_representation_go_native_with_hand_oracle),
+            nameof(Intersect_and_Except_over_two_properties_with_the_same_bson_representation_go_native),
             q =>
             [
                 q.Select(o => new { S = o.Status }).Intersect(q.Select(o => new { S = o.PrevStatus }))
@@ -1067,7 +1006,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
             mb.Entity<ConvertedOrder>().Property(o => o.PrevStatus).HasConversion(new EnumToStringConverter<OrderStatus>());
         };
 
-        var union = NativeModeAssert.NativeAndParity(ConvertedRunner(
+        var union = NativeModeAssert.NativeRows(ConvertedRunner(
             nameof(Set_ops_over_provider_type_conversion_and_an_explicit_equivalent_converter_go_native),
             q => q.Select(o => new { S = o.Status }).Union(q.Select(o => new { S = o.PrevStatus }))
                 .ToList().Select(r => r.S).OrderBy(v => v).ToList(),
@@ -1093,7 +1032,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     }
 
     [Fact]
-    public void Set_ops_over_two_properties_with_different_bson_representations_decline()
+    public void Set_ops_over_two_properties_with_different_bson_representations_are_refused()
     {
         // Status stored "Shipped", PrevStatus stored 1L: equal in C#, never equal as stored.
         Action<ModelBuilder> configure = mb =>
@@ -1102,15 +1041,15 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
             mb.Entity<ConvertedOrder>().Property(o => o.PrevStatus).HasBsonRepresentation(BsonType.Int64);
         };
 
-        AssertSetOpsDecline(
-            nameof(Set_ops_over_two_properties_with_different_bson_representations_decline), configure,
+        AssertSetOpsRefused(
+            nameof(Set_ops_over_two_properties_with_different_bson_representations_are_refused), configure,
             q => q.Select(o => new { S = o.Status }).Concat(q.Select(o => new { S = o.PrevStatus }))
                 .ToList().Select(r => r.S.ToString()).OrderBy(v => v).ToList(),
             q => q.Select(o => new { S = o.Status }).Intersect(q.Select(o => new { S = o.PrevStatus })).ToList());
     }
 
     [Fact]
-    public void Set_ops_over_two_properties_with_differently_configured_BoolToStringConverters_decline()
+    public void Set_ops_over_two_properties_with_differently_configured_BoolToStringConverters_are_refused()
     {
         // FlagA true is stored "Y", FlagB true "T": the same converter type and provider type, different constants in
         // the conversion expressions.
@@ -1120,14 +1059,11 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
             mb.Entity<ConvertedOrder>().Property(o => o.FlagB).HasConversion(new BoolToStringConverter("F", "T"));
         };
 
-        AssertSetOpsDecline(
-            nameof(Set_ops_over_two_properties_with_differently_configured_BoolToStringConverters_decline), configure,
+        AssertSetOpsRefused(
+            nameof(Set_ops_over_two_properties_with_differently_configured_BoolToStringConverters_are_refused), configure,
             q => q.Select(o => new { F = o.FlagA }).Concat(q.Select(o => new { F = o.FlagB }))
                 .ToList().Select(r => r.F.ToString()).OrderBy(v => v).ToList(),
-            q => q.Select(o => new { F = o.FlagA }).Intersect(q.Select(o => new { F = o.FlagB })).ToList(),
-            // The driver-LINQ fallback reads FlagB's "T" through FlagA's converter (true only for "Y"), so its Concat
-            // answers false for every FlagB row. A pre-existing driver-path misread, not this decline's concern.
-            fallbackMatchesOracle: false);
+            q => q.Select(o => new { F = o.FlagA }).Intersect(q.Select(o => new { F = o.FlagB })).ToList());
     }
 
     // Each call captures `prefix` in a new closure object.
@@ -1136,18 +1072,18 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
             .HasConversion(v => prefix + v, v => int.Parse(v.Substring(prefix.Length)));
 
     [Fact]
-    public void Set_ops_over_two_properties_with_closure_capturing_converters_decline()
+    public void Set_ops_over_two_properties_with_closure_capturing_converters_are_refused()
     {
         // CodeA and CodeB both store 1 as "c1", but each converter's expressions capture their own closure object,
-        // which structural comparison can't see into: declined (conservatively), not admitted.
+        // which structural comparison can't see into: refused (conservatively), not admitted.
         Action<ModelBuilder> configure = mb =>
         {
             HasPrefixedConversion(mb, o => o.CodeA, "c");
             HasPrefixedConversion(mb, o => o.CodeB, "c");
         };
 
-        AssertSetOpsDecline(
-            nameof(Set_ops_over_two_properties_with_closure_capturing_converters_decline), configure,
+        AssertSetOpsRefused(
+            nameof(Set_ops_over_two_properties_with_closure_capturing_converters_are_refused), configure,
             q => q.Select(o => new { C = o.CodeA }).Concat(q.Select(o => new { C = o.CodeB }))
                 .ToList().Select(r => r.C.ToString()).OrderBy(v => v).ToList(),
             q => q.Select(o => new { C = o.CodeA }).Intersect(q.Select(o => new { C = o.CodeB })).ToList());
@@ -1164,7 +1100,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
             mb.Entity<ConvertedOrder>().Property(o => o.CodeB).HasConversion(v => "c" + v, v => int.Parse(v.Substring(1)));
         };
 
-        var union = NativeModeAssert.NativeAndParity(ConvertedRunner(
+        var union = NativeModeAssert.NativeRows(ConvertedRunner(
             nameof(Set_ops_over_two_properties_with_identical_non_capturing_lambda_converters_go_native),
             q => q.Select(o => new { C = o.CodeA }).Union(q.Select(o => new { C = o.CodeB }))
                 .ToList().Select(r => r.C).OrderBy(v => v).ToList(),
@@ -1181,24 +1117,15 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
         Assert.Equal([1], intersect);
     }
 
-    // A stored-form mismatch under one alias: Concat declines natively and Native answers as the driver-LINQ fallback
-    // does (compared with the in-memory answer over materialized rows unless fallbackMatchesOracle is false); Intersect
-    // has no driver-LINQ oracle and hard-fails in every mode rather than answering from the stored forms.
-    private void AssertSetOpsDecline(
+    // A stored-form mismatch under one alias: Concat and Intersect are refused rather than answered from the stored
+    // forms.
+    private void AssertSetOpsRefused(
         string name,
         Action<ModelBuilder> configure,
         Func<IQueryable<ConvertedOrder>, List<string>> concat,
-        Func<IQueryable<ConvertedOrder>, object> intersect,
-        bool fallbackMatchesOracle = true)
+        Func<IQueryable<ConvertedOrder>, object> intersect)
     {
-        var fallback = NativeModeAssert.DeclinesCleanly(ConvertedRunner(name, concat, configure));
-        Assert.Equal(10, fallback.Count);
-
-        if (fallbackMatchesOracle)
-        {
-            var expected = ConvertedRunner(name + "_oracle", q => concat(q.ToList().AsQueryable()), configure)(MongoQueryProvider.Native);
-            Assert.Equal(expected, fallback);
-        }
+        NativeModeAssert.Refused(ConvertedRunner(name, concat, configure));
 
         var intersectRun = ConvertedRunner(name + "I", q => new List<object> { intersect(q) }, configure);
         Assert.Throws<InvalidOperationException>(() => intersectRun(MongoQueryProvider.NativeOnly));
@@ -1206,10 +1133,10 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     }
 
     [Fact]
-    public void Cross_collection_converted_set_ops_with_the_same_converter_go_native_with_hand_oracle()
+    public void Cross_collection_converted_set_ops_with_the_same_converter_go_native()
     {
         var context = CrossCollection(
-            nameof(Cross_collection_converted_set_ops_with_the_same_converter_go_native_with_hand_oracle),
+            nameof(Cross_collection_converted_set_ops_with_the_same_converter_go_native),
             mb => mb.Entity<OtherOrder>().Property(o => o.Status).HasConversion<string>());
 
         using var db = context(MongoQueryProvider.NativeOnly);
@@ -1230,12 +1157,11 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
 
     [Theory]
     [MemberData(nameof(MismatchedOtherStatusConfigurations))]
-    public void Cross_collection_set_ops_with_mismatched_stored_forms_decline(string otherConfiguration)
+    public void Cross_collection_set_ops_with_mismatched_stored_forms_are_refused(string otherConfiguration)
     {
         // Converted.Status is stored "Shipped"; Others.Status is stored 1 (plain), "shipped" (lowercase converter) or
-        // "Shipped" via a BsonRepresentation (same bytes by coincidence, still declined: a converter on one side and a
-        // representation on the other aren't stored alike). No driver-LINQ oracle (cross-DbSet): Union/Concat decline,
-        // Intersect/Except hard-fail.
+        // "Shipped" via a BsonRepresentation (same bytes by coincidence, still refused: a converter on one side and a
+        // representation on the other aren't stored alike).
         Action<ModelBuilder> configure = otherConfiguration switch
         {
             "plain" => _ => { },
@@ -1244,7 +1170,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
             _ => mb => mb.Entity<OtherOrder>().Property(o => o.Status).HasBsonRepresentation(BsonType.String),
         };
         var context = CrossCollection(
-            nameof(Cross_collection_set_ops_with_mismatched_stored_forms_decline) + otherConfiguration, configure);
+            nameof(Cross_collection_set_ops_with_mismatched_stored_forms_are_refused) + otherConfiguration, configure);
 
         using var db = context(MongoQueryProvider.NativeOnly);
         var converted = db.Converted.Select(o => o.Status);
@@ -1253,7 +1179,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
         Assert.Throws<NativeTranslationNotSupportedException>(() => Sorted(converted.Union(others)));
         Assert.Throws<NativeTranslationNotSupportedException>(() => Sorted(others.Concat(converted)));
         Assert.Throws<InvalidOperationException>(() => Sorted(converted.Intersect(others)));
-        if (otherConfiguration != "bsonRepresentation") // a BsonRepresentation Distinct key already declines
+        if (otherConfiguration != "bsonRepresentation") // a BsonRepresentation Distinct key is already refused
         {
             Assert.Throws<NativeTranslationNotSupportedException>(() => Sorted(converted.Distinct().Union(others.Distinct())));
             Assert.Throws<NativeTranslationNotSupportedException>(() => Sorted(others.Distinct().Union(converted.Distinct())));
@@ -1280,25 +1206,6 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     }
 
     [Fact]
-    public void Anonymous_computed_projection_Distinct_then_OrderBy_on_member_matches_driver_linq()
-    {
-        var seed = SeedOrders();
-
-        using var nativeDb = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(Anonymous_computed_projection_Distinct_then_OrderBy_on_member_matches_driver_linq) + "N");
-        using var driverDb = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Anonymous_computed_projection_Distinct_then_OrderBy_on_member_matches_driver_linq) + "D");
-
-        string[] Run(SingleEntityDbContext<Order> db) =>
-            db.Entities.Select(o => new { A = o.Country + o.City }).Distinct()
-                .OrderBy(n => n.A).AsEnumerable().Select(n => n.A).ToArray();
-
-        var native = Run(nativeDb);
-        Assert.Equal(["FRParis", "UKLondon", "USNYC"], native);
-        Assert.Equal(Run(driverDb), native);
-    }
-
-    [Fact]
     public void Whole_entity_Distinct_goes_native()
     {
         using var db = CreateContext(SeedOrders(), MongoQueryProvider.NativeOnly,
@@ -1310,21 +1217,18 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     }
 
     [Fact]
-    public void Whole_entity_Distinct_matches_driver_linq()
+    public void Whole_entity_Distinct_returns_every_row()
     {
         var seed = SeedOrders();
 
-        using var nativeDb = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(Whole_entity_Distinct_matches_driver_linq) + "N");
-        using var driverDb = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Whole_entity_Distinct_matches_driver_linq) + "D");
+        using var nativeDb = CreateContext(seed, MongoQueryProvider.NativeOnly,
+            nameof(Whole_entity_Distinct_returns_every_row) + "N");
 
         string[] Run(SingleEntityDbContext<Order> db) =>
             db.Entities.Distinct().AsEnumerable().Select(o => o.Country).OrderBy(c => c).ToArray();
 
         var native = Run(nativeDb);
-        Assert.Equal(6, native.Length);
-        Assert.Equal(Run(driverDb), native);
+        Assert.Equal(["FR", "UK", "UK", "US", "US", "US"], native);
     }
 
     [Fact]
@@ -1341,14 +1245,12 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     }
 
     [Fact]
-    public void Whole_entity_Distinct_composes_with_where_orderby_skip_take_matches_driver_linq()
+    public void Whole_entity_Distinct_composes_with_where_orderby_skip_take_returns_the_page()
     {
         var seed = SeedOrders();
 
-        using var nativeDb = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(Whole_entity_Distinct_composes_with_where_orderby_skip_take_matches_driver_linq) + "N");
-        using var driverDb = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Whole_entity_Distinct_composes_with_where_orderby_skip_take_matches_driver_linq) + "D");
+        using var nativeDb = CreateContext(seed, MongoQueryProvider.NativeOnly,
+            nameof(Whole_entity_Distinct_composes_with_where_orderby_skip_take_returns_the_page) + "N");
 
         string[] Run(SingleEntityDbContext<Order> db) =>
             db.Entities.Where(o => o.Country != "FR").Distinct()
@@ -1356,7 +1258,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
                 .AsEnumerable().Select(o => o.Country).ToArray();
 
         var native = Run(nativeDb);
-        Assert.Equal(Run(driverDb), native);
+        Assert.Equal(["UK", "US"], native);
     }
 
     [Fact]
@@ -1382,35 +1284,14 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     }
 
     [Fact]
-    public void Distinct_then_Where_matches_driver_linq()
-    {
-        var seed = SeedOrders();
-
-        using var nativeDb = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(Distinct_then_Where_matches_driver_linq) + "N");
-        using var driverDb = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Distinct_then_Where_matches_driver_linq) + "D");
-
-        string[] Run(SingleEntityDbContext<Order> db) =>
-            db.Entities.Select(o => new { o.Country }).Distinct().Where(r => r.Country == "US")
-                .AsEnumerable().Select(r => r.Country).ToArray();
-
-        var native = Run(nativeDb);
-        Assert.Equal(["US"], native);
-        Assert.Equal(Run(driverDb), native);
-    }
-
-    [Fact]
     public void Distinct_then_Where_on_renamed_member_filters_by_the_projected_source_not_the_colliding_entity_property()
     {
         // `new { Country = o.City }` reuses the entity's "Country" name for City. Resolving by name against the root
         // entity would silently filter on the real Country field.
         var seed = SeedOrders();
 
-        using var nativeDb = CreateContext(seed, MongoQueryProvider.Native,
+        using var nativeDb = CreateContext(seed, MongoQueryProvider.NativeOnly,
             nameof(Distinct_then_Where_on_renamed_member_filters_by_the_projected_source_not_the_colliding_entity_property) + "N");
-        using var driverDb = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Distinct_then_Where_on_renamed_member_filters_by_the_projected_source_not_the_colliding_entity_property) + "D");
 
         string[] Run(SingleEntityDbContext<Order> db) =>
             db.Entities.Select(o => new { Country = o.City }).Distinct().Where(r => r.Country == "NYC")
@@ -1418,16 +1299,15 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
 
         var native = Run(nativeDb);
         Assert.Equal(["NYC"], native); // filtered by City's value, not the real Country field (which is never "NYC")
-        Assert.Equal(Run(driverDb), native);
     }
 
     [Fact]
-    public void Distinct_then_Where_on_unrelated_computed_key_falls_back_under_native_only()
+    public void Distinct_then_Where_on_unrelated_computed_key_is_refused()
     {
-        // A computed predicate over the alias with no native translation (ToUpper over Trim) must decline, not resolve
+        // A computed predicate over the alias with no native translation (ToUpper over Trim) must be refused, not resolved
         // against the entity. (.Length is translatable, so it wouldn't exercise this.)
         using var db = CreateContext(SeedOrders(), MongoQueryProvider.NativeOnly,
-            nameof(Distinct_then_Where_on_unrelated_computed_key_falls_back_under_native_only));
+            nameof(Distinct_then_Where_on_unrelated_computed_key_is_refused));
 
         Assert.Throws<NativeTranslationNotSupportedException>(() =>
             db.Entities.Select(o => new { o.Country }).Distinct().Where(r => r.Country.Trim().ToUpper() == "US").ToList());
@@ -1441,8 +1321,6 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
         var seed = SeedOrders();
         using var nativeOnlyDb = CreateContext(seed, MongoQueryProvider.NativeOnly,
             nameof(Distinct_then_Where_with_ToUpper_on_renamed_member_resolves_against_the_distinct_alias) + "N");
-        using var driverDb = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Distinct_then_Where_with_ToUpper_on_renamed_member_resolves_against_the_distinct_alias) + "D");
 
         string[] Run(SingleEntityDbContext<Order> db) =>
             db.Entities.Select(o => new { Country = o.City }).Distinct().Where(r => r.Country.ToUpper() == "NYC")
@@ -1450,7 +1328,6 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
 
         var native = Run(nativeOnlyDb);
         Assert.Equal(["NYC"], native);
-        Assert.Equal(Run(driverDb), native);
     }
 
     [Fact]
@@ -1465,25 +1342,6 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     }
 
     [Fact]
-    public void Distinct_then_Skip_matches_driver_linq()
-    {
-        var seed = SeedOrders();
-
-        using var nativeDb = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(Distinct_then_Skip_matches_driver_linq) + "N");
-        using var driverDb = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Distinct_then_Skip_matches_driver_linq) + "D");
-
-        string[] Run(SingleEntityDbContext<Order> db) =>
-            db.Entities.Select(o => new { o.Country }).Distinct().OrderBy(r => r.Country).Skip(1)
-                .AsEnumerable().Select(r => r.Country).ToArray();
-
-        var native = Run(nativeDb);
-        Assert.Equal(new[] { "UK", "US" }, native);
-        Assert.Equal(Run(driverDb), native);
-    }
-
-    [Fact]
     public void Distinct_bson_represented_projection_key_goes_native()
     {
         var collectionName = TemporaryDatabaseFixtureBase.CreateCollectionName(
@@ -1492,7 +1350,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
         Action<ModelBuilder> configure = mb =>
             mb.Entity<Order>().Property(o => o.Status).HasBsonRepresentation(BsonType.String);
 
-        using (var seedDb = Make(collection, MongoQueryProvider.Native, configure))
+        using (var seedDb = Make(collection, MongoQueryProvider.NativeOnly, configure))
         {
             seedDb.Entities.AddRange(SeedOrders());
             seedDb.SaveChanges();
@@ -1515,24 +1373,6 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     }
 
     [Fact]
-    public void Distinct_then_Count_matches_driver_linq()
-    {
-        var seed = SeedOrders();
-
-        using var nativeDb = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(Distinct_then_Count_matches_driver_linq) + "N");
-        using var driverDb = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Distinct_then_Count_matches_driver_linq) + "D");
-
-        int Run(SingleEntityDbContext<Order> db) =>
-            db.Entities.Select(o => new { o.Country }).Distinct().Count();
-
-        var native = Run(nativeDb);
-        Assert.Equal(3, native);
-        Assert.Equal(Run(driverDb), native);
-    }
-
-    [Fact]
     public void Distinct_then_Count_with_predicate_goes_native()
     {
         using var db = CreateContext(SeedOrders(), MongoQueryProvider.NativeOnly,
@@ -1542,41 +1382,20 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     }
 
     [Fact]
-    public void Distinct_then_Count_with_predicate_matches_driver_linq()
-    {
-        var seed = SeedOrders();
-
-        using var nativeDb = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(Distinct_then_Count_with_predicate_matches_driver_linq) + "N");
-        using var driverDb = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Distinct_then_Count_with_predicate_matches_driver_linq) + "D");
-
-        int Run(SingleEntityDbContext<Order> db) =>
-            db.Entities.Select(o => new { o.Country }).Distinct().Count(r => r.Country != "FR");
-
-        var native = Run(nativeDb);
-        Assert.Equal(2, native);
-        Assert.Equal(Run(driverDb), native);
-    }
-
-    [Fact]
     public void Distinct_then_Count_with_predicate_on_renamed_member_counts_the_projected_source_not_the_colliding_entity_property()
     {
         // `new { Country = o.City }` reuses the entity's "Country" name; resolving by name would count against the
         // real Country field instead of City.
         var seed = SeedOrders();
 
-        using var nativeDb = CreateContext(seed, MongoQueryProvider.Native,
+        using var nativeDb = CreateContext(seed, MongoQueryProvider.NativeOnly,
             nameof(Distinct_then_Count_with_predicate_on_renamed_member_counts_the_projected_source_not_the_colliding_entity_property) + "N");
-        using var driverDb = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Distinct_then_Count_with_predicate_on_renamed_member_counts_the_projected_source_not_the_colliding_entity_property) + "D");
 
         int Run(SingleEntityDbContext<Order> db) =>
             db.Entities.Select(o => new { Country = o.City }).Distinct().Count(r => r.Country != "NYC");
 
         var native = Run(nativeDb);
         Assert.Equal(2, native); // London, Paris — NOT filtered against the real (always non-"NYC") Country field
-        Assert.Equal(Run(driverDb), native);
     }
 
     [Fact]
@@ -1600,29 +1419,10 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     }
 
     [Fact]
-    public void Distinct_then_Any_All_match_driver_linq()
-    {
-        var seed = SeedOrders();
-
-        using var nativeDb = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(Distinct_then_Any_All_match_driver_linq) + "N");
-        using var driverDb = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Distinct_then_Any_All_match_driver_linq) + "D");
-
-        (bool Any, bool All) Run(SingleEntityDbContext<Order> db) =>
-            (db.Entities.Select(o => new { o.Country }).Distinct().Any(r => r.Country == "FR"),
-             db.Entities.Select(o => new { o.Country }).Distinct().All(r => r.Country != "XX"));
-
-        var native = Run(nativeDb);
-        Assert.Equal((true, true), native);
-        Assert.Equal(Run(driverDb), native);
-    }
-
-    [Fact]
-    public void Distinct_then_Count_with_unrelated_computed_predicate_falls_back_under_native_only()
+    public void Distinct_then_Count_with_unrelated_computed_predicate_is_refused()
     {
         using var db = CreateContext(SeedOrders(), MongoQueryProvider.NativeOnly,
-            nameof(Distinct_then_Count_with_unrelated_computed_predicate_falls_back_under_native_only));
+            nameof(Distinct_then_Count_with_unrelated_computed_predicate_is_refused));
 
         Assert.Throws<NativeTranslationNotSupportedException>(() =>
             db.Entities.Select(o => new { o.Country }).Distinct().Count(r => r.Country.Trim().ToUpper() == "US"));
@@ -1652,21 +1452,18 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     }
 
     [Fact]
-    public void Distinct_then_Where_then_Count_matches_driver_linq()
+    public void Distinct_then_Where_not_equal_then_Count()
     {
         var seed = SeedOrders();
 
-        using var nativeDb = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(Distinct_then_Where_then_Count_matches_driver_linq) + "N");
-        using var driverDb = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Distinct_then_Where_then_Count_matches_driver_linq) + "D");
+        using var nativeDb = CreateContext(seed, MongoQueryProvider.NativeOnly,
+            nameof(Distinct_then_Where_not_equal_then_Count) + "N");
 
         int Run(SingleEntityDbContext<Order> db) =>
             db.Entities.Select(o => new { o.Country }).Distinct().Where(r => r.Country != "FR").Count();
 
         var native = Run(nativeDb);
         Assert.Equal(2, native);
-        Assert.Equal(Run(driverDb), native);
     }
 
     [Theory]
@@ -1750,27 +1547,6 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     }
 
     [Fact]
-    public void Wrapped_projection_Distinct_then_Sum_Min_Max_Average_match_driver_linq()
-    {
-        var seed = SeedOrders();
-
-        using var nativeDb = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(Wrapped_projection_Distinct_then_Sum_Min_Max_Average_match_driver_linq) + "N");
-        using var driverDb = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Wrapped_projection_Distinct_then_Sum_Min_Max_Average_match_driver_linq) + "D");
-
-        (int Sum, int Min, int Max, double Average) Run(SingleEntityDbContext<Order> db) =>
-            (db.Entities.Select(o => new { o.Country, o.Year }).Distinct().Sum(r => r.Year),
-             db.Entities.Select(o => new { o.Country, o.Year }).Distinct().Min(r => r.Year),
-             db.Entities.Select(o => new { o.Country, o.Year }).Distinct().Max(r => r.Year),
-             db.Entities.Select(o => new { o.Country, o.Year }).Distinct().Average(r => r.Year));
-
-        var native = Run(nativeDb);
-        Assert.Equal((8082, 2020, 2021, 2020.5), native);
-        Assert.Equal(Run(driverDb), native);
-    }
-
-    [Fact]
     public void Distinct_then_Where_then_Sum_with_selector_goes_native()
     {
         // The Where's $match lands in PostGroupOps and the Sum's accumulator stage follows it. Pairs excluding FR:
@@ -1781,24 +1557,6 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
         Assert.Equal(
             6061,
             db.Entities.Select(o => new { o.Country, o.Year }).Distinct().Where(r => r.Country != "FR").Sum(r => r.Year));
-    }
-
-    [Fact]
-    public void Distinct_then_Where_then_Sum_with_selector_matches_driver_linq()
-    {
-        var seed = SeedOrders();
-
-        using var nativeDb = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(Distinct_then_Where_then_Sum_with_selector_matches_driver_linq) + "N");
-        using var driverDb = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Distinct_then_Where_then_Sum_with_selector_matches_driver_linq) + "D");
-
-        int Run(SingleEntityDbContext<Order> db) =>
-            db.Entities.Select(o => new { o.Country, o.Year }).Distinct().Where(r => r.Country != "FR").Sum(r => r.Year);
-
-        var native = Run(nativeDb);
-        Assert.Equal(6061, native);
-        Assert.Equal(Run(driverDb), native);
     }
 
     [Fact]
@@ -1835,32 +1593,6 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     }
 
     [Fact]
-    public void Distinct_then_GroupBy_matches_driver_linq()
-    {
-        var seed = SeedOrders();
-
-        using var nativeDb = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(Distinct_then_GroupBy_matches_driver_linq) + "N");
-        using var driverDb = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Distinct_then_GroupBy_matches_driver_linq) + "D");
-
-        (string Country, int Count)[] Run(SingleEntityDbContext<Order> db) =>
-            db.Entities
-                .Select(o => new { o.Country, o.Year })
-                .Distinct()
-                .GroupBy(x => x.Country)
-                .Select(g => new { g.Key, Count = g.Count() })
-                .AsEnumerable()
-                .OrderBy(r => r.Key)
-                .Select(r => (r.Key, r.Count))
-                .ToArray();
-
-        var native = Run(nativeDb);
-        Assert.Equal([("FR", 1), ("UK", 1), ("US", 2)], native);
-        Assert.Equal(Run(driverDb), native);
-    }
-
-    [Fact]
     public void Distinct_then_Where_then_GroupBy_goes_native()
     {
         using var db = CreateContext(SeedOrders(), MongoQueryProvider.NativeOnly,
@@ -1881,43 +1613,14 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     }
 
     [Fact]
-    public void Distinct_then_Where_then_GroupBy_matches_driver_linq()
-    {
-        var seed = SeedOrders();
-
-        using var nativeDb = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(Distinct_then_Where_then_GroupBy_matches_driver_linq) + "N");
-        using var driverDb = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Distinct_then_Where_then_GroupBy_matches_driver_linq) + "D");
-
-        (string Country, int Count)[] Run(SingleEntityDbContext<Order> db) =>
-            db.Entities
-                .Select(o => new { o.Country, o.Year })
-                .Distinct()
-                .Where(r => r.Country != "FR")
-                .GroupBy(x => x.Country)
-                .Select(g => new { g.Key, Count = g.Count() })
-                .AsEnumerable()
-                .OrderBy(r => r.Key)
-                .Select(r => (r.Key, r.Count))
-                .ToArray();
-
-        var native = Run(nativeDb);
-        Assert.Equal([("UK", 1), ("US", 2)], native);
-        Assert.Equal(Run(driverDb), native);
-    }
-
-    [Fact]
     public void Distinct_then_GroupBy_on_renamed_member_groups_by_the_projected_source_not_the_colliding_entity_property()
     {
         // `new { Country = o.City }` reuses the entity's "Country" name; resolving by name would group by the real
         // Country field instead of City.
         var seed = SeedOrders();
 
-        using var nativeDb = CreateContext(seed, MongoQueryProvider.Native,
+        using var nativeDb = CreateContext(seed, MongoQueryProvider.NativeOnly,
             nameof(Distinct_then_GroupBy_on_renamed_member_groups_by_the_projected_source_not_the_colliding_entity_property) + "N");
-        using var driverDb = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Distinct_then_GroupBy_on_renamed_member_groups_by_the_projected_source_not_the_colliding_entity_property) + "D");
 
         (string City, int Count)[] Run(SingleEntityDbContext<Order> db) =>
             db.Entities
@@ -1932,16 +1635,15 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
 
         var native = Run(nativeDb);
         Assert.Equal([("London", 1), ("NYC", 2), ("Paris", 1)], native);
-        Assert.Equal(Run(driverDb), native);
     }
 
     [Fact]
-    public void Distinct_then_GroupBy_with_computed_key_goes_native_under_native_only()
+    public void Distinct_then_GroupBy_with_computed_key_goes_native()
     {
         // A computed group key (concat over the Distinct's alias) routes through TryTranslateValue, resolving within
         // the DistinctAliasScope set from Select.PriorGrouping.
         using var db = CreateContext(SeedOrders(), MongoQueryProvider.NativeOnly,
-            nameof(Distinct_then_GroupBy_with_computed_key_goes_native_under_native_only));
+            nameof(Distinct_then_GroupBy_with_computed_key_goes_native));
 
         var result = db.Entities
             .Select(o => new { o.Country, o.Year })
@@ -1961,18 +1663,16 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     public void Select_after_Distinct_never_returns_silent_null_data()
     {
         // A second $project can't follow the $group (its field refs would read nothing), so the client applies the Select to the
-        // distinct rows. The driver path can't shape it, and must not turn into nulls either.
+        // distinct rows.
         var seed = SeedOrders();
 
-        using var nativeDb = CreateContext(seed, MongoQueryProvider.Native, nameof(Select_after_Distinct_never_returns_silent_null_data) + "N");
-        using var driverDb = CreateContext(seed, MongoQueryProvider.DriverLinq, nameof(Select_after_Distinct_never_returns_silent_null_data) + "D");
+        using var nativeDb = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(Select_after_Distinct_never_returns_silent_null_data) + "N");
 
         List<string> Run(SingleEntityDbContext<Order> db)
             => db.Entities.Select(o => new { o.Country, o.City }).Distinct().Select(x => new { Nation = x.Country }).AsEnumerable()
                 .Select(x => x.Nation).Order().ToList();
 
         Assert.Equal(seed.Select(o => new { o.Country, o.City }).Distinct().Select(x => x.Country).Order(), Run(nativeDb));
-        Assert.NotNull(Record.Exception(() => Run(driverDb)));
     }
 
     [Fact]
@@ -1986,24 +1686,6 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
         var result = db.Entities.Select(o => new { o.Country }).Distinct().OrderBy(r => r.Country).First();
 
         Assert.Equal("FR", result.Country); // alphabetically first of the 3 distinct countries (FR, UK, US)
-    }
-
-    [Fact]
-    public void Distinct_then_First_matches_driver_linq()
-    {
-        var seed = SeedOrders();
-
-        using var nativeDb = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(Distinct_then_First_matches_driver_linq) + "N");
-        using var driverDb = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Distinct_then_First_matches_driver_linq) + "D");
-
-        string Run(SingleEntityDbContext<Order> db) =>
-            db.Entities.Select(o => new { o.Country }).Distinct().OrderBy(r => r.Country).First().Country;
-
-        var native = Run(nativeDb);
-        Assert.Equal("FR", native);
-        Assert.Equal(Run(driverDb), native);
     }
 
     [Fact]
@@ -2030,25 +1712,6 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     }
 
     [Fact]
-    public void Distinct_then_Where_then_First_matches_driver_linq()
-    {
-        var seed = SeedOrders();
-
-        using var nativeDb = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(Distinct_then_Where_then_First_matches_driver_linq) + "N");
-        using var driverDb = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Distinct_then_Where_then_First_matches_driver_linq) + "D");
-
-        string Run(SingleEntityDbContext<Order> db) =>
-            db.Entities.Select(o => new { o.Country }).Distinct()
-                .Where(r => r.Country != "FR").OrderBy(r => r.Country).First().Country;
-
-        var native = Run(nativeDb);
-        Assert.Equal("UK", native);
-        Assert.Equal(Run(driverDb), native);
-    }
-
-    [Fact]
     public void Distinct_then_Take_goes_native_and_dedups()
     {
         using var db = CreateContext(SeedOrders(), MongoQueryProvider.NativeOnly,
@@ -2060,25 +1723,6 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     }
 
     [Fact]
-    public void Distinct_then_Take_matches_driver_linq()
-    {
-        var seed = SeedOrders();
-
-        using var nativeDb = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(Distinct_then_Take_matches_driver_linq) + "N");
-        using var driverDb = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Distinct_then_Take_matches_driver_linq) + "D");
-
-        string[] Run(SingleEntityDbContext<Order> db) =>
-            db.Entities.Select(o => new { o.Country }).Distinct().OrderBy(r => r.Country).Take(2)
-                .AsEnumerable().Select(r => r.Country).ToArray();
-
-        var native = Run(nativeDb);
-        Assert.Equal(new[] { "FR", "UK" }, native); // alphabetically first 2 of (FR, UK, US)
-        Assert.Equal(Run(driverDb), native);
-    }
-
-    [Fact]
     public void Distinct_then_OrderBy_goes_native_and_dedups()
     {
         using var db = CreateContext(SeedOrders(), MongoQueryProvider.NativeOnly,
@@ -2087,25 +1731,6 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
         var result = db.Entities.Select(o => new { o.Country }).Distinct().OrderBy(r => r.Country).ToList();
 
         Assert.Equal(new[] { "FR", "UK", "US" }, result.Select(r => r.Country).ToArray());
-    }
-
-    [Fact]
-    public void Distinct_then_OrderBy_matches_driver_linq()
-    {
-        var seed = SeedOrders();
-
-        using var nativeDb = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(Distinct_then_OrderBy_matches_driver_linq) + "N");
-        using var driverDb = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Distinct_then_OrderBy_matches_driver_linq) + "D");
-
-        string[] Run(SingleEntityDbContext<Order> db) =>
-            db.Entities.Select(o => new { o.Country }).Distinct().OrderBy(r => r.Country)
-                .AsEnumerable().Select(r => r.Country).ToArray();
-
-        var native = Run(nativeDb);
-        Assert.Equal(new[] { "FR", "UK", "US" }, native);
-        Assert.Equal(Run(driverDb), native);
     }
 
     [Fact]
@@ -2123,35 +1748,14 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     }
 
     [Fact]
-    public void Distinct_then_OrderBy_with_computed_key_over_bare_scalar_matches_driver_linq()
-    {
-        var seed = SeedOrders();
-
-        using var nativeDb = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(Distinct_then_OrderBy_with_computed_key_over_bare_scalar_matches_driver_linq) + "N");
-        using var driverDb = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Distinct_then_OrderBy_with_computed_key_over_bare_scalar_matches_driver_linq) + "D");
-
-        string[] Run(SingleEntityDbContext<Order> db) =>
-            db.Entities.Select(o => o.Country).Distinct()
-                .OrderBy(x => x.IndexOf("U")).ThenBy(x => x).ToArray();
-
-        var native = Run(nativeDb);
-        Assert.Equal(["FR", "UK", "US"], native);
-        Assert.Equal(Run(driverDb), native);
-    }
-
-    [Fact]
     public void Distinct_then_OrderBy_on_renamed_member_sorts_by_the_projected_source_not_the_colliding_entity_property()
     {
         // `new { Country = o.City }` reuses the entity's "Country" name; resolving by name would silently sort by the
         // real Country field instead of City.
         var seed = SeedOrders();
 
-        using var nativeDb = CreateContext(seed, MongoQueryProvider.Native,
+        using var nativeDb = CreateContext(seed, MongoQueryProvider.NativeOnly,
             nameof(Distinct_then_OrderBy_on_renamed_member_sorts_by_the_projected_source_not_the_colliding_entity_property) + "N");
-        using var driverDb = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Distinct_then_OrderBy_on_renamed_member_sorts_by_the_projected_source_not_the_colliding_entity_property) + "D");
 
         string[] Run(SingleEntityDbContext<Order> db) =>
             db.Entities.Select(o => new { Country = o.City }).Distinct().OrderBy(r => r.Country)
@@ -2159,7 +1763,6 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
 
         var native = Run(nativeDb);
         Assert.Equal(new[] { "London", "NYC", "Paris" }, native); // ordered by City, not by the real Country field
-        Assert.Equal(Run(driverDb), native);
     }
 
     [Fact]
@@ -2176,56 +1779,10 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     }
 
     [Fact]
-    public void OrderBy_before_Distinct_matches_driver_linq()
-    {
-        var seed = SeedOrders();
-
-        using var nativeDb = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(OrderBy_before_Distinct_matches_driver_linq) + "N");
-        using var driverDb = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(OrderBy_before_Distinct_matches_driver_linq) + "D");
-
-        string[] Run(SingleEntityDbContext<Order> db) =>
-            db.Entities.OrderBy(o => o.Year).Select(o => new { o.Country }).Distinct()
-                .AsEnumerable().OrderBy(r => r.Country).Select(r => r.Country).ToArray();
-
-        var native = Run(nativeDb);
-        Assert.Equal(new[] { "FR", "UK", "US" }, native);
-        Assert.Equal(Run(driverDb), native);
-    }
-
-    [Fact]
-    public void Distinct_then_Join_falls_back_gracefully_and_matches_driver_linq()
-    {
-        // A Join over a projected Distinct falls back gracefully (unlike GroupBy+Join, which hard-declines): under
-        // Native it must not throw and must equal DriverLinq.
-        using var nativeDb = CreateDistinctJoinContext(MongoQueryProvider.Native,
-            nameof(Distinct_then_Join_falls_back_gracefully_and_matches_driver_linq) + "N");
-        using var driverDb = CreateDistinctJoinContext(MongoQueryProvider.DriverLinq,
-            nameof(Distinct_then_Join_falls_back_gracefully_and_matches_driver_linq) + "D");
-
-        // The result selector projects the inner entity r; referencing the outer `a` fails translation in all modes
-        // (a separate projection-binding limitation). Mirrors NativeGroupByTests' GroupBy+Join shape.
-        (string Country, string Continent)[] Run(DistinctJoinDbContext db) =>
-            db.Orders
-                .Select(o => new { o.Country })
-                .Distinct()
-                .Join(db.Regions, a => a.Country, r => r.Country, (a, r) => new { r.Country, r.Continent })
-                .AsEnumerable()
-                .OrderBy(x => x.Country)
-                .Select(x => (x.Country, x.Continent))
-                .ToArray();
-
-        var native = Run(nativeDb);
-        Assert.Equal([("FR", "EU"), ("UK", "EU"), ("US", "NA")], native);
-        Assert.Equal(Run(driverDb), native);
-    }
-
-    [Fact]
-    public void Distinct_then_Join_throws_under_native_only()
+    public void Distinct_then_Join_is_refused()
     {
         using var db = CreateDistinctJoinContext(MongoQueryProvider.NativeOnly,
-            nameof(Distinct_then_Join_throws_under_native_only));
+            nameof(Distinct_then_Join_is_refused));
 
         Assert.Throws<NativeTranslationNotSupportedException>(() =>
             db.Orders
