@@ -564,6 +564,7 @@ internal static class NativeJoinScopeProjectionBinder
         List<MongoProjection> staged, HashSet<string> seenAliases,
         List<(string MemberName, IReadOnlyDictionary<Expression, string> Reads)> clientMembers)
         => leafBody is not (NewExpression or MemberInitExpression)
+           && !MongoExpressionTranslator.BelongsOnClientInSelect(leafBody)
            && TryTranslateJoinedValue(mongoQ, rootParam, leafBody, out var value)
             ? TryStageTranslatedValue(mongoQ, scope, rootParam, alias, leafBody, value, staged, seenAliases, clientMembers)
             : TryStageClientMember(mongoQ, scope, rootParam, alias, leafBody, staged, seenAliases, clientMembers, isUnwoundRow: true);
@@ -593,7 +594,10 @@ internal static class NativeJoinScopeProjectionBinder
             return false;
         }
 
-        staged.Add(CreateValueProjection(scope, alias, leafBody, value, throwsOnNull: read == NonNullableValueRead.ThrowOnNull));
+        staged.Add(
+            CreateValueProjection(
+                scope, alias, leafBody, value,
+                throwsOnNull: read == NonNullableValueRead.ThrowOnNull || TryMatchNullableRead(leafBody, out _)));
         return true;
     }
 
@@ -612,9 +616,11 @@ internal static class NativeJoinScopeProjectionBinder
         List<(string MemberName, IReadOnlyDictionary<Expression, string> Reads)> clientMembers, bool allowRowIndependent = false,
         bool isUnwoundRow = false)
     {
+        // Not beside whole documents, which don't have the values that it reads.
+        var canEvaluate = isUnwoundRow && mongoQ.AllowsComputedLeafBesideDocument;
         if (member is not (ConditionalExpression or NewExpression or MemberInitExpression)
             && !((allowRowIndependent || isUnwoundRow) && NativeProjectionBinder.IsRowIndependentLeaf(member, rootParam))
-            && !(isUnwoundRow && TryGetClientOperands(member, out _)))
+            && !(canEvaluate && TryGetClientOperands(member, out _)))
         {
             return false;
         }
@@ -634,18 +640,22 @@ internal static class NativeJoinScopeProjectionBinder
             => node switch
             {
                 _ when NativeProjectionBinder.IsRowIndependentLeaf(node, rootParam) => true,
+                // The shaper throws for a null. Read as a value of its own, it would be the default of the type.
+                _ when canEvaluate && TryMatchNullableRead(node, out var nullable) => TryCollect(nullable),
                 ConditionalExpression conditional
-                    => TryRead(conditional.Test) && TryCollect(conditional.IfTrue) && TryCollect(conditional.IfFalse),
+                    => (canEvaluate ? TryCollect(conditional.Test) : TryRead(conditional.Test)) && TryCollect(conditional.IfTrue) && TryCollect(conditional.IfFalse),
                 MemberInitExpression memberInit
                     => TryCollect(memberInit.NewExpression)
                        && memberInit.Bindings.All(b => b is MemberAssignment assignment && TryCollect(assignment.Expression)),
                 NewExpression construction => construction.Arguments.All(TryCollect),
-                _ => TryRead(node) || isUnwoundRow && TryGetClientOperands(node, out var operands) && operands.All(TryCollect)
+                _ => TryRead(node) || canEvaluate && TryGetClientOperands(node, out var operands) && operands.All(TryCollect)
             };
 
         bool TryRead(Expression node)
         {
-            if (!TryTranslateJoinedValue(mongoQ, rootParam, node, out var value))
+            // What the server would write as other text than .NET is left to the shaper, with what it reads.
+            if (canEvaluate && MongoExpressionTranslator.BelongsOnClientInSelect(node, orConcatenatesOtherText: true)
+                || !TryTranslateJoinedValue(mongoQ, rootParam, node, out var value))
             {
                 return false;
             }
@@ -669,6 +679,19 @@ internal static class NativeJoinScopeProjectionBinder
         }
     }
 
+    // `x.Score.Value` or `(int)x.Score`, which throws for a null.
+    private static bool TryMatchNullableRead(Expression node, [NotNullWhen(true)] out Expression? nullable)
+    {
+        nullable = node switch
+        {
+            MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: { } instance } => instance,
+            UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Operand: var operand }
+                when node.Type.IsValueType && !node.Type.IsNullableValueType() => operand,
+            _ => null
+        };
+        return nullable?.Type.IsNullableValueType() == true;
+    }
+
     // What a method call or an operator that the shaper can evaluate reads. Not one that only has a meaning on the server, nor one of a clock, which is
     // always the server's.
     private static bool TryGetClientOperands(Expression node, [NotNullWhen(true)] out IReadOnlyList<Expression>? operands)
@@ -677,6 +700,7 @@ internal static class NativeJoinScopeProjectionBinder
         {
             MethodCallExpression { Object: null, Arguments: var arguments } call when IsClientMethod(call) => arguments,
             MethodCallExpression { Object: { } instance, Arguments: var arguments } => [instance, .. arguments],
+            NewArrayExpression { NodeType: ExpressionType.NewArrayInit } array => array.Expressions,
             MemberExpression { Expression: { } instance } member when !member.IsTransparentIdentifierOuterOrInnerAccess() => [instance],
             _ => NativeProjectionBinder.GetClientOperatorOperands(node).ToList()
         };
@@ -692,7 +716,7 @@ internal static class NativeJoinScopeProjectionBinder
         static bool IsClientMethod(MethodCallExpression call)
             => !call.Method.IsEFPropertyMethod()
                && call.Method.DeclaringType != typeof(EF)
-               && call.Method.DeclaringType != typeof(Mql)
+               && call.Method.DeclaringType?.Assembly != typeof(Mql).Assembly
                && call.Method.DeclaringType != typeof(Queryable)
                && call.Arguments.All(a => a.Type != typeof(DbFunctions));
     }

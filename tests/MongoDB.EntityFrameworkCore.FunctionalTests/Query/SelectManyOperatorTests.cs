@@ -22,6 +22,8 @@ using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 using MongoDB.EntityFrameworkCore.Infrastructure;
+using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
+using static MongoDB.Driver.Linq.DateTimeExtensions;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -318,11 +320,24 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
         ["Client_case"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { X = i.Name.ToUpper(), Y = o.Name.ToLower() }),
         ["Client_in_conditional"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { X = i.Price > 5 ? Decorate(i.Name) : o.Name }),
         ["Client_in_construction"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new Pair { Left = Decorate(o.Name), Right = i.Grade.ToString() }),
+        ["Client_text_enum"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { X = Decorate(o.Name + i.Level), Y = Decorate(i.Level.ToString()) }),
+        ["Client_text_bool"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { X = Decorate(o.Name + i.Flag), Y = Decorate(i.Flag.ToString()) }),
+        ["Client_text_date"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { X = Decorate(o.Name + i.When), Y = Decorate(i.When.ToString()) }),
+        ["Client_text_double"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { X = Decorate(o.Name + i.Weight), Y = Decorate(i.Weight.ToString()), Z = i.Weight.ToString() }),
+        ["Client_text_Guid"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { X = Decorate(o.Name + i.Code), Y = Decorate(i.Code.ToString()), Z = i.Code.ToString() }),
+        ["Client_text_decimal"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => Decorate(string.Concat(o.Name, i.Price))),
+        ["Client_text_integers"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => Decorate(o.Name + i.Quantity + o.Score)),
+        ["Client_text_in_construction"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { P = new Pair { Left = o.Name + i.Level, Right = i.Name + i.Flag } }),
+        ["Client_format_many"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { X = $"{o.Name}-{i.Quantity}-{i.Note}-{i.Level}-{i.Flag}" }),
+        ["Client_Join"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => string.Join(",", new[] { o.Name, i.Name, i.Note })),
+        ["Client_condition"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { X = Decorate(i.Name) == "<Bob>" ? o.Name : i.Name }),
+        ["Client_nullable"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { X = o.Score.HasValue ? Decorate(o.Score.Value.ToString("D3")) : "none" }),
         ["Client_after_Where"] = s => s.Owners.SelectMany(o => o.Items).Where(i => i.Price > 5).Select(i => new { X = Decorate(i.Name) }),
         ["Client_Count"] = s => [s.Owners.SelectMany(o => o.Items).Select(i => Decorate(i.Name)).Count()],
         ["Client_after_inner_Select"] = s => s.Owners.SelectMany(o => o.Items.Select(i => new { X = Decorate(i.Name) })),
         ["Ref_client_method"] = s => s.Owners.SelectMany(o => o.Refs, (o, r) => new { X = Decorate(o.Name + r.Name), Y = r.OtherId.ToString() }),
         ["Join_client_method"] = s => from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id select new { X = Decorate(p.Name + i.Grade), i.Name },
+        ["Left_join_client_condition"] = s => from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id into j from p in j.DefaultIfEmpty() select new { X = p == null ? "none" : p.Rank.ToString("F1"), i.Name },
         ["Left_join_client_method"] = s => from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id into j from p in j.DefaultIfEmpty() select new { X = Decorate(p == null ? "none" : p.Name), i.Name },
     };
 
@@ -440,6 +455,57 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
     }
 
     [Fact]
+    public void Change_of_case_is_null_for_a_null()
+    {
+        using var db = CreateContext();
+
+        Assert.Equal(
+            ["Bob:N", "Gadget:N", "Gizmo:", "Widget:", "Widget:"],
+            db.Owners.SelectMany(o => o.Items).Select(i => new { i.Name, X = i.Note!.ToUpper() }).ToList().Select(r => r.Name + ":" + r.X).Order());
+        Assert.Equal(
+            [null, null, null, "Nx", "Nx"],
+            db.Owners.SelectMany(o => o.Items).Select(i => i.Note!.ToUpper().Trim() + "x").ToList().Order());
+        Assert.Equal(
+            ["<N>", "<N>", "<null>", "<null>", "<null>"],
+            db.Owners.SelectMany(o => o.Items).Select(i => Decorate(i.Note!.ToUpper())).ToList().Order());
+        Assert.Equal(
+            [null, "P1", "P1", "P2", "P2"],
+            (from o in db.Owners
+             from i in o.Items
+             join p in db.Products on i.ProductId equals p.Id into j
+             from p in j.DefaultIfEmpty()
+             select p.Name.ToUpper()).ToList().Order());
+    }
+
+    [Fact]
+    public void Value_of_a_null_throws()
+    {
+        using var db = CreateContext();
+
+        Assert.Throws<InvalidOperationException>(() => db.Owners.SelectMany(o => o.Items, (o, i) => new { X = o.Score!.Value }).ToList());
+        Assert.Throws<InvalidOperationException>(() => db.Owners.SelectMany(o => o.Items, (o, i) => new { X = (int)o.Score! }).ToList());
+        Assert.Throws<InvalidOperationException>(() => db.Owners.SelectMany(o => o.Items, (o, i) => new { X = Twice(o.Score!.Value) }).ToList());
+        Assert.Throws<InvalidOperationException>(() => db.Owners.SelectMany(o => o.Items, (o, i) => new { X = Twice((int)o.Score!) }).ToList());
+        Assert.Throws<InvalidOperationException>(
+            () => db.Owners.Join(db.Products, o => o.ProductId, p => p.Id, (o, p) => new { X = o.Score!.Value, p.Name }).ToList());
+        Assert.Equal(
+            [2, 2, 9],
+            db.Owners.Where(o => o.Score != null).SelectMany(o => o.Items, (o, i) => new { X = o.Score!.Value }).ToList().Select(r => r.X).Order());
+    }
+
+    [Fact]
+    public void Leaves_a_method_of_the_driver_to_the_driver()
+    {
+        using var db = CreateContext();
+        using var withFallback = CreateContext(MongoQueryProvider.Native);
+
+        Assert.Throws<NativeTranslationNotSupportedException>(
+            () => db.Owners.SelectMany(o => o.Items).Select(i => i.When.Truncate(MongoDB.Driver.Linq.DateTimeUnit.Month)).ToList());
+        Assert.All(
+            withFallback.Owners.SelectMany(o => o.Items).Select(i => i.When.Truncate(MongoDB.Driver.Linq.DateTimeUnit.Month)).ToList(), d => Assert.Equal(new(2024, 1, 1), d));
+    }
+
+    [Fact]
     public void Refuses_a_group_that_would_read_a_missing_document_or_compare_a_whole_one()
     {
         using var db = CreateContext();
@@ -519,6 +585,8 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
     }
 #endif
 
+    private static int Twice(int number) => number * 2;
+
     private static string Decorate(string? text) => "<" + (text ?? "null") + ">";
 
     private void AssertSameRows(
@@ -570,7 +638,7 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
                 [
                     new()
                     {
-                        Name = "Widget", Price = 9, Quantity = 2, Grade = Grade.High, ProductId = 1, When = Date(1), Size = new() { Width = 3 },
+                        Name = "Widget", Price = 9, Quantity = 2, Grade = Grade.High, ProductId = 1, When = Date(1), Level = Grade.High, Flag = true, Weight = 1e16, Code = new("6f1b3c52-9d57-4d3e-8b54-0f7f2a1c9e10"), Size = new() { Width = 3 },
                         Parts = [new() { Weight = 1 }, new() { Weight = 5 }]
                     },
                     new() { Name = "Gadget", Note = "n", Price = 19, Quantity = 1, ProductId = 2, When = Date(2), Size = new() { Width = 1 } }
@@ -644,6 +712,10 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
         public int Quantity { get; set; }
         public Grade Grade { get; set; }
         public DateTime When { get; set; }
+        public Grade Level { get; set; }
+        public bool Flag { get; set; }
+        public double Weight { get; set; }
+        public Guid Code { get; set; }
         public int ProductId { get; set; }
         public Size Size { get; set; } = new();
         public List<Part> Parts { get; set; } = [];

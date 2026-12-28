@@ -2469,6 +2469,17 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             => node is not null && reads.TryGetValue(node, out var alias)
                 ? BindProjectionByAlias(mongoQueryExpression, alias, node)
                 : MongoProjectionBindingExpressionVisitor.TryBindQueryParameter(node) ?? base.Visit(node);
+
+        // A change of case is null for a null, and so is a step or a literal after it, as in the Select of any other query.
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+            => NativeCaseMapping.IsCaseMappingCall(node) || NativeCaseMapping.IsClientStringChainStep(node)
+                ? MongoProjectionBindingExpressionVisitor.NullPropagatingStringCall(node, Visit(node.Object)!)
+                : base.VisitMethodCall(node);
+
+        protected override Expression VisitBinary(BinaryExpression node)
+            => NativeCaseMapping.TryMatchClientStringConcat(node, out var mapped, out var literal, out var mappedIsLeft)
+                ? MongoProjectionBindingExpressionVisitor.NullPropagatingStringConcat(Visit(mapped)!, literal, mappedIsLeft, node.Method)
+                : base.VisitBinary(node);
     }
 
     // Registers the MongoDocumentConstructionExpression already staged under `alias` (if any) in place of the raw
