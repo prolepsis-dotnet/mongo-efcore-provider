@@ -96,7 +96,8 @@ RootEntity.?
         await base.Associate_with_parameter_null();
 
         AssertMql(
-"""
+            """
+RootEntity.?
 """);
     }
 
