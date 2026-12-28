@@ -269,14 +269,35 @@ public class MixedReaderClientLeafTests(TemporaryDatabaseFixture database) : ICl
             ["<null>:<null>:<null>", "<null>:<null>:<null>", "<null>:b:B", "ABC:<null>:<null>", "ABC:b:B"]);
     }
 
-    // A Select that an operator composes over (Distinct, Union) is retained; a computed leaf in it can't be re-evaluated
+    // A Distinct over an owned object goes ahead of the Select (#252), so the values are computed from the stored documents.
+    [Theory]
+    [InlineData(nameof(MongoQueryProvider.Native))]
+    [InlineData(nameof(MongoQueryProvider.NativeOnly))]
+    public void Computed_leaf_beside_an_owned_reference_with_Distinct(string mode)
+    {
+        AssertRows(mode, q => q.Select(x => new { R = x.O }).Distinct()
+                .AsEnumerable().Select(x => Show(x.R?.W)),
+            ["<null>", "<null>", "b", "<null>", "b"]);
+        AssertRows(mode, q => q.Select(x => new { R = x.O, V = x.S }).Distinct()
+                .AsEnumerable().Select(x => Show(x.R?.W) + ":" + Show(x.V)),
+            ["<null>:<null>", "<null>:<null>", "b:<null>", "<null>:Abc", "b:Abc"]);
+        AssertRows(mode, q => q.Select(x => new { R = x.O, V = x.S!.Substring(1) }).Distinct()
+                .AsEnumerable().Select(x => Show(x.R?.W) + ":" + Show(x.V)),
+            ["<null>:<null>", "<null>:<null>", "b:<null>", "<null>:bc", "b:bc"]);
+        AssertRows(mode, q => q.Select(x => new { R = x.O, V = x.S + x.T }).Distinct()
+                .AsEnumerable().Select(x => Show(x.R?.W) + ":" + Show(x.V)),
+            ["<null>:", "<null>:", "b:b", "<null>:Abc", "b:Abcb"]);
+        AssertRows(mode, q => q.Select(x => new { R = x.O, V = x.I1 + x.I2 }).Distinct()
+                .AsEnumerable().Select(x => Show(x.R?.W) + ":" + Show(x.V)),
+            ["<null>:<null>", "<null>:<null>", "b:<null>", "<null>:<null>", "b:5"]);
+    }
+
+    // A Select that an operator composes over (Union) is retained; a computed leaf in it can't be re-evaluated
     // over the projected documents, so it must be refused rather than read the missing S as null (EF-460).
     [Theory]
     [InlineData(nameof(MongoQueryProvider.NativeOnly))]
     public void Computed_leaf_under_a_retained_pushed_down_Select_is_refused(string mode)
     {
-        AssertEveryRowRefused(mode, q => q.Select(x => new { R = x.O, V = x.S!.Substring(1) }).Distinct()
-                .AsEnumerable().Select(x => Show(x.R?.W) + ":" + Show(x.V)));
         AssertEveryRowRefused(mode, q => q.Select(x => new { R = x.O, V = x.S!.Substring(1) })
                 .Union(q.Select(x => new { R = x.O, V = x.S!.Substring(1) }))
                 .AsEnumerable().Select(x => Show(x.R?.W) + ":" + Show(x.V)));
@@ -288,31 +309,15 @@ public class MixedReaderClientLeafTests(TemporaryDatabaseFixture database) : ICl
     [InlineData(nameof(MongoQueryProvider.NativeOnly))]
     public void Concat_and_arithmetic_leaf_under_a_retained_pushed_down_Select_is_refused(string mode)
     {
-        AssertEveryRowRefused(mode, q => q.Select(x => new { R = x.O, V = x.S + x.T }).Distinct()
-                .AsEnumerable().Select(x => Show(x.R?.W) + ":" + Show(x.V)));
         AssertEveryRowRefused(mode, q => q.Select(x => new { R = x.O, V = x.S + x.T })
                 .Union(q.Select(x => new { R = x.O, V = x.S + x.T }))
-                .AsEnumerable().Select(x => Show(x.R?.W) + ":" + Show(x.V)));
-        AssertEveryRowRefused(mode, q => q.Select(x => new { R = x.O, V = x.I1 + x.I2 }).Distinct()
                 .AsEnumerable().Select(x => Show(x.R?.W) + ":" + Show(x.V)));
         AssertEveryRowRefused(mode, q => q.Select(x => new { R = x.O, V = x.I1 * 2 + x.I2 })
                 .Union(q.Select(x => new { R = x.O, V = x.I1 * 2 + x.I2 }))
                 .AsEnumerable().Select(x => Show(x.R?.W) + ":" + Show(x.V)));
     }
 
-    // Under a retained pushed-down Select, an owned reference, alone or beside a plain scalar, has no native translation.
-    [Theory]
-    [InlineData(nameof(MongoQueryProvider.NativeOnly))]
-    public void Owned_reference_under_a_retained_pushed_down_Select_is_refused(string mode)
-        => AssertEveryRowRefused(mode, q => q.Select(x => new { R = x.O }).Distinct()
-                .AsEnumerable().Select(x => Show(x.R?.W)));
-
-    [Theory]
-    [InlineData(nameof(MongoQueryProvider.NativeOnly))]
-    public void Scalar_beside_an_owned_reference_under_a_retained_pushed_down_Select_is_refused(string mode)
-        => AssertEveryRowRefused(mode, q => q.Select(x => new { R = x.O, V = x.S }).Distinct()
-                .AsEnumerable().Select(x => Show(x.R?.W) + ":" + Show(x.V)));
-
+    // Under a retained pushed-down Select, an owned reference beside a plain scalar has no native translation.
     [Theory]
     [InlineData(nameof(MongoQueryProvider.NativeOnly))]
     public void Owned_reference_and_scalar_under_a_retained_Union_is_refused(string mode)

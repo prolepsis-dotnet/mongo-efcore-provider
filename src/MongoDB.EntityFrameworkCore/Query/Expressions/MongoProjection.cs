@@ -65,6 +65,9 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 /// <paramref name="Alias"/> is its dotted path from the root. The leaf is read from that document and left out of the <c>$project</c>, which
 /// rejects a path together with one inside it.
 /// </param>
+/// <param name="IsOwnerKey">
+/// The key that the shaper of an owned object needs, and no value of the query's: two rows that differ only here are equal.
+/// </param>
 internal readonly record struct MongoProjection(
     string Alias,
     MongoExpression Expression,
@@ -75,7 +78,8 @@ internal readonly record struct MongoProjection(
     System.Collections.Generic.IReadOnlyList<string>? PrunedElementFields = null,
     MongoExpression? RenderedAs = null,
     bool ThrowsWhenUnmatched = false,
-    bool InsideProjectedDocument = false)
+    bool InsideProjectedDocument = false,
+    bool IsOwnerKey = false)
 {
     /// <summary>The expression the server evaluates.</summary>
     public MongoExpression ServerExpression

@@ -1,0 +1,417 @@
+/* Copyright 2023-present MongoDB Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+using System.Runtime.CompilerServices;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using MongoDB.Bson;
+using MongoDB.EntityFrameworkCore.Extensions;
+using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
+using MongoDB.EntityFrameworkCore.Infrastructure;
+
+namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
+
+/// <summary>
+/// <c>Distinct</c> over whole owned objects compares their contents (#252): the mapped members, whatever else the stored documents hold. The expected
+/// rows are those of LINQ to objects over the text of each row, because objects with equal contents have equal text.
+/// </summary>
+public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
+{
+    // The addresses of 1 to 4 are equal, and so are those of 6 and 7, which are missing.
+    private static readonly string[] Documents =
+    [
+        "{ _id: 1, Title: 'a', Address: { City: 'x', Zip: null, Geo: { Lat: 1 } }, Home: { City: 'h', Zip: '1', Geo: null }, Lines: [{ Sku: 's', Note: null }, { Sku: 't', Note: null }] }",
+        // Elements that aren't mapped
+        "{ _id: 2, Title: 'a', Address: { City: 'x', Zip: null, Geo: { Lat: 1, Old: 1 }, OrderId1: 0 }, Home: { City: 'h', Zip: '1', Geo: null }, Lines: [{ Sku: 's', Note: null, _id: 4 }, { Sku: 't', Note: null }] }",
+        // A missing value instead of a null
+        "{ _id: 3, Title: 'a', Address: { City: 'x', Geo: { Lat: 1 } }, Home: { City: 'h', Zip: '1' }, Lines: [{ Sku: 's' }, { Sku: 't' }] }",
+        // Another order
+        "{ _id: 4, Title: 'b', Address: { Geo: { Lat: 1 }, Zip: null, City: 'x' }, Home: { Zip: '1', City: 'h', Geo: null }, Lines: [{ Note: null, Sku: 's' }, { Note: null, Sku: 't' }] }",
+        "{ _id: 5, Title: 'b', Address: { City: 'x', Zip: null, Geo: { Lat: 2 } }, Home: { City: 'x', Zip: null, Geo: { Lat: 1 } }, Lines: [{ Sku: 't', Note: null, Geo: { Lat: 3 } }, { Sku: 's', Note: null }] }",
+        "{ _id: 6, Title: 'b', Address: null, Home: { City: 'h', Zip: '2', Geo: null }, Lines: [] }",
+        "{ _id: 7, Title: 'b', Home: { City: 'h', Zip: '2', Geo: null } }"
+    ];
+
+    private static string Text(Geo? geo) => geo is null ? "-" : geo.Lat.ToString();
+
+    private static string Text(Address? address) => address is null ? "-" : $"{address.City}/{address.Zip ?? "-"}/{Text(address.Geo)}";
+
+    private static string Text(Line line) => $"{line.Sku}:{line.Note ?? "-"}{line.Geo?.Lat}";
+
+    private static string Text(IEnumerable<Line> lines) => $"[{string.Join(",", lines.Select(Text))}]";
+
+    public static TheoryData<string> Cases => [.. Shapes.Keys];
+
+    // Each shape gives the text of its rows; `distinct` applies Distinct where the shape does, or returns the rows as they are.
+    private static readonly Dictionary<string, Func<IQueryable<Order>, bool, IEnumerable<string>>> Shapes = new()
+    {
+        ["owned"] = (q, d) => Rows(q.Select(o => o.Address), d, Text),
+        ["owned, required"] = (q, d) => Rows(q.Select(o => o.Home), d, Text),
+        ["owned after a filter and a sort"] = (q, d) => Rows(q.Where(o => o.Id != 5).OrderBy(o => o.Title).Select(o => o.Address), d, Text),
+        ["owned after paging"] = (q, d) => Rows(q.OrderBy(o => o.Id).Take(4).Select(o => o.Address), d, Text),
+        ["nested owned"] = (q, d) => Rows(q.Select(o => o.Address!.Geo), d, Text),
+        ["member"] = (q, d) => Rows(q.Select(o => new { o.Address }), d, r => Text(r.Address)),
+        ["nested member"] = (q, d) => Rows(q.Select(o => new { o.Address!.Geo }), d, r => Text(r.Geo)),
+        ["beside a scalar"] = (q, d) => Rows(q.Select(o => new { o.Title, o.Address }), d, r => r.Title + Text(r.Address)),
+        ["renamed beside a scalar"] = (q, d) => Rows(q.Select(o => new { T = o.Title, A = o.Address }), d, r => r.T + Text(r.A)),
+        ["beside the key"] = (q, d) => Rows(q.Select(o => new { o.Id, o.Address }), d, r => r.Id + Text(r.Address)),
+        ["two owned"] = (q, d) => Rows(q.Select(o => new { o.Home, o.Address }), d, r => Text(r.Home) + Text(r.Address)),
+        ["owned and its member"] = (q, d) => Rows(q.Select(o => new { o.Home, o.Home.City }), d, r => Text(r.Home) + r.City),
+        ["owned and its owned"] = (q, d) => Rows(q.Select(o => new { o.Home, o.Home.Geo }), d, r => Text(r.Home) + Text(r.Geo)),
+        ["beside a computed value"] = (q, d) => Rows(q.Select(o => new { N = o.Id % 2, o.Home }), d, r => r.N + Text(r.Home)),
+        ["list"] = (q, d) => Rows(q.Select(o => o.Lines), d, Text),
+        ["list beside a scalar"] = (q, d) => Rows(q.Select(o => new { o.Title, o.Lines }), d, r => r.Title + Text(r.Lines)),
+        ["list and owned"] = (q, d) => Rows(q.Select(o => new { o.Lines, o.Home }), d, r => Text(r.Lines) + Text(r.Home)),
+        ["DTO"] = (q, d) => Rows(q.Select(o => new Row { Title = o.Title, Lines = o.Lines }), d, r => r.Title + Text(r.Lines!)),
+        ["DTO with an owned object that has its own"] = (q, d) => Rows(q.Select(o => new Row { Title = o.Title, Home = o.Home }), d, r => r.Title + Text(r.Home)),
+        ["DTO with a constructor"] = (q, d) => Rows(q.Select(o => new Pair(o.Address, o.Lines)), d, r => Text(r.Address) + Text(r.Lines)),
+        ["DTO with one argument"] = (q, d) => Rows(q.Select(o => new Holder(o.Home)), d, r => Text(r.Address)),
+        ["constructor in a member"] = (q, d) => Rows(q.Select(o => new { o.Title, P = new Pair(o.Address, o.Lines) }), d, r => r.Title + Text(r.P.Address) + Text(r.P.Lines)),
+        ["DTO after a filter on a reference"] = (q, d) => Rows(q.Where(o => o.Customer.Name == "n").Select(o => new Row { Home = o.Home, Lines = o.Lines }), d, r => Text(r.Home) + Text(r.Lines!)),
+        ["owned twice"] = (q, d) => Rows(q.Select(o => new { A = o.Home, B = o.Home }), d, r => Text(r.A) + Text(r.B)),
+        ["beside a captured value"] = (q, d) => Rows(q.Select(o => new { S = Suffix, o.Home }), d, r => r.S + Text(r.Home)),
+        ["whole entity and owned"] = (q, d) => Rows(q.Select(o => new { o, o.Home }), d, r => r.o.Id + Text(r.Home)),
+        ["filter on a reference"] = (q, d) => Rows(q.Where(o => o.Customer.Name == "n").Select(o => o.Address), d, Text),
+        ["filter on a reference, beside a scalar"] = (q, d) => Rows(q.Where(o => o.Customer.Name == "n").Select(o => new { o.Title, o.Home }), d, r => r.Title + Text(r.Home)),
+        ["filter on a reference, list"] = (q, d) => Rows(q.Where(o => o.Customer.Name == "n").Select(o => new { o.Title, o.Lines }), d, r => r.Title + Text(r.Lines)),
+        ["filter on a reference of a reference"] = (q, d) => Rows(q.Where(o => o.Customer.Region.Name == "r").Select(o => new { o.Title, o.Address }), d, r => r.Title + Text(r.Address)),
+        ["filter on two references"] = (q, d) => Rows(q.Where(o => o.Customer.Name == "n" && o.Other!.Name == "m").Select(o => o.Home), d, Text),
+        ["sort by an optional reference"] = (q, d) => Rows(q.OrderBy(o => o.Other!.Name).Select(o => new { o.Title, o.Address }), d, r => r.Title + Text(r.Address)),
+        ["paging after a filter on a reference"] = (q, d) => Rows(q.Where(o => o.Customer.Name == "n").OrderBy(o => o.Id).Take(3).Select(o => o.Address), d, Text),
+        ["elements"] = (q, d) => Rows(q.SelectMany(o => o.Lines), d, Text),
+        ["elements, filtered"] = (q, d) => Rows(q.SelectMany(o => o.Lines.Where(l => l.Sku == "s")), d, Text),
+        ["elements, filtered afterwards"] = (q, d) => Rows(q.SelectMany(o => o.Lines).Where(l => l.Sku == "s"), d, Text),
+        ["elements in query syntax"] = (q, d) => Rows(from o in q from l in o.Lines where o.Id < 4 select l, d, Text),
+    };
+
+    private static string Suffix => "s";
+
+    private static IEnumerable<string> Rows<T>(IQueryable<T> rows, bool distinct, Func<T, string> text)
+        => (distinct ? rows.Distinct() : rows).AsEnumerable().Select(text).ToList();
+
+    [Theory, MemberData(nameof(Cases))]
+    public void Objects_with_equal_contents_are_one_row(string shape)
+    {
+        using var db = Create();
+
+        var all = Shapes[shape](db.Orders.AsNoTracking(), false).ToList();
+        Assert.Equal(all.Distinct().Order(), Shapes[shape](db.Orders.AsNoTracking(), true).Order());
+        Assert.NotEmpty(all);
+    }
+
+    [Fact]
+    public void Operators_after_the_Distinct_see_the_distinct_rows()
+    {
+        using var db = Create();
+        var orders = db.Orders.AsNoTracking();
+
+        Assert.Equal(3, orders.Select(o => o.Address).Distinct().Count());
+        Assert.Equal(3L, orders.Select(o => o.Address!.Geo).Distinct().LongCount());
+        Assert.True(orders.Select(o => o.Address).Distinct().Any());
+        Assert.Equal(2, orders.Select(o => o.Address).Distinct().Take(2).ToList().Count);
+        Assert.Single(orders.Select(o => o.Address).Distinct().Skip(2).ToList());
+        Assert.Equal(1, orders.Select(o => o.Address).Distinct().Take(5).Skip(2).Count());
+        Assert.Equal("x/-/1", Text(orders.Where(o => o.Id < 5).Select(o => o.Address).Distinct().Single()));
+        Assert.Equal("x/-/1", Text(orders.Where(o => o.Id < 5).Select(o => o.Address).Distinct().First()));
+        Assert.Equal(5, orders.Select(o => new { N = o.Id % 2, o.Address }).Distinct().Count());
+
+        // Filters, sorts and selectors read the values of the row.
+        var beside = orders.Select(o => new { o.Title, o.Home }).Distinct();
+        Assert.Equal(["ah/1/-"], beside.Where(r => r.Title == "a").AsEnumerable().Select(r => r.Title + Text(r.Home)));
+        Assert.Equal(3, beside.Count(r => r.Title == "b"));
+        Assert.Equal(["bx", "bh", "bh", "ah"], beside.OrderByDescending(r => r.Title).ThenByDescending(r => r.Home.City).AsEnumerable().Select(r => r.Title + r.Home.City));
+        Assert.Equal(["a", "b", "b", "b"], beside.Select(r => r.Title).AsEnumerable().Order());
+        Assert.Equal(["h/1/-", "h/2/-"], orders.Select(o => o.Home).Distinct().Where(h => h.City == "h").AsEnumerable().Select(Text).Order());
+        Assert.Equal(["h", "h", "x"], orders.Select(o => o.Home).Distinct().Select(h => h.City).AsEnumerable().Order());
+        Assert.Equal(["h", "x"], orders.Select(o => o.Home).Distinct().Select(h => h.City).Distinct().AsEnumerable().Order());
+        Assert.Equal(["h1", "h2", "x"], orders.Select(o => new { X = o.Home }).Distinct().Select(r => new { r.X.City, Z = r.X.Zip }).AsEnumerable().Select(r => r.City + r.Z).Order());
+        Assert.Equal(1, orders.Select(o => o.Address).Distinct().Count(a => a == null));
+
+        Assert.Equal(3, orders.SelectMany(o => o.Lines).Distinct().Count());
+        Assert.Single(orders.SelectMany(o => o.Lines).Distinct().Skip(2).ToList());
+        Assert.Equal(1, orders.SelectMany(o => o.Lines).Distinct().Count(l => l.Sku == "s"));
+        Assert.Equal(["t", "t", "s"], orders.SelectMany(o => o.Lines).Distinct().OrderByDescending(l => l.Sku).AsEnumerable().Select(l => l.Sku));
+        Assert.Equal(["s", "t", "t"], orders.SelectMany(o => o.Lines).Distinct().Select(l => l.Sku).AsEnumerable().Order());
+    }
+
+    [Fact]
+    public void Operators_follow_a_Distinct_after_a_filter_on_a_reference()
+    {
+        using var db = Create();
+        var orders = db.Orders.AsNoTracking().Where(o => o.Customer.Name == "n");
+
+        // 1 to 4 and 6
+        Assert.Equal(2, orders.Select(o => o.Address).Distinct().Count());
+        Assert.Equal(1, orders.Select(o => o.Address).Distinct().Count(a => a == null));
+        Assert.Single(orders.Select(o => o.Address).Distinct().Take(1).ToList());
+
+        var beside = orders.Select(o => new { o.Title, o.Home }).Distinct();
+        Assert.Equal(["ah/1/-", "bh/1/-", "bh/2/-"], beside.AsEnumerable().Select(r => r.Title + Text(r.Home)).Order());
+        Assert.Equal(["h/1/-", "h/2/-"], beside.Where(r => r.Title == "b").AsEnumerable().Select(r => Text(r.Home)).Order());
+        Assert.Equal(["2", "1", "1"], beside.OrderByDescending(r => r.Home.Zip).Select(r => r.Home.Zip).ToList());
+        Assert.Equal("b", beside.Max(r => r.Title));
+
+        // From the customers' side a join repeats the customer.
+        var customers = db.Customers.AsNoTracking().Join(db.Orders, c => c.Id, o => o.CustomerId, (c, o) => c.Place);
+        Assert.Equal(7, customers.Count());
+        Assert.Equal(["p/-/-"], customers.Distinct().AsEnumerable().Select(Text));
+    }
+
+    [Fact]
+    public void Lambdas_after_the_Distinct_are_about_its_rows()
+    {
+        using var db = Create();
+        // The order has a Title of its own, and no T.
+        var rows = db.Orders.AsNoTracking().Select(o => new { Title = o.Home.City, T = o.Id % 2, o.Home }).Distinct();
+
+        Assert.Equal(["h", "h", "h", "h", "x"], rows.Select(r => r.Title).AsEnumerable().Order());
+        Assert.True(rows.All(r => r.Title != "b"));
+        Assert.False(rows.All(r => r.Title != "x"));
+        Assert.Equal("x", rows.Max(r => r.Title));
+        Assert.Equal("h", rows.Min(r => r.Title));
+        Assert.Equal(3, rows.Sum(r => r.T));
+        Assert.Equal(0.6, rows.Average(r => (double)r.T), 5);
+        Assert.Equal("x", rows.Select(r => r.Title).Max());
+        Assert.True(rows.Select(r => r.Title).Contains("x"));
+        Assert.False(rows.Select(r => r.Title).Contains("b"));
+        Assert.Equal("x", rows.OrderBy(r => r.Title).Last().Title);
+        Assert.Equal("x", rows.OrderByDescending(r => r.Title).First().Title);
+        Assert.Equal("h", db.Orders.SelectMany(o => o.Lines).Distinct().Select(l => l.Sku == "s" ? "h" : "a").Max());
+        Assert.False(db.Orders.SelectMany(o => o.Lines).Distinct().All(l => l.Sku == "s"));
+    }
+
+    [Fact]
+    public void An_owned_object_is_whole_wherever_it_is_in_the_result()
+    {
+        using var db = Create();
+        var orders = db.Orders.AsNoTracking();
+        var rows = orders.Select(o => new Row { Title = o.Title, Home = o.Home, Lines = o.Lines }).Distinct();
+
+        Assert.Contains("x/-/1", rows.Select(r => r.Title == "b" ? r.Home : null).AsEnumerable().Select(Text));
+        Assert.Contains("x/-/1", rows.Select(r => Same(r.Home)).AsEnumerable().Select(Text));
+        Assert.Contains("[t:-3,s:-]", rows.Select(r => r.Lines!.ToList()).AsEnumerable().Select(Text));
+        Assert.Contains("x/-/1", rows.Select(r => r.Home == null ? null : r.Home).AsEnumerable().Select(Text));
+        Assert.Contains("x/-/1", rows.Select(r => new { X = r.Home ?? null }).AsEnumerable().Select(r => Text(r.X)));
+
+        // The entity's own owned types too.
+        var entities = orders.Select(o => new EntityRow { Order = o, Home = o.Home }).Distinct().ToList();
+        Assert.Equal(7, entities.Count);
+        Assert.All(entities, r => Assert.Equal(Text(r.Order!.Home), Text(r.Home)));
+        Assert.Contains("x/-/2", entities.Select(r => Text(r.Order!.Address)));
+        Assert.Contains("[t:-3,s:-]", entities.Select(r => Text(r.Order!.Lines)));
+    }
+
+    private static Address? Same(Address? address) => address;
+
+    [Fact]
+    public void Single_sees_every_distinct_row_after_a_left_join()
+    {
+        using var db = Create();
+        var joined =
+            from o in db.Orders.AsNoTracking().OrderBy(o => o.Id)
+            join c in db.Customers on o.OtherId equals c.Id into g
+            from c in g.DefaultIfEmpty()
+            select new { o, c };
+
+        // The first two rows are equal.
+        Assert.Throws<InvalidOperationException>(() => joined.Select(x => x.o.Home).Distinct().Single());
+        Assert.Equal(3, joined.Select(x => x.o.Home).Distinct().ToList().Count);
+        Assert.Throws<InvalidOperationException>(() => joined.Select(x => x.c).Distinct().Single());
+        Assert.Equal(2, joined.Select(x => x.c).Distinct().ToList().Count);
+    }
+
+    [Fact]
+    public void A_Distinct_can_follow_another()
+    {
+        using var db = Create();
+        var orders = db.Orders.AsNoTracking();
+        var rows = orders.Select(o => new { o.Title, o.Home }).Distinct();
+        var filtered = orders.Where(o => o.Customer.Name == "n").Select(o => new { o.Title, o.Home }).Distinct();
+
+        Assert.Equal(["h/1/-", "h/2/-", "x/-/1"], rows.Select(r => r.Home).Distinct().AsEnumerable().Select(Text).Order());
+        Assert.Equal(["h/1/-", "h/2/-", "x/-/1"], rows.Select(r => new { r.Home }).Distinct().AsEnumerable().Select(r => Text(r.Home)).Order());
+        Assert.Equal(["h/1/-", "h/2/-"], filtered.Select(r => r.Home).Distinct().AsEnumerable().Select(Text).Order());
+        Assert.Equal(3, rows.Select(r => new Row { Home = r.Home }).Distinct().AsEnumerable().Select(r => Text(r.Home)).Distinct().Count());
+        Assert.Equal(1, rows.OrderBy(r => r.Title).ThenBy(r => r.Home.Zip == "2").ThenBy(r => r.Home.City).Take(2).Select(r => r.Home).Distinct().Count());
+    }
+
+    [Theory]
+    [InlineData(MongoQueryProvider.Native)]
+    [InlineData(MongoQueryProvider.NativeOnly)]
+    public void What_cannot_be_translated_is_refused(MongoQueryProvider provider)
+    {
+        using var db = Create(provider);
+        var orders = db.Orders.AsNoTracking();
+
+        Refuses(orders.Select(o => new { o.Home, Skus = o.Lines.Select(l => l.Sku).ToList() }).Distinct());
+
+        // What the constructor does with its arguments isn't known.
+        Refuses(orders.Select(o => new Pair(o.Address, o.Lines)).Distinct().Where(p => p.Address!.City == "x"));
+        Refuses(orders.Select(o => new Holder(o.Home)).Distinct().OrderBy(p => p.Address.City));
+
+        // The translator would look up the members of the rows in the order.
+        var rows = orders.Select(o => new { Title = o.Home.City, CustomerId = o.OtherId, o.Home, o.Lines }).Distinct();
+        Refuses(rows.GroupBy(r => r.Title).Select(g => new { Title = g.Key, N = g.Count() }));
+        Refuses(orders.Select(o => o.Home).Distinct().GroupBy(h => h.City).Select(g => g.Key));
+        Refuses(rows.Join(db.Customers, r => r.CustomerId, c => c.Id, (r, c) => c));
+        Refuses(db.Customers.Join(rows, c => c.Id, r => r.CustomerId, (c, r) => c));
+        Refuses(rows.Select(r => new { r.Title }).Union(orders.Select(o => new { o.Title })));
+        Refuses(orders.Select(o => new { o.Title }).Concat(rows.Select(r => new { r.Title })));
+
+        // Values of a joined entity, or a join of the distinct rows.
+        Refuses(orders.Select(o => new { o.Customer.Name, o.Home }).Distinct());
+        Refuses(orders.Select(o => o.Customer.Place).Distinct());
+        Refuses(orders.SelectMany(o => o.Lines, (o, l) => o.Home).Distinct());
+        Refuses(orders.Select(o => new { o.CustomerId, o.Home }).Distinct().Join(db.Customers, r => r.CustomerId, c => c.Id, (r, c) => new { r.Home.City, c.Name }));
+
+        static void Refuses<T>(IQueryable<T> query)
+            => Assert.Contains("could not be translated", Assert.ThrowsAny<InvalidOperationException>(() => query.ToList()).Message);
+    }
+
+    [Fact]
+    public void A_tracking_query_returns_the_tracked_objects()
+    {
+        using var db = Create();
+
+        var rows = db.Orders.Select(o => new { o, o.Home }).Distinct().ToList();
+
+        Assert.Equal(7, rows.Count);
+        Assert.All(rows, r => Assert.Same(r.o.Home, r.Home));
+        Assert.Equal(2, rows.Count(r => r.o.Address?.Geo?.Lat == 2 || r.Home.Geo?.Lat == 1) + 1);
+
+        rows.Single(r => r.o.Id == 5).Home.City = "changed";
+        db.SaveChanges();
+        db.ChangeTracker.Clear();
+        Assert.Equal("changed/-/1", Text(db.Orders.Single(o => o.Id == 5).Home));
+
+        // An owned object can't be tracked without its owner.
+        Assert.Throws<InvalidOperationException>(() => db.Orders.Select(o => o.Home).Distinct().ToList());
+    }
+
+    private Db Create(MongoQueryProvider provider = MongoQueryProvider.NativeOnly, [CallerMemberName] string name = "")
+    {
+        name += Guid.NewGuid().ToString("N");
+        database.MongoDatabase.GetCollection<BsonDocument>(name).InsertMany(
+            Documents.Select(BsonDocument.Parse).Select(
+                d => d["_id"] == 5 || d["_id"] == 7
+                    ? d.Add("CustomerId", 2)
+                    : d.Add("CustomerId", 1).Add("OtherId", d["_id"] == 3 ? BsonNull.Value : 2)));
+        database.MongoDatabase.GetCollection<BsonDocument>(name + "c").InsertMany(
+        [
+            BsonDocument.Parse("{ _id: 1, Name: 'n', RegionId: 1, Place: { City: 'p' } }"),
+            BsonDocument.Parse("{ _id: 2, Name: 'm', RegionId: 2, Place: { City: 'p', Zip: null } }")
+        ]);
+        database.MongoDatabase.GetCollection<BsonDocument>(name + "r").InsertMany(
+            [BsonDocument.Parse("{ _id: 1, Name: 'r' }"), BsonDocument.Parse("{ _id: 2, Name: 'q' }")]);
+        return new Db(database, name, provider);
+    }
+
+    public class Order
+    {
+        public int Id { get; set; }
+        public string Title { get; set; } = "";
+        public Address? Address { get; set; }
+        public Address Home { get; set; } = null!;
+        public List<Line> Lines { get; set; } = [];
+        public int CustomerId { get; set; }
+        public Customer Customer { get; set; } = null!;
+        public int? OtherId { get; set; }
+        public Customer? Other { get; set; }
+    }
+
+    public class Customer
+    {
+        public int Id { get; set; }
+        public string Name { get; set; } = "";
+        public Address Place { get; set; } = null!;
+        public int RegionId { get; set; }
+        public Region Region { get; set; } = null!;
+    }
+
+    public class Region
+    {
+        public int Id { get; set; }
+        public string Name { get; set; } = "";
+    }
+
+    public class Address
+    {
+        public string City { get; set; } = "";
+        public string? Zip { get; set; }
+        public Geo? Geo { get; set; }
+    }
+
+    public class Geo
+    {
+        public int Lat { get; set; }
+    }
+
+    public class Line
+    {
+        public string Sku { get; set; } = "";
+        public string? Note { get; set; }
+        public Geo? Geo { get; set; }
+    }
+
+    public class Row
+    {
+        public string Title { get; set; } = "";
+        public Address? Home { get; set; }
+        public List<Line>? Lines { get; set; }
+    }
+
+    public record Pair(Address? Address, List<Line> Lines);
+
+    public record Holder(Address Address);
+
+    public class EntityRow
+    {
+        public Order? Order { get; set; }
+        public Address? Home { get; set; }
+    }
+
+    private sealed class Db(TemporaryDatabaseFixture fixture, string collection, MongoQueryProvider provider) : DbContext
+    {
+        public DbSet<Order> Orders { get; set; } = null!;
+        public DbSet<Customer> Customers { get; set; } = null!;
+        public DbSet<Region> Regions { get; set; } = null!;
+
+        protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+            => optionsBuilder
+                .UseMongoDB(
+                    fixture.Client, fixture.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(provider))
+                .ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
+                .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<Order>(b =>
+            {
+                b.ToCollection(collection);
+                b.OwnsOne(o => o.Address, a => a.OwnsOne(x => x.Geo));
+                b.OwnsOne(o => o.Home, a => a.OwnsOne(x => x.Geo));
+                b.OwnsMany(o => o.Lines, l => l.OwnsOne(x => x.Geo));
+                b.HasOne(o => o.Customer).WithMany().HasForeignKey(o => o.CustomerId);
+                b.HasOne(o => o.Other).WithMany().HasForeignKey(o => o.OtherId);
+            });
+            modelBuilder.Entity<Customer>(b =>
+            {
+                b.ToCollection(collection + "c");
+                b.OwnsOne(o => o.Place, a => a.OwnsOne(x => x.Geo));
+            });
+            modelBuilder.Entity<Region>().ToCollection(collection + "r");
+        }
+    }
+}

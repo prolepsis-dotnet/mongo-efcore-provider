@@ -13,12 +13,23 @@
  * limitations under the License.
  */
 
+using System.Collections.Generic;
+using MongoDB.EntityFrameworkCore.Query.Expressions;
+
 namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation.Stages;
 
 /// <summary>
 /// Data-less marker for <c>{ "$group": { "_id": "$$ROOT" } }</c>, the first half of whole-entity <c>Distinct()</c>;
 /// a following <see cref="MongoReplaceRootStage"/> reads <c>"$_id"</c> back out.
 /// </summary>
-internal sealed class MongoGroupByRootStage : MongoPipelineStage
+/// <param name="by">
+/// Groups by these values instead, and keeps the first document of each group in <see cref="FirstField"/>
+/// (<see cref="Expressions.MongoDistinctOp.By"/>).
+/// </param>
+internal sealed class MongoGroupByRootStage(IReadOnlyList<MongoProjection>? by = null) : MongoPipelineStage
 {
+    /// <summary>The field that holds the first document of a group when <see cref="By"/> is set.</summary>
+    public const string FirstField = "_first";
+
+    public IReadOnlyList<MongoProjection>? By { get; } = by;
 }
