@@ -583,16 +583,18 @@ Scope, joins, grouping:
   (`TryFindBakedInLeaves`, `ReadLeavesFromDocument`); a type that doesn't read back as the same C# value declines (`IsReadBackUnchanged`). A joined
   `Select` leaves such values to the shaper altogether, and a set operation projects them after all (`ProjectJoinedConstants`).
   source1 may be a single-level confirmed join scope; source2 has no lookups. Operands must store each alias the same way
-  (`OperandSerializationsMatch`), also in the members of a constructed object, whose missing values are read as null like the others.
+  (`OperandSerializationsMatch`), also in the members of a constructed object. A missing member is read as null like the others, except where C# reads a non-nullable type:
+  that has to throw. A null of source2 behind one declines.
 - **Operators after a projected set op read its aliases, in `TrailingOps`** (`IsProjectedSetOpOutput`, `MongoProjectedAliasScope.For`): `Where`,
   sorting, paging, `First`/`Single`/`Last`, scalar aggregates, `Contains`, `Distinct` and further set ops. An alias's rows come from every
   operand, so check all of them (`Operands`): each must be a property stored alike, which then serializes the other side of a comparison, or a
   default-serialized value of a type `BsonValue.Create` maps. A value that some operand can store as null behind a non-nullable type declines,
-  because a filter would silently drop or keep the row that reading must throw for (`HasValueInEveryRow`). A member of an object that every
-  operand constructs (`x.N.Value`) is looked up by its path (`ProjectionOf`). EF rejects a second `Select`.
+  because a filter would silently drop or keep the row that reading must throw for (`HasValueInEveryRow`). A member of an object that an
+  operand constructs, or of its whole key (`x.N.Value`), is looked up by its path (`ProjectionOf`). EF rejects a second `Select`.
 - **A `GroupBy` after a set op** groups the combined rows (`GroupsSetOperation`). `MoveRowsToPriorStage` moves source1's projection, and its own
   `$group` if it has one, to `PriorStage`, which the lowerer emits ahead of the combine. The key and aggregates read the rows of every operand
-  (`PriorRows`), not source1's alone. After whole-entity operands the rows are documents, and `OfType` filters them in `TrailingOps`.
+  (`PriorRows`), not source1's alone. Numbers of different widths can be grouped and aggregated (`IsGrouped`). `g.First()` is an entity only where the rows
+  are documents (`RootClrType`), not where a projection constructs the entity's class. After whole-entity operands the rows are documents, and `OfType` filters them in `TrailingOps`.
 - **A composite `$group` `_id` omits a missing sub-key**; `RenderCompositeKeyPart` `$ifNull`-normalizes every possibly-null
   part once. Key-only accumulator conditions use `NullSafeKeyRead`.
 

@@ -55,6 +55,22 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
         Assert.Throws<NativeTranslationNotSupportedException>(() => Refused[name](db));
     }
 
+    // The value inside an object is not there, or is null, where C# reads a non-nullable type.
+    [Fact]
+    public void Reading_a_null_inside_an_object_throws()
+    {
+        using var db = fixture.CreateContext();
+
+        Assert.Throws<InvalidOperationException>(() => Joined(db));
+        Assert.Throws<InvalidOperationException>(() => Nullable(db));
+
+        static string Joined(ISource s)
+            => S(s.Rows.Select(x => new { x.Id, N = new { x.Ref!.Num } }).Concat(s.Others.Select(x => new { x.Id, N = new { Num = x.Value } })));
+
+        static string Nullable(ISource s)
+            => S(s.Others.Select(x => new { x.Id, N = new { V = x.Opt!.Value } }).Concat(s.Rows.Select(x => new { x.Id, N = new { V = x.Value } })));
+    }
+
     [Fact]
     public void A_filter_is_applied_after_the_combine_and_reads_the_alias()
     {
@@ -507,8 +523,6 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
         ["nested groups, null"] = s => S(s.Rows.GroupBy(x => x.Value).Select(g => new { g.Key, N = new { C = g.Max(x => x.Name) } }).Concat(s.Others.Select(x => new { Key = x.Id, N = new { C = x.Name } })).Where(x => x.N.C == null)),
         ["nested in a chain"] = s => S(s.Rows.Select(x => new { x.Id, N = new { x.Value } }).Concat(s.Others.Select(x => new { x.Id, N = new { x.Value } })).Concat(s.Rows.Select(x => new { x.Id, N = new { Value = x.Id } })).Where(x => x.N.Value > 2)),
         ["nested sum in group"] = s => S(s.Rows.Select(x => new { x.Id, N = new { x.Value } }).Concat(s.Others.Select(x => new { x.Id, N = new { x.Value } })).GroupBy(x => x.Id).Select(g => new { g.Key, N = g.Sum(x => x.N.Value) })),
-        ["grouped after: entity projection from others, first"] = s => S(s.Others.Select(x => new Other { Value = x.Id, Name = x.Name }).Concat(s.Rows.Select(x => new Other { Value = x.Id, Name = x.Name })).GroupBy(x => x.Name).Select(g => g.OrderBy(x => x.Value).First()).AsEnumerable().Select(x => x.Name + ":" + x.Value)),
-        ["grouped after: entity projection from others, distinct, first"] = s => S(s.Others.Select(x => new Other { Value = x.Id, Name = x.Name }).Distinct().GroupBy(x => x.Name).Select(g => g.OrderBy(x => x.Value).First()).AsEnumerable().Select(x => x.Name + ":" + x.Value)),
         ["grouped after: bare ids"] = s => S(s.Rows.Select(x => x.Id).Concat(s.Others.Select(x => x.Id)).GroupBy(x => x).Select(g => new { g.Key, N = g.Count() })),
         ["grouped after: bare nullable self aggregates"] = s => S(s.Rows.Select(x => x.Opt).Concat(s.Others.Select(x => x.Opt)).GroupBy(x => x == null).Select(g => new { g.Key, S = g.Sum(), M = g.Max(), I = g.Min(), A = g.Average(), N = g.Count() })),
         ["grouped after: bare enum max"] = s => S(s.Rows.Select(x => x.Kind).Concat(s.Rows.Select(x => x.Kind)).GroupBy(x => 1).Select(g => g.Max())),
@@ -535,10 +549,7 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
         ["grouped after: grouped max union names"] = s => S(s.Rows.GroupBy(x => x.Id).Select(g => new { V = g.Max(x => x.Name) }).Union(s.Others.Select(x => new { V = x.Name })).GroupBy(x => x.V).Select(g => new { g.Key, N = g.Count() })),
         ["grouped after: grouped, tag"] = s => S(s.Rows.GroupBy(x => x.Value).Select(g => new { K = "a", N = g.Count() }).Concat(s.Others.Select(x => new { K = "b", N = x.Value })).GroupBy(x => x.K).Select(g => new { g.Key, N = g.Sum(x => x.N) })),
         ["grouped after: distinct, tag"] = s => S(s.Rows.Select(x => new { K = "a", x.Value }).Distinct().Concat(s.Others.Select(x => new { K = "b", x.Value })).GroupBy(x => x.K).Select(g => new { g.Key, N = g.Sum(x => x.Value) })),
-        ["joined nested missing"] = s => S(s.Rows.Select(x => new { x.Id, N = new { x.Ref!.Num } }).Concat(s.Others.Select(x => new { x.Id, N = new { Num = x.Value } }))),
         ["joined nested there"] = s => S(s.Rows.Where(x => x.Ref != null).Select(x => new { x.Id, N = new { x.Ref!.Num } }).Concat(s.Others.Select(x => new { x.Id, N = new { Num = x.Value } }))),
-        ["nested value of a null, first"] = s => S(s.Others.Select(x => new { x.Id, N = new { V = x.Opt!.Value } }).Concat(s.Rows.Select(x => new { x.Id, N = new { V = x.Value } }))),
-        ["nested nullable of a joined"] = s => S(s.Rows.Select(x => new { x.Id, N = new { V = (int?)x.Ref!.Num } }).Concat(s.Others.Select(x => new { x.Id, N = new { V = x.Opt } })).Select(x => x).AsEnumerable().Select(x => x.Id)),
         ["whole key beside constructed"] = s => S(s.Rows.GroupBy(x => new { x.Value, K = x.Kind }).Select(g => new { g.Key, N = g.Count() }).Union(s.Rows.Select(x => new { Key = new { x.Value, K = x.Kind }, N = 1 }))),
         ["constructed beside whole key"] = s => S(s.Rows.Select(x => new { Key = new { x.Value, K = x.Kind }, N = 1 }).Union(s.Rows.GroupBy(x => new { x.Value, K = x.Kind }).Select(g => new { g.Key, N = g.Count() }))),
         ["whole key with nulls beside constructed"] = s => S(s.Others.GroupBy(x => new { x.Name, x.Opt }).Select(g => new { g.Key, N = 1 }).Union(s.Others.Select(x => new { Key = new { x.Name, x.Opt }, N = 1 }))),
@@ -556,7 +567,8 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
         ["decimals"] = s => S(s.Rows.Select(x => new { x.Name, V = x.Price }).Concat(s.Others.Select(x => new { x.Name, V = (decimal)x.Value })).GroupBy(x => x.Name).Select(g => new { g.Key, S = g.Sum(x => x.V), H = g.Sum(x => x.V / 2), A = g.Average(x => x.V) })),
         ["decimal key"] = s => S(s.Rows.Select(x => new { V = (decimal)x.Value }).Concat(s.Others.Select(x => new { V = (decimal)x.Id })).GroupBy(x => x.V / 2).Select(g => new { g.Key, N = g.Count() })),
         ["nullable widths"] = s => S(s.Rows.Select(x => new { V = (long?)x.Opt }).Concat(s.Others.Select(x => new { V = (long?)x.Value })).GroupBy(x => x.V).Select(g => new { g.Key, N = g.Count() })),
-        ["nested same chars"] = s => S(s.Rows.GroupBy(x => x.Code).Select(g => new { N = new { C = g.Key.FirstOrDefault(), T = 1 } }).Union(s.Rows.GroupBy(x => x.Code).Select(g => new { N = new { C = g.Key.FirstOrDefault(), T = 1 } })))
+        ["nested same chars"] = s => S(s.Rows.GroupBy(x => x.Code).Select(g => new { N = new { C = g.Key.FirstOrDefault(), T = 1 } }).Union(s.Rows.GroupBy(x => x.Code).Select(g => new { N = new { C = g.Key.FirstOrDefault(), T = 1 } }))),
+        ["grouped after: mixed int types"] = s => S(s.Rows.Select(x => new { V = (long)x.Value }).Concat(s.Others.Select(x => new { V = (long)x.Id })).GroupBy(x => x.V).Select(g => new { g.Key, N = g.Count() }))
     };
 
     // These have no translation yet.
@@ -680,7 +692,6 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
         ["grouped after: bare text enum max"] = s => S(s.Rows.Select(x => x.Text).Concat(s.Others.Select(x => x.Text)).GroupBy(x => 1).Select(g => g.Max())),
         ["grouped after: char key"] = s => S(s.Rows.Select(x => new { C = x.Code.FirstOrDefault() }).Concat(s.Rows.Select(x => new { C = x.Code.FirstOrDefault() })).GroupBy(x => x.C).Select(g => new { g.Key, N = g.Count() })),
         ["grouped after: dates mixed constant"] = s => S(s.Rows.Select(x => new { D = x.When, x.Id }).Concat(s.Rows.Select(x => new { D = new DateTime(2024, 1, 1, 5, 0, 0, DateTimeKind.Local), x.Id })).GroupBy(x => x.D).Select(g => new { D = g.Key, N = g.Count() })),
-        ["grouped after: mixed int types"] = s => S(s.Rows.Select(x => new { V = (long)x.Value }).Concat(s.Others.Select(x => new { V = (long)x.Id })).GroupBy(x => x.V).Select(g => new { g.Key, N = g.Count() })),
         ["nested mixed enums, distinct"] = s => S(s.Rows.Select(x => new { N = new { K = x.Kind } }).Distinct().Union(s.Rows.Select(x => new { N = new { K = x.Text } }).Distinct())),
         ["nested mixed enums, grouped"] = s => S(s.Rows.GroupBy(x => new { x.Id, x.Kind }).Select(g => new { g.Key.Id, N = new { K = g.Key.Kind } }).Union(s.Rows.GroupBy(x => new { x.Id, x.Text }).Select(g => new { g.Key.Id, N = new { K = g.Key.Text } }))),
         ["nested char and a character, union"] = s => S(s.Rows.Select(x => new { x.Id, N = new { C = x.Code.FirstOrDefault() } }).Union(s.Rows.Select(x => new { x.Id, N = new { C = x.Code == "" ? '\0' : x.Code[0] } }))),
@@ -714,7 +725,9 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
         ["key member behind a null"] = s => S(s.Rows.GroupBy(x => new { V = x.Value }).Select(g => new { g.Key, N = g.Count() }).Concat(s.Others.GroupBy(x => new { V = x.Opt!.Value }).Select(g => new { g.Key, N = g.Count() })).GroupBy(x => x.Key.V).Select(g => g.Count())),
         ["distinct short"] = s => S(s.Rows.Select(x => new { D = (short)x.Value }).Distinct().Concat(s.Rows.Select(x => new { D = (short)x.Id })).GroupBy(x => x.D).Select(g => new { g.Key, N = g.Count() })),
         ["nested char, grouped"] = s => S(s.Rows.GroupBy(x => x.Code).Select(g => new { N = new { C = g.Key.FirstOrDefault(), T = 1 } }).Union(s.Rows.GroupBy(x => x.Id).Select(g => new { N = new { C = 'b', T = 1 } }))),
-        ["nested char, grouped concat"] = s => S(s.Rows.GroupBy(x => x.Code).Select(g => new { N = new { C = g.Key.FirstOrDefault(), T = g.Count() } }).Concat(s.Rows.GroupBy(x => x.Id).Select(g => new { N = new { C = 'b', T = g.Count() } })))
+        ["nested char, grouped concat"] = s => S(s.Rows.GroupBy(x => x.Code).Select(g => new { N = new { C = g.Key.FirstOrDefault(), T = g.Count() } }).Concat(s.Rows.GroupBy(x => x.Id).Select(g => new { N = new { C = 'b', T = g.Count() } }))),
+        ["grouped after: entity projection from others, distinct, first"] = s => S(s.Others.Select(x => new Other { Value = x.Id, Name = x.Name }).Distinct().GroupBy(x => x.Name).Select(g => g.OrderBy(x => x.Value).First()).AsEnumerable().Select(x => x.Name + ":" + x.Value)),
+        ["grouped after: entity projection from others, first"] = s => S(s.Others.Select(x => new Other { Value = x.Id, Name = x.Name }).Concat(s.Rows.Select(x => new Other { Value = x.Id, Name = x.Name })).GroupBy(x => x.Name).Select(g => g.OrderBy(x => x.Value).First()).AsEnumerable().Select(x => x.Name + ":" + x.Value))
     };
 
     // The rows as text, sorted unless the query orders them.
