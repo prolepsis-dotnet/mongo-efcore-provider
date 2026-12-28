@@ -162,15 +162,21 @@ public static class ComplexEqualityTranslationTests
         var constant = Expression.Equal(Expression.Property(parameter, nameof(Holder.Box)), Expression.Constant(box));
         Assert.False(new MongoExpressionTranslator(Model(), parameter).TryTranslate(constant, out _));
 
-        var captured = Expression.Equal(Expression.Property(parameter, nameof(Holder.Box)), QueryParameter("__box_0", typeof(LabelBox)));
+        var boxParameter = QueryParameter("__box_0", typeof(LabelBox));
+#if EF8 || EF9
+        var name = ((ParameterExpression)boxParameter).Name!;
+#else
+        var name = ((Microsoft.EntityFrameworkCore.Query.QueryParameterExpression)boxParameter).Name;
+#endif
+        var captured = Expression.Equal(Expression.Property(parameter, nameof(Holder.Box)), boxParameter);
         Assert.True(new MongoExpressionTranslator(Model(), parameter).TryTranslate(captured, out var node));
         var table = new PlaceholderTable();
         Assert.Equal("""{ "$and" : [{ "$expr" : { "__mongoef_param__" : 0 } }, { "Box" : null }] }""",
             new MongoQueryLanguageRenderer().Render(node, table).ToJson());
 
         var isNull = Assert.Single(table.RuntimeEvaluators!).Value;
-        Assert.Equal(true, isNull(new Dictionary<string, object?> { ["__box_0"] = null }));
-        Assert.Throws<NativeTranslationNotSupportedException>(() => isNull(new Dictionary<string, object?> { ["__box_0"] = box }));
+        Assert.Equal(true, isNull(new Dictionary<string, object?> { [name] = null }));
+        Assert.Throws<NativeTranslationNotSupportedException>(() => isNull(new Dictionary<string, object?> { [name] = box }));
     }
 
     [Fact]

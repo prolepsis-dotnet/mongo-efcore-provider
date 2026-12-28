@@ -886,7 +886,7 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
                    Operand: MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: ConditionalExpression value }
                }
                && visited.Type.IsNullableValueType()
-            ? value.ConvertIfRequired(visited.Type)
+            ? value.Type == visited.Type ? value : Expression.MakeUnary(node.NodeType, value, visited.Type)
             : visited;
     }
 

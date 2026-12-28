@@ -341,6 +341,8 @@ public class ComplexTypeOptionalFilterTests(TemporaryDatabaseFixture database) :
         public string? Label { get; set; }
         public int? Score { get; set; }
         public int Cents { get; set; }
+        public int Num { get; set; }
+        public int? NumN { get; set; }
         public string? Key { get; set; }
         public DateTime When { get; set; }
         public Sub Sub { get; set; }
@@ -352,6 +354,8 @@ public class ComplexTypeOptionalFilterTests(TemporaryDatabaseFixture database) :
         public string? Label { get; set; }
         public int? Score { get; set; }
         public int Cents { get; set; }
+        public int Num { get; set; }
+        public int? NumN { get; set; }
         public string? Key { get; set; }
         public DateTime When { get; set; }
         public Sub Sub { get; set; } = null!;
@@ -369,12 +373,16 @@ public class ComplexTypeOptionalFilterTests(TemporaryDatabaseFixture database) :
     {
         public ObjectId Id { get; set; }
         public string Name { get; set; } = null!;
+        public int Top { get; set; }
         public Coded? Pin { get; set; }
         public CodedClass? Class { get; set; }
     }
 
+    private static readonly ValueConverter<int, int> Hundredths = new(v => v * 100, v => v / 100);
+
     private static void ConfigureCoded(ModelBuilder mb)
     {
+        mb.Entity<CodedHolder>().Property(h => h.Top).HasConversion(Hundredths);
         Members(mb.Entity<CodedHolder>().ComplexProperty(h => h.Pin));
         Members(mb.Entity<CodedHolder>().ComplexProperty(h => h.Class));
 
@@ -382,7 +390,9 @@ public class ComplexTypeOptionalFilterTests(TemporaryDatabaseFixture database) :
         {
             b.Property<string>("Label").HasConversion(new ValueConverter<string, string>(v => "p:" + v, v => v.Substring(2)));
             b.Property<int?>("Score").HasConversion(new ValueConverter<int, int>(v => v * 100, v => v / 100));
-            b.Property<int>("Cents").HasConversion(new ValueConverter<int, int>(v => v * 100, v => v / 100));
+            b.Property<int>("Cents").HasConversion(Hundredths);
+            b.Property<int>("Num").HasConversion<string>();
+            b.Property<int?>("NumN").HasConversion<string>();
             b.Property<string?>("Key").Metadata.SetBsonRepresentation(BsonType.ObjectId, null, null);
             b.Property<DateTime>("When").Metadata.SetDateTimeKind(DateTimeKind.Local);
             var sub = b.ComplexProperty<Sub>("Sub");
@@ -415,6 +425,36 @@ public class ComplexTypeOptionalFilterTests(TemporaryDatabaseFixture database) :
             ["cents_entity"] = (q => List(q.AsNoTracking().Select(h => new { h, C = h.Pin!.Value.Cents }).ToList().Select(x => x.C).AsQueryable()),
                 q => List(q.AsNoTracking().Select(h => new { h, C = h.Class!.Cents }).ToList().Select(x => x.C).AsQueryable()), "4"),
             ["cents_distinct"] = (q => List(q.Select(h => h.Pin!.Value.Cents).Distinct()), q => List(q.Select(h => h.Class!.Cents).Distinct()), "4"),
+            ["num"] = (q => List(q.Select(h => h.Pin!.Value.Num)),
+                q => List(q.Select(h => h.Class!.Num)), "5"),
+            ["num_distinct"] = (q => List(q.Select(h => h.Pin!.Value.Num).Distinct()),
+                q => List(q.Select(h => h.Class!.Num).Distinct()), "5"),
+            ["num_long"] = (q => List(q.Select(h => (long)h.Pin!.Value.Num)),
+                q => List(q.Select(h => (long)h.Class!.Num)), "5"),
+            ["num_there_and_back"] = (q => List(q.Select(h => (int)(long)h.Pin!.Value.Num)),
+                q => List(q.Select(h => (int)(long)h.Class!.Num)), "5"),
+            ["num_there_and_back_distinct"] = (q => List(q.Select(h => (int)(long)h.Pin!.Value.Num).Distinct()),
+                q => List(q.Select(h => (int)(long)h.Class!.Num).Distinct()), "5"),
+            ["num_nullable"] = (q => List(q.Select(h => (int)h.Pin!.Value.NumN!)),
+                q => List(q.Select(h => (int)h.Class!.NumN!)), "6"),
+            ["num_nullable_distinct"] = (q => List(q.Select(h => (int)h.Pin!.Value.NumN!).Distinct()),
+                q => List(q.Select(h => (int)h.Class!.NumN!).Distinct()), "6"),
+            ["num_nullable_value_distinct"] = (q => List(q.Select(h => h.Pin!.Value.NumN!.Value).Distinct()),
+                q => List(q.Select(h => h.Class!.NumN!.Value).Distinct()), "6"),
+            ["num_nullable_member"] = (q => List(q.Select(h => new { V = (int)h.Pin!.Value.NumN! }).Distinct()),
+                q => List(q.Select(h => new { V = (int)h.Class!.NumN! }).Distinct()), "{ V = 6 }"),
+            ["cents_distinct_member"] = (q => List(q.Select(h => new { h.Name, C = h.Pin!.Value.Cents }).Distinct()),
+                q => List(q.Select(h => new { h.Name, C = h.Class!.Cents }).Distinct()), "{ Name = a, C = 4 }"),
+            ["cents_distinct_take"] = (q => List(q.Select(h => h.Pin!.Value.Cents).Distinct().Take(3)),
+                q => List(q.Select(h => h.Class!.Cents).Distinct().Take(3)), "4"),
+            ["cents_distinct_select"] = (q => List(q.Select(h => new { h.Name, C = h.Pin!.Value.Cents }).Distinct().Select(x => x.C)),
+                q => List(q.Select(h => new { h.Name, C = h.Class!.Cents }).Distinct().Select(x => x.C)), "4"),
+            ["cents_distinct_first"] = (q => q.Select(h => h.Pin!.Value.Cents).Distinct().First().ToString(),
+                q => q.Select(h => h.Class!.Cents).Distinct().First().ToString(), "4"),
+            ["cents_distinct_union"] = (q => List(q.Select(h => h.Pin!.Value.Cents).Distinct().Union(q.Select(h => h.Pin!.Value.Cents))),
+                q => List(q.Select(h => h.Class!.Cents).Distinct().Union(q.Select(h => h.Class!.Cents))), "4"),
+            ["union_cents_distinct"] = (q => List(q.Select(h => new { C = h.Top }).Union(q.Select(h => new { C = h.Pin!.Value.Cents }).Distinct())),
+                q => List(q.Select(h => new { C = h.Top }).Union(q.Select(h => new { C = h.Class!.Cents }).Distinct())), "{ C = 4 }"),
             ["cents_nullable"] = (q => List(q.Select(h => (int?)h.Pin!.Value.Cents)), q => List(q.Select(h => (int?)h.Class!.Cents)), "4"),
             ["cents_object"] = (q => List(q.Select(h => (object)h.Pin!.Value.Cents)), q => List(q.Select(h => (object)h.Class!.Cents)), "4"),
             ["cents_union"] = (q => List(q.Select(h => h.Pin!.Value.Cents).Union(q.Select(h => h.Pin!.Value.Cents))),
@@ -476,11 +516,44 @@ public class ComplexTypeOptionalFilterTests(TemporaryDatabaseFixture database) :
 
     private static int Twice(int value) => value * 2;
 
-    private static SingleEntityDbContext<CodedHolder> CodedContext(TestCollection<CodedHolder> collection)
+    // Over a stored form that the converter changes, the driver would answer with the wrong rows.
+    [Fact]
+    public void Filter_or_order_over_the_stored_form_is_refused_in_a_fallback_too()
+    {
+        var collection = database.NewCollection<CodedHolder>(
+            TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(Filter_or_order_over_the_stored_form_is_refused_in_a_fallback_too)));
+        using var db = CodedContext(collection, MongoQueryProvider.Native);
+
+        Assert.Throws<NotSupportedException>(() => db.Entities.Where(h => h.Class!.Label!.StartsWith("x")).ToList());
+        Assert.Throws<NotSupportedException>(() => db.Entities.Where(h => h.Pin!.Value.Label!.StartsWith("x")).ToList());
+        Assert.Throws<NotSupportedException>(() => db.Entities.Where(h => h.Pin!.Value.Cents < 5).ToList());
+        Assert.Throws<NotSupportedException>(() => db.Entities.OrderBy(h => h.Pin!.Value.Cents).ToList());
+    }
+
+    [Fact]
+    public void Checked_cast_of_a_member_in_a_Select_the_client_computes_stays_checked()
+    {
+        var collection = database.NewCollection<Holder>(
+            TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(Checked_cast_of_a_member_in_a_Select_the_client_computes_stays_checked)));
+        collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName).InsertOne(
+            new BsonDocument
+            {
+                { "_id", ObjectId.GenerateNewId() }, { "Name", "a" }, { "N", 0 }, { "Many", new BsonArray() },
+                { "Class", new BsonDocument { { "Rank", 300 }, { "In", new BsonDocument("Depth", 1) } } }
+            });
+        using var db = Context(collection);
+
+        Assert.Equal((byte?)44, db.Entities.Select(h => new { T = Twice(h.N), B = unchecked((byte?)h.Class!.Rank) }).Single().B);
+        Assert.Throws<OverflowException>(() => db.Entities.Select(h => new { T = Twice(h.N), B = checked((byte?)h.Class!.Rank) }).ToList());
+    }
+
+
+    private static SingleEntityDbContext<CodedHolder> CodedContext(
+        TestCollection<CodedHolder> collection, MongoQueryProvider mode = MongoQueryProvider.NativeOnly)
         => SingleEntityDbContext.Create(collection, ConfigureCoded, null, b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
+            new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
         });
 
     [Theory]
@@ -491,12 +564,12 @@ public class ComplexTypeOptionalFilterTests(TemporaryDatabaseFixture database) :
             TemporaryDatabaseFixtureBase.CreateCollectionName("Coded" + shape) + Guid.NewGuid().ToString("N")[..8]);
         BsonDocument Stored() => new()
         {
-            { "Label", "p:x" }, { "Score", 300 }, { "Cents", 400 }, { "Key", ObjectId.Parse(KeyText) }, { "When", DateTime.UnixEpoch },
+            { "Label", "p:x" }, { "Score", 300 }, { "Cents", 400 }, { "Num", "5" }, { "NumN", "6" }, { "Key", ObjectId.Parse(KeyText) }, { "When", DateTime.UnixEpoch },
             { "Sub", new BsonDocument { { "c", "p:x" }, { "number", 7 } } },
             { "Tags", new BsonArray { new BsonDocument("t", "one"), new BsonDocument("t", "two") } }
         };
         collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName).InsertOne(
-            new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Name", "a" }, { "Pin", Stored() }, { "Class", Stored() } });
+            new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Name", "a" }, { "Top", 400 }, { "Pin", Stored() }, { "Class", Stored() } });
         var (pin, @class, expected) = CodedShapes[shape];
 
         foreach (var run in new[] { pin, @class })

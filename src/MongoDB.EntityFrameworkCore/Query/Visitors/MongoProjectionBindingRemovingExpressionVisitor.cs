@@ -266,8 +266,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                     // A null-propagated scalar behind a non-nullable type (`x.S.Length + 5`, possibly over an unmatched
                     // left-outer side): read as T? and throw EF's "Nullable object must have a value." on null. Precedes
                     // every other arm, since a Convert or arithmetic leaf would otherwise read the null as 0.
-                    if (TryCreateThrowOnNullAliasRead(
-                            projection.Alias, projectionBindingExpression.Type, out var throwingRead, TryResolveFieldAccess(projection.Expression).Property))
+                    if (TryCreateThrowOnNullAliasRead(projection.Alias, projectionBindingExpression.Type, out var throwingRead))
                     {
                         return throwingRead;
                     }
@@ -1201,23 +1200,20 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     /// a non-nullable value type (a widened <c>(long)x.S.Length</c> reads the server's int as long); otherwise (a boxed
     /// <see cref="object"/> read) the staged expression's own type, converted back.
     /// </summary>
-    private bool TryCreateThrowOnNullAliasRead(
-        string alias, Type type, [NotNullWhen(true)] out Expression? read, IProperty? selectedProperty = null)
+    private bool TryCreateThrowOnNullAliasRead(string alias, Type type, [NotNullWhen(true)] out Expression? read)
     {
         // A nullable read wants the null itself (the flag is set only for a non-nullable read, and a Distinct or set op
         // keeps the leaf's type).
         if (Nullable.GetUnderlyingType(type) is not null
-            || _queryExpression.Select.FindThrowOnNullProjection(alias) is not { } flagged)
+            || _queryExpression.Select.FindThrowOnNullProjection(alias, out var owner) is not { } flagged)
         {
             read = null;
             return false;
         }
 
-        // A value that isn't stored as its type's default is read through its property, or the converter is skipped.
-        // The output of a Distinct doesn't name the property, but the selector does.
-        if ((NativeGroupByBinder.ValuePropertyOf(flagged.Expression, flagged.Expression.Type)
-             ?? (selectedProperty?.ClrType.UnwrapNullableType() == flagged.Expression.Type.UnwrapNullableType() ? selectedProperty : null))
-            is { ClrType.IsValueType: true } property
+        // A value that isn't stored as its type's default is read through its property, or the converter is skipped. The server may
+        // have converted it already (a number stored as a string), so the property comes from what is staged, not from the selector.
+        if (FindStagedValueProperty(flagged, owner) is { ClrType.IsValueType: true } property
             && !StoredSerialization.HasDefaultKeySerialization(property))
         {
             var propertyType = property.ClrType.MakeNullable();
@@ -1236,6 +1232,13 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         read = value.ConvertIfRequired(type);
         return true;
     }
+
+    // The property whose stored value `projection` passes on unchanged. The output of a Distinct only refers to its key part.
+    private static IProperty? FindStagedValueProperty(MongoProjection projection, MongoSelectDefinition select)
+        => NativeGroupByBinder.ValuePropertyOf(
+            (select.IsDistinct ? MongoQueryableMethodTranslatingExpressionVisitor.StoredField(select, projection.Expression) : null)
+            ?? projection.Expression,
+            projection.Expression.Type);
 
     /// <summary>
     /// On the native Projection route, when this select's own output under <paramref name="alias"/> classifies
