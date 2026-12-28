@@ -35,7 +35,7 @@ internal static partial class MongoAggregationExpressionRenderer
                 return IfNull(RenderStoredArray(array, placeholders, elementVariable), new BsonArray());
 
             case MongoArrayOperation.Distinct:
-                return new BsonDocument("$setUnion", new BsonArray { RenderArray(array.Source!, placeholders, elementVariable) });
+                return new BsonDocument("$setUnion", new BsonArray { RenderSetOperand(array.Source!, placeholders, elementVariable) });
 
             case MongoArrayOperation.Filter:
             {
@@ -74,18 +74,23 @@ internal static partial class MongoAggregationExpressionRenderer
             case MongoArrayOperation.Reverse:
                 return new BsonDocument("$reverseArray", RenderSoleOperand(array.Source!, placeholders, elementVariable));
 
-            case MongoArrayOperation.Concat or MongoArrayOperation.Union or MongoArrayOperation.Intersect or MongoArrayOperation.Except:
+            case MongoArrayOperation.Concat:
+                return new BsonDocument("$concatArrays", new BsonArray
+                {
+                    RenderArray(array.Source!, placeholders, elementVariable), RenderArray(array.Second!, placeholders, elementVariable)
+                });
+
+            case MongoArrayOperation.Union or MongoArrayOperation.Intersect or MongoArrayOperation.Except:
                 return new BsonDocument(
                     array.Operation switch
                     {
-                        MongoArrayOperation.Concat => "$concatArrays",
                         MongoArrayOperation.Union => "$setUnion",
                         MongoArrayOperation.Intersect => "$setIntersection",
                         _ => "$setDifference"
                     },
                     new BsonArray
                     {
-                        RenderArray(array.Source!, placeholders, elementVariable), RenderArray(array.Second!, placeholders, elementVariable)
+                        RenderSetOperand(array.Source!, placeholders, elementVariable), RenderSetOperand(array.Second!, placeholders, elementVariable)
                     });
 
             // A captured list that is null is an empty one, as in Contains.

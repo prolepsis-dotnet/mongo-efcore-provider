@@ -614,7 +614,7 @@ internal sealed partial class MongoExpressionTranslator
             case nameof(Enumerable.Distinct) when source.Element.Construction is { } construction && !IsAnonymousConstruction(construction):
                 return null;
 
-            // The set operators compare stored forms, a document whole: all of its fields, in their stored order.
+            // The set operators compare stored forms, and a document by its mapped members (MongoAggregationExpressionRenderer.SetOperands.cs).
             case nameof(Enumerable.Distinct) when call.Arguments.Count == 1:
                 return source.Distinct();
 
