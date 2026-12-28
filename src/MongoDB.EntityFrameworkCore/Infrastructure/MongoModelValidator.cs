@@ -27,6 +27,7 @@ using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Metadata;
+using MongoDB.EntityFrameworkCore.Metadata.Search.Definitions;
 using MongoDB.EntityFrameworkCore.Query;
 using MongoDB.EntityFrameworkCore.Storage;
 
@@ -95,6 +96,7 @@ public class MongoModelValidator : ModelValidator
     /// <exception cref="InvalidOperationException">if a search index definition is not valid for MongoDB.</exception>
     private static void ValidateSearchIndexes(IModel model)
     {
+        var indexesByCollection = new Dictionary<(string Collection, string Index), (IEntityType EntityType, SearchIndexDefinition Definition)>();
         foreach (var entityType in model.GetEntityTypes().Where(e => e.IsDocumentRoot()))
         {
             var seenNames = new HashSet<string>(StringComparer.Ordinal);
@@ -110,6 +112,17 @@ public class MongoModelValidator : ModelValidator
                 {
                     throw new InvalidOperationException(
                         $"Entity type '{entityType.DisplayName()}' has multiple search indexes named '{searchIndex.Name}'. Search index names must be unique per entity type.");
+                }
+
+                // Types that share a collection share its indexes, and only one with this name can be created. One index does for both if
+                // they want the same.
+                var collectionName = entityType.GetCollectionName();
+                if (!indexesByCollection.TryAdd((collectionName, searchIndex.Name), (entityType, searchIndex))
+                    && indexesByCollection[(collectionName, searchIndex.Name)] is var other
+                    && other.Definition.ToBson() != searchIndex.ToBson())
+                {
+                    throw new InvalidOperationException(
+                        $"Entity types '{other.EntityType.DisplayName()}' and '{entityType.DisplayName()}' are both mapped to the collection '{collectionName}' and have different search indexes with the name '{searchIndex.Name}'. Give one of them another name, for example 'HasSearchIndex(\"{entityType.ShortName()}\")', and use that name in searches, or configure both in one index.");
                 }
             }
         }

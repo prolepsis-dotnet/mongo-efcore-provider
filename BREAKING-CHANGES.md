@@ -8,6 +8,24 @@ In order to evolve the provider as we introduce new features, we will be using t
 
 These changes are not in a released version yet. They apply to every query provider, unless an entry says otherwise.
 
+### Different search indexes with the same name in one collection are rejected
+
+#### Old behavior
+
+If two entity types mapped to one collection, such as a base type and a derived type, each configured a search index with the same name (`HasSearchIndex()` without a name uses `default`), only one of them was created. Searches on the fields of the other returned nothing.
+
+#### New behavior
+
+The model is rejected with an `InvalidOperationException` that names both types. Two identical definitions are still accepted, because one index does for both.
+
+#### Why
+
+A collection can have only one index of a name, and nothing reported that the other was left out.
+
+#### Mitigations
+
+Give one of them a name, such as `HasSearchIndex("dogs")`, and use that name in searches. Or configure the fields of both types in one index.
+
 ### A row version that was not stored is no longer kept on the tracked entity
 
 #### Old behavior
