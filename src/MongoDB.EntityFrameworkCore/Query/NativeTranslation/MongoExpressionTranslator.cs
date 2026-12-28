@@ -1295,6 +1295,13 @@ internal sealed partial class MongoExpressionTranslator
                      && TryTranslateComplexHasValue(complexHasValueReceiver, out var complexHasValue):
                 return complexHasValue;
 
+            // HasValue of a computed value (`(c ? x.A : null).HasValue`, `(x.A + 1).HasValue`, which EF moves into a sort key from a
+            // Select) is that value compared with null.
+            case MemberExpression { Member.Name: nameof(Nullable<int>.HasValue), Expression: { } computed }
+                when Nullable.GetUnderlyingType(computed.Type) is not null
+                     && computed is ConditionalExpression or BinaryExpression:
+                return TranslateNode(Expression.NotEqual(computed, Expression.Constant(null, computed.Type)));
+
             // Nullable<T>.HasValue is built as `x.A != null` ($ne selects null and missing, matching LINQ). Must precede the
             // bare-boolean-member default, which would fail to resolve "HasValue".
             case MemberExpression { Member.Name: nameof(Nullable<int>.HasValue), Expression: { } hasValueReceiver }
@@ -2416,6 +2423,11 @@ internal sealed partial class MongoExpressionTranslator
             return TranslateNode(node);
 
         if (node is BinaryExpression bitwiseLogical && IsNonNullableBoolLogical(bitwiseLogical))
+            return TranslateNode(node);
+
+        // HasValue used as a value (`OrderBy(x => x.A.HasValue)`).
+        if (node is MemberExpression { Member.Name: nameof(Nullable<int>.HasValue), Expression: { } nullableValue }
+            && Nullable.GetUnderlyingType(nullableValue.Type) is not null)
             return TranslateNode(node);
 
         // A type test used as a value (`Select(a => a is Dog)`, a sort or group key).
