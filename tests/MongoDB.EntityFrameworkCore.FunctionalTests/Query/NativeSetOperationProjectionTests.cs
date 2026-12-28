@@ -210,15 +210,17 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
         Assert.Equal([1, 2, 3, 4, 11, 21], results);
     }
 
-    // The second operand's post-Distinct filter reads its own flattened alias (N), so re-aliasing its projection would
-    // make the filter match nothing; such an operand declines.
+    // The second operand's filter reads its own alias (N), so its values are renamed to the first operand's after it.
     [Fact]
-    public void Union_with_filtered_distinct_operand_of_a_different_alias_declines()
+    public void Concat_with_filtered_distinct_operand_of_a_different_alias()
     {
-        var collection = Seed(nameof(Union_with_filtered_distinct_operand_of_a_different_alias_declines));
-        AssertRefused(collection,
-            db => db.Entities.Select(x => x.Id)
-                .Concat(db.Entities.Select(x => x.N).Distinct().Where(v => v > 5)));
+        var collection = Seed(nameof(Concat_with_filtered_distinct_operand_of_a_different_alias));
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+
+        var expected = db.Entities.ToList();
+        Assert.Equal(
+            expected.Select(x => x.Id).Concat(expected.Select(x => x.N).Distinct().Where(v => v > 5)).Order(),
+            db.Entities.Select(x => x.Id).Concat(db.Entities.Select(x => x.N).Distinct().Where(v => v > 5)).ToList().Order());
     }
 
     // A value-converted column's stored representation ("c5") differs from a computed value's, and every combined row is

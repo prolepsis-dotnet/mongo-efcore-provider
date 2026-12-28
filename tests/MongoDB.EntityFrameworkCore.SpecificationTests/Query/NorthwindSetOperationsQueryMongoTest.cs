@@ -340,7 +340,12 @@ Orders.{ "$project" : { "_id" : "$_id" } }, { "$unionWith" : { "coll" : "Orders"
 
     public override async Task Union_over_column_scalarsubquery(bool async)
     {
-        await AssertNoMultiCollectionQuerySupport(() => base.Union_over_column_scalarsubquery(async));
+        await base.Union_over_column_scalarsubquery(async);
+
+        AssertMql(
+            """
+Orders.{ "$project" : { "_id" : "$_id" } }, { "$unionWith" : { "coll" : "Orders", "pipeline" : [{ "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "pipeline" : [{ "$count" : "n" }], "as" : "_lookup_OrderDetails" } }, { "$project" : { "_id" : { "$ifNull" : [{ "$arrayElemAt" : ["$_lookup_OrderDetails.n", 0] }, 0] } } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
+""");
     }
 
     public override async Task Union_over_function_column(bool async)
@@ -395,11 +400,12 @@ Orders.{ "$group" : { "_id" : "$_id", "_v" : { "$sum" : 1 } } }, { "$project" : 
 
     public override async Task Union_over_function_scalarsubquery(bool async)
     {
-        // Fails: Cross-document navigation access issue EF-216
-        await AssertTranslationFailed(() => base.Union_over_function_scalarsubquery(async));
+        await base.Union_over_function_scalarsubquery(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$group" : { "_id" : "$_id", "_v" : { "$sum" : 1 } } }, { "$project" : { "_v" : "$_v", "_id" : 0 } }, { "$unionWith" : { "coll" : "Orders", "pipeline" : [{ "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "pipeline" : [{ "$count" : "n" }], "as" : "_lookup_OrderDetails" } }, { "$project" : { "_v" : { "$ifNull" : [{ "$arrayElemAt" : ["$_lookup_OrderDetails.n", 0] }, 0] }, "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
+""");
     }
 
     public override async Task Union_over_constant_column(bool async)
@@ -453,7 +459,12 @@ Orders.{ "$project" : { "_v" : { "$literal" : 8 }, "_id" : 0 } }, { "$unionWith"
 
     public override async Task Union_over_constant_scalarsubquery(bool async)
     {
-        await AssertNoMultiCollectionQuerySupport(() => base.Union_over_constant_scalarsubquery(async));
+        await base.Union_over_constant_scalarsubquery(async);
+
+        AssertMql(
+            """
+Orders.{ "$project" : { "_v" : { "$literal" : 8 }, "_id" : 0 } }, { "$unionWith" : { "coll" : "Orders", "pipeline" : [{ "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "pipeline" : [{ "$count" : "n" }], "as" : "_lookup_OrderDetails" } }, { "$project" : { "_v" : { "$ifNull" : [{ "$arrayElemAt" : ["$_lookup_OrderDetails.n", 0] }, 0] }, "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
+""");
     }
 
     public override async Task Union_over_unary_column(bool async)
@@ -508,7 +519,12 @@ Orders.{ "$project" : { "_v" : { "$subtract" : [0, "$_id"] }, "_id" : 0 } }, { "
 
     public override async Task Union_over_unary_scalarsubquery(bool async)
     {
-        await AssertNoMultiCollectionQuerySupport(() => base.Union_over_unary_scalarsubquery(async));
+        await base.Union_over_unary_scalarsubquery(async);
+
+        AssertMql(
+            """
+Orders.{ "$project" : { "_v" : { "$subtract" : [0, "$_id"] }, "_id" : 0 } }, { "$unionWith" : { "coll" : "Orders", "pipeline" : [{ "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "pipeline" : [{ "$count" : "n" }], "as" : "_lookup_OrderDetails" } }, { "$project" : { "_v" : { "$ifNull" : [{ "$arrayElemAt" : ["$_lookup_OrderDetails.n", 0] }, 0] }, "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
+""");
     }
 
     public override async Task Union_over_binary_column(bool async)
@@ -563,7 +579,12 @@ Orders.{ "$project" : { "_v" : { "$add" : ["$_id", 1] }, "_id" : 0 } }, { "$unio
 
     public override async Task Union_over_binary_scalarsubquery(bool async)
     {
-        await AssertNoMultiCollectionQuerySupport(() => base.Union_over_binary_scalarsubquery(async));
+        await base.Union_over_binary_scalarsubquery(async);
+
+        AssertMql(
+            """
+Orders.{ "$project" : { "_v" : { "$add" : ["$_id", 1] }, "_id" : 0 } }, { "$unionWith" : { "coll" : "Orders", "pipeline" : [{ "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "pipeline" : [{ "$count" : "n" }], "as" : "_lookup_OrderDetails" } }, { "$project" : { "_v" : { "$ifNull" : [{ "$arrayElemAt" : ["$_lookup_OrderDetails.n", 0] }, 0] }, "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
+""");
     }
 
     public override async Task Union_over_scalarsubquery_column(bool async)
@@ -618,11 +639,12 @@ Orders.{ "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignFi
 
     public override async Task Union_over_scalarsubquery_scalarsubquery(bool async)
     {
-        // Fails: Cross-document navigation access issue EF-216
-        await AssertTranslationFailed(() => base.Union_over_scalarsubquery_scalarsubquery(async));
+        await base.Union_over_scalarsubquery_scalarsubquery(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "pipeline" : [{ "$count" : "n" }], "as" : "_lookup_OrderDetails" } }, { "$project" : { "_v" : { "$ifNull" : [{ "$arrayElemAt" : ["$_lookup_OrderDetails.n", 0] }, 0] }, "_id" : 0 } }, { "$unionWith" : { "coll" : "Orders", "pipeline" : [{ "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "pipeline" : [{ "$count" : "n" }], "as" : "_lookup_OrderDetails" } }, { "$project" : { "_v" : { "$ifNull" : [{ "$arrayElemAt" : ["$_lookup_OrderDetails.n", 0] }, 0] }, "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
+""");
     }
 
     public override async Task Union_over_OrderBy_Take1(bool async)
@@ -921,9 +943,6 @@ Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^A", "o
         => Fixture.TestMqlLoggerFactory.Clear();
 
     // Fails: Cross-document navigation access issue EF-216
-    private static Task AssertNoMultiCollectionQuerySupport(Func<Task> query)
-        => MongoSpecTestHelpers.AssertNoMultiCollectionQuerySupportAsync(query);
-
     // An unsupported shape must fail as a translation failure. Data-assertion failures aren't accepted, so wrong data stays red.
     protected new static Task AssertTranslationFailed(Func<Task> query)
         => MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(query);

@@ -141,16 +141,17 @@ public class NativeReferenceCollectionCountPredicateTests(TemporaryDatabaseFixtu
     }
 
     [Fact]
-    public void Count_predicate_before_projected_Union_is_refused()
+    public void Count_predicate_before_projected_Union()
     {
         var seed = SeedThreeOwnersAndOrders();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
-            nameof(Count_predicate_before_projected_Union_is_refused));
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(Count_predicate_before_projected_Union));
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() =>
-            db.Owners.Where(o => o.Orders.Count > 1).Select(o => new { o.Name })
-                .Union(db.Owners.Where(o => o.Name == "Zed").Select(o => new { o.Name }))
-                .ToList());
+        var result = db.Owners.Where(o => o.Orders.Count > 1).Select(o => new { o.Name })
+            .Union(db.Owners.Where(o => o.Name == "Bob").Select(o => new { o.Name }))
+            .ToList();
+
+        Assert.Equal(
+            InMemoryOracle(seed, o => o.Orders.Count > 1 || o.Name == "Bob").Select(o => o.Name).Order(), result.Select(r => r.Name).Order());
     }
 
     [Fact]

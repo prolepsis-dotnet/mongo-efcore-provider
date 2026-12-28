@@ -1205,29 +1205,31 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
         Assert.Equal([1, 1, 3, 7, 7], sevens.Concat(counts).ToList().Order());
     }
 
+    // Alice's orders are 10 and 20, the greatest of each region 1, 20 and 30.
     [Fact]
-    public void Union_with_a_join_scope_second_operand_declines()
+    public void Union_with_a_join_scope_second_operand()
     {
-        // Operand lowering has no lookup plumbing, so a join on the second operand stays out of scope.
-        using var db = CreateContext(CreateSeed(), MongoQueryProvider.NativeOnly,
-            nameof(Union_with_a_join_scope_second_operand_declines));
-        Assert.Throws<NativeTranslationNotSupportedException>(
-            () => db.Orders.GroupBy(o => o.Region).Select(g => new { Total = g.Max(o => o.Total) })
+        using var db = CreateContext(CreateSeed(), MongoQueryProvider.NativeOnly, nameof(Union_with_a_join_scope_second_operand));
+
+        Assert.Equal(
+            [1m, 10m, 20m, 30m],
+            db.Orders.GroupBy(o => o.Region).Select(g => new { Total = g.Max(o => o.Total) })
                 .Union(db.Orders.Where(o => o.Owner!.Name == "Alice").Select(o => new { o.Total }))
-                .AsEnumerable().Select(x => x.Total).ToList());
+                .AsEnumerable().Select(x => x.Total).Order());
     }
 
+    // Only the order for 10 is Alice's and reviewed by Bob.
     [Fact]
-    public void Union_with_a_two_level_join_scope_first_operand_declines_cleanly()
-        => NativeModeAssert.Refused(mode =>
-        {
-            using var db = CreateContext(CreateSeed(), mode,
-                nameof(Union_with_a_two_level_join_scope_first_operand_declines_cleanly) + mode);
-            return db.Orders.Where(o => o.Owner!.Name == "Alice" && o.Reviewer!.Name == "Bob").Select(o => new { o.Total })
+    public void Union_with_a_two_level_join_scope_first_operand()
+    {
+        using var db = CreateContext(CreateSeed(), MongoQueryProvider.NativeOnly, nameof(Union_with_a_two_level_join_scope_first_operand));
+
+        Assert.Equal(
+            [1m, 10m, 20m, 30m],
+            db.Orders.Where(o => o.Owner!.Name == "Alice" && o.Reviewer!.Name == "Bob").Select(o => new { o.Total })
                 .Union(db.Orders.GroupBy(o => o.Region).Select(g => new { Total = g.Max(o => o.Total) }))
-                .AsEnumerable().Select(x => x.Total)
-                .OrderBy(v => v).ToList();
-        });
+                .AsEnumerable().Select(x => x.Total).Order());
+    }
 
     private static Seed CreateSeedWithOrderlessOwner()
     {
