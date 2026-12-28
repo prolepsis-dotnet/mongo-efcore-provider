@@ -194,14 +194,13 @@ public class ComplexTypeDerivedSelectManyItemTests(TemporaryDatabaseFixture data
         AssertPerMode(m => People(collection, m),
             db => db.People.SelectMany(p => p.Reports, (p, e) => new { p.Name, E = e.Name, e.Level }).ToList().Select(x => $"{x.Name}|{x.E}|{x.Level}"),
             ["Boss|Dev|2"], Serves, Serves, CrossDbSet);
-        // The explicitly written correlated subquery over the derived set. The EF-322c base narrows a derived-type root to
-        // OfType<Employee>(root) before nav-expansion (DerivedEntityRootNarrower), so the native SelectMany correlation matcher
-        // (a bare root Where) no longer sees it and EF refuses it in every mode, loudly and never with rows. The `p.Reports`
-        // navigation spelling above is unaffected: nav-expansion builds its root after the narrowing.
+        // The explicitly written correlated subquery over the derived set. DerivedEntityRootNarrower turns its root into
+        // OfType<Employee>(root), and DerivedNavigationSubqueryRootRestorer turns it back after nav-expansion, so it is the
+        // `p.Reports` query above (#359).
         AssertPerMode(m => People(collection, m),
             db => db.People.SelectMany(p => db.Set<Employee>().Where(e => e.ManagerId == p.Id), (p, e) => new { p.Name, E = e.Name, e.Level })
                 .ToList().Select(x => $"{x.Name}|{x.E}|{x.Level}"),
-            ["Boss|Dev|2"], NotTranslatedOrCrossDbSet, NotTranslatedOrCrossDbSet, NotTranslatedOrCrossDbSet);
+            ["Boss|Dev|2"], Serves, Serves, CrossDbSet);
     }
 
     [Fact]
@@ -249,21 +248,21 @@ public class ComplexTypeDerivedSelectManyItemTests(TemporaryDatabaseFixture data
     }
 
     [Fact]
-    public void OfType_narrowed_correlated_subquery_is_refused_by_EF_in_every_mode()
+    public void OfType_narrowed_correlated_subquery_is_the_navigation()
     {
-        // `db.People.OfType<Employee>().Where(e => e.ManagerId == p.Id)` as the collection selector: EF's own translation
-        // fails before any provider binder sees it (pre-existing; the shape the Important named). Never rows.
-        var collection = Seed(nameof(OfType_narrowed_correlated_subquery_is_refused_by_EF_in_every_mode));
+        // `db.People.OfType<Employee>().Where(e => e.ManagerId == p.Id)` as the collection selector is the correlation of
+        // p.Reports, so it is translated as that is (#359).
+        var collection = Seed(nameof(OfType_narrowed_correlated_subquery_is_the_navigation));
         var q = (Func<MongoQueryProvider, PeopleContext>)(m => People(collection, m));
         AssertPerMode(q, db => db.People.SelectMany(p => db.People.OfType<Employee>().Where(e => e.ManagerId == p.Id), (p, e) => new { p.Name, E = e.Name, e.Level })
                 .ToList().Select(x => $"{x.Name}|{x.E}|{x.Level}"),
-            ["Boss|Dev|2"], NotTranslated, NotTranslated, NotTranslated);
+            ["Boss|Dev|2"], Serves, Serves, CrossDbSet);
         AssertPerMode(q, db => db.People.SelectMany(p => db.People.OfType<Employee>().Where(e => e.ManagerId == p.Id), (p, e) => new { p, e, E = e.Name })
                 .ToList().Select(x => $"{x.p.Name}|{x.e.Name}|{x.E}"),
-            ["Boss|Dev|Dev"], NotTranslated, NotTranslated, NotTranslated);
+            ["Boss|Dev|Dev"], NotNativeAny, NotTranslated, NotTranslated);
         AssertPerMode(q, db => db.People.SelectMany(p => db.People.OfType<Employee>().Where(e => e.ManagerId == p.Id), (p, e) => new { p.Name, e.Desk, C = e.Badge.Code })
                 .ToList().Select(x => $"{x.Name}|{x.Desk.Lat}|{x.C}"),
-            ["Boss|2|B-dev"], NotTranslated, NotTranslated, NotTranslated);
+            ["Boss|2|B-dev"], NotNativeAny, NotTranslated, NotTranslated);
     }
 
     // ── Same-type item (Followers: List<Person>): the pre-existing `shaperEntityType == _rootEntityType` checks ───
