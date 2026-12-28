@@ -160,10 +160,6 @@ internal static class ElementLeafDeclineReasons
     public const string Paging
         = "The Skip, Take or ElementAt count is not a constant or a query parameter.";
 
-    /// <summary>Defensive; believed unreachable because <c>DerivedEntityRootNarrower</c> rewrites <c>Set&lt;Derived&gt;()</c> to <c>Set&lt;Base&gt;().OfType&lt;Derived&gt;()</c> before nav-expansion, which TryMatch does not recognize.</summary>
-    public const string DerivedElementType
-        = "The element type is a derived type of a hierarchy, which the lookup of a projected collection cannot narrow by discriminator.";
-
     public const string ElementFilterReadsOuterEntity
         = "An element filter reads the outer entity, a second correlation.";
 

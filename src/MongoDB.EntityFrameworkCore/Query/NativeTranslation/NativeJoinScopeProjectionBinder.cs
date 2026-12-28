@@ -388,7 +388,7 @@ internal static class NativeJoinScopeProjectionBinder
         owner = -1;
         collection = null;
         if (!MongoProjectionBindingExpressionVisitor.TryMatchProjectedCollectionList(
-                body, allowNoSelector: true, out var source, out var selectorBody)
+                body, allowNoSelector: true, out var source, out _)
             || !NativeCorrelationMatcher.TryMatchRootWhere(source, out var target, out var correlation))
         {
             return false;
@@ -405,12 +405,7 @@ internal static class NativeJoinScopeProjectionBinder
 
         owner = ownerReplacer.ScopeIndex;
         collection = new LookupExpression(navigation);
-
-        // The binder registers the root's lookup before the shaper adds the lookups of what an element includes to it, which one that already has a
-        // pipeline can't take.
-        return owner > 0
-               || !collection.HasPipeline
-               || !MongoQueryableMethodTranslatingExpressionVisitor.HasNonEmbeddedThenInclude(selectorBody);
+        return true;
     }
 
     // An element of the root's document, under its own name. Two owned objects can be in one.

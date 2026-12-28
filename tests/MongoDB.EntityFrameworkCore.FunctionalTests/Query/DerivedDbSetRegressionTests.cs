@@ -141,26 +141,30 @@ public class DerivedDbSetRegressionTests(TemporaryDatabaseFixture database)
         return () => new AnimalContext(options, prefix);
     }
 
-    // A count of a correlated derived set has no native translation (#359).
+    // #359, and natively since #378. Each kennel also has a cat.
     [Fact]
-    public void Count_of_a_correlated_derived_set_is_refused()
+    public void Count_of_a_correlated_derived_set()
     {
         using var db = Seed(MongoQueryProvider.NativeOnly)();
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() => db.Set<Kennel>()
+        var rows = db.Set<Kennel>()
             .OrderBy(k => k.Id)
             .Select(k => new { k.Id, Dogs = db.Set<Dog>().Where(d => d.KennelId == k.Id).Count() })
-            .ToList());
+            .ToList();
+
+        Assert.Equal([(1, 2), (2, 0)], rows.Select(r => (r.Id, r.Dogs)));
     }
 
     [Fact]
-    public void GroupJoin_count_over_a_derived_set_is_refused()
+    public void GroupJoin_count_over_a_derived_set()
     {
         using var db = Seed(MongoQueryProvider.NativeOnly)();
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() => db.Set<Kennel>()
+        var rows = db.Set<Kennel>()
             .GroupJoin(db.Set<Dog>(), k => k.Id, d => d.KennelId, (k, dogs) => new { k.Id, Dogs = dogs.Count() })
-            .ToList());
+            .ToList();
+
+        Assert.Equal([(1, 2), (2, 0)], rows.Select(r => (r.Id, r.Dogs)).Order());
     }
 
     [Fact]

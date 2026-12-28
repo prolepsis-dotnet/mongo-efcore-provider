@@ -588,10 +588,9 @@ internal sealed class MongoSelectLowerer
     private static bool IsArrayLookup(LookupExpression lookup)
         => !(lookup.IsReference && (!lookup.HasPipeline || lookup.IsNarrowedReference))
            && (lookup.IsNativeCollectionLookup
-               // A renamed lookup must still be non-ForceUnwind and not DiscriminatorNarrowed, or a TPH-derived collection Include
-               // target that collided with a join would render natively and leak sibling-subtype rows.
                || (lookup.RenamedToAvoidJoinCollision && !lookup.ForceUnwind
-                   && lookup.PipelineKind is LookupPipelineKind.None or LookupPipelineKind.NestedInclude or LookupPipelineKind.FilteredInclude)
+                   && lookup.PipelineKind is LookupPipelineKind.None or LookupPipelineKind.NestedInclude or LookupPipelineKind.FilteredInclude
+                       or LookupPipelineKind.DiscriminatorNarrowed)
                || (lookup.Navigation is { IsCollection: true } pipelinedNav
                    && lookup.PipelineKind is LookupPipelineKind.NestedInclude or LookupPipelineKind.FilteredInclude
                        or LookupPipelineKind.DiscriminatorNarrowed

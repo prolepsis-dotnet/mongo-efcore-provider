@@ -667,14 +667,14 @@ internal sealed class MongoPipelineFactory
         // A lookup only a Count reads brings back the count, not every related document.
         if (lookup.RendersAsCount)
         {
-            return lookup.ToKeyedLookupStageDocument([new BsonDocument("$count", LookupExpression.CountField)]);
+            return lookup.ToKeyedLookupStageDocument([.. NarrowingStages(), new BsonDocument("$count", LookupExpression.CountField)]);
         }
 
         // A lookup only a bare Any reads brings back one id, and the scan stops at the first match.
         if (lookup.RendersAsPresence)
         {
             return lookup.ToKeyedLookupStageDocument(
-                [new BsonDocument("$limit", 1), new BsonDocument("$project", new BsonDocument("_id", 1))]);
+                [.. NarrowingStages(), new BsonDocument("$limit", 1), new BsonDocument("$project", new BsonDocument("_id", 1))]);
         }
 
         // CorrelatedReducer uses localField/foreignField plus a pipeline ($match/$sort/$limit:1): an indexable
@@ -687,6 +687,10 @@ internal sealed class MongoPipelineFactory
         }
 
         return lookup.ToLookupStageDocument(s => RenderLookupPipelineStage(s, renderer, placeholders));
+
+        // The only stages a lookup that renders as a count or a presence can have: the $match on the discriminator of a derived type.
+        IEnumerable<BsonDocument> NarrowingStages()
+            => lookup.PipelineStages.Select(s => RenderLookupPipelineStage(s, renderer, placeholders));
     }
 
     // A filter's parameters go through the placeholder table, so they are read per execution.
