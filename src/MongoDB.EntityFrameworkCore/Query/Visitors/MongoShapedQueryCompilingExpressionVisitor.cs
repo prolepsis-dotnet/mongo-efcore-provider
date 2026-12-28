@@ -956,6 +956,13 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         var domShaperBody = (useFallbackBindingRemover ? createFallbackBindingRemover! : createBindingRemover)(
             bsonDocParameter, trackingBehavior).Visit(injectedBody);
 
+        // A collection of an element of another collection can be read outside the lambda that has the element (#409).
+        if (UnboundVariableFinder.HasUnboundVariable(domShaperBody, QueryCompilationContext.QueryContextParameter, bsonDocParameter))
+        {
+            throw new NativeTranslationNotSupportedException(
+                "The projection of a collection that is nested in the elements of another collection can't be translated.");
+        }
+
         // A scalar projection whose shaper reads the document only through simple scalar reads is read straight off the cursor into typed
         // slots instead of a BsonDocument per row; the same shaper runs per row over the slots. Anything else keeps the DOM shaper.
         if (allowProjectionStreaming

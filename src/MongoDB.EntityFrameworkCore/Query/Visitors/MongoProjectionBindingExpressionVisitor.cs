@@ -825,7 +825,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                          && QueryExpression.CollectionExpression.EntityType.IsAssignableFrom(narrowed)):
                 {
                     var entityProj = (EntityProjectionExpression)QueryExpression.GetMappedProjection(
-                        RequireProjectionMember(rootBinding));
+                        RequireProjectionMember(rootBinding, nativeRootShaper.StructuralType));
                     var member = GetCurrentProjectionMember();
                     _projectionMapping[member] = entityProj;
                     return nativeRootShaper.Update(
@@ -834,8 +834,12 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
 
             case StructuralTypeShaperExpression structuralTypeShaperExpression:
                 {
-                    var projectionBindingExpression =
-                        (ProjectionBindingExpression)structuralTypeShaperExpression.ValueBufferExpression;
+                    // The value buffer of an owned entity read from a subquery's result (Distinct over owned entities) isn't a binding.
+                    if (structuralTypeShaperExpression.ValueBufferExpression is not ProjectionBindingExpression projectionBindingExpression)
+                    {
+                        throw new NativeTranslation.NativeTranslationNotSupportedException(
+                            $"The '{structuralTypeShaperExpression.StructuralType.ShortName()}' read from the result of a subquery can't be translated.");
+                    }
 
                     EntityProjectionExpression entityProjection;
                     if (projectionBindingExpression.Index is int existingIndex
@@ -847,7 +851,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                     else
                     {
                         entityProjection = (EntityProjectionExpression)QueryExpression.GetMappedProjection(
-                            RequireProjectionMember(projectionBindingExpression));
+                            RequireProjectionMember(projectionBindingExpression, structuralTypeShaperExpression.StructuralType));
                     }
 
                     return structuralTypeShaperExpression.Update(
@@ -1177,9 +1181,10 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                 // mapping; ReplaceProjectionMapping only copies it into the query expression at the end of Translate.
                 case ProjectionBindingExpression { Index: null } memberBoundBinding:
                     innerEntityProjection = (EntityProjectionExpression)(
-                        _projectionMapping.TryGetValue(RequireProjectionMember(memberBoundBinding), out var localEntityProj)
+                        _projectionMapping.TryGetValue(RequireProjectionMember(memberBoundBinding, shaperExpression.StructuralType), out var localEntityProj)
                             ? localEntityProj
-                            : QueryExpression.GetMappedProjection(RequireProjectionMember(memberBoundBinding)));
+                            : QueryExpression.GetMappedProjection(
+                                RequireProjectionMember(memberBoundBinding, shaperExpression.StructuralType)));
                     break;
 
                 case ProjectionBindingExpression innerProjectionBindingExpression:
@@ -2296,11 +2301,12 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
     /// </summary>
     internal bool TranslationFailed { get; private set; }
 
-    // A ProjectionBindingExpression with no Index is bound by its ProjectionMember. When a binding has neither (the joins
-    // pinned by EF-X521 and EF-X531), the null member used to reach a dictionary lookup and fail with an ArgumentNullException
-    // for 'key'; keep throwing that.
-    private static ProjectionMember RequireProjectionMember(ProjectionBindingExpression binding)
-        => binding.ProjectionMember ?? throw new ArgumentNullException("key");
+    // A binding is by ProjectionMember, or by an Index into its own query's projection. An entity of a joined query can have an Index into that
+    // query's projection, which says nothing here.
+    internal static ProjectionMember RequireProjectionMember(ProjectionBindingExpression binding, IReadOnlyTypeBase type)
+        => binding.ProjectionMember
+           ?? throw new NativeTranslation.NativeTranslationNotSupportedException(
+               $"The '{type.ShortName()}' read from a joined query can't be translated.");
 
     /// <summary>
     /// Bare Queryable element operators the Queryable switch rebuilds against a materialized collection, mapped to their

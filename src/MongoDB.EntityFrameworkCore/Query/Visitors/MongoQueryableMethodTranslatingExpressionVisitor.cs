@@ -2526,7 +2526,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         return shaperBinding.Index is int existingIndex
                && shaperBinding.QueryExpression == mongoQueryExpression
             ? (EntityProjectionExpression)mongoQueryExpression.Projection[existingIndex].Expression
-            : (EntityProjectionExpression)mongoQueryExpression.GetMappedProjection(shaperBinding.ProjectionMember!);
+            : (EntityProjectionExpression)mongoQueryExpression.GetMappedProjection(
+                MongoProjectionBindingExpressionVisitor.RequireProjectionMember(shaperBinding, shaper.StructuralType));
     }
 
     protected override ShapedQueryExpression? TranslateSelectMany(ShapedQueryExpression source, LambdaExpression selector)

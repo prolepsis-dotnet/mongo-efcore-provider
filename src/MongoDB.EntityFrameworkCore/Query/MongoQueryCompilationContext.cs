@@ -17,6 +17,7 @@ using System;
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore.Query;
 using MongoDB.EntityFrameworkCore.Infrastructure;
+using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.Query;
 
@@ -57,6 +58,14 @@ public class MongoQueryCompilationContext(QueryCompilationContextDependencies de
         }
 
         OriginalExpression = query;
-        return base.CreateQueryExecutor<TResult>(query);
+        try
+        {
+            return base.CreateQueryExecutor<TResult>(query);
+        }
+        catch (NativeTranslationNotSupportedException exception) when (!exception.IsRefusal)
+        {
+            // Thrown while translating, where only the reason is known.
+            throw QueryRefusal.Create(OriginalExpression, exception.Message, QueryProvider, exception);
+        }
     }
 }

@@ -1381,8 +1381,8 @@ LevelOne.{ "$lookup" : { "from" : "LevelTwo", "localField" : "_id", "foreignFiel
 #if (EF10 || EF11)
     public override async Task Null_reference_protection_complex_materialization(bool async)
     {
-        // Fails: ArgumentNullException (null string/source argument) during translation or materialization EF-X531 #409
-        await SpecFails.ThrowsAsync(() => base.Null_reference_protection_complex_materialization(async), "ArgumentNullException");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Null_reference_protection_complex_materialization(async));
     }
 #endif
 
@@ -3518,8 +3518,8 @@ LevelOne.{ "$lookup" : { "from" : "LevelTwo", "localField" : "_id", "foreignFiel
 #if EF8 || EF9
     public override async Task Null_reference_protection_complex_materialization(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603 #409
-        await SpecFails.ThrowsAsync<global::System.ArgumentNullException>(() => base.Null_reference_protection_complex_materialization(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Null_reference_protection_complex_materialization(async));
     }
 #endif
 
