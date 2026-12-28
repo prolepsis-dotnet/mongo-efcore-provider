@@ -73,7 +73,7 @@ public class MongoServiceCollectionExtensionsTest : EntityFrameworkServiceCollec
 public class SeedingMongoTest : SeedingTestBase
 {
     protected override TestStore TestStore
-        => MongoTestStore.Create("SeedingTest", TestServer.GetOrInitializeTestServerAsync(MongoCondition.None).GetAwaiter().GetResult(), pinDefaultQueryProvider: true);
+        => MongoTestStore.Create("SeedingTest", TestServer.GetOrInitializeTestServerAsync(MongoCondition.None).GetAwaiter().GetResult());
 
     protected override SeedingContext CreateContextWithEmptyDatabase(string testId)
     {
@@ -110,14 +110,14 @@ public class SharedTypeQueryMongoTest
     protected override string StoreName { get; } = TestDatabaseNamer.GetUniqueDatabaseName("SharedTypeQuery");
 #endif
 
-    // Fails: Subqueries across DbSets in a query filter are not supported EF-X001
+    // Fails: a query filter that searches a shared-type entity set is not translated #283
     public override async Task Can_use_shared_type_entity_type_in_query_filter(bool async)
-        => await SpecFails.ThrowsAsync<InvalidOperationException>(() => base.Can_use_shared_type_entity_type_in_query_filter(async), "Unsupported cross-DbSet query between");
+        => await SpecFails.TranslationFailedAsync(() => base.Can_use_shared_type_entity_type_in_query_filter(async));
 
     public override async LifetimeTask InitializeAsync()
     {
         var server = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-        _testStoreFactory = new MongoTestStoreFactory(server, pinDefaultQueryProvider: true);
+        _testStoreFactory = new MongoTestStoreFactory(server);
 
         await base.InitializeAsync();
     }

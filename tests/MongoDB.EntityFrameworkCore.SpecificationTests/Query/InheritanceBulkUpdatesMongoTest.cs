@@ -93,7 +93,7 @@ public class InheritanceBulkUpdatesMongoTest : InheritanceBulkUpdatesTestBase<In
 
     // Fails: Cross-document navigation access issue EF-216
     public override Task Update_where_using_hierarchy_derived(bool async)
-        => SpecFails.ThrowsAsync(() => base.Update_where_using_hierarchy_derived(async));
+        => SpecFails.TranslationFailedAsync(() => base.Update_where_using_hierarchy_derived(async));
 
     public override Task Update_with_interface_in_property_expression(bool async)
         => base.Update_with_interface_in_property_expression(async);
@@ -123,7 +123,7 @@ public class InheritanceBulkUpdatesMongoTest : InheritanceBulkUpdatesTestBase<In
         public override async LifetimeTask InitializeAsync()
         {
             var server = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(server, pinDefaultQueryProvider: true);
+            _testStoreFactory = new MongoTestStoreFactory(server);
 
             await base.InitializeAsync();
         }

@@ -497,9 +497,8 @@ Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^F", "o
     public override async Task Inner_join_with_tautology_predicate_converts_to_cross_join(bool async)
     {
         // Fails: Multiple query roots issue EF-220, and Join/GroupJoin inner sub-query (filtered/ordered) not
-        // supported EF-X022. Only the inner `Orders.OrderBy(o => o.OrderID).Take(10)` matters: driver 3.11 rejects
-        // a sorted+paged join inner with ExpressionNotSupportedException (see docs/failing-spec-tests.md § EF-X022).
-        // The outer collection is logged first, so a partial "Customers." pipeline is captured.
+        // supported EF-X022. Only the inner `Orders.OrderBy(o => o.OrderID).Take(10)` matters
+        // (see docs/failing-spec-tests.md § EF-X022).
         await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
             () => base.Inner_join_with_tautology_predicate_converts_to_cross_join(async));
 
@@ -627,7 +626,6 @@ Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^F", "o
 
     public override async Task Condition_on_entity_with_include(bool async)
     {
-        // Failed: Throws ExpressionNotSupportedException (query not translated)
         await base.Condition_on_entity_with_include(async);
         AssertMql(
             """

@@ -49,7 +49,7 @@ public class ConferencePlannerMongoTest(ConferencePlannerMongoTest.ConferencePla
     // <generated>
     // Fails: Cross-document navigation access issue EF-216
     public override Task AttendeesController_AddSession()
-        => SpecFails.Async<global::System.InvalidOperationException>(() => base.AttendeesController_AddSession(), "Unsupported cross-DbSet query between 'Microsoft.EntityFrameworkCore.T");
+        => SpecFails.TranslationFailedAsync(() => base.AttendeesController_AddSession());
 
     public override Task AttendeesController_AddSession_bad_attendee()
         => base.AttendeesController_AddSession_bad_attendee();
@@ -63,7 +63,7 @@ public class ConferencePlannerMongoTest(ConferencePlannerMongoTest.ConferencePla
 #if (EF10 || EF11)
     // Fails: Cross-document navigation access issue EF-216
     public override Task AttendeesController_GetSessions()
-        => SpecFails.Async<global::System.InvalidOperationException>(() => base.AttendeesController_GetSessions(), "Unsupported cross-DbSet query between 'Microsoft.EntityFrameworkCore.T");
+        => SpecFails.TranslationFailedAsync(() => base.AttendeesController_GetSessions());
 #elif EF9 || EF8
     // Fails: Cross-document navigation access issue EF-216
     public override Task AttendeesController_GetSessions()
@@ -78,7 +78,7 @@ public class ConferencePlannerMongoTest(ConferencePlannerMongoTest.ConferencePla
 
     // Fails: Cross-document navigation access issue EF-216
     public override Task AttendeesController_RemoveSession()
-        => SpecFails.Async<global::System.InvalidOperationException>(() => base.AttendeesController_RemoveSession(), "Unsupported cross-DbSet query between 'Microsoft.EntityFrameworkCore.T");
+        => SpecFails.TranslationFailedAsync(() => base.AttendeesController_RemoveSession());
 
     public override Task AttendeesController_RemoveSession_bad_attendee()
         => base.AttendeesController_RemoveSession_bad_attendee();
@@ -86,15 +86,8 @@ public class ConferencePlannerMongoTest(ConferencePlannerMongoTest.ConferencePla
     public override Task AttendeesController_RemoveSession_bad_session()
         => base.AttendeesController_RemoveSession_bad_session();
 
-#if (EF10 || EF11)
-    // Fails: Other unexpected exception from query execution EF-X605
     public override Task SearchController_Search(string searchTerm, int totalCount, int sessionCount)
-        => SpecFails.AsyncSomeRows<global::Xunit.Sdk.EqualException>(() => base.SearchController_Search(searchTerm, totalCount, sessionCount), string.Empty);
-#elif EF9 || EF8
-    // Fails: Other unexpected exception from query execution EF-X605
-    public override Task SearchController_Search(string searchTerm, int totalCount, int sessionCount)
-        => SpecFails.AsyncSomeRows<global::Xunit.Sdk.EqualException>(() => base.SearchController_Search(searchTerm, totalCount, sessionCount), string.Empty);
-#endif
+        => base.SearchController_Search(searchTerm, totalCount, sessionCount);
 
     public override Task SessionsController_Delete()
         => base.SessionsController_Delete();
@@ -163,7 +156,7 @@ public class ConferencePlannerMongoTest(ConferencePlannerMongoTest.ConferencePla
         public override async LifetimeTask InitializeAsync()
         {
             TestServer = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(TestServer, pinDefaultQueryProvider: true);
+            _testStoreFactory = new MongoTestStoreFactory(TestServer);
 
             await base.InitializeAsync();
         }

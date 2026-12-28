@@ -22,9 +22,9 @@ using Microsoft.EntityFrameworkCore.TestUtilities;
 
 namespace MongoDB.EntityFrameworkCore.SpecificationTests.Query.Translations;
 
-public class ByteArrayTranslationsMongoTest : ByteArrayTranslationsTestBase<MongoPinnedBasicTypesQueryFixture>
+public class ByteArrayTranslationsMongoTest : ByteArrayTranslationsTestBase<MongoBasicTypesQueryFixture>
 {
-    public ByteArrayTranslationsMongoTest(MongoPinnedBasicTypesQueryFixture fixture)
+    public ByteArrayTranslationsMongoTest(MongoBasicTypesQueryFixture fixture)
         : base(fixture)
         => Fixture.TestMqlLoggerFactory.Clear();
 
@@ -33,39 +33,39 @@ public class ByteArrayTranslationsMongoTest : ByteArrayTranslationsTestBase<Mong
         => TestHelpers.AssertAllMethodsOverridden(GetType());
 
 #if EF11
-    // Fails: new in the EF11 upstream package; asserts any failure until triaged. EF-X605
+    // Fails: byte[] is not supported as an array in LINQ EF-X322
     public override Task Any()
-        => SpecFails.ThrowsAsync(() => base.Any());
+        => SpecFails.TranslationFailedAsync(() => base.Any());
 #endif
 
     // <generated>
-    // Fails: Translated pipeline is rejected by the server EF-X323
+    // Fails: byte[] Contains with a column and SequenceEqual not translated EF-X323
     public override Task Contains_with_column()
-        => SpecFails.Async<global::MongoDB.Driver.MongoCommandException>(() => base.Contains_with_column(), "Command aggregate failed: Executor error during aggregate command on n");
+        => SpecFails.TranslationFailedAsync(() => base.Contains_with_column());
 
     // Fails: byte[] is not supported as an array in LINQ EF-X322
     public override Task Contains_with_constant()
-        => SpecFails.Async<global::System.InvalidOperationException>(() => base.Contains_with_constant(), "MongoDB.Bson.Serialization.Serializers.ByteArraySerializer must implem");
+        => SpecFails.TranslationFailedAsync(() => base.Contains_with_constant());
 
     // Fails: byte[] is not supported as an array in LINQ EF-X322
     public override Task Contains_with_parameter()
-        => SpecFails.Async<global::System.InvalidOperationException>(() => base.Contains_with_parameter(), "MongoDB.Bson.Serialization.Serializers.ByteArraySerializer must implem");
+        => SpecFails.TranslationFailedAsync(() => base.Contains_with_parameter());
 
     // Fails: byte[] is not supported as an array in LINQ EF-X322
     public override Task First()
-        => SpecFails.Async<global::System.InvalidOperationException>(() => base.First(), "MongoDB.Bson.Serialization.Serializers.ByteArraySerializer must implem");
+        => SpecFails.TranslationFailedAsync(() => base.First());
 
     // Fails: byte[] is not supported as an array in LINQ EF-X322
     public override Task Index()
-        => SpecFails.Async<global::System.InvalidOperationException>(() => base.Index(), "MongoDB.Bson.Serialization.Serializers.ByteArraySerializer must implem");
+        => SpecFails.TranslationFailedAsync(() => base.Index());
 
-    // Fails: byte[].Length query returns no rows EF-X324
+    // Fails: byte[].Length not translated EF-X324
     public override Task Length()
-        => SpecFails.Async<global::Xunit.Sdk.XunitException>(() => base.Length(), "Assert.Equal() Failure: Values differ");
+        => SpecFails.TranslationFailedAsync(() => base.Length());
 
-    // Fails: Translated pipeline is rejected by the server EF-X323
+    // Fails: byte[] Contains with a column and SequenceEqual not translated EF-X323
     public override Task SequenceEqual()
-        => SpecFails.Async<global::MongoDB.Driver.MongoCommandException>(() => base.SequenceEqual(), "Command aggregate failed: Failed to optimize pipeline :: caused by :: ");
+        => SpecFails.TranslationFailedAsync(() => base.SequenceEqual());
     // </generated>
 
     private void AssertMql(params string[] expected)

@@ -304,14 +304,14 @@ public class CustomConvertersMongoTest(CustomConvertersMongoTest.CustomConverter
 
 #if (EF10 || EF11) || EF9
 #if !EF11
-    // Fails: System.InvalidCastException : Unable to cast object of type 'X' to type 'X'. EF-X908
+    // Fails: Query over a converted property not translated EF-X303
     public override Task Can_query_using_any_nullable_data_type_as_literal()
-        => SpecFails.ThrowsAsync(() => base.Can_query_using_any_nullable_data_type_as_literal());
+        => SpecFails.TranslationFailedAsync(() => base.Can_query_using_any_nullable_data_type_as_literal());
 #endif
 #elif EF8
-    // Fails: System.InvalidCastException : Unable to cast object of type 'X' to type 'X'. EF-X908
+    // Fails: Query over a converted property not translated EF-X303
     public override void Can_query_using_any_nullable_data_type_as_literal()
-        => SpecFails.Throws(() => base.Can_query_using_any_nullable_data_type_as_literal());
+        => SpecFails.TranslationFailed(() => base.Can_query_using_any_nullable_data_type_as_literal());
 #endif
 
 #if (EF10 || EF11) || EF9
@@ -353,17 +353,17 @@ public class CustomConvertersMongoTest(CustomConvertersMongoTest.CustomConverter
         => base.Can_read_back_mapped_enum_from_collection_first_or_default();
 #endif
 
-    // Fails: Value-converter behavior differs from the provider-agnostic expectation (not triaged) EF-X315
+    // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
     public override void Collection_enum_as_string_Contains()
-        => SpecFails.Sync<global::Xunit.Sdk.XunitException>(() => base.Collection_enum_as_string_Contains(), "Assert.Contains() Failure: Sub-string not found");
+        => SpecFails.Throws<global::Xunit.Sdk.ThrowsException>(() => base.Collection_enum_as_string_Contains(), "NativeTranslationNotSupportedException");
 
-    // Fails: Value-converter behavior differs from the provider-agnostic expectation (not triaged) EF-X315
+    // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
     public override void Collection_property_as_scalar_Any()
-        => SpecFails.Sync<global::Xunit.Sdk.XunitException>(() => base.Collection_property_as_scalar_Any(), "Assert.Throws() Failure: No exception was thrown");
+        => SpecFails.Throws<global::Xunit.Sdk.ThrowsException>(() => base.Collection_property_as_scalar_Any(), "NativeTranslationNotSupportedException");
 
-    // Fails: Driver LINQ translation rejects expression over converted property, indexer or subquery EF-X314
+    // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
     public override void Collection_property_as_scalar_Count_member()
-        => SpecFails.Sync<global::Xunit.Sdk.XunitException>(() => base.Collection_property_as_scalar_Count_member(), "Assert.Throws() Failure: Exception type was not an exact match");
+        => SpecFails.Throws<global::Xunit.Sdk.ThrowsException>(() => base.Collection_property_as_scalar_Count_member(), "NativeTranslationNotSupportedException");
 
     // Fails: Value-converter behavior differs from the provider-agnostic expectation (not triaged) EF-X315
     public override void Composition_over_collection_of_complex_mapped_as_scalar()
@@ -404,9 +404,9 @@ public class CustomConvertersMongoTest(CustomConvertersMongoTest.CustomConverter
         => base.Id_object_as_entity_key();
 #endif
 
-    // Fails: Driver LINQ translation rejects expression over converted property, indexer or subquery EF-X314
+    // Fails: Expression over a converted property, indexer or subquery not translated EF-X314
     public override void Infer_type_mapping_from_in_subquery_to_item()
-        => SpecFails.Sync<global::MongoDB.Driver.Linq.ExpressionNotSupportedException>(() => base.Infer_type_mapping_from_in_subquery_to_item(), "Expression not supported: ");
+        => SpecFails.TranslationFailed(() => base.Infer_type_mapping_from_in_subquery_to_item());
 
 #if (EF10 || EF11) || EF9
     public override Task Object_to_string_conversion()
@@ -460,19 +460,19 @@ public class CustomConvertersMongoTest(CustomConvertersMongoTest.CustomConverter
 #endif
 
 #if (EF10 || EF11) || EF9
-    // Fails: Driver LINQ translation rejects expression over converted property, indexer or subquery EF-X314
+    // Fails: Expression over a converted property, indexer or subquery not translated EF-X314
     public override Task Value_conversion_is_appropriately_used_for_join_condition()
-        => SpecFails.Async<global::MongoDB.Driver.Linq.ExpressionNotSupportedException>(() => base.Value_conversion_is_appropriately_used_for_join_condition(), "Expression not supported: b => new ");
+        => SpecFails.TranslationFailedAsync(() => base.Value_conversion_is_appropriately_used_for_join_condition());
 #elif EF8
-    // Fails: Driver LINQ translation rejects expression over converted property, indexer or subquery EF-X314
+    // Fails: Expression over a converted property, indexer or subquery not translated EF-X314
     public override void Value_conversion_is_appropriately_used_for_join_condition()
-        => SpecFails.Sync<global::MongoDB.Driver.Linq.ExpressionNotSupportedException>(() => base.Value_conversion_is_appropriately_used_for_join_condition(), "Expression not supported: b => new ");
+        => SpecFails.TranslationFailed(() => base.Value_conversion_is_appropriately_used_for_join_condition());
 #endif
 
 #if (EF10 || EF11)
-    // Fails: Driver LINQ translation rejects expression over converted property, indexer or subquery EF-X314
+    // Fails: Expression over a converted property, indexer or subquery not translated EF-X314
     public override Task Value_conversion_is_appropriately_used_for_left_join_condition()
-        => SpecFails.Async<global::MongoDB.Driver.Linq.ExpressionNotSupportedException>(() => base.Value_conversion_is_appropriately_used_for_left_join_condition(), "Expression not supported: b => new ");
+        => SpecFails.TranslationFailedAsync(() => base.Value_conversion_is_appropriately_used_for_left_join_condition());
 #elif EF9
     // Fails: Cross-document navigation access issue EF-216
     public override Task Value_conversion_is_appropriately_used_for_left_join_condition()
@@ -483,13 +483,13 @@ public class CustomConvertersMongoTest(CustomConvertersMongoTest.CustomConverter
         => SpecFails.TranslationFailed(() => base.Value_conversion_is_appropriately_used_for_left_join_condition());
 #endif
 
-    // Fails: Query over converted property fails binding ValueConverterSerializer EF-X303
+    // Fails: Query over a converted property not translated EF-X303
     public override void Value_conversion_on_enum_collection_contains()
-        => SpecFails.Sync<global::System.InvalidOperationException>(() => base.Value_conversion_on_enum_collection_contains(), "MongoDB.EntityFrameworkCore.Serializers.ValueConverterSerializer`2[[Sy");
+        => SpecFails.TranslationFailed(() => base.Value_conversion_on_enum_collection_contains());
 
-    // Fails: Driver LINQ translation rejects expression over converted property, indexer or subquery EF-X314
+    // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
     public override void Value_conversion_with_property_named_value()
-        => SpecFails.Sync<global::Xunit.Sdk.XunitException>(() => base.Value_conversion_with_property_named_value(), "Assert.Throws() Failure: Exception type was not an exact match");
+        => SpecFails.Throws<global::Xunit.Sdk.ThrowsException>(() => base.Value_conversion_with_property_named_value(), "NativeTranslationNotSupportedException");
 
 #if (EF10 || EF11) || EF9
 #if EF11
@@ -518,13 +518,13 @@ public class CustomConvertersMongoTest(CustomConvertersMongoTest.CustomConverter
 #endif
 
 #if (EF10 || EF11) || EF9
-    // Fails: Driver LINQ translation rejects expression over converted property, indexer or subquery EF-X314
+    // Fails: Expression over a converted property, indexer or subquery not translated EF-X314
     public override Task Where_bool_gets_converted_to_equality_when_value_conversion_is_used_using_indexer()
-        => SpecFails.Async<global::MongoDB.Driver.Linq.ExpressionNotSupportedException>(() => base.Where_bool_gets_converted_to_equality_when_value_conversion_is_used_using_indexer(), "Expression not supported: b.get_Item(\"IndexerVisible\").");
+        => SpecFails.TranslationFailedAsync(() => base.Where_bool_gets_converted_to_equality_when_value_conversion_is_used_using_indexer());
 #elif EF8
-    // Fails: Driver LINQ translation rejects expression over converted property, indexer or subquery EF-X314
+    // Fails: Expression over a converted property, indexer or subquery not translated EF-X314
     public override void Where_bool_gets_converted_to_equality_when_value_conversion_is_used_using_indexer()
-        => SpecFails.Sync<global::MongoDB.Driver.Linq.ExpressionNotSupportedException>(() => base.Where_bool_gets_converted_to_equality_when_value_conversion_is_used_using_indexer(), "Expression not supported: b.get_Item(\"IndexerVisible\").");
+        => SpecFails.TranslationFailed(() => base.Where_bool_gets_converted_to_equality_when_value_conversion_is_used_using_indexer());
 #endif
 
 #if (EF10 || EF11) || EF9
@@ -541,13 +541,13 @@ public class CustomConvertersMongoTest(CustomConvertersMongoTest.CustomConverter
 #endif
 
 #if (EF10 || EF11) || EF9
-    // Fails: Other unexpected exception from query execution EF-X605
+    // Fails: Expression over a converted property, indexer or subquery not translated EF-X314
     public override Task Where_conditional_bool_with_value_conversion_is_used()
-        => SpecFails.ThrowsAsync<global::System.NotSupportedException>(() => base.Where_conditional_bool_with_value_conversion_is_used());
+        => SpecFails.TranslationFailedAsync(() => base.Where_conditional_bool_with_value_conversion_is_used());
 #elif EF8
-    // Fails: Other unexpected exception from query execution EF-X605
+    // Fails: Expression over a converted property, indexer or subquery not translated EF-X314
     public override void Where_conditional_bool_with_value_conversion_is_used()
-        => SpecFails.Throws<global::System.NotSupportedException>(() => base.Where_conditional_bool_with_value_conversion_is_used());
+        => SpecFails.TranslationFailed(() => base.Where_conditional_bool_with_value_conversion_is_used());
 #endif
 
 #if (EF10 || EF11) || EF9
@@ -575,7 +575,7 @@ public class CustomConvertersMongoTest(CustomConvertersMongoTest.CustomConverter
         public override async LifetimeTask InitializeAsync()
         {
             TestServer = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(TestServer, pinDefaultQueryProvider: true);
+            _testStoreFactory = new MongoTestStoreFactory(TestServer);
 
             await base.InitializeAsync();
         }

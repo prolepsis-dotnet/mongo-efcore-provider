@@ -150,8 +150,8 @@ public class AdHocQueryFiltersQueryMongoTest : AdHocQueryFiltersQueryTestBase
 
     public override async Task Self_reference_in_query_filter_works()
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Self_reference_in_query_filter_works(), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Self_reference_in_query_filter_works());
     }
 
     public override async Task Invoke_inside_query_filter_gets_correctly_evaluated_during_translation()
@@ -168,8 +168,8 @@ public class AdHocQueryFiltersQueryMongoTest : AdHocQueryFiltersQueryTestBase
 #if (EF10 || EF11)
     public override async Task IsDeleted_query_filter_with_conversion_to_int_works(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.IsDeleted_query_filter_with_conversion_to_int_works(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.IsDeleted_query_filter_with_conversion_to_int_works(async));
     }
 #endif
 
@@ -254,7 +254,7 @@ public class AdHocQueryFiltersQueryMongoTest : AdHocQueryFiltersQueryTestBase
     public override async LifetimeTask InitializeAsync()
     {
         var server = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-        _testStoreFactory = new MongoTestStoreFactory(server, pinDefaultQueryProvider: true);
+        _testStoreFactory = new MongoTestStoreFactory(server);
 
         await base.InitializeAsync();
     }

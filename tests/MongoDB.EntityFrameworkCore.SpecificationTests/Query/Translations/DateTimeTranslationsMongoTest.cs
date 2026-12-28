@@ -23,9 +23,9 @@ using Microsoft.EntityFrameworkCore.Query.Translations.Temporal;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 namespace MongoDB.EntityFrameworkCore.SpecificationTests.Query.Translations;
 
-public class DateTimeTranslationsMongoTest : DateTimeTranslationsTestBase<MongoPinnedBasicTypesQueryFixture>
+public class DateTimeTranslationsMongoTest : DateTimeTranslationsTestBase<MongoBasicTypesQueryFixture>
 {
-    public DateTimeTranslationsMongoTest(MongoPinnedBasicTypesQueryFixture fixture)
+    public DateTimeTranslationsMongoTest(MongoBasicTypesQueryFixture fixture)
         : base(fixture)
         => Fixture.TestMqlLoggerFactory.Clear();
 
@@ -188,9 +188,9 @@ BasicTypesEntities.{ "$match" : { "$expr" : { "$ne" : ["$$NOW", { "$literal" : {
     """);
     }
 
-    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated by the driver EF-X321
+    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated EF-X321
     public override Task subtract_and_TotalDays()
-        => SpecFails.Async<global::MongoDB.Driver.Linq.ExpressionNotSupportedException>(() => base.subtract_and_TotalDays(), "Expression not supported: (b.DateTime -");
+        => SpecFails.TranslationFailedAsync(() => base.subtract_and_TotalDays());
     // </generated>
 
     private void AssertMql(params string[] expected)
