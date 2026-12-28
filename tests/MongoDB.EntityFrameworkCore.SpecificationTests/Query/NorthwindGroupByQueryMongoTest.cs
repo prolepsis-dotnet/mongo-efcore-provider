@@ -97,8 +97,7 @@ Orders.{ "$sort" : { "_id" : 1 } }, { "$group" : { "_id" : "$CustomerID", "_v" :
     public override async Task GroupBy_ValueTuple_projection_joined_on_tuple_member(bool async)
     {
         // Fails: GroupBy with entire-entity/grouping-element projections is not supported. https://github.com/prolepsis-dotnet/mongo-efcore-provider/issues/16
-        // It throws while the join is built, instead of refusing the query.
-        await SpecFails.ThrowsAsync<ArgumentException>(() => base.GroupBy_ValueTuple_projection_joined_on_tuple_member(async));
+        await SpecFails.TranslationFailedAsync(() => base.GroupBy_ValueTuple_projection_joined_on_tuple_member(async));
     }
 
     public override async Task GroupBy_Select_Entire_Entity_Where(bool async)
