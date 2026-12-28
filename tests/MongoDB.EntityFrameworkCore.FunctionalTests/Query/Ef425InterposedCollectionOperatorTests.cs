@@ -173,14 +173,14 @@ public class Ef425InterposedCollectionOperatorTests(TemporaryDatabaseFixture dat
     }
 
     [Fact]
-    public void Interposed_DefaultIfEmpty_declines_cleanly_in_every_mode()
+    public void Interposed_DefaultIfEmpty_is_served_natively()
     {
-        var collection = Seed(nameof(Interposed_DefaultIfEmpty_declines_cleanly_in_every_mode));
+        var collection = Seed(nameof(Interposed_DefaultIfEmpty_is_served_natively));
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
 
-        AssertDeclinesCleanlyInEveryMode(
-            collection,
-            "DefaultIfEmpty",
-            q => q.Select(b => b.Posts.Select(p => p.Heading).DefaultIfEmpty().ToList()).Cast<object>());
+        // An empty collection has one item, null.
+        var headings = db.Entities.AsNoTracking().Select(b => b.Posts.Select(p => p.Heading).DefaultIfEmpty().ToList()).ToList();
+        Assert.Equal(["<null>", "a,b,b"], headings.Select(h => string.Join(",", h.Select(v => v ?? "<null>"))).Order(StringComparer.Ordinal));
     }
 
     [Fact]

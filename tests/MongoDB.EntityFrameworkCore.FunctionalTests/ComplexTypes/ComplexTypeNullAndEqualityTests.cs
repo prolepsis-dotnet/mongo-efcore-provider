@@ -610,9 +610,8 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
     }
 
     [Fact]
-    public void Optional_struct_Value_leaf_declines_cleanly()
-        // `c.OptPin.Value.Lat` has no native field resolution (a `.Value` hop); the fallback answers it.
-        => Declines(Opt(q => Names(q.Where(c => c.OptPin != null && c.OptPin.Value.Lat == 1))), "d-paris");
+    public void Optional_struct_Value_leaf()
+        => Native(Opt(q => Names(q.Where(c => c.OptPin != null && c.OptPin.Value.Lat == 1))), "d-paris");
 
     [Fact]
     public void Null_check_in_a_projection_renders_null_and_missing_alike()

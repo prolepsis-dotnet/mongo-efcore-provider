@@ -524,7 +524,8 @@ internal sealed partial class MongoExpressionTranslator
             or nameof(Enumerable.Distinct) or nameof(Enumerable.OrderBy) or nameof(Enumerable.OrderByDescending) or nameof(Enumerable.ThenBy)
             or nameof(Enumerable.ThenByDescending) or nameof(Enumerable.Order) or nameof(Enumerable.OrderDescending) or nameof(Enumerable.Concat)
             or nameof(Enumerable.Union) or nameof(Enumerable.Intersect) or nameof(Enumerable.Except) or nameof(Enumerable.Append)
-            or nameof(Enumerable.Prepend) or nameof(Enumerable.Reverse) or nameof(Enumerable.TakeLast) or nameof(Enumerable.SkipLast);
+            or nameof(Enumerable.Prepend) or nameof(Enumerable.Reverse) or nameof(Enumerable.TakeLast) or nameof(Enumerable.SkipLast)
+            or nameof(Enumerable.TakeWhile) or nameof(Enumerable.SkipWhile) or nameof(Enumerable.DefaultIfEmpty);
 
     /// <summary>
     /// An array-valued expression: a stored array, possibly inside an item of another one, or a list from the query, under any number of LINQ
@@ -656,6 +657,18 @@ internal sealed partial class MongoExpressionTranslator
             case nameof(Enumerable.Where) when TryGetElementLambda(call.Arguments[1], out var predicate):
                 return TranslateFilter(source, predicate);
 
+            // Which elements come first is only known for an array with an order.
+            case nameof(Enumerable.TakeWhile) or nameof(Enumerable.SkipWhile)
+                when source.IsOrdered && TryGetElementLambda(call.Arguments[1], out var whilePredicate):
+                return TranslateElementPredicate(source.Element, whilePredicate) is { } holds
+                    ? call.Method.Name == nameof(Enumerable.TakeWhile) ? source.TakeWhile(holds) : source.SkipWhile(holds)
+                    : null;
+
+            case nameof(Enumerable.DefaultIfEmpty) when source.Element.Serializer is not null:
+                return TranslateDefaultItem(call, source.Element) is { } defaultItem
+                    ? source.DefaultIfEmpty(MongoArrayExpression.ForItems([defaultItem], source.Element))
+                    : null;
+
             case nameof(Enumerable.Select) when TryGetElementLambda(call.Arguments[1], out var selector):
                 return TranslateMap(source, selector);
 
@@ -671,6 +684,20 @@ internal sealed partial class MongoExpressionTranslator
             default:
                 return null;
         }
+    }
+
+    // The item of DefaultIfEmpty(item), or of DefaultIfEmpty(): the default value of the elements' type.
+    private MongoExpression? TranslateDefaultItem(MethodCallExpression call, MongoArrayElementInfo element)
+    {
+        if (call.Arguments.Count == 2)
+            return TranslateListItem(call.Arguments[1], element);
+
+        if (!element.ClrType.IsValueType || element.ClrType.IsNullableValueType())
+            return new MongoConstantExpression(null, forSerialization: null);
+
+        return SerializeElement(element, Activator.CreateInstance(element.ClrType)) is { } serialized
+            ? new MongoConstantExpression(serialized, forSerialization: null)
+            : null;
     }
 
     private static bool IsAnonymousConstruction(MongoDocumentConstructionExpression construction)
@@ -1101,6 +1128,12 @@ internal sealed partial class MongoExpressionTranslator
             : SerializeElement(element, constant) is { } serialized ? new MongoConstantExpression(serialized, forSerialization: null)
             : null;
     }
+
+    /// <summary>A constant or parameter in the form that a computed value of <paramref name="type"/> has on the server.</summary>
+    internal static MongoExpression? TranslateComputedItem(Expression item, Type type)
+        => HasNonIdentityConvert(item, type) || TranslateValue(Unwrap(item), forSerialization: null) is not { } value ? null
+            : value is MongoConstantExpression { Value: null } ? value
+            : TranslateElementValue(value, ForComputed(type));
 
     private static BsonValue? SerializeElement(MongoArrayElementInfo element, object? value)
     {

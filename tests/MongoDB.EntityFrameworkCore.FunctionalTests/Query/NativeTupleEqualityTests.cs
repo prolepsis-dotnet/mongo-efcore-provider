@@ -135,11 +135,11 @@ public class NativeTupleEqualityTests(TemporaryDatabaseFixture database) : IClas
     }
 
     [Fact]
-    public void Guid_element_against_computed_counterpart_declines_cleanly()
+    public void Guid_element_against_computed_counterpart()
     {
         var g = G1;
-        var collection = Seed(nameof(Guid_element_against_computed_counterpart_declines_cleanly));
-        var result = NativeModeAssert.DeclinesCleanly(mode =>
+        var collection = Seed(nameof(Guid_element_against_computed_counterpart));
+        var result = NativeModeAssert.NativeAndParity(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.AsNoTracking()

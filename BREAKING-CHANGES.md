@@ -8,6 +8,66 @@ In order to evolve the provider as we introduce new features, we will be using t
 
 These changes are not in a released version yet. They apply to every query provider, unless an entry says otherwise.
 
+### `DateTimeOffset.UtcDateTime` is compared with a `DateTime` of unspecified kind as UTC
+
+#### Old behavior
+
+A `DateTime` whose `Kind` is `Unspecified` was taken as local time, so the result depended on the time zone of the machine:
+
+```csharp
+db.Events.Where(e => e.At.UtcDateTime == new DateTime(2024, 7, 15, 18, 30, 0)); // 16:30 UTC on a machine at UTC+2
+```
+
+#### New behavior
+
+It is taken as UTC, which is what .NET does: it compares the two values without looking at their kinds. A value of kind `Local` is still converted to UTC.
+
+#### Why
+
+The previous result was wrong on every machine whose local time is not UTC.
+
+#### Mitigations
+
+To compare with a local time, give the value a kind: `DateTime.SpecifyKind(value, DateTimeKind.Local)`.
+
+### `EndsWith` with an empty value from the document matches
+
+#### Old behavior
+
+`Where(x => x.Name.EndsWith(x.Suffix))` did not match a document whose `Suffix` is an empty string, although `StartsWith` and `Contains` did.
+
+#### New behavior
+
+It matches, as in .NET, where every string ends with the empty string.
+
+#### Why
+
+The previous result was wrong.
+
+#### Mitigations
+
+To exclude an empty value, test for it: `x.Suffix != "" && x.Name.EndsWith(x.Suffix)`.
+
+### A count by a converted `bool`, and `|` and `&` over `bool?`, answer as in .NET
+
+#### Old behavior
+
+- A `bool` with a value converter, such as `HasConversion<string>()`, counted as true whatever its value, because the stored text is not empty: `x.Items.Count(i => i.Done)` counted every item, and `x.Items.Count(i => !i.Done)` none.
+- `|` and `&` over `bool?` read a `null` as `false`: `(x.A | x.B) == false` was true for `null` and `false`.
+
+#### New behavior
+
+- The stored value is compared with what the converter stores for `true`.
+- The result is `null` if one side is `null` and the other doesn't decide it, so `null | false` is neither `true` nor `false`, and `null | true` is `true`.
+
+#### Why
+
+The previous results were wrong.
+
+#### Mitigations
+
+To read a `null` as `false`, say so: `((x.A ?? false) | (x.B ?? false)) == false`.
+
 ### Ordering a `TimeSpan` stored as text is now refused
 
 #### Old behavior

@@ -123,9 +123,9 @@ internal static class NativeCardinalityBinder
     }
 
     /// <summary>
-    /// Binds a terminal <c>source.Contains(item)</c> as <c>source.Any(x =&gt; x == item)</c>: over a bare scalar-field <c>Select</c> as an equality
-    /// <c>$match</c> on that field, or over a whole-entity source via ordinary entity-equality translation. <see langword="false"/> for any
-    /// other shape (computed or joined projection, client-wrapped shaper).
+    /// Binds a terminal <c>source.Contains(item)</c> as <c>source.Any(x =&gt; x == item)</c>: over a bare scalar <c>Select</c> as an equality
+    /// <c>$match</c> on that field or computed value, or over a whole-entity source via ordinary entity-equality translation. <see langword="false"/> for any
+    /// other shape (joined projection, client-wrapped shaper).
     /// </summary>
     internal static bool TryBindContains(MongoQueryExpression mongoQ, Expression sourceShaper, Expression item)
     {
@@ -148,19 +148,34 @@ internal static class NativeCardinalityBinder
 
             // Joins.Count == 0: a joined field would be matched in PipelineOps, BEFORE its $lookup. An ARRAY-typed field is excluded too: a {field: value}
             // match also matches element-wise (`Select(r => r.Tags).Contains(null)` would match a Tags array CONTAINING a null), whereas LINQ compares whole arrays.
-            if (mongoQ.Joins.Count != 0
-                || bareSource.Expression is not MongoFieldExpression field
-                || IsArrayTyped(field.Property.ClrType)
-                || !TryTranslateContainsItem(item, field.Property, out var itemNode))
+            if (mongoQ.Joins.Count != 0 || IsArrayTyped(sourceShaper.Type))
+                return false;
+
+            var source = bareSource.Expression;
+            MongoExpression? itemNode;
+            if (source is MongoFieldExpression field)
+            {
+                if (IsArrayTyped(field.Property.ClrType) || !TryTranslateContainsItem(item, field.Property, out itemNode))
+                    return false;
+            }
+            // `Select(r => r.Name + "!").Contains("b!")`: the value is computed again in the $match, ahead of the $project.
+            else if (select.Grouping != null || select.HasTerminalOperator
+                     || !MongoExpressionTranslator.IsComputedElement(source, sourceShaper.Type)
+                     || ReadsDateTimeOffset(source)
+                     || MongoExpressionTranslator.TranslateComputedItem(item, sourceShaper.Type) is not { } computedItem)
             {
                 return false;
+            }
+            else
+            {
+                itemNode = computedItem;
             }
 
             if (!TryBindAggregate(mongoQ, MongoAggregateOperator.Any, selector: null, predicate: null, typeof(bool)))
                 return false;
 
             // Committed only after TryBindAggregate succeeded (no mutate-then-decline); appends at the TAIL, so an earlier Take/Skip still runs first.
-            select.AddPredicateConjunct(new MongoBinaryExpression(MongoBinaryOperator.Equal, field, itemNode));
+            select.AddPredicateConjunct(new MongoBinaryExpression(MongoBinaryOperator.Equal, source, itemNode));
             return true;
         }
 
@@ -229,6 +244,16 @@ internal static class NativeCardinalityBinder
         select.AddPredicateConjunct(isItem);
         return true;
     }
+
+    // `Select(x => x.Sent.UtcDateTime).Contains(value)`: no time zone applies to the date, and the value would be sent as local time.
+    private static bool ReadsDateTimeOffset(MongoExpression source)
+        => source.AnyNode(n => n switch
+        {
+            MongoFieldExpression field => field.Property.ClrType.UnwrapNullableType() == typeof(DateTimeOffset),
+            MongoElementRefExpression { ValueProperty: { } property } => property.ClrType.UnwrapNullableType() == typeof(DateTimeOffset),
+            MongoDateTimeOffsetLocalExpression => true,
+            _ => false
+        });
 
     private static bool IsArrayTyped(Type type)
         => type != typeof(string) && type != typeof(byte[]) && typeof(System.Collections.IEnumerable).IsAssignableFrom(type);

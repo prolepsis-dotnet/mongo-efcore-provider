@@ -138,8 +138,8 @@ public class ComplexCollectionStringContainsTests(TemporaryDatabaseFixture datab
     public void Query_with_a_string_Contains_of_an_element_member()
     {
         // C#: r-full's Oslo and r-two's Bergen/Oslo are substrings of "Oslo-Bergen"; r-null's null element reads City null.
-        // Native declines the shape; the driver's $indexOfCP over the null element's MISSING City is a server error (loud,
-        // never wrong rows), in Native (fallback) and DriverLinq. RED (5547cfa2): Native refused it as "a membership test of
+        // Native guards the null City; the driver's $indexOfCP over the null element's MISSING City is a server error (loud,
+        // never wrong rows). RED (5547cfa2): Native refused it as "a membership test of
         // a member value in a local collection" (the same string-is-a-list misclassification as the bulk allow-list).
         var hay = "Oslo-Bergen";
         var (collection, _) = Seed(nameof(Query_with_a_string_Contains_of_an_element_member));
@@ -149,7 +149,7 @@ public class ComplexCollectionStringContainsTests(TemporaryDatabaseFixture datab
             return [.. db.Entities.Where(r => r.Stops.Any(s => hay.Contains(s.City))).Select(r => r.Name).ToList().Order(StringComparer.Ordinal)];
         }
 
-        CompositionAssert.PerMode(Run, [], CompositionAssert.NotNative, CompositionAssert.Throws<MongoDB.Driver.MongoCommandException>("$indexOfCP requires a string as the second argument"),
+        CompositionAssert.PerMode(Run, ["r-full", "r-two"], CompositionAssert.Serves, CompositionAssert.Serves,
             CompositionAssert.Throws<MongoDB.Driver.MongoCommandException>("$indexOfCP requires a string as the second argument"));
     }
 }

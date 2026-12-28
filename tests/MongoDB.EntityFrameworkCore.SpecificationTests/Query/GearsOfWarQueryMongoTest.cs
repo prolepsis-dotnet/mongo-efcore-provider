@@ -5365,7 +5365,7 @@ Weapons.{ "$match" : { "AmmunitionType" : { "$in" : [1] } } }
 
         AssertMql(
             """
-Missions.{ "$match" : { "Rating" : null } }
+Missions.{ "$match" : { "Rating" : { "$eq" : null } } }
 """);
     }
 

@@ -301,7 +301,6 @@ These entries appear in `// Fails:` comments without an `EF-` or `CSHARP-` refer
 | EF-X806 | `Convert.ToInt16`/`ToInt32`/`ToInt64` are not supported |
 | EF-X807 | `Convert.ToString` is not supported |
 | EF-X808 | `DateTime.Compare`/`CompareTo` against an Unspecified-Kind DateTime returns different rows than client evaluation (local-time shift; depends on the machine time zone) |
-| EF-X809 | Boolean `^` (Xor over boolean) is not supported: MongoDB has no boolean `$xor` operator |
 | EF-X810 | `<<` (left shift) is not supported by the driver |
 | EF-X811 | `>>` (right shift) is not supported by the driver |
 | EF-X812 | **Resolved** (#214). Formerly: **Wrong results.** EF11 `Primitive_collection_in_query` (`array.Count(a => a.Equals(value)) == 2`) silently matches no document for TimeSpan, SByte, UShort, Char, Decimal, DateTimeOffset, UInt, Float, ULong and byte[] element types (int, long, short, string, bool, double, DateTime and the enum pass) |
