@@ -398,8 +398,8 @@ public class MongoDatabaseCreator(
 
         foreach (var entityType in designTimeModel.Model.GetEntityTypes().Where(e => e.IsDocumentRoot()))
         {
-            // Don't try to access Atlas-specific features unless an search or vector index is defined.
-            if (!HasAtlasIndexes(entityType))
+            // Don't try to access Atlas-specific features unless such an index is defined.
+            if (!HasAtlasIndexes(entityType, forVectors))
             {
                 continue;
             }
@@ -430,21 +430,20 @@ public class MongoDatabaseCreator(
         }
     }
 
-    private static bool HasAtlasIndexes(IEntityType entityType)
+    // Only the kind asked for: a server without Atlas Search can't even list the indexes, so a caller that turned off one kind must not get
+    // an error for the other, which the model does not have.
+    private static bool HasAtlasIndexes(IEntityType entityType, bool forVectors)
     {
-        if (entityType.GetSearchIndexDefinitions().Count > 0)
-        {
-            return true;
-        }
-
-        if (entityType.GetIndexes().Any(i => i.GetVectorIndexOptions().HasValue))
+        if (forVectors
+                ? entityType.GetIndexes().Any(i => i.GetVectorIndexOptions().HasValue)
+                : entityType.GetSearchIndexDefinitions().Count > 0)
         {
             return true;
         }
 
         foreach (var ownedEntityType in entityType.Model.GetEntityTypes().Where(o => o.FindDeclaredOwnership()?.PrincipalEntityType == entityType))
         {
-            if (HasAtlasIndexes(ownedEntityType))
+            if (HasAtlasIndexes(ownedEntityType, forVectors))
             {
                 return true;
             }
@@ -493,8 +492,8 @@ public class MongoDatabaseCreator(
 
     private void WaitForAtlasIndexes(TimeSpan? timeout, bool forVectors)
     {
-        // Don't try to access Atlas-specific features unless an Atlas vector index is defined.
-        if (designTimeModel.Model.GetEntityTypes().All(e => !HasAtlasIndexes(e)))
+        // Don't try to access Atlas-specific features unless such an index is defined.
+        if (designTimeModel.Model.GetEntityTypes().All(e => !HasAtlasIndexes(e, forVectors)))
         {
             return;
         }
@@ -641,8 +640,8 @@ public class MongoDatabaseCreator(
 
         foreach (var entityType in designTimeModel.Model.GetEntityTypes().Where(e => e.IsDocumentRoot()))
         {
-            // Don't try to access Atlas-specific features unless an Atlas vector index is defined.
-            if (!HasAtlasIndexes(entityType))
+            // Don't try to access Atlas-specific features unless such an index is defined.
+            if (!HasAtlasIndexes(entityType, forVectors))
             {
                 continue;
             }
@@ -683,8 +682,8 @@ public class MongoDatabaseCreator(
 
     private async Task WaitForAtlasIndexesAsync(TimeSpan? timeout, bool forVectors, CancellationToken cancellationToken)
     {
-        // Don't try to access Atlas-specific features unless an Atlas vector index is defined.
-        if (designTimeModel.Model.GetEntityTypes().All(e => !HasAtlasIndexes(e)))
+        // Don't try to access Atlas-specific features unless such an index is defined.
+        if (designTimeModel.Model.GetEntityTypes().All(e => !HasAtlasIndexes(e, forVectors)))
         {
             return;
         }
