@@ -295,6 +295,13 @@ internal sealed class MongoSelectDefinition
 
     internal bool HasPostJoinDistinct => _postJoinOps.Exists(o => o is MongoDistinctOp);
 
+    /// <summary>
+    /// Whether a <c>Distinct</c> over the outer entity of a join removes the joined document from the rows (<see cref="MongoDistinctOp.ExcludeField"/>).
+    /// The shaper then can't tell from the row whether the join matched.
+    /// </summary>
+    internal bool IsRemovedByDistinct(LookupExpression lookup)
+        => _postJoinOps.Exists(o => o is MongoDistinctOp { ExcludeField: { } field } && field == lookup.As);
+
     /// <summary><see langword="true"/> when any <c>$sort</c> op is present (declines the bare-value shape over a chained join in the queryable translator; the select lowerer relies on pre-group ops being safe ahead of a keyed $group).</summary>
     internal bool HasOrdering => _pipelineOps.Exists(o => o is MongoSortOp);
 
