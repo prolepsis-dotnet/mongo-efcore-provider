@@ -178,13 +178,6 @@ Orders.{ "$project" : { "_v" : { "$cond" : { "if" : { "$cond" : { "if" : { "$eq"
 
     public override async Task Projection_when_arithmetic_expression_precedence(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Truncation resulted in data loss EF-X004
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Projection_when_arithmetic_expression_precedence(async), typeof(FormatException));
-            return;
-        }
-
         // Integer division must wrap $divide in $trunc; a raw double fails to deserialize into the int property.
         await base.Projection_when_arithmetic_expression_precedence(async);
 
@@ -281,13 +274,6 @@ Employees.{ "$match" : { "_id" : { "$eq" : 1 } } }, { "$project" : { "_ctorArg0"
 
     public override async Task Select_bool_closure_with_order_parameter_with_cast_to_nullable(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Unknown reasons EF-X009
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Select_bool_closure_with_order_parameter_with_cast_to_nullable(async), typeof(MongoCommandException));
-            return;
-        }
-
         // The bare constant/parameter leaf needs a $literal wrap; a naked boolean projection value is a server
         // error.
         await base.Select_bool_closure_with_order_parameter_with_cast_to_nullable(async);
@@ -448,13 +434,6 @@ Customers.{ "$match" : { "City" : { "$eq" : "London" } } }, { "$sort" : { "_id" 
 
     public override async Task Select_nested_collection_multi_level2(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Subquery selection EF-X001
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Select_nested_collection_multi_level2(async));
-            return;
-        }
-
         await base.Select_nested_collection_multi_level2(async);
 
         AssertMql(
@@ -999,23 +978,14 @@ Orders.{ "$project" : { "One" : "$CustomerID", "Two" : { "$cond" : { "if" : { "$
     public override async Task Multiple_select_many_with_predicate(bool async)
     {
         // Fails: Subquery selection EF-X001 — a filtered two-level nested reference SelectMany with a
-        // whole-outer `select c` result. Declines as a projection of a whole entity from a SelectMany; the lenient helper
-        // still fails on any wrong-data assertion.
-        await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
-            () => base.Multiple_select_many_with_predicate(async), typeof(NotSupportedException));
+        // whole-outer `select c` result. Declines as a projection of a whole entity from a SelectMany.
+        await SpecFails.ThrowsAsync<NotSupportedException>(() => base.Multiple_select_many_with_predicate(async));
 
         AssertMql();
     }
 
     public override async Task SelectMany_without_result_selector_naked_collection_navigation(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Subquery selection EF-X001
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.SelectMany_without_result_selector_naked_collection_navigation(async));
-            return;
-        }
-
         // A bare reference SelectMany goes native ($lookup + inner $unwind + $replaceRoot) because Order has
         // no eager-loaded navigations in this fixture (IsWholeElementRepresentable).
         await base.SelectMany_without_result_selector_naked_collection_navigation(async);
@@ -1092,15 +1062,6 @@ Orders.{ "$project" : { "One" : "$CustomerID", "Two" : { "$cond" : { "if" : { "$
 
     public override async Task FirstOrDefault_over_empty_collection_of_value_type_returns_correct_results(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Subquery selection EF-X001
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.FirstOrDefault_over_empty_collection_of_value_type_returns_correct_results(async));
-            return;
-        }
-
-        // Must go native end to end: the correlated-reducer projection leaf has no driver-LINQ oracle, so the
-        // Equals(...) Where clause has to translate natively too.
         await base.FirstOrDefault_over_empty_collection_of_value_type_returns_correct_results(async);
 
         AssertMql(
@@ -1245,13 +1206,6 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
 
     public override async Task ToList_Count_in_projection_works(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: mixed entity-and-count projection (new { c, c.Orders.ToList().Count() }) is the mixed path
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.ToList_Count_in_projection_works(async), "The property 'Customer.Count' could not be found");
-            return;
-        }
-
         // Mixed entity-and-count projection: the root entity emits as {"c": "$$ROOT"} beside the
         // $lookup-backed count.
         await base.ToList_Count_in_projection_works(async);
@@ -1324,14 +1278,6 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
 
     public override async Task Project_keyless_entity_FirstOrDefault_without_orderby(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails under DriverLinq: the subquery over a second DbSet is only supported by the native translator EF-X915
-            await SpecFails.ThrowsAsync<InvalidOperationException>(
-                () => base.Project_keyless_entity_FirstOrDefault_without_orderby(async), "Unsupported cross-DbSet query");
-            return;
-        }
-
         await base.Project_keyless_entity_FirstOrDefault_without_orderby(async);
 
         AssertMql(
@@ -1362,13 +1308,6 @@ Employees.{ "$sort" : { "_id" : 1 } }
 
     public override async Task Reverse_after_multiple_orderbys(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Reverse not supported CSHARP-5836
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Reverse_after_multiple_orderbys(async));
-            return;
-        }
-
         // Reverse over an explicit trailing sort is native (flips the sort); the driver doesn't support Reverse.
         await base.Reverse_after_multiple_orderbys(async);
 
@@ -1380,13 +1319,6 @@ Employees.{ "$sort" : { "_id" : 1 } }, { "$project" : { "_id" : "$_id" } }
 
     public override async Task Reverse_after_orderby_thenby(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Reverse not supported CSHARP-5836
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Reverse_after_orderby_thenby(async));
-            return;
-        }
-
         // Reverse over an explicit trailing sort is native (flips the sort); the driver doesn't support Reverse.
         await base.Reverse_after_orderby_thenby(async);
 
@@ -1398,13 +1330,6 @@ Employees.{ "$sort" : { "_id" : -1, "City" : 1 } }, { "$project" : { "_id" : "$_
 
     public override async Task Reverse_in_subquery_via_pushdown(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Reverse not supported CSHARP-5836
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Reverse_in_subquery_via_pushdown(async));
-            return;
-        }
-
         // Native whole-entity Distinct() keeps the chain off the driver pushdown, which rejects Reverse.
         await base.Reverse_in_subquery_via_pushdown(async);
 
@@ -1420,28 +1345,11 @@ Employees.{ "$sort" : { "_id" : -1, "City" : 1 } }, { "$project" : { "_id" : "$_
         await AssertTranslationFailed(() =>
             base.Reverse_after_orderBy_and_take(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Employees.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task Reverse_in_join_outer(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Reverse not supported by driver CSHARP-5836
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Reverse_in_join_outer(async));
-            return;
-        }
-
         await base.Reverse_in_join_outer(async);
 
         AssertMql(
@@ -1452,13 +1360,6 @@ Customers.{ "$sort" : { "City" : 1, "_id" : -1 } }, { "$lookup" : { "from" : "Or
 
     public override async Task Reverse_in_join_outer_with_take(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Reverse not supported by driver CSHARP-5836
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Reverse_in_join_outer_with_take(async));
-            return;
-        }
-
         await base.Reverse_in_join_outer_with_take(async);
 
         AssertMql(
@@ -1486,17 +1387,7 @@ Customers.{ "$sort" : { "_id" : 1 } }, { "$lookup" : { "from" : "Orders", "local
         await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
             () => base.Reverse_in_join_inner_with_skip(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Customers.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task Reverse_in_SelectMany(bool async)
@@ -1634,12 +1525,6 @@ Customers.{ "$sort" : { "_id" : 1 } }, { "$skip" : 7 }, { "$project" : { "Aggreg
 
     public override async Task Projection_Distinct_projection_preserves_columns_used_for_distinct_in_subquery(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Projection_Distinct_projection_preserves_columns_used_for_distinct_in_subquery(async));
-            return;
-        }
-
         await base.Projection_Distinct_projection_preserves_columns_used_for_distinct_in_subquery(async);
 
         AssertMql(
@@ -1971,17 +1856,7 @@ Customers.{ "$project" : { "_c" : { "$literal" : true }, "_id" : 0 } }
         await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
             () => base.Select_bool_closure_with_order_by_property_with_cast_to_nullable(async), typeof(MongoCommandException));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Customers.{ "$project" : { "_id" : 0, "_document" : "$$ROOT", "_key1" : false } }, { "$sort" : { "_key1" : 1 } }, { "$replaceRoot" : { "newRoot" : "$_document" } }, { "$project" : { "_v" : { "$literal" : { "f" : false } }, "_id" : 0 } }
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task Reverse_without_explicit_ordering(bool async)
@@ -1990,17 +1865,7 @@ Customers.{ "$project" : { "_c" : { "$literal" : true }, "_id" : 0 } }
         await AssertTranslationFailed(() =>
             base.Reverse_without_explicit_ordering(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Employees.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task List_of_list_of_anonymous_type(bool async)

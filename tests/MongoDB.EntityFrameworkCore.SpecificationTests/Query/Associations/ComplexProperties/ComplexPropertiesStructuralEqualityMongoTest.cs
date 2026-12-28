@@ -93,19 +93,8 @@ RootEntity.?
 
     public override async Task Associate_with_parameter_null()
     {
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            // NativeOnly: the shape is not natively representable, so the driver-LINQ fallback it needs is refused.
-            await AssertTranslationFailed(() => base.Associate_with_parameter_null());
-            return;
-        }
-
-        await base.Associate_with_parameter_null();
-
-        AssertMql(
-"""
-RootEntity.?
-""");
+        // Fails: A complex property compared with a null parameter is not translated #183
+        await AssertTranslationFailed(() => base.Associate_with_parameter_null());
     }
 
     public override async Task Nested_associate_with_inline_null()

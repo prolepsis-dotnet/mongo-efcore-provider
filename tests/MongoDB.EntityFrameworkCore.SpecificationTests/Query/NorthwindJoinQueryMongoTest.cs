@@ -193,17 +193,7 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
         await AssertTranslationFailed(() =>
             base.Join_customers_orders_with_subquery_with_take(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-Customers.
-""");
-        }
+        AssertMql();
     }
 
     public override async Task Join_customers_orders_with_subquery_anonymous_property_method(bool async)
@@ -222,28 +212,11 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
         await AssertTranslationFailed(() =>
             base.Join_customers_orders_with_subquery_anonymous_property_method_with_take(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-Customers.
-""");
-        }
+        AssertMql();
     }
 
     public override async Task Join_customers_orders_with_subquery_predicate(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Join/GroupJoin inner sub-query (filtered/ordered) not supported EF-X022
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Join_customers_orders_with_subquery_predicate(async));
-            return;
-        }
-
         await base.Join_customers_orders_with_subquery_predicate(async);
 
         AssertMql(
@@ -258,17 +231,7 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
         await AssertTranslationFailed(() =>
             base.Join_customers_orders_with_subquery_predicate_with_take(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-Customers.
-""");
-        }
+        AssertMql();
     }
 
     public override async Task Join_composite_key(bool async)
@@ -288,17 +251,7 @@ Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^F", "o
         await AssertTranslationFailed(() =>
             base.Join_complex_condition(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-Customers.
-""");
-        }
+        AssertMql();
     }
 
     public override async Task Join_same_collection_multiple(bool async)
@@ -366,17 +319,7 @@ Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^F", "o
         await AssertTranslationFailed(() =>
             base.GroupJoin_simple_subquery(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-Customers.
-""");
-        }
+        AssertMql();
     }
 
     public override async Task GroupJoin_as_final_operator(bool async)
@@ -434,13 +377,6 @@ Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^F", "o
 
     public override async Task GroupJoin_DefaultIfEmpty2(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: GroupJoin shape not translated on EF8/EF9 EF-X016; on EF10 the flattened
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.GroupJoin_DefaultIfEmpty2(async));
-            return;
-        }
-
         // The filtered inner side is carried in the $lookup sub-pipeline; the base test checks the rows.
         await base.GroupJoin_DefaultIfEmpty2(async);
 
@@ -512,13 +448,6 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
 
     public override async Task GroupJoin_SelectMany_subquery_with_filter(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Join/GroupJoin inner sub-query (filtered/ordered) not supported EF-X022
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.GroupJoin_SelectMany_subquery_with_filter(async));
-            return;
-        }
-
         // The filtered inner side is carried in the $lookup sub-pipeline; the base test checks the rows.
         await base.GroupJoin_SelectMany_subquery_with_filter(async);
 
@@ -539,13 +468,6 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
 
     public override async Task GroupJoin_SelectMany_subquery_with_filter_and_DefaultIfEmpty(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Subquery selection EF-X001; on EF10 the join inner is a filtered sub-query EF-X022
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.GroupJoin_SelectMany_subquery_with_filter_and_DefaultIfEmpty(async));
-            return;
-        }
-
         // The filtered inner side is carried in the $lookup sub-pipeline; the base test checks the rows.
         await base.GroupJoin_SelectMany_subquery_with_filter_and_DefaultIfEmpty(async);
 
@@ -569,17 +491,7 @@ Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^F", "o
         await AssertTranslationFailed(() =>
             base.GroupJoin_Subquery_with_Take_Then_SelectMany_Where(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-Customers.
-""");
-        }
+        AssertMql();
     }
 
     public override async Task Inner_join_with_tautology_predicate_converts_to_cross_join(bool async)
@@ -591,17 +503,7 @@ Customers.
         await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
             () => base.Inner_join_with_tautology_predicate_converts_to_cross_join(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Customers.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task Left_join_with_tautology_predicate_doesnt_convert_to_cross_join(bool async)
@@ -613,22 +515,9 @@ Customers.
             () => base.Left_join_with_tautology_predicate_doesnt_convert_to_cross_join(async));
 
 #if EF8 || EF9
-        AssertMqlLoggedByFallback(
-    """
-            Customers.
-            """);
+        AssertMql();
 #else
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Customers.
-            """);
-        }
+        AssertMql();
 #endif
     }
 
@@ -809,17 +698,7 @@ Customers.{ "$lookup" : { "from" : "Employees", "localField" : "City", "foreignF
         await AssertTranslationFailed(() =>
             base.GroupJoin_customers_employees_subquery_shadow_take(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-Customers.
-""");
-        }
+        AssertMql();
     }
 
     public override async Task GroupJoin_projection(bool async)
@@ -855,10 +734,6 @@ Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^F", "o
     }
 
 #endif
-
-    // A translation refusal logs MQL only when the driver-LINQ fallback attempts the query first; NativeOnly refuses before that.
-    private void AssertMqlLoggedByFallback(params string[] expected)
-        => AssertMql(MongoSpecTestHelpers.IsNativeOnly ? [] : expected);
 
     private void AssertMql(params string[] expected)
         => Fixture.TestMqlLoggerFactory.AssertBaseline(expected);

@@ -169,13 +169,6 @@ Orders.{ "$match" : { "OrderDate" : { "$lte" : { "$date" : "1998-05-04T00:00:00Z
 #if EF9
     public override async Task String_StartsWith_with_StringComparison_Ordinal(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: StartsWith/Contains/EndsWith Ordinal/OrdinalIgnoreCase issue EF-243
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.String_StartsWith_with_StringComparison_Ordinal(async));
-            return;
-        }
-
         await base.String_StartsWith_with_StringComparison_Ordinal(async);
 
         AssertMql(
@@ -186,13 +179,6 @@ Customers.{ "$match" : { "CompanyName" : { "$regularExpression" : { "pattern" : 
 
     public override async Task String_StartsWith_with_StringComparison_OrdinalIgnoreCase(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: StartsWith/Contains/EndsWith Ordinal/OrdinalIgnoreCase issue EF-243
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.String_StartsWith_with_StringComparison_OrdinalIgnoreCase(async));
-            return;
-        }
-
         await base.String_StartsWith_with_StringComparison_OrdinalIgnoreCase(async);
 
         AssertMql(
@@ -215,20 +201,7 @@ Customers.{ "$match" : { "CompanyName" : { "$regularExpression" : { "pattern" : 
         await AssertTranslationFailed(() =>
             AssertQuery(async, ss => ss.Set<Customer>().Where(c => c.ContactName.StartsWith("M", StringComparison.InvariantCultureIgnoreCase))));
 
-        // The two Invariant refusals log MQL only when driver-LINQ attempts them (not under NativeOnly).
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql(
-                """
-Customers.{ "$match" : { "CompanyName" : { "$regularExpression" : { "pattern" : "^Qu", "options" : "s" } } } }
-""",
-                //
-                """
-Customers.{ "$match" : { "ContactName" : { "$regularExpression" : { "pattern" : "^m", "options" : "is" } } } }
-""");
-            return;
-        }
-
+        // The two Invariant comparisons are refused, so they log no MQL.
         AssertMql(
             """
 Customers.{ "$match" : { "CompanyName" : { "$regularExpression" : { "pattern" : "^Qu", "options" : "s" } } } }
@@ -236,14 +209,6 @@ Customers.{ "$match" : { "CompanyName" : { "$regularExpression" : { "pattern" : 
             //
             """
 Customers.{ "$match" : { "ContactName" : { "$regularExpression" : { "pattern" : "^m", "options" : "is" } } } }
-""",
-            //
-            """
-Customers.
-""",
-            //
-            """
-Customers.
 """);
     }
 
@@ -334,35 +299,14 @@ Customers.{ "$match" : { "ContactName" : { "$regularExpression" : { "pattern" : 
         await AssertTranslationFailed(() =>
             AssertQuery(async, ss => ss.Set<Customer>().Where(c => c.ContactName.EndsWith("M", StringComparison.InvariantCultureIgnoreCase))));
 
-        // The two Invariant refusals log MQL only when driver-LINQ attempts them (not under NativeOnly).
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql(
-                """
-Customers.{ "$match" : { "ContactName" : { "$regularExpression" : { "pattern" : "e\\z", "options" : "s" } } } }
-""",
-                //
-                """
-Customers.{ "$match" : { "ContactName" : { "$regularExpression" : { "pattern" : "m\\z", "options" : "is" } } } }
-""");
-            return;
-        }
-
+        // The two Invariant comparisons are refused, so they log no MQL.
         AssertMql(
             """
-Customers.{ "$match" : { "ContactName" : { "$regularExpression" : { "pattern" : "e$", "options" : "s" } } } }
+Customers.{ "$match" : { "ContactName" : { "$regularExpression" : { "pattern" : "e\\z", "options" : "s" } } } }
 """,
             //
             """
-Customers.{ "$match" : { "ContactName" : { "$regularExpression" : { "pattern" : "m$", "options" : "is" } } } }
-""",
-            //
-            """
-Customers.
-""",
-            //
-            """
-Customers.
+Customers.{ "$match" : { "ContactName" : { "$regularExpression" : { "pattern" : "m\\z", "options" : "is" } } } }
 """);
     }
 
@@ -427,13 +371,6 @@ Customers.{ "$match" : { "$expr" : { "$gte" : [{ "$indexOfCP" : ["$CompanyName",
 
     public override async Task String_FirstOrDefault_MethodCall(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Translate String.FirstOrDefault and String.LastOrDefault issue EF-248
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.String_FirstOrDefault_MethodCall(async), "must implement IBsonArraySerializer");
-            return;
-        }
-
         await base.String_FirstOrDefault_MethodCall(async);
 
         AssertMql(
@@ -444,13 +381,6 @@ Customers.{ "$match" : { "$expr" : { "$eq" : [{ "$cond" : { "if" : { "$eq" : [{ 
 
     public override async Task String_LastOrDefault_MethodCall(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Translate String.FirstOrDefault and String.LastOrDefault issue EF-248
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.String_LastOrDefault_MethodCall(async), "must implement IBsonArraySerializer");
-            return;
-        }
-
         await base.String_LastOrDefault_MethodCall(async);
 
         AssertMql(
@@ -474,10 +404,7 @@ Customers.{ "$match" : { "$expr" : { "$eq" : [{ "$cond" : { "if" : { "$eq" : [{ 
         // Fails: String.Join issue EF-245
         await AssertTranslationFailed(() => base.String_Join_over_non_nullable_column(async));
 
-        AssertMqlLoggedByFallback(
-            """
-            Customers.
-            """);
+        AssertMql();
     }
 
     public override async Task String_Join_over_nullable_column(bool async)
@@ -485,10 +412,7 @@ Customers.{ "$match" : { "$expr" : { "$eq" : [{ "$cond" : { "if" : { "$eq" : [{ 
         // Fails: String.Join issue EF-245
         await AssertTranslationFailed(() => base.String_Join_over_nullable_column(async));
 
-        AssertMqlLoggedByFallback(
-            """
-            Customers.
-            """);
+        AssertMql();
     }
 
     public override async Task String_Join_with_predicate(bool async)
@@ -496,10 +420,7 @@ Customers.{ "$match" : { "$expr" : { "$eq" : [{ "$cond" : { "if" : { "$eq" : [{ 
         // Fails: String.Join issue EF-245
         await AssertTranslationFailed(() => base.String_Join_with_predicate(async));
 
-        AssertMqlLoggedByFallback(
-            """
-            Customers.
-            """);
+        AssertMql();
     }
 
     public override async Task String_Join_with_ordering(bool async)
@@ -507,22 +428,12 @@ Customers.{ "$match" : { "$expr" : { "$eq" : [{ "$cond" : { "if" : { "$eq" : [{ 
         // Fails: String.Join issue EF-245
         await AssertTranslationFailed(() => base.String_Join_with_ordering(async));
 
-        AssertMqlLoggedByFallback(
-            """
-            Customers.
-            """);
+        AssertMql();
     }
 
 #if EF9
     public override async Task String_Join_non_aggregate(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: String.Join issue EF-245
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.String_Join_non_aggregate(async));
-            return;
-        }
-
         await base.String_Join_non_aggregate(async);
 
         AssertMql(
@@ -538,10 +449,7 @@ Customers.{ "$match" : { "$expr" : { "$eq" : [{ "$concat" : [{ "$ifNull" : ["$Co
         // Fails: GroupBy issue EF-149
         await AssertTranslationFailed(() => base.String_Concat(async));
 
-        AssertMqlLoggedByFallback(
-            """
-            Customers.
-            """);
+        AssertMql();
     }
 
     public override async Task String_Compare_simple_zero(bool async)
@@ -654,46 +562,32 @@ Customers.{ "$match" : { } }
 
     public override async Task String_Compare_nested(bool async)
     {
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            // string.Compare(x, x.ToUpper()) needs $toUpper, which is never emitted natively (ASCII-only; D-TOUPPER), so those two
-            // sub-queries are refused; the others run natively.
-            await AssertQuery(async, ss => ss.Set<Customer>().Where(c => string.Compare(c.CustomerID, "M" + c.CustomerID) == 0), assertEmpty: true);
-            await AssertTranslationFailed(() => AssertQuery(
-                async, ss => ss.Set<Customer>().Where(c => 0 != string.Compare(c.CustomerID, c.CustomerID.ToUpper()))));
-            await AssertQuery(async, ss => ss.Set<Customer>().Where(c => string.Compare(c.CustomerID, "ALFKI".Replace("ALF", c.CustomerID)) > 0), assertEmpty: true);
-            await AssertQuery(async, ss => ss.Set<Customer>().Where(c => string.Compare(c.CustomerID, "M" + c.CustomerID) <= 0));
-            await AssertTranslationFailed(() => AssertQuery(
-                async, ss => ss.Set<Customer>().Where(c => 1 == string.Compare(c.CustomerID, c.CustomerID.ToUpper()))));
-            await AssertQuery(async, ss => ss.Set<Customer>().Where(c => string.Compare(c.CustomerID, "ALFKI".Replace("ALF", c.CustomerID)) == -1));
-            return;
-        }
-
-        await base.String_Compare_nested(async);
+        // string.Compare(x, x.ToUpper()) needs $toUpper, which is never emitted natively (ASCII-only; #280), so those two
+        // sub-queries are refused; the others run natively.
+        await AssertQuery(async, ss => ss.Set<Customer>().Where(c => string.Compare(c.CustomerID, "M" + c.CustomerID) == 0), assertEmpty: true);
+        await AssertTranslationFailed(() => AssertQuery(
+            async, ss => ss.Set<Customer>().Where(c => 0 != string.Compare(c.CustomerID, c.CustomerID.ToUpper()))));
+        await AssertQuery(async, ss => ss.Set<Customer>().Where(c => string.Compare(c.CustomerID, "ALFKI".Replace("ALF", c.CustomerID)) > 0), assertEmpty: true);
+        await AssertQuery(async, ss => ss.Set<Customer>().Where(c => string.Compare(c.CustomerID, "M" + c.CustomerID) <= 0));
+        await AssertTranslationFailed(() => AssertQuery(
+            async, ss => ss.Set<Customer>().Where(c => 1 == string.Compare(c.CustomerID, c.CustomerID.ToUpper()))));
+        await AssertQuery(async, ss => ss.Set<Customer>().Where(c => string.Compare(c.CustomerID, "ALFKI".Replace("ALF", c.CustomerID)) == -1));
 
         AssertMql(
             """
-Customers.{ "$match" : { "$expr" : { "$eq" : [{ "$cmp" : ["$_id", { "$concat" : ["M", "$_id"] }] }, 0] } } }
+Customers.{ "$match" : { "$expr" : { "$eq" : [{ "$cmp" : ["$_id", { "$concat" : [{ "$literal" : "M" }, { "$ifNull" : ["$_id", ""] }] }] }, 0] } } }
 """,
             //
             """
-Customers.{ "$match" : { "$expr" : { "$ne" : [0, { "$cmp" : ["$_id", { "$toUpper" : "$_id" }] }] } } }
+Customers.{ "$match" : { "$expr" : { "$gt" : [{ "$cmp" : ["$_id", { "$replaceAll" : { "input" : { "$literal" : "ALFKI" }, "find" : { "$literal" : "ALF" }, "replacement" : { "$ifNull" : ["$_id", ""] } } }] }, 0] } } }
 """,
             //
             """
-Customers.{ "$match" : { "$expr" : { "$gt" : [{ "$cmp" : ["$_id", { "$replaceAll" : { "input" : "ALFKI", "find" : "ALF", "replacement" : "$_id" } }] }, 0] } } }
+Customers.{ "$match" : { "$expr" : { "$lte" : [{ "$cmp" : ["$_id", { "$concat" : [{ "$literal" : "M" }, { "$ifNull" : ["$_id", ""] }] }] }, 0] } } }
 """,
             //
             """
-Customers.{ "$match" : { "$expr" : { "$gte" : [0, { "$cmp" : ["$_id", { "$concat" : ["M", "$_id"] }] }] } } }
-""",
-            //
-            """
-Customers.{ "$match" : { "$expr" : { "$eq" : [1, { "$cmp" : ["$_id", { "$toUpper" : "$_id" }] }] } } }
-""",
-            //
-            """
-Customers.{ "$match" : { "$expr" : { "$eq" : [{ "$cmp" : ["$_id", { "$replaceAll" : { "input" : "ALFKI", "find" : "ALF", "replacement" : "$_id" } }] }, -1] } } }
+Customers.{ "$match" : { "$expr" : { "$eq" : [{ "$cmp" : ["$_id", { "$replaceAll" : { "input" : { "$literal" : "ALFKI" }, "find" : { "$literal" : "ALF" }, "replacement" : { "$ifNull" : ["$_id", ""] } } }] }, -1] } } }
 """);
     }
 
@@ -821,45 +715,31 @@ Customers.{ "$match" : { } }
 
     public override async Task String_Compare_to_nested(bool async)
     {
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            // See String_Compare_nested: the two ToUpper sub-queries are refused (D-TOUPPER).
-            await AssertQuery(async, ss => ss.Set<Customer>().Where(c => c.CustomerID.CompareTo("M" + c.CustomerID) != 0));
-            await AssertTranslationFailed(() => AssertQuery(
-                async, ss => ss.Set<Customer>().Where(c => 0 == c.CustomerID.CompareTo(c.CustomerID.ToUpper()))));
-            await AssertQuery(async, ss => ss.Set<Customer>().Where(c => c.CustomerID.CompareTo("AROUT".Replace("OUT", c.CustomerID)) > 0));
-            await AssertQuery(async, ss => ss.Set<Customer>().Where(c => c.CustomerID.CompareTo("M" + c.CustomerID) <= 0));
-            await AssertTranslationFailed(() => AssertQuery(
-                async, ss => ss.Set<Customer>().Where(c => 1 == c.CustomerID.CompareTo(c.CustomerID.ToUpper()))));
-            await AssertQuery(async, ss => ss.Set<Customer>().Where(c => c.CustomerID.CompareTo("AROUT".Replace("OUT", c.CustomerID)) == -1));
-            return;
-        }
-
-        await base.String_Compare_to_nested(async);
+        // See String_Compare_nested: the two ToUpper sub-queries are refused (#280).
+        await AssertQuery(async, ss => ss.Set<Customer>().Where(c => c.CustomerID.CompareTo("M" + c.CustomerID) != 0));
+        await AssertTranslationFailed(() => AssertQuery(
+            async, ss => ss.Set<Customer>().Where(c => 0 == c.CustomerID.CompareTo(c.CustomerID.ToUpper()))));
+        await AssertQuery(async, ss => ss.Set<Customer>().Where(c => c.CustomerID.CompareTo("AROUT".Replace("OUT", c.CustomerID)) > 0));
+        await AssertQuery(async, ss => ss.Set<Customer>().Where(c => c.CustomerID.CompareTo("M" + c.CustomerID) <= 0));
+        await AssertTranslationFailed(() => AssertQuery(
+            async, ss => ss.Set<Customer>().Where(c => 1 == c.CustomerID.CompareTo(c.CustomerID.ToUpper()))));
+        await AssertQuery(async, ss => ss.Set<Customer>().Where(c => c.CustomerID.CompareTo("AROUT".Replace("OUT", c.CustomerID)) == -1));
 
         AssertMql(
             """
-Customers.{ "$match" : { "$expr" : { "$ne" : [{ "$cmp" : ["$_id", { "$concat" : ["M", "$_id"] }] }, 0] } } }
+Customers.{ "$match" : { "$expr" : { "$ne" : [{ "$cmp" : ["$_id", { "$concat" : [{ "$literal" : "M" }, { "$ifNull" : ["$_id", ""] }] }] }, 0] } } }
 """,
             //
             """
-Customers.{ "$match" : { "$expr" : { "$eq" : [0, { "$cmp" : ["$_id", { "$toUpper" : "$_id" }] }] } } }
+Customers.{ "$match" : { "$expr" : { "$gt" : [{ "$cmp" : ["$_id", { "$replaceAll" : { "input" : { "$literal" : "AROUT" }, "find" : { "$literal" : "OUT" }, "replacement" : { "$ifNull" : ["$_id", ""] } } }] }, 0] } } }
 """,
             //
             """
-Customers.{ "$match" : { "$expr" : { "$gt" : [{ "$cmp" : ["$_id", { "$replaceAll" : { "input" : "AROUT", "find" : "OUT", "replacement" : "$_id" } }] }, 0] } } }
+Customers.{ "$match" : { "$expr" : { "$lte" : [{ "$cmp" : ["$_id", { "$concat" : [{ "$literal" : "M" }, { "$ifNull" : ["$_id", ""] }] }] }, 0] } } }
 """,
             //
             """
-Customers.{ "$match" : { "$expr" : { "$gte" : [0, { "$cmp" : ["$_id", { "$concat" : ["M", "$_id"] }] }] } } }
-""",
-            //
-            """
-Customers.{ "$match" : { "$expr" : { "$eq" : [1, { "$cmp" : ["$_id", { "$toUpper" : "$_id" }] }] } } }
-""",
-            //
-            """
-Customers.{ "$match" : { "$expr" : { "$eq" : [{ "$cmp" : ["$_id", { "$replaceAll" : { "input" : "AROUT", "find" : "OUT", "replacement" : "$_id" } }] }, -1] } } }
+Customers.{ "$match" : { "$expr" : { "$eq" : [{ "$cmp" : ["$_id", { "$replaceAll" : { "input" : { "$literal" : "AROUT" }, "find" : { "$literal" : "OUT" }, "replacement" : { "$ifNull" : ["$_id", ""] } } }] }, -1] } } }
 """);
     }
 
@@ -1304,13 +1184,6 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "
 
     public override async Task Where_math_sign(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Math.Sign mapping issue EF-239
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Where_math_sign(async));
-            return;
-        }
-
         await base.Where_math_sign(async);
 
         AssertMql(
@@ -1321,13 +1194,6 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "
 
     public override async Task Where_math_min(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Math.Min/Math.Max mapping issue EF-238
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Where_math_min(async));
-            return;
-        }
-
         await base.Where_math_min(async);
 
         AssertMql(
@@ -1339,13 +1205,6 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "
 #if EF9
     public override async Task Where_math_min_nested(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Math.Min/Math.Max mapping issue EF-238
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Where_math_min_nested(async));
-            return;
-        }
-
         await base.Where_math_min_nested(async);
 
         AssertMql(
@@ -1356,13 +1215,6 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "
 
     public override async Task Where_math_min_nested_twice(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Math.Min/Math.Max mapping issue EF-238
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Where_math_min_nested_twice(async));
-            return;
-        }
-
         await base.Where_math_min_nested_twice(async);
 
         AssertMql(
@@ -1375,13 +1227,6 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "
 
     public override async Task Where_math_max(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Math.Min/Math.Max mapping issue EF-238
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Where_math_max(async));
-            return;
-        }
-
         await base.Where_math_max(async);
 
         AssertMql(
@@ -1393,13 +1238,6 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "
 #if EF9
     public override async Task Where_math_max_nested(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Math.Min/Math.Max mapping issue EF-238
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Where_math_max_nested(async));
-            return;
-        }
-
         await base.Where_math_max_nested(async);
 
         AssertMql(
@@ -1410,13 +1248,6 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "
 
     public override async Task Where_math_max_nested_twice(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Math.Min/Math.Max mapping issue EF-238
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Where_math_max_nested_twice(async));
-            return;
-        }
-
         await base.Where_math_max_nested_twice(async);
 
         AssertMql(
@@ -1429,13 +1260,6 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "
 
     public override async Task Where_math_degrees(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Double.RadiansToDegrees and Double.DegreesToRadians mapping issue EF-240
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Where_math_degrees(async));
-            return;
-        }
-
         await base.Where_math_degrees(async);
 
         AssertMql(
@@ -1446,13 +1270,6 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "
 
     public override async Task Where_math_radians(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Double.RadiansToDegrees and Double.DegreesToRadians mapping issue EF-240
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Where_math_radians(async));
-            return;
-        }
-
         await base.Where_math_radians(async);
 
         AssertMql(
@@ -1463,13 +1280,6 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "
 
     public override async Task Where_mathf_abs1(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: MathF mapping issue EF-237
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Where_mathf_abs1(async));
-            return;
-        }
-
         await base.Where_mathf_abs1(async);
 
         AssertMql(
@@ -1480,13 +1290,6 @@ Products.{ "$match" : { "$expr" : { "$gt" : [{ "$abs" : "$_id" }, 10.0] } } }
 
     public override async Task Where_mathf_ceiling1(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: MathF mapping issue EF-237
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Where_mathf_ceiling1(async));
-            return;
-        }
-
         await base.Where_mathf_ceiling1(async);
 
         AssertMql(
@@ -1501,21 +1304,11 @@ OrderDetails.{ "$match" : { "$and" : [{ "UnitPrice" : { "$lt" : { "$numberDecima
         await AssertTranslationFailed(() =>
             base.Where_mathf_floor(async));
 
-        AssertMqlLoggedByFallback(
-            """
-            OrderDetails.
-            """);
+        AssertMql();
     }
 
     public override async Task Where_mathf_power(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: MathF mapping issue EF-237
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Where_mathf_power(async));
-            return;
-        }
-
         await base.Where_mathf_power(async);
 
         AssertMql(
@@ -1526,13 +1319,6 @@ OrderDetails.{ "$match" : { "$expr" : { "$gt" : [{ "$pow" : ["$Discount", 3.0] }
 
     public override async Task Where_mathf_square(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: MathF mapping issue EF-237
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Where_mathf_square(async));
-            return;
-        }
-
         await base.Where_mathf_square(async);
 
         AssertMql(
@@ -1547,21 +1333,11 @@ OrderDetails.{ "$match" : { "$expr" : { "$gt" : [{ "$pow" : ["$Discount", 2.0] }
         await AssertTranslationFailed(() =>
             base.Where_mathf_round2(async));
 
-        AssertMqlLoggedByFallback(
-            """
-            OrderDetails.
-            """);
+        AssertMql();
     }
 
     public override async Task Select_mathf_round(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: MathF mapping issue EF-237
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Select_mathf_round(async));
-            return;
-        }
-
         await base.Select_mathf_round(async);
 
         AssertMql(
@@ -1586,10 +1362,7 @@ OrderDetails.{ "$match" : { "Quantity" : { "$lt" : 5 } } }
         await AssertTranslationFailed(() =>
             base.Where_mathf_truncate(async));
 
-        AssertMqlLoggedByFallback(
-            """
-            OrderDetails.
-            """);
+        AssertMql();
     }
 
     public override async Task Select_mathf_truncate(bool async)
@@ -1604,13 +1377,6 @@ OrderDetails.{ "$match" : { "Quantity" : { "$lt" : 5 } } }
 
     public override async Task Where_mathf_exp(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: MathF mapping issue EF-237
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Where_mathf_exp(async));
-            return;
-        }
-
         await base.Where_mathf_exp(async);
 
         AssertMql(
@@ -1621,13 +1387,6 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "
 
     public override async Task Where_mathf_log10(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: MathF mapping issue EF-237
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Where_mathf_log10(async));
-            return;
-        }
-
         await base.Where_mathf_log10(async);
 
         AssertMql(
@@ -1638,13 +1397,6 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 }, "Disc
 
     public override async Task Where_mathf_log(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: MathF mapping issue EF-237
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Where_mathf_log(async));
-            return;
-        }
-
         await base.Where_mathf_log(async);
 
         AssertMql(
@@ -1655,13 +1407,6 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 }, "Disc
 
     public override async Task Where_mathf_log_new_base(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: MathF mapping issue EF-237
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Where_mathf_log_new_base(async));
-            return;
-        }
-
         await base.Where_mathf_log_new_base(async);
 
 #if EF9
@@ -1679,13 +1424,6 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 }, "Disc
 
     public override async Task Where_mathf_sqrt(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: MathF mapping issue EF-237
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Where_mathf_sqrt(async));
-            return;
-        }
-
         await base.Where_mathf_sqrt(async);
 
         AssertMql(
@@ -1696,13 +1434,6 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "
 
     public override async Task Where_mathf_acos(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: MathF mapping issue EF-237
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Where_mathf_acos(async));
-            return;
-        }
-
         await base.Where_mathf_acos(async);
 
         AssertMql(
@@ -1713,13 +1444,6 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "
 
     public override async Task Where_mathf_asin(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: MathF mapping issue EF-237
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Where_mathf_asin(async));
-            return;
-        }
-
         await base.Where_mathf_asin(async);
 
         AssertMql(
@@ -1730,13 +1454,6 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "
 
     public override async Task Where_mathf_atan(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: MathF mapping issue EF-237
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Where_mathf_atan(async));
-            return;
-        }
-
         await base.Where_mathf_atan(async);
 
         AssertMql(
@@ -1747,13 +1464,6 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "
 
     public override async Task Where_mathf_atan2(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: MathF mapping issue EF-237
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Where_mathf_atan2(async));
-            return;
-        }
-
         await base.Where_mathf_atan2(async);
 
         AssertMql(
@@ -1764,13 +1474,6 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "
 
     public override async Task Where_mathf_cos(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: MathF mapping issue EF-237
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Where_mathf_cos(async));
-            return;
-        }
-
         await base.Where_mathf_cos(async);
 
         AssertMql(
@@ -1781,13 +1484,6 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "
 
     public override async Task Where_mathf_sin(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: MathF mapping issue EF-237
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Where_mathf_sin(async));
-            return;
-        }
-
         await base.Where_mathf_sin(async);
 
         AssertMql(
@@ -1798,13 +1494,6 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "
 
     public override async Task Where_mathf_tan(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: MathF mapping issue EF-237
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Where_mathf_tan(async));
-            return;
-        }
-
         await base.Where_mathf_tan(async);
 
         AssertMql(
@@ -1815,13 +1504,6 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "
 
     public override async Task Where_mathf_sign(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: MathF mapping issue EF-237
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Where_mathf_sign(async));
-            return;
-        }
-
         await base.Where_mathf_sign(async);
 
         AssertMql(
@@ -1832,13 +1514,6 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "
 
     public override async Task Where_mathf_degrees(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: MathF mapping issue EF-237
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Where_mathf_degrees(async));
-            return;
-        }
-
         await base.Where_mathf_degrees(async);
 
         AssertMql(
@@ -1849,13 +1524,6 @@ OrderDetails.{ "$match" : { "$and" : [{ "_id.OrderID" : { "$eq" : 11077 } }, { "
 
     public override async Task Where_mathf_radians(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: MathF mapping issue EF-237
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Where_mathf_radians(async));
-            return;
-        }
-
         await base.Where_mathf_radians(async);
 
         AssertMql(
@@ -1915,10 +1583,7 @@ Customers.{ "$match" : { "$expr" : { "$eq" : [{ "$pow" : [{ "$cond" : { "if" : {
         await AssertTranslationFailed(() =>
             base.Convert_ToBoolean(async));
 
-        AssertMqlLoggedByFallback(
-            """
-            Orders.
-            """);
+        AssertMql();
     }
 
     public override async Task Convert_ToByte(bool async)
@@ -1927,10 +1592,7 @@ Customers.{ "$match" : { "$expr" : { "$eq" : [{ "$pow" : [{ "$cond" : { "if" : {
         await AssertTranslationFailed(() =>
             base.Convert_ToByte(async));
 
-        AssertMqlLoggedByFallback(
-            """
-            Orders.
-            """);
+        AssertMql();
     }
 
     public override async Task Convert_ToDecimal(bool async)
@@ -1939,10 +1601,7 @@ Customers.{ "$match" : { "$expr" : { "$eq" : [{ "$pow" : [{ "$cond" : { "if" : {
         await AssertTranslationFailed(() =>
             base.Convert_ToDecimal(async));
 
-        AssertMqlLoggedByFallback(
-            """
-            Orders.
-            """);
+        AssertMql();
     }
 
     public override async Task Convert_ToDouble(bool async)
@@ -1951,10 +1610,7 @@ Customers.{ "$match" : { "$expr" : { "$eq" : [{ "$pow" : [{ "$cond" : { "if" : {
         await AssertTranslationFailed(() =>
             base.Convert_ToDouble(async));
 
-        AssertMqlLoggedByFallback(
-            """
-            Orders.
-            """);
+        AssertMql();
     }
 
     public override async Task Convert_ToInt16(bool async)
@@ -1963,10 +1619,7 @@ Customers.{ "$match" : { "$expr" : { "$eq" : [{ "$pow" : [{ "$cond" : { "if" : {
         await AssertTranslationFailed(() =>
             base.Convert_ToInt16(async));
 
-        AssertMqlLoggedByFallback(
-            """
-            Orders.
-            """);
+        AssertMql();
     }
 
     public override async Task Convert_ToInt32(bool async)
@@ -1975,10 +1628,7 @@ Customers.{ "$match" : { "$expr" : { "$eq" : [{ "$pow" : [{ "$cond" : { "if" : {
         await AssertTranslationFailed(() =>
             base.Convert_ToInt32(async));
 
-        AssertMqlLoggedByFallback(
-            """
-            Orders.
-            """);
+        AssertMql();
     }
 
     public override async Task Convert_ToInt64(bool async)
@@ -1987,10 +1637,7 @@ Customers.{ "$match" : { "$expr" : { "$eq" : [{ "$pow" : [{ "$cond" : { "if" : {
         await AssertTranslationFailed(() =>
             base.Convert_ToInt64(async));
 
-        AssertMqlLoggedByFallback(
-            """
-            Orders.
-            """);
+        AssertMql();
     }
 
     public override async Task Convert_ToString(bool async)
@@ -1999,10 +1646,7 @@ Customers.{ "$match" : { "$expr" : { "$eq" : [{ "$pow" : [{ "$cond" : { "if" : {
         await AssertTranslationFailed(() =>
             base.Convert_ToString(async));
 
-        AssertMqlLoggedByFallback(
-            """
-            Orders.
-            """);
+        AssertMql();
     }
 
     public override async Task Indexof_with_emptystring(bool async)
@@ -2224,13 +1868,6 @@ Customers.{ "$match" : { "$or" : [{ "_id" : { "$eq" : null } }, { "$expr" : { "$
 
     public override async Task TrimStart_without_arguments_in_predicate(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Translate string.Trim methods issue EF-241
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.TrimStart_without_arguments_in_predicate(async));
-            return;
-        }
-
         await base.TrimStart_without_arguments_in_predicate(async);
 
         AssertMql(
@@ -2241,13 +1878,6 @@ Customers.{ "$match" : { "$or" : [{ "_id" : { "$eq" : null } }, { "$expr" : { "$
 
     public override async Task TrimStart_with_char_argument_in_predicate(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Translate string.Trim methods issue EF-241
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.TrimStart_with_char_argument_in_predicate(async));
-            return;
-        }
-
         await base.TrimStart_with_char_argument_in_predicate(async);
 
         AssertMql(
@@ -2268,13 +1898,6 @@ Customers.{ "$match" : { "$expr" : { "$eq" : [{ "$ltrim" : { "input" : "$Contact
 
     public override async Task TrimEnd_without_arguments_in_predicate(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Translate string.Trim methods issue EF-241
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.TrimEnd_without_arguments_in_predicate(async));
-            return;
-        }
-
         await base.TrimEnd_without_arguments_in_predicate(async);
 
         AssertMql(
@@ -2285,13 +1908,6 @@ Customers.{ "$match" : { "$expr" : { "$eq" : [{ "$ltrim" : { "input" : "$Contact
 
     public override async Task TrimEnd_with_char_argument_in_predicate(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Translate string.Trim methods issue EF-241
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.TrimEnd_with_char_argument_in_predicate(async));
-            return;
-        }
-
         await base.TrimEnd_with_char_argument_in_predicate(async);
 
         AssertMql(
@@ -2322,13 +1938,6 @@ Customers.{ "$match" : { "$expr" : { "$eq" : [{ "$trim" : { "input" : "$ContactT
 
     public override async Task Trim_with_char_argument_in_predicate(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Translate string.Trim methods issue EF-241
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Trim_with_char_argument_in_predicate(async));
-            return;
-        }
-
         await base.Trim_with_char_argument_in_predicate(async);
 
         AssertMql(
@@ -2415,10 +2024,7 @@ Orders.{ "$match" : { "OrderDate" : { "$eq" : { "$date" : "1996-07-04T00:00:00Z"
         await AssertTranslationFailed(() =>
             base.Where_DateOnly_FromDateTime(async));
 
-        AssertMqlLoggedByFallback(
-            """
-            Orders.
-            """);
+        AssertMql();
     }
 
     public override async Task Projecting_Math_Truncate_and_ordering_by_it_twice(bool async)
@@ -2463,13 +2069,6 @@ Orders.{ "$match" : { "_id" : { "$lt" : 10250 } } }, { "$set" : { "__sort0" : { 
 
     public override async Task Regex_IsMatch_MethodCall_constant_input(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Regex with non-constant pattern issue EF-247
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Regex_IsMatch_MethodCall_constant_input(async));
-            return;
-        }
-
         await base.Regex_IsMatch_MethodCall_constant_input(async);
 
         AssertMql(
@@ -2484,10 +2083,7 @@ Orders.{ "$match" : { "_id" : { "$lt" : 10250 } } }, { "$set" : { "__sort0" : { 
         await AssertTranslationFailed(() =>
             base.Datetime_subtraction_TotalDays(async));
 
-        AssertMqlLoggedByFallback(
-            """
-            Orders.
-            """);
+        AssertMql();
     }
 
 #if EF9
@@ -2543,13 +2139,6 @@ Customers.{ "$project" : { "Id" : "$_id", "Value" : { "$not" : [{ "$gte" : [{ "$
 
     public override async Task String_Contains_with_StringComparison_Ordinal(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: StartsWith/Contains/EndsWith Ordinal/OrdinalIgnoreCase issue EF-243
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.String_Contains_with_StringComparison_Ordinal(async));
-            return;
-        }
-
         await base.String_Contains_with_StringComparison_Ordinal(async);
 
         AssertMql(
@@ -2560,13 +2149,6 @@ Customers.{ "$match" : { "ContactName" : { "$regularExpression" : { "pattern" : 
 
     public override async Task String_Contains_with_StringComparison_OrdinalIgnoreCase(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: StartsWith/Contains/EndsWith Ordinal/OrdinalIgnoreCase issue EF-243
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.String_Contains_with_StringComparison_OrdinalIgnoreCase(async));
-            return;
-        }
-
         await base.String_Contains_with_StringComparison_OrdinalIgnoreCase(async);
 
         AssertMql(
@@ -2589,20 +2171,7 @@ Customers.{ "$match" : { "ContactName" : { "$regularExpression" : { "pattern" : 
         await AssertTranslationFailed(() =>
             AssertQuery(async, ss => ss.Set<Customer>().Where(c => c.ContactName.Contains("M", StringComparison.InvariantCultureIgnoreCase))));
 
-        // The two Invariant refusals log MQL only when driver-LINQ attempts them (not under NativeOnly).
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql(
-                """
-Customers.{ "$match" : { "ContactName" : { "$regularExpression" : { "pattern" : "M", "options" : "s" } } } }
-""",
-                //
-                """
-Customers.{ "$match" : { "ContactName" : { "$regularExpression" : { "pattern" : "m", "options" : "is" } } } }
-""");
-            return;
-        }
-
+        // The two Invariant comparisons are refused, so they log no MQL.
         AssertMql(
             """
 Customers.{ "$match" : { "ContactName" : { "$regularExpression" : { "pattern" : "M", "options" : "s" } } } }
@@ -2610,22 +2179,10 @@ Customers.{ "$match" : { "ContactName" : { "$regularExpression" : { "pattern" : 
             //
             """
 Customers.{ "$match" : { "ContactName" : { "$regularExpression" : { "pattern" : "m", "options" : "is" } } } }
-""",
-            //
-            """
-Customers.
-""",
-            //
-            """
-Customers.
 """);
     }
 
 #endif
-
-    // A translation refusal logs MQL only when the driver-LINQ fallback attempts the query first; NativeOnly refuses before that.
-    private void AssertMqlLoggedByFallback(params string[] expected)
-        => AssertMql(MongoSpecTestHelpers.IsNativeOnly ? [] : expected);
 
     private void AssertMql(params string[] expected)
         => Fixture.TestMqlLoggerFactory.AssertBaseline(expected);
@@ -2633,9 +2190,7 @@ Customers.
     protected override void ClearLog()
         => Fixture.TestMqlLoggerFactory.Clear();
 
-    // Accepts any translation-failure exception (NativeTranslationNotSupportedException under NativeOnly, or the
-    // EF/driver exceptions the driver-LINQ fallback throws), but not assertion failures, so wrong-data
-    // regressions still fail.
+    // An unsupported shape must fail as a translation failure. Data-assertion failures aren't accepted, so wrong data stays red.
     protected new static Task AssertTranslationFailed(Func<Task> query)
         => MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(query);
 }
