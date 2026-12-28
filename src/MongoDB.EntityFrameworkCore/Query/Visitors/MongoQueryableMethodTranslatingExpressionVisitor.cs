@@ -2113,41 +2113,41 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         // A completed set-op terminal has no Grouping to overwrite, so it is exempt (as in TranslateSelect).
         var wasSetOpTerminalOnly = mongoQueryExpression.Select.IsSetOpTerminalOnly;
 
-        // A GroupBy over an already-finalized Grouping isn't the overwrite hazard: MoveGroupingToPriorStage moves the prior
+        // A GroupBy over an already-finalized Grouping isn't the overwrite hazard: MoveRowsToPriorStage moves the prior
         // grouping aside and the lowerer emits both $group stages in order. Only
         // TryBindGroupProjection/TryBindDistinctFromProjection leave Grouping set here (TryBindGroupTerminalAggregate also
-        // sets Cardinality, ending the query).
-        var hasFinalizedPriorGrouping = mongoQueryExpression.Select.Grouping != null;
+        // sets Cardinality, ending the query). Nor is one over a set operation of projections, whose first operand is moved aside too.
+        var hasPriorRows = mongoQueryExpression.Select is { Grouping: not null } or { IsProjectedSetOpOutput: true };
 
         // Decided before IsGroupBy is set (which makes HasTerminalOperator true). A nested GroupBy over a finalized
         // grouping resolves against the prior stage's alias, never a join scope.
-        var groupByJoinScope = hadTerminalGrouping || hasFinalizedPriorGrouping
+        var groupByJoinScope = hadTerminalGrouping || hasPriorRows
             ? null
             : NativeJoinScopeGate.TryGetGroupByJoinScope(mongoQueryExpression, keySelector);
 
         var select = mongoQueryExpression.Select;
-        if (hadTerminalGrouping && !hasFinalizedPriorGrouping && !wasSetOpTerminalOnly
+        if (hadTerminalGrouping && !hasPriorRows && !wasSetOpTerminalOnly
             // A group of whole documents gives entities, but not with a projection of them on top.
             || select is { GroupsToWholeDocument: true, Projection.Count: > 0 }
             // A third grouping level isn't supported (#280).
-            || hasFinalizedPriorGrouping && select.PriorStage != null)
+            || hasPriorRows && select.PriorStage != null)
         {
             select.MarkNotNativelyRepresentable(
                     "'GroupBy' can't be applied to these grouped rows.");
         }
         else
         {
-            // The rows of a set operation are grouped after it; a grouping that is there already is that of its first operand.
-            select.GroupsSetOperation = select.SetOperation != null;
-
-            if (hasFinalizedPriorGrouping)
+            if (hasPriorRows)
             {
-                select.MoveGroupingToPriorStage();
+                select.MoveRowsToPriorStage();
 
                 // The prior stage's read-side projection entries (e.g. "Key"/"Count") would collide with this
                 // stage's aliases.
                 mongoQueryExpression.ClearReadProjectionForNestedGroupBy();
             }
+
+            // The rows of a set operation are grouped after it; a grouping that is there already is that of its first operand.
+            select.GroupsSetOperation = select.SetOperation != null;
 
             select.GroupByJoinScope = groupByJoinScope;
 

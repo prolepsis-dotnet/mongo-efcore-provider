@@ -243,7 +243,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
 
     // A projected Distinct (Select(new {...}).Distinct(), Route == GroupBy) as a set-op operand; its $group + flattening
     // $project become its pre-combine pipeline. IsDistinct and IsGroupBy are mutually exclusive (a real GroupBy is
-    // IsPlainGroupBySelect); PriorGrouping excludes a GroupBy nested on the Distinct.
+    // IsPlainGroupBySelect); PriorStage excludes a GroupBy nested on the Distinct.
     private static bool IsPlainDistinctSelect(MongoQueryExpression mongo, bool allowPreCombineLookups = false)
         => IsPlainGroupedOperandSelect(mongo, allowPreCombineLookups)
            && mongo.Select.IsDistinct
@@ -270,7 +270,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
     private static bool IsPlainGroupedOperandSelect(MongoQueryExpression mongo, bool allowPreCombineLookups)
         => mongo.Select.Route == NativeRoute.GroupBy
            && mongo.Select.Grouping != null
-           && mongo.Select.PriorGrouping == null
+           && mongo.Select.PriorStage == null
            // Grouped or distinct whole-entity set operation: the lowerer goes by the first link, so a further link would be
            // combined before the $group instead of after it.
            && mongo.Select.SetOperation is not { OperandsProjected: false }

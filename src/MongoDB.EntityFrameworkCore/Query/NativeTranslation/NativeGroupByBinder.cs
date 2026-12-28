@@ -35,10 +35,10 @@ internal static partial class NativeGroupByBinder
 {
     private const string GroupIdFieldName = "_id";
 
-    // Join mode (GroupByJoinScope) and PriorGrouping are mutually exclusive: TranslateGroupBy sets the scope only when there is no finalized prior grouping.
+    // Join mode (GroupByJoinScope) and PriorRows are mutually exclusive: TranslateGroupBy sets the scope only when no operator before it gave rows of its own.
     private static MongoGroupElementTranslator CreateElementTranslator(MongoQueryExpression mongoQ)
         => new(
-            mongoQ.CollectionExpression.EntityType, mongoQ.Select.GroupByJoinScope, mongoQ.Select.PriorStage,
+            mongoQ.CollectionExpression.EntityType, mongoQ.Select.GroupByJoinScope, mongoQ.Select.PriorRows,
             elementIsInnerEntity: mongoQ.Select.HasPostJoinDistinct);
 
     // What a grouped lambda body binds against: its grouping parameter `g` (by identity), the parsed key parts that g.Key / g.Key.<Sub> read, the selector they
@@ -73,7 +73,7 @@ internal static partial class NativeGroupByBinder
         var select = mongoQ.Select;
 
         // A GroupBy over a prior finalized grouping resolves its key against that stage's flattened output alias, never the entity (DistinctAliasScope); the
-        // PriorGrouping handling lives in the MongoGroupElementTranslator constructor.
+        // handling of PriorRows lives in the MongoGroupElementTranslator constructor.
         var translator = CreateElementTranslator(mongoQ);
 
         var parts = new List<MongoGroupingKeyPart>();
@@ -1252,7 +1252,7 @@ internal static partial class NativeGroupByBinder
             return false;
 
         var projections = select.Projection.ToList();
-        select.MoveGroupingToPriorStage();
+        select.MoveRowsToPriorStage();
 
         var keyParts = new List<MongoGroupingKeyPart>();
         foreach (var projection in projections)
