@@ -1032,7 +1032,8 @@ internal sealed class MongoSelectDefinition
     /// outer rows); (2) a stale root entity type (a trailing <c>Where</c> after <c>Select(x =&gt; x.Inner)</c> would filter
     /// outer rows by an inner key). Only the reducer case is reachable today (nav-expansion hoists slot operators ahead of
     /// the pending selector); the slot check is defence-in-depth. Not part of <see cref="HasTerminalOperator"/>, which is
-    /// evaluated at join-recording time and would break reference-<c>Include</c> confirmation.
+    /// evaluated at join-recording time and would break reference-<c>Include</c> confirmation. Neither risk applies to an
+    /// operator over the rows of a projected <c>Distinct</c> or a finalized grouping (<see cref="PostGroupOps"/>).
     /// </remarks>
     internal bool HasConfirmedJoinLookup => _hasConfirmedJoinLookup;
 

@@ -469,15 +469,6 @@ BasicTypesEntities.{ "$match" : { "$expr" : { "$eq" : [{ "$indexOfCP" : ["$Strin
 
     public override async Task StartsWith_with_StringComparison_Ordinal()
     {
-#if EF10 || EF11
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: StringComparison values are not translated EF-243
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.StartsWith_with_StringComparison_Ordinal());
-            return;
-        }
-#endif
-
         await base.StartsWith_with_StringComparison_Ordinal();
 
         AssertMql(
@@ -488,15 +479,6 @@ BasicTypesEntities.{ "$match" : { "String" : { "$regularExpression" : { "pattern
 
     public override async Task StartsWith_with_StringComparison_OrdinalIgnoreCase()
     {
-#if EF10 || EF11
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: StringComparison values are not translated EF-243
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.StartsWith_with_StringComparison_OrdinalIgnoreCase());
-            return;
-        }
-#endif
-
         await base.StartsWith_with_StringComparison_OrdinalIgnoreCase();
 
         AssertMql(
@@ -506,8 +488,8 @@ BasicTypesEntities.{ "$match" : { "String" : { "$regularExpression" : { "pattern
     }
 
     // Culture-sensitive comparisons have no $regularExpression equivalent, so the native translator declines
-    // them (permanently). The driver-LINQ fallback then accepts the overload without checking the culture, so
-    // nothing throws and the base's Assert.ThrowsAsync<InvalidOperationException> fails with ThrowsException.
+    // them (permanently) with a NativeTranslationNotSupportedException. The base's exact-type
+    // Assert.ThrowsAsync<InvalidOperationException> therefore fails with ThrowsException.
     public override async Task StartsWith_with_StringComparison_unsupported()
         => await SpecFails.ThrowsAsync<ThrowsException>(() => base.StartsWith_with_StringComparison_unsupported());
 
@@ -635,15 +617,6 @@ BasicTypesEntities.{ "$project" : { "_v" : { "$not" : [{ "$regexMatch" : { "inpu
 
     public override async Task Contains_with_StringComparison_Ordinal()
     {
-#if EF10 || EF11
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: StringComparison values are not translated EF-243
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Contains_with_StringComparison_Ordinal());
-            return;
-        }
-#endif
-
         await base.Contains_with_StringComparison_Ordinal();
 
         AssertMql(
@@ -654,15 +627,6 @@ BasicTypesEntities.{ "$match" : { "String" : { "$regularExpression" : { "pattern
 
     public override async Task Contains_with_StringComparison_OrdinalIgnoreCase()
     {
-#if EF10 || EF11
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: StringComparison values are not translated EF-243
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Contains_with_StringComparison_OrdinalIgnoreCase());
-            return;
-        }
-#endif
-
         await base.Contains_with_StringComparison_OrdinalIgnoreCase();
 
         AssertMql(
@@ -697,15 +661,6 @@ BasicTypesEntities.{ "$match" : { "String" : { "$regularExpression" : { "pattern
 
     public override async Task TrimStart_without_arguments()
     {
-#if EF10 || EF11
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: String.Trim overloads are not translated EF-241
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.TrimStart_without_arguments());
-            return;
-        }
-#endif
-
         await base.TrimStart_without_arguments();
 
         AssertMql(
@@ -716,15 +671,6 @@ BasicTypesEntities.{ "$match" : { "$expr" : { "$eq" : [{ "$ltrim" : { "input" : 
 
     public override async Task TrimStart_with_char_argument()
     {
-#if EF10 || EF11
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: String.Trim overloads are not translated EF-241
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.TrimStart_with_char_argument());
-            return;
-        }
-#endif
-
         await base.TrimStart_with_char_argument();
 
         AssertMql(
@@ -745,15 +691,6 @@ BasicTypesEntities.{ "$match" : { "$expr" : { "$eq" : [{ "$ltrim" : { "input" : 
 
     public override async Task TrimEnd_without_arguments()
     {
-#if EF10 || EF11
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: String.Trim overloads are not translated EF-241
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.TrimEnd_without_arguments());
-            return;
-        }
-#endif
-
         await base.TrimEnd_without_arguments();
 
         AssertMql(
@@ -764,15 +701,6 @@ BasicTypesEntities.{ "$match" : { "$expr" : { "$eq" : [{ "$rtrim" : { "input" : 
 
     public override async Task TrimEnd_with_char_argument()
     {
-#if EF10 || EF11
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: String.Trim overloads are not translated EF-241
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.TrimEnd_with_char_argument());
-            return;
-        }
-#endif
-
         await base.TrimEnd_with_char_argument();
 
         AssertMql(
@@ -803,15 +731,6 @@ BasicTypesEntities.{ "$match" : { "$expr" : { "$eq" : [{ "$trim" : { "input" : "
 
     public override async Task Trim_with_char_argument_in_predicate()
     {
-#if EF10 || EF11
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: String.Trim overloads are not translated EF-241
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Trim_with_char_argument_in_predicate());
-            return;
-        }
-#endif
-
         await base.Trim_with_char_argument_in_predicate();
 
         AssertMql(
@@ -1152,15 +1071,6 @@ BasicTypesEntities.{ "$match" : { "String" : { "$gte" : "Seattle", "$lt" : "Toro
 
     public override async Task Join_non_aggregate()
     {
-#if EF10 || EF11
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: String.Join is not translated EF-245
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Join_non_aggregate());
-            return;
-        }
-#endif
-
         await base.Join_non_aggregate();
 
         AssertMql(
@@ -1265,15 +1175,6 @@ BasicTypesEntities.{ "$match" : { "$expr" : { "$eq" : [{ "$concat" : [{ "$ifNull
 
     public override async Task FirstOrDefault()
     {
-#if EF10 || EF11
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: String.FirstOrDefault and String.LastOrDefault are not translated EF-248
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.FirstOrDefault(), "must implement IBsonArraySerializer");
-            return;
-        }
-#endif
-
         await base.FirstOrDefault();
 
         AssertMql(
@@ -1284,15 +1185,6 @@ BasicTypesEntities.{ "$match" : { "$expr" : { "$eq" : [{ "$cond" : { "if" : { "$
 
     public override async Task LastOrDefault()
     {
-#if EF10 || EF11
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: String.FirstOrDefault and String.LastOrDefault are not translated EF-248
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.LastOrDefault(), "must implement IBsonArraySerializer");
-            return;
-        }
-#endif
-
         await base.LastOrDefault();
 
         AssertMql(
@@ -1313,15 +1205,6 @@ BasicTypesEntities.{ "$match" : { "String" : { "$regularExpression" : { "pattern
 
     public override async Task Regex_IsMatch_constant_input()
     {
-#if EF10 || EF11
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Regex.IsMatch with a constant input is not translated EF-502
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Regex_IsMatch_constant_input());
-            return;
-        }
-#endif
-
         await base.Regex_IsMatch_constant_input();
 
         AssertMql(

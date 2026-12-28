@@ -1012,6 +1012,104 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
             .ToList());
     }
 
+    // The operators after a projected `Distinct` run over its `$group`, which comes after the join, so they read the projected values only.
+    [Theory]
+    [InlineData("OuterValueOrderBy")]
+    [InlineData("InnerValueOrderByDescending")]
+    [InlineData("OrderBySkipTake")]
+    [InlineData("InnerValueWhere")]
+    [InlineData("MembersOrderByThenBy")]
+    [InlineData("SwappedMemberNames")]
+    [InlineData("MembersNamedOuterAndInner")]
+    [InlineData("ComputedSortKey")]
+    [InlineData("PagedJoin")]
+    [InlineData("SelectAfterwards")]
+    [InlineData("First")]
+    [InlineData("WhereCount")]
+    [InlineData("LeftJoinFilteredByInner")]
+    [InlineData("LeftJoinNullableInner")]
+    [InlineData("ReferenceNavigation")]
+    [InlineData("ChainedReferenceNavigations")]
+    [InlineData("WhereGroupBy")]
+    public void Operators_after_a_projected_Distinct_over_a_join_match_objects(string shape)
+    {
+        var seed = shape == "ChainedReferenceNavigations" ? SeedOwnersOrdersAndLines() : SeedOwnersWithRepeatedAndUnmatchedOrders();
+        using var db = CreateContext(
+            seed, MongoQueryProvider.NativeOnly, nameof(Operators_after_a_projected_Distinct_over_a_join_match_objects) + shape);
+        var expected = RunProjectedDistinctOverJoin(
+            seed.Owners.AsQueryable(), WithOwners(seed).AsQueryable(), WithOrders(seed).AsQueryable(), shape);
+
+        var actual = RunProjectedDistinctOverJoin(db.Owners, db.Orders, db.OrderLines, shape);
+
+        Assert.NotEmpty(expected);
+        Assert.Equal(expected, actual);
+    }
+
+    // The navigations are set on copies, so that seeding doesn't store them.
+    private static Order[] WithOwners(Seed seed)
+        => seed.Orders.Select(r => new Order
+        {
+            Id = r.Id,
+            OwnerId = r.OwnerId,
+            Total = r.Total,
+            Region = r.Region,
+            Owner = seed.Owners.SingleOrDefault(o => o.Id == r.OwnerId)
+        }).ToArray();
+
+    private static OrderLine[] WithOrders(Seed seed)
+    {
+        var orders = WithOwners(seed);
+        return (seed.OrderLines ?? []).Select(l => new OrderLine
+        {
+            Id = l.Id, OrderId = l.OrderId, Sku = l.Sku, Quantity = l.Quantity, Order = orders.SingleOrDefault(r => r.Id == l.OrderId)
+        }).ToArray();
+    }
+
+    private static List<string> RunProjectedDistinctOverJoin(
+        IQueryable<Owner> owners, IQueryable<Order> orders, IQueryable<OrderLine> lines, string shape)
+    {
+        var joined = owners.Join(orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r });
+        var leftJoined = from o in owners
+                         join r in orders on o.Id equals r.OwnerId into g
+                         from r in g.DefaultIfEmpty()
+                         select new { o, r };
+
+        return shape switch
+        {
+            "OuterValueOrderBy" => [.. joined.Select(x => x.o.Name).Distinct().OrderBy(n => n)],
+            "InnerValueOrderByDescending" => Print(joined.Select(x => x.r.Total).Distinct().OrderByDescending(t => t)),
+            "OrderBySkipTake" => Print(joined.Select(x => x.r.Total).Distinct().OrderBy(t => t).Skip(1).Take(1)),
+            "InnerValueWhere" => Print(joined.Select(x => x.r.Total).Distinct().Where(t => t > 15m).OrderBy(t => t)),
+            "MembersOrderByThenBy" => Print(
+                joined.Select(x => new { x.o.Name, x.r.Total }).Distinct().OrderByDescending(x => x.Name).ThenBy(x => x.Total)),
+            // Each member has the name of a different property of the joined documents.
+            "SwappedMemberNames" => Print(
+                joined.Select(x => new { Region = x.o.Name, Name = x.r.Region }).Distinct()
+                    .Where(x => x.Region != "Bob").OrderByDescending(x => x.Region).ThenBy(x => x.Name)),
+            "MembersNamedOuterAndInner" => Print(
+                joined.Select(x => new { Outer = x.o.Name, Inner = x.r.Total }).Distinct()
+                    .Where(x => x.Inner > 5m).OrderBy(x => x.Outer).ThenByDescending(x => x.Inner)),
+            "ComputedSortKey" => [.. joined.Select(x => x.o.Name).Distinct().OrderByDescending(n => n.Length)],
+            "PagedJoin" => Print(
+                joined.OrderBy(x => x.r.Total).Take(2).Select(x => x.r.Total).Distinct().OrderByDescending(t => t).Take(5)),
+            "SelectAfterwards" => Print(joined.Select(x => x.r.Total).Distinct().OrderBy(t => t).Take(2).Select(t => new { T = t })),
+            "First" => [joined.Select(x => x.o.Name).Distinct().OrderByDescending(n => n).First()],
+            "WhereCount" => [joined.Select(x => x.o.Name).Distinct().Where(n => n != "Alice").Count().ToString()],
+            "LeftJoinFilteredByInner" => [.. leftJoined.Where(x => (x.r != null ? x.r.Region : null) != "South")
+                .Select(x => x.o.Name).Distinct().OrderBy(n => n).Take(20)],
+            "LeftJoinNullableInner" => Print(
+                leftJoined.Select(x => x.r != null ? x.r.Region : null).Distinct().OrderBy(r => r).Take(20)),
+            "ReferenceNavigation" => [.. orders.Where(r => r.Owner != null).Select(r => r.Owner!.Name).Distinct().OrderByDescending(n => n)],
+            "ChainedReferenceNavigations" => [.. lines.Select(l => l.Order!.Owner!.Name).Distinct().OrderByDescending(n => n)],
+            "WhereGroupBy" => Print(
+                joined.Select(x => new { x.o.Name, x.r.Total }).Distinct().Where(x => x.Total > 5m)
+                    .GroupBy(x => x.Name).Select(g => new { g.Key, N = g.Count() }).OrderBy(x => x.Key)),
+            _ => throw new ArgumentOutOfRangeException(nameof(shape))
+        };
+
+        static List<string> Print<T>(IEnumerable<T> rows) => rows.Select(r => r?.ToString() ?? "null").ToList();
+    }
+
     private static List<string> RunDistinctInnerEntityLeaf(IQueryable<Owner> owners, IQueryable<Order> orders, string shape)
     {
         var ordersOfOwners = owners.Join(orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r }).Select(x => x.r);

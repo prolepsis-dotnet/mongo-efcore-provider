@@ -325,19 +325,7 @@ These entries appear in `// Fails:` comments without an `EF-` or `CSHARP-` refer
 | EF-X867 | **Wrong results, not yet run in isolation (see the test pollution warning).** Associate/collection equality or Distinct returns the wrong number of rows (`NavigationsStructuralEquality.Two_nested_associates` 7 instead of 1, `Two_nested_collections` 1 instead of 2, `OwnedNavigationsCollection.Distinct_over_projected_filtered_nested_collection` 3 instead of 5) |
 | EF-X900 | Ad hoc JSON data for MongoDB not ported: the abstract `Seed*` methods write raw relational JSON column values and are no-ops here (EF10 AdHocJson, and the AdHocJson tests merged into `JsonQueryTestBase<>` on EF11), so those tests find no or incomplete data |
 | EF-X901 | **Regression vs `future` @ `1299dcd6`.** An alternate-key Include chain (`GraphUpdatesMongoTest`, `ProxyGraphUpdatesMongoTest`) has more joins than join-replacing lookups, so the bridge's join-strip guard (from upstream, sync to `a7be50f7`) refuses it with EF's "could not be translated"; the join used to be dropped silently |
-| EF-X902 | `DriverLinq` only: a subquery over a second `DbSet` (`Unsupported cross-DbSet query`) is supported only by the native translator (Northwind Include/Navigations/Miscellaneous/Select) |
-| EF-X903 | `DriverLinq` only: the driver cannot compare a whole complex type (`Comparing complex type ... as a whole value is not supported`) |
-| EF-X904 | `DriverLinq` only: driver `ExpressionNotSupportedException` comparing two complex properties (`ComplexTypeQueryMongoTest`) |
-| EF-X905 | `DriverLinq` only: driver `ExpressionNotSupportedException` comparing two struct complex properties |
-| EF-X906 | `DriverLinq` only: `GroupBy` + `First` over an entity with a complex type throws "Document element is missing for required non-nullable property" |
 | EF-X908 | `Can_query_using_any_nullable_data_type_as_literal`: the driver's LINQ translator (3.14.1) casts a `ValueConverterSerializer` to `INullableSerializer` (`InvalidCastException`); the native translator declines the query. Suspected driver 3.14.1 behavior, not reproduced against the driver alone |
-| EF-X909 | `DriverLinq` only: `GroupBy` selecting the whole entity throws "Document element is missing for required non-nullable property" (Northwind GroupBy, EF11 `MinBy`/`MaxBy`) |
-| EF-X910 | `DriverLinq` only: `GroupBy_Select_Entire_Entity_OrderBy_navigation` fails in the driver instead of with a translation error |
-| EF-X912 | `DriverLinq` only: `GroupBy_Select_Entire_Entity_Where_navigation` fails with an assertion in the driver instead of with a translation error |
-| EF-X913 | `DriverLinq` only: `MinBy`/`MaxBy` over a subquery over a second `DbSet` (`Unsupported cross-DbSet query`) |
-| EF-X914 | `DriverLinq` only: `MinBy`/`MaxBy` over nested/summed subqueries is native-only (`NativeTranslationNotSupportedException` from the bridge) |
-| EF-X915 | `DriverLinq` only: `Project_keyless_entity_FirstOrDefault_without_orderby` needs a subquery over a second `DbSet` |
-| EF-X916 | `DriverLinq` only: `Select_value_type_property_on_null_associate_throws` throws `NullReferenceException` in the driver where the base test expects `InvalidOperationException` |
 | EF-X917 | **Resolved** ([#228](https://github.com/prolepsis-dotnet/mongo-efcore-provider/issues/228)): `NorthwindQueryFilters.Include_query`, a collection Include whose included type has a query filter that reads a navigation, was refused |
 
 ### Shared root causes across the ported suites
@@ -835,22 +823,9 @@ logs it (and so runs `ISaveChangesInterceptor.ThrowingConcurrencyException[Async
 Tests that also appear under existing tickets: cross-document queries in `ManyToManyTracking` carry [EF-216](https://jira.mongodb.org/browse/EF-216) (8 methods) and the EF8/EF9
 `The LINQ expression 'DbSet<...>' could not be translated` failures in `Updates`/`StoreGenerated` carry EF-X020 (6 methods).
 
-## Spec tests the driver's LINQ provider cannot run (`DriverLinq` query provider)
+## Differences from `main` that are not gaps
 
-The MQL baselines are native pipelines only; keeping a second set per provider (#138) was superseded by #179.
-
-`DriverLinq` is no longer the default query provider and is not part of the tested modes (#179); these wrappers run only in a diagnostic `DriverLinq` run. A spec test whose query the driver's LINQ provider cannot
-translate or materialize asserts that failure under `MongoSpecTestHelpers.IsDriverLinq`, through
-`MongoSpecTestHelpers.AssertDriverLinqFailsAsync`, and keeps its native expectation for `Native`/`NativeOnly`. The helper accepts any
-translation or runtime failure and rejects a test-assertion exception, so a query that runs and returns the wrong rows still fails.
-
-Measured over the spec sources (distinct methods whose `IsDriverLinq` block carries a `// Fails:` comment, `#if` arms counted once):
-140. Each carries a ticket: 94 reuse the `// Fails:` text and ticket the same method carried on `main`, and the other 46, which
-include the new `MathTranslationsMongoTest` (32) and `StringTranslationsMongoTest` (13) classes, reference the Math, String and
-cross-document tickets in the table above (EF-216, EF-237, EF-238, EF-239, EF-240, EF-241, EF-243, EF-245, EF-248) or the two filed
-for gaps that had none: EF-501 (`Math.Log2`) and EF-502 (`Regex.IsMatch` with a constant input).
-
-Differences from `main` that are not driver gaps, each noted in its test:
+Each is noted in its test:
 - `Perform_identity_resolution_reuses_same_instances_across_joins`: `main` silently dropped the join's inner filter; the join is
   now refused (BREAKING-CHANGES.md, "A filtered join inner side is now honored").
 - `Max_on_empty_sequence_throws`: `main` could not translate `Max` over a cross-collection navigation ("could not be translated"), so
