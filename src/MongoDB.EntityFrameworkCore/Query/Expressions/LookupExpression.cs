@@ -128,9 +128,37 @@ internal sealed class LookupExpression
     /// write and read sites can't drift on the <c>_lookup_</c> format.
     /// </summary>
     /// <param name="navigation">The navigation the lookup supports.</param>
-    /// <returns>The <c>_lookup_&lt;NavigationName&gt;</c> field name.</returns>
+    /// <returns>
+    /// The <c>_lookup_&lt;NavigationName&gt;</c> field name, or <c>_lookup_&lt;DeclaringType&gt;_&lt;NavigationName&gt;</c> if a sibling type
+    /// declares a navigation with the same name: one query can include both, and each needs its own field.
+    /// </returns>
     public static string GetLookupAlias(IReadOnlyNavigationBase navigation)
-        => $"{LookupAliasPrefix}{navigation.Name}";
+    {
+        var declaringType = navigation.DeclaringEntityType;
+        if (declaringType.BaseType is null)
+        {
+            return $"{LookupAliasPrefix}{navigation.Name}";
+        }
+
+        var typeName = declaringType.ShortName();
+        var hasSibling = false;
+        foreach (var sibling in declaringType.GetRootType().GetDerivedTypes())
+        {
+            if (sibling != declaringType
+                && (sibling.FindDeclaredNavigation(navigation.Name) ?? (IReadOnlyNavigationBase?)sibling.FindDeclaredSkipNavigation(navigation.Name)) is not null)
+            {
+                hasSibling = true;
+
+                // Two classes can have one short name, in different namespaces or nested in different classes.
+                if (sibling.ShortName() == declaringType.ShortName())
+                {
+                    typeName = declaringType.Name.Replace('.', '_').Replace('$', '_');
+                }
+            }
+        }
+
+        return hasSibling ? $"{LookupAliasPrefix}{typeName}_{navigation.Name}" : $"{LookupAliasPrefix}{navigation.Name}";
+    }
 
     /// <summary>The prefix of the synthetic <c>$lookup</c> alias field (see <see cref="GetLookupAlias"/>).</summary>
     public const string LookupAliasPrefix = "_lookup_";

@@ -206,7 +206,8 @@ internal sealed class NativeIncludeScopes(IEntityType elementType)
         var key = (parent?.Lookup.As, navigation);
         if (!_aliases.TryGetValue(key, out var alias))
         {
-            var reserved = ElementType.GetNavigations().Select(LookupExpression.GetLookupAlias).Concat(_aliases.Values).ToHashSet();
+            var reserved = ElementType.GetNavigations().Concat(ElementType.GetDerivedNavigations())
+                .Select(LookupExpression.GetLookupAlias).Concat(_aliases.Values).ToHashSet();
             var candidate = parent is null
                 ? $"{LookupExpression.LookupAliasPrefix}{navigation.DeclaringEntityType.ShortName()}_{navigation.Name}"
                 : $"{parent.Lookup.As}_{navigation.Name}";

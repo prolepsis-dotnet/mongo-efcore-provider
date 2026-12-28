@@ -150,6 +150,9 @@ Scope, joins, grouping:
 - **A collection Include is placed by the document that declares it** (`TryGetDeclaringDocument`): the join its entity is read from says which `$lookup` it goes
   inside. The type is only a fallback for an entity that names no join (`IsCollectionIncludeIntermediateFor`), and two candidates refuse.
   A join holding the Include's `_lookup_<Nav>` alias would be collapsed into it by `AddLookup`; renames use `MongoQueryExpression.GetUnusedLookupAlias`.
+- **Sibling types can declare navigations with one name** (`Red.Items`, `Blue.Items`), and `Include("Items")` loads both. Their alias has the declaring type in it,
+  `_lookup_Red_Items` (#405), so always get it from `LookupExpression.GetLookupAlias`, never from the navigation's name. `AddLookup` refuses two navigations
+  under one alias.
 - **A `$lookup` made from a navigation compares every part of its foreign key** (`LookupExpression.CompositeKey`). A prefix for a local field moves all
   the parts (`PrefixLocalField`); setting `LocalField` alone would leave the others reading the root.
 - **One of several joined entities** (`Select(ti => ti.Inner ?? ti.Outer)`, `ti.Inner != null ? ti.Inner : ti.Outer`): `TryTranslateJoinedEntityChoice` projects
