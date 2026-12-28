@@ -77,8 +77,8 @@ internal sealed partial class MongoExpressionTranslator
     /// <summary>
     /// Rebinds, in place, each constant/parameter element that <c>BsonValue.Create</c> cannot serialize
     /// (<see cref="NativeSlotPopulator.TryProbeBareValueRenders"/>; <see cref="Guid"/>, ...) to the <see cref="IProperty"/>
-    /// of the field at the same position in <paramref name="others"/>. Returns <see langword="false"/> when such an
-    /// element has no field counterpart. Elements <c>BsonValue.Create</c> handles are left untouched.
+    /// of the field at the same position in <paramref name="others"/>, or, where that is not a field, to its type's own serializer. Returns
+    /// <see langword="false"/> when neither can serialize it. Elements <c>BsonValue.Create</c> handles are left untouched.
     /// </summary>
     private static bool TryRebindUnserializableElements(MongoExpression[] elements, MongoExpression[] others)
     {
@@ -95,7 +95,15 @@ internal sealed partial class MongoExpressionTranslator
                 continue;
 
             if (others[i] is not MongoFieldExpression field)
-                return false;
+            {
+                // Beside another value, or something computed from fields that are stored as their types' default BSON.
+                var serialized = declaredType.IsValueType ? TranslateElementValue(elements[i], ForComputed(declaredType)) : null;
+                if (serialized is null)
+                    return false;
+
+                elements[i] = serialized;
+                continue;
+            }
 
             elements[i] = elements[i] switch
             {
@@ -109,6 +117,19 @@ internal sealed partial class MongoExpressionTranslator
 
         return true;
     }
+
+    // A value of the query in the stored form of an array's element.
+    private static MongoExpression? TranslateElementValue(MongoExpression value, MongoArrayElementInfo element)
+        => value switch
+        {
+            MongoConstantExpression { Value: { } constant } when SerializeElement(element, constant) is { } serialized
+                => new MongoConstantExpression(serialized, forSerialization: null),
+            MongoParameterExpression parameter
+                => new MongoParameterExpression(
+                    parameter.Name, forSerialization: null, arrayElementIndex: parameter.ArrayElementIndex, valueType: parameter.ValueType,
+                    runtimeEvaluator: parameter.RuntimeEvaluator, explicitSerializer: element.Serializer),
+            _ => null
+        };
 
     private static bool IsTupleType(Type type)
         => typeof(ITuple).IsAssignableFrom(type);

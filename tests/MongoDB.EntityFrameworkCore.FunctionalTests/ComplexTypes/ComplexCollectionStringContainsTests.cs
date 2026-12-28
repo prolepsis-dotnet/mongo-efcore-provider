@@ -132,19 +132,19 @@ public class ComplexCollectionStringContainsTests(TemporaryDatabaseFixture datab
     }
 
     [Fact]
-    public void Query_with_a_string_Contains_of_an_element_member_is_refused()
+    public void Query_with_a_string_Contains_of_an_element_member()
     {
-        // r-full's Oslo and r-two's Bergen/Oslo are substrings of "Oslo-Bergen"; r-null's null element reads City null, and C#
-        // throws for `Contains(null)`.
+        // r-full's Oslo and r-two's Bergen/Oslo are substrings of "Oslo-Bergen"; r-null's null element reads City null, and
+        // doesn't match.
         var hay = "Oslo-Bergen";
-        var (collection, _) = Seed(nameof(Query_with_a_string_Contains_of_an_element_member_is_refused));
+        var (collection, _) = Seed(nameof(Query_with_a_string_Contains_of_an_element_member));
         List<string> Run(MongoQueryProvider mode)
         {
             using var db = Context(collection, mode);
             return [.. db.Entities.Where(r => r.Stops.Any(s => hay.Contains(s.City))).Select(r => r.Name).ToList().Order(StringComparer.Ordinal)];
         }
 
-        CompositionAssert.Refuses(Run);
+        CompositionAssert.Native(Run, "r-full", "r-two");
     }
 }
 #endif

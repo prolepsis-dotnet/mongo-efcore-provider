@@ -779,7 +779,7 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
         // `original` is the pre-rewrite operand (its read nodes are shared with `rewritten`, which is nullable).
         internal Expression Guard(Expression original, Expression rewritten)
         {
-            var anyNull = NullForcingReads(original).Distinct()
+            var anyNull = NullForcingValues(original).Distinct()
                 .Select(read => (Expression)Expression.Equal(read, Expression.Constant(null, read.Type)))
                 .Aggregate((Expression?)null, (acc, isNull) => acc is null ? isNull : Expression.OrElse(acc, isNull));
             return anyNull is null
@@ -787,29 +787,32 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
                 : Expression.Condition(anyNull, Expression.Constant(null, rewritten.Type), rewritten);
         }
 
-        private IEnumerable<Expression> NullForcingReads(Expression node)
+        private IEnumerable<Expression> NullForcingValues(Expression node)
             => node switch
             {
-                _ when reads.Contains(node) => node.Type.IsNullableType() ? [node] : [],
-                MemberExpression { Expression: { } receiver } member when IsStringLength(member) => NullForcingReads(receiver),
+                _ when reads.Contains(node) => node.Type.IsNullableType()
+                    ? [node]
+                    // A value that can't be null itself has none when the complex or owned value it belongs to isn't there.
+                    : BsonBinding.TryGetNestedDocumentOfRead(node, out var document) ? [document] : [],
+                MemberExpression { Expression: { } receiver } member when IsStringLength(member) => NullForcingValues(receiver),
                 // A null argument EF propagates is one C# throws on; Replace's new value may be null in C# (it removes).
                 MethodCallExpression { Object: { } receiver } call
                     when call.Method.DeclaringType == typeof(string) && NullPropagatingStringMethods.Contains(call.Method.Name)
-                    => NullForcingReads(receiver).Concat(
+                    => NullForcingValues(receiver).Concat(
                         (call.Method.Name == nameof(string.Replace) ? call.Arguments.Take(1) : call.Arguments)
-                        .SelectMany(NullForcingReads)),
+                        .SelectMany(NullForcingValues)),
                 MethodCallExpression { Object: { } receiver, Method.Name: nameof(ToString), Arguments.Count: 0 }
                     when receiver.Type.IsValueType && !receiver.Type.IsNullableValueType()
-                    => NullForcingReads(receiver),
+                    => NullForcingValues(receiver),
                 UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked
                     or ExpressionType.Negate or ExpressionType.NegateChecked or ExpressionType.UnaryPlus } unary
                     when unary.Operand.Type.IsValueType
-                    => NullForcingReads(unary.Operand),
+                    => NullForcingValues(unary.Operand),
                 BinaryExpression { NodeType: ExpressionType.Add or ExpressionType.AddChecked or ExpressionType.Subtract
                     or ExpressionType.SubtractChecked or ExpressionType.Multiply or ExpressionType.MultiplyChecked
                     or ExpressionType.Divide or ExpressionType.Modulo } arithmetic
                     when arithmetic.Left.Type.IsValueType && arithmetic.Right.Type.IsValueType
-                    => NullForcingReads(arithmetic.Left).Concat(NullForcingReads(arithmetic.Right)),
+                    => NullForcingValues(arithmetic.Left).Concat(NullForcingValues(arithmetic.Right)),
                 _ => []
             };
     }

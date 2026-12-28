@@ -8,6 +8,66 @@ In order to evolve the provider as we introduce new features, we will be using t
 
 These changes are not in a released version yet. They apply to every query provider, unless an entry says otherwise.
 
+### `DateTimeOffset.UtcDateTime` is compared with a `DateTime` of unspecified kind as UTC
+
+#### Old behavior
+
+A `DateTime` whose `Kind` is `Unspecified` was taken as local time, so the result depended on the time zone of the machine:
+
+```csharp
+db.Events.Where(e => e.At.UtcDateTime == new DateTime(2024, 7, 15, 18, 30, 0)); // 16:30 UTC on a machine at UTC+2
+```
+
+#### New behavior
+
+It is taken as UTC, which is what .NET does: it compares the two values without looking at their kinds. A value of kind `Local` is still converted to UTC.
+
+#### Why
+
+The previous result was wrong on every machine whose local time is not UTC.
+
+#### Mitigations
+
+To compare with a local time, give the value a kind: `DateTime.SpecifyKind(value, DateTimeKind.Local)`.
+
+### `EndsWith` with an empty value from the document matches
+
+#### Old behavior
+
+`Where(x => x.Name.EndsWith(x.Suffix))` did not match a document whose `Suffix` is an empty string, although `StartsWith` and `Contains` did.
+
+#### New behavior
+
+It matches, as in .NET, where every string ends with the empty string.
+
+#### Why
+
+The previous result was wrong.
+
+#### Mitigations
+
+To exclude an empty value, test for it: `x.Suffix != "" && x.Name.EndsWith(x.Suffix)`.
+
+### A count by a converted `bool`, and `|` and `&` over `bool?`, answer as in .NET
+
+#### Old behavior
+
+- A `bool` with a value converter, such as `HasConversion<string>()`, counted as true whatever its value, because the stored text is not empty: `x.Items.Count(i => i.Done)` counted every item, and `x.Items.Count(i => !i.Done)` none.
+- `|` and `&` over `bool?` read a `null` as `false`: `(x.A | x.B) == false` was true for `null` and `false`.
+
+#### New behavior
+
+- The stored value is compared with what the converter stores for `true`.
+- The result is `null` if one side is `null` and the other doesn't decide it, so `null | false` is neither `true` nor `false`, and `null | true` is `true`.
+
+#### Why
+
+The previous results were wrong.
+
+#### Mitigations
+
+To read a `null` as `false`, say so: `((x.A ?? false) | (x.B ?? false)) == false`.
+
 ### Ordering a `TimeSpan` stored as text is now refused
 
 #### Old behavior
@@ -768,7 +828,7 @@ db.Items.ExecuteUpdate(u => u.SetProperty(i => i.Name, i => i.OptionalPart.Title
 
 #### New behavior
 
-A value that turns out to be `null` or missing for a document fails the update with `MongoWriteException`. Documents whose value is there are updated as before. As with any server error outside a transaction, documents updated before the failing one stay updated. A constant or captured value set directly (`SetProperty(i => i.Name, name)`) is written as before.
+A value that turns out to be `null` or missing for a document fails the update with `MongoWriteException`. Documents whose value is there are updated as before. As with any server error outside a transaction, documents updated before the failing one stay updated. A constant or captured `null` set directly is refused before anything is written, see below.
 
 #### Why
 
@@ -777,6 +837,31 @@ A value that turns out to be `null` or missing for a document fails the update w
 #### Mitigations
 
 Say what to store instead (`i => i.OptionalCount ?? 0`), or leave such documents out (`.Where(i => i.OptionalCount != null)`).
+
+### `ExecuteUpdate` refuses `null` for a required property
+
+This applies to every query provider.
+
+#### Old behavior
+
+A constant or captured `null` was stored in a required property, and the entity could then not be loaded:
+
+```csharp
+string name = null;
+db.Items.ExecuteUpdate(u => u.SetProperty(i => i.Name, name));  // Name is required
+```
+
+#### New behavior
+
+The update throws `InvalidOperationException` before any document is changed, as it already did for a required member of a complex property.
+
+#### Why
+
+`SaveChanges` rejects such an entity, and a relational database rejects the update.
+
+#### Mitigations
+
+Make the property optional (`string?` or `IsRequired(false)`), or set another value.
 
 ### A bulk operation that would write or match the wrong text throws
 

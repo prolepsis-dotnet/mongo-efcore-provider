@@ -51,9 +51,8 @@ public class BitwiseOperatorTranslationsMongoTest : BitwiseOperatorTranslationsT
     public override Task Xor()
         => base.Xor();
 
-    // Fails: MongoDB.Driver.Linq.ExpressionNotSupportedException : Expression not supported: ((b.Int == Convert(b EF-X809
     public override Task Xor_over_boolean()
-        => SpecFails.ThrowsAsync(() => base.Xor_over_boolean());
+        => base.Xor_over_boolean();
 
     public override Task Complement()
         => base.Complement();
