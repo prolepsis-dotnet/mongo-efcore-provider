@@ -117,6 +117,33 @@ The previous results were wrong.
 
 To read a `null` as `false`, say so: `((x.A ?? false) | (x.B ?? false)) == false`.
 
+### `Count == 0` over an array of simple values also matches a missing or `null` array
+
+This applies to the native query provider, which is the default, and to a collection of simple values: `List<int>`, `string[]` and so on, also inside an owned object. **It changes which documents `ExecuteUpdate` and `ExecuteDelete` (EF9 and later) select.**
+
+#### Old behavior
+
+`Count == 0`, `Count() == 0` and `Length == 0` matched only documents with an empty array. Documents without the array, or with `null`, were left out:
+
+```csharp
+db.Rows.Where(x => x.Nums.Count == 0).ToList();        // only rows with "Nums": []
+db.Rows.Where(x => x.Nums.Count == 0).ExecuteDelete(); // deleted only those
+```
+
+Other ways to write the same condition did match them: `Count < 1`, `!x.Nums.Any()`, and `Count == 0` over an owned collection. `Count >= 0` matched no document at all.
+
+#### New behavior
+
+A missing or `null` array counts as an empty one, however the condition is written. The query above returns, and the `ExecuteDelete` above deletes, the documents without the array too. `Count >= 0` matches every document.
+
+#### Why
+
+The result depended on how the condition was written. A missing array is also an empty one for the other operators on arrays.
+
+#### Mitigations
+
+Check your `ExecuteUpdate` and `ExecuteDelete` calls with such a filter before you upgrade. To select only documents that have the array, say so: `Where(x => x.Nums != null && x.Nums.Count == 0)`.
+
 ### Ordering a `TimeSpan` stored as text is now refused
 
 #### Old behavior
