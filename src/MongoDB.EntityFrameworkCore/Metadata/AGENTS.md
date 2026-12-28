@@ -30,6 +30,10 @@ Query/Storage/Serializers/ValueGeneration; fluent entry points to `Extensions/`.
   save erases it. Do not do this earlier: a type can be owned for a part of model building only (`OwnedTypeDemotion`), and changing its
   key in that time made a required relationship optional. An owned type with a collection of its own (`DbSet`) keeps its `_id` key. The
   foreign keys it touches are pinned, or EF Core would look for better ones afterwards and could take the user's own `Item.LineOrderId`.
+- **A relationship to a type that is embedded in more than one place is refused** (#427): `HasOne` finds the named embedding
+  (`A.Main#Item`) and leaves it owned without an owner. Don't repair that by registering the type for the user: EF Core then drops the
+  foreign key, delete behavior and required setting of the relationship without a word. `MongoRelationshipDiscoveryConvention` leaves
+  such a navigation alone, so that a later `Entity<Item>()` still works, and `MongoModelValidator` says what to do.
 - **`Mongo:StoredOwnedTypeKey` marks a foreign key property (`Line.OrderId`, shadow `SeatRow`) that became part of an owned key
   that way.** Key properties of an owned type have the element name `""` and are not stored; a marked one is stored under its own
   name, as before #342, because indexes in the database and queries use it (a unique index on a field that is no longer written
