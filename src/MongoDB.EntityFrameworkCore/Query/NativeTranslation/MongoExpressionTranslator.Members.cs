@@ -640,7 +640,7 @@ internal sealed partial class MongoExpressionTranslator
         {
             hopNames.Add(name);
             // EF.Property takes an object, so a complex value that is a struct is boxed.
-            current = NativeProjectionBinder.UnwrapContainerElementBoxing(inner);
+            current = NativeProjectionBinder.UnwrapContainerElementBoxing(inner).RemoveNullableValue();
         }
 
         IEntityType? derivedType = null;

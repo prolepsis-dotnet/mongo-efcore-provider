@@ -19,7 +19,6 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Infrastructure;
-using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 
@@ -233,15 +232,7 @@ public class ComplexTypeCoverageTests(TemporaryDatabaseFixture database) : IClas
             using var db = Context(collection, mode, ConfigurePinHolder, QueryTrackingBehavior.NoTracking);
             Assert.Equal("1.5,2.5", Format(db.Entities.Single().Pin));
             Assert.Equal(["1.5,2.5"], db.Entities.Select(h => h.Pin).ToList().Select(Format).ToList());
-            if (mode == MongoQueryProvider.NativeOnly)
-            {
-                // A leaf read through an optional nullable-struct property is not natively translated.
-                Assert.Throws<NativeTranslationNotSupportedException>(() => db.Entities.Select(h => h.Pin!.Value.Lat).ToList());
-            }
-            else
-            {
-                Assert.Equal([1.5], db.Entities.Select(h => h.Pin!.Value.Lat).ToList());
-            }
+            Assert.Equal([1.5], db.Entities.Select(h => h.Pin!.Value.Lat).ToList());
         }
 
         using (var db = Context(collection, MongoQueryProvider.Native, ConfigurePinHolder))

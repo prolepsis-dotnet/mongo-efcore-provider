@@ -883,9 +883,9 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
     [Fact]
     public void Contains_of_an_element_whose_type_holds_a_nested_collection_declines()
     {
-        // Member-wise equality doesn't compare collections ; the fallback refuses the whole value.
+        // Member-wise equality doesn't compare collections.
         var addr = new Addr { City = "Rome", Location = new GeoPoint { Lat = 0.5 } };
-        PerMode(Customers(q => Names(q.Where(c => c.Addresses.Contains(addr)))), [], NotNative, WholeValueRefused, WholeValueRefused);
+        PerMode(Customers(q => Names(q.Where(c => c.Addresses.Contains(addr)))), [], NotNative, NotNative, WholeValueRefused);
     }
 
     [Fact]

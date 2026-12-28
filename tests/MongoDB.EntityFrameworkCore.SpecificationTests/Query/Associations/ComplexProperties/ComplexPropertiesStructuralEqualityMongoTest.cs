@@ -93,8 +93,11 @@ RootEntity.?
 
     public override async Task Associate_with_parameter_null()
     {
-        // Fails: A complex property compared with a null parameter is not translated #183
-        await AssertTranslationFailed(() => base.Associate_with_parameter_null());
+        await base.Associate_with_parameter_null();
+
+        AssertMql(
+"""
+""");
     }
 
     public override async Task Nested_associate_with_inline_null()

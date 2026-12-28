@@ -75,8 +75,11 @@ ValueRootEntity.?
 
     public override async Task Where_property_on_nullable_value_type_Value()
     {
-        // Fails: A member of a nullable value-type complex property's Value is not translated #183
-        await AssertTranslationFailed(() => base.Where_property_on_nullable_value_type_Value());
+        await base.Where_property_on_nullable_value_type_Value();
+
+        AssertMql(
+"""
+""");
     }
 
     public override async Task Where_HasValue_on_nullable_value_type()

@@ -835,7 +835,12 @@ Rendering (null/missing/dialect semantics):
   in `$expr`; flips exactly); each comparison is built with its complement (`EqualityPair`), so negation never wraps; stored
   pairs need the same mapped members (both orders agree) and `StoredAlike` leaves; a captured comparand is read per execution
   (`RuntimeEvaluator` parameters). A value with ANY optional ancestor (owned or complex) equals an instance only when its
-  own element is present; leaves are `NullSafe` so element scopes agree with the null check.
+  own element is present; leaves are `NullSafe` so element scopes agree with the null check. A value that has a member which can't be
+  compared (a collection) can still be compared with a variable that is null. That is known only per execution, and the execution is
+  refused if it isn't (`IsNullLikeParameter`).
+- **The `.Value` of a nullable struct complex property names no stored element** (`c.Pin.Value.Lat` is `Pin.Lat`), so a walker of member
+  chains takes it off the receiver (`RemoveNullableValue`). One that doesn't, and guards against an optional parent, lets the read through:
+  in `ExecuteUpdate` it would remove the field.
 - **Complex COLLECTIONS (EF10) share the owned-collection element machinery through one resolver**
   (`StructuralPath.TryResolveCollection` → `TryResolveEmbeddedCollectionPath`): the array path plus the element's structural
   type (`IComplexType` for a complex collection); the translator's scope is an `ITypeBase`, so an element-scoped predicate

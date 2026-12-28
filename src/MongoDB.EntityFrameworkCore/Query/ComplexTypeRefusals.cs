@@ -167,6 +167,10 @@ internal static class ComplexTypeRefusals
     internal static string ComplexTypeOfTypeNotSupported(string complexTypeName)
         => $"Complex type '{complexTypeName}' not supported in MongoDB.";
 
+    internal static string ComparedWithNullOnly(string propertyName, string complexTypeName)
+        => $"The complex property '{propertyName}' can't be compared with a value that isn't null: '{complexTypeName}' has a member, "
+           + "such as a collection, that can't be compared. Compare the properties you need instead.";
+
     // Null-element refusal scanner (query fallback).
     internal static string CollectionComparedWithNullOnDriverLinq(string collection)
         => $"The query is not natively translatable and would run on driver-LINQ, which evaluates a comparison of the "

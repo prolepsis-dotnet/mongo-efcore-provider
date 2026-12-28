@@ -380,7 +380,7 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
     public void Primitive_collection_leaf_declines()
     {
         // `{ Box.Labels: [..] }` would also match an array CONTAINING the value, and C# compares lists by reference: no
-        // member-wise answer, so the comparison declines and the fallback refuses it.
+        // member-wise answer, so a comparison with a value that isn't null is refused.
         var collection = database.NewCollection<LabelHolder>(Unique(nameof(Primitive_collection_leaf_declines)));
         Raw(collection).InsertOne(new BsonDocument
         {
@@ -390,7 +390,7 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
 
         PerMode(mode => Run(collection, mode, mb => mb.Entity<LabelHolder>().ComplexProperty(h => h.Box),
                 q => q.Where(h => h.Box == other).Select(h => h.Box.Name)),
-            [], NotNative, WholeValueRefused, WholeValueRefused);
+            [], NotNative, NotNative, WholeValueRefused);
     }
 
 #if EF8 || EF9
@@ -610,9 +610,8 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
     }
 
     [Fact]
-    public void Optional_struct_Value_leaf_declines_cleanly()
-        // `c.OptPin.Value.Lat` has no native field resolution (a `.Value` hop); the fallback answers it.
-        => Declines(Opt(q => Names(q.Where(c => c.OptPin != null && c.OptPin.Value.Lat == 1))), "d-paris");
+    public void Optional_struct_Value_leaf()
+        => Native(Opt(q => Names(q.Where(c => c.OptPin != null && c.OptPin.Value.Lat == 1))), "d-paris");
 
     [Fact]
     public void Null_check_in_a_projection_renders_null_and_missing_alike()
