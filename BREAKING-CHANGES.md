@@ -157,6 +157,8 @@ To treat a missing limit as no limit, say so: `Where(o => limit == null || o.Lin
 
 ### A `bool` of a missing reference is neither true nor false
 
+This applies to the native query provider, which is the default.
+
 #### Old behavior
 
 A filter for a `bool` that is false also returned the entities whose optional reference is not there:
@@ -170,6 +172,8 @@ db.Orders.Select(o => !o.Customer.Active ? "no" : "other"); // "no" for an order
 #### New behavior
 
 An order without a customer satisfies neither `o.Customer.Active` nor `!o.Customer.Active`. `OrderBy(o => !o.Customer.Active)` sorts it first, as `null`, and `Select(o => !o.Customer.Active)` throws `InvalidOperationException` for it, as for any other missing value that can't be `null`.
+
+The same holds where such a value is part of a larger condition, as C# defines it for a `bool?`: `o.Customer.Active ^ o.Paid` is not true for that order either, and `Select(o => o.Customer.Active || o.Paid)` throws for it unless the order is paid.
 
 A negated comparison has not changed: `!(o.Customer.Rank > 5)` is true for an order without a customer, as in C#.
 

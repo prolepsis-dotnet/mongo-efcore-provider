@@ -666,6 +666,12 @@ internal static class NativeJoinScopeProjectionBinder
     internal static MongoProjection CreateValueProjection(
         MongoJoinScope scope, string alias, Expression leafBody, MongoExpression value, bool throwsOnNull = false)
     {
+        // A condition that a missing reference makes null is null in the translated value already.
+        if (!throwsOnNull && MissingBoolNegation.IsNullableValueReadAsBool(leafBody))
+        {
+            return new MongoProjection(alias, value, RenderedAs: value, ThrowsWhenUnmatched: true);
+        }
+
         var rendered = throwsOnNull || !leafBody.Type.IsValueType || Nullable.GetUnderlyingType(leafBody.Type) is not null
             ? value
             : NullWhenUnmatched(scope, value, presentPrefix: null);
