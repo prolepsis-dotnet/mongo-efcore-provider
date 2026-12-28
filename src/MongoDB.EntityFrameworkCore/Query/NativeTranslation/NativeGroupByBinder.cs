@@ -225,7 +225,8 @@ internal static partial class NativeGroupByBinder
             hasCaseMappedMember |= !ReferenceEquals(valueExpr, projectedValue);
 
             if (!TryBindGroupMemberValue(
-                    mongoQ, valueExpr, memberName, scope, accumulators, NextOutputField, out var memberValue, out var throwsOnNull))
+                    mongoQ, valueExpr, memberName, scope, accumulators, NextOutputField, out var memberValue, out var throwsOnNull,
+                    isResultMember: true))
             {
                 if (!TryBindClientConditional(
                         mongoQ, valueExpr, memberName, scope, accumulators, NextOutputField, NextClientRead, flatten, out var reads))
@@ -371,7 +372,8 @@ internal static partial class NativeGroupByBinder
         List<MongoGroupAccumulator> accumulators,
         Func<string> nextOutputField,
         [NotNullWhen(true)] out MongoExpression? result,
-        out bool throwsOnNull)
+        out bool throwsOnNull,
+        bool isResultMember = false)
     {
         result = null;
         throwsOnNull = false;
@@ -405,7 +407,7 @@ internal static partial class NativeGroupByBinder
             return true;
         }
 
-        if (TryBindGroupList(mongoQ, value, scope, accumulators, nextOutputField, out var list))
+        if (TryBindGroupList(mongoQ, value, scope, accumulators, nextOutputField, allowEntities: isResultMember, out var list))
         {
             result = list;
             return true;
@@ -633,8 +635,8 @@ internal static partial class NativeGroupByBinder
     /// <remarks>
     /// Element order is the <c>$group</c>'s input order, unspecified without a prior sort (as for driver-LINQ's own <c>$push</c>). Declines:
     /// <list type="bullet">
-    /// <item>A non-scalar element type (whole entity, owned or anonymous type): pushing entities would need per-element materialization and tracking. Today
-    /// <see cref="MongoGroupElementTranslator.TryTranslateValue"/> also rejects entity-typed operands, so this gate is the explicit statement of the rule.</item>
+    /// <item>A non-scalar element type (whole entity, owned or anonymous type). Lists of whole entities and of objects made from the elements are bound by
+    /// <c>TryBindGroupList</c> instead.</item>
     /// <item>An untranslatable selector, including a value-converted or non-default-represented property (the list's generic CLR readback needs default serialization).</item>
     /// <item>A <c>DateTime</c> element that isn't a plain field with no configured <c>DateTimeKind</c> (see the inline comment).</item>
     /// <item>A non-nullable element (or one containing a condition) that may read an unmatched left-outer join side: its value is missing, so there is no correct element to push.</item>

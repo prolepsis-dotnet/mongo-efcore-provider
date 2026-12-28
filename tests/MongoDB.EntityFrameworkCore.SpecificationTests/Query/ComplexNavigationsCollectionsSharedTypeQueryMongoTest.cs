@@ -906,101 +906,101 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "let" : { "localField" : "$_id" }, "
         await SpecFails.EitherAsync(() => base.Projecting_collection_with_FirstOrDefault(async));
     }
 
-#if EF8 || EF9 || (EF10 || EF11)
     public override async Task Skip_on_grouping_element(bool async)
     {
-        // Fails: Query translates natively but returns different data than the expected result EF-X600 (depends on the time zone: passes in UTC) EF-X720
-        await SpecFails.EitherAsync(() => base.Skip_on_grouping_element(async));
-    }
-#else
-    public override async Task Skip_on_grouping_element(bool async)
-    {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.ThrowsAsync(() => base.Skip_on_grouping_element(async), "could not be translated");
-    }
-#endif
+        // The sort is $sortArray (server 5.2+).
+        if (!Fixture.TestServer.SupportsSortArray)
+        {
+            return;
+        }
 
-#if EF8
-    public override async Task Take_on_grouping_element(bool async)
-    {
-        // Fails: Serialization/format error while translating or materializing EF-X602
-        await SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Take_on_grouping_element(async));
-    }
-#elif EF9
-    public override async Task Take_on_grouping_element(bool async)
-    {
-        // Fails: Serialization/format error while translating or materializing EF-X602
-        await SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Take_on_grouping_element(async));
-    }
-#elif (EF10 || EF11)
-    public override async Task Take_on_grouping_element(bool async)
-    {
-        // Fails: Serialization/format error while translating or materializing EF-X602
-        await SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Take_on_grouping_element(async));
-    }
-#else
-    public override async Task Take_on_grouping_element(bool async)
-    {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.ThrowsAsync(() => base.Take_on_grouping_element(async), "could not be translated");
-    }
-#endif
+        await base.Skip_on_grouping_element(async);
 
-#if EF8 || EF9 || (EF10 || EF11)
+        AssertMql(
+            """
+LevelOne.{ "$group" : { "_id" : "$Date", "_nestedAgg3" : { "$push" : "$$ROOT" } } }, { "$project" : { "Key" : "$_id", "Level1s" : { "$slice" : [{ "$sortArray" : { "input" : { "$ifNull" : ["$_nestedAgg3", []] }, "sortBy" : { "Name" : 1 } } }, 1, 2147483647] }, "_id" : 0 } }
+""");
+    }
+
+    public override async Task Take_on_grouping_element(bool async)
+    {
+        // The sort is $sortArray (server 5.2+).
+        if (!Fixture.TestServer.SupportsSortArray)
+        {
+            return;
+        }
+
+        await base.Take_on_grouping_element(async);
+
+        AssertMql(
+            """
+LevelOne.{ "$group" : { "_id" : "$Date", "_nestedAgg3" : { "$push" : "$$ROOT" } } }, { "$project" : { "Key" : "$_id", "Level1s" : { "$slice" : [{ "$sortArray" : { "input" : { "$ifNull" : ["$_nestedAgg3", []] }, "sortBy" : { "Name" : -1 } } }, 10] }, "_id" : 0 } }
+""");
+    }
+
     public override async Task Skip_Take_on_grouping_element(bool async)
     {
-        // Fails: Query translates natively but returns different data than the expected result EF-X600 (depends on the time zone: passes in UTC) EF-X720
-        await SpecFails.EitherAsync(() => base.Skip_Take_on_grouping_element(async));
-    }
-#else
-    public override async Task Skip_Take_on_grouping_element(bool async)
-    {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.ThrowsAsync(() => base.Skip_Take_on_grouping_element(async), "could not be translated");
-    }
-#endif
+        // The sort is $sortArray (server 5.2+).
+        if (!Fixture.TestServer.SupportsSortArray)
+        {
+            return;
+        }
 
-#if EF8 || EF9 || (EF10 || EF11)
+        await base.Skip_Take_on_grouping_element(async);
+
+        AssertMql(
+            """
+LevelOne.{ "$group" : { "_id" : "$Date", "_nestedAgg4" : { "$push" : "$$ROOT" } } }, { "$project" : { "Key" : "$_id", "Level1s" : { "$slice" : [{ "$slice" : [{ "$sortArray" : { "input" : { "$ifNull" : ["$_nestedAgg4", []] }, "sortBy" : { "Name" : 1 } } }, 1, 2147483647] }, 5] }, "_id" : 0 } }
+""");
+    }
+
     public override async Task Skip_Take_Distinct_on_grouping_element(bool async)
     {
-        // Fails: Query translates natively but returns different data than the expected result EF-X600 (depends on the time zone: passes in UTC) EF-X720
-        await SpecFails.EitherAsync(() => base.Skip_Take_Distinct_on_grouping_element(async));
-    }
-#else
-    public override async Task Skip_Take_Distinct_on_grouping_element(bool async)
-    {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.ThrowsAsync(() => base.Skip_Take_Distinct_on_grouping_element(async), "could not be translated");
-    }
-#endif
+        // The sort is $sortArray (server 5.2+).
+        if (!Fixture.TestServer.SupportsSortArray)
+        {
+            return;
+        }
 
-#if EF8 || EF9 || (EF10 || EF11)
+        await base.Skip_Take_Distinct_on_grouping_element(async);
+
+        AssertMql(
+            """
+LevelOne.{ "$group" : { "_id" : "$Date", "_nestedAgg4" : { "$push" : "$$ROOT" } } }, { "$project" : { "Key" : "$_id", "Level1s" : { "$slice" : [{ "$slice" : [{ "$sortArray" : { "input" : { "$ifNull" : ["$_nestedAgg4", []] }, "sortBy" : { "Name" : 1 } } }, 1, 2147483647] }, 5] }, "_id" : 0 } }
+""");
+    }
+
     public override async Task Skip_Take_ToList_on_grouping_element(bool async)
     {
-        // Fails: Query translates natively but returns different data than the expected result EF-X600 (depends on the time zone: passes in UTC) EF-X720
-        await SpecFails.EitherAsync(() => base.Skip_Take_ToList_on_grouping_element(async));
-    }
-#else
-    public override async Task Skip_Take_ToList_on_grouping_element(bool async)
-    {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.ThrowsAsync(() => base.Skip_Take_ToList_on_grouping_element(async), "could not be translated");
-    }
-#endif
+        // The sort is $sortArray (server 5.2+).
+        if (!Fixture.TestServer.SupportsSortArray)
+        {
+            return;
+        }
 
-#if EF8 || EF9 || (EF10 || EF11)
+        await base.Skip_Take_ToList_on_grouping_element(async);
+
+        AssertMql(
+            """
+LevelOne.{ "$group" : { "_id" : "$Date", "_nestedAgg5" : { "$push" : "$$ROOT" } } }, { "$project" : { "Key" : "$_id", "Level1s" : { "$slice" : [{ "$slice" : [{ "$sortArray" : { "input" : { "$ifNull" : ["$_nestedAgg5", []] }, "sortBy" : { "Name" : 1 } } }, 1, 2147483647] }, 5] }, "_id" : 0 } }
+""");
+    }
+
     public override async Task Skip_Take_on_grouping_element_into_non_entity(bool async)
     {
-        // Fails: Query translates natively but returns different data than the expected result EF-X600 (depends on the time zone: passes in UTC) EF-X720
-        await SpecFails.EitherAsync(() => base.Skip_Take_on_grouping_element_into_non_entity(async));
+        // The sort is $sortArray (server 5.2+).
+        if (!Fixture.TestServer.SupportsSortArray)
+        {
+            return;
+        }
+
+        await base.Skip_Take_on_grouping_element_into_non_entity(async);
+
+        AssertMql(
+            """
+LevelOne.{ "$group" : { "_id" : "$Date", "_nestedAgg5" : { "$push" : { "Name" : "$Name", "_id" : "$_id" } } } }, { "$project" : { "Key" : "$_id", "Level1s" : { "$map" : { "input" : { "$slice" : [{ "$slice" : [{ "$sortArray" : { "input" : { "$ifNull" : ["$_nestedAgg5", []] }, "sortBy" : { "Name" : 1 } } }, 1, 2147483647] }, 5] }, "as" : "e", "in" : { "Name" : "$$e.Name" } } }, "_id" : 0 } }
+""");
     }
-#else
-    public override async Task Skip_Take_on_grouping_element_into_non_entity(bool async)
-    {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.ThrowsAsync(() => base.Skip_Take_on_grouping_element_into_non_entity(async), "could not be translated");
-    }
-#endif
 
 #if EF8 || EF9 || (EF10 || EF11)
     public override async Task Skip_Take_on_grouping_element_with_collection_include(bool async)
@@ -1267,6 +1267,8 @@ LevelOne.{ "$sort" : { "_id" : 1 } }, { "$match" : { "$expr" : { "$eq" : [{ "$co
         public TestMqlLoggerFactory TestMqlLoggerFactory
             => (TestMqlLoggerFactory)ListLoggerFactory;
 
+        public TestServer TestServer { get; private set; } = null!;
+
         protected override void OnModelCreating(ModelBuilder modelBuilder, DbContext context)
         {
             base.OnModelCreating(modelBuilder, context);
@@ -1276,8 +1278,8 @@ LevelOne.{ "$sort" : { "_id" : 1 } }, { "$match" : { "$expr" : { "$eq" : [{ "$co
 
         public override async LifetimeTask InitializeAsync()
         {
-            var server = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(server, pinDefaultQueryProvider: true);
+            TestServer = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
+            _testStoreFactory = new MongoTestStoreFactory(TestServer, pinDefaultQueryProvider: true);
 
             await base.InitializeAsync();
         }

@@ -296,7 +296,7 @@ internal static class MongoBulkPlanBuilder
             if (MongoNonQueryExpression.IsWhere(method))
             {
                 var predicate = call.Arguments[1].UnwrapLambdaFromQuote();
-                var translatedBody = translator.Visit(predicate.Body)!;
+                var translatedBody = translator.VisitPredicateBody(predicate.Body);
                 translatedBody = ReplacingExpressionVisitor.Replace(predicate.Parameters[0], sharedParameter, translatedBody);
 
                 combinedBody = combinedBody == null ? translatedBody : Expression.AndAlso(combinedBody, translatedBody);

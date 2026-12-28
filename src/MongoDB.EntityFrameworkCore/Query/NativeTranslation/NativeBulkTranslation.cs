@@ -131,6 +131,13 @@ internal sealed class NativeBulkTranslation
                     return null;
                 }
 
+                if (property != null && !TryKeepInRange(property, ref value))
+                {
+                    declined = $"the value of the setter for '{setter.Property.Name}' is computed, and the server can't check that it fits "
+                               + $"'{property.ClrType.UnwrapNullableType().ShortDisplayName()}'";
+                    return null;
+                }
+
                 fields[setter.StoredPath] = new MongoProjection(setter.StoredPath, value);
             }
 
@@ -138,6 +145,67 @@ internal sealed class NativeBulkTranslation
         }
 
         return new NativeBulkTranslation(filter, targets, values);
+    }
+
+    // The server's arithmetic is wider than the property: an int that overflows becomes a long, a long a double, and a float is computed
+    // as a double. Such a document can't be read back (#357). An int or long is converted to its type on the server, so overflow fails
+    // the update. The server can't check a float, or an unsigned or small integer, so a computed value for one is declined.
+    private static bool TryKeepInRange(IProperty property, ref MongoExpression value)
+    {
+        var type = NumberType(property.ClrType);
+        if (type != typeof(int) && type != typeof(long) && type != typeof(float)
+            && type != typeof(short) && type != typeof(byte) && type != typeof(sbyte)
+            && type != typeof(ushort) && type != typeof(uint) && type != typeof(ulong) && type != typeof(char))
+        {
+            return true;
+        }
+
+        if (IsInRange(value, type))
+        {
+            return true;
+        }
+
+        if (type != typeof(int) && type != typeof(long))
+        {
+            return false;
+        }
+
+        value = new MongoConvertExpression(value, type);
+
+        // Back to the stored type, so that the property doesn't change from one number type to another.
+        var stored = property.GetBsonRepresentation()?.BsonType switch
+        {
+            BsonType.Int32 => typeof(int),
+            BsonType.Int64 => typeof(long),
+            BsonType.Double => typeof(double),
+            BsonType.Decimal128 => typeof(decimal),
+            _ => type
+        };
+        if (stored != type)
+        {
+            value = new MongoConvertExpression(value, stored);
+        }
+
+        return true;
+    }
+
+    // Whether the value is one that a property of the type can hold already: a constant, a copy of such a property, or a choice between
+    // those. A bitwise operator on two of them gives another.
+    private static bool IsInRange(MongoExpression value, Type type) => value switch
+    {
+        MongoConstantExpression or MongoParameterExpression => true,
+        MongoFieldExpression or MongoElementRefExpression => NumberType(value.Type) == type,
+        MongoConditionalExpression conditional => IsInRange(conditional.IfTrue, type) && IsInRange(conditional.IfFalse, type),
+        MongoCoalesceExpression coalesce => IsInRange(coalesce.Left, type) && IsInRange(coalesce.Right, type),
+        MongoBinaryExpression { Operator: MongoBinaryOperator.BitAnd or MongoBinaryOperator.BitOr or MongoBinaryOperator.BitXor } bits
+            => IsInRange(bits.Left, type) && IsInRange(bits.Right, type),
+        _ => false
+    };
+
+    private static Type NumberType(Type type)
+    {
+        type = type.UnwrapNullableType();
+        return type.IsEnum ? Enum.GetUnderlyingType(type) : type;
     }
 
     // The single-command filter is the AND of every Where's predicate. The stages left out change no document's membership in the

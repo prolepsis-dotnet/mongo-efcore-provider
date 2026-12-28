@@ -58,7 +58,8 @@ Gate and fallback:
   `$set` stage. A value for a property stored in another form than the server computes (converter, representation) must already be in
   that form: constants, captured values and copies of properties stored alike, under conditionals and `??`
   (`TryTranslateInStoredForm`); only an integer or enum stored as another type of number takes a computed value
-  (`StoredOrdering.StoresClrValue`). A copied field must be in every document (required hops only), or be the left of `??`. All or nothing
+  (`StoredOrdering.StoresClrValue`). A computed number must fit the property (`TryKeepInRange`, #357): the server's arithmetic widens, so an
+  `int` or `long` is converted back on the server (overflow fails the update) and a computed `float`, unsigned or small integer is declined. A copied field must be in every document (required hops only), or be the left of `??`. All or nothing
   (`MongoBulkPlan.IsNative`): any declined part fails the translation; `DriverLinq` never tries. `MongoBulkUpdate`/`MongoBulkTargetQuery` are plain data, so the plan holds no
   driver update or LINQ type. The refusals below still run before a native render (a deliberately conservative net).
   A bulk operation refuses text the server forms differently from .NET (`BulkTextFormRefusal`, #298), in the native render too:
@@ -549,6 +550,10 @@ Scope, joins, grouping:
   `MongoGroupValueExpression` naming what the `$group` outputs, with an accumulator for each aggregate (`GroupValueRewriter`); the ordinary translator
   does the rest. In a lambda over the group's elements `g.Key` is the key selector applied to the element. A list or an element of the group that no
   accumulator can give (`g.Select(..).ToList()`, `g.OrderBy(..).Take(2)`, `g.OrderBy(..).Select(..).First()`) reads the pushed elements as an array.
+- **A list of the group's whole elements** (`g.ToList()`, `g.OrderBy(..).Skip(1).Take(2)`) is shaped as entities (`TryBindGroupEntityList`), tracked
+  as the query tracks. Only as a member of the result (a nested construction is read by its class map), and only over rows that are the collection's
+  own documents (no join, set operation, unwind or earlier stage): that is what lets a `Distinct` over them be left out. An `Include` of another
+  collection on the elements declines; owned types are included by the element shaper.
 - **Operators directly on a group** (`Where`/`OrderBy`/`Skip`/`Take` over `IGrouping`) wait in `PendingGroupOps` until the `Select` or terminal
   finalizes the grouping (`TryResolveGroupOps`). If one can't be resolved, the query is marked non-native but the `Select` is still bound: the
   fallback reads its rows with that shaper, and without one the placeholder `GroupByShaperExpression` crashes the compiler. Not for a client

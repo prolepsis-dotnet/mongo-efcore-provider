@@ -808,31 +808,21 @@ Person.{ "$lookup" : { "from" : "Shoes", "localField" : "Age", "foreignField" : 
     }
 #endif
 
-#if EF8
     public override async Task Whats_new_2021_sample_13(bool async)
     {
-        // Fails: Serialization/format error while translating or materializing EF-X602
-        await SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Whats_new_2021_sample_13(async));
+        // The sort is $sortArray (server 5.2+).
+        if (!Fixture.TestServer.SupportsSortArray)
+        {
+            return;
+        }
+
+        await base.Whats_new_2021_sample_13(async);
+
+        AssertMql(
+            """
+Person.{ "$group" : { "_id" : { "FirstName" : { "$ifNull" : ["$FirstName", null] }, "MiddleInitial" : { "$ifNull" : ["$MiddleInitial", null] } }, "_nestedAgg3" : { "$push" : "$$ROOT" } } }, { "$project" : { "Key" : "$_id", "Items" : { "$sortArray" : { "input" : { "$ifNull" : ["$_nestedAgg3", []] }, "sortBy" : { "_id" : 1 } } }, "_id" : 0 } }
+""");
     }
-#elif EF9
-    public override async Task Whats_new_2021_sample_13(bool async)
-    {
-        // Fails: Serialization/format error while translating or materializing EF-X602
-        await SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Whats_new_2021_sample_13(async));
-    }
-#elif (EF10 || EF11)
-    public override async Task Whats_new_2021_sample_13(bool async)
-    {
-        // Fails: Serialization/format error while translating or materializing EF-X602
-        await SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Whats_new_2021_sample_13(async));
-    }
-#else
-    public override async Task Whats_new_2021_sample_13(bool async)
-    {
-        // Fails: GroupBy issue EF-149
-        await SpecFails.ThrowsAsync(() => base.Whats_new_2021_sample_13(async), "could not be translated");
-    }
-#endif
 
     public override async Task Whats_new_2021_sample_14(bool async)
     {
@@ -891,6 +881,8 @@ Person.{ "$lookup" : { "from" : "Shoes", "localField" : "Age", "foreignField" : 
 
     public class Ef6GroupByMongoFixture : Ef6GroupByFixtureBase
     {
+        public TestServer TestServer { get; private set; } = null!;
+
         private ITestStoreFactory? _testStoreFactory;
 
         protected override ITestStoreFactory TestStoreFactory
@@ -909,8 +901,8 @@ Person.{ "$lookup" : { "from" : "Shoes", "localField" : "Age", "foreignField" : 
 
         public override async LifetimeTask InitializeAsync()
         {
-            var server = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(server, pinDefaultQueryProvider: true);
+            TestServer = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
+            _testStoreFactory = new MongoTestStoreFactory(TestServer, pinDefaultQueryProvider: true);
 
             await base.InitializeAsync();
         }
