@@ -903,6 +903,16 @@ internal sealed class MongoSelectDefinition
         HasClientEvaluatedProjectionLeaf = true;
     }
 
+    /// <summary>
+    /// Projects a member over a join scope that <see cref="AddJoinedClientMember"/> left to the shaper, because it is the same for every row, after all.
+    /// </summary>
+    internal void ProjectJoinedConstant(string memberName, MongoExpression value)
+    {
+        _joinedClientMembers!.Remove(memberName);
+        HasClientEvaluatedProjectionLeaf = _joinedClientMembers.Count > 0;
+        AddProjection(new MongoProjection(memberName, value));
+    }
+
     /// <summary>The reads recorded by <see cref="AddJoinedClientMember"/>.</summary>
     internal bool TryGetJoinedClientMember(string memberName, [NotNullWhen(true)] out IReadOnlyDictionary<Expression, string>? reads)
     {

@@ -81,19 +81,17 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         // operand select carries no lookup plumbing, so it must have none.
         //
         // source1's shaper is reused for every combined row, so a constant/parameter leaf baked into it would show source1's
-        // value on source2's rows (HasShaperUnsafeConstantLeaf rejects that; the server pipeline is fine either way). Exception:
-        // a bare `$literal`-rendered constant/parameter of a round-trip-safe type (CanRebindConstantLeafToDocument) has its shaper
-        // rebound to read the value per document, after every check has passed.
+        // value on source2's rows. The server projects the value anyway, so the shaper is made to read it from the document
+        // (TryFindBakedInLeaves), after every check has passed.
         //
         // Bare scalar operands may differ in alias (a column by document path e.g. `_id`; a computed value, constant or grouped
         // aggregate by `_v`). CanAlignBareScalarAliases admits those; only then is mongo2's single projection re-aliased to
         // mongo1's, after every check has passed.
-        var rebindConstantLeaf = false;
         var alignBareScalarAliases = false;
+        ProjectJoinedConstants(source1.ShaperExpression, mongo1.Select);
         if ((IsPlainProjectedSelect(mongo1, allowPreCombineLookups: true) || IsPlainDistinctSelect(mongo1, allowPreCombineLookups: true)
                 || IsPlainGroupBySelect(mongo1, allowPreCombineLookups: true) || IsProjectedSetOpChainSelect(mongo1))
-            && (!HasShaperUnsafeConstantLeaf(mongo1)
-                || (rebindConstantLeaf = CanRebindConstantLeafToDocument(source1, mongo1)))
+            && TryFindBakedInLeaves(source1, mongo1, out var bakedInLeaves)
             && (IsPlainProjectedSelect(mongo2) || IsPlainDistinctSelect(mongo2) || IsPlainGroupBySelect(mongo2)
                 || IsProjectedSetOpChainSelect(mongo2) && !mongo2.IsJoinQuery && mongo2.Lookups.Count == 0)
             && (kind == MongoSetOperationKind.Concat || !HoldsAGroupedList(mongo1.Select) && !HoldsAGroupedList(mongo2.Select))
@@ -103,12 +101,9 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
                 || (alignBareScalarAliases = CanAlignBareScalarAliases(source1, mongo1, source2, mongo2)))
             && TryStoreCharsAlike(mongo1.Select, mongo2.Select))
         {
-            if (rebindConstantLeaf)
+            if (bakedInLeaves.Count > 0)
             {
-                // Admitted through CanRebindConstantLeafToDocument. Read the `$literal`-projected value by alias, so
-                // source2's rows read their own value instead of source1's baked-in one.
-                source1 = source1.UpdateShaperExpression(
-                    BindProjectionByAlias(mongo1, mongo1.Select.Projection[0].Alias, source1.ShaperExpression));
+                source1 = source1.UpdateShaperExpression(ReadLeavesFromDocument(source1.ShaperExpression, mongo1, bakedInLeaves));
             }
 
             if (alignBareScalarAliases)
@@ -285,45 +280,107 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
            && (allowPreCombineLookups ? mongo.Lookups.All(l => l.InjectAfterRoot) : mongo.Lookups.Count == 0)
            && !mongo.CapturedExpression.ContainsVectorSearch();
 
-    // mongo1's shaper is reused for every combined row, so a constant/parameter leaf (never read from the document) would
-    // repeat mongo1's value. Only unsafe in that context (standalone it is fine: NativeComputedBareProjectionTests); the one
-    // exception, a bare round-trip-safe leaf on an ungrouped select, is CanRebindConstantLeafToDocument.
-    // A projected Distinct moves the projected values into its key parts but leaves the shaper as built, constant baked in, so
-    // its key parts are checked too. Scoped to IsDistinct: a real GroupBy's constant key is read back from `_id`.
-    private static bool HasShaperUnsafeConstantLeaf(MongoQueryExpression mongo)
-        => mongo.Select.Projection.Any(p => IsConstantOrParameterLeaf(p.Expression))
-           || mongo.Select is { IsDistinct: true, Grouping: { } grouping }
-           && grouping.Key.Any(k => IsConstantOrParameterLeaf(k.FieldRef));
+    // A joined Select leaves its constants and captured values to the shaper. The rows of the other operands need them in the documents.
+    private static void ProjectJoinedConstants(Expression shaper, MongoSelectDefinition select)
+    {
+        if (!select.HasConfirmedJoinLookup || !shaper.TryGetProjectionMembers(out var members))
+            return;
 
-    private static bool IsConstantOrParameterLeaf(MongoExpression expression)
-        => expression is MongoConstantExpression or MongoParameterExpression;
+        foreach (var (name, value) in members)
+        {
+            if (select.TryGetJoinedClientMember(name, out var reads) && reads.Count == 0 && Translate(value) is { } constant)
+                select.ProjectJoinedConstant(name, constant);
+        }
 
-    // Whether source1's constant/parameter leaf can be read from the document instead of the shaper: a bare scalar whose single
-    // projection is a server-rendered (`$literal`) constant or parameter of a type whose BSON round-trip returns the C# value.
-    // The gate and the shaper rebind in TryTranslateSetOperation both use this (internal for
-    // NativeSetOperationConstantLeafRebindTests).
-    // - Bare scalar only: a construction's members are read by name from its own shaper.
-    // - Constant/parameter leaf, trial-rendered by TryProbeBareValueRenders: never a client-evaluated one (defence in depth).
-    // - Round-trip-safe CLR type: a DateTime reads back UTC-kind, a Guid depends on the representation, an enum on its
-    //   storage type; those decline.
-    // - Ungrouped select only: the rebind binds a plain projection member, which a grouped shaper doesn't read (it throws
-    //   "Document element '_v0' is missing"). A projected Distinct is grouped too.
-    // - Nothing already bound under the leaf's alias in the read-side projection list: the rebind goes through AddToProjection,
-    //   which renames a colliding alias (`_v` -> `_v0`), a field the pipeline never emits. Overlaps the ungrouped conjunct, so
-    //   neither is killable by mutation alone (removing both fails
-    //   Union_of_grouped_constant_result_and_column_declines and Grouped_constant_result_does_not_rebind).
-    internal static bool CanRebindConstantLeafToDocument(ShapedQueryExpression source1, MongoQueryExpression mongo1)
-        => IsBareScalarOperand(source1, mongo1)
-           && mongo1.Select.Grouping == null
-           && !mongo1.Projection.Any(
-               pe => string.Equals(pe.Alias, mongo1.Select.Projection[0].Alias, StringComparison.OrdinalIgnoreCase))
-           && mongo1.Select.Projection[0].Expression is MongoConstantExpression or MongoParameterExpression
-           && NativeSlotPopulator.TryProbeBareValueRenders(mongo1.Select.Projection[0].Expression, source1.ShaperExpression.Type)
-           && IsRoundTripSafeConstantLeafType(source1.ShaperExpression.Type);
+        static MongoExpression? Translate(Expression value)
+            => value is ConstantExpression constant
+                ? new MongoConstantExpression(constant.Value, forSerialization: null)
+                : MongoProjectionBindingExpressionVisitor.GetBoundQueryParameterName(value) is { } name
+                    ? new MongoParameterExpression(name, forSerialization: null, valueType: value.Type)
+                    : null;
+    }
 
-    private static bool IsRoundTripSafeConstantLeafType(Type type)
-        => type == typeof(int) || type == typeof(long) || type == typeof(double) || type == typeof(bool)
-           || type == typeof(string);
+    // Finds the constant/parameter leaves that source1's shaper holds as values instead of reading them from the document, by alias (the
+    // GroupBy route, and an earlier link of the set operation, already read them). False if one can't be read back as the same C# value.
+    // A projected Distinct moves the projected values into its key parts but leaves the shaper as built, so its key parts are checked too.
+    // Internal for NativeSetOperationConstantLeafRebindTests.
+    internal static bool TryFindBakedInLeaves(
+        ShapedQueryExpression source1, MongoQueryExpression mongo1, out IReadOnlyCollection<string> aliases)
+    {
+        var found = new HashSet<string>();
+        aliases = found;
+
+        foreach (var projection in mongo1.Select.Projection)
+        {
+            var value = mongo1.Select is { IsDistinct: true, Grouping: { } grouping }
+                ? grouping.Key.FirstOrDefault(k => k.Name == projection.Alias)?.FieldRef ?? projection.Expression
+                : projection.Expression;
+            if (value is not (MongoConstantExpression or MongoParameterExpression))
+                continue;
+
+            Expression leaf;
+            if (IsBareScalarOperand(source1, mongo1))
+            {
+                leaf = source1.ShaperExpression;
+            }
+            else if (source1.ShaperExpression.TryGetProjectionMembers(out var members)
+                     && members.FirstOrDefault(m => m.MemberName == projection.Alias).Value is { } member)
+            {
+                leaf = member;
+            }
+            else
+            {
+                return false;
+            }
+
+            if (leaf.RemoveConvert() is ProjectionBindingExpression)
+                continue;
+
+            if (!IsReadBackUnchanged(leaf.Type) || !NativeSlotPopulator.TryProbeBareValueRenders(value, leaf.Type))
+                return false;
+
+            found.Add(projection.Alias);
+        }
+
+        return true;
+    }
+
+    // A DateTime reads back with another Kind, and a type without a default stored form can't be read by its type alone.
+    private static bool IsReadBackUnchanged(Type type)
+    {
+        type = type.UnwrapNullableType();
+        return type.IsEnum
+               || type.IsPrimitive
+               || type == typeof(decimal)
+               || type == typeof(string);
+    }
+
+    // Replaces the leaves that TryFindBakedInLeaves found by reads of their alias. A shaper that is bound by member gets members, because
+    // MongoQueryExpression.ApplyProjection flattens those only while nothing is bound by index.
+    private static Expression ReadLeavesFromDocument(Expression shaper, MongoQueryExpression mongo1, IReadOnlyCollection<string> aliases)
+    {
+        if (!shaper.TryGetProjectionMembers(out var members))
+            return Read(shaper.Type, new ProjectionMember(), aliases.Single());
+
+        IReadOnlyList<MemberInfo> infos = shaper is NewExpression construction
+            ? construction.Members!
+            : ((MemberInitExpression)shaper).Bindings.Select(b => b.Member).ToList();
+        return shaper.RebuildProjectionMembers(
+            members.Select((m, i) => aliases.Contains(m.MemberName)
+                    ? Read(m.Value.Type, new ProjectionMember().Append(infos[i]), m.MemberName)
+                    : m.Value)
+                .ToList());
+
+        // The registered expression only stands for the value: one of its own for each leaf, because equal ones share an alias.
+        Expression Read(Type type, ProjectionMember member, string alias)
+        {
+            if (mongo1.Projection.Count > 0)
+                return BindProjectionByAlias(mongo1, alias, Expression.Default(type));
+
+            mongo1.AddProjectionMapping(member, Expression.Default(type));
+            return new ProjectionBindingExpression(mongo1, member, type);
+        }
+    }
 
     // A bare scalar operand (Select(x => x.Id), GroupBy(..).Select(g => g.Count())): a single projected value whose shaper
     // isn't a construction. Detected by shape; IsBareProjection isn't set for a grouped g => g.Count().

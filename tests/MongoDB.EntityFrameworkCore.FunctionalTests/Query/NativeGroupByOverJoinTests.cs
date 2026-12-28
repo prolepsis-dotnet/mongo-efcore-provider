@@ -1192,32 +1192,17 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
                     .Except(db.Orders.GroupBy(o => o.Region).Select(g => new { Total = g.Max(o => o.Total) }))
                     .AsEnumerable().Select(x => x.Total)));
 
-    // A constant leaf on a join-scope source1 (Alice's two orders each project 7; counts by Region are North 3 for
-    // o1, o2 and o4, South 1, East 1). The combined rows are read through source1's shaper, so a baked-in constant
-    // would read source2's counts back as 7. The operand never reaches the rebind: standalone, a constant Select over
-    // this join scope already declines under NativeOnly (the join-scope bare-value arm needs a scoped access,
-    // NativeJoinScopeTranslator's SawScopedAccess), so the set operation declines it too. If
-    // that arm ever admits a constant, CanRebindConstantLeafToDocument's read-side alias conjunct keeps it declining.
+    // Alice's two orders each project 7; counts by Region are North 3 (o1, o2 and o4), South 1, East 1. The combined rows are read
+    // through the first operand's shaper, so a constant in it would show the counts as 7.
     [Fact]
-    public void Union_of_a_join_scope_constant_operand_and_a_grouped_count_declines()
+    public void Join_scope_constant_operand_and_a_grouped_count()
     {
-        var seed = CreateSeed();
-        var name = nameof(Union_of_a_join_scope_constant_operand_and_a_grouped_count_declines);
-        NativeModeAssert.Refused(mode =>
-        {
-            using var db = CreateContext(seed, mode, name + mode);
-            return db.Orders.Where(o => o.Owner!.Name == "Alice").Select(o => 7)
-                .Union(db.Orders.GroupBy(o => o.Region).Select(g => g.Count()))
-                .ToList().OrderBy(v => v).ToList();
-        });
+        using var db = CreateContext(CreateSeed(), MongoQueryProvider.NativeOnly, nameof(Join_scope_constant_operand_and_a_grouped_count));
+        var sevens = db.Orders.Where(o => o.Owner!.Name == "Alice").Select(o => 7);
+        var counts = db.Orders.GroupBy(o => o.Region).Select(g => g.Count());
 
-        NativeModeAssert.Refused(mode =>
-        {
-            using var db = CreateContext(seed, mode, name + "Concat" + mode);
-            return db.Orders.Where(o => o.Owner!.Name == "Alice").Select(o => 7)
-                .Concat(db.Orders.GroupBy(o => o.Region).Select(g => g.Count()))
-                .ToList().OrderBy(v => v).ToList();
-        });
+        Assert.Equal([1, 3, 7], sevens.Union(counts).ToList().Order());
+        Assert.Equal([1, 1, 3, 7, 7], sevens.Concat(counts).ToList().Order());
     }
 
     [Fact]
