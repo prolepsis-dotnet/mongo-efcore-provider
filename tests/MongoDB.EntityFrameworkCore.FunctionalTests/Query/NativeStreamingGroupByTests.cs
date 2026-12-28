@@ -82,7 +82,7 @@ public class NativeStreamingGroupByTests(TemporaryDatabaseFixture database)
     private BlogContext Seed(MongoQueryProvider mode)
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
-        using (var seed = Context(MongoQueryProvider.Native, suffix))
+        using (var seed = Context(MongoQueryProvider.NativeOnly, suffix))
         {
             seed.Categories.AddRange(
                 new Category { Id = 1, Name = "news" }, new Category { Id = 2, Name = "tech" }, new Category { Id = 3, Name = "misc" });
@@ -242,26 +242,21 @@ public class NativeStreamingGroupByTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public async Task Async_read_of_a_streaming_grouping_matches_and_first_works_in_native_mode()
+    public async Task Async_read_of_a_streaming_grouping_matches_and_first_works()
     {
-        using (var db = Seed(MongoQueryProvider.NativeOnly))
-        {
-            var grouped = db.Articles.AsNoTracking().GroupBy(a => a.CategoryId).Select(g => new { g.Key, N = g.Count() }).OrderBy(r => r.Key);
-            Assert.Equal(["1:4", "2:4", "3:4"], (await grouped.ToListAsync()).Select(r => $"{r.Key}:{r.N}"));
-        }
+        using var db = Seed(MongoQueryProvider.NativeOnly);
 
-        // First() over a grouping is not translated natively (NativeOnly refuses it), so Native runs it through the driver.
-        using (var db = Seed(MongoQueryProvider.Native))
-        {
-            Assert.Equal(1, db.Articles.AsNoTracking().GroupBy(a => a.CategoryId).Select(g => new { g.Key, N = g.Count() }).OrderBy(r => r.Key).First().Key);
-        }
+        var grouped = db.Articles.AsNoTracking().GroupBy(a => a.CategoryId).Select(g => new { g.Key, N = g.Count() }).OrderBy(r => r.Key);
+        Assert.Equal(["1:4", "2:4", "3:4"], (await grouped.ToListAsync()).Select(r => $"{r.Key}:{r.N}"));
+
+        Assert.Equal(1, grouped.First().Key);
     }
 
     [Fact]
     public void Malformed_accumulator_input_fails_only_its_own_group_row_when_it_is_reached()
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
-        using (var seed = Context(MongoQueryProvider.Native, suffix))
+        using (var seed = Context(MongoQueryProvider.NativeOnly, suffix))
         {
             seed.Articles.AddRange(
                 new Article { Id = 1, Views = 1, CategoryId = 1 }, new Article { Id = 2, Views = 2, CategoryId = 2 }, new Article { Id = 3, Views = 3, CategoryId = 3 });

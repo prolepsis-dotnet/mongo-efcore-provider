@@ -232,7 +232,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         return database.OpenCollection<Blog>(coll.CollectionNamespace.CollectionName);
     }
 
-    // SeedLengths' six rows with a shared "c_" prefix, so a parameterized StartsWith late-decline leg still covers
+    // SeedLengths' six rows with a shared "c_" prefix, so a parameterized StartsWith leg still covers
     // the missing/null rows that discriminate bare $size from $size over $ifNull. Counts ordered by title:
     // c_len0..c_len3, c_missing, c_null => 0,1,2,3,0,0.
     private TestCollection<Blog> SeedPrefixedLengths(string name)
@@ -282,9 +282,9 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         return query(db.Entities.AsNoTracking()).ToList().Select(b => b.Title).OrderBy(t => t).ToList();
     }
 
-    private List<string> AssertNativeAndParity(
+    private List<string> NativeTitles(
         TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
-        => NativeModeAssert.NativeAndParity(mode => RunTitles(collection, query, mode));
+        => NativeModeAssert.NativeRows(mode => RunTitles(collection, query, mode));
 
     private List<string> AssertNativeOnlyMatches(
         TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
@@ -544,14 +544,10 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
     }
 
     // A bare `Posts.Count` projection goes native under the reserved `_v` alias (ProjectionAliasTier.Synthetic,
-    // via NativeProjectionBinder.TryDeriveSyntheticAlias / IsFallbackSafeBareSizeLeaf). The MQL assertion pins the
-    // server-side $size over $ifNull and the absence of the old empty `aggregate([])` client-side fold.
+    // via NativeProjectionBinder.TryDeriveSyntheticAlias). The MQL assertion pins the server-side $size over $ifNull and
+    // that the pipeline is not an empty `aggregate([])` counted on the client.
     //
-    // Still declined (see NativeComputedBareProjectionTests): an owned-reference hop (b.Home.Notes.Count), ISet<T>
-    // navigations, primitive-collection counts, and arithmetic containing a count.
-    //
-    // Present arrays only. With this well-formed seed the late-decline legs exercise the silent-alias route but
-    // can't fail on it; discrimination rests on the ragged seed in
+    // Present arrays only. Discrimination rests on the ragged seed in
     // Bare_and_wrapped_count_projections_both_go_native_from_the_same_model and on
     // NativeComputedBareProjectionTests. Don't collapse those into this one.
     [Fact]
@@ -571,12 +567,11 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
                 () => db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Posts.Count).ToList())));
         }
 
-        // Late-decline legs: a captured-local StartsWith declines at render time, after the alias-addressed shaper
-        // is committed — the one route where a bare projection's alias miss is silent.
+        // The same behind a captured filter.
         foreach (var mode in new[] { MongoQueryProvider.Native })
         {
             using var db = CreateContext(collection, mode, BlogModel);
-            legs.Add(($"{mode} late-decline", LegOutcome(
+            legs.Add(($"{mode} captured filter", LegOutcome(
                 () => db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
                     .Select(b => b.Posts.Count).ToList())));
         }
@@ -604,7 +599,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
             [
                 ("NativeOnly direct", expected),
                 ("Native direct", expected),
-                ("Native late-decline", expected),
+                ("Native captured filter", expected),
                 ("NativeOnly MQL", "$project=True $size=True $ifNull=True N=False _v=True empty=False")
             ],
             legs);
@@ -657,7 +652,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
     public void Count_predicate_returns_expected_rows_on_well_formed_rows()
     {
         var collection = SeedWellFormed(nameof(Count_predicate_returns_expected_rows_on_well_formed_rows));
-        var titles = AssertNativeAndParity(collection, q => q.Where(b => b.Posts.Count > 1));
+        var titles = NativeTitles(collection, q => q.Where(b => b.Posts.Count > 1));
         Assert.Equal(new[] { "len2", "len3" }, titles);
     }
 
@@ -753,7 +748,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         // Full breadth lives in NativeOwnedCollectionFilteredCountTests.
         var collection = SeedLengths(nameof(A_predicated_Count_now_goes_native));
 
-        var titles = AssertNativeAndParity(collection, q => q.Where(b => b.Posts.Count(p => p.Rank > 0) > 1));
+        var titles = NativeTitles(collection, q => q.Where(b => b.Posts.Count(p => p.Rank > 0) > 1));
 
         // Ranks are 0..n-1: len2 -> one passes, len3 -> two pass, missing/null -> 0.
         Assert.Equal(new[] { "len3" }, titles);
@@ -767,7 +762,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         var collection = Seed(nameof(A_primitive_collection_Count_goes_native),
             RowWithTags("notags"), RowWithTags("twotags", "a", "b"));
 
-        var titles = AssertNativeAndParity(collection, q => q.Where(b => b.Tags.Count > 1));
+        var titles = NativeTitles(collection, q => q.Where(b => b.Tags.Count > 1));
 
         Assert.Equal(new[] { "twotags" }, titles);
     }
@@ -782,7 +777,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
             Row("many", new BsonArray { PostWithComments("a", 3) }));
         var threshold = 2;
 
-        var titles = AssertNativeAndParity(
+        var titles = NativeTitles(
             collection, q => q.Where(b => b.Posts.Any(p => p.Comments.Count > threshold)));
 
         Assert.Equal(new[] { "many" }, titles);
@@ -794,7 +789,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         var collection = SeedWellFormed(nameof(A_negated_parameterized_count_goes_native));
         var threshold = 1;
 
-        var titles = AssertNativeAndParity(collection, q => q.Where(b => !(b.Posts.Count > threshold)));
+        var titles = NativeTitles(collection, q => q.Where(b => !(b.Posts.Count > threshold)));
 
         Assert.Equal(new[] { "len0", "len1" }, titles);
     }
@@ -1020,11 +1015,11 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
                     .Select(b => b.Posts.Count).ToList())));
         }
 
-        // The late-decline leg, where a bare alias miss is silent.
+        // The bare form behind a captured filter.
         foreach (var mode in new[] { MongoQueryProvider.Native })
         {
             using var db = CreateContext(collection, mode, BlogModel);
-            legs.Add(($"{mode} bare late-decline", LegOutcome(
+            legs.Add(($"{mode} bare captured filter", LegOutcome(
                 () => db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
                     .Select(b => b.Posts.Count).ToList())));
         }
@@ -1055,7 +1050,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
                 ("NativeOnly bare", expected),
                 ("Native wrapped", expected),
                 ("Native bare", expected),
-                ("Native bare late-decline", expected),
+                ("Native bare captured filter", expected),
                 ("NativeOnly wrapped alias", "N=True _v=False"),
                 ("NativeOnly bare alias", "N=False _v=True")
             ],

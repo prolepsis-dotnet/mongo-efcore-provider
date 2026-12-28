@@ -27,8 +27,8 @@ using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
-/// Scalar functions the native translator took over from driver-LINQ: integer bitwise operators (<c>$bitAnd</c> et al.,
-/// null-propagating for <c>int?</c>), <c>CurrentCulture[IgnoreCase]</c> string matching (ordinal, as driver-LINQ does:
+/// Native scalar functions: integer bitwise operators (<c>$bitAnd</c> et al.,
+/// null-propagating for <c>int?</c>), <c>CurrentCulture[IgnoreCase]</c> string matching (ordinal:
 /// D-CULTURE) and <c>DateTime.ToString</c> (client-evaluated over the projected receiver: D-TOSTRING).
 /// </summary>
 public class NativeScalarFunctionTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
@@ -55,7 +55,7 @@ public class NativeScalarFunctionTests(TemporaryDatabaseFixture database) : ICla
         }
 
         var collection = Seed();
-        var results = NativeModeAssert.NativeAndParity(
+        var results = NativeModeAssert.NativeRows(
             mode =>
             {
                 using var db = Create(collection, mode);
@@ -145,9 +145,7 @@ public class NativeScalarFunctionTests(TemporaryDatabaseFixture database) : ICla
                     ? q.Select(r => r.When.ToString()).ToList()
                     : q.Select(r => r.When.ToString("yyyy-MM-dd HH:mm")).ToList();
             },
-            [.. expected],
-            // Driver-LINQ pushes down an ISO $toString and ignores the format (wrong on main).
-            driverKnownWrong: true);
+            [.. expected]);
     }
 
     private static SingleEntityDbContext<Row> Create(TestCollection<Row> collection, MongoQueryProvider mode)

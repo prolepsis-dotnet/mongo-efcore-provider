@@ -225,11 +225,11 @@ public class NativeCtorOnlyProjectionTests(TemporaryDatabaseFixture database) : 
         => $"{person.Name}|{person.City ?? "<null>"}";
 
     [Fact]
-    public void Whole_entity_into_object_array_goes_native_with_parity()
+    public void Whole_entity_into_object_array_goes_native()
     {
-        var collection = SeedPeople(nameof(Whole_entity_into_object_array_goes_native_with_parity));
+        var collection = SeedPeople(nameof(Whole_entity_into_object_array_goes_native));
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.OrderBy(p => p.Name).Select(p => new object[] { p }).ToList()
@@ -241,11 +241,11 @@ public class NativeCtorOnlyProjectionTests(TemporaryDatabaseFixture database) : 
     }
 
     [Fact]
-    public void Whole_entity_into_object_list_goes_native_with_parity()
+    public void Whole_entity_into_object_list_goes_native()
     {
-        var collection = SeedPeople(nameof(Whole_entity_into_object_list_goes_native_with_parity));
+        var collection = SeedPeople(nameof(Whole_entity_into_object_list_goes_native));
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.OrderBy(p => p.Name).Select(p => new List<object> { p }).ToList()
@@ -257,11 +257,11 @@ public class NativeCtorOnlyProjectionTests(TemporaryDatabaseFixture database) : 
     }
 
     [Fact]
-    public void Whole_entity_ctor_argument_with_member_assignment_goes_native_with_parity()
+    public void Whole_entity_ctor_argument_with_member_assignment_goes_native()
     {
-        var collection = SeedPeople(nameof(Whole_entity_ctor_argument_with_member_assignment_goes_native_with_parity));
+        var collection = SeedPeople(nameof(Whole_entity_ctor_argument_with_member_assignment_goes_native));
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.OrderBy(p => p.Name).Select(p => new PersonWrapper(p) { Town = p.City }).ToList()
@@ -321,7 +321,7 @@ public class NativeCtorOnlyProjectionTests(TemporaryDatabaseFixture database) : 
     {
         var collection = SeedPeople(nameof(Scalar_only_array_construction_is_not_fetched_as_whole_documents));
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.OrderBy(p => p.Name).Select(p => new[] { p.Name }).ToList()

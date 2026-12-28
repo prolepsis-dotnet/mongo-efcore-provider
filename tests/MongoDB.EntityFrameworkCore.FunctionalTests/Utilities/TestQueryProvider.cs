@@ -14,7 +14,6 @@
  */
 
 using MongoDB.EntityFrameworkCore.Infrastructure;
-using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 
@@ -34,8 +33,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 /// <c>MONGODB_EF_QUERY_PROVIDER</c> other than <c>NativeOnly</c> throws, so an exported alias can never silently
 /// override the mode the differential runner asked for.</item>
 /// <item><c>MONGODB_EF_DIFFERENTIAL=1</c> is set only by the differential runner: <see cref="IsNativeOnly"/> is then
-/// false, and <see cref="AssertRefusal{TDefault}"/> accepts either refusal type, so default-mode expectations are
-/// evaluated under both paths.</item>
+/// false, so default-mode expectations are evaluated under both paths.</item>
 /// </list>
 /// A resolution failure throws from the module initializer, so the test process fails to start instead of running
 /// the wrong mode.
@@ -154,41 +152,4 @@ public static class TestQueryProvider
 
         return requested ?? MongoQueryProvider.NativeOnly;
     }
-
-    public static void AssertRefusal<TDefault>(Action query) where TDefault : Exception
-    {
-        if (IsDifferential)
-        {
-            AssertEitherRefusal<TDefault>(Assert.ThrowsAny<Exception>(query));
-        }
-        else if (IsNativeOnly)
-        {
-            Assert.Throws<NativeTranslationNotSupportedException>(query);
-        }
-        else
-        {
-            Assert.Throws<TDefault>(query);
-        }
-    }
-
-    public static async Task AssertRefusalAsync<TDefault>(Func<Task> query) where TDefault : Exception
-    {
-        if (IsDifferential)
-        {
-            AssertEitherRefusal<TDefault>(await Assert.ThrowsAnyAsync<Exception>(query));
-        }
-        else if (IsNativeOnly)
-        {
-            await Assert.ThrowsAsync<NativeTranslationNotSupportedException>(query);
-        }
-        else
-        {
-            await Assert.ThrowsAsync<TDefault>(query);
-        }
-    }
-
-    private static void AssertEitherRefusal<TDefault>(Exception exception) where TDefault : Exception
-        => Assert.True(
-            exception is NativeTranslationNotSupportedException or TDefault,
-            $"Expected {nameof(NativeTranslationNotSupportedException)} or {typeof(TDefault).Name} but got {exception.GetType().Name}: {exception.Message}");
 }

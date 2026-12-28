@@ -357,24 +357,19 @@ public class JoinedNavigationExpressionTests(TemporaryDatabaseFixture database)
     [InlineData("last")]
     public void An_operator_over_a_value_built_by_the_shaper_is_right_or_refused(string shape, bool refused = false)
     {
-        var expected = Run(Objects().AsQueryable());
-        using (var db = Setup(MongoQueryProvider.NativeOnly))
+        if (refused)
         {
-            if (refused)
+            using var db = Setup(MongoQueryProvider.NativeOnly);
+            Assert.Throws<NativeTranslationNotSupportedException>(() => Run(db.Orders));
+        }
+        else
+        {
+            var expected = Run(Objects().AsQueryable());
+            foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
             {
-                Assert.Throws<NativeTranslationNotSupportedException>(() => Run(db.Orders));
-            }
-            else
-            {
+                using var db = Setup(mode);
                 Assert.Equal(expected, Run(db.Orders));
             }
-        }
-
-        // Driver LINQ reads the null of a set operation's second source as an object with default values: #249.
-        if (shape is not ("concat" or "union"))
-        {
-            using var db = Setup(MongoQueryProvider.Native);
-            Assert.Equal(expected, Run(db.Orders));
         }
 
         List<string> Run(IQueryable<Order> orders)

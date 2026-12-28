@@ -27,10 +27,9 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 
 /// <summary>
 /// A member read through a DOWNCAST of a TPH root (<c>((Derived)b).Detours</c>, <c>(a as Cat)!.Vet.Code</c>) must be
-/// resolved against the CAST type, never the operand's (base) type: the walkers that key the null-element and collection-null refusal scanner, the bulk
-/// allow-list and the EF-337 stored-ordering refusal stripped the cast and looked the member up on the base type, found
-/// nothing, and let the driver serve (or write) wrong rows. One shared resolver (<c>MemberOwnerType</c>) now decides the
-/// owner type for all three. Every row is hand-written.
+/// resolved against the CAST type, never the operand's (base) type. The base type doesn't have the member, so a refusal
+/// that looked there would find nothing to refuse, and the query would read or write wrong rows. One shared resolver
+/// (<c>MemberOwnerType</c>) decides the owner type. Every row is hand-written.
 /// </summary>
 [XUnitCollection("QueryTests")]
 public partial class ComplexTypeDowncastTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
@@ -103,10 +102,6 @@ public partial class ComplexTypeDowncastTests(TemporaryDatabaseFixture database)
         }
     }
 
-    private const string StoredOrderingRefusalMessage = "cannot be translated to a MongoDB query: the property is stored through a value converter";
-
-
-    private static readonly Outcome StoredOrderingRefusal = Throws<NotSupportedException>(StoredOrderingRefusalMessage);
     // tom (Cat, Vet.Code "10", Lives "9"), kit (Cat, Vet.Code "2", Lives "3"), rex (Animal).
     private static BsonDocument[] ZooSeed()
         =>
@@ -130,38 +125,37 @@ public partial class ComplexTypeDowncastTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Relational_comparison_of_a_converted_complex_leaf_through_a_downcast_uses_the_number()
     {
-        // The stored strings are converted; the bridge does so for root properties only, and refuses these.
-        PerMode(Zoo(db => [.. db.Animals.Where(a => a is Cat && ((Cat)a).Vet.Code > 5).Select(a => a.Name)]),
-            ["tom"], Serves, Serves, StoredOrderingRefusal);
-        PerMode(Zoo(db => [.. db.Animals.Where(a => a is Cat && (a as Cat)!.Vet.Code > 5).Select(a => a.Name)]),
-            ["tom"], Serves, Serves, StoredOrderingRefusal);
-        PerMode(Zoo(db => [.. db.Animals.Where(a => a is Cat).OrderBy(a => ((Cat)a).Vet.Code).Select(a => a.Name)]),
-            ["kit", "tom"], Serves, Serves, StoredOrderingRefusal);
-        PerMode(Zoo(db => [.. db.Animals.Where(a => a is Cat && ((Cat)(object)a).Vet.Code > 5).Select(a => a.Name)]),
-            ["tom"], Serves, Serves, StoredOrderingRefusal);
-        PerMode(Zoo(db => [db.Animals.Where(a => a is Cat).Max(a => ((Cat)a).Vet.Code).ToString()]),
-            ["10"], Serves, Serves, StoredOrderingRefusal);
+        // The stored strings are converted, so the comparison must use the number.
+        Native(Zoo(db => [.. db.Animals.Where(a => a is Cat && ((Cat)a).Vet.Code > 5).Select(a => a.Name)]),
+            ["tom"]);
+        Native(Zoo(db => [.. db.Animals.Where(a => a is Cat && (a as Cat)!.Vet.Code > 5).Select(a => a.Name)]),
+            ["tom"]);
+        Native(Zoo(db => [.. db.Animals.Where(a => a is Cat).OrderBy(a => ((Cat)a).Vet.Code).Select(a => a.Name)]),
+            ["kit", "tom"]);
+        Native(Zoo(db => [.. db.Animals.Where(a => a is Cat && ((Cat)(object)a).Vet.Code > 5).Select(a => a.Name)]),
+            ["tom"]);
+        Native(Zoo(db => [db.Animals.Where(a => a is Cat).Max(a => ((Cat)a).Vet.Code).ToString()]),
+            ["10"]);
         // The OfType spelling (unchanged control).
-        PerMode(Zoo(db => [.. db.Animals.OfType<Cat>().Where(c => c.Vet.Code > 5).Select(a => a.Name)]),
-            ["tom"], Serves, Serves, StoredOrderingRefusal);
+        Native(Zoo(db => [.. db.Animals.OfType<Cat>().Where(c => c.Vet.Code > 5).Select(a => a.Name)]),
+            ["tom"]);
     }
 
     [Fact]
     public void Equality_of_a_converted_member_through_a_downcast_uses_the_converter()
     {
-        // The driver serializes the comparand of a member read through `(Cat)a` with the default class map (an int), not the
-        // EF property's converter (a string), so its equality never matches.
-        NativeWhereDriverIsWrong(Zoo(db => [.. db.Animals.Where(a => a is Cat && ((Cat)a).Vet.Code == 10).Select(a => a.Name)]), ["tom"], []);
-        NativeWhereDriverIsWrong(Zoo(db => [.. db.Animals.Where(a => a is Cat && ((Cat)a).Lives == 9).Select(a => a.Name)]), ["tom"], []);
+        // The comparand of a member read through `(Cat)a` takes the EF property's converter (a string).
+        Native(Zoo(db => [.. db.Animals.Where(a => a is Cat && ((Cat)a).Vet.Code == 10).Select(a => a.Name)]), ["tom"]);
+        Native(Zoo(db => [.. db.Animals.Where(a => a is Cat && ((Cat)a).Lives == 9).Select(a => a.Name)]), ["tom"]);
         Native(Zoo(db => [.. db.Animals.OfType<Cat>().Where(c => c.Vet.Code == 10).Select(a => a.Name)]), "tom");
     }
 
     [Fact]
     public void Relational_comparison_of_a_converted_root_scalar_through_a_downcast_is_served()
-        // A numeric root property stored as a string is read through $convert on the bridge (StoredValueConversion), so the
-        // downcast spelling gives the C# answer [tom] like the plain spelling (was [] at origin/EF-322c).
-        => PerMode(Zoo(db => [.. db.Animals.Where(a => a is Cat && ((Cat)a).Lives > 5).Select(a => a.Name)]),
-            ["tom"], Serves, Serves, Serves);
+        // A numeric root property stored as a string is compared as a number, so the downcast spelling gives the C# answer
+        // [tom] like the plain spelling.
+        => Native(Zoo(db => [.. db.Animals.Where(a => a is Cat && ((Cat)a).Lives > 5).Select(a => a.Name)]),
+            ["tom"]);
 
 #if !EF8
     [Fact]
@@ -271,44 +265,39 @@ public partial class ComplexTypeDowncastTests(TemporaryDatabaseFixture database)
 
     private static IEnumerable<string> Names(IQueryable<Base> q) => q.Select(x => x.Name).ToList().Order(StringComparer.Ordinal);
 
-    private const string CollectionNullRefusal = "comparison of the complex collection 'Derived.Detours' with null incorrectly";
     [Fact]
     public void Derived_collection_compared_with_null_through_a_downcast_is_refused()
     {
-        // RED (5547cfa2): Native served the driver's [b, d-nullarr, d-nullelem] (C#: [b, d-nullarr]: Detours == null is true
-        // only for a null array and for a row that is not a Derived); the OfType spelling was already refused.
-        Refused(Fleet(q => Names(q.Where(x => ((Derived)x).Detours == null))), ["b", "d-nullarr", "d-nullelem"], CollectionNullRefusal);
-        Refused(Fleet(q => Names(q.Where(x => (x as Derived)!.Detours == null))), ["b", "d-nullarr", "d-nullelem"], CollectionNullRefusal);
+        // C#: [b, d-nullarr] (Detours == null is true only for a null array and for a row that is not a Derived).
+        Refuses(Fleet(q => Names(q.Where(x => ((Derived)x).Detours == null))));
+        Refuses(Fleet(q => Names(q.Where(x => (x as Derived)!.Detours == null))));
         // A nested downcast (through object) resolves to the outermost cast type too.
-        Refused(Fleet(q => Names(q.Where(x => ((Derived)(object)x).Detours == null))), ["b", "d-nullarr", "d-nullelem"], CollectionNullRefusal);
-        // C#: [d-full, d-nullelem]; the driver's `$ne: null` drops d-nullelem.
-        Refused(Fleet(q => Names(q.Where(x => ((Derived)x).Detours != null))), ["d-full"], CollectionNullRefusal);
+        Refuses(Fleet(q => Names(q.Where(x => ((Derived)(object)x).Detours == null))));
+        // C#: [d-full, d-nullelem].
+        Refuses(Fleet(q => Names(q.Where(x => ((Derived)x).Detours != null))));
         // In a projection.
-        Refused(Fleet(q => q.OrderBy(x => x.Name).Select(x => ((Derived)x).Detours == null).ToList().Select(v => v.ToString())),
-            // DriverLinq (measured): b's missing Detours is not `$eq` null in the aggregation dialect, d-nullelem's [null] is not
-            // null either; C# answers [False, True, True, True] (b is not a Derived: EF reads its derived members as null).
-            ["False", "False", "True", "False"], CollectionNullRefusal);
+        Refuses(Fleet(q => q.OrderBy(x => x.Name).Select(x => ((Derived)x).Detours == null).ToList().Select(v => v.ToString())));
     }
 
     [Fact]
     public void Element_predicate_through_a_downcast_skips_a_null_element()
     {
-        // The driver answers [d-nullelem]: its null element's missing Floor orders below 1.
-        NativeWhereDriverIsWrong(Fleet(q => Names(q.Where(x => ((Derived)x).Stops.Any(s => s.Floor < 1)))), [], ["d-nullelem"]);
-        NativeWhereDriverIsWrong(Fleet(q => Names(q.Where(x => (x as Derived)!.Stops.Any(s => s.Floor < 1)))), [], ["d-nullelem"]);
+        // A null element's missing Floor orders below 1 on the server, but it matches nothing.
+        Native(Fleet(q => Names(q.Where(x => ((Derived)x).Stops.Any(s => s.Floor < 1)))), []);
+        Native(Fleet(q => Names(q.Where(x => (x as Derived)!.Stops.Any(s => s.Floor < 1)))), []);
         // Through a complex hop of the derived type.
-        NativeWhereDriverIsWrong(Fleet(q => Names(q.Where(x => ((Derived)x).Box.Items.Any(s => s.Floor < 1)))), [], ["d-nullelem"]);
-        // In an ordering key: counting the null element would put d-nullelem first, as the driver does.
-        NativeWhereDriverIsWrong(Fleet(q => q.OrderByDescending(x => ((Derived)x).Stops.Count(s => s.Floor < 1)).ThenBy(x => x.Name).Select(x => x.Name)),
-            ["b", "d-full", "d-nullarr", "d-nullelem"], ["d-nullelem", "b", "d-full", "d-nullarr"]);
+        Native(Fleet(q => Names(q.Where(x => ((Derived)x).Box.Items.Any(s => s.Floor < 1)))), []);
+        // In an ordering key: counting the null element would put d-nullelem first.
+        Native(Fleet(q => q.OrderByDescending(x => ((Derived)x).Stops.Count(s => s.Floor < 1)).ThenBy(x => x.Name).Select(x => x.Name)),
+            ["b", "d-full", "d-nullarr", "d-nullelem"]);
     }
 
     [Fact]
     public void Element_predicate_over_a_base_declared_collection_through_a_downcast_skips_a_null_element()
-        // The driver answers [b]: its null element's missing Floor orders below 1.
-        => NativeWhereDriverIsWrong(Fleet(q => Names(q.Where(x => ((Derived)x).BaseStops.Any(s => s.Floor < 1)))), [], ["b"]);
+        // A null element's missing Floor orders below 1 on the server, but it matches nothing.
+        => Native(Fleet(q => Names(q.Where(x => ((Derived)x).BaseStops.Any(s => s.Floor < 1)))), []);
 
-    private const string BulkRefusal = "ExecuteUpdate and ExecuteDelete run their filter and SetProperty values on driver-LINQ";
+    private const string BulkRefusal = "Inside a complex collection's element predicate a bulk operation supports";
 
     // Refused either when the query is compiled, for a shape with no native translation, or by the element check before any write.
     private static void AssertBulkRefused(Func<int> operation, string shape)
@@ -316,7 +305,7 @@ public partial class ComplexTypeDowncastTests(TemporaryDatabaseFixture database)
         var ex = Assert.Throws<InvalidOperationException>(() => operation());
         if (ex.InnerException is not NativeTranslationNotSupportedException refusal)
         {
-            Assert.Contains("don't fall back to the driver's LINQ provider", ex.FullMessage());
+            Assert.Contains("load the entities and use SaveChanges", ex.FullMessage());
             return;
         }
 

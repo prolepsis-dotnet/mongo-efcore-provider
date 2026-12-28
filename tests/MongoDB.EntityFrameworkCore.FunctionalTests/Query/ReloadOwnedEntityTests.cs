@@ -305,23 +305,21 @@ public class ReloadOwnedEntityTests(TemporaryDatabaseFixture database) : IClassF
     [Fact]
     public void Converted_member_of_an_item_is_read_through_its_property()
     {
-        using var db = SeedTrips(nameof(Converted_member_of_an_item_is_read_through_its_property), MongoQueryProvider.Native);
+        using var db = SeedTrips(nameof(Converted_member_of_an_item_is_read_through_its_property), MongoQueryProvider.NativeOnly);
         var first = db.Entities.Where(t => t.Id == "1");
 
         Assert.Equal([["CH"]], first.Select(t => new object[] { t.Ports[1].Code }).ToList());
-        Assert.Equal([["CH"]], first.Select(t => new object[] { t.Ports[1].Code }).Distinct().ToList());
-        Assert.Equal(
-            [["CH"], ["IT"]],
-            first.Select(t => new object[] { t.Ports[1].Code }).Concat(first.Select(t => new object[] { t.Ports[0].Code })).ToList());
     }
 
     [Fact]
-    public void Distinct_and_set_operations_over_a_converted_member_of_an_item_are_not_native()
+    public void Distinct_and_set_operations_over_a_converted_member_of_an_item_are_refused()
     {
-        using var db = SeedTrips(nameof(Distinct_and_set_operations_over_a_converted_member_of_an_item_are_not_native), MongoQueryProvider.NativeOnly);
+        using var db = SeedTrips(nameof(Distinct_and_set_operations_over_a_converted_member_of_an_item_are_refused), MongoQueryProvider.NativeOnly);
         var codes = db.Entities.Select(t => new object[] { t.Ports[1].Code });
 
         Assert.Throws<NativeTranslationNotSupportedException>(() => codes.Distinct().ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(
+            () => codes.Concat(db.Entities.Select(t => new object[] { t.Ports[0].Code })).ToList());
         Assert.Throws<NativeTranslationNotSupportedException>(() => codes.Concat(db.Entities.Select(t => new object[] { t.Name })).ToList());
         Assert.Throws<NativeTranslationNotSupportedException>(() => db.Entities.Select(t => new object[] { t.Name }).Union(codes).ToList());
     }

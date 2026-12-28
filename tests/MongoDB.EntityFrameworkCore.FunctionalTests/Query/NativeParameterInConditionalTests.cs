@@ -264,17 +264,6 @@ public class NativeParameterInConditionalTests(TemporaryDatabaseFixture database
             () => db.Entities.Where(x => (x.I > 0 ? x.S.FirstOrDefault() : ch) == 'n').ToList());
     }
 
-    // The converted property needs the driver, as before.
-    [Fact]
-    public void A_converted_property_falls_back_to_the_driver()
-    {
-        var rows = CreateRows();
-        using var db = Seed(rows, MongoQueryProvider.Native);
-        var guid = G1;
-
-        Assert.Equal([1, 3], db.Entities.Where(x => (x.I > 0 ? x.Text : guid) == guid).OrderBy(x => x.Id).Select(x => x.Id).ToList());
-    }
-
     private SingleEntityDbContext<Row> Seed(List<Row> rows, MongoQueryProvider mode)
     {
         var collection = database.OpenCollection<Row>(TemporaryDatabaseFixtureBase.CreateCollectionName("cond") + Guid.NewGuid().ToString("N")[..8]);

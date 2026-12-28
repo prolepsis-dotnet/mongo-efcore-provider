@@ -64,12 +64,12 @@ public class NativeLocalCollectionContainsTests(TemporaryDatabaseFixture databas
             new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
         });
 
-    /// <summary>Runs <paramref name="query"/> through <c>NativeAndParity</c>; returns the sorted Names.</summary>
+    /// <summary>Runs <paramref name="query"/> through <c>NativeModeAssert.NativeRows</c>; returns the sorted Names.</summary>
     private List<string> Names(
         string name, Func<IQueryable<Row>, IQueryable<Row>> query, bool allowEmpty = false)
     {
         var collection = Seed(name);
-        return NativeModeAssert.NativeAndParity(mode =>
+        return NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return query(db.Entities).Select(r => r.Name).AsEnumerable().Order().ToList();
@@ -195,19 +195,14 @@ public class NativeLocalCollectionContainsTests(TemporaryDatabaseFixture databas
     }
 
     // An argument-less `new X()` is only known to be empty for the BCL collection types; a user collection's
-    // constructor can pre-populate it, so it must not be translated as an empty $nin.
+    // constructor can pre-populate it, so it is refused rather than translated as an empty $nin.
     [Fact]
-    public void Negated_contains_over_prepopulated_user_collection_does_not_treat_it_as_empty()
+    public void Negated_contains_over_prepopulated_user_collection_is_refused()
     {
-        var collection = Seed(nameof(Negated_contains_over_prepopulated_user_collection_does_not_treat_it_as_empty));
+        var collection = Seed(nameof(Negated_contains_over_prepopulated_user_collection_is_refused));
         using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
-        List<string>? names = null;
-        var ex = Record.Exception(() => names = db.Entities.Where(r => !new PrePopulatedNames().Contains(r.Name))
-            .Select(r => r.Name).ToList());
-        if (ex is null)
-            Assert.Equal(["b", "c"], names!.Order());
-        else
-            Assert.IsType<MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(ex);
+        Assert.Throws<MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(
+            () => db.Entities.Where(r => !new PrePopulatedNames().Contains(r.Name)).Select(r => r.Name).ToList());
     }
 
     // A local collection filtered by a clock predicate (`new[] {..}.Where(d => d > DateTime.UtcNow).Contains(r.T)`): the fold

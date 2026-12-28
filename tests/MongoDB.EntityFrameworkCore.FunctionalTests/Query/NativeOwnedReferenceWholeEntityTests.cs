@@ -616,7 +616,7 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
     }
 
     // A renamed member ("Addr") stages the owned element under its own name with a DocumentPath alias override
-    // (member -> element), as an array leaf does, so the alias-addressed shaper and a whole-document fallback read the
+    // (member -> element), as an array leaf does, so the alias-addressed shaper and a whole-document read use the
     // same element.
     [Fact]
     public void Renamed_owned_reference_entity_leaf_goes_native_and_reads_correct_values()
@@ -653,8 +653,7 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
         }
     }
 
-    // A nav-entity leaf mixed with a computed leaf (no document path) declines the whole projection; there is no
-    // correct late-fallback rendering for that combination. Expected, not a gap.
+    // A nav-entity leaf mixed with a computed leaf (no document path) declines the whole projection. Expected, not a gap.
     private class BlogWithRank
     {
         public ObjectId Id { get; set; }
@@ -740,22 +739,20 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
             db.Entities.AsNoTracking().Select(b => new { b.Title, b.Address }).Distinct().ToList());
     }
 
-    // TrackAll rejects an owned entity projected without its owner (EF Core's own check). Identity resolution needs
-    // the real owner key; the Concat is declined, so it can't merge rows.
+    // Tracking and identity resolution need the real owner key; the Concat is declined, so it can't merge rows.
     [Theory]
-    [InlineData(QueryTrackingBehavior.TrackAll, MongoQueryProvider.Native, typeof(InvalidOperationException))]
-    [InlineData(QueryTrackingBehavior.NoTrackingWithIdentityResolution, MongoQueryProvider.NativeOnly,
-        typeof(NativeTranslationNotSupportedException))]
+    [InlineData(QueryTrackingBehavior.TrackAll)]
+    [InlineData(QueryTrackingBehavior.NoTrackingWithIdentityResolution)]
     public void Owned_reference_entity_leaf_Concat_with_tracking_or_identity_resolution_does_not_return_merged_rows(
-        QueryTrackingBehavior trackingBehavior, MongoQueryProvider mode, Type expectedException)
+        QueryTrackingBehavior trackingBehavior)
     {
         var collection = SeedDuplicateBlogs(
             nameof(Owned_reference_entity_leaf_Concat_with_tracking_or_identity_resolution_does_not_return_merged_rows)
             + trackingBehavior);
-        using var db = CreateContext(collection, mode, BlogModel);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
         db.ChangeTracker.QueryTrackingBehavior = trackingBehavior;
 
-        Assert.Throws(expectedException, () =>
+        Assert.Throws<NativeTranslationNotSupportedException>(() =>
             db.Entities.Select(b => new { b.Title, b.Address })
                 .Concat(db.Entities.Select(b => new { b.Title, b.Address }))
                 .ToList());

@@ -26,10 +26,9 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 [XUnitCollection("QueryTests")]
 public class JoinedEntityIncludeTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
-    public static TheoryData<MongoQueryProvider> FallbackModes => [MongoQueryProvider.Native];
-
     [Theory]
-    [MemberData(nameof(FallbackModes))]
+    [InlineData(MongoQueryProvider.NativeOnly)]
+    [InlineData(MongoQueryProvider.Native)]
     public void Reference_of_an_included_element_is_loaded_beside_an_included_reference_with_a_collection(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode);
@@ -47,7 +46,8 @@ public class JoinedEntityIncludeTests(TemporaryDatabaseFixture database) : IClas
     }
 
     [Theory]
-    [MemberData(nameof(FallbackModes))]
+    [InlineData(MongoQueryProvider.NativeOnly)]
+    [InlineData(MongoQueryProvider.Native)]
     public void Entity_reached_through_two_references_is_loaded_with_its_owned_type(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode);

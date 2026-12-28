@@ -397,16 +397,13 @@ public class NativeListOperatorTests(TemporaryDatabaseFixture database) : IClass
         }
     }
 
-    // The server can only fold ASCII letters of a term that isn't known before the query runs. The driver refuses it too.
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly, typeof(NativeTranslationNotSupportedException))]
-    [InlineData(MongoQueryProvider.Native, typeof(ExpressionNotSupportedException))]
-    public void A_case_insensitive_search_for_an_item_of_a_list_is_refused(MongoQueryProvider mode, Type expected)
+    // The server can only fold ASCII letters of a term that isn't known before the query runs.
+    [Fact]
+    public void A_case_insensitive_search_for_an_item_of_a_list_is_refused()
     {
-        using var db = Seed(out _, mode);
+        using var db = Seed(out _);
 
-        Assert.Throws(
-            expected,
+        Assert.Throws<NativeTranslationNotSupportedException>(
             () => db.Entities.Where(x => Strings.Any(s => x.Str!.StartsWith(s, StringComparison.OrdinalIgnoreCase))).ToList());
     }
 

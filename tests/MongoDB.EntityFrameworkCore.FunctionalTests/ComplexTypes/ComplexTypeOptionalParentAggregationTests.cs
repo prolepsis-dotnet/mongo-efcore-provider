@@ -57,7 +57,7 @@ public class ComplexTypeOptionalParentAggregationTests(TemporaryDatabaseFixture 
     private TestCollection<Plain> Seed(string name)
     {
         var collection = database.NewCollection<Plain>(TemporaryDatabaseFixtureBase.CreateCollectionName(name) + Guid.NewGuid().ToString("N")[..6]);
-        using (var db = Context(collection, MongoQueryProvider.Native))
+        using (var db = Context(collection, MongoQueryProvider.NativeOnly))
         {
             db.Entities.Add(new Plain { Name = "a", Opt = new Inner { I = 1, E = Col.Green, D = new DateTimeOffset(2021, 6, 1, 0, 0, 0, TimeSpan.Zero), M = 10m } });
             db.Entities.Add(new Plain { Name = "b", Opt = null });
@@ -79,7 +79,6 @@ public class ComplexTypeOptionalParentAggregationTests(TemporaryDatabaseFixture 
             new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
         });
 
-    // NativeOnly answers or declines cleanly; Native answers. (Explicit DriverLinq is the driver's own semantics, not asserted.)
     private void AssertServed<TResult>(
         string name, Func<IQueryable<Plain>, IEnumerable<TResult>> query, params TResult[] expected)
     {
@@ -87,15 +86,7 @@ public class ComplexTypeOptionalParentAggregationTests(TemporaryDatabaseFixture 
         foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
             using var db = Context(collection, mode);
-            List<TResult> rows;
-            try
-            {
-                rows = query(db.Entities.OrderBy(p => p.Name)).ToList();
-            }
-            catch (NativeTranslationNotSupportedException) when (mode == MongoQueryProvider.NativeOnly)
-            {
-                continue;
-            }
+            var rows = query(db.Entities.OrderBy(p => p.Name)).ToList();
 
             Assert.True(
                 expected.SequenceEqual(rows),

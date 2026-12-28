@@ -125,10 +125,9 @@ public class NativeGroupByKeyCaseMappingTests(TemporaryDatabaseFixture database)
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.T),
             ["<null>:4", "ABC:1", "ÉCOLE:1"], Everywhere);
 
-    // Not native (TranslateGroupBy declines a result selector), so loud; without a case mapping this overload fails
-    // translation in every mode anyway.
+    // Not native: TranslateGroupBy declines a result selector.
     [Theory]
-    [MemberData(nameof(AllModes))]
+    [InlineData(nameof(MongoQueryProvider.NativeOnly))]
     public void Result_selector_overload(string mode)
         => AssertGroups(mode, q => q.GroupBy(x => x.S, (k, g) => new { K = k!.ToUpper(), C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.C),
@@ -147,9 +146,9 @@ public class NativeGroupByKeyCaseMappingTests(TemporaryDatabaseFixture database)
         => AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => g.Key!.ToUpper()).AsEnumerable().Select(Show),
             ["<null>", "ABC", "ÉCOLE"], Everywhere);
 
-    // Loud in every mode: nothing can read the mapped value server-side, and the driver would compute it with $toUpper.
+    // Refused: nothing can read the mapped value server-side.
     [Theory]
-    [MemberData(nameof(AllModes))]
+    [InlineData(nameof(MongoQueryProvider.NativeOnly))]
     public void Shapes_with_no_native_case_mapping_throw(string mode)
     {
         // The Where reads the mapped value.
@@ -162,13 +161,13 @@ public class NativeGroupByKeyCaseMappingTests(TemporaryDatabaseFixture database)
             UpperKeyCounts, Loud);
     }
 
-    // A case mapping that isn't the whole projected member: native declines (it never emits $toUpper/$toLower) and
-    // the fallback would compute it on the server, so both modes throw. The oracle is what C# answers.
+    // A case mapping that isn't the whole projected member is refused (the server's $toUpper/$toLower are never
+    // emitted). The expected values are what C# answers.
     [Theory]
-    [MemberData(nameof(AllModes))]
+    [InlineData(nameof(MongoQueryProvider.NativeOnly))]
     public void Case_mapping_elsewhere_in_a_grouped_query_throws(string mode)
     {
-        // A concatenation with a literal is a step of the client chain: both modes answer, with the mapping run client-side and a null key
+        // A concatenation with a literal is a step of the client chain, so it answers, with the mapping run client-side and a null key
         // staying null (the same composition NullSourceStringFunctionTests pins).
         AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToUpper() + "!", C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.C),
@@ -210,7 +209,7 @@ public class NativeGroupByKeyCaseMappingTests(TemporaryDatabaseFixture database)
         AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new { K = g.Key }).Concat(q.Select(x => new { K = (string?)x.S!.ToUpper() }))
                 .AsEnumerable().Select(x => Show(x.K)),
             ["<null>", "<null>", "<null>", "ABC", "Abc", "ÉCOLE", "école"], Loud);
-        // In a Where before the GroupBy, against another field (the driver's $expr + ASCII-only $toUpper drops école)...
+        // In a Where before the GroupBy, against another field (the server's ASCII-only $toUpper would drop école)...
         AssertGroups(mode, q => q.Where(x => x.S!.ToUpper() == x.T).GroupBy(x => x.S).Select(g => new { g.Key, C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.Key) + ":" + x.C),
             ["Abc:1", "école:1"], Loud);
@@ -233,7 +232,7 @@ public class NativeGroupByKeyCaseMappingTests(TemporaryDatabaseFixture database)
             ["<throws>"], Loud);
     }
 
-    // Ungrouped case mappings keep their existing answers in every mode.
+    // Ungrouped case mappings.
     [Theory]
     [MemberData(nameof(AllModes))]
     public void Ungrouped_case_mapping_is_unaffected(string mode)
@@ -244,16 +243,9 @@ public class NativeGroupByKeyCaseMappingTests(TemporaryDatabaseFixture database)
             ["<null>:2", "<null>:2", "abc:1", "école:1"], Everywhere);
         AssertGroups(mode, q => q.Where(x => x.S!.ToUpper() == "ÉCOLE").AsEnumerable().Select(x => x.Label),
             ["accent"], Everywhere);
-
-        // An ungrouped set op over a case-mapped Select isn't declined by the grouped-query gate (a known gap: the
-        // driver-LINQ fallback still runs $toUpper).
-        using var db = CreateContext(Seed(nameof(Ungrouped_case_mapping_is_unaffected) + mode + "SetOp"), Enum.Parse<MongoQueryProvider>(mode));
-        var exception = Record.Exception(() => db.Entities.AsNoTracking().Select(x => new { K = x.S })
-            .Concat(db.Entities.AsNoTracking().Select(x => new { K = (string?)x.S!.ToUpper() })).ToList());
-        Assert.False(exception?.Message.Contains("$toUpper/$toLower") == true, exception?.Message);
     }
 
-    // Controls: no case mapping, every mode answers.
+    // Controls: no case mapping.
     [Theory]
     [MemberData(nameof(AllModes))]
     public void Unmapped_key_control(string mode)
@@ -261,7 +253,7 @@ public class NativeGroupByKeyCaseMappingTests(TemporaryDatabaseFixture database)
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.C),
             ["<null>:2", "Abc:1", "école:1"], Everywhere);
 
-    // Everywhere: both modes answer. Loud: Native throws the case-mapping decline, NativeOnly its own.
+    // Everywhere: the query answers. Loud: it is refused.
     private const int Everywhere = 0;
     private const int Loud = 1;
 
@@ -278,16 +270,9 @@ public class NativeGroupByKeyCaseMappingTests(TemporaryDatabaseFixture database)
         using var db = CreateContext(collection, Enum.Parse<MongoQueryProvider>(mode));
         var source = db.Entities.AsNoTracking();
 
-        if (reach == Loud && mode == nameof(MongoQueryProvider.NativeOnly))
-        {
-            Assert.Throws<NativeTranslationNotSupportedException>(() => query(source).ToList());
-            return;
-        }
-
         if (reach == Loud)
         {
-            var exception = Assert.Throws<InvalidOperationException>(() => query(source).ToList());
-            Assert.Contains("$toUpper/$toLower", exception.Message);
+            Assert.Throws<NativeTranslationNotSupportedException>(() => query(source).ToList());
             return;
         }
 

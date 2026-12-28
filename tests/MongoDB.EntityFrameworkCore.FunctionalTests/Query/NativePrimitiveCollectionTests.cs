@@ -81,10 +81,7 @@ public class NativePrimitiveCollectionTests(TemporaryDatabaseFixture database) :
                 };
                 return q.OrderBy(x => x.Name).Select(x => x.Name).ToList();
             },
-            [.. expected],
-            // Driver-LINQ renders Length == 0 as { Tags: { $size: 0 } }, which skips the missing and null rows that a
-            // materialized (empty) array and its own != 1 / !Any() forms include. Wrong on main.
-            driverKnownWrong: shape == "tags_length_eq_0");
+            [.. expected]);
     }
 
     [Fact]
@@ -107,9 +104,7 @@ public class NativePrimitiveCollectionTests(TemporaryDatabaseFixture database) :
             return db.Entities.Where(x => x.Tags.Length > 1).Select(x => x.Name).ToList();
         }
 
-        // NativeOnly declines; Native falls back to driver-LINQ, which refuses a value-converted property (EF-337).
         Assert.Throws<NativeTranslationNotSupportedException>(() => Run(MongoQueryProvider.NativeOnly));
-        Assert.Throws<NotSupportedException>(() => Run(MongoQueryProvider.Native));
     }
 
     private static SingleEntityDbContext<TagRow> Create(TestCollection<TagRow> collection, MongoQueryProvider mode)

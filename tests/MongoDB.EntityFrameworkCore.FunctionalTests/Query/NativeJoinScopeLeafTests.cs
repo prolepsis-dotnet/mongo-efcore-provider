@@ -30,7 +30,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// Bare join-scope leaves over reference navigations, over ragged data: a bare inner ENTITY leaf
 /// (<c>clients.Select(c =&gt; c.Company)</c>, null for an unmatched left-outer side) and a bare scalar read through a
 /// chain of the same self-referencing navigation (<c>e.Manager.Manager.Name</c>; an unmatched level reads
-/// <c>default(T)</c>, an explicit null a throw, as driver-LINQ's push-down did).
+/// null, and throws where the value can't be null).
 /// </summary>
 public class NativeJoinScopeLeafTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -112,7 +112,7 @@ public class NativeJoinScopeLeafTests(TemporaryDatabaseFixture database) : IClas
             },
             [null, null, null, 7]);
 
-        // A non-nullable value of a manager that isn't there throws (#244); driver-LINQ answers 0.
+        // A non-nullable value of a manager that isn't there throws (#244).
         foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
             using var db = Create(names, mode);

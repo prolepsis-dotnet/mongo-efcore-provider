@@ -35,9 +35,8 @@ public class ShadowPropertyJoinProjectionTests(TemporaryDatabaseFixture database
 
         using var db = new JoinDbContext(database, ordersName, customersName);
 
-        // The join inner is a bare collection projection: an ordered/filtered sub-query inner is
-        // rejected by the driver (EF-X022), and the ordering is incidental to what this test covers
-        // — the non-root joined-entity shaper nested in an anonymous type.
+        // The join inner is a bare collection projection: what this test covers is the non-root joined-entity
+        // shaper nested in an anonymous type.
         var query =
             from c in db.Customers
             join o1 in

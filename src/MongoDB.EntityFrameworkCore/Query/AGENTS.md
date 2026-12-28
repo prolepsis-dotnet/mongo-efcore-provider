@@ -862,8 +862,8 @@ Rendering (null/missing/dialect semantics):
   so it refuses even over data with no null element; explicit `DriverLinq` runs the driver; owned scopes untouched).
   It is a BEST-EFFORT net for structurally keyable shapes, not a guarantee. The scanner RESTATES the node kinds
   that need the null-element guards (`ScopeField`/`MayBeNull`/`ScopeValue`) rather than calling those predicates (design debt): a
-  new null-guard-requiring node kind must be added to both, and to the bulk allow-list's refusal side. Documented limits, pinned as
-  characterization in `ComplexCollectionNativeQueryTests.Known_limits_of_the_null_element_refusal_scanner_...`: element predicates
+  new null-guard-requiring node kind must be added to both, and to the bulk allow-list's refusal side. Known limits (the fallback
+  returns wrong rows, and `NativeOnly` refuses or answers natively): element predicates
   reached through a navigation/join root (`s.Store.Tags.Any(t => t.Rank < 1)`: lambda roots are keyed by
   `FindEntityTypes(param.Type)`, never a `TransparentIdentifier`); element-leaf `Select` chains
   (`Select(s => s.Verified).Contains(false)`; `Select` is opaque to the keying); null tests not spelled against a null
