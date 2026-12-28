@@ -183,7 +183,10 @@ internal sealed class OwnedDistinctRewriter(MongoQueryCompilationContext compila
             || (TryRewrite(second) ?? TryGetOwnedRows(second)) is not var (source2, selector2)
             || HasSelectMany(source1)
             || HasSelectMany(source2)
-            || !ExpressionEqualityComparer.Instance.Equals(selector1, selector2))
+            || selector1.Parameters[0].Type != selector2.Parameters[0].Type
+            // The comparer tells parameters of different names apart.
+            || !ExpressionEqualityComparer.Instance.Equals(
+                selector1.Body, ReplacingExpressionVisitor.Replace(selector2.Parameters[0], selector1.Parameters[0], selector2.Body)))
         {
             return null;
         }
