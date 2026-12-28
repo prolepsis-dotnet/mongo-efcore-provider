@@ -292,13 +292,13 @@ ExtensionContextFilter.{ "$match" : { "IsEnabled" : { "$eq" : true } } }
     public override void Using_DbSet_in_filter_works()
     {
         // Fails: Cross-document navigation access issue EF-216
-        SpecFails.Throws(() => base.Using_DbSet_in_filter_works(), "Unsupported cross-DbSet query");
+        SpecFails.TranslationFailed(() => base.Using_DbSet_in_filter_works());
     }
 
     public override void Using_Context_set_method_in_filter_works()
     {
         // Fails: Cross-document navigation access issue EF-216
-        SpecFails.Throws(() => base.Using_Context_set_method_in_filter_works(), "Unsupported cross-DbSet query");
+        SpecFails.TranslationFailed(() => base.Using_Context_set_method_in_filter_works());
     }
 
     public override void Static_member_from_dbContext_is_inlined()
@@ -396,7 +396,7 @@ DeDupeFilter1.{ "$match" : { "Tenant" : { "$eq" : 1 } } }, { "$lookup" : { "from
         public override async LifetimeTask InitializeAsync()
         {
             var server = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(server, pinDefaultQueryProvider: true);
+            _testStoreFactory = new MongoTestStoreFactory(server);
 
             await base.InitializeAsync();
         }

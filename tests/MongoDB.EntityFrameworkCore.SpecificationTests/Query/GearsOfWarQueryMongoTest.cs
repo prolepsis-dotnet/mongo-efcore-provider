@@ -1614,7 +1614,7 @@ Tags.{ "$sort" : { "Note" : 1 } }, { "$lookup" : { "from" : "Gears", "localField
 #if (EF10 || EF11)
     public override async Task Complex_predicate_with_AndAlso_and_nullable_bool_property(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
+        // Fails: Wrong results compared with the reference (client) evaluation EF-X530 #404
         await SpecFails.ThrowsAsync(() => base.Complex_predicate_with_AndAlso_and_nullable_bool_property(async), "Failure");
     }
 #endif
@@ -6673,7 +6673,7 @@ Missions.{ "$match" : { "$and" : [{ "Timeline" : { "$gte" : { "DateTime" : { "$d
 #if EF8 || EF9
     public override async Task Complex_predicate_with_AndAlso_and_nullable_bool_property(bool async)
     {
-        // Fails: Query translates natively but returns different data than the expected result EF-X600
+        // Fails: Query translates natively but returns different data than the expected result EF-X600 #404
         await SpecFails.ThrowsAsync<global::Xunit.Sdk.EqualException>(() => base.Complex_predicate_with_AndAlso_and_nullable_bool_property(async));
     }
 #endif

@@ -23,9 +23,9 @@ using Microsoft.EntityFrameworkCore.TestUtilities;
 
 namespace MongoDB.EntityFrameworkCore.SpecificationTests.Query.Translations.Operators;
 
-public class ComparisonOperatorTranslationsMongoTest : ComparisonOperatorTranslationsTestBase<MongoPinnedBasicTypesQueryFixture>
+public class ComparisonOperatorTranslationsMongoTest : ComparisonOperatorTranslationsTestBase<MongoBasicTypesQueryFixture>
 {
-    public ComparisonOperatorTranslationsMongoTest(MongoPinnedBasicTypesQueryFixture fixture)
+    public ComparisonOperatorTranslationsMongoTest(MongoBasicTypesQueryFixture fixture)
         : base(fixture)
         => Fixture.TestMqlLoggerFactory.Clear();
 

@@ -34,10 +34,11 @@ public class PrimitiveCollectionsQueryMongoTest : PrimitiveCollectionsQueryTestB
 #if EF11
     // Fails: new in the EF11 upstream package; asserts any failure until triaged. EF-X605
     public override Task Inline_collection_in_query_filter()
-        => SpecFails.ThrowsAsync(() => base.Inline_collection_in_query_filter());
+        => base.Inline_collection_in_query_filter();
 
+    // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
     public override Task Inline_collection_SelectMany_with_unreferenced_collection_value()
-        => SpecFails.ThrowsAsync(() => base.Inline_collection_SelectMany_with_unreferenced_collection_value());
+        => SpecFails.TranslationFailedAsync(() => base.Inline_collection_SelectMany_with_unreferenced_collection_value());
 
     public override Task Parameter_collection_FrozenSet_of_ints_Contains_int()
         => base.Parameter_collection_FrozenSet_of_ints_Contains_int();
@@ -60,8 +61,9 @@ public class PrimitiveCollectionsQueryMongoTest : PrimitiveCollectionsQueryTestB
     public override Task Static_readonly_collection_FrozenSet_of_ints_Contains_int()
         => base.Static_readonly_collection_FrozenSet_of_ints_Contains_int();
 
+    // Fails: ArgumentException while translating Contains on an ImmutableArray EF-X603 #409
     public override Task Static_readonly_collection_ImmutableArray_of_ints_Contains_int()
-        => SpecFails.ThrowsAsync(() => base.Static_readonly_collection_ImmutableArray_of_ints_Contains_int());
+        => SpecFails.ThrowsAsync<ArgumentException>(() => base.Static_readonly_collection_ImmutableArray_of_ints_Contains_int(), "ImmutableArray");
 
     public override Task Column_collection_of_strings_Contains()
         => base.Column_collection_of_strings_Contains();
@@ -69,14 +71,16 @@ public class PrimitiveCollectionsQueryMongoTest : PrimitiveCollectionsQueryTestB
     public override Task Column_collection_of_strings_Contains_null()
         => base.Column_collection_of_strings_Contains_null();
 
+    // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
     public override Task Column_with_custom_converter()
-        => SpecFails.ThrowsAsync(() => base.Column_with_custom_converter());
+        => SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Column_with_custom_converter(), "NativeTranslationNotSupportedException");
 
     public override Task Parameter_with_inferred_value_converter()
-        => SpecFails.ThrowsAsync(() => base.Parameter_with_inferred_value_converter());
+        => base.Parameter_with_inferred_value_converter();
 
+    // Fails: Count over an inline list of converted values compared with a converted property is not translated #283
     public override Task Constant_with_inferred_value_converter()
-        => SpecFails.ThrowsAsync(() => base.Constant_with_inferred_value_converter());
+        => SpecFails.TranslationFailedAsync(() => base.Constant_with_inferred_value_converter());
 
     public override Task Multidimensional_array_is_not_supported()
         => base.Multidimensional_array_is_not_supported();
@@ -91,10 +95,10 @@ public class PrimitiveCollectionsQueryMongoTest : PrimitiveCollectionsQueryTestB
         => base.Compiled_query_with_uncorrelated_parameter_collection_expression();
 
     public override Task Project_collection_from_entity_type_with_owned()
-        => SpecFails.ThrowsAsync(() => base.Project_collection_from_entity_type_with_owned());
+        => base.Project_collection_from_entity_type_with_owned();
 
     public override Task Subquery_over_primitive_collection_on_inheritance_derived_type()
-        => SpecFails.ThrowsAsync(() => base.Subquery_over_primitive_collection_on_inheritance_derived_type());
+        => base.Subquery_over_primitive_collection_on_inheritance_derived_type();
 #endif
 
 #if (EF10 || EF11)
@@ -585,8 +589,8 @@ PrimitiveCollectionsEntity.{ "$match" : { "Int" : { "$nin" : [10, 999] } } }
 #if EF11
     public override async Task Parameter_collection_ImmutableArray_of_ints_Contains_int()
     {
-    // Fails: Unexpected exception on EF11 (not yet triaged) EF-X605
-        await SpecFails.ThrowsAsync(() => base.Parameter_collection_ImmutableArray_of_ints_Contains_int());
+        // Fails: ArgumentException while translating Contains on an ImmutableArray EF-X603 #409
+        await SpecFails.ThrowsAsync<ArgumentException>(() => base.Parameter_collection_ImmutableArray_of_ints_Contains_int(), "ImmutableArray");
     }
 #else
     public override async Task Parameter_collection_ImmutableArray_of_ints_Contains_int()
@@ -1367,7 +1371,7 @@ PrimitiveCollectionsEntity.{ "$match" : { "$expr" : { "$eq" : [{ "$ifNull" : [{ 
     public override async Task Column_collection_Single()
     {
         // Fails: Single/SingleOrDefault over a primitive collection not translated EF-X502
-        await SpecFails.ThrowsAsync(() => base.Column_collection_Single(), "Expression not supported");
+        await SpecFails.TranslationFailedAsync(() => base.Column_collection_Single());
     }
 #endif
 
@@ -1375,7 +1379,7 @@ PrimitiveCollectionsEntity.{ "$match" : { "$expr" : { "$eq" : [{ "$ifNull" : [{ 
     public override async Task Column_collection_SingleOrDefault()
     {
         // Fails: Single/SingleOrDefault over a primitive collection not translated EF-X502
-        await SpecFails.ThrowsAsync(() => base.Column_collection_SingleOrDefault(), "Expression not supported");
+        await SpecFails.TranslationFailedAsync(() => base.Column_collection_SingleOrDefault());
     }
 #endif
 
@@ -2975,7 +2979,7 @@ PrimitiveCollectionsEntity.{ "$match" : { "$expr" : { "$eq" : [{ "$ifNull" : [{ 
     public override async Task Column_collection_Single(bool async)
     {
         // Fails: Single/SingleOrDefault over a primitive collection not translated EF-X502
-        await SpecFails.ThrowsAsync(() => base.Column_collection_Single(async), "Expression not supported");
+        await SpecFails.TranslationFailedAsync(() => base.Column_collection_Single(async));
     }
 #endif
 
@@ -2983,7 +2987,7 @@ PrimitiveCollectionsEntity.{ "$match" : { "$expr" : { "$eq" : [{ "$ifNull" : [{ 
     public override async Task Column_collection_SingleOrDefault(bool async)
     {
         // Fails: Single/SingleOrDefault over a primitive collection not translated EF-X502
-        await SpecFails.ThrowsAsync(() => base.Column_collection_SingleOrDefault(async), "Expression not supported");
+        await SpecFails.TranslationFailedAsync(() => base.Column_collection_SingleOrDefault(async));
     }
 #endif
 
@@ -3626,7 +3630,8 @@ PrimitiveCollectionsEntity.{ "$match" : { "_id" : { "$in" : [2, 999, 1000] } } }
         protected override ITestStoreFactory TestStoreFactory
             => _testStoreFactory!;
 
-        protected override string StoreName { get; } = TestDatabaseNamer.GetUniqueDatabaseName("PrimitiveCollectionsQuery");
+        // Short, because EF11's base class appends to it for the tests with their own model, and MongoDB allows 63 characters.
+        protected override string StoreName { get; } = TestDatabaseNamer.GetUniqueDatabaseName("PrimColl");
 
         public TestMqlLoggerFactory TestMqlLoggerFactory
             => (TestMqlLoggerFactory)ListLoggerFactory;
@@ -3649,7 +3654,7 @@ PrimitiveCollectionsEntity.{ "$match" : { "_id" : { "$in" : [2, 999, 1000] } } }
         public override async LifetimeTask InitializeAsync()
         {
             var server = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(server, pinDefaultQueryProvider: true);
+            _testStoreFactory = new MongoTestStoreFactory(server);
 
             await base.InitializeAsync();
         }

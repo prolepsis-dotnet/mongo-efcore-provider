@@ -597,7 +597,7 @@ OrderDetails.{ "$lookup" : { "from" : "Orders", "localField" : "_id.OrderID", "f
     public override async Task Navigation_in_subquery_referencing_outer_query(bool async)
     {
         await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
-            () => base.Navigation_in_subquery_referencing_outer_query(async), typeof(ArgumentException));
+            () => base.Navigation_in_subquery_referencing_outer_query(async));
 
         AssertMql(
         );
@@ -685,7 +685,7 @@ OrderDetails.{ "$lookup" : { "from" : "Orders", "localField" : "_id.OrderID", "f
     public override async Task Navigation_in_subquery_referencing_outer_query_with_client_side_result_operator_and_count(bool async)
     {
         await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
-            () => base.Navigation_in_subquery_referencing_outer_query_with_client_side_result_operator_and_count(async), typeof(ArgumentException));
+            () => base.Navigation_in_subquery_referencing_outer_query_with_client_side_result_operator_and_count(async));
 
         AssertMql(
         );

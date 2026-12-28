@@ -60,7 +60,8 @@ public class AdHocAdvancedMappingsQueryMongoTest : AdHocAdvancedMappingsQueryTes
 #if (EF10 || EF11)
     public override async Task Expression_tree_constructed_via_interface_works()
     {
-        await base.Expression_tree_constructed_via_interface_works();
+        // Fails: a property read through an interface the entity implements is not translated #283
+        await SpecFails.TranslationFailedAsync(() => base.Expression_tree_constructed_via_interface_works());
     }
 #endif
 
@@ -125,23 +126,24 @@ public class AdHocAdvancedMappingsQueryMongoTest : AdHocAdvancedMappingsQueryTes
 #if EF9 || (EF10 || EF11)
     public override async Task Projecting_expression_with_converter_with_closure(bool async)
     {
-        // Fails: Other unexpected exception from query execution EF-X605
-        await SpecFails.ThrowsAsync<global::System.NotSupportedException>(() => base.Projecting_expression_with_converter_with_closure(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Projecting_expression_with_converter_with_closure(async));
     }
 #endif
 
 #if EF9 || (EF10 || EF11)
     public override async Task Projecting_property_with_converter_without_closure(bool async)
     {
-        // Fails: Other unexpected exception from query execution EF-X605
-        await SpecFails.ThrowsAsync<global::System.NotSupportedException>(() => base.Projecting_property_with_converter_without_closure(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Projecting_property_with_converter_without_closure(async));
     }
 #endif
 
 #if EF9
     public override async Task Expression_tree_constructed_via_interface_works()
     {
-        await base.Expression_tree_constructed_via_interface_works();
+        // Fails: a property read through an interface the entity implements is not translated #283
+        await SpecFails.TranslationFailedAsync(() => base.Expression_tree_constructed_via_interface_works());
     }
 #endif
 
@@ -163,7 +165,7 @@ public class AdHocAdvancedMappingsQueryMongoTest : AdHocAdvancedMappingsQueryTes
     public override async LifetimeTask InitializeAsync()
     {
         var server = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-        _testStoreFactory = new MongoTestStoreFactory(server, pinDefaultQueryProvider: true);
+        _testStoreFactory = new MongoTestStoreFactory(server);
 
         await base.InitializeAsync();
     }

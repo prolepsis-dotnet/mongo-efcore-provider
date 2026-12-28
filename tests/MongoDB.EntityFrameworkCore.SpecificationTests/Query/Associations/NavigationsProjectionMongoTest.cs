@@ -68,9 +68,9 @@ public class NavigationsProjectionMongoTest(NavigationsMongoFixture fixture)
     public override Task Select_required_associate_via_optional_navigation(QueryTrackingBehavior queryTrackingBehavior)
         => SpecFails.ThrowsAsync(() => base.Select_required_associate_via_optional_navigation(queryTrackingBehavior));
 
-    // Fails: Unmapped associate property: driver ExpressionNotSupportedException instead of EF InvalidOperationException EF-X854
+    // Fails: An unmapped associate property is refused EF-X854
     public override Task Select_unmapped_associate_scalar_property(QueryTrackingBehavior queryTrackingBehavior)
-        => SpecFails.ThrowsAsync(() => base.Select_unmapped_associate_scalar_property(queryTrackingBehavior));
+        => SpecFails.TranslationFailedAsync(() => base.Select_unmapped_associate_scalar_property(queryTrackingBehavior));
 
     public override async Task Select_untranslatable_method_on_associate_scalar_property(QueryTrackingBehavior queryTrackingBehavior)
     {

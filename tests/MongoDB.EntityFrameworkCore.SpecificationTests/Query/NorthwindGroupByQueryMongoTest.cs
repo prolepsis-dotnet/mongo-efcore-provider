@@ -1045,7 +1045,7 @@ Orders.{ "$group" : { "_id" : { "OrderID" : "$_id" }, "Aggregate" : { "$sum" : {
     {
         // Fails: GroupBy issue EF-149
         await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
-            () => base.GroupBy_conditional_properties(async), typeof(ArgumentException));
+            () => base.GroupBy_conditional_properties(async));
 
         AssertMql(
         );
@@ -1541,7 +1541,7 @@ Orders.{ "$group" : { "_id" : "$CustomerID", "_orderAgg0" : { "$sum" : 1 }, "__a
     {
         // Fails: GroupBy issue EF-149
         await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
-            () => base.GroupBy_with_result_selector(async), typeof(ArgumentException));
+            () => base.GroupBy_with_result_selector(async));
 
         AssertMql(
         );
@@ -2519,13 +2519,9 @@ Orders.{ "$group" : { "_id" : "$CustomerID", "Sum" : { "$sum" : { "$add" : ["$_i
 
     public override async Task Complex_query_with_group_by_in_subquery5(bool async)
     {
-        // Fails: GroupBy issue EF-149. The accepted types stay widened here: the driver tries to BSON-serialize
-        // the un-inlined MongoQuery<Customer,Customer> subquery constant and fails in BsonClassMap.Freeze(), so
-        // a translation error surfaces as a serialization one. The exception type of an unsupported shape isn't
-        // contract.
+        // Fails: GroupBy issue EF-149
         await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
-            () => base.Complex_query_with_group_by_in_subquery5(async),
-            typeof(ArgumentException), typeof(FormatException), typeof(BsonSerializationException));
+            () => base.Complex_query_with_group_by_in_subquery5(async));
 
         AssertMql();
     }

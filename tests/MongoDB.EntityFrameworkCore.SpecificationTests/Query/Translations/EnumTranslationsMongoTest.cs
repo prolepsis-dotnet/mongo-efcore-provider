@@ -23,9 +23,9 @@ using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 
 namespace MongoDB.EntityFrameworkCore.SpecificationTests.Query.Translations;
 
-public class EnumTranslationsMongoTest : EnumTranslationsTestBase<MongoPinnedBasicTypesQueryFixture>
+public class EnumTranslationsMongoTest : EnumTranslationsTestBase<MongoBasicTypesQueryFixture>
 {
-    public EnumTranslationsMongoTest(MongoPinnedBasicTypesQueryFixture fixture)
+    public EnumTranslationsMongoTest(MongoBasicTypesQueryFixture fixture)
         : base(fixture)
         => Fixture.TestMqlLoggerFactory.Clear();
 

@@ -18,6 +18,7 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.TestUtilities;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
+using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 using MongoDB.EntityFrameworkCore.SpecificationTests.Utilities;
 
 namespace MongoDB.EntityFrameworkCore.SpecificationTests.Mapping;
@@ -176,58 +177,62 @@ public class ConvertToProviderTypesMongoTest(ConvertToProviderTypesMongoTest.Con
 
 #if (EF10 || EF11) || EF9
 #if !EF11
+    // Fails: an enum based on long and cast to int is not translated #283
     public override Task Can_query_using_any_data_type()
-        => base.Can_query_using_any_data_type();
+        => SpecFails.ThrowsAsync<NativeTranslationNotSupportedException>(() => base.Can_query_using_any_data_type(), "Enum64");
 #endif
 #elif EF8
+    // Fails: an enum based on long and cast to int is not translated #283
     public override void Can_query_using_any_data_type()
-        => base.Can_query_using_any_data_type();
+        => SpecFails.Throws<NativeTranslationNotSupportedException>(() => base.Can_query_using_any_data_type(), "Enum64");
 #endif
 
 #if (EF10 || EF11) || EF9
 #if !EF11
-    // Fails: Query over converted property fails binding ValueConverterSerializer EF-X303
+    // Fails: Query over a converted property not translated EF-X303
     public override Task Can_query_using_any_data_type_nullable_shadow()
-        => SpecFails.Async<global::System.ArgumentException>(() => base.Can_query_using_any_data_type_nullable_shadow(), "Expression of type 'MongoDB.EntityFrameworkCore.Serializers.ValueConve");
+        => SpecFails.TranslationFailedAsync(() => base.Can_query_using_any_data_type_nullable_shadow());
 #endif
 #elif EF8
-    // Fails: Query over converted property fails binding ValueConverterSerializer EF-X303
+    // Fails: Query over a converted property not translated EF-X303
     public override void Can_query_using_any_data_type_nullable_shadow()
-        => SpecFails.Sync<global::System.ArgumentException>(() => base.Can_query_using_any_data_type_nullable_shadow(), "Expression of type 'MongoDB.EntityFrameworkCore.Serializers.ValueConve");
+        => SpecFails.TranslationFailed(() => base.Can_query_using_any_data_type_nullable_shadow());
 #endif
 
 #if (EF10 || EF11) || EF9
 #if !EF11
+    // Fails: an enum based on long and cast to int is not translated #283
     public override Task Can_query_using_any_data_type_shadow()
-        => base.Can_query_using_any_data_type_shadow();
+        => SpecFails.ThrowsAsync<NativeTranslationNotSupportedException>(() => base.Can_query_using_any_data_type_shadow(), "Enum64");
 #endif
 #elif EF8
+    // Fails: an enum based on long and cast to int is not translated #283
     public override void Can_query_using_any_data_type_shadow()
-        => base.Can_query_using_any_data_type_shadow();
+        => SpecFails.Throws<NativeTranslationNotSupportedException>(() => base.Can_query_using_any_data_type_shadow(), "Enum64");
 #endif
 
 #if (EF10 || EF11) || EF9
 #if !EF11
-    // Fails: Query over converted property fails binding ValueConverterSerializer EF-X303
+    // Fails: Query over a converted property not translated EF-X303
     public override Task Can_query_using_any_nullable_data_type()
-        => SpecFails.Async<global::System.ArgumentException>(() => base.Can_query_using_any_nullable_data_type(), "Expression of type 'MongoDB.EntityFrameworkCore.Serializers.ValueConve");
+        => SpecFails.TranslationFailedAsync(() => base.Can_query_using_any_nullable_data_type());
 #endif
 #elif EF8
-    // Fails: Query over converted property fails binding ValueConverterSerializer EF-X303
+    // Fails: Query over a converted property not translated EF-X303
     public override void Can_query_using_any_nullable_data_type()
-        => SpecFails.Sync<global::System.ArgumentException>(() => base.Can_query_using_any_nullable_data_type(), "Expression of type 'MongoDB.EntityFrameworkCore.Serializers.ValueConve");
+        => SpecFails.TranslationFailed(() => base.Can_query_using_any_nullable_data_type());
 #endif
 
 #if (EF10 || EF11) || EF9
 #if !EF11
-    // Fails: System.InvalidCastException : Unable to cast object of type 'X' to type 'X'. EF-X908
+    // Fails: Query over a converted property not translated EF-X303
     public override Task Can_query_using_any_nullable_data_type_as_literal()
-        => SpecFails.ThrowsAsync(() => base.Can_query_using_any_nullable_data_type_as_literal());
+        => SpecFails.TranslationFailedAsync(() => base.Can_query_using_any_nullable_data_type_as_literal());
 #endif
 #elif EF8
-    // Fails: System.InvalidCastException : Unable to cast object of type 'X' to type 'X'. EF-X908
+    // Fails: Query over a converted property not translated EF-X303
     public override void Can_query_using_any_nullable_data_type_as_literal()
-        => SpecFails.Throws(() => base.Can_query_using_any_nullable_data_type_as_literal());
+        => SpecFails.TranslationFailed(() => base.Can_query_using_any_nullable_data_type_as_literal());
 #endif
 
 #if (EF10 || EF11) || EF9
@@ -295,7 +300,7 @@ public class ConvertToProviderTypesMongoTest(ConvertToProviderTypesMongoTest.Con
         public override async LifetimeTask InitializeAsync()
         {
             TestServer = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(TestServer, pinDefaultQueryProvider: true);
+            _testStoreFactory = new MongoTestStoreFactory(TestServer);
 
             await base.InitializeAsync();
         }

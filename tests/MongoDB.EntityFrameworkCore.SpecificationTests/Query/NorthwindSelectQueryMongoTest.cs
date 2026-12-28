@@ -1380,10 +1380,8 @@ Customers.{ "$sort" : { "_id" : 1 } }, { "$lookup" : { "from" : "Orders", "local
 
     public override async Task Reverse_in_join_inner_with_skip(bool async)
     {
-        // Fails: Join/GroupJoin inner sub-query (filtered/ordered) not supported EF-X022. The sorted+paged
-        // inner is rejected by the driver (ExpressionNotSupportedException), which also rejects Reverse in a
-        // join (CSHARP-5836). The rejection follows logging of the outer collection, so a partial pipeline is
-        // captured on all EF versions.
+        // Fails: Join/GroupJoin inner sub-query (filtered/ordered) not supported EF-X022. The inner is sorted
+        // and paged, and reversed.
         await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
             () => base.Reverse_in_join_inner_with_skip(async));
 
@@ -1854,14 +1852,14 @@ Customers.{ "$project" : { "_c" : { "$literal" : true }, "_id" : 0 } }
     {
         // Fails: Server-side projection conflict with cast-to-nullable EF-X014
         await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
-            () => base.Select_bool_closure_with_order_by_property_with_cast_to_nullable(async), typeof(MongoCommandException));
+            () => base.Select_bool_closure_with_order_by_property_with_cast_to_nullable(async));
 
         AssertMql();
     }
 
     public override async Task Reverse_without_explicit_ordering(bool async)
     {
-        // Fails: Reverse not supported by driver EF-X003
+        // Fails: Reverse not translated EF-X003
         await AssertTranslationFailed(() =>
             base.Reverse_without_explicit_ordering(async));
 

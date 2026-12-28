@@ -1381,7 +1381,7 @@ LevelOne.{ "$lookup" : { "from" : "LevelTwo", "localField" : "_id", "foreignFiel
 #if (EF10 || EF11)
     public override async Task Null_reference_protection_complex_materialization(bool async)
     {
-        // Fails: ArgumentNullException (null string/source argument) during translation or materialization EF-X531
+        // Fails: ArgumentNullException (null string/source argument) during translation or materialization EF-X531 #409
         await SpecFails.ThrowsAsync(() => base.Null_reference_protection_complex_materialization(async), "ArgumentNullException");
     }
 #endif
@@ -1881,26 +1881,26 @@ InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafTwo", "localField" : "_i
 
     public override async Task String_include_multiple_derived_collection_navigation_with_same_name_and_same_type(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
+        // Fails: Wrong results compared with the reference (client) evaluation EF-X530 #405
         await SpecFails.ThrowsAsync(() => base.String_include_multiple_derived_collection_navigation_with_same_name_and_same_type(async), "Failure");
     }
 
     public override async Task String_include_multiple_derived_collection_navigation_with_same_name_and_different_type(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
+        // Fails: Wrong results compared with the reference (client) evaluation EF-X530 #405
         await SpecFails.ThrowsAsync(() => base.String_include_multiple_derived_collection_navigation_with_same_name_and_different_type(async), "Failure");
     }
 
     public override async Task String_include_multiple_derived_collection_navigation_with_same_name_and_different_type_nested_also_includes_partially_matching_navigation_chains(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
+        // Fails: Wrong results compared with the reference (client) evaluation EF-X530 #405
         await SpecFails.ThrowsAsync(() => base.String_include_multiple_derived_collection_navigation_with_same_name_and_different_type_nested_also_includes_partially_matching_navigation_chains(async), "Failure");
     }
 
 #if (EF10 || EF11)
     public override async Task String_include_multiple_derived_navigations_complex(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
+        // Fails: Wrong results compared with the reference (client) evaluation EF-X530 #405
         await SpecFails.ThrowsAsync(() => base.String_include_multiple_derived_navigations_complex(async), "Failure");
     }
 #endif
@@ -3503,7 +3503,7 @@ LevelOne.{ "$lookup" : { "from" : "LevelTwo", "localField" : "_id", "foreignFiel
 #if EF8 || EF9
     public override async Task Null_reference_protection_complex_materialization(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603
+        // Fails: Argument exception while translating or materializing EF-X603 #409
         await SpecFails.ThrowsAsync<global::System.ArgumentNullException>(() => base.Null_reference_protection_complex_materialization(async));
     }
 #endif
@@ -3803,7 +3803,7 @@ InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafTwo", "localField" : "_i
 #if EF8 || EF9
     public override async Task String_include_multiple_derived_navigations_complex(bool async)
     {
-        // Fails: Query translates natively but returns different data than the expected result EF-X600
+        // Fails: Query translates natively but returns different data than the expected result EF-X600 #405
         await SpecFails.ThrowsAsync<global::Xunit.Sdk.EqualException>(() => base.String_include_multiple_derived_navigations_complex(async));
     }
 #endif

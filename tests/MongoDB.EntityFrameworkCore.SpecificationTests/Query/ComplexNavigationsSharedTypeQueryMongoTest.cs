@@ -1418,7 +1418,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if (EF10 || EF11)
     public override async Task Select_join_subquery_containing_filter_and_distinct(bool async)
     {
-        // Fails: ArgumentNullException (null string/source argument) during translation or materialization EF-X531
+        // Fails: ArgumentNullException (null string/source argument) during translation or materialization EF-X531 #409
         await SpecFails.ThrowsAsync(() => base.Select_join_subquery_containing_filter_and_distinct(async), "ArgumentNullException");
     }
 #endif
@@ -1426,7 +1426,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if (EF10 || EF11)
     public override async Task Select_join_with_key_selector_being_a_subquery(bool async)
     {
-        // Fails: ArgumentNullException (null string/source argument) during translation or materialization EF-X531
+        // Fails: ArgumentNullException (null string/source argument) during translation or materialization EF-X531 #409
         await SpecFails.ThrowsAsync(() => base.Select_join_with_key_selector_being_a_subquery(async), "ArgumentNullException");
     }
 #endif
@@ -1504,7 +1504,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if (EF10 || EF11)
     public override async Task Null_reference_protection_complex_materialization(bool async)
     {
-        // Fails: ArgumentNullException (null string/source argument) during translation or materialization EF-X531
+        // Fails: ArgumentNullException (null string/source argument) during translation or materialization EF-X531 #409
         await SpecFails.ThrowsAsync(() => base.Null_reference_protection_complex_materialization(async), "ArgumentNullException");
     }
 #endif
@@ -1950,26 +1950,26 @@ InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafTwo", "localField" : "_i
 
     public override async Task String_include_multiple_derived_collection_navigation_with_same_name_and_same_type(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
+        // Fails: Wrong results compared with the reference (client) evaluation EF-X530 #405
         await SpecFails.ThrowsAsync(() => base.String_include_multiple_derived_collection_navigation_with_same_name_and_same_type(async), "Failure");
     }
 
     public override async Task String_include_multiple_derived_collection_navigation_with_same_name_and_different_type(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
+        // Fails: Wrong results compared with the reference (client) evaluation EF-X530 #405
         await SpecFails.ThrowsAsync(() => base.String_include_multiple_derived_collection_navigation_with_same_name_and_different_type(async), "Failure");
     }
 
     public override async Task String_include_multiple_derived_collection_navigation_with_same_name_and_different_type_nested_also_includes_partially_matching_navigation_chains(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
+        // Fails: Wrong results compared with the reference (client) evaluation EF-X530 #405
         await SpecFails.ThrowsAsync(() => base.String_include_multiple_derived_collection_navigation_with_same_name_and_different_type_nested_also_includes_partially_matching_navigation_chains(async), "Failure");
     }
 
 #if (EF10 || EF11)
     public override async Task String_include_multiple_derived_navigations_complex(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
+        // Fails: Wrong results compared with the reference (client) evaluation EF-X530 #405
         await SpecFails.ThrowsAsync(() => base.String_include_multiple_derived_navigations_complex(async), "Failure");
     }
 #endif
@@ -2210,7 +2210,7 @@ LevelOne.{ "$match" : { "Name" : { "$eq" : "Foo" } } }, { "$limit" : 1 }, { "$pr
 #if (EF10 || EF11)
     public override async Task Join_with_navigations_in_the_result_selector1(bool async)
     {
-        // Fails: ArgumentNullException (null string/source argument) during translation or materialization EF-X531
+        // Fails: ArgumentNullException (null string/source argument) during translation or materialization EF-X531 #409
         await SpecFails.ThrowsAsync(() => base.Join_with_navigations_in_the_result_selector1(async), "ArgumentNullException");
     }
 #endif
@@ -2254,7 +2254,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if (EF10 || EF11)
     public override async Task Union_over_entities_with_different_nullability(bool async)
     {
-        // Fails: ArgumentNullException (null string/source argument) during translation or materialization EF-X531
+        // Fails: ArgumentNullException (null string/source argument) during translation or materialization EF-X531 #409
         await SpecFails.ThrowsAsync(() => base.Union_over_entities_with_different_nullability(async), "ArgumentNullException");
     }
 #endif
@@ -2440,7 +2440,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if EF8 || EF9 || (EF10 || EF11)
     public override async Task Multiple_joins_groupby_predicate(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603
+        // Fails: Argument exception while translating or materializing EF-X603 #409
         await SpecFails.ThrowsAsync<global::System.ArgumentNullException>(() => base.Multiple_joins_groupby_predicate(async));
     }
 #else
@@ -3532,7 +3532,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if EF8 || EF9
     public override async Task Select_join_subquery_containing_filter_and_distinct(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603
+        // Fails: Argument exception while translating or materializing EF-X603 #409
         await SpecFails.ThrowsAsync<global::System.ArgumentNullException>(() => base.Select_join_subquery_containing_filter_and_distinct(async));
     }
 #endif
@@ -3540,7 +3540,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if EF8 || EF9
     public override async Task Select_join_with_key_selector_being_a_subquery(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603
+        // Fails: Argument exception while translating or materializing EF-X603 #409
         await SpecFails.ThrowsAsync<global::System.ArgumentNullException>(() => base.Select_join_with_key_selector_being_a_subquery(async));
     }
 #endif
@@ -3588,7 +3588,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if EF8 || EF9
     public override async Task Null_reference_protection_complex_materialization(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603
+        // Fails: Argument exception while translating or materializing EF-X603 #409
         await SpecFails.ThrowsAsync<global::System.ArgumentNullException>(() => base.Null_reference_protection_complex_materialization(async));
     }
 #endif
@@ -3904,7 +3904,7 @@ InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafTwo", "localField" : "_i
 #if EF8 || EF9
     public override async Task String_include_multiple_derived_navigations_complex(bool async)
     {
-        // Fails: Query translates natively but returns different data than the expected result EF-X600
+        // Fails: Query translates natively but returns different data than the expected result EF-X600 #405
         await SpecFails.ThrowsAsync<global::Xunit.Sdk.EqualException>(() => base.String_include_multiple_derived_navigations_complex(async));
     }
 #endif
@@ -4116,7 +4116,7 @@ LevelOne.{ "$sort" : { "_id" : 1 } }, { "$limit" : 10 }, { "$lookup" : { "from" 
 #if EF8 || EF9
     public override async Task Join_with_navigations_in_the_result_selector1(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603
+        // Fails: Argument exception while translating or materializing EF-X603 #409
         await SpecFails.ThrowsAsync<global::System.ArgumentNullException>(() => base.Join_with_navigations_in_the_result_selector1(async));
     }
 #endif
@@ -4148,7 +4148,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if EF8 || EF9
     public override async Task Union_over_entities_with_different_nullability(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603
+        // Fails: Argument exception while translating or materializing EF-X603 #409
         await SpecFails.ThrowsAsync<global::System.ArgumentNullException>(() => base.Union_over_entities_with_different_nullability(async));
     }
 #endif
