@@ -995,7 +995,7 @@ JsonEntitiesBasic.{ "$match" : { "$expr" : { "$eq" : [{ "$ifNull" : [{ "$let" : 
 
         AssertMql(
             """
-JsonEntitiesBasic.{ "$match" : { "$expr" : { "$eq" : [{ "$size" : { "$filter" : { "input" : { "$setUnion" : [{ "$ifNull" : ["$OwnedReferenceRoot.OwnedCollectionBranch", []] }] }, "as" : "e", "cond" : { "$eq" : [{ "$ifNull" : ["$$e.OwnedReferenceLeaf.SomethingSomething", null] }, { "$literal" : "e1_r_c2_r" }] } } } }, 1] } } }
+JsonEntitiesBasic.{ "$match" : { "$expr" : { "$eq" : [{ "$size" : { "$filter" : { "input" : { "$setUnion" : [{ "$map" : { "input" : { "$ifNull" : ["$OwnedReferenceRoot.OwnedCollectionBranch", []] }, "as" : "e", "in" : { "Date" : "$$e.Date", "Enum" : "$$e.Enum", "Enums" : { "$ifNull" : ["$$e.Enums", null] }, "Fraction" : "$$e.Fraction", "Id" : "$$e.Id", "NullableEnum" : { "$ifNull" : ["$$e.NullableEnum", null] }, "NullableEnums" : { "$ifNull" : ["$$e.NullableEnums", null] }, "OwnedCollectionLeaf" : { "$map" : { "input" : { "$ifNull" : ["$$e.OwnedCollectionLeaf", []] }, "as" : "ee", "in" : { "SomethingSomething" : { "$ifNull" : ["$$ee.SomethingSomething", null] } } } }, "OwnedReferenceLeaf" : { "$cond" : [{ "$eq" : [{ "$ifNull" : ["$$e.OwnedReferenceLeaf", null] }, null] }, null, { "SomethingSomething" : { "$ifNull" : ["$$e.OwnedReferenceLeaf.SomethingSomething", null] } }] } } } }] }, "as" : "e", "cond" : { "$eq" : [{ "$ifNull" : ["$$e.OwnedReferenceLeaf.SomethingSomething", null] }, { "$literal" : "e1_r_c2_r" }] } } } }, 1] } } }
 """);
     }
 

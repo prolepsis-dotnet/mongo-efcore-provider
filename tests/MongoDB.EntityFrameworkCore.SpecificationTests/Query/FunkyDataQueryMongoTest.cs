@@ -199,19 +199,15 @@ FunkyCustomers.{ "$match" : { "$expr" : { "$cond" : { "if" : { "$eq" : [{ "$ifNu
         await SpecFails.ThrowsAsync(() => base.String_ends_with_not_equals_nullable_column(async), "could not be translated");
     }
 
-#if EF8 || EF9 || (EF10 || EF11)
     public override async Task String_FirstOrDefault_and_LastOrDefault(bool async)
     {
-        // Fails: Query translates natively but returns different data than the expected result EF-X600 #406
-        await SpecFails.ThrowsAsync<global::Xunit.Sdk.EqualException>(() => base.String_FirstOrDefault_and_LastOrDefault(async));
+        await base.String_FirstOrDefault_and_LastOrDefault(async);
+
+        AssertMql(
+            """
+FunkyCustomers.{ "$sort" : { "_id" : 1 } }, { "$project" : { "first" : { "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$FirstName", null] }, null] }, "then" : null, "else" : { "$cond" : { "if" : { "$eq" : [{ "$strLenCP" : { "$ifNull" : ["$FirstName", ""] } }, 0] }, "then" : "\u0000", "else" : { "$substrCP" : [{ "$ifNull" : ["$FirstName", ""] }, 0, 1] } } } } }, "last" : { "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$FirstName", null] }, null] }, "then" : null, "else" : { "$cond" : { "if" : { "$eq" : [{ "$strLenCP" : { "$ifNull" : ["$FirstName", ""] } }, 0] }, "then" : "\u0000", "else" : { "$substrCP" : [{ "$ifNull" : ["$FirstName", ""] }, { "$subtract" : [{ "$strLenCP" : { "$ifNull" : ["$FirstName", ""] } }, 1] }, 1] } } } } }, "_id" : 0 } }
+""");
     }
-#else
-    public override async Task String_FirstOrDefault_and_LastOrDefault(bool async)
-    {
-        // Fails: ArgumentNullException (null string/source argument) during translation or materialization EF-X531
-        await SpecFails.ThrowsAsync(() => base.String_FirstOrDefault_and_LastOrDefault(async), "ArgumentNullException");
-    }
-#endif
 
     public override async Task String_Contains_and_StartsWith_with_same_parameter(bool async)
     {

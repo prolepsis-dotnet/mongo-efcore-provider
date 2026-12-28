@@ -616,9 +616,13 @@ internal sealed class MongoSelectDefinition
 
     /// <summary>
     /// The grouping that this one groups again (<c>GroupBy(a).Select(..).GroupBy(b)</c>, <c>Select(..).Distinct().GroupBy(b)</c>), with everything
-    /// that was recorded after its <c>$group</c>. It is emitted as a whole ahead of this select's own <see cref="Grouping"/>.
+    /// that was recorded after its <c>$group</c>. It is emitted as a whole ahead of this select's own <see cref="Grouping"/>. Of a set operation over
+    /// projected operands it is the first operand, which may have no grouping of its own.
     /// </summary>
     internal MongoSelectDefinition? PriorStage { get; private set; }
+
+    /// <summary>The selects whose rows this <see cref="Grouping"/> groups: <see cref="PriorStage"/>, and the other operands of a set operation over projections.</summary>
+    internal IReadOnlyList<MongoSelectDefinition> PriorRows { get; private set; } = [];
 
     /// <summary>The <c>$group</c> of <see cref="PriorStage"/>.</summary>
     internal MongoGrouping? PriorGrouping => PriorStage?.Grouping;
@@ -627,10 +631,12 @@ internal sealed class MongoSelectDefinition
     internal IReadOnlyList<MongoProjection> PriorGroupingProjection => PriorStage?.Projection ?? [];
 
     /// <summary>
-    /// Moves the finalized grouping and all that follows its <c>$group</c> to <see cref="PriorStage"/>, so that another grouping can be bound.
+    /// Moves the finalized grouping and all that follows its <c>$group</c>, or the projection of the first operand of a set operation, to
+    /// <see cref="PriorStage"/>, so that another grouping can be bound.
     /// </summary>
-    internal void MoveGroupingToPriorStage()
+    internal void MoveRowsToPriorStage()
     {
+        var otherOperands = NativeTranslation.MongoProjectedAliasScope.For(parameter: null, this).Operands.Skip(1);
         var prior = new MongoSelectDefinition
         {
             _grouping = _grouping,
@@ -643,6 +649,7 @@ internal sealed class MongoSelectDefinition
         prior._groupOps.AddRange(_groupOps);
         prior._postGroupOps.AddRange(_postGroupOps);
         PriorStage = prior;
+        PriorRows = [prior, .. otherOperands];
 
         _grouping = null;
         GroupFirstSort = null;

@@ -818,7 +818,8 @@ internal static class NativeCorrelationMatcher
             pendingLookups.Add(lookup);
             stagedLookup = lookup;
         }
-        else if (collidingLookup.PipelineKind != lookup.PipelineKind || collidingLookup.HasStagesAfterNarrowing)
+        else if (collidingLookup.PipelineKind != lookup.PipelineKind || collidingLookup.HasStagesAfterNarrowing
+                 || (collidingLookup.Navigation is { } other && lookup.Navigation is { } navigation && other != navigation))
         {
             return false;
         }

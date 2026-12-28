@@ -150,6 +150,15 @@ internal sealed partial class MongoQueryExpression
             return;
         }
 
+        // Dropping the lookup of another navigation would leave that one empty (#405). GetLookupAlias keeps them apart, so this is only a safeguard.
+        if (existing.Navigation is { } existingNavigation && lookup.Navigation is { } navigation && existingNavigation != navigation)
+        {
+            throw new InvalidOperationException(CoreStrings.TranslationFailedWithDetails(
+                $"DbSet<{lookup.TargetEntityType.ShortName()}>()",
+                $"The navigations '{existingNavigation.DeclaringEntityType.ShortName()}.{existingNavigation.Name}' and "
+                + $"'{navigation.DeclaringEntityType.ShortName()}.{navigation.Name}' would be loaded into one field."));
+        }
+
         // This instance is dropped below; anything holding it (a size expression) reads the survivor's array.
         lookup.MergedInto = existing;
 

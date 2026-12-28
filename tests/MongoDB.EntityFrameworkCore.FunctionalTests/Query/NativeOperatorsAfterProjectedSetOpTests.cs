@@ -55,6 +55,22 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
         Assert.Throws<NativeTranslationNotSupportedException>(() => Refused[name](db));
     }
 
+    // The value inside an object is not there, or is null, where C# reads a non-nullable type.
+    [Fact]
+    public void Reading_a_null_inside_an_object_throws()
+    {
+        using var db = fixture.CreateContext();
+
+        Assert.Throws<InvalidOperationException>(() => Joined(db));
+        Assert.Throws<InvalidOperationException>(() => Nullable(db));
+
+        static string Joined(ISource s)
+            => S(s.Rows.Select(x => new { x.Id, N = new { x.Ref!.Num } }).Concat(s.Others.Select(x => new { x.Id, N = new { Num = x.Value } })));
+
+        static string Nullable(ISource s)
+            => S(s.Others.Select(x => new { x.Id, N = new { V = x.Opt!.Value } }).Concat(s.Rows.Select(x => new { x.Id, N = new { V = x.Value } })));
+    }
+
     [Fact]
     public void A_filter_is_applied_after_the_combine_and_reads_the_alias()
     {
@@ -441,7 +457,118 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
         ["whole entity union, group, sum"] = s => "" + s.Rows
             .Union(s.Rows).GroupBy(x => x.Value).Select(g => new { g.Key, N = g.Count() }).Sum(x => x.N),
         ["dto"] = s => S(s.Rows.Select(x => new Shape { V = x.Value, W = x.Name })
-            .Concat(s.Others.Select(x => new Shape { V = x.Value, W = x.Name })).Where(x => x.V > 2 && x.W != null))
+            .Concat(s.Others.Select(x => new Shape { V = x.Value, W = x.Name })).Where(x => x.V > 2 && x.W != null)),
+
+        // A GroupBy of the combined rows, and members of an object that both operands make.
+        ["grouped after: plain key"] = s => S(s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).GroupBy(x => x.Value).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: null and missing key"] = s => S(s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).GroupBy(x => x.Name).Select(g => new { g.Key, N = g.Count(), T = g.Sum(x => x.Value) })),
+        ["grouped after: composite key"] = s => S(s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).GroupBy(x => new { x.Name, V = x.Value % 2 }).Select(g => new { g.Key.Name, g.Key.V, N = g.Count() })),
+        ["grouped after: bare"] = s => S(s.Rows.Select(x => x.Value).Concat(s.Others.Select(x => x.Value)).GroupBy(x => x).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: bare names"] = s => S(s.Rows.Select(x => x.Name).Concat(s.Others.Select(x => x.Name)).GroupBy(x => x).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: bare computed"] = s => S(s.Rows.Select(x => x.Value * 2).Concat(s.Others.Select(x => x.Value)).GroupBy(x => x).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: bare self sum"] = s => S(s.Rows.Select(x => x.Value).Concat(s.Others.Select(x => x.Value)).GroupBy(x => x % 2).Select(g => new { g.Key, N = g.Sum() })),
+        ["grouped after: union"] = s => S(s.Rows.Select(x => new { x.Name }).Union(s.Others.Select(x => new { x.Name })).GroupBy(x => x.Name).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: intersect"] = s => S(s.Rows.Select(x => new { x.Name }).Intersect(s.Others.Select(x => new { x.Name })).GroupBy(x => x.Name).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: except"] = s => S(s.Rows.Select(x => new { x.Name }).Except(s.Others.Select(x => new { x.Name })).GroupBy(x => x.Name).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: where before"] = s => S(s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).Where(x => x.Value > 1).GroupBy(x => x.Name).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: take before"] = s => S(s.Rows.Select(x => new { x.Value }).Concat(s.Others.Select(x => new { x.Value })).OrderBy(x => x.Value).Take(3).GroupBy(x => x.Value).Select(z => new { z.Key, N = z.Count() })),
+        ["grouped after: distinct before"] = s => S(s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).Distinct().GroupBy(x => x.Name).Select(z => new { z.Key, N = z.Count() })),
+        ["grouped after: tag key"] = s => S(s.Rows.Select(x => new { x.Value, K = "a" }).Concat(s.Others.Select(x => new { x.Value, K = "b" })).GroupBy(x => x.K).Select(g => new { g.Key, N = g.Count(), T = g.Sum(x => x.Value), A = g.Average(x => x.Value), M = g.Max(x => x.Value), I = g.Min(x => x.Value) })),
+        ["grouped after: captured tag key"] = s => { var (a, b) = (1, 2); return S(s.Rows.Select(x => new { x.Value, K = a }).Concat(s.Others.Select(x => new { x.Value, K = b })).GroupBy(x => x.K).Select(g => new { g.Key, N = g.Count() })); },
+        ["grouped after: having and order"] = s => S(s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).GroupBy(x => x.Value).Where(g => g.Count() > 1).OrderByDescending(g => g.Key).Select(g => new { g.Key, N = g.Count() }), false),
+        ["grouped after: order take after"] = s => S(s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).GroupBy(x => x.Value).Select(g => new { g.Key, N = g.Count() }).OrderByDescending(x => x.N).ThenBy(x => x.Key).Take(2), false),
+        ["grouped after: where after"] = s => S(s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).GroupBy(x => x.Value).Select(g => new { g.Key, N = g.Count() }).Where(x => x.N > 1)),
+        ["grouped after: count with predicate"] = s => S(s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).GroupBy(x => x.Name).Select(g => new { g.Key, N = g.Count(x => x.Value > 2), W = g.Where(x => x.Value > 2).Sum(x => x.Value), Any = g.Any(x => x.Value > 5) })),
+        ["grouped after: nullable aggregates"] = s => S(s.Rows.Select(x => new { x.Name, x.Opt }).Concat(s.Others.Select(x => new { x.Name, x.Opt })).GroupBy(x => x.Name).Select(g => new { g.Key, T = g.Sum(x => x.Opt), M = g.Max(x => x.Opt), I = g.Min(x => x.Opt), A = g.Average(x => x.Opt) })),
+        ["grouped after: nullable key"] = s => S(s.Rows.Select(x => new { x.Name, x.Opt }).Concat(s.Others.Select(x => new { x.Name, x.Opt })).GroupBy(x => x.Opt).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: distinct count in group"] = s => S(s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).GroupBy(x => x.Name).Select(g => new { g.Key, N = g.Select(x => x.Value).Distinct().Count() })),
+        ["grouped after: computed aggregates"] = s => S(s.Rows.Select(x => new { x.Id, x.Value }).Concat(s.Others.Select(x => new { x.Id, x.Value })).GroupBy(x => x.Id % 2).Select(g => new { g.Key, N = g.Sum(x => x.Value * x.Id) })),
+        ["grouped after: constant key"] = s => S(s.Rows.Select(x => new { x.Id, x.Value }).Concat(s.Others.Select(x => new { x.Id, x.Value })).GroupBy(x => 1).Select(g => new { N = g.Sum(x => x.Value) })),
+        ["grouped after: empty key"] = s => S(s.Rows.Select(x => new { x.Id, x.Value }).Concat(s.Others.Select(x => new { x.Id, x.Value })).GroupBy(x => new { }).Select(g => new { N = g.Sum(x => x.Value) })),
+        ["grouped after: three operands"] = s => S(s.Rows.Select(x => new { x.Name }).Concat(s.Others.Select(x => new { x.Name })).Union(s.Rows.Select(x => new { x.Name })).GroupBy(x => x.Name).Select(g => new { g.Key, N = g.Count() })),
+        ["right nested"] = s => S(s.Rows.Select(x => new { x.Name }).Concat(s.Others.Select(x => new { x.Name }).Union(s.Rows.Select(x => new { x.Name }))).GroupBy(x => x.Name).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: joined member"] = s => S(s.Rows.Where(x => x.Ref != null).Select(x => new { x.Id, L = x.Ref!.Label }).Concat(s.Others.Select(x => new { x.Id, L = x.Name })).GroupBy(x => x.L).Select(g => new { g.Key, N = g.Count(), T = g.Sum(x => x.Id) })),
+        ["grouped after: joined tag"] = s => S(s.Rows.Where(x => x.Ref != null).Select(x => new { L = x.Ref!.Label, K = 1 }).Concat(s.Others.Select(x => new { L = x.Name, K = 2 })).GroupBy(x => x.K).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: optional joined number"] = s => S(s.Rows.Select(x => new { x.Id, L = x.Ref == null ? null : (int?)x.Ref.Num }).Concat(s.Others.Select(x => new { x.Id, L = x.Opt })).GroupBy(x => x.L).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: enum key"] = s => S(s.Rows.Select(x => new { x.Kind }).Concat(s.Rows.Select(x => new { x.Kind })).GroupBy(x => x.Kind).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: constant enum key"] = s => S(s.Rows.Select(x => new { K = Kind.High }).Concat(s.Rows.Select(x => new { K = x.Kind })).GroupBy(x => x.K).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: text enum key"] = s => S(s.Rows.Select(x => new { x.Text }).Concat(s.Others.Select(x => new { x.Text })).GroupBy(x => x.Text).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: text enum count"] = s => S(s.Rows.Select(x => new { x.Text }).Concat(s.Others.Select(x => new { x.Text })).GroupBy(x => x.Text).Select(g => g.Count())),
+        ["grouped after: guid key"] = s => S(s.Rows.Select(x => new { x.G }).Concat(s.Rows.Select(x => new { x.G })).GroupBy(x => x.G).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: uint enum key"] = s => S(s.Rows.Select(x => new { x.U }).Concat(s.Rows.Select(x => new { x.U })).GroupBy(x => x.U).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: decimal key and sum"] = s => S(s.Rows.Select(x => new { x.Price }).Concat(s.Rows.Select(x => new { x.Price })).GroupBy(x => x.Price).Select(g => new { g.Key, N = g.Sum(x => x.Price) })),
+        ["grouped after: date max"] = s => S(s.Rows.Select(x => new { x.Name, x.When }).Concat(s.Rows.Select(x => new { x.Name, x.When })).GroupBy(x => x.Name).Select(g => new { g.Key, M = g.Max(x => x.When) })),
+        ["grouped after: values list"] = s => S(s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).GroupBy(x => x.Name).Select(g => new { g.Key, L = g.Select(x => x.Value).ToList() }).AsEnumerable().Select(x => x.Key + ":" + S(x.L))),
+        ["grouped after: groups counted"] = s => "" + s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).GroupBy(x => x.Name).Count(),
+        ["grouped after: group rows counted"] = s => "" + s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).GroupBy(x => x.Name).Select(g => new { g.Key, N = g.Count() }).Count(x => x.N > 1),
+        ["grouped after: group rows summed"] = s => "" + s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).GroupBy(x => x.Name).Select(g => new { g.Key, N = g.Count() }).Sum(x => x.N),
+        ["grouped after: element selector"] = s => S(s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).GroupBy(x => x.Name, x => x.Value).Select(g => new { g.Key, N = g.Sum() })),
+        ["grouped after: select after"] = s => S(s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).GroupBy(x => x.Name).Select(g => new { g.Key, N = g.Count() }).Select(x => new { M = x.N * 2 })),
+        ["grouped after: dto"] = s => S(s.Rows.Select(x => new Shape { V = x.Value, W = x.Name }).Concat(s.Others.Select(x => new Shape { V = x.Value, W = x.Name })).GroupBy(x => x.W).Select(g => new { g.Key, N = g.Sum(x => x.V) })),
+        ["nested member"] = s => S(s.Rows.Select(x => new { x.Id, N = new { x.Value } }).Concat(s.Others.Select(x => new { x.Id, N = new { x.Value } })).GroupBy(x => x.N.Value).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: length key"] = s => S(s.Rows.Where(x => x.Name != null).Select(x => new { x.Name }).Concat(s.Others.Where(x => x.Name != null).Select(x => new { x.Name })).GroupBy(x => x.Name!.Length).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: coalesced key"] = s => S(s.Rows.Select(x => new { x.Name }).Concat(s.Others.Select(x => new { x.Name })).GroupBy(x => x.Name ?? "none").Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: conditional key"] = s => S(s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).GroupBy(x => x.Value > 2 ? "high" : "low").Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: bool key"] = s => S(s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).GroupBy(x => x.Name == null).Select(g => new { g.Key, N = g.Count() })),
+        ["nested where"] = s => S(s.Rows.Select(x => new { x.Id, N = new { x.Value } }).Concat(s.Others.Select(x => new { x.Id, N = new { x.Value } })).Where(x => x.N.Value > 2)),
+        ["nested order"] = s => S(s.Rows.Select(x => new { x.Id, N = new { x.Value } }).Concat(s.Others.Select(x => new { x.Id, N = new { x.Value } })).OrderBy(x => x.N.Value).ThenByDescending(x => x.Id), false),
+        ["nested name where null"] = s => S(s.Rows.Select(x => new { x.Id, N = new { x.Name } }).Concat(s.Others.Select(x => new { x.Id, N = new { x.Name } })).Where(x => x.N.Name == null)),
+        ["nested name where not a"] = s => S(s.Rows.Select(x => new { x.Id, N = new { x.Name } }).Concat(s.Others.Select(x => new { x.Id, N = new { x.Name } })).Where(x => x.N.Name != "a")),
+        ["nested sum"] = s => "" + s.Rows.Select(x => new { x.Id, N = new { x.Value } }).Concat(s.Others.Select(x => new { x.Id, N = new { x.Value } })).Sum(x => x.N.Value),
+        ["nested optional"] = s => S(s.Rows.Select(x => new { x.Id, N = new { x.Opt } }).Concat(s.Others.Select(x => new { x.Id, N = new { x.Opt } })).Where(x => !(x.N.Opt < 3))),
+        ["nested text enum where"] = s => S(s.Rows.Select(x => new { x.Id, N = new { x.Text } }).Concat(s.Others.Select(x => new { x.Id, N = new { x.Text } })).Where(x => x.N.Text == Kind.High)),
+        ["nested guid where"] = s => S(s.Rows.Select(x => new { x.Id, N = new { x.G } }).Concat(s.Rows.Select(x => new { x.Id, N = new { x.G } })).Where(x => x.N.G == Guid.Empty)),
+        ["nested char and a constant"] = s => S(s.Rows.Select(x => new { x.Id, N = new { C = x.Code.FirstOrDefault() } }).Concat(s.Rows.Select(x => new { x.Id, N = new { C = 'y' } }))),
+        ["nested groups"] = s => S(s.Rows.GroupBy(x => x.Value).Select(g => new { g.Key, N = new { C = g.Count() } }).Concat(s.Others.Select(x => new { Key = x.Id, N = new { C = x.Value } })).Where(x => x.N.C > 1)),
+        ["nested groups, null"] = s => S(s.Rows.GroupBy(x => x.Value).Select(g => new { g.Key, N = new { C = g.Max(x => x.Name) } }).Concat(s.Others.Select(x => new { Key = x.Id, N = new { C = x.Name } })).Where(x => x.N.C == null)),
+        ["nested in a chain"] = s => S(s.Rows.Select(x => new { x.Id, N = new { x.Value } }).Concat(s.Others.Select(x => new { x.Id, N = new { x.Value } })).Concat(s.Rows.Select(x => new { x.Id, N = new { Value = x.Id } })).Where(x => x.N.Value > 2)),
+        ["nested sum in group"] = s => S(s.Rows.Select(x => new { x.Id, N = new { x.Value } }).Concat(s.Others.Select(x => new { x.Id, N = new { x.Value } })).GroupBy(x => x.Id).Select(g => new { g.Key, N = g.Sum(x => x.N.Value) })),
+        ["grouped after: bare ids"] = s => S(s.Rows.Select(x => x.Id).Concat(s.Others.Select(x => x.Id)).GroupBy(x => x).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: bare nullable self aggregates"] = s => S(s.Rows.Select(x => x.Opt).Concat(s.Others.Select(x => x.Opt)).GroupBy(x => x == null).Select(g => new { g.Key, S = g.Sum(), M = g.Max(), I = g.Min(), A = g.Average(), N = g.Count() })),
+        ["grouped after: bare enum max"] = s => S(s.Rows.Select(x => x.Kind).Concat(s.Rows.Select(x => x.Kind)).GroupBy(x => 1).Select(g => g.Max())),
+        ["grouped after: bare name max"] = s => S(s.Rows.Select(x => x.Name).Concat(s.Others.Select(x => x.Name)).GroupBy(x => x == null).Select(g => new { g.Key, M = g.Max() })),
+        ["grouped after: id alias key"] = s => S(s.Rows.Select(x => new { _id = x.Value }).Concat(s.Others.Select(x => new { _id = x.Value })).GroupBy(x => x._id).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: union then group count"] = s => S(s.Rows.Select(x => new { x.Value }).Union(s.Others.Select(x => new { x.Value })).GroupBy(x => x.Value % 2).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: distinct where concat group"] = s => S(s.Rows.Select(x => new { x.Value }).Distinct().Where(x => x.Value > 1).Concat(s.Others.Select(x => new { x.Value })).GroupBy(x => x.Value).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: dates day"] = s => S(s.Rows.Select(x => new { x.When, x.Id }).Concat(s.Rows.Select(x => new { x.When, x.Id })).GroupBy(x => x.When).Select(g => new { D = g.Key, N = g.Count() })),
+        ["grouped after: contains key"] = s => S(s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).Where(x => new[] { 1, 9 }.Contains(x.Value)).GroupBy(x => x.Name).Select(g => new { g.Key, N = g.Count() })),
+        ["nested same text, union"] = s => S(s.Rows.Select(x => new { x.Id, N = new { x.Text } }).Union(s.Others.Select(x => new { x.Id, N = new { x.Text } }))),
+        ["nested null and missing union"] = s => S(s.Others.Select(x => new { N = new { x.Name } }).Union(s.Rows.Select(x => new { N = new { x.Name } }))),
+        ["nested null and missing distinct"] = s => S(s.Others.Select(x => new { N = new { x.Name } }).Distinct()),
+        ["nested null and missing distinct, tail"] = s => S(s.Others.Where(x => x.Id > 2).Select(x => new { N = new { x.Name } }).Distinct()),
+        ["nested null and missing, itself"] = s => S(s.Others.Where(x => x.Id > 2).Select(x => new { N = new { x.Name } }).Union(s.Others.Where(x => x.Id > 2).Select(x => new { N = new { x.Name } }))),
+        ["nested null and missing, twice"] = s => S(s.Others.Where(x => x.Id > 2).Select(x => new { N = new { M = new { x.Name } } }).Union(s.Others.Where(x => x.Id > 2).Select(x => new { N = new { M = new { x.Name } } }))),
+        ["nested null and missing intersect"] = s => S(s.Others.Where(x => x.Id == 4).Select(x => new { N = new { x.Name } }).Intersect(s.Rows.Select(x => new { N = new { x.Name } }))),
+        ["nested null and missing except"] = s => S(s.Rows.Select(x => new { N = new { x.Name } }).Except(s.Others.Where(x => x.Id == 4).Select(x => new { N = new { x.Name } }))),
+        ["nested distinct union"] = s => S(s.Others.Where(x => x.Id > 2).Select(x => new { N = new { x.Name } }).Distinct().Union(s.Rows.Select(x => new { N = new { x.Name } }))),
+        ["nested concat distinct"] = s => S(s.Others.Where(x => x.Id > 2).Select(x => new { N = new { x.Name } }).Concat(s.Rows.Select(x => new { N = new { x.Name } })).Distinct()),
+        ["grouped after: distinct, computed second"] = s => S(s.Rows.Select(x => new { V = x.Opt }).Distinct().Concat(s.Others.Select(x => new { V = x.Opt * 2 })).GroupBy(x => x.V).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: distinct, enums"] = s => S(s.Rows.Select(x => new { x.Text }).Distinct().Concat(s.Others.Select(x => new { x.Text })).GroupBy(x => x.Text).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: distinct, guids"] = s => S(s.Rows.Select(x => new { x.G }).Distinct().Concat(s.Rows.Select(x => new { x.G })).GroupBy(x => x.G).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: distinct union names"] = s => S(s.Rows.Select(x => new { x.Name }).Distinct().Union(s.Others.Select(x => new { x.Name })).GroupBy(x => x.Name).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: grouped max union names"] = s => S(s.Rows.GroupBy(x => x.Id).Select(g => new { V = g.Max(x => x.Name) }).Union(s.Others.Select(x => new { V = x.Name })).GroupBy(x => x.V).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: grouped, tag"] = s => S(s.Rows.GroupBy(x => x.Value).Select(g => new { K = "a", N = g.Count() }).Concat(s.Others.Select(x => new { K = "b", N = x.Value })).GroupBy(x => x.K).Select(g => new { g.Key, N = g.Sum(x => x.N) })),
+        ["grouped after: distinct, tag"] = s => S(s.Rows.Select(x => new { K = "a", x.Value }).Distinct().Concat(s.Others.Select(x => new { K = "b", x.Value })).GroupBy(x => x.K).Select(g => new { g.Key, N = g.Sum(x => x.Value) })),
+        ["joined nested there"] = s => S(s.Rows.Where(x => x.Ref != null).Select(x => new { x.Id, N = new { x.Ref!.Num } }).Concat(s.Others.Select(x => new { x.Id, N = new { Num = x.Value } }))),
+        ["whole key beside constructed"] = s => S(s.Rows.GroupBy(x => new { x.Value, K = x.Kind }).Select(g => new { g.Key, N = g.Count() }).Union(s.Rows.Select(x => new { Key = new { x.Value, K = x.Kind }, N = 1 }))),
+        ["constructed beside whole key"] = s => S(s.Rows.Select(x => new { Key = new { x.Value, K = x.Kind }, N = 1 }).Union(s.Rows.GroupBy(x => new { x.Value, K = x.Kind }).Select(g => new { g.Key, N = g.Count() }))),
+        ["whole key with nulls beside constructed"] = s => S(s.Others.GroupBy(x => new { x.Name, x.Opt }).Select(g => new { g.Key, N = 1 }).Union(s.Others.Select(x => new { Key = new { x.Name, x.Opt }, N = 1 }))),
+        ["distinct own date"] = s => S(s.Rows.Select(x => new { D = x.When }).Distinct().Concat(s.Rows.Select(x => new { D = x.When })).GroupBy(x => x.D).Select(g => new { D = g.Key, N = g.Count() })),
+        ["member of whole key"] = s => S(s.Rows.GroupBy(x => new { x.Value, x.Name }).Select(g => new { g.Key, N = g.Count() }).Concat(s.Others.GroupBy(x => new { x.Value, x.Name }).Select(g => new { g.Key, N = g.Count() })).GroupBy(x => x.Key.Value).Select(g => new { g.Key, N = g.Count() })),
+        ["distinct float"] = s => S(s.Rows.Select(x => new { D = (float)x.Value }).Distinct().Concat(s.Rows.Select(x => new { D = (float)x.Id })).GroupBy(x => x.D).Select(g => new { g.Key, N = g.Count() })),
+        ["distinct long convert"] = s => S(s.Rows.Select(x => new { D = (long)x.Value }).Distinct().Concat(s.Rows.Select(x => new { D = (long)x.Id })).GroupBy(x => x.D).Select(g => new { g.Key, N = g.Count() })),
+        ["distinct long computed"] = s => S(s.Rows.Select(x => new { D = (long)x.Value * 2 }).Distinct().Concat(s.Rows.Select(x => new { D = (long)x.Id })).GroupBy(x => x.D).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped average"] = s => S(s.Rows.GroupBy(x => x.Value).Select(g => new { D = g.Average(x => x.Id) }).Concat(s.Rows.Select(x => new { D = (double)x.Id })).GroupBy(x => x.D).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped sum of sums"] = s => S(s.Rows.GroupBy(x => x.Name).Select(g => new { g.Key, D = g.Sum(x => x.Price) }).Concat(s.Rows.GroupBy(x => x.Name).Select(g => new { g.Key, D = g.Sum(x => x.Price) })).GroupBy(x => x.Key).Select(g => new { g.Key, N = g.Sum(x => x.D) })),
+        ["where on a key member"] = s => S(s.Rows.GroupBy(x => new { x.Value, x.Name }).Select(g => new { g.Key, N = g.Count() }).Concat(s.Others.GroupBy(x => new { x.Value, x.Name }).Select(g => new { g.Key, N = g.Count() })).Where(x => x.Key.Name == null)),
+        ["key member beside constructed"] = s => S(s.Rows.GroupBy(x => new { x.Value, x.Name }).Select(g => new { g.Key, N = g.Count() }).Concat(s.Others.Select(x => new { Key = new { x.Value, x.Name }, N = 1 })).Where(x => x.Key.Value > 2)),
+        ["mixed widths summed"] = s => S(s.Rows.Select(x => new { x.Name, V = (long)x.Value }).Concat(s.Others.Select(x => new { x.Name, V = (long)x.Id * 3 })).GroupBy(x => x.Name).Select(g => new { g.Key, S = g.Sum(x => x.V), A = g.Average(x => x.V), M = g.Max(x => x.V), N = g.Count(x => x.V > 2), H = g.Sum(x => x.V / 2) })),
+        ["doubles"] = s => S(s.Rows.Select(x => new { x.Name, V = (double)x.Value }).Concat(s.Others.Select(x => new { x.Name, V = x.Id * 0.5 })).GroupBy(x => x.Name).Select(g => new { g.Key, S = g.Sum(x => x.V), H = g.Sum(x => x.V / 2) })),
+        ["decimals"] = s => S(s.Rows.Select(x => new { x.Name, V = x.Price }).Concat(s.Others.Select(x => new { x.Name, V = (decimal)x.Value })).GroupBy(x => x.Name).Select(g => new { g.Key, S = g.Sum(x => x.V), H = g.Sum(x => x.V / 2), A = g.Average(x => x.V) })),
+        ["decimal key"] = s => S(s.Rows.Select(x => new { V = (decimal)x.Value }).Concat(s.Others.Select(x => new { V = (decimal)x.Id })).GroupBy(x => x.V / 2).Select(g => new { g.Key, N = g.Count() })),
+        ["nullable widths"] = s => S(s.Rows.Select(x => new { V = (long?)x.Opt }).Concat(s.Others.Select(x => new { V = (long?)x.Value })).GroupBy(x => x.V).Select(g => new { g.Key, N = g.Count() })),
+        ["nested same chars"] = s => S(s.Rows.GroupBy(x => x.Code).Select(g => new { N = new { C = g.Key.FirstOrDefault(), T = 1 } }).Union(s.Rows.GroupBy(x => x.Code).Select(g => new { N = new { C = g.Key.FirstOrDefault(), T = 1 } }))),
+        ["grouped after: mixed int types"] = s => S(s.Rows.Select(x => new { V = (long)x.Value }).Concat(s.Others.Select(x => new { V = (long)x.Id })).GroupBy(x => x.V).Select(g => new { g.Key, N = g.Count() }))
     };
 
     // These have no translation yet.
@@ -518,8 +645,6 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
             .Union(s.Rows.Select(x => x.Id * 3)))),
         ["join src num lt"] = s => S(s.Rows.Where(x => x.Ref != null).Select(x => new { x.Id, N = x.Ref!.Num })
             .Concat(s.Others.Select(x => new { x.Id, N = x.Value })).Where(x => x.N < 11)),
-        ["group by"] = s => S(s.Rows.Select(x => new { x.Name, x.Value })
-            .Concat(s.Others.Select(x => new { x.Name, x.Value })).GroupBy(x => x.Value).Select(z => new { z.Key, N = z.Count() })),
         ["client leaf"] = s => S(s.Rows.Select(x => new { Value = AddHundred(x.Value) })
             .Concat(s.Others.Select(x => new { Value = AddHundred(x.Value) })).Where(x => x.Value > 104)),
         ["client leaf count"] = s => "" + s.Rows.Select(x => new { Value = AddHundred(x.Value) })
@@ -528,10 +653,81 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
             .Concat(s.Others.Select(x => new { N = x.Name!.ToUpper() })).Where(x => x.N == "A")),
         ["member computed by the type"] = s => S(s.Rows.Select(x => new Shape { V = x.Value, W = x.Name })
             .Concat(s.Others.Select(x => new Shape { V = x.Value, W = x.Name })).Where(x => x.Twice > 8)),
-        ["nested"] = s => S(s.Rows.Select(x => new { x.Id, N = new { x.Value } })
-            .Concat(s.Others.Select(x => new { x.Id, N = new { x.Value } })).Where(x => x.N.Value > 2)),
-        ["take groupby"] = s => S(s.Rows.Select(x => new { x.Value })
-            .Concat(s.Others.Select(x => new { x.Value })).OrderBy(x => x.Value).Take(3).GroupBy(x => x.Value).Select(z => new { z.Key, N = z.Count() }))
+
+        // A GroupBy of the combined rows, and members of an object that both operands make.
+        ["grouped after: joined number"] = s => S(s.Rows.Where(x => x.Ref != null).Select(x => new { x.Id, L = x.Ref!.Num }).Concat(s.Others.Select(x => new { x.Id, L = x.Value })).GroupBy(x => x.L).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: joined number missing"] = s => S(s.Rows.Select(x => new { x.Id, L = x.Ref!.Num }).Concat(s.Others.Select(x => new { x.Id, L = x.Value })).GroupBy(x => x.L).Select(g => g.Count())),
+        ["grouped after: text enum max"] = s => S(s.Rows.Select(x => new { x.Id, x.Text }).Concat(s.Others.Select(x => new { x.Id, x.Text })).GroupBy(x => x.Id).Select(g => new { g.Key, M = g.Max(x => x.Text) })),
+        ["grouped after: date key"] = s => S(s.Rows.Select(x => new { x.When }).Concat(s.Rows.Select(x => new { x.When })).GroupBy(x => x.When).Select(g => new { g.Key, g.Key.Kind, N = g.Count() })),
+        ["grouped after: date year"] = s => S(s.Rows.Select(x => new { x.When }).Concat(s.Rows.Select(x => new { x.When })).GroupBy(x => x.When.Year).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: to list"] = s => S(s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).GroupBy(x => x.Name).Select(g => new { g.Key, L = g.ToList() }).AsEnumerable().Select(x => x.Key + ":" + S(x.L))),
+        ["grouped after: first by value"] = s => S(s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).GroupBy(x => x.Name).Select(g => new { g.Key, F = g.OrderByDescending(x => x.Value).First().Value })),
+        ["grouped after: first row"] = s => S(s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).GroupBy(x => x.Name).Select(g => g.OrderByDescending(x => x.Value).First())),
+        ["grouped after: result selector"] = s => S(s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).GroupBy(x => x.Name, (k, g) => new { k, N = g.Count() })),
+        ["grouped after: distinct after"] = s => S(s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).GroupBy(x => x.Name).Select(g => new { N = g.Count() }).Distinct()),
+        ["grouped after: group again"] = s => S(s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).GroupBy(x => x.Name).Select(g => new { g.Key, N = g.Count() }).GroupBy(x => x.N).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: concat after"] = s => S(s.Rows.Select(x => new { x.Value }).Concat(s.Others.Select(x => new { x.Value })).GroupBy(x => x.Value).Select(g => new { g.Key, N = g.Count() }).Concat(s.Others.Select(x => new { Key = x.Id, N = x.Value }))),
+        ["grouped after: as second operand"] = s => S(s.Others.Select(x => new { Key = x.Id, N = x.Value }).Concat(s.Rows.Select(x => new { x.Value }).Concat(s.Others.Select(x => new { x.Value })).GroupBy(x => x.Value).Select(g => new { g.Key, N = g.Count() }))),
+        ["grouped after: dto computed member"] = s => S(s.Rows.Select(x => new Shape { V = x.Value, W = x.Name }).Concat(s.Others.Select(x => new Shape { V = x.Value, W = x.Name })).GroupBy(x => x.Twice).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: record"] = s => S(s.Rows.Select(x => new Rec(x.Value, "a")).Concat(s.Others.Select(x => new Rec(x.Value, "b"))).GroupBy(x => x.B).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: client leaf"] = s => S(s.Rows.Select(x => new { V = AddHundred(x.Value) }).Concat(s.Others.Select(x => new { V = AddHundred(x.Value) })).GroupBy(x => x.V).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: client leaf, second"] = s => S(s.Rows.Select(x => new { V = x.Value, W = 1 }).Concat(s.Others.Select(x => new { V = AddHundred(x.Value), W = 2 })).GroupBy(x => x.W).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: upper leaf"] = s => S(s.Rows.Select(x => new { V = x.Name!.ToUpper() }).Concat(s.Others.Select(x => new { V = x.Name!.ToUpper() })).GroupBy(x => x.V).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: upper key"] = s => S(s.Rows.Where(x => x.Name != null).Select(x => new { x.Name }).Concat(s.Others.Where(x => x.Name != null).Select(x => new { x.Name })).GroupBy(x => x.Name!.ToUpper()).Select(g => new { g.Key, N = g.Count() })),
+        ["nested twice"] = s => S(s.Rows.Select(x => new { x.Id, N = new { M = new { x.Value } } }).Concat(s.Others.Select(x => new { x.Id, N = new { M = new { x.Value } } })).Where(x => x.N.M.Value > 2)),
+        ["nested mixed enums"] = s => S(s.Rows.Select(x => new { x.Id, N = new { K = x.Text } }).Concat(s.Rows.Select(x => new { x.Id, N = new { K = x.Kind } }))),
+        ["nested mixed enums, union"] = s => S(s.Rows.Select(x => new { x.Id, N = new { K = x.Kind } }).Union(s.Rows.Select(x => new { x.Id, N = new { K = x.Text } }))),
+        ["nested mixed enums, where"] = s => S(s.Rows.Select(x => new { x.Id, N = new { K = x.Kind } }).Concat(s.Rows.Select(x => new { x.Id, N = new { K = x.Text } })).Where(x => x.N.K == Kind.High)),
+        ["nested char, where"] = s => S(s.Rows.Select(x => new { x.Id, N = new { C = x.Code.FirstOrDefault() } }).Concat(s.Rows.Select(x => new { x.Id, N = new { C = x.Code.FirstOrDefault() } })).Where(x => x.N.C == 'b')),
+        ["nested second constant"] = s => S(s.Rows.Select(x => new { x.Id, N = new { K = x.Value } }).Concat(s.Others.Select(x => new { x.Id, N = new { K = 7 } })).Where(x => x.N.K == 7)),
+        ["nested distinct"] = s => S(s.Rows.Select(x => new { N = new { x.Value } }).Distinct().Concat(s.Others.Select(x => new { N = new { x.Value } })).Where(x => x.N.Value > 2)),
+        ["nested second distinct"] = s => S(s.Others.Select(x => new { N = new { x.Value } }).Concat(s.Rows.Select(x => new { N = new { x.Value } }).Distinct()).Where(x => x.N.Value > 2)),
+        ["owned where"] = s => S(s.Rows.Select(x => new { x.Id, N = x.Own }).Concat(s.Rows.Select(x => new { x.Id, N = x.Own })).Where(x => x.N!.Num == 4).AsEnumerable().Select(x => x.Id)),
+        ["nested value of a null, then grouped"] = s => S(s.Rows.Select(x => new { x.Id, N = new { V = x.Value } }).Concat(s.Others.Select(x => new { x.Id, N = new { V = x.Opt!.Value } })).Where(x => x.N.V < 5)),
+        ["nested value of a null grouped, then grouped"] = s => S(s.Rows.Select(x => new { x.Id, N = new { V = x.Value } }).Concat(s.Others.Select(x => new { x.Id, N = new { V = x.Opt!.Value } })).GroupBy(x => x.N.V).Select(g => g.Count())),
+        ["nested whole key"] = s => S(s.Rows.Select(x => new { x.Id, N = new { x.Value } }).Concat(s.Others.Select(x => new { x.Id, N = new { x.Value } })).GroupBy(x => x.N).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: whole row key"] = s => S(s.Rows.Select(x => new { x.Name, x.Value }).Concat(s.Others.Select(x => new { x.Name, x.Value })).GroupBy(x => x).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: entity projection, first"] = s => S(s.Rows.Select(x => new Other { Id = x.Value, Name = x.Name }).Concat(s.Others.Select(x => new Other { Id = x.Id, Name = x.Name })).GroupBy(x => x.Name).Select(g => g.First()).AsEnumerable().Select(x => x.Name)),
+        ["grouped after: bare self aggregates"] = s => S(s.Rows.Select(x => x.Value).Concat(s.Others.Select(x => x.Value)).GroupBy(x => x % 2).Select(g => new { g.Key, S = g.Sum(), M = g.Max(), I = g.Min(), A = g.Average(), N = g.Count(), D = g.Distinct().Count() })),
+        ["grouped after: bare text enum max"] = s => S(s.Rows.Select(x => x.Text).Concat(s.Others.Select(x => x.Text)).GroupBy(x => 1).Select(g => g.Max())),
+        ["grouped after: char key"] = s => S(s.Rows.Select(x => new { C = x.Code.FirstOrDefault() }).Concat(s.Rows.Select(x => new { C = x.Code.FirstOrDefault() })).GroupBy(x => x.C).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped after: dates mixed constant"] = s => S(s.Rows.Select(x => new { D = x.When, x.Id }).Concat(s.Rows.Select(x => new { D = new DateTime(2024, 1, 1, 5, 0, 0, DateTimeKind.Local), x.Id })).GroupBy(x => x.D).Select(g => new { D = g.Key, N = g.Count() })),
+        ["nested mixed enums, distinct"] = s => S(s.Rows.Select(x => new { N = new { K = x.Kind } }).Distinct().Union(s.Rows.Select(x => new { N = new { K = x.Text } }).Distinct())),
+        ["nested mixed enums, grouped"] = s => S(s.Rows.GroupBy(x => new { x.Id, x.Kind }).Select(g => new { g.Key.Id, N = new { K = g.Key.Kind } }).Union(s.Rows.GroupBy(x => new { x.Id, x.Text }).Select(g => new { g.Key.Id, N = new { K = g.Key.Text } }))),
+        ["nested char and a character, union"] = s => S(s.Rows.Select(x => new { x.Id, N = new { C = x.Code.FirstOrDefault() } }).Union(s.Rows.Select(x => new { x.Id, N = new { C = x.Code == "" ? '\0' : x.Code[0] } }))),
+        ["nested char column and constant"] = s => S(s.Rows.Select(x => new { x.Id, N = new { C = x.Code.FirstOrDefault(), x.Id } }).Union(s.Rows.Select(x => new { x.Id, N = new { C = 'b', x.Id } }))),
+        ["owned beside constructed"] = s => S(s.Rows.Select(x => new { x.Id, N = x.Own }).Union(s.Rows.Select(x => new { x.Id, N = (Owned?)new Owned { Num = x.Value } })).AsEnumerable().Select(x => x.Id + ":" + x.N?.Num)),
+        ["constructed beside owned"] = s => S(s.Rows.Select(x => new { x.Id, N = (Owned?)new Owned { Num = x.Value } }).Concat(s.Rows.Select(x => new { x.Id, N = x.Own })).AsEnumerable().Select(x => x.Id + ":" + x.N?.Num)),
+        ["record where"] = s => S(s.Rows.Select(x => new Rec(x.Value, x.Name!)).Concat(s.Others.Select(x => new Rec(x.Value, x.Name!))).Where(x => x.A > 2)),
+        ["value of a null key, then grouped"] = s => S(s.Rows.Select(x => new { V = x.Value }).Concat(s.Others.Select(x => new { V = x.Opt!.Value })).GroupBy(x => x.V).Select(g => g.Count())),
+        ["value of a null summed, then grouped"] = s => S(s.Rows.Select(x => new { V = x.Value, x.Id }).Concat(s.Others.Select(x => new { V = x.Opt!.Value, x.Id })).GroupBy(x => x.Id).Select(g => g.Sum(x => x.V))),
+        ["length of a null, then grouped"] = s => S(s.Rows.Select(x => new { V = x.Name!.Length }).Concat(s.Others.Select(x => new { V = x.Value })).GroupBy(x => x.V).Select(g => g.Count())),
+        ["distinct, value of a null key, then grouped"] = s => S(s.Rows.Select(x => new { V = x.Value }).Distinct().Concat(s.Others.Select(x => new { V = x.Opt!.Value })).GroupBy(x => x.V).Select(g => g.Count())),
+        ["distinct, value of a null summed, then grouped"] = s => S(s.Rows.Select(x => new { V = x.Value, x.Id }).Distinct().Concat(s.Others.Select(x => new { V = x.Opt!.Value, x.Id })).GroupBy(x => x.Id).Select(g => g.Sum(x => x.V))),
+        ["grouped, value of a null key, then grouped"] = s => S(s.Rows.GroupBy(x => x.Value).Select(g => new { V = g.Key }).Concat(s.Others.Select(x => new { V = x.Opt!.Value })).GroupBy(x => x.V).Select(g => g.Count())),
+        ["grouped, value of a null summed, then grouped"] = s => S(s.Rows.GroupBy(x => x.Value).Select(g => new { V = g.Key, I = g.Count() }).Concat(s.Others.Select(x => new { V = x.Opt!.Value, I = x.Id })).GroupBy(x => x.I).Select(g => g.Sum(x => x.V))),
+        ["grouped after: distinct, dates"] = s => S(s.Rows.Select(x => new { x.When }).Distinct().Concat(s.Rows.Select(x => new { x.When })).GroupBy(x => x.When).Select(g => new { g.Key, g.Key.Kind, N = g.Count() })),
+        ["nested value of a null, second"] = s => S(s.Rows.Select(x => new { x.Id, N = new { V = x.Value } }).Concat(s.Others.Select(x => new { x.Id, N = new { V = x.Opt!.Value } }))),
+        ["nested owned second"] = s => S(s.Others.Select(x => new { x.Id, N = new { V = x.Value } }).Concat(s.Rows.Select(x => new { x.Id, N = new { V = x.Own!.Num } }))),
+        ["nested length second"] = s => S(s.Rows.Select(x => new { x.Id, N = new { V = x.Value } }).Concat(s.Others.Select(x => new { x.Id, N = new { V = x.Name!.Length } }))),
+        ["first row where id"] = s => S(s.Others.Select(x => new Other { Id = x.Id, Name = x.Name }).Concat(s.Others.Select(x => new Other { Id = x.Id, Name = x.Name })).GroupBy(x => x.Name).Select(g => g.First()).Where(x => x.Id == 2).AsEnumerable().Select(x => x.Id)),
+        ["first row id"] = s => S(s.Others.Select(x => new Other { Id = x.Id, Name = x.Name }).Concat(s.Others.Select(x => new Other { Id = x.Id, Name = x.Name })).GroupBy(x => x.Id).Select(g => g.First()).AsEnumerable().Select(x => x.Id + ":" + x.Name)),
+        ["distinct first row where id"] = s => S(s.Others.Select(x => new Other { Id = x.Id, Name = x.Name }).Distinct().GroupBy(x => x.Id).Select(g => g.First()).Where(x => x.Id == 2).AsEnumerable().Select(x => x.Id)),
+        ["first row, length of a null"] = s => S(s.Others.Select(x => new Other { Id = x.Id, Value = x.Name!.Length }).Concat(s.Others.Select(x => new Other { Id = x.Id + 10, Value = x.Value })).GroupBy(x => x.Id).Select(g => g.First()).AsEnumerable().Select(x => x.Id + ":" + x.Value)),
+        ["first row of joined"] = s => S(s.Rows.Where(x => x.Ref != null).Select(x => new Row { Id = x.Id, Name = x.Ref!.Label }).Concat(s.Rows.Select(x => new Row { Id = x.Id, Name = x.Name })).GroupBy(x => x.Name).Select(g => g.First()).AsEnumerable().Select(x => x.Name)),
+        ["whole key beside constructed, text"] = s => S(s.Rows.GroupBy(x => new { x.Value, K = x.Kind }).Select(g => new { g.Key, N = g.Count() }).Union(s.Rows.Select(x => new { Key = new { x.Value, K = x.Text }, N = 1 }))),
+        ["constructed text beside whole key"] = s => S(s.Rows.Select(x => new { Key = new { x.Value, K = x.Text }, N = 1 }).Union(s.Rows.GroupBy(x => new { x.Value, K = x.Kind }).Select(g => new { g.Key, N = g.Count() }))),
+        ["distinct length, sum"] = s => S(s.Rows.Select(x => x.Name!.Length).Distinct().GroupBy(x => x % 2).Select(g => g.Sum())),
+        ["distinct computed date"] = s => S(s.Rows.Select(x => new { D = x.When.AddHours(1) }).Distinct().Concat(s.Rows.Select(x => new { D = x.When.AddHours(1) })).GroupBy(x => x.D).Select(g => new { g.Key, N = g.Count() })),
+        ["grouped max date"] = s => S(s.Rows.GroupBy(x => x.Value).Select(g => new { D = g.Max(x => x.When) }).Concat(s.Rows.Select(x => new { D = x.When })).GroupBy(x => x.D).Select(g => new { g.Key, N = g.Count() })),
+        ["time of day"] = s => S(s.Rows.Select(x => new { D = x.When.TimeOfDay }).Distinct().Concat(s.Rows.Select(x => new { D = x.When.TimeOfDay })).GroupBy(x => x.D).Select(g => new { g.Key, N = g.Count() })),
+        ["count of a list"] = s => S(s.Rows.GroupBy(x => x.Name).Select(g => new { g.Key, L = g.Select(x => x.Value).ToList() }).Concat(s.Others.GroupBy(x => x.Name).Select(g => new { g.Key, L = g.Select(x => x.Value).ToList() })).GroupBy(x => x.L.Count).Select(g => new { g.Key, N = g.Count() })),
+        ["key member behind a null"] = s => S(s.Rows.GroupBy(x => new { V = x.Value }).Select(g => new { g.Key, N = g.Count() }).Concat(s.Others.GroupBy(x => new { V = x.Opt!.Value }).Select(g => new { g.Key, N = g.Count() })).GroupBy(x => x.Key.V).Select(g => g.Count())),
+        ["distinct short"] = s => S(s.Rows.Select(x => new { D = (short)x.Value }).Distinct().Concat(s.Rows.Select(x => new { D = (short)x.Id })).GroupBy(x => x.D).Select(g => new { g.Key, N = g.Count() })),
+        ["nested char, grouped"] = s => S(s.Rows.GroupBy(x => x.Code).Select(g => new { N = new { C = g.Key.FirstOrDefault(), T = 1 } }).Union(s.Rows.GroupBy(x => x.Id).Select(g => new { N = new { C = 'b', T = 1 } }))),
+        ["nested char, grouped concat"] = s => S(s.Rows.GroupBy(x => x.Code).Select(g => new { N = new { C = g.Key.FirstOrDefault(), T = g.Count() } }).Concat(s.Rows.GroupBy(x => x.Id).Select(g => new { N = new { C = 'b', T = g.Count() } }))),
+        ["grouped after: entity projection from others, distinct, first"] = s => S(s.Others.Select(x => new Other { Value = x.Id, Name = x.Name }).Distinct().GroupBy(x => x.Name).Select(g => g.OrderBy(x => x.Value).First()).AsEnumerable().Select(x => x.Name + ":" + x.Value)),
+        ["grouped after: entity projection from others, first"] = s => S(s.Others.Select(x => new Other { Value = x.Id, Name = x.Name }).Concat(s.Rows.Select(x => new Other { Value = x.Id, Name = x.Name })).GroupBy(x => x.Name).Select(g => g.OrderBy(x => x.Value).First()).AsEnumerable().Select(x => x.Name + ":" + x.Value))
     };
 
     // The rows as text, sorted unless the query orders them.

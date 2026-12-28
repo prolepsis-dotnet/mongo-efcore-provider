@@ -26,6 +26,24 @@ A collection can have only one index of a name, and nothing reported that the ot
 
 Give one of them a name, such as `HasSearchIndex("dogs")`, and use that name in searches. Or configure the fields of both types in one index.
 
+### A search index uses element names that are configured after it
+
+#### Old behavior
+
+`HasSearchIndex` took the element names at the moment it was called. If `HasElementName` came later, the index was created on a field that no document has, and searches returned nothing.
+
+#### New behavior
+
+The index uses the names that the model ends up with, whatever the order.
+
+#### Why
+
+The index was useless, and nothing reported it.
+
+#### Mitigations
+
+`EnsureCreated` keeps an existing index that has the same name. Drop an index that was created with the old names, so that it is created again.
+
 ### A row version that was not stored is no longer kept on the tracked entity
 
 #### Old behavior
