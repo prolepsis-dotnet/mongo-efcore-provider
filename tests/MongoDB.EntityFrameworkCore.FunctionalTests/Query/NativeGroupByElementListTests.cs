@@ -97,6 +97,8 @@ public class NativeGroupByElementListTests(TemporaryDatabaseFixture database) : 
     [Fact]
     public void Paged_elements_are_read_as_entities()
     {
+        Assert.SkipUnless(database.TestServer.SupportsSortArray, "Sorting the elements needs $sortArray (server 5.2+).");
+
         using var db = CreateContext(nameof(Paged_elements_are_read_as_entities));
 
         var result = db.Entities
@@ -134,6 +136,8 @@ public class NativeGroupByElementListTests(TemporaryDatabaseFixture database) : 
     [Fact]
     public void A_bare_list_and_an_array_of_elements_are_read_as_entities()
     {
+        Assert.SkipUnless(database.TestServer.SupportsSortArray, "Sorting the elements needs $sortArray (server 5.2+).");
+
         using var db = CreateContext(nameof(A_bare_list_and_an_array_of_elements_are_read_as_entities));
 
         var lists = db.Entities.GroupBy(e => e.Category).OrderBy(g => g.Key).Select(g => g.OrderBy(e => e.Id).ToList()).ToList();
@@ -147,6 +151,8 @@ public class NativeGroupByElementListTests(TemporaryDatabaseFixture database) : 
     [Fact]
     public void Distinct_elements_keep_their_order()
     {
+        Assert.SkipUnless(database.TestServer.SupportsSortArray, "Sorting the elements needs $sortArray (server 5.2+).");
+
         using var db = CreateContext(nameof(Distinct_elements_keep_their_order));
 
         var result = db.Entities
@@ -163,6 +169,8 @@ public class NativeGroupByElementListTests(TemporaryDatabaseFixture database) : 
     [Fact]
     public void Elements_are_tracked_and_resolve_to_the_tracked_instance()
     {
+        Assert.SkipUnless(database.TestServer.SupportsSortArray, "Sorting the elements needs $sortArray (server 5.2+).");
+
         using var db = CreateContext(nameof(Elements_are_tracked_and_resolve_to_the_tracked_instance));
         var tracked = db.Entities.Single(e => e.Id == 2);
 
@@ -180,6 +188,8 @@ public class NativeGroupByElementListTests(TemporaryDatabaseFixture database) : 
     [Fact]
     public void Elements_of_a_no_tracking_query_are_not_tracked()
     {
+        Assert.SkipUnless(database.TestServer.SupportsSortArray, "Sorting the elements needs $sortArray (server 5.2+).");
+
         using var db = CreateContext(nameof(Elements_of_a_no_tracking_query_are_not_tracked));
 
         var result = db.Entities.AsNoTracking()
@@ -194,6 +204,8 @@ public class NativeGroupByElementListTests(TemporaryDatabaseFixture database) : 
     [Fact]
     public void Elements_of_derived_types_are_read_as_those_types()
     {
+        Assert.SkipUnless(database.TestServer.SupportsSortArray, "Sorting the elements needs $sortArray (server 5.2+).");
+
         var collectionName = TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(Elements_of_derived_types_are_read_as_those_types))
                              + Guid.NewGuid().ToString("N")[..8];
         var collection = database.OpenCollection<Animal>(collectionName);

@@ -908,6 +908,12 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "let" : { "localField" : "$_id" }, "
 
     public override async Task Skip_on_grouping_element(bool async)
     {
+        // The sort is $sortArray (server 5.2+).
+        if (!Fixture.TestServer.SupportsSortArray)
+        {
+            return;
+        }
+
         await base.Skip_on_grouping_element(async);
 
         AssertMql(
@@ -918,6 +924,12 @@ LevelOne.{ "$group" : { "_id" : "$Date", "_nestedAgg3" : { "$push" : "$$ROOT" } 
 
     public override async Task Take_on_grouping_element(bool async)
     {
+        // The sort is $sortArray (server 5.2+).
+        if (!Fixture.TestServer.SupportsSortArray)
+        {
+            return;
+        }
+
         await base.Take_on_grouping_element(async);
 
         AssertMql(
@@ -928,6 +940,12 @@ LevelOne.{ "$group" : { "_id" : "$Date", "_nestedAgg3" : { "$push" : "$$ROOT" } 
 
     public override async Task Skip_Take_on_grouping_element(bool async)
     {
+        // The sort is $sortArray (server 5.2+).
+        if (!Fixture.TestServer.SupportsSortArray)
+        {
+            return;
+        }
+
         await base.Skip_Take_on_grouping_element(async);
 
         AssertMql(
@@ -938,6 +956,12 @@ LevelOne.{ "$group" : { "_id" : "$Date", "_nestedAgg4" : { "$push" : "$$ROOT" } 
 
     public override async Task Skip_Take_Distinct_on_grouping_element(bool async)
     {
+        // The sort is $sortArray (server 5.2+).
+        if (!Fixture.TestServer.SupportsSortArray)
+        {
+            return;
+        }
+
         await base.Skip_Take_Distinct_on_grouping_element(async);
 
         AssertMql(
@@ -948,6 +972,12 @@ LevelOne.{ "$group" : { "_id" : "$Date", "_nestedAgg4" : { "$push" : "$$ROOT" } 
 
     public override async Task Skip_Take_ToList_on_grouping_element(bool async)
     {
+        // The sort is $sortArray (server 5.2+).
+        if (!Fixture.TestServer.SupportsSortArray)
+        {
+            return;
+        }
+
         await base.Skip_Take_ToList_on_grouping_element(async);
 
         AssertMql(
@@ -958,6 +988,12 @@ LevelOne.{ "$group" : { "_id" : "$Date", "_nestedAgg5" : { "$push" : "$$ROOT" } 
 
     public override async Task Skip_Take_on_grouping_element_into_non_entity(bool async)
     {
+        // The sort is $sortArray (server 5.2+).
+        if (!Fixture.TestServer.SupportsSortArray)
+        {
+            return;
+        }
+
         await base.Skip_Take_on_grouping_element_into_non_entity(async);
 
         AssertMql(
@@ -1231,6 +1267,8 @@ LevelOne.{ "$sort" : { "_id" : 1 } }, { "$match" : { "$expr" : { "$eq" : [{ "$co
         public TestMqlLoggerFactory TestMqlLoggerFactory
             => (TestMqlLoggerFactory)ListLoggerFactory;
 
+        public TestServer TestServer { get; private set; } = null!;
+
         protected override void OnModelCreating(ModelBuilder modelBuilder, DbContext context)
         {
             base.OnModelCreating(modelBuilder, context);
@@ -1240,8 +1278,8 @@ LevelOne.{ "$sort" : { "_id" : 1 } }, { "$match" : { "$expr" : { "$eq" : [{ "$co
 
         public override async LifetimeTask InitializeAsync()
         {
-            var server = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(server, pinDefaultQueryProvider: true);
+            TestServer = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
+            _testStoreFactory = new MongoTestStoreFactory(TestServer, pinDefaultQueryProvider: true);
 
             await base.InitializeAsync();
         }
