@@ -580,7 +580,7 @@ Scope, joins, grouping:
   four operators (`IsProjectedSetOpChainSelect`).
 - **Projected set-op operands are read through source1's shaper.** Bare scalars with different aliases re-alias source2
   (`CanAlignBareScalarAliases`). That shaper holds a constant or captured value of source1 as it is, so it is made to read it from the document
-  (`TryFindBakedInLeaves`, `ReadLeavesFromDocument`); a type that doesn't read back as the same C# value declines (`DateTime`, `Guid`). A joined
+  (`TryFindBakedInLeaves`, `ReadLeavesFromDocument`); a type that doesn't read back as the same C# value declines (`IsReadBackUnchanged`). A joined
   `Select` leaves such values to the shaper altogether, and a set operation projects them after all (`ProjectJoinedConstants`).
   source1 may be a single-level confirmed join scope; source2 has no lookups. Operands must store each alias the same way
   (`OperandSerializationsMatch`).

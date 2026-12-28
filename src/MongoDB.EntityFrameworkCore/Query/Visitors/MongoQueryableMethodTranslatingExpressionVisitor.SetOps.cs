@@ -288,7 +288,10 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
 
         foreach (var (name, value) in members)
         {
-            if (select.TryGetJoinedClientMember(name, out var reads) && reads.Count == 0 && Translate(value) is { } constant)
+            // Aliases that differ only in case would be renamed on the read side (MongoQueryExpression.AddToProjection).
+            if (select.TryGetJoinedClientMember(name, out var reads) && reads.Count == 0
+                && !members.Any(m => m.MemberName != name && string.Equals(m.MemberName, name, StringComparison.OrdinalIgnoreCase))
+                && Translate(value) is { } constant)
                 select.ProjectJoinedConstant(name, constant);
         }
 
@@ -323,7 +326,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             {
                 leaf = source1.ShaperExpression;
             }
-            else if (source1.ShaperExpression.TryGetProjectionMembers(out var members)
+            else if (TryGetShaperMembers(source1.ShaperExpression, mongo1, out var members)
                      && members.FirstOrDefault(m => m.MemberName == projection.Alias).Value is { } member)
             {
                 leaf = member;
@@ -333,24 +336,30 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
                 return false;
             }
 
-            if (leaf.RemoveConvert() is ProjectionBindingExpression)
-                continue;
-
             if (!IsReadBackUnchanged(leaf.Type) || !NativeSlotPopulator.TryProbeBareValueRenders(value, leaf.Type))
                 return false;
 
-            found.Add(projection.Alias);
+            if (leaf.RemoveConvert() is not ProjectionBindingExpression)
+                found.Add(projection.Alias);
         }
 
         return true;
     }
 
-    // A DateTime reads back with another Kind, and a type without a default stored form can't be read by its type alone.
+    // The members of a construction, also of one by a constructor whose arguments are its properties (a record), which is bound by index.
+    private static bool TryGetShaperMembers(
+        Expression shaper, MongoQueryExpression mongo, out IReadOnlyList<(string MemberName, Expression Value)> members)
+        => shaper.TryGetProjectionMembers(out members)
+           || mongo.Projection.Count > 0 && NativeGroupByBinder.IsKeyConstruction(shaper, out members!);
+
+    // A DateTime reads back with another Kind, and a type without a default stored form can't be read by its type alone. A constant ulong, or enum of
+    // uint or ulong, isn't sent as a property of the type is stored, or can't be read back.
     private static bool IsReadBackUnchanged(Type type)
     {
         type = type.UnwrapNullableType();
         return type.IsEnum
-               || type.IsPrimitive
+            ? Enum.GetUnderlyingType(type) is var underlying && underlying != typeof(uint) && underlying != typeof(ulong)
+            : type.IsPrimitive && type != typeof(ulong)
                || type == typeof(decimal)
                || type == typeof(string);
     }
@@ -359,22 +368,22 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
     // MongoQueryExpression.ApplyProjection flattens those only while nothing is bound by index.
     private static Expression ReadLeavesFromDocument(Expression shaper, MongoQueryExpression mongo1, IReadOnlyCollection<string> aliases)
     {
-        if (!shaper.TryGetProjectionMembers(out var members))
+        if (!TryGetShaperMembers(shaper, mongo1, out var members))
             return Read(shaper.Type, new ProjectionMember(), aliases.Single());
 
-        IReadOnlyList<MemberInfo> infos = shaper is NewExpression construction
-            ? construction.Members!
+        IReadOnlyList<MemberInfo>? infos = shaper is NewExpression construction
+            ? construction.Members
             : ((MemberInitExpression)shaper).Bindings.Select(b => b.Member).ToList();
         return shaper.RebuildProjectionMembers(
             members.Select((m, i) => aliases.Contains(m.MemberName)
-                    ? Read(m.Value.Type, new ProjectionMember().Append(infos[i]), m.MemberName)
+                    ? Read(m.Value.Type, infos is null ? null : new ProjectionMember().Append(infos[i]), m.MemberName)
                     : m.Value)
                 .ToList());
 
         // The registered expression only stands for the value: one of its own for each leaf, because equal ones share an alias.
-        Expression Read(Type type, ProjectionMember member, string alias)
+        Expression Read(Type type, ProjectionMember? member, string alias)
         {
-            if (mongo1.Projection.Count > 0)
+            if (member is null || mongo1.Projection.Count > 0)
                 return BindProjectionByAlias(mongo1, alias, Expression.Default(type));
 
             mongo1.AddProjectionMapping(member, Expression.Default(type));
@@ -511,7 +520,9 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
                 continue;
 
             var (select, index, other) = isText1 ? (select2, index2, value2) : (select1, index1, value1);
-            if (!ReferenceEquals(other, select.Projection[index].Expression) || MongoExpressionTranslator.AsCharString(other) is not { } text)
+            // The other operands of a set operation there would keep their numbers.
+            if (select.SetOperation is not null
+                || !ReferenceEquals(other, select.Projection[index].Expression) || MongoExpressionTranslator.AsCharString(other) is not { } text)
                 return false;
 
             (replacements ??= []).Add((select, index, text));

@@ -241,7 +241,9 @@ internal static class NativeJoinScopeProjectionBinder
                 continue;
             }
 
-            // A constant or captured value stays with the shaper; a set operation projects it after all (ProjectJoinedConstants).
+            // A constant or captured value stays with the shaper; a set operation projects it after all (ProjectJoinedConstants). Not an object: a
+            // Distinct would take the one of each row for the same.
+            var isScalar = leafBody.Type.IsValueType || leafBody.Type == typeof(string);
             MongoExpression? computedLeaf;
             if (scope.Levels.Count > 1)
             {
@@ -259,7 +261,7 @@ internal static class NativeJoinScopeProjectionBinder
                 if (!NativeJoinScopeTranslator.TryTranslateSingleScope(scope, rootParam, leafBody, valueMode: true, out computedLeaf)
                     && !TryTranslateJoinedValue(mongoQ, rootParam, leafBody, out computedLeaf))
                 {
-                    if (TryStageClientMember(mongoQ, scope, rootParam, alias, leafBody, staged, seenAliases, clientMembers, allowRowIndependent: true))
+                    if (TryStageClientMember(mongoQ, scope, rootParam, alias, leafBody, staged, seenAliases, clientMembers, allowRowIndependent: isScalar))
                     {
                         continue;
                     }
@@ -272,7 +274,7 @@ internal static class NativeJoinScopeProjectionBinder
                      || (!NativeJoinScopeTranslator.TryTranslateValue(scope, rootParam, leafBody, out computedLeaf)
                          && !TryTranslateJoinedValue(mongoQ, rootParam, leafBody, out computedLeaf)))
             {
-                if (TryStageClientMember(mongoQ, scope, rootParam, alias, leafBody, staged, seenAliases, clientMembers, allowRowIndependent: true))
+                if (TryStageClientMember(mongoQ, scope, rootParam, alias, leafBody, staged, seenAliases, clientMembers, allowRowIndependent: isScalar))
                 {
                     continue;
                 }
@@ -291,6 +293,12 @@ internal static class NativeJoinScopeProjectionBinder
             {
                 return false;
             }
+        }
+
+        // With nothing projected, a Distinct would compare the joined documents.
+        if (staged.Count == 0 && clientMembers.Count > 0)
+        {
+            return false;
         }
 
         // An operator reads these rows, and an entity that comes back from a Distinct can lack owned data (#252, #254). What the client computes it can't read.
