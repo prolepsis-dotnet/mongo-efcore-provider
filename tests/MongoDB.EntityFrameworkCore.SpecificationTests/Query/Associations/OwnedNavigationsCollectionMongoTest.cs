@@ -47,7 +47,7 @@ public class OwnedNavigationsCollectionMongoTest(OwnedNavigationsMongoFixture fi
     public override Task Distinct_over_projected_nested_collection()
         => base.Distinct_over_projected_nested_collection();
 
-    // Fails: WRONG RESULTS: associate/collection equality or Distinct returns the wrong number of rows EF-X867 #407
+    // Fails: on purpose. The test expects each list to be a different object, and owned objects are equal by their contents here #407
     public override Task Distinct_over_projected_filtered_nested_collection()
         => SpecFails.ThrowsAsync(() => base.Distinct_over_projected_filtered_nested_collection());
 

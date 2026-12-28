@@ -1,0 +1,194 @@
+/* Copyright 2023-present MongoDB Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
+using MongoDB.Bson;
+using MongoDB.EntityFrameworkCore.Extensions;
+using MongoDB.EntityFrameworkCore.Query.Expressions;
+
+namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
+
+/// <summary>
+/// <see cref="MongoAggregationExpressionRenderer"/> — the operands of <c>Distinct</c> and the set operators over embedded documents.
+/// </summary>
+/// <remarks>
+/// Owned and complex objects are equal by their contents (#407), but the server compares stored documents, in which elements that aren't mapped, their
+/// order, and the difference between a null and a missing value count too. So each document is built again from its mapped members, in the order of
+/// their names. A key that EF Core made up is not one of them (<see cref="IsSynthesizedKey"/>); a key property that the user declared is, if it is stored.
+/// </remarks>
+internal static partial class MongoAggregationExpressionRenderer
+{
+    private static BsonValue RenderSetOperand(MongoArrayExpression array, PlaceholderTable placeholders, string? elementVariable)
+    {
+        var rendered = RenderArray(array, placeholders, elementVariable);
+        var variable = NestedElementVariable(elementVariable);
+        return !IsSetOperator(array.Operation) && TryRenderElementContents(array, "$$" + variable, variable) is { } contents
+            ? RenderMap(rendered, variable, contents)
+            : rendered;
+    }
+
+    // An element of `array` made from the mapped members of the documents in it, or null if it holds none.
+    private static BsonDocument? TryRenderElementContents(MongoArrayExpression array, string path, string variable)
+    {
+        if (array.Element.StructuralType is { } type)
+        {
+            return array.Element.ComparesContents ? TryRenderItemContents(type, path, variable) : null;
+        }
+
+        // `x.Posts.Select(p => p.Comments)`: each element is a list.
+        var nestedVariable = NestedElementVariable(variable);
+        return GetSelectedArray(array) is { } list && TryRenderElementContents(list, "$$" + nestedVariable, nestedVariable) is { } contents
+            ? RenderMap(path, nestedVariable, contents)
+            : null;
+    }
+
+    private static bool IsSetOperator(MongoArrayOperation operation)
+        => operation is MongoArrayOperation.Distinct or MongoArrayOperation.Union or MongoArrayOperation.Intersect or MongoArrayOperation.Except;
+
+    // The array that each element is, if a Select made it. The operators after the Select keep the elements as they are.
+    private static MongoArrayExpression? GetSelectedArray(MongoArrayExpression array)
+    {
+        var current = array;
+        while (current is { Operation: not MongoArrayOperation.Map, Source: { } source } && !IsSetOperator(current.Operation))
+        {
+            current = source;
+        }
+
+        return current.Operation == MongoArrayOperation.Map ? current.Argument as MongoArrayExpression : null;
+    }
+
+    private static BsonDocument RenderMap(BsonValue input, string variable, BsonValue result)
+        => new("$map", new BsonDocument { { "input", input }, { "as", variable }, { "in", result } });
+
+    // One item of a list. A complex collection can hold nulls.
+    private static BsonDocument? TryRenderItemContents(ITypeBase type, string path, string variable)
+        => TryRenderContents(type, path, variable) is { } contents
+            ? type is IComplexType ? NullOr(path, contents) : contents
+            : null;
+
+    private static BsonDocument NullOr(BsonValue field, BsonValue otherwise)
+        => new("$cond", new BsonArray
+        {
+            new BsonDocument("$eq", new BsonArray { IfNull(field, BsonNull.Value), BsonNull.Value }), BsonNull.Value, otherwise
+        });
+
+    // The mapped members of the document at `path`, or null if one can't be written as a field.
+    private static BsonDocument? TryRenderContents(ITypeBase type, string path, string variable)
+    {
+        var contents = new BsonDocument();
+        var keyParts = new BsonDocument();
+        IEnumerable<ITypeBase> types = type is IEntityType entityType ? entityType.GetDerivedTypes().Prepend(entityType) : [type];
+        foreach (var declaringType in types)
+        {
+            foreach (var property in declaringType.GetProperties())
+            {
+                var name = property.GetElementName();
+                if (name.Length == 0 || IsSynthesizedKey(property))
+                {
+                    continue;
+                }
+
+                if (!NativeProjectionBinder.IsPrunableFieldName(name))
+                {
+                    return null;
+                }
+
+                var isKeyPart = property.IsCompositeKeyPart();
+                var field = $"{path}.{(isKeyPart ? "_id." : "")}{name}";
+                // A missing value that can't be null is read as a default, or refused, so it stays missing.
+                (isKeyPart ? keyParts : contents)[name] = property.IsNullable ? IfNull(field, BsonNull.Value) : field;
+            }
+
+            foreach (var complexProperty in declaringType.GetComplexProperties())
+            {
+                if (!TryAdd(complexProperty.GetElementName(), complexProperty.ComplexType, complexProperty.IsCollection, complexProperty.IsNullable))
+                {
+                    return null;
+                }
+            }
+
+            if (declaringType is not IEntityType owner)
+            {
+                continue;
+            }
+
+            foreach (var navigation in owner.GetNavigations().Where(n => n.IsEmbedded()))
+            {
+                if (!TryAdd(navigation.TargetEntityType.GetContainingElementName(), navigation.TargetEntityType, navigation.IsCollection, canBeNull: false))
+                {
+                    return null;
+                }
+            }
+        }
+
+        if (keyParts.ElementCount > 0)
+        {
+            contents["_id"] = InNameOrder(keyParts);
+        }
+
+        // The server compares the order too, and two types with different keys list their properties differently.
+        return InNameOrder(contents);
+
+        static BsonDocument InNameOrder(BsonDocument document)
+            => new(document.OrderBy(member => member.Name, StringComparer.Ordinal));
+
+        bool TryAdd(string? name, ITypeBase memberType, bool isCollection, bool canBeNull)
+        {
+            if (name is null || !NativeProjectionBinder.IsPrunableFieldName(name))
+            {
+                return false;
+            }
+
+            var field = $"{path}.{name}";
+            var nestedVariable = NestedElementVariable(variable);
+            BsonDocument? member;
+            if (isCollection)
+            {
+                // A list that can't be null is read as empty when it is.
+                member = TryRenderItemContents(memberType, "$$" + nestedVariable, nestedVariable) is { } item
+                    ? canBeNull
+                        ? NullOr(field, RenderMap(field, nestedVariable, item))
+                        : RenderMap(IfNull(field, new BsonArray()), nestedVariable, item)
+                    : null;
+            }
+            else
+            {
+                member = TryRenderContents(memberType, field, variable) is { } nested ? NullOr(field, nested) : null;
+            }
+
+            if (member is null)
+            {
+                return false;
+            }
+
+            // Types that derive from one another repeat a member. Two siblings can use one element for different things.
+            if (contents.TryGetValue(name, out var existing))
+            {
+                return existing == member;
+            }
+
+            contents[name] = member;
+            return true;
+        }
+    }
+
+    // A key that EF Core made up: it says which object this is, not what it contains.
+    private static bool IsSynthesizedKey(IReadOnlyProperty property)
+        => property.IsShadowProperty() && property.IsStoredOwnedTypeKey();
+}

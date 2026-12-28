@@ -1098,8 +1098,13 @@ Shapers and projections:
     data, not an array: its items can't be read, and the refusal says so (`QueryLimitations.ByteArrayItems`).
   - **Values are serialized by the array's ITEM serializer** (`TranslateElementValue`), and relational operators, `Max` and `Min` need
     `IsServerOrdered`: a `Guid`, `TimeSpan` or `DateTimeOffset` does not sort as in .NET.
+  - **Owned types are value objects wherever they can be, like complex types** (owner's rule, #407): `Distinct` and the set operators compare contents, also
+    where LINQ to objects compares instances or a relational provider includes the key. A synthesized key never counts; a key property the user declared
+    does, unless it isn't stored (an `int` that takes the place of the position, `IsOwnedTypeKey`). Never compare the stored documents: an unmapped element, their order, or missing instead
+    of null would count (`RenderSetOperand` rebuilds each one from its mapped members). A required property stays missing or null as stored, because the two are read differently.
+    After it, whether a member was stored can't be asked (`MongoArrayElementInfo.IsRebuilt`, `Mql.Exists`). Not there yet: `SelectMany(..).Distinct()` over owned objects keeps every row.
   - **`Distinct` and the set operators have no order**, so nothing positional composes after them (`MongoArrayExpression.IsOrdered`); a sort restores one.
-  - **A set operator compares stored forms**, an owned object whole, so both arrays must be stored alike (`AreStoredAlike`). A list from the query is
+  - **A set operator compares stored forms**, an embedded object by its mapped members, so both arrays must be stored alike (`AreStoredAlike`). A list from the query is
     serialized with the stored array's item serializer, so translate the stored side first.
   - **A list from the query can also be the source (#215)**: `ints.Count(i => i > x.Rank)`, `new[] { 1, x.Rank }.Max()`, `ints[x.Rank]`
     (`IsList`, `TranslateRootList`). Its items are serialized as their type's default, or as the stored array's items are when it is combined with

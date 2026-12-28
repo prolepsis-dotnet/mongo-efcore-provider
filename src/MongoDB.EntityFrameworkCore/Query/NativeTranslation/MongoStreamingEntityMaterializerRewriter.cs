@@ -885,7 +885,7 @@ internal sealed class MongoStreamingEntityMaterializerRewriter
                     read);
             }
 
-            if (IsCompositeKeyPart(property))
+            if (property.IsCompositeKeyPart())
             {
                 compositeKeyParts.Add((property.GetElementName(), read));
                 continue;
@@ -1030,14 +1030,6 @@ internal sealed class MongoStreamingEntityMaterializerRewriter
         => plan.LookupReferences.SelectMany(
                 lookup => lookup.AtRoot ? new[] { lookup }.Concat(AtRootLookups(lookup.Target)) : AtRootLookups(lookup.Target))
             .Concat(plan.OwnedNavigations.SelectMany(owned => AtRootLookups(owned.Item2)));
-
-    // A part of a composite primary key the type stores itself: a document root's, or an owned type's own key properties (a key part that is the
-    // owner's, a shadow owner key, is read from the owner and never stored on the element).
-    private static bool IsCompositeKeyPart(IProperty property)
-        => property.IsPrimaryKey()
-           && !property.IsOwnedTypeKey()
-           && property.DeclaringType is IEntityType { } entityType
-           && entityType.FindPrimaryKey()?.Properties.Count(p => !p.IsOwnedTypeKey()) > 1;
 
     // Descends into the `_id` sub-document of a composite key and fills the locals of its parts. A BSON null `_id` leaves them unset, so a
     // required part is reported missing as it was when the element was absent.
