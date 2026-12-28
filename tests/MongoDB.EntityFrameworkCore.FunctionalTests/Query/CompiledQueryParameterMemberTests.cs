@@ -371,12 +371,13 @@ public class CompiledQueryParameterMemberTests(TemporaryDatabaseFixture database
     }
 
     [Fact]
-    public void Negated_condition_containing_a_boolean_parameter_is_refused()
+    public void Negated_condition_containing_a_boolean_parameter()
     {
+        // ann has a Rank, and bob has none.
         using var db = Seed();
-        var query = EF.CompileQuery(
-            (ShopContext c, Customer? o) => c.Customers.Where(x => !(o == null || x.Rank > 0) && x.Name == o!.Name).Select(x => x.Name));
-        Assert.Throws<NativeTranslationNotSupportedException>(() => query(db, Like("bob")).ToList());
+        AssertRows(
+            db, (ShopContext c, Customer? o) => c.Customers.Where(x => !(o == null || x.Rank > 0) && x.Name == o!.Name).Select(x => x.Name),
+            (Like("bob"), "bob"), (Like("ann"), ""), (null, ""));
     }
 
     [Fact]

@@ -304,7 +304,7 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
     [
         "Array_element_Max", "Concat_then_Max", "GroupBy_Max", "GroupBy_Sum", "GroupBy_distinct_Max", "GroupBy_key_Max", "Max_coalesce",
         "Max_selectorless", "OrderBy_ToString", "OrderBy_coalesce", "OrderBy_conditional", "OrderBy_negated", "Select_anon_computed_OrderBy",
-        "Sum_selectorless", "Where_Math_Abs_gt", "Where_coalesce_gt", "Where_conditional_gt", "Where_divided_gt"
+        "Sum_selectorless", "Where_Math_Abs_gt", "Where_coalesce_gt", "Where_conditional_gt"
     ];
 
     protected void Equality_over_any_storage_keeps_workingCore(string query, Storage storage)
