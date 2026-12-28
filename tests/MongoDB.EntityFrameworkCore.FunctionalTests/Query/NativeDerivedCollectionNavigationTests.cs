@@ -31,9 +31,16 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 public class NativeDerivedCollectionNavigationTests(NativeDerivedCollectionNavigationTests.Fixture fixture)
     : IClassFixture<NativeDerivedCollectionNavigationTests.Fixture>
 {
+    public class Region
+    {
+        public string Id { get; set; } = "";
+        public List<Kennel> Kennels { get; set; } = [];
+    }
+
     public class Kennel
     {
         public string Id { get; set; } = "";
+        public string? RegionId { get; set; }
         public int Limit { get; set; }
         public List<Dog> Dogs { get; set; } = [];
         public List<Cat> Cats { get; set; } = [];
@@ -68,6 +75,11 @@ public class NativeDerivedCollectionNavigationTests(NativeDerivedCollectionNavig
     {
         protected override void OnModelCreating(ModelBuilder mb)
         {
+            mb.Entity<Region>(b =>
+            {
+                b.ToCollection("dcnRegions");
+                b.HasMany(r => r.Kennels).WithOne().HasForeignKey(k => k.RegionId);
+            });
             mb.Entity<Kennel>(b =>
             {
                 b.ToCollection("dcnKennels");
@@ -90,8 +102,9 @@ public class NativeDerivedCollectionNavigationTests(NativeDerivedCollectionNavig
             await base.InitializeAsync();
             await using var db = CreateContext(MongoQueryProvider.NativeOnly);
             db.AddRange(
-                new Kennel { Id = "K1", Limit = 2 }, new Kennel { Id = "K2", Limit = 2 }, new Kennel { Id = "K3", Limit = 0 },
-                new Kennel { Id = "K4", Limit = 0 },
+                new Region { Id = "North" }, new Region { Id = "South" },
+                new Kennel { Id = "K1", Limit = 2, RegionId = "South" }, new Kennel { Id = "K2", Limit = 1, RegionId = "North" },
+                new Kennel { Id = "K3", Limit = 0, RegionId = "South" }, new Kennel { Id = "K4", Limit = 3 },
                 new Dog { Id = 1, Name = "Rex", Weight = 10, KennelId = "K1", Barks = 7 },
                 new Dog { Id = 2, Name = "Zed", Weight = 30, KennelId = "K1", Barks = 3 },
                 new Puppy { Id = 3, Name = "Pip", Weight = 5, KennelId = "K1", Barks = 9 },
@@ -212,19 +225,27 @@ public class NativeDerivedCollectionNavigationTests(NativeDerivedCollectionNavig
             "K1:Zed:Kit", "K2:Fido:", "K3::Sly", "K4::");
 
     [Fact]
-    public void Projected_first_member_by_a_computed_key()
+    public void Where_first_member_by_a_computed_key()
         => AssertRows(
-            db => Kennels(db)
-                .Select(k => new { k.Id, Heavy = k.Dogs.OrderBy(d => 0 - d.Weight).Select(d => d.Name).FirstOrDefault() })
-                .AsEnumerable().Select(r => $"{r.Id}:{r.Heavy}"),
-            "K1:Zed", "K2:Fido", "K3:", "K4:");
+            db => Kennels(db).Where(k => k.Dogs.OrderBy(d => 0 - d.Weight).Select(d => d.Name).FirstOrDefault() == "Zed").AsEnumerable()
+                .Select(k => k.Id),
+            "K1");
+
+    [Fact]
+    public void OrderBy_first_member_by_a_key_that_reads_a_nested_collection()
+        // The key of a kennel is the sum of the weights of its dogs: K1 45, K2 20 and K3 0, where all its animals would be 146, 20 and 50.
+        => AssertRows(
+            db => db.Set<Region>()
+                .OrderBy(r => r.Kennels.OrderBy(k => k.Dogs.Sum(d => d.Weight)).Select(k => (int?)k.Limit).FirstOrDefault())
+                .ThenBy(r => r.Id).AsEnumerable().Select(r => r.Id),
+            "South", "North");
 
     [Fact]
     public void Where_Count()
     {
         AssertRows(db => Kennels(db).Where(k => k.Dogs.Count > 1).AsEnumerable().Select(k => k.Id), "K1");
         AssertRows(db => Kennels(db).Where(k => k.Dogs.Count == 0).AsEnumerable().Select(k => k.Id), "K3", "K4");
-        AssertRows(db => Kennels(db).Where(k => k.Dogs.Count > k.Limit).AsEnumerable().Select(k => k.Id), "K1");
+        AssertRows(db => Kennels(db).Where(k => k.Dogs.Count >= k.Limit).AsEnumerable().Select(k => k.Id), "K1", "K2", "K3");
     }
 
     [Fact]
@@ -241,8 +262,8 @@ public class NativeDerivedCollectionNavigationTests(NativeDerivedCollectionNavig
         => AssertRows(db => Kennels(db).Where(k => k.Dogs.All(d => d.Weight < 25)).AsEnumerable().Select(k => k.Id), "K2", "K3", "K4");
 
     [Fact]
-    public void Where_Contains_a_member()
-        => AssertRows(db => Kennels(db).Where(k => k.Dogs.Select(d => d.Weight).Contains(30)).AsEnumerable().Select(k => k.Id), "K1");
+    public void Where_Max()
+        => AssertRows(db => Kennels(db).Where(k => k.Dogs.Max(d => (int?)d.Weight) == 30).AsEnumerable().Select(k => k.Id), "K1");
 
     [Fact]
     public void Where_Sum_reads_a_parameter_per_execution()
@@ -273,12 +294,12 @@ public class NativeDerivedCollectionNavigationTests(NativeDerivedCollectionNavig
                 .Select(k => new
                 {
                     k.Id,
-                    N = db.Set<Dog>().Count(d => d.KennelId == k.Id),
+                    N = db.Set<Dog>().Where(d => d.KennelId == k.Id).Count(),
                     S = db.Set<Dog>().Where(d => d.KennelId == k.Id).Sum(d => d.Weight),
-                    P = db.Set<Puppy>().Any(d => d.KennelId == k.Id)
+                    F = db.Set<Dog>().Where(d => d.KennelId == k.Id).Where(d => d.Weight > 5).Count()
                 })
-                .AsEnumerable().Select(r => $"{r.Id}:{r.N}:{r.S}:{r.P}"),
-            "K1:3:45:True", "K2:1:20:False", "K3:0:0:False", "K4:0:0:False");
+                .AsEnumerable().Select(r => $"{r.Id}:{r.N}:{r.S}:{r.F}"),
+            "K1:3:45:2", "K2:1:20:1", "K3:0:0:0", "K4:0:0:0");
 
     [Fact]
     public void Include_with_a_Count()
@@ -317,7 +338,86 @@ public class NativeDerivedCollectionNavigationTests(NativeDerivedCollectionNavig
     [Fact]
     public void Projected_list_of_entities_with_an_Include()
         => AssertRows(
-            db => Kennels(db).Include(k => k.Dogs).ThenInclude(d => d.Toys).Select(k => new { k.Id, k.Dogs }).AsNoTracking().AsEnumerable()
+            db => Kennels(db).Select(k => new { k.Id, Dogs = k.Dogs.AsQueryable().Include(d => d.Toys).ToList() }).AsNoTracking().AsEnumerable()
                 .Select(r => $"{r.Id}:{Join(r.Dogs.OrderBy(d => d.Id).Select(d => $"{d.Name}({Join(d.Toys.OrderBy(t => t.Id).Select(t => t.Label))})"))}"),
             "K1:Rex(ball,rope),Zed(),Pip()", "K2:Fido(bone)", "K3:", "K4:");
+
+    [Fact]
+    public void Paged_Include_beside_the_whole_collection()
+        => AssertRows(
+            db => Kennels(db).Include(k => k.Dogs.OrderByDescending(d => d.Weight).Take(1)).Where(k => k.Id == "K1")
+                .Select(k => new { L = k.Dogs.AsQueryable().Include(d => d.Toys).ToList(), S = k.Dogs.Sum(d => d.Weight), k }).AsNoTracking().AsEnumerable()
+                .Select(r => $"{Names(r.L)}:{r.L.Sum(d => d.Toys.Count)}:{r.S}:{Names(r.k.Dogs)}"),
+            "Rex/Dog,Zed/Dog,Pip/Puppy:2:45:Zed/Dog");
+
+    [Fact]
+    public void Include_with_a_join_onto_the_same_type()
+        => AssertRows(
+            db => db.Set<Kennel>().Include(k => k.Dogs).Join(db.Set<Dog>(), k => k.Id, d => d.KennelId, (k, d) => new { k, d }).AsNoTracking()
+                .AsEnumerable().OrderBy(r => r.d.Id).Select(r => $"{r.d.Name}:{Names(r.k.Dogs)}"),
+            "Rex:Rex/Dog,Zed/Dog,Pip/Puppy", "Zed:Rex/Dog,Zed/Dog,Pip/Puppy", "Pip:Rex/Dog,Zed/Dog,Pip/Puppy", "Fido:Fido/Dog");
+
+    [Fact]
+    public void Projected_list_of_entities_with_an_Include_over_a_join()
+        => AssertRows(
+            db => db.Set<Kennel>().Join(db.Set<Region>(), k => k.RegionId, r => r.Id, (k, r) => new { k, r })
+                .Select(x => new { Region = x.r.Id, x.k.Id, L = x.k.Dogs.AsQueryable().Include(d => d.Toys).ToList() }).AsNoTracking()
+                .AsEnumerable().OrderBy(r => r.Id).Select(r => $"{r.Region}:{r.Id}:{Names(r.L)}:{r.L.Sum(d => d.Toys.Count)}"),
+            "South:K1:Rex/Dog,Zed/Dog,Pip/Puppy:2", "North:K2:Fido/Dog:1", "South:K3::0");
+
+    public class Home
+    {
+        public string Id { get; set; } = "";
+    }
+
+    public class DogHome : Home
+    {
+        public List<Dog> Pets { get; set; } = [];
+    }
+
+    public class CatHome : Home
+    {
+        public List<Cat> Pets { get; set; } = [];
+    }
+
+    private sealed class HomeCtx(DbContextOptions<HomeCtx> options) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder mb)
+        {
+            mb.Entity<Home>().ToCollection("dcnHomes");
+            mb.Entity<DogHome>().HasMany(h => h.Pets).WithOne().HasForeignKey(d => d.KennelId);
+            mb.Entity<CatHome>().HasMany(h => h.Pets).WithOne().HasForeignKey(c => c.KennelId);
+            mb.Entity<Animal>().ToCollection("dcnHomeAnimals");
+            mb.Entity<Dog>().Ignore(d => d.Toys);
+            mb.Entity<Cat>();
+        }
+    }
+
+    [Fact]
+    public void Counts_of_same_named_navigations_of_two_types_do_not_share_an_array()
+    {
+        HomeCtx Create(MongoQueryProvider mode)
+            => new(new DbContextOptionsBuilder<HomeCtx>()
+                .UseMongoDB(fixture.Client, fixture.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
+                .Options);
+
+        using (var db = Create(MongoQueryProvider.NativeOnly))
+        {
+            db.AddRange(
+                new DogHome { Id = "H1" }, new CatHome { Id = "H2" },
+                new Dog { Id = 1, KennelId = "H1" }, new Dog { Id = 2, KennelId = "H1" }, new Cat { Id = 3, KennelId = "H2" });
+            db.SaveChanges();
+        }
+
+        NativeModeAssert.NativeAndExpected(
+            mode =>
+            {
+                using var db = Create(mode);
+                return db.Set<Home>().OrderBy(h => h.Id)
+                    .Select(h => new { h.Id, D = ((DogHome)h).Pets.Count, C = ((CatHome)h).Pets.Count })
+                    .AsEnumerable().Select(r => $"{r.Id}:{r.D}:{r.C}").ToList();
+            },
+            ["H1:2:0", "H2:0:1"]);
+    }
 }

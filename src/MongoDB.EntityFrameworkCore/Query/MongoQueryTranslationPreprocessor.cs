@@ -165,8 +165,8 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
     /// </summary>
     /// <remarks>
     /// Only a correlation that is that of a collection navigation to the derived type, whose <c>$lookup</c> narrows by discriminator
-    /// itself. Any other subquery stays narrowed by <c>OfType</c>: a lookup keyed on the compared values alone has no such stage, and
-    /// would read sibling-type documents. Runs after navigation expansion, which makes every aggregate and quantifier over a subquery a
+    /// itself. Any other subquery stays narrowed by <c>OfType</c>: the lookup of a join keyed on the compared values (a <c>SelectMany</c>)
+    /// has no such stage, and would read sibling-type documents. Runs after navigation expansion, which makes every aggregate and quantifier over a subquery a
     /// <c>Where</c>.
     /// </remarks>
     private sealed class DerivedNavigationSubqueryRootRestorer : ExpressionVisitor
