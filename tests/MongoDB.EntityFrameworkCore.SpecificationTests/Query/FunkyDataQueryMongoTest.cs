@@ -101,8 +101,36 @@ public class FunkyDataQueryMongoTest : FunkyDataQueryTestBase<FunkyDataQueryMong
 
     public override async Task String_starts_with_on_argument_with_bracket(bool async)
     {
-        // Fails: Server error executing the generated pipeline EF-X528 #408
-        await SpecFails.ThrowsAsync(() => base.String_starts_with_on_argument_with_bracket(async), "MongoCommandException");
+        await base.String_starts_with_on_argument_with_bracket(async);
+
+        AssertMql(
+            """
+FunkyCustomers.{ "$match" : { "FirstName" : { "$regularExpression" : { "pattern" : "^\\[", "options" : "s" } } } }
+""",
+            //
+            """
+FunkyCustomers.{ "$match" : { "FirstName" : { "$regularExpression" : { "pattern" : "^B\\[", "options" : "s" } } } }
+""",
+            //
+            """
+FunkyCustomers.{ "$match" : { "FirstName" : { "$regularExpression" : { "pattern" : "^B\\[\\[a\\^", "options" : "s" } } } }
+""",
+            //
+            """
+FunkyCustomers.{ "$match" : { "FirstName" : { "$regularExpression" : { "pattern" : "^\\[", "options" : "s" } } } }
+""",
+            //
+            """
+FunkyCustomers.{ "$match" : { "FirstName" : { "$regularExpression" : { "pattern" : "^B\\[", "options" : "s" } } } }
+""",
+            //
+            """
+FunkyCustomers.{ "$match" : { "FirstName" : { "$regularExpression" : { "pattern" : "^B\\[\\[a\\^", "options" : "s" } } } }
+""",
+            //
+            """
+FunkyCustomers.{ "$match" : { "$expr" : { "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$LastName", null] }, null] }, "then" : false, "else" : { "$eq" : [{ "$indexOfCP" : ["$FirstName", "$LastName"] }, 0] } } } } }
+""");
     }
 
     public override async Task String_starts_with_on_argument_with_wildcard_column(bool async)

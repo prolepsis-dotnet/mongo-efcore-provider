@@ -1083,9 +1083,9 @@ Shapers and projections:
     `TranslateListContains` takes only what they decline.
   - **A literal array that is an operator's only operand is wrapped**: `{ $max: [[a, b]] }`, since the server reads `[a, b]` there as the list of
     operands (`RenderSoleOperand`).
-  - **`StartsWith`/`EndsWith`/`Contains` with a term that is computed or read from an array** (`list.Any(p => x.Name.StartsWith(p))`) is
-    `$indexOfCP`, with a null on either side matching nothing. Field-to-field keeps the driver's form, which fails on the server for a null term.
-    Ignoring case declines: `$toLower` only folds ASCII.
+  - **`StartsWith`/`EndsWith`/`Contains` with a term that is a field, computed, or read from an array** (`list.Any(p => x.Name.StartsWith(p))`) is
+    `$indexOfCP`, with a null on either side matching nothing (#408). The guard is a `$cond`: `$and` may evaluate every operand, and the server
+    rejects a null one. Ignoring case declines: `$toLower` only folds ASCII.
   - **`string.FirstOrDefault()` is a `char` that the server holds as a string**, but a `char` in an array is stored as a number (`IsCharAsString`). A
     list item or `Contains` item of that kind declines. `Select(t => t.FirstOrDefault())` gives an array of strings (`CharAsString`), which can be
     counted, projected and searched for a constant.

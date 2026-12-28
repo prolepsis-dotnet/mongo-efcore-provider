@@ -142,8 +142,8 @@ Orders.{ "$match" : { "OrderDate" : { "$lte" : { "$date" : "1998-05-04T00:00:00Z
 
         AssertMql(
             """
-            Customers.{ "$match" : { "$expr" : { "$eq" : [{ "$indexOfCP" : ["$ContactName", "$ContactName"] }, 0] } } }
-            """);
+Customers.{ "$match" : { "$expr" : { "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$ContactName", null] }, null] }, "then" : false, "else" : { "$eq" : [{ "$indexOfCP" : ["$ContactName", "$ContactName"] }, 0] } } } } }
+""");
     }
 
     public override async Task String_StartsWith_Column(bool async)
@@ -152,8 +152,8 @@ Orders.{ "$match" : { "OrderDate" : { "$lte" : { "$date" : "1998-05-04T00:00:00Z
 
         AssertMql(
             """
-            Customers.{ "$match" : { "$expr" : { "$eq" : [{ "$indexOfCP" : ["$ContactName", "$ContactName"] }, 0] } } }
-            """);
+Customers.{ "$match" : { "$expr" : { "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$ContactName", null] }, null] }, "then" : false, "else" : { "$eq" : [{ "$indexOfCP" : ["$ContactName", "$ContactName"] }, 0] } } } } }
+""");
     }
 
     public override async Task String_StartsWith_MethodCall(bool async)
@@ -240,7 +240,7 @@ Customers.{ "$match" : { "ContactName" : { "$regularExpression" : { "pattern" : 
 
         AssertMql(
             """
-Customers.{ "$match" : { "$expr" : { "$let" : { "vars" : { "start" : { "$subtract" : [{ "$strLenCP" : "$ContactName" }, { "$strLenCP" : "$ContactName" }] } }, "in" : { "$and" : [{ "$gte" : ["$$start", 0] }, { "$eq" : [{ "$substrCP" : ["$ContactName", { "$max" : ["$$start", 0] }, { "$strLenCP" : "$ContactName" }] }, "$ContactName"] }] } } } } }
+Customers.{ "$match" : { "$expr" : { "$cond" : { "if" : { "$or" : [{ "$eq" : [{ "$ifNull" : ["$ContactName", null] }, null] }, { "$eq" : [{ "$ifNull" : ["$ContactName", null] }, null] }] }, "then" : false, "else" : { "$let" : { "vars" : { "start" : { "$subtract" : [{ "$strLenCP" : "$ContactName" }, { "$strLenCP" : "$ContactName" }] } }, "in" : { "$and" : [{ "$gte" : ["$$start", 0] }, { "$eq" : [{ "$substrCP" : ["$ContactName", { "$max" : ["$$start", 0] }, { "$strLenCP" : "$ContactName" }] }, "$ContactName"] }] } } } } } } }
 """);
     }
 
@@ -250,7 +250,7 @@ Customers.{ "$match" : { "$expr" : { "$let" : { "vars" : { "start" : { "$subtrac
 
         AssertMql(
             """
-Customers.{ "$match" : { "$expr" : { "$let" : { "vars" : { "start" : { "$subtract" : [{ "$strLenCP" : "$ContactName" }, { "$strLenCP" : "$ContactName" }] } }, "in" : { "$and" : [{ "$gte" : ["$$start", 0] }, { "$eq" : [{ "$substrCP" : ["$ContactName", { "$max" : ["$$start", 0] }, { "$strLenCP" : "$ContactName" }] }, "$ContactName"] }] } } } } }
+Customers.{ "$match" : { "$expr" : { "$cond" : { "if" : { "$or" : [{ "$eq" : [{ "$ifNull" : ["$ContactName", null] }, null] }, { "$eq" : [{ "$ifNull" : ["$ContactName", null] }, null] }] }, "then" : false, "else" : { "$let" : { "vars" : { "start" : { "$subtract" : [{ "$strLenCP" : "$ContactName" }, { "$strLenCP" : "$ContactName" }] } }, "in" : { "$and" : [{ "$gte" : ["$$start", 0] }, { "$eq" : [{ "$substrCP" : ["$ContactName", { "$max" : ["$$start", 0] }, { "$strLenCP" : "$ContactName" }] }, "$ContactName"] }] } } } } } } }
 """);
     }
 
@@ -328,8 +328,8 @@ Customers.{ "$match" : { "ContactName" : { "$regularExpression" : { "pattern" : 
 
         AssertMql(
             """
-            Customers.{ "$match" : { "$expr" : { "$gte" : [{ "$indexOfCP" : ["$ContactName", "$ContactName"] }, 0] } } }
-            """);
+Customers.{ "$match" : { "$expr" : { "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$ContactName", null] }, null] }, "then" : false, "else" : { "$gte" : [{ "$indexOfCP" : ["$ContactName", "$ContactName"] }, 0] } } } } }
+""");
     }
 
     public override async Task String_Contains_Column(bool async)
@@ -339,13 +339,13 @@ Customers.{ "$match" : { "ContactName" : { "$regularExpression" : { "pattern" : 
 #if EF9
         AssertMql(
             """
-Customers.{ "$match" : { "$expr" : { "$gte" : [{ "$indexOfCP" : ["$CompanyName", "$ContactName"] }, 0] } } }
+Customers.{ "$match" : { "$expr" : { "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$ContactName", null] }, null] }, "then" : false, "else" : { "$gte" : [{ "$indexOfCP" : ["$CompanyName", "$ContactName"] }, 0] } } } } }
 """);
 #else
         AssertMql(
             """
-            Customers.{ "$match" : { "$expr" : { "$gte" : [{ "$indexOfCP" : ["$ContactName", "$ContactName"] }, 0] } } }
-            """);
+Customers.{ "$match" : { "$expr" : { "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$ContactName", null] }, null] }, "then" : false, "else" : { "$gte" : [{ "$indexOfCP" : ["$ContactName", "$ContactName"] }, 0] } } } } }
+""");
 #endif
     }
 
@@ -2113,7 +2113,7 @@ Orders.{ "$match" : { "$expr" : { "$eq" : [{ "$cond" : { "if" : { "$eq" : [{ "$i
 
         AssertMql(
             """
-Customers.{ "$project" : { "Id" : "$_id", "Value" : { "$gte" : [{ "$indexOfCP" : ["$CompanyName", "$ContactName"] }, 0] }, "_id" : 0 } }
+Customers.{ "$project" : { "Id" : "$_id", "Value" : { "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$ContactName", null] }, null] }, "then" : false, "else" : { "$gte" : [{ "$indexOfCP" : ["$CompanyName", "$ContactName"] }, 0] } } }, "_id" : 0 } }
 """);
     }
 
@@ -2123,7 +2123,7 @@ Customers.{ "$project" : { "Id" : "$_id", "Value" : { "$gte" : [{ "$indexOfCP" :
 
         AssertMql(
             """
-Customers.{ "$match" : { "$expr" : { "$not" : [{ "$gte" : [{ "$indexOfCP" : ["$CompanyName", "$ContactName"] }, 0] }] } } }
+Customers.{ "$match" : { "$expr" : { "$not" : [{ "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$ContactName", null] }, null] }, "then" : false, "else" : { "$gte" : [{ "$indexOfCP" : ["$CompanyName", "$ContactName"] }, 0] } } }] } } }
 """);
     }
 
@@ -2133,7 +2133,7 @@ Customers.{ "$match" : { "$expr" : { "$not" : [{ "$gte" : [{ "$indexOfCP" : ["$C
 
         AssertMql(
             """
-Customers.{ "$project" : { "Id" : "$_id", "Value" : { "$not" : [{ "$gte" : [{ "$indexOfCP" : ["$CompanyName", "$ContactName"] }, 0] }] }, "_id" : 0 } }
+Customers.{ "$project" : { "Id" : "$_id", "Value" : { "$not" : [{ "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$ContactName", null] }, null] }, "then" : false, "else" : { "$gte" : [{ "$indexOfCP" : ["$CompanyName", "$ContactName"] }, 0] } } }] }, "_id" : 0 } }
 """);
     }
 
