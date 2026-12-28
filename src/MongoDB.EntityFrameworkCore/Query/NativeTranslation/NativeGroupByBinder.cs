@@ -997,7 +997,9 @@ internal static partial class NativeGroupByBinder
         }
 
         if (selector is null
-            || !TryTranslateAccumulatorOperand(ref selector, scope, out var operand))
+            || !TryTranslateAccumulatorOperand(ref selector, scope, out var operand)
+            // Reading that value throws, which a $sum would hide.
+            || operand is MongoElementRefExpression { ThrowsOnNull: true })
             return false;
 
         if (ReducesPossiblyUnmatchedJoinSideToDefault(reduceOp, call.Method.ReturnType, selector.Body, operand, scope.Translator, out var readsStrictly)

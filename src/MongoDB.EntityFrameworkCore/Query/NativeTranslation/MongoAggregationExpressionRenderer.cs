@@ -1108,19 +1108,25 @@ internal static partial class MongoAggregationExpressionRenderer
     /// operand). Left alone for the root key, which every document has, and for a non-nullable member of the document itself, where
     /// a document without it is malformed and the read side tells it from a null one. A member under a parent is wrapped whatever
     /// its type: the parent may be an absent optional value. Left alone too where a Distinct removed the member on purpose
-    /// (<c>$$REMOVE</c>), so it reads as the Distinct's own result does. The members of a constructed object are each read so.
+    /// (<c>$$REMOVE</c>), so it reads as the Distinct's own result does. The members of a constructed object are each read so,
+    /// but not where C# reads a non-nullable type: a missing value throws there, and a null would be read as its default.
     /// </summary>
     internal static BsonValue ComparedMissingAsNull(MongoExpression node, BsonValue rendered)
         => node is MongoDocumentConstructionExpression construction && rendered is BsonDocument document
-            ? RewriteMembers(construction, document, ComparedMissingAsNull)
+            ? RewriteMembers(
+                construction, document,
+                (value, member, readType) => value is MongoDocumentConstructionExpression || readType.IsNullableType()
+                    ? ComparedMissingAsNull(value, member)
+                    : member)
             : !IsRootPrimaryKey(node) && !RemovesMissing(node) && (IsNullableClrType(node.Type) || IsUnderParent(node))
             ? MissingAsNull(node, rendered)
             : rendered;
 
-    /// <summary>Applies <paramref name="rewrite"/> to each member of a rendered construction.</summary>
+    /// <summary>Applies <paramref name="rewrite"/> to each member of a rendered construction, given the type that C# reads it as.</summary>
     internal static BsonDocument RewriteMembers(
-        MongoDocumentConstructionExpression construction, BsonDocument rendered, Func<MongoExpression, BsonValue, BsonValue> rewrite)
-        => new(construction.Members.Select(m => new BsonElement(m.MemberName, rewrite(m.Value, rendered[m.MemberName]))));
+        MongoDocumentConstructionExpression construction, BsonDocument rendered, Func<MongoExpression, BsonValue, Type, BsonValue> rewrite)
+        => new(construction.Members.Select(
+            m => new BsonElement(m.MemberName, rewrite(m.Value, rendered[m.MemberName], construction.TypeOfMember(m.MemberName)))));
 
     private static bool RemovesMissing(MongoExpression node)
         => node is MongoConditionalExpression { IfTrue: MongoElementRefExpression { Path: MongoElementRefExpression.RemoveSentinelPath } };

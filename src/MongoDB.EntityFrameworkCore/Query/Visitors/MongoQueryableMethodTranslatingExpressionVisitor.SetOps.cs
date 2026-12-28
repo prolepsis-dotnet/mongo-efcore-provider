@@ -469,17 +469,36 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
 
         bool Match(MongoExpression value1, MongoExpression? value2)
         {
-            // The members of an object that both make are stored one by one.
+            // The members of an object that an operand makes are stored one by one. Another operand's whole key has them in their default form
+            // (NativeGroupByBinder.ReadKeyMember).
             var (object1, object2) = (KeyValue(select1, value1) as MongoDocumentConstructionExpression,
                 value2 is null ? null : KeyValue(select2, value2) as MongoDocumentConstructionExpression);
-            if (object1 is not null && object2 is not null)
-                return object1.Members.All(m => Match(m.Value, object2.Members.FirstOrDefault(m2 => m2.MemberName == m.MemberName).Value));
+            if ((object1 ?? object2) is { } made)
+            {
+                return made.Members.All(m =>
+                {
+                    var (member1, member2) = (Member(object1, m.MemberName), Member(object2, m.MemberName));
+                    return (member1 is null ? Match(member2!, null) : Match(member1, member2))
+                           // The first operand's shaper would read the other's null as the default of a non-nullable type.
+                           && !(member2 is not null && !made.TypeOfMember(m.MemberName).IsNullableType()
+                                && (Nullable.GetUnderlyingType(member2.Type) is not null
+                                    || MongoAggregationExpressionRenderer.ReadsNullAsDefault(made.TypeOfMember(m.MemberName), member2)));
+                });
+            }
 
             // A TimeOfDay is a number of ticks, unlike any other TimeSpan (default string form): the combine would never find
             // them equal. Both sides TimeOfDay store it the same way.
+            // Nor a character of a string and any other char, which TryStoreCharsAlike makes alike outside of an object.
+            if (value2 is not null && !select1.Projection.Any(p => ReferenceEquals(p.Expression, value1))
+                && MongoExpressionTranslator.IsCharAsString(value1) != MongoExpressionTranslator.IsCharAsString(value2))
+                return false;
+
             return MongoDatePartExpression.IsTimeOfDay(value1) == (value2 is not null && MongoDatePartExpression.IsTimeOfDay(value2))
                    && StoredSerializationsMatch(StoredField(select1, value1), value2 is not null ? StoredField(select2, value2) : null);
         }
+
+        static MongoExpression? Member(MongoDocumentConstructionExpression? made, string name)
+            => made?.Members.FirstOrDefault(m => m.MemberName == name).Value;
     }
 
     // A list of a group's values is equal only to itself in C#, but the server would deduplicate, intersect or subtract lists by their values.

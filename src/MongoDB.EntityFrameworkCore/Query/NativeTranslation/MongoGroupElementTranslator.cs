@@ -49,7 +49,7 @@ internal sealed class MongoGroupElementTranslator
     {
         _elementIsInnerEntity = elementIsInnerEntity;
         _rootTranslator = new MongoExpressionTranslator(rootEntityType);
-        RootClrType = rootEntityType.ClrType;
+        RootClrType = priorRows is [] or [{ GroupsToWholeDocument: true }] ? rootEntityType.ClrType : null;
         ElementEntityType = joinScope == null && priorRows.Count == 0 ? rootEntityType : null;
 
         // A GroupBy over a prior finalized grouping reads the rows that stage gives, not the entity: the key parts of a projected Distinct, or the members of a
@@ -65,8 +65,8 @@ internal sealed class MongoGroupElementTranslator
 
     internal bool IsJoinScoped => _joinScope != null;
 
-    /// <summary>The CLR type of the grouped root entity.</summary>
-    internal Type RootClrType { get; }
+    /// <summary>The CLR type of the grouped root entity, if the elements are its documents: not the rows of a projection, also one that constructs the entity's class.</summary>
+    internal Type? RootClrType { get; }
 
     /// <summary>The entity type of the grouped rows, if they are whole documents of the collection.</summary>
     internal IEntityType? ElementEntityType { get; }
@@ -251,7 +251,7 @@ internal sealed class MongoGroupElementTranslator
             return true;
 
         var parameters = FreeParameters.Of(body);
-        _rootTranslator.ProjectedAliasScope = new MongoProjectedAliasScope(parameters.Count == 1 ? parameters[0] : null, _priorRows);
+        _rootTranslator.ProjectedAliasScope = new MongoProjectedAliasScope(parameters.Count == 1 ? parameters[0] : null, _priorRows) { IsGrouped = true };
         return parameters.Count <= 1;
     }
 

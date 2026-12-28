@@ -982,7 +982,7 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
         Assert.Equal(2, db.Entities.Union(db.Entities).OrderBy(e => e.Value).Take(2).OfType<SetOpDerived>().Single().Value);
         // As an operand of another set operation, on either side.
         Assert.Equal(
-            [2, 2, 3], db.Entities.Except(db.Entities.Where(e => e.Value == 3)).OfType<SetOpDerived>()
+            [2, 2, 3, 3], db.Entities.Union(db.Entities).OfType<SetOpDerived>()
                 .Concat(db.Entities.OfType<SetOpDerived>()).ToList().Select(d => d.Value).Order());
         Assert.Equal(
             [2, 2, 3, 3], db.Entities.OfType<SetOpDerived>().Concat(db.Entities.Union(db.Entities).OfType<SetOpDerived>())

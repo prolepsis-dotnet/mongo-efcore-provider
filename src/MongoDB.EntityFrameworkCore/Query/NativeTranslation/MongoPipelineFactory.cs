@@ -538,7 +538,8 @@ internal sealed class MongoPipelineFactory
     private static BsonValue MissingKeyPartAsNull(MongoExpression fieldRef, BsonValue rendered)
     {
         if (fieldRef is MongoDocumentConstructionExpression construction && rendered is BsonDocument document)
-            return MongoAggregationExpressionRenderer.RewriteMembers(construction, document, MissingKeyPartAsNull);
+            return MongoAggregationExpressionRenderer.RewriteMembers(
+                construction, document, (value, member, _) => MissingKeyPartAsNull(value, member));
 
         return fieldRef is not (MongoConstantExpression or MongoParameterExpression
                    or MongoFieldExpression { NullSafe: true }) // already renders as $ifNull

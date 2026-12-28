@@ -45,6 +45,13 @@ internal sealed class MongoDocumentConstructionExpression : MongoExpression
     /// <summary>Member names paired with their translated values, in declaration order.</summary>
     public IReadOnlyList<(string MemberName, MongoExpression Value)> Members { get; }
 
+    /// <summary>The type that C# reads a member as, which can be non-nullable where its value can be null (<c>x.Score.Value</c>).</summary>
+    public Type TypeOfMember(string memberName)
+        => OriginalExpression.TryGetProjectionMembers(out var members, allowPositionalConstructorArguments: true)
+           && members.FirstOrDefault(m => m.MemberName == memberName).Value is { } member
+            ? member.Type
+            : Members.First(m => m.MemberName == memberName).Value.Type;
+
     /// <inheritdoc />
     public override IEnumerable<MongoExpression> Children
         => Members.Select(member => member.Value);
