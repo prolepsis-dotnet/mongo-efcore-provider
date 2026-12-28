@@ -185,7 +185,7 @@ internal static class NativeSlotPopulator
         }
         else if (methodDefinition == QueryableMethods.Where)
         {
-            var predicate = call.Arguments[1].UnwrapLambdaFromQuote();
+            var predicate = RewriteMissingBoolNegations(mongoQ, methodDefinition, call.Arguments[1].UnwrapLambdaFromQuote());
             // Lets a nested correlated element predicate over this root parameter build a two-scope translator instead of declining (MongoExpressionTranslator.SelfParam).
             translator.SelfParam = predicate.Parameters[0];
             // After a projected Distinct, resolve against its output alias, never the entity (a renamed member can collide with an unrelated entity property).
@@ -408,6 +408,16 @@ internal static class NativeSlotPopulator
             select.PendingGroupOps.Add(new PendingGroupSort([(ascending, lambda)]));
     }
 
+    // The condition of a Where, or a sort key.
+    private static LambdaExpression RewriteMissingBoolNegations(MongoQueryExpression mongoQ, MethodInfo methodDefinition, LambdaExpression lambda)
+    {
+        var row = lambda.Parameters[0];
+        var body = methodDefinition == QueryableMethods.Where
+            ? MissingBoolNegation.Rewrite(mongoQ, row, lambda.Body)
+            : MissingBoolNegation.RewriteValue(mongoQ, row, lambda.Body, isSortKey: true);
+        return body == lambda.Body ? lambda : Expression.Lambda(body, row);
+    }
+
     private static void PopulateUnwoundRowSlot(MongoQueryExpression mongoQ, MethodInfo methodDefinition, MethodCallExpression call)
     {
         if (methodDefinition == QueryableMethods.Skip || methodDefinition == QueryableMethods.Take)
@@ -417,7 +427,7 @@ internal static class NativeSlotPopulator
             return;
         }
 
-        var lambda = call.Arguments[1].UnwrapLambdaFromQuote();
+        var lambda = RewriteMissingBoolNegations(mongoQ, methodDefinition, call.Arguments[1].UnwrapLambdaFromQuote());
         if (methodDefinition == QueryableMethods.Where)
         {
             if (TryTranslateJoinedPredicate(
@@ -468,7 +478,7 @@ internal static class NativeSlotPopulator
             return true;
         }
 
-        var lambda = call.Arguments[1].UnwrapLambdaFromQuote();
+        var lambda = RewriteMissingBoolNegations(mongoQ, methodDefinition, call.Arguments[1].UnwrapLambdaFromQuote());
         if (!NativeJoinScopeTranslator.TryRewriteDistinctJoinedEntity(mongoQ, lambda, out var row))
         {
             return false;
@@ -689,7 +699,7 @@ internal static class NativeSlotPopulator
         bool ascending,
         Action<MongoOrdering> record)
     {
-        var keySelector = call.Arguments[1].UnwrapLambdaFromQuote();
+        var keySelector = RewriteMissingBoolNegations(mongoQ, call.Method.GetGenericMethodDefinition(), call.Arguments[1].UnwrapLambdaFromQuote());
         translator.SelfParam = keySelector.Parameters[0];
 
         // Post-Distinct: resolve against the Distinct's own output via TryResolveDistinctOrderingKey; otherwise fall through with DistinctAliasScope set so a
