@@ -271,6 +271,44 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
         ["group counts"] = q => q.GroupBy(o => o.Country).Select(g => g.Count()).Distinct().Select(x => x + 1).ToList(),
     };
 
+    // The same over the rows of a GroupBy.
+    private static readonly Dictionary<string, Func<IQueryable<Order>, object>> SelectAfterGroupByQueries = new()
+    {
+        ["key length"] = q => q.GroupBy(o => o.Country).Select(g => g.Key).Select(k => k.Length).ToList(),
+        ["key length paged"] = q => q.GroupBy(o => o.Country).Where(g => g.Count() > 1).Select(g => g.Key).OrderBy(k => k).Take(5).Skip(1).Select(k => k.Length).ToList(),
+        ["constant"] = q => q.GroupBy(o => o.Country).Select(g => g.Key).OrderBy(k => k).Take(2).Select(k => 5).ToList(),
+        ["aggregate"] = q => q.GroupBy(o => o.Country).Select(g => g.Sum(o => o.Year)).OrderBy(n => n).Take(5).Select(n => n + 1).ToList(),
+        ["members"] = q => q.GroupBy(o => o.Country).Select(g => new { g.Key, N = g.Count() }).OrderBy(x => x.Key).Take(5).Select(x => new { L = x.Key.Length, x.N }).ToList(),
+        ["members without paging"] = q => q.GroupBy(o => o.Country).Select(g => new { g.Key, N = g.Count() }).Select(x => new { L = x.Key.Length, x.N }).ToList(),
+        ["whole row"] = q => q.GroupBy(o => o.Country).Select(g => new { g.Key, N = g.Count() }).OrderBy(x => x.N).Take(5).Select(x => new { x, T = x.N * 2 }).ToList(),
+        ["member of a composite key"] = q => q.GroupBy(o => new { o.Country, o.City }).Select(g => new { g.Key, N = g.Count() }).OrderBy(x => x.N).Take(5).Select(x => x.Key.City.Length).ToList(),
+        ["client method"] = q => q.GroupBy(o => o.Country).Select(g => g.Key).OrderBy(k => k).Take(5).Select(k => Describe(k)).ToList(),
+        ["then First"] = q => q.GroupBy(o => o.Country).Select(g => g.Key).OrderBy(k => k).Take(5).Select(k => k.Length).First(),
+        ["then Count"] = q => q.GroupBy(o => o.Country).Select(g => g.Key).OrderBy(k => k).Take(5).Select(k => k.Length).Count(),
+        ["converted key"] = q => q.GroupBy(o => o.Status).Select(g => g.Key).OrderBy(k => k).Take(5).Select(k => (int)k + 1).ToList(),
+        ["nullable key"] = q => q.GroupBy(o => o.Rank).Select(g => g.Key).OrderBy(k => k).Take(5).Select(k => k == null ? -1 : k * 2).ToList(),
+        ["average"] = q => q.GroupBy(o => o.Country).Select(g => new { g.Key, A = g.Average(o => o.Rank) }).OrderBy(x => x.Key).Take(5).Select(x => x.A ?? 0).ToList(),
+        ["grouped twice"] = q => q.GroupBy(o => new { o.Country, o.City }).Select(g => new { g.Key.Country, N = g.Count() }).GroupBy(x => x.N).Select(g => g.Key).OrderBy(k => k).Take(5).Select(k => k * 10).ToList(),
+        ["first element"] = q => q.GroupBy(o => o.Country).Select(g => g.OrderBy(o => o.Id).First()).OrderBy(o => o.Country).Take(5).Select(o => o.Country.Length).ToList(),
+    };
+
+    public static TheoryData<string> SelectAfterGroupByNames => new(SelectAfterGroupByQueries.Keys);
+
+    [Theory]
+    [MemberData(nameof(SelectAfterGroupByNames))]
+    public async Task Final_Select_after_a_GroupBy_matches_objects(string name)
+    {
+        var seed = SeedOrders();
+        var query = SelectAfterGroupByQueries[name];
+        var expected = Text(query(seed.AsQueryable()));
+
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
+        {
+            await using var db = CreateContext(seed, mode, nameof(Final_Select_after_a_GroupBy_matches_objects) + name + mode);
+            Assert.Equal(expected, Text(query(db.Entities)));
+        }
+    }
+
     private static string Describe(string country)
         => "<" + country + ">";
 

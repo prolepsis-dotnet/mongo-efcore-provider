@@ -249,12 +249,12 @@ public class ComputedValueBesideEntityTests(TemporaryDatabaseFixture database) :
         Assert.ThrowsAny<Exception>(() => db.Orders.Select(o => new { o, V = o.Customer!.Rank > 1 }).Distinct().ToList());
     }
 
-    // Neither the string.IsNullOrWhiteSpace filter nor Distinct over a collection and its count is translated.
+    // Neither Normalize nor Distinct over a collection and its count is translated.
     [Fact]
     public void A_computed_value_beside_an_entity_is_refused_where_the_query_is_not_translated()
     {
         using var db = Create(MongoQueryProvider.NativeOnly, Seed(), QueryTrackingBehavior.NoTracking);
-        var orders = db.Orders.Where(o => !string.IsNullOrWhiteSpace(o.Label)).OrderBy(o => o.Id);
+        var orders = db.Orders.Where(o => o.Label.Normalize() != "").OrderBy(o => o.Id);
 
         Assert.Throws<NativeTranslationNotSupportedException>(() => orders.Select(o => new { o.Lines, N = o.Lines.Count }).ToList());
         Assert.Throws<NativeTranslationNotSupportedException>(() => orders.Select(o => new { o.Ship, Twice = o.Total * 2 }).ToList());

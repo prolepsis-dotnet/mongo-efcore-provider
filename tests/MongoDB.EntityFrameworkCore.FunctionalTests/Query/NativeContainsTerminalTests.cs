@@ -112,16 +112,16 @@ public class NativeContainsTerminalTests(TemporaryDatabaseFixture database) : IC
         => Assert.Equal([false], Run(nameof(Entity_contains_null_is_false_natively),
             db => db.Entities.Where(r => r.Value > 0).Contains(null!)));
 
-    // A computed projection has no single backing field to match against: decline, don't guess.
     [Fact]
-    public void Contains_over_computed_projection_declines_cleanly()
+    public void Contains_over_computed_projection()
     {
-        var collection = Seed(nameof(Contains_over_computed_projection_declines_cleanly));
-        NativeModeAssert.Refused(mode =>
+        var collection = Seed(nameof(Contains_over_computed_projection));
+        var result = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return new List<bool> { db.Entities.Select(r => r.Name + "!").Contains("b!") };
         });
+        Assert.Equal([true], result);
     }
 
     // Latent bug surfaced by Contains(null): a query-PARAMETER comparand whose runtime value is null reached the key

@@ -940,6 +940,14 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     [InlineData("ReferenceNavigation")]
     [InlineData("ChainedReferenceNavigations")]
     [InlineData("WhereGroupBy")]
+    [InlineData("ConstructorOverNavigation")]
+    [InlineData("ConstructorOverRoot")]
+    [InlineData("ConstructorOverBoth")]
+    [InlineData("ConstructorThenCount")]
+    [InlineData("ConstructorThenMember")]
+    [InlineData("ConstructorComputed")]
+    [InlineData("ConstructorOverLeftJoin")]
+    [InlineData("ConstructorConverted")]
     public void Operators_after_a_projected_Distinct_over_a_join_match_objects(string shape)
     {
         var seed = shape == "ChainedReferenceNavigations" ? SeedOwnersOrdersAndLines() : SeedOwnersWithRepeatedAndUnmatchedOrders();
@@ -952,6 +960,22 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
 
         Assert.NotEmpty(expected);
         Assert.Equal(expected, actual);
+    }
+
+    // A member of the constructed object can't be traced back to an argument, and an entity can lose its owned data in a Distinct.
+    [Theory]
+    [InlineData("ConstructorThenWhere")]
+    [InlineData("ConstructorThenOrderBy")]
+    [InlineData("ConstructorUnion")]
+    [InlineData("ConstructorOverEntity")]
+    public void Constructor_and_Distinct_over_a_join_that_are_refused(string shape)
+    {
+        var seed = SeedOwnersWithRepeatedAndUnmatchedOrders();
+        using var db = CreateContext(
+            seed, MongoQueryProvider.NativeOnly, nameof(Constructor_and_Distinct_over_a_join_that_are_refused) + shape);
+
+        Assert.Throws<NativeTranslationNotSupportedException>(
+            () => RunProjectedDistinctOverJoin(db.Owners, db.Orders, db.OrderLines, shape));
     }
 
     // The navigations are set on copies, so that seeding doesn't store them.
@@ -973,6 +997,17 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
             Id = l.Id, OrderId = l.OrderId, Sku = l.Sku, Quantity = l.Quantity, Order = orders.SingleOrDefault(r => r.Id == l.OrderId)
         }).ToArray();
     }
+
+    private record NameRow(string? Name);
+
+    private record NameAndTotalRow(string Name, decimal Total);
+
+    private record RankRow(long? Rank);
+
+    private record OwnerRow(Owner Owner);
+
+    private static List<string> Sorted<T>(IQueryable<T> rows)
+        => rows.AsEnumerable().Select(r => r?.ToString() ?? "null").OrderBy(r => r, StringComparer.Ordinal).ToList();
 
     private static List<string> RunProjectedDistinctOverJoin(
         IQueryable<Owner> owners, IQueryable<Order> orders, IQueryable<OrderLine> lines, string shape)
@@ -998,6 +1033,20 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
             "MembersNamedOuterAndInner" => Print(
                 joined.Select(x => new { Outer = x.o.Name, Inner = x.r.Total }).Distinct()
                     .Where(x => x.Inner > 5m).OrderBy(x => x.Outer).ThenByDescending(x => x.Inner)),
+            // The constructor's arguments are what is compared.
+            "ConstructorOverNavigation" => Sorted(orders.Where(r => r.Owner != null).Select(r => new NameRow(r.Owner!.Name)).Distinct()),
+            "ConstructorOverRoot" => Sorted(joined.Select(x => new NameRow(x.o.Name)).Distinct()),
+            "ConstructorOverBoth" => Sorted(joined.Select(x => new NameAndTotalRow(x.o.Name, x.r.Total)).Distinct()),
+            "ConstructorThenCount" => [joined.Select(x => new NameRow(x.o.Name)).Distinct().Count().ToString()],
+            "ConstructorThenMember" => Sorted(joined.Select(x => new NameRow(x.o.Name)).Distinct().Select(x => x.Name)),
+            "ConstructorThenOrderBy" => Print(joined.Select(x => new NameRow(x.o.Name)).Distinct().OrderByDescending(x => x.Name)),
+            "ConstructorComputed" => Sorted(joined.Select(x => new NameRow(x.o.Name + "!")).Distinct()),
+            "ConstructorOverLeftJoin" => Sorted(leftJoined.Select(x => new NameRow(x.r != null ? x.r.Region : null)).Distinct()),
+            "ConstructorOverEntity" => Sorted(
+                joined.Select(x => new OwnerRow(x.o)).Distinct().AsEnumerable().Select(x => x.Owner.Name).Distinct().AsQueryable()),
+            "ConstructorUnion" => Sorted(joined.Select(x => new NameRow(x.o.Name)).Union(owners.Select(o => new NameRow(o.Region)))),
+            "ConstructorThenWhere" => Sorted(joined.Select(x => new NameRow(x.o.Name)).Distinct().Where(x => x.Name != "Bob")),
+            "ConstructorConverted" => Sorted(joined.Select(x => new RankRow(x.o.Rank)).Distinct()),
             "ComputedSortKey" => [.. joined.Select(x => x.o.Name).Distinct().OrderByDescending(n => n.Length)],
             "PagedJoin" => Print(
                 joined.OrderBy(x => x.r.Total).Take(2).Select(x => x.r.Total).Distinct().OrderByDescending(t => t).Take(5)),

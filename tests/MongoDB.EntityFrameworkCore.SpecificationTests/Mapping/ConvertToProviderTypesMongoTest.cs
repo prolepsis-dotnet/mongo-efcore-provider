@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.TestUtilities;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 using MongoDB.EntityFrameworkCore.SpecificationTests.Utilities;
 
 namespace MongoDB.EntityFrameworkCore.SpecificationTests.Mapping;
@@ -177,50 +176,42 @@ public class ConvertToProviderTypesMongoTest(ConvertToProviderTypesMongoTest.Con
 
 #if (EF10 || EF11) || EF9
 #if !EF11
-    // Fails: an enum based on long and cast to int is not translated #283
     public override Task Can_query_using_any_data_type()
-        => SpecFails.ThrowsAsync<NativeTranslationNotSupportedException>(() => base.Can_query_using_any_data_type(), "Enum64");
+        => base.Can_query_using_any_data_type();
 #endif
 #elif EF8
-    // Fails: an enum based on long and cast to int is not translated #283
     public override void Can_query_using_any_data_type()
-        => SpecFails.Throws<NativeTranslationNotSupportedException>(() => base.Can_query_using_any_data_type(), "Enum64");
+        => base.Can_query_using_any_data_type();
 #endif
 
 #if (EF10 || EF11) || EF9
 #if !EF11
-    // Fails: Query over a converted property not translated EF-X303
     public override Task Can_query_using_any_data_type_nullable_shadow()
-        => SpecFails.TranslationFailedAsync(() => base.Can_query_using_any_data_type_nullable_shadow());
+        => base.Can_query_using_any_data_type_nullable_shadow();
 #endif
 #elif EF8
-    // Fails: Query over a converted property not translated EF-X303
     public override void Can_query_using_any_data_type_nullable_shadow()
-        => SpecFails.TranslationFailed(() => base.Can_query_using_any_data_type_nullable_shadow());
+        => base.Can_query_using_any_data_type_nullable_shadow();
 #endif
 
 #if (EF10 || EF11) || EF9
 #if !EF11
-    // Fails: an enum based on long and cast to int is not translated #283
     public override Task Can_query_using_any_data_type_shadow()
-        => SpecFails.ThrowsAsync<NativeTranslationNotSupportedException>(() => base.Can_query_using_any_data_type_shadow(), "Enum64");
+        => base.Can_query_using_any_data_type_shadow();
 #endif
 #elif EF8
-    // Fails: an enum based on long and cast to int is not translated #283
     public override void Can_query_using_any_data_type_shadow()
-        => SpecFails.Throws<NativeTranslationNotSupportedException>(() => base.Can_query_using_any_data_type_shadow(), "Enum64");
+        => base.Can_query_using_any_data_type_shadow();
 #endif
 
 #if (EF10 || EF11) || EF9
 #if !EF11
-    // Fails: Query over a converted property not translated EF-X303
     public override Task Can_query_using_any_nullable_data_type()
-        => SpecFails.TranslationFailedAsync(() => base.Can_query_using_any_nullable_data_type());
+        => base.Can_query_using_any_nullable_data_type();
 #endif
 #elif EF8
-    // Fails: Query over a converted property not translated EF-X303
     public override void Can_query_using_any_nullable_data_type()
-        => SpecFails.TranslationFailed(() => base.Can_query_using_any_nullable_data_type());
+        => base.Can_query_using_any_nullable_data_type();
 #endif
 
 #if (EF10 || EF11) || EF9

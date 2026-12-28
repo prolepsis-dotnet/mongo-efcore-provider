@@ -51,9 +51,8 @@ public class BitwiseOperatorTranslationsMongoTest : BitwiseOperatorTranslationsT
     public override Task Xor()
         => base.Xor();
 
-    // Fails: ^ over booleans is not translated EF-X809
     public override Task Xor_over_boolean()
-        => SpecFails.TranslationFailedAsync(() => base.Xor_over_boolean());
+        => base.Xor_over_boolean();
 
     public override Task Complement()
         => base.Complement();

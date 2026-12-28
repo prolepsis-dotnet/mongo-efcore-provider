@@ -1392,20 +1392,22 @@ Orders.{ "$group" : { "_id" : "$CustomerID", "__agg0" : { "$sum" : 1 }, "Max" : 
 
     public override async Task GroupBy_aggregate_Pushdown_followed_by_projecting_Length(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.GroupBy_aggregate_Pushdown_followed_by_projecting_Length(async));
+        await base.GroupBy_aggregate_Pushdown_followed_by_projecting_Length(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$group" : { "_id" : "$CustomerID", "__agg0" : { "$sum" : 1 } } }, { "$match" : { "$expr" : { "$gt" : ["$__agg0", 10] } } }, { "$project" : { "_v" : "$_id", "_id" : 0 } }, { "$sort" : { "_v" : 1 } }, { "$limit" : 20 }, { "$skip" : 4 }
+""");
     }
 
     public override async Task GroupBy_aggregate_Pushdown_followed_by_projecting_constant(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.GroupBy_aggregate_Pushdown_followed_by_projecting_constant(async));
+        await base.GroupBy_aggregate_Pushdown_followed_by_projecting_constant(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$group" : { "_id" : "$CustomerID", "__agg0" : { "$sum" : 1 } } }, { "$match" : { "$expr" : { "$gt" : ["$__agg0", 10] } } }, { "$project" : { "_v" : "$_id", "_id" : 0 } }, { "$sort" : { "_v" : 1 } }, { "$limit" : 20 }, { "$skip" : 4 }
+""");
     }
 
     public override async Task GroupBy_filter_key(bool async)

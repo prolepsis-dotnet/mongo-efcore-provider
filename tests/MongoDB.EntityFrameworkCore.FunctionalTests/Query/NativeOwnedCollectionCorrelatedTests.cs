@@ -504,67 +504,29 @@ public class NativeOwnedCollectionCorrelatedTests(TemporaryDatabaseFixture datab
         {
             { "_id", ObjectId.GenerateNewId() },
             { "Title", "blog" },
-            { "Flag", flag.ToString() },
+            // What BoolToStringConverter, the converter of HasConversion<string>(), stores.
+            { "Flag", flag ? "1" : "0" },
             { "Posts", new BsonArray(posts.Select(p => new BsonDocument { { "Title", p.Title }, { "Rank", p.Rank } })) }
         });
         return database.OpenCollection<ConvertedBoolBlog>(coll.CollectionNamespace.CollectionName);
     }
 
-    [Fact]
-    public void Correlated_Any_over_a_bare_value_converted_outer_bool_declines_instead_of_answering_wrong()
+    // The stored "0" is truthy, and $anyElementTrue, $allElementsTrue, $filter and $and test their values by truthiness, so the property is
+    // compared with what is stored for true.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Correlated_condition_on_a_value_converted_outer_bool(bool flag)
     {
-        // b.Flag is false but stored as the truthy string "False"; $anyElementTrue over $map would silently answer
-        // true, so this must decline (NativeOnly throws).
-        var collection = SeedConvertedBoolBlog(
-            nameof(Correlated_Any_over_a_bare_value_converted_outer_bool_declines_instead_of_answering_wrong),
-            flag: false, ("x", 1));
-
+        var collection = SeedConvertedBoolBlog(nameof(Correlated_condition_on_a_value_converted_outer_bool) + flag, flag, ("x", 2));
         using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, ConvertedBoolBlogModel);
+        var blogs = db.Entities.AsNoTracking();
 
-        Assert.Throws<NativeTranslationNotSupportedException>(
-            () => db.Entities.AsNoTracking().Where(b => b.Posts.Any(p => b.Flag)).ToList());
-    }
-
-    [Fact]
-    public void Correlated_All_over_a_bare_value_converted_outer_bool_declines_instead_of_answering_wrong()
-    {
-        var collection = SeedConvertedBoolBlog(
-            nameof(Correlated_All_over_a_bare_value_converted_outer_bool_declines_instead_of_answering_wrong),
-            flag: false, ("x", 1));
-
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, ConvertedBoolBlogModel);
-
-        Assert.Throws<NativeTranslationNotSupportedException>(
-            () => db.Entities.AsNoTracking().Where(b => b.Posts.All(p => b.Flag)).ToList());
-    }
-
-    [Fact]
-    public void Correlated_Any_over_an_AndAlso_wrapped_value_converted_outer_bool_declines_instead_of_answering_wrong()
-    {
-        // The operand-of-&&/|| shape (MongoAggregationExpressionRenderer.CanRenderLogicalOperand).
-        var collection = SeedConvertedBoolBlog(
-            nameof(Correlated_Any_over_an_AndAlso_wrapped_value_converted_outer_bool_declines_instead_of_answering_wrong),
-            flag: false, ("x", 2));
-
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, ConvertedBoolBlogModel);
-
-        Assert.Throws<NativeTranslationNotSupportedException>(
-            () => db.Entities.AsNoTracking().Where(b => b.Posts.Any(p => p.Rank > 1 && b.Flag)).ToList());
-    }
-
-    [Fact]
-    public void Correlated_filtered_Count_predicate_over_a_bare_value_converted_outer_bool_declines_instead_of_answering_wrong()
-    {
-        // The $filter-"cond" sibling of the quantifier hazard above: Count(pred) renders the same bare
-        // outer-scoped bool inside $filter's "cond", which MongoDB also evaluates by truthiness.
-        var collection = SeedConvertedBoolBlog(
-            nameof(Correlated_filtered_Count_predicate_over_a_bare_value_converted_outer_bool_declines_instead_of_answering_wrong),
-            flag: false, ("x", 1));
-
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, ConvertedBoolBlogModel);
-
-        Assert.Throws<NativeTranslationNotSupportedException>(
-            () => db.Entities.AsNoTracking().Where(b => b.Posts.Count(p => b.Flag) > 0).ToList());
+        Assert.Equal(flag, blogs.Where(b => b.Posts.Any(p => b.Flag)).ToList().Count == 1);
+        Assert.Equal(flag, blogs.Where(b => b.Posts.All(p => b.Flag)).ToList().Count == 1);
+        Assert.Equal(flag, blogs.Where(b => b.Posts.Any(p => p.Rank > 1 && b.Flag)).ToList().Count == 1);
+        Assert.Equal(flag, blogs.Where(b => b.Posts.Count(p => b.Flag) > 0).ToList().Count == 1);
+        Assert.Equal(!flag, blogs.Where(b => b.Posts.Any(p => !b.Flag)).ToList().Count == 1);
     }
 
     [Fact]

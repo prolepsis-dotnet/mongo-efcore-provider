@@ -60,8 +60,7 @@ public class AdHocAdvancedMappingsQueryMongoTest : AdHocAdvancedMappingsQueryTes
 #if (EF10 || EF11)
     public override async Task Expression_tree_constructed_via_interface_works()
     {
-        // Fails: a property read through an interface the entity implements is not translated #283
-        await SpecFails.TranslationFailedAsync(() => base.Expression_tree_constructed_via_interface_works());
+        await base.Expression_tree_constructed_via_interface_works();
     }
 #endif
 
@@ -142,8 +141,7 @@ public class AdHocAdvancedMappingsQueryMongoTest : AdHocAdvancedMappingsQueryTes
 #if EF9
     public override async Task Expression_tree_constructed_via_interface_works()
     {
-        // Fails: a property read through an interface the entity implements is not translated #283
-        await SpecFails.TranslationFailedAsync(() => base.Expression_tree_constructed_via_interface_works());
+        await base.Expression_tree_constructed_via_interface_works();
     }
 #endif
 

@@ -539,7 +539,7 @@ BasicTypesEntities.{ "$match" : { "String" : { "$regularExpression" : { "pattern
 
         AssertMql(
             """
-BasicTypesEntities.{ "$match" : { "$expr" : { "$let" : { "vars" : { "start" : { "$subtract" : [{ "$strLenCP" : "$String" }, { "$strLenCP" : "$String" }] } }, "in" : { "$and" : [{ "$gte" : ["$$start", 0] }, { "$eq" : [{ "$indexOfCP" : ["$String", "$String", "$$start"] }, "$$start"] }] } } } } }
+BasicTypesEntities.{ "$match" : { "$expr" : { "$let" : { "vars" : { "start" : { "$subtract" : [{ "$strLenCP" : "$String" }, { "$strLenCP" : "$String" }] } }, "in" : { "$and" : [{ "$gte" : ["$$start", 0] }, { "$eq" : [{ "$substrCP" : ["$String", { "$max" : ["$$start", 0] }, { "$strLenCP" : "$String" }] }, "$String"] }] } } } } }
 """);
     }
 

@@ -55,6 +55,9 @@ internal sealed class StoredFormRefusals(IModel model, bool readStoredForm)
         Computation
     }
 
+    // Set when only the reason for a refusal of the native translator is wanted, which tests a converted bool by comparing it.
+    private bool _explainsNativeRefusal;
+
     // Lambda parameter -> the sequence(s) whose elements it ranges over; collected once per query root.
     private Dictionary<ParameterExpression, Expression[]>? _storedOrderingParameterSources;
 
@@ -73,7 +76,7 @@ internal sealed class StoredFormRefusals(IModel model, bool readStoredForm)
     /// </summary>
     public static string? Find(IModel model, Expression query)
     {
-        var refusals = new StoredFormRefusals(model, readStoredForm: false);
+        var refusals = new StoredFormRefusals(model, readStoredForm: false) { _explainsNativeRefusal = true };
         refusals.SetQueryRoots(query);
         try
         {
@@ -364,7 +367,8 @@ internal sealed class StoredFormRefusals(IModel model, bool readStoredForm)
 
             // A bool tested by truthiness: a converted one (stored "1"/"0", both truthy) takes the wrong branch (EF-466).
             case ConditionalExpression conditional:
-                ThrowIfReadsStoredOrdering(conditional.Test, StoredOrderingUse.Computation, "conditional test");
+                if (!_explainsNativeRefusal)
+                    ThrowIfReadsStoredOrdering(conditional.Test, StoredOrderingUse.Computation, "conditional test");
 
                 // `(x.NFlag ?? false) ? a : b`: the coalesce yields the stored value of a converted bool? when it is present.
                 if (StripConverts(conditional.Test) is BinaryExpression { NodeType: ExpressionType.Coalesce } coalesceTest)

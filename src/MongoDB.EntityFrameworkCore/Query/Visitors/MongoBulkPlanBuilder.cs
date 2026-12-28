@@ -148,6 +148,21 @@ internal static class MongoBulkPlanBuilder
         };
     }
 
+    private sealed class CheckedNarrowingFinder : System.Linq.Expressions.ExpressionVisitor
+    {
+        public Type? Found { get; private set; }
+
+        protected override Expression VisitUnary(UnaryExpression node)
+        {
+            if (MongoExpressionTranslator.IsCheckedNarrowing(node))
+            {
+                Found ??= node.Type;
+            }
+
+            return base.VisitUnary(node);
+        }
+    }
+
     /// <summary>
     /// Refuses, before any document is written, the shapes a bulk operation would get wrong: text the server forms differently from .NET
     /// (<see cref="BulkTextFormRefusal"/>), and a read of a complex collection's element that the driver evaluates differently from a
@@ -175,6 +190,19 @@ internal static class MongoBulkPlanBuilder
         if (BulkTextFormRefusal.Find(expressions, entityType.Model) is { } conversion)
         {
             throw new NativeTranslationNotSupportedException(BulkTextFormRefusal.Message(conversion));
+        }
+
+        var checkedCasts = new CheckedNarrowingFinder();
+        foreach (var expression in expressions)
+        {
+            checkedCasts.Visit(expression);
+        }
+
+        if (checkedCasts.Found is { } narrowed)
+        {
+            throw new NativeTranslationNotSupportedException(
+                $"A checked cast to {narrowed.ShortDisplayName()} can't be used in ExecuteUpdate or ExecuteDelete: .NET throws for a value that "
+                + "doesn't fit, and the server would use it. Compare the value without the cast, or load the entities and use SaveChanges.");
         }
 
 #if !EF8 && !EF9
@@ -437,11 +465,14 @@ internal static class MongoBulkPlanBuilder
             return ComplexValueWriter.SerializeDetachedComplexValue(complexProperty, value);
         }
 
-        // A null for a REQUIRED member of a complex value is refused for the same reason (the leaf path of the whole-value
-        // check above). Root scalars keep their pre-existing behaviour.
-        if (value is null && setter.ElementPath is not null && setter.Property is IReadOnlyProperty { IsNullable: false })
+        // A null for a required property, of the entity or of a complex value, is refused for the same reason.
+        if (value is null && setter.Property is IReadOnlyProperty { IsNullable: false } property)
         {
-            throw new InvalidOperationException(ComplexTypeRefusals.BulkSetRequiredComplexLeafToNull(setter.ElementPath));
+            throw new InvalidOperationException(
+                setter.ElementPath is null
+                    ? $"ExecuteUpdate cannot set the required property '{property.DeclaringType.DisplayName()}.{property.Name}' to null: the "
+                      + "stored document would no longer be readable. No document was modified."
+                    : ComplexTypeRefusals.BulkSetRequiredComplexLeafToNull(setter.ElementPath));
         }
 
         var serializationInfo = BsonSerializerFactory.GetPropertySerializationInfo((IReadOnlyProperty)setter.Property);

@@ -56,7 +56,7 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 internal static class NativeJoinScopeProjectionBinder
 {
     internal static bool TryBindProjection(
-        MongoQueryExpression mongoQ, LambdaExpression selector, JoinInfo joinInfo)
+        MongoQueryExpression mongoQ, LambdaExpression selector, JoinInfo joinInfo, bool allowConstructorArguments = false)
     {
         if (!TryGetEligibleScope(mongoQ, selector, joinInfo, out var scope))
         {
@@ -67,7 +67,8 @@ internal static class NativeJoinScopeProjectionBinder
 
         // A positional container (`new object[] { o, o.Customer }`) is admitted: each element is one `_ctorArg<N>` member read back by index
         // (BuildSelectManyResultShaper's container mode), with the container's boxing Convert peeled so a whole-entity element resolves to its scope.
-        if (!selector.Body.TryGetProjectionMembers(out var members, allowContainerElements: true))
+        // The arguments of a constructor (allowConstructorArguments) are read back by index too.
+        if (!selector.Body.TryGetProjectionMembers(out var members, allowPositionalConstructorArguments: allowConstructorArguments, allowContainerElements: true))
         {
             return false;
         }
@@ -289,6 +290,13 @@ internal static class NativeJoinScopeProjectionBinder
             {
                 return false;
             }
+        }
+
+        // An operator reads these rows, and an entity that comes back from a Distinct can lack owned data (#252, #254). What the client computes it can't read.
+        if (selector.Body is NewExpression { Members: null }
+            && (readsWithinDocument || clientMembers.Count > 0 || staged.Exists(p => p.Expression is MongoElementRefExpression)))
+        {
+            return false;
         }
 
         // Beside a whole document the driver returns whole rows, which a field can be read from by its path, but which have no computed value. Same rule
