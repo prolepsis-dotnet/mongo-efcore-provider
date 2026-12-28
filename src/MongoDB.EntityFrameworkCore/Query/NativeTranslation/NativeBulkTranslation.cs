@@ -48,12 +48,16 @@ internal sealed class NativeBulkTranslation
     private readonly MongoPipelineFactory? _filter;
     private readonly MongoPipelineFactory? _targets;
     private readonly MongoPipelineFactory? _values;
+    private readonly IReadOnlyDictionary<string, string> _required;
 
-    private NativeBulkTranslation(MongoPipelineFactory? filter, MongoPipelineFactory? targets, MongoPipelineFactory? values)
+    private NativeBulkTranslation(
+        MongoPipelineFactory? filter, MongoPipelineFactory? targets, MongoPipelineFactory? values,
+        IReadOnlyDictionary<string, string> required)
     {
         _filter = filter;
         _targets = targets;
         _values = values;
+        _required = required;
     }
 
     /// <summary>
@@ -96,6 +100,7 @@ internal sealed class NativeBulkTranslation
         }
 
         MongoPipelineFactory? values = null;
+        var required = new Dictionary<string, string>(StringComparer.Ordinal);
         var selfReferencing = nonQuery.Setters.Where(s => s.IsSelfReferencing).ToList();
         if (selfReferencing.Count > 0)
         {
@@ -138,13 +143,24 @@ internal sealed class NativeBulkTranslation
                     return null;
                 }
 
+                if (property is { IsNullable: false } && CanBeNull(value))
+                {
+                    required[setter.StoredPath] =
+                        $"ExecuteUpdate would write null to the required property {property.DeclaringType.DisplayName()}.{property.Name}";
+                }
+                else
+                {
+                    // A path set twice keeps the last value.
+                    required.Remove(setter.StoredPath);
+                }
+
                 fields[setter.StoredPath] = new MongoProjection(setter.StoredPath, value);
             }
 
             values = MongoPipelineFactory.Create([new MongoAddFieldsStage(fields.Values.ToList())], Renderer);
         }
 
-        return new NativeBulkTranslation(filter, targets, values);
+        return new NativeBulkTranslation(filter, targets, values, required);
     }
 
     // The server's arithmetic is wider than the property: an int that overflows becomes a long, a long a double, and a float is computed
@@ -207,6 +223,27 @@ internal sealed class NativeBulkTranslation
         type = type.UnwrapNullableType();
         return type.IsEnum ? Enum.GetUnderlyingType(type) : type;
     }
+
+    // Whether a value may be null or missing. A wrong yes only adds a check to the command, so a node not listed here may be.
+    private static bool CanBeNull(MongoExpression value) => value switch
+    {
+        MongoConstantExpression constant => constant.Value is null,
+        MongoParameterExpression => MongoAggregationExpressionRenderer.MayBeNullOperand(value),
+        // A nested field is missing where its parent is.
+        MongoFieldExpression field => field.NullSafe || field.Property.IsNullable || field.ElementName.Contains('.'),
+        MongoArrayItemExpression or MongoArrayReduceExpression or MongoMappedArrayReduceExpression or MongoArrayAggregateExpression
+            => true,
+        // Comparisons and logical operators answer true or false, and a null in a concatenation adds nothing.
+        MongoBinaryExpression { IsArithmetic: false } or MongoUnaryExpression { Operator: MongoUnaryOperator.Not }
+            or MongoConcatExpression or MongoClockExpression => false,
+        MongoCoalesceExpression coalesce => CanBeNull(coalesce.Left) && CanBeNull(coalesce.Right),
+        MongoConditionalExpression conditional => CanBeNull(conditional.IfTrue) || CanBeNull(conditional.IfFalse),
+        _ => !value.Children.Any() || value.Children.Any(CanBeNull)
+    };
+
+    // Fails the update where it is evaluated. It reads a field, so the server can't evaluate it ahead of the documents.
+    private static BsonDocument Fail(string message)
+        => new("$toInt", new BsonDocument("$concat", new BsonArray { message + ": ", new BsonDocument("$type", "$_id") }));
 
     // The single-command filter is the AND of every Where's predicate. The stages left out change no document's membership in the
     // affected set: ordering and whole-entity Distinct (a $group by the whole document, then back to the document), and a lookup (and
@@ -287,7 +324,20 @@ internal sealed class NativeBulkTranslation
     /// needs). Empty when there is none.
     /// </summary>
     internal BsonDocument BuildSetValues(in MongoNativeBuildContext context)
-        => _values is null ? new BsonDocument() : _values.Build(context)[0]["$set"].AsBsonDocument;
+    {
+        if (_values is null)
+        {
+            return new BsonDocument();
+        }
+
+        var values = _values.Build(context)[0]["$set"].AsBsonDocument;
+        return _required.Count == 0
+            ? values
+            : new BsonDocument(values.Select(
+                v => _required.TryGetValue(v.Name, out var message)
+                    ? new BsonElement(v.Name, new BsonDocument("$ifNull", new BsonArray { v.Value, Fail(message) }))
+                    : v));
+    }
 }
 
 #endif
