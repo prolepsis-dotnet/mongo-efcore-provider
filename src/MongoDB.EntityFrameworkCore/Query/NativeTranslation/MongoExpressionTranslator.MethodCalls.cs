@@ -242,8 +242,7 @@ internal sealed partial class MongoExpressionTranslator
             }
             || orderDeclaring != typeof(Queryable)
             || keyArgument.UnwrapLambdaFromQuote() is not { Parameters.Count: 1 } keyLambda
-            || !NativeCorrelationMatcher.TryMatchRootWhereChain(UnwrapAsQueryable(source), out var root, out _)
-            || root.EntityType.BaseType is not null)
+            || !NativeCorrelationMatcher.TryMatchRootWhereChain(UnwrapAsQueryable(source), out var root, out _))
         {
             return null;
         }
@@ -296,7 +295,7 @@ internal sealed partial class MongoExpressionTranslator
 
     // A translator for a lambda over an element of a referenced collection, which resolves the collections its element is correlated with
     // (`Where(OrderDetails, d => d.OrderID == o.OrderID)`) to keyed lookups collected into `collector`, to be run inside the element's
-    // array. Only a plain correlation resolves: no extra filter, no condition on a side, no derived target.
+    // array. Only a plain correlation resolves: no extra filter, no condition on a side.
     private static MongoExpressionTranslator CreateElementScopeTranslator(
         IEntityType elementType, ParameterExpression parameter, List<LookupExpression> collector)
     {
@@ -316,7 +315,6 @@ internal sealed partial class MongoExpressionTranslator
     {
         if (!NativeCorrelationMatcher.TryMatchRootWhereChain(source, out var root, out var wheres)
             || wheres.Count != 1
-            || root.EntityType.BaseType is not null
             || !NativeCorrelationMatcher.TryMatchCorrelation(
                 wheres[0].Body, elementType, parameter, root.EntityType, out var keyParts, out var conditions)
             || !conditions.IsEmpty)

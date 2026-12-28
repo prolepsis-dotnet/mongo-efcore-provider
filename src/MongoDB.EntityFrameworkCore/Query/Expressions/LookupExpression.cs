@@ -89,6 +89,7 @@ internal sealed class LookupExpression
             PipelineStages.Add(new BsonDocument("$match",
                 new BsonDocument(discriminatorProperty.GetElementName(), new BsonDocument("$in", discriminatorValues))));
             PipelineKind = LookupPipelineKind.DiscriminatorNarrowed;
+            IsNarrowedToDerivedType = true;
         }
     }
 
@@ -266,10 +267,10 @@ internal sealed class LookupExpression
     public bool HasNativeOnlyStages => PipelineStages.Exists(s => s.IsNativeOnly);
 
     /// <summary>
-    /// Whether the sub-pipeline returns the same elements, in the same order, as one with no stages: it only adds nested <c>$lookup</c> arrays
-    /// to them. No other stage counts, not even the <c>$unwind</c> of a reference, which can drop an element.
+    /// Whether the sub-pipeline returns every element of the navigation, in the same order as with no stages: it only adds nested <c>$lookup</c>
+    /// arrays to them, after any narrowing to a derived type. No other stage counts, not even the <c>$unwind</c> of a reference, which can drop an element.
     /// </summary>
-    public bool KeepsEveryElement => PipelineStages.TrueForAll(s => s.LookupAlias is not null);
+    public bool KeepsEveryElement => StagesAfterNarrowing.All(s => s.LookupAlias is not null);
 
     /// <summary>
     /// The filter of an explicit join's inner side (<see cref="LookupPipelineKind.FilteredJoinInner"/>), relative to the
@@ -297,6 +298,21 @@ internal sealed class LookupExpression
 
     /// <summary>Whether this lookup uses a pipeline (filtered Include).</summary>
     public bool HasPipeline => PipelineStages.Count > 0;
+
+    /// <summary>
+    /// Whether the first of the <see cref="PipelineStages"/> is the discriminator <c>$match</c> of a navigation to a derived type. Unlike
+    /// <see cref="PipelineKind"/>, it says nothing about the stages after it: a paged Include of such a navigation has that kind too.
+    /// </summary>
+    public bool IsNarrowedToDerivedType { get; }
+
+    /// <summary>The <see cref="PipelineStages"/> without the narrowing to a derived type, which only leaves out what isn't in the navigation.</summary>
+    public IEnumerable<LookupPipelineStage> StagesAfterNarrowing => PipelineStages.Skip(IsNarrowedToDerivedType ? 1 : 0);
+
+    /// <summary>
+    /// Whether the sub-pipeline does more than narrow to a derived type. Without it, the lookup's array is the whole navigation, one plain
+    /// document for each element.
+    /// </summary>
+    public bool HasStagesAfterNarrowing => PipelineStages.Count > (IsNarrowedToDerivedType ? 1 : 0);
 
     /// <summary>Whether this lookup is a single reference; a navigation-less lookup is always a reference.</summary>
     public bool IsReference => Navigation is not { IsCollection: true } && !IsCorrelatedArraySource;
@@ -559,7 +575,7 @@ internal sealed class LookupExpression
 
     /// <summary>
     /// A single-level collection Include the native pipeline can emit as a not-unwound <c>$lookup</c> array at the plain
-    /// alias; the driver-LeftJoin and flat-nested shapes stay fallback-only.
+    /// alias, with the whole navigation in it; the driver-LeftJoin and flat-nested shapes stay fallback-only.
     /// </summary>
     public bool IsNativeCollectionLookup
     {
@@ -576,7 +592,7 @@ internal sealed class LookupExpression
                 return false;
             }
 
-            return !HasPipeline && !ForceUnwind && As == GetLookupAlias(navigation);
+            return !HasStagesAfterNarrowing && !ForceUnwind && As == GetLookupAlias(navigation);
         }
     }
 
