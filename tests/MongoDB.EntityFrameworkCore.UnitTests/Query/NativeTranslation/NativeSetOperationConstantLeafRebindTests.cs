@@ -26,12 +26,9 @@ using MongoDB.EntityFrameworkCore.UnitTests.TestUtilities;
 namespace MongoDB.EntityFrameworkCore.UnitTests.Query.NativeTranslation;
 
 /// <summary>
-/// <c>MongoQueryableMethodTranslatingExpressionVisitor.CanRebindConstantLeafToDocument</c>: only a bare
-/// constant/parameter leaf of a round-trip-safe type is rebound to read its projected value per document when it is
-/// the first operand of a native Union/Concat. Checked on each operand's real translation. In the set-op gate the
-/// predicate is consulted only once <c>HasShaperUnsafeConstantLeaf</c> is true, so the non-constant cases here are
-/// the only way to exercise its leaf-kind conjunct. (Parameter leaves need EF's funcletizer, which this harness
-/// skips; they are covered by the functional tests.)
+/// <c>MongoQueryableMethodTranslatingExpressionVisitor.TryFindBakedInLeaves</c>: which leaves of the first operand of a set operation are held by
+/// its shaper as values, and have to be read from the document instead. Checked on each operand's real translation. (Parameter leaves need EF's
+/// funcletizer, which this harness skips; they are covered by the functional tests.)
 /// </summary>
 public class NativeSetOperationConstantLeafRebindTests
 {
@@ -57,44 +54,48 @@ public class NativeSetOperationConstantLeafRebindTests
         return (shaped, Assert.IsType<MongoQueryExpression>(shaped.QueryExpression));
     }
 
-    private static bool CanRebind(Func<IQueryable<Entity>, IQueryable> operand)
+    // The aliases to read from the document, or null if one can't be.
+    private static string? BakedIn(Func<IQueryable<Entity>, IQueryable> operand)
     {
         var (shaped, mongo) = Translate(operand);
-        return MongoQueryableMethodTranslatingExpressionVisitor.CanRebindConstantLeafToDocument(shaped, mongo);
+        return MongoQueryableMethodTranslatingExpressionVisitor.TryFindBakedInLeaves(shaped, mongo, out var aliases)
+            ? string.Join(",", aliases)
+            : null;
     }
 
     private static MongoExpression SingleLeaf(Func<IQueryable<Entity>, IQueryable> operand)
         => Assert.Single(Translate(operand).Mongo.Select.Projection).Expression;
 
     [Fact]
-    public void Bare_constants_of_round_trip_safe_types_rebind()
+    public void Bare_constants()
     {
         Assert.IsType<MongoConstantExpression>(SingleLeaf(q => q.Select(x => 8)));
 
-        Assert.True(CanRebind(q => q.Select(x => 8)));
-        Assert.True(CanRebind(q => q.Select(x => 8L)));
-        Assert.True(CanRebind(q => q.Select(x => 0.5)));
-        Assert.True(CanRebind(q => q.Select(x => true)));
-        Assert.True(CanRebind(q => q.Select(x => "A")));
-        Assert.True(CanRebind(q => q.Select(x => (string?)null)));
+        Assert.Equal("_v", BakedIn(q => q.Select(x => 8)));
+        Assert.Equal("_v", BakedIn(q => q.Select(x => 8L)));
+        Assert.Equal("_v", BakedIn(q => q.Select(x => 0.5)));
+        Assert.Equal("_v", BakedIn(q => q.Select(x => true)));
+        Assert.Equal("_v", BakedIn(q => q.Select(x => "A")));
+        Assert.Equal("_v", BakedIn(q => q.Select(x => (string?)null)));
+        Assert.Equal("_v", BakedIn(q => SelectConstant(q, 1.5m)));
+        Assert.Equal("_v", BakedIn(q => q.Select(x => 8).Distinct()));
     }
 
-    // A grouped constant result is a bare constant leaf too, but the rebind's plain projection member isn't what the
-    // grouped shaper reads.
+    // The shaper of a group's result reads a constant from the document.
     [Fact]
-    public void Grouped_constant_result_does_not_rebind()
+    public void Grouped_constant_result()
     {
         Assert.IsType<MongoConstantExpression>(SingleLeaf(q => q.GroupBy(x => x.N).Select(g => 8)));
 
-        Assert.False(CanRebind(q => q.GroupBy(x => x.N).Select(g => 8)));
+        Assert.Equal("", BakedIn(q => q.GroupBy(x => x.N).Select(g => 8)));
+        Assert.Equal("", BakedIn(q => q.GroupBy(x => x.N).Select(g => new { A = 8, C = g.Count() })));
     }
 
-    // Bare scalars that aren't a constant/parameter leaf: nothing is baked into the shaper, so nothing to rebind.
     [Fact]
-    public void Bare_non_constant_leaves_do_not_rebind()
+    public void Leaves_that_read_the_row()
     {
-        Assert.False(CanRebind(q => q.Select(x => x.N + 1)));
-        Assert.False(CanRebind(q => q.Select(x => x.Id)));
+        Assert.Equal("", BakedIn(q => q.Select(x => x.N + 1)));
+        Assert.Equal("", BakedIn(q => q.Select(x => x.Id)));
     }
 
     // This harness skips EF's funcletizer, so a constant of a non-literal type is built as a ConstantExpression here.
@@ -106,39 +107,28 @@ public class NativeSetOperationConstantLeafRebindTests
 
     // The leaf renders (it is a server-side `$literal`), but the value read back would differ from the C# constant.
     [Fact]
-    public void Bare_DateTime_constant_does_not_rebind()
+    public void Bare_DateTime_constant_is_refused()
     {
         Assert.IsType<MongoConstantExpression>(SingleLeaf(q => SelectConstant(q, new DateTime(2020, 1, 1))));
-        Assert.False(CanRebind(q => SelectConstant(q, new DateTime(2020, 1, 1))));
+        Assert.Null(BakedIn(q => SelectConstant(q, new DateTime(2020, 1, 1))));
     }
 
     [Fact]
-    public void Bare_decimal_constant_does_not_rebind()
+    public void Constants_inside_a_construction()
     {
-        Assert.IsType<MongoConstantExpression>(SingleLeaf(q => SelectConstant(q, 1.5m)));
-        Assert.False(CanRebind(q => SelectConstant(q, 1.5m)));
+        Assert.Equal("A", BakedIn(q => q.Select(x => new { A = 8 })));
+        Assert.Equal("A", BakedIn(q => q.Select(x => new { A = 8, x.N })));
+        Assert.Equal("A,B", BakedIn(q => q.Select(x => new { A = 8, x.N, B = "b" }).Distinct()));
     }
 
+    // Two operands that make equal strings from different arguments would not be equal as documents.
     [Fact]
-    public void Nullable_int_constant_does_not_rebind()
-        => Assert.False(CanRebind(q => q.Select(x => (int?)8)));
-
-    [Fact]
-    public void Constant_inside_a_construction_does_not_rebind()
-    {
-        Assert.False(CanRebind(q => q.Select(x => new { A = 8 })));
-        Assert.False(CanRebind(q => q.Select(x => new { A = 8, x.N })));
-    }
-
-    // A construction whose own type is round-trip safe (string) and whose first argument is a constant: only the
-    // bare-scalar conjunct rejects it.
-    [Fact]
-    public void String_constructor_with_a_constant_first_argument_does_not_rebind()
+    public void String_constructor_with_a_constant_first_argument_is_refused()
     {
         var projection = Translate(q => q.Select(x => new string('a', x.N))).Mongo.Select.Projection;
         Assert.Equal(2, projection.Count);
         Assert.IsType<MongoConstantExpression>(projection[0].Expression);
 
-        Assert.False(CanRebind(q => q.Select(x => new string('a', x.N))));
+        Assert.Null(BakedIn(q => q.Select(x => new string('a', x.N))));
     }
 }

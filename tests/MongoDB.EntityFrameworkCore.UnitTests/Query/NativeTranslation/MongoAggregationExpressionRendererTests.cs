@@ -697,7 +697,7 @@ public class MongoAggregationExpressionRendererTests
         var result = MongoAggregationExpressionRenderer.Render(expr, new PlaceholderTable());
 
         Assert.Equal(
-            """{ "$eq" : [{ "$indexOfCP" : ["$Status", "$Nickname"] }, 0] }""",
+            """{ "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$Nickname", null] }, null] }, "then" : false, "else" : { "$eq" : [{ "$indexOfCP" : ["$Status", "$Nickname"] }, 0] } } }""",
             result.ToJson());
     }
 
@@ -712,7 +712,7 @@ public class MongoAggregationExpressionRendererTests
         var result = MongoAggregationExpressionRenderer.Render(expr, new PlaceholderTable());
 
         Assert.Equal(
-            """{ "$gte" : [{ "$indexOfCP" : ["$Status", "$Status"] }, 0] }""",
+            """{ "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$Status", null] }, null] }, "then" : false, "else" : { "$gte" : [{ "$indexOfCP" : ["$Status", "$Status"] }, 0] } } }""",
             result.ToJson());
     }
 
@@ -728,7 +728,7 @@ public class MongoAggregationExpressionRendererTests
         var result = MongoAggregationExpressionRenderer.Render(expr, new PlaceholderTable());
 
         Assert.Equal(
-            """{ "$not" : [{ "$let" : { "vars" : { "start" : { "$subtract" : [{ "$strLenCP" : "$Status" }, { "$strLenCP" : "$Nickname" }] } }, "in" : { "$and" : [{ "$gte" : ["$$start", 0] }, { "$eq" : [{ "$substrCP" : ["$Status", { "$max" : ["$$start", 0] }, { "$strLenCP" : "$Nickname" }] }, "$Nickname"] }] } } }] }""",
+            """{ "$not" : [{ "$cond" : { "if" : { "$or" : [{ "$eq" : [{ "$ifNull" : ["$Nickname", null] }, null] }, { "$eq" : [{ "$ifNull" : ["$Status", null] }, null] }] }, "then" : false, "else" : { "$let" : { "vars" : { "start" : { "$subtract" : [{ "$strLenCP" : "$Status" }, { "$strLenCP" : "$Nickname" }] } }, "in" : { "$and" : [{ "$gte" : ["$$start", 0] }, { "$eq" : [{ "$substrCP" : ["$Status", { "$max" : ["$$start", 0] }, { "$strLenCP" : "$Nickname" }] }, "$Nickname"] }] } } } } }] }""",
             result.ToJson());
     }
 

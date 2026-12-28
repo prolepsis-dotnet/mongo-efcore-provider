@@ -80,6 +80,91 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
 
     private static readonly Dictionary<string, Func<ISource, string>> Translated = new()
     {
+        ["constant tags"] = s => S(s.Rows.Select(x => new { x.Id, K = "a" }).Concat(s.Others.Select(x => new { x.Id, K = "b" }))),
+        ["constant tags union"] = s => S(s.Rows.Select(x => new { x.Name, K = 1 }).Union(s.Others.Select(x => new { x.Name, K = 1 }))),
+        ["captured tag"] = s => { var (a, b) = ("$Name", "b"); return S(s.Rows.Select(x => new { x.Id, K = a }).Concat(s.Others.Select(x => new { x.Id, K = b }))); },
+        ["captured null tag"] = s => { string? a = null; return S(s.Rows.Select(x => new { x.Id, K = a }).Union(s.Others.Select(x => new { x.Id, K = x.Name }))); },
+        ["constant tag in a class"] = s => S(s.Rows.Select(x => new Shape { V = x.Value, W = "a" }).Concat(s.Others.Select(x => new Shape { V = 7, W = x.Name }))),
+        ["constant null of a value type"] = s => S(s.Rows.Select(x => new { x.Id, O = (int?)null }).Concat(s.Others.Select(x => new { x.Id, O = x.Opt }))),
+        ["two equal constants"] = s => S(s.Rows.Select(x => new { A = Three, B = Three }).Concat(s.Others.Select(x => new { A = x.Id, B = x.Value }))),
+        ["only constants"] = s => S(s.Rows.Select(x => new { A = 8 }).Union(s.Others.Select(x => new { A = x.Value }))),
+        ["constant enum"] = s => S(s.Rows.Select(x => new { x.Id, K = Kind.High }).Concat(s.Rows.Select(x => new { x.Id, K = x.Kind }))),
+        ["constant enums"] = s => S(s.Rows.Select(x => Kind.High).Union(s.Others.Select(x => Kind.Low))),
+        ["captured enum"] = s => { var k = Kind.High; return S(s.Rows.Select(x => new { x.Id, K = k }).Concat(s.Others.Select(x => new { x.Id, K = Kind.Low }))); },
+        ["constant enum filtered"] = s => S(s.Rows.Select(x => new { x.Id, K = Kind.High }).Concat(s.Others.Select(x => new { x.Id, K = Kind.Low })).Where(x => x.K == Kind.High)),
+        ["constant decimal"] = s => S(s.Rows.Select(x => new { P = 2.50m }).Union(s.Rows.Select(x => new { P = x.Price }))),
+        ["captured decimal"] = s => { var p = 1.10m; return S(s.Rows.Select(x => new { x.Id, P = p }).Concat(s.Rows.Select(x => new { x.Id, P = x.Price }))); },
+        ["constant bool long double"] = s => S(s.Rows.Select(x => new { x.Id, B = true, L = 5L, D = 0.5 }).Concat(s.Others.Select(x => new { x.Id, B = x.Value > 5, L = 6L, D = 1.5 }))),
+        ["constant small types"] = s => { byte b = 200; short h = -3; float f = 1.1f; uint u = 3000000000; return S(s.Rows.Select(x => new { x.Id, B = b, H = h, F = f, U = u }).Concat(s.Others.Select(x => new { x.Id, B = (byte)1, H = (short)2, F = 2.5f, U = 7u }))); },
+        ["constant char"] = s => { var c = 'x'; return S(s.Rows.Select(x => new { x.Id, C = c }).Concat(s.Others.Select(x => new { x.Id, C = 'y' }))); },
+        ["constant distinct"] = s => S(s.Rows.Select(x => 8).Distinct().Union(s.Others.Select(x => x.Value))),
+        ["constant distinct concat"] = s => S(s.Rows.Select(x => 8).Distinct().Concat(s.Others.Select(x => x.Value))),
+        ["captured distinct"] = s => { var p = 8; return S(s.Rows.Select(x => p).Distinct().Union(s.Others.Select(x => x.Value))); },
+        ["constant member distinct"] = s => S(s.Rows.Select(x => new { A = 8, x.Value }).Distinct().Union(s.Others.Select(x => new { A = x.Id, Value = 7 }))),
+        ["constant tag distinct where"] = s => S(s.Rows.Select(x => new { K = "a", x.Value }).Distinct().Concat(s.Others.Select(x => new { K = "b", x.Value })).Where(x => x.K == "b" || x.Value == 1)),
+        ["grouped constant"] = s => S(s.Rows.GroupBy(x => x.Value).Select(g => 8).Union(s.Others.Select(x => x.Value))),
+        ["grouped constant concat"] = s => S(s.Rows.GroupBy(x => x.Value).Select(g => 8).Concat(s.Others.Select(x => x.Value))),
+        ["grouped constant member"] = s => S(s.Rows.GroupBy(x => x.Value).Select(g => new { A = 8, C = g.Count() }).Union(s.Others.Select(x => new { A = x.Id, C = x.Value }))),
+        ["grouped captured member"] = s => { var t = "t"; return S(s.Rows.GroupBy(x => x.Value).Select(g => new { T = t, C = g.Count() }).Concat(s.Others.Select(x => new { T = x.Name!, C = x.Value }))); },
+        ["three tags"] = s => S(s.Rows.Select(x => new { x.Id, K = "a" }).Concat(s.Others.Select(x => new { x.Id, K = "b" })).Union(s.Rows.Select(x => new { x.Id, K = "c" })).OrderByDescending(x => x.K).ThenBy(x => x.Id), false),
+        ["tags in a chain on the right"] = s => S(s.Rows.Select(x => new { x.Id, K = "a" }).Concat(s.Others.Select(x => new { x.Id, K = "b" }).Union(s.Rows.Select(x => new { x.Id, K = "c" })))),
+        ["tags intersect"] = s => S(s.Rows.Select(x => new { x.Id, K = "a" }).Intersect(s.Others.Select(x => new { x.Id, K = "a" }))),
+        ["tags except"] = s => S(s.Rows.Select(x => new { x.Value, K = "a" }).Except(s.Others.Select(x => new { x.Value, K = "a" }))),
+        ["tags count"] = s => "" + s.Rows.Select(x => new { x.Id, K = 1 }).Concat(s.Others.Select(x => new { x.Id, K = 2 })).Count(x => x.K == 2),
+        ["tags sum"] = s => "" + s.Rows.Select(x => new { x.Id, K = 1 }).Concat(s.Others.Select(x => new { x.Id, K = 2 })).Sum(x => x.K),
+        ["tags first"] = s => "" + s.Rows.Select(x => new { x.Id, K = 1 }).Concat(s.Others.Select(x => new { x.Id, K = 2 })).OrderByDescending(x => x.K).ThenBy(x => x.Id).First(),
+        ["tags distinct"] = s => S(s.Rows.Select(x => new { x.Value, K = 1 }).Concat(s.Others.Select(x => new { x.Value, K = 2 })).Distinct()),
+        ["tag with a joined member"] = s => S(s.Rows.Where(x => x.Ref != null).Select(x => new { x.Id, L = x.Ref!.Label, K = "r" }).Concat(s.Others.Select(x => new { x.Id, L = x.Name, K = "o" }))),
+        ["captured tag with a joined member"] = s => { var t = "t"; return S(s.Rows.Where(x => x.Ref != null).Select(x => new { x.Ref!.Num, T = t }).Union(s.Others.Select(x => new { Num = x.Value, T = "o" })).Where(x => x.T == t)); },
+        ["captured tag filtered and sorted"] = s => { string? a = null; var b = "b"; return S(s.Rows.Select(x => new { x.Id, K = a }).Concat(s.Others.Select(x => new { x.Id, K = b })!).Where(x => x.K == null || x.Id > 2).OrderBy(x => x.K).ThenByDescending(x => x.Id), false); },
+        ["constant null filtered"] = s => S(s.Rows.Select(x => new { x.Id, O = (int?)null }).Concat(s.Others.Select(x => new { x.Id, O = x.Opt })).Where(x => x.O != 2)),
+        ["constant null less than"] = s => S(s.Rows.Select(x => new { x.Id, O = (int?)null }).Concat(s.Others.Select(x => new { x.Id, O = x.Opt })).Where(x => x.O < 3)),
+        ["captured enum filtered"] = s => { var k = Kind.High; return S(s.Rows.Select(x => new { x.Id, K = k }).Concat(s.Others.Select(x => new { x.Id, K = Kind.Low })).Where(x => x.K == Kind.High)); },
+        ["captured nullable summed"] = s => { int? k = null; return "" + s.Rows.Select(x => new { x.Id, K = k }).Concat(s.Others.Select(x => new { x.Id, K = x.Opt })).Sum(x => x.K); },
+        // A document without the element, and one that stores null (#262).
+        ["missing and null union"] = s => S(s.Others.Select(x => new { x.Name }).Union(s.Rows.Select(x => new { x.Name }))),
+        ["missing and null union count"] = s => "" + s.Others.Select(x => x.Name).Union(s.Rows.Select(x => x.Name)).Count(),
+        ["missing and null union itself"] = s => S(s.Others.Where(x => x.Id > 2).Select(x => new { x.Name, K = 1 }).Union(s.Others.Where(x => x.Id > 2).Select(x => new { x.Name, K = 1 }))),
+        ["missing and null intersect"] = s => S(s.Others.Where(x => x.Id == 4).Select(x => new { x.Name }).Intersect(s.Rows.Select(x => new { x.Name }))),
+        ["missing and null except"] = s => S(s.Rows.Select(x => new { x.Name }).Except(s.Others.Where(x => x.Id == 4).Select(x => new { x.Name }))),
+        ["record plain"] = s => S(s.Rows.Select(x => new Rec(x.Id, x.Name!)).Concat(s.Others.Select(x => new Rec(x.Id, x.Name!)))),
+        ["record union"] = s => S(s.Rows.Select(x => new Rec(x.Value, "a")).Union(s.Others.Select(x => new Rec(x.Value, "a")))),
+        ["record distinct"] = s => S(s.Rows.Select(x => new Rec(x.Value, "a")).Distinct().Union(s.Others.Select(x => new Rec(x.Value, "b")))),
+        ["record constants"] = s => S(s.Rows.Select(x => new Rec(1, "a")).Concat(s.Others.Select(x => new Rec(x.Value, "b")))),
+        ["constant sbyte"] = s => { sbyte v = -5; return S(s.Rows.Select(x => new { x.Id, V = v }).Union(s.Others.Select(x => new { x.Id, V = v }))); },
+        ["constant ushort"] = s => { ushort v = 65535; return S(s.Rows.Select(x => new { x.Id, V = v }).Union(s.Others.Select(x => new { x.Id, V = v }))); },
+        ["constant byte enum"] = s => { var v = BE.B; return S(s.Rows.Select(x => new { x.Id, V = v }).Union(s.Others.Select(x => new { x.Id, V = BE.A }))); },
+        ["constant long enum"] = s => { var v = LE.Big; return S(s.Rows.Select(x => new { x.Id, V = v }).Union(s.Others.Select(x => new { x.Id, V = LE.One }))); },
+        ["constant nan"] = s => { var v = double.NaN; return S(s.Rows.Select(x => new { x.Id, V = v }).Union(s.Others.Select(x => new { x.Id, V = v }))); },
+        ["constant int beside long"] = s => { var v = 3L; return S(s.Rows.Select(x => new { x.Id, V = v }).Union(s.Others.Select(x => new { x.Id, V = (long)x.Value }))); },
+        ["constant int const beside long col"] = s => {  return S(s.Rows.Select(x => new { x.Id, V = 1L }).Union(s.Others.Select(x => new { x.Id, V = (long)x.Id }))); },
+        ["constant nullable int const"] = s => { int? v = 3; return S(s.Rows.Select(x => new { x.Id, V = v }).Union(s.Others.Select(x => new { x.Id, V = x.Opt }))); },
+        ["constant nullable enum"] = s => { Kind? v = Kind.High; return S(s.Rows.Select(x => new { x.Id, V = v }).Union(s.Others.Select(x => new { x.Id, V = (Kind?)null }))); },
+        ["constant dollar"] = s => { var v = "$$ROOT"; return S(s.Rows.Select(x => new { x.Id, V = v }).Union(s.Others.Select(x => new { x.Id, V = x.Name! }))); },
+        ["constant float beside"] = s => { var v = 0.1f; return S(s.Rows.Select(x => new { x.Id, V = v }).Union(s.Others.Select(x => new { x.Id, V = v }))); },
+        ["constant decimal scale"] = s => { var v = 1.50m; return S(s.Rows.Select(x => new { x.Id, V = v }).Union(s.Others.Select(x => new { x.Id, V = 1.5m }))); },
+        ["constant enum beside prop"] = s => { var v = Kind.Low; return S(s.Rows.Select(x => new { x.Id, V = v }).Union(s.Others.Select(x => new { x.Id, V = v }))); },
+        ["constant char beside char"] = s => { var v = (char)0; return S(s.Rows.Select(x => new { x.Id, V = v }).Union(s.Others.Select(x => new { x.Id, V = 'y' }))); },
+        ["constant record"] = s => S(s.Rows.Select(x => new Rec(x.Id, "a")).Concat(s.Others.Select(x => new Rec(x.Id, "b")))),
+        ["constant row independent"] = s => { var t = "ab"; return S(s.Rows.Select(x => new { x.Id, L = t.Length, U = t.ToUpper() }).Concat(s.Others.Select(x => new { x.Id, L = x.Value, U = x.Name! }))); },
+        ["joined where const"] = s => S(s.Rows.Where(x => x.Ref != null).Select(x => new { x.Ref!.Num, K = 1 }).Where(x => x.K == 1)),
+        ["joined where const false"] = s => S(s.Rows.Where(x => x.Ref != null).Select(x => new { x.Ref!.Num, K = 1 }).Where(x => x.K == 2)),
+        ["joined order const"] = s => S(s.Rows.Where(x => x.Ref != null).Select(x => new { x.Id, x.Ref!.Num, K = 1 }).OrderBy(x => x.K).ThenBy(x => x.Id), false),
+        ["joined group const"] = s => S(s.Rows.Where(x => x.Ref != null).Select(x => new { x.Ref!.Num, K = 1 }).GroupBy(x => x.K).Select(g => new { g.Key, C = g.Count() })),
+        ["joined sum const"] = s => "" + s.Rows.Where(x => x.Ref != null).Select(x => new { x.Ref!.Num, K = 3 }).Sum(x => x.K),
+        ["joined select const"] = s => S(s.Rows.Where(x => x.Ref != null).Select(x => new { x.Ref!.Num, K = 3 }).Select(x => new { x.K, x.Num })),
+        ["joined any const"] = s => "" + s.Rows.Where(x => x.Ref != null).Select(x => new { x.Ref!.Num, K = 3 }).Any(x => x.K == 4),
+        ["joined distinct count"] = s => "" + s.Rows.Where(x => x.Ref != null).Select(x => new { x.Ref!.Num, K = 3 }).Distinct().Count(),
+        ["joined tag distinct"] = s => S(s.Rows.Where(x => x.Ref != null).Select(x => new { x.Ref!.Num, K = "r", D = Date }).Distinct()),
+        ["joined tag ordered"] = s => S(s.Rows.Where(x => x.Ref != null).Select(x => new { x.Id, x.Ref!.Label, K = "r" }).OrderByDescending(x => x.Id).Take(1), false),
+        ["joined member after a tag"] = s => S(s.Rows.Where(x => x.Ref != null && x.Ref.Num == 10).Select(x => new { K = 1, M = 2, x.Ref!.Num }).Except(s.Others.Select(x => new { K = 1, M = 2, Num = x.Value }))),
+        ["chain const"] = s => S(s.Rows.Select(x => 1)
+            .Concat(s.Others.Select(x => x.Value))
+            .Concat(s.Rows.Select(x => x.Id))),
+        ["orderby two concat page"] = s => S(s.Rows.Select(x => new { x.Id, T = 1 })
+            .Concat(s.Others.Select(x => new { x.Id, T = 2 })).OrderBy(x => x.T).ThenBy(x => x.Id).Skip(2).Take(3), false),
+        ["constant leaf"] = s => S(s.Rows.Select(x => new { x.Id, K = "a" })
+            .Concat(s.Others.Select(x => new { x.Id, K = "b" })).Where(x => x.K == "b")),
         ["where int"] = s => S(s.Rows.Select(x => new { x.Name, x.Value })
             .Union(s.Others.Select(x => new { x.Name, x.Value })).Where(x => x.Value > 2)),
         ["where concat"] = s => S(s.Rows.Select(x => new { x.Name, x.Value })
@@ -362,6 +447,30 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
     // These have no translation yet.
     private static readonly Dictionary<string, Func<ISource, string>> Refused = new()
     {
+        ["only constants of a join, counted"] = s => "" + s.Rows.Where(x => x.Ref != null && x.Ref.Num == 10).Select(x => new { K = 1 }).Distinct().Count(),
+        ["only constants of a join, distinct"] = s => S(s.Rows.Where(x => x.Ref != null && x.Ref.Num == 10).Select(x => new { K = 1 }).Distinct().Concat(s.Others.Select(x => new { K = x.Value }))),
+        ["only constants of a join"] = s => S(s.Rows.Where(x => x.Ref != null && x.Ref.Num == 10).Select(x => new { K = 1 }).Concat(s.Others.Select(x => new { K = x.Value }))),
+        ["characters after constant characters"] = s => S(s.Rows.Select(x => 'x').Concat(s.Others.Select(x => 'a')).Union(s.Rows.Select(x => x.Code.FirstOrDefault()))),
+        ["characters before constant characters"] = s => S(s.Rows.Select(x => x.Code.FirstOrDefault()).Union(s.Rows.Select(x => 'x').Concat(s.Others.Select(x => 'a')))),
+        ["joined constant named like another member but for case"] = s => S(s.Rows.Where(x => x.Ref != null).Select(x => new { k = "r", K = x.Ref!.Label }).Concat(s.Others.GroupBy(x => x.Name).Select(g => new { k = "o", K = g.Key }))),
+        ["grouped constant date"] = s => { var d = Date; return S(s.Rows.GroupBy(x => x.Value).Select(g => new { D = d, C = g.Count() }).Concat(s.Others.Select(x => new { D = d, C = x.Value })).AsEnumerable().Select(x => x.D.Kind + ":" + x.C)); },
+        ["joined array of each row, distinct"] = s => "" + s.Rows.Where(x => x.Ref != null).Select(x => new { x.Ref!.Num, A = new[] { 1 } }).Distinct().Count(),
+        ["constant enum of uint beside a column"] = s => S(s.Rows.Select(x => new { K = UE.Big }).Union(s.Rows.Select(x => new { K = x.U }))),
+        ["filter on a member of a record"] = s => S(s.Rows.Select(x => new Rec(x.Value, "a")).Concat(s.Others.Select(x => new Rec(x.Value, "b"))).Where(x => x.B == "b")),
+        ["constant ulong"] = s => { ulong v = ulong.MaxValue; return S(s.Rows.Select(x => new { x.Id, V = v }).Union(s.Others.Select(x => new { x.Id, V = v }))); },
+        ["constant enum of uint"] = s => { var v = UE.Big; return S(s.Rows.Select(x => new { x.Id, V = v }).Union(s.Others.Select(x => new { x.Id, V = UE.One }))); },
+        ["constant object"] = s => { object v = 5; return S(s.Rows.Select(x => new { x.Id, V = v }).Union(s.Others.Select(x => new { x.Id, V = (object)x.Value }))); },
+        ["constant date only"] = s => { var v = new DateOnly(2024, 1, 2); return S(s.Rows.Select(x => new { x.Id, V = v }).Union(s.Others.Select(x => new { x.Id, V = v }))); },
+        ["nested constant"] = s => S(s.Rows.Select(x => new { x.Id, N = new { K = 1 } }).Concat(s.Others.Select(x => new { x.Id, N = new { K = x.Value } }))),
+        ["joined constant filtered after a distinct"] = s => S(s.Rows.Where(x => x.Ref != null).Select(x => new { x.Ref!.Num, K = 3 }).Distinct().Where(x => x.K == 4)),
+        // EF makes one parameter of a construction that reads nothing of the row.
+        ["captured object"] = s => { var k = 1; return S(s.Rows.Select(x => new { K = k }).Concat(s.Others.Select(x => new { K = x.Value }))); },
+        // A constant or captured value that the document gives back differently, or not by its type alone.
+        ["constant guid"] = s => { var g = Guid1; return S(s.Rows.Select(x => new { x.Id, G = g }).Concat(s.Rows.Select(x => new { x.Id, x.G }))); },
+        ["enum as text beside a constant"] = s => S(s.Rows.Select(x => new { x.Id, T = Kind.High }).Concat(s.Others.Select(x => new { x.Id, T = x.Text }))),
+        ["constant char and a character"] = s => { var c = 'x'; return S(s.Rows.Select(x => new { x.Id, C = c }).Concat(s.Rows.Where(x => x.Code != "").Select(x => new { x.Id, C = x.Code[0] }))); },
+        ["constant timespan"] = s => { var t = TimeSpan.FromHours(1); return S(s.Rows.Select(x => new { x.Id, T = t }).Concat(s.Others.Select(x => new { x.Id, T = t }))); },
+        ["constant date"] = s => { var d = Date; return S(s.Rows.Select(x => new { x.Id, D = d }).Concat(s.Others.Select(x => new { x.Id, D = d }))); },
         ["whole union grouped, then concat"] = db => S(db.Rows.Union(db.Rows).GroupBy(x => x.Value).Select(z => new { z.Key, N = z.Count() })
             .Concat(db.Others.Select(x => new { Key = x.Value, N = x.Id }))),
         ["concat a grouped whole union"] = db => S(db.Others.Select(x => new { Key = x.Value, N = x.Id })
@@ -421,15 +530,8 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
             .Concat(s.Others.Select(x => new Shape { V = x.Value, W = x.Name })).Where(x => x.Twice > 8)),
         ["nested"] = s => S(s.Rows.Select(x => new { x.Id, N = new { x.Value } })
             .Concat(s.Others.Select(x => new { x.Id, N = new { x.Value } })).Where(x => x.N.Value > 2)),
-        ["chain const"] = s => S(s.Rows.Select(x => 1)
-            .Concat(s.Others.Select(x => x.Value))
-            .Concat(s.Rows.Select(x => x.Id))),
         ["take groupby"] = s => S(s.Rows.Select(x => new { x.Value })
-            .Concat(s.Others.Select(x => new { x.Value })).OrderBy(x => x.Value).Take(3).GroupBy(x => x.Value).Select(z => new { z.Key, N = z.Count() })),
-        ["orderby two concat page"] = s => S(s.Rows.Select(x => new { x.Id, T = 1 })
-            .Concat(s.Others.Select(x => new { x.Id, T = 2 })).OrderBy(x => x.T).ThenBy(x => x.Id).Skip(2).Take(3), false),
-        ["constant leaf"] = s => S(s.Rows.Select(x => new { x.Id, K = "a" })
-            .Concat(s.Others.Select(x => new { x.Id, K = "b" })).Where(x => x.K == "b"))
+            .Concat(s.Others.Select(x => new { x.Value })).OrderBy(x => x.Value).Take(3).GroupBy(x => x.Value).Select(z => new { z.Key, N = z.Count() }))
     };
 
     // The rows as text, sorted unless the query orders them.
@@ -442,6 +544,10 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
     private static int AddHundred(int i) => i + 100;
 
     public enum Kind { Low, High }
+    public enum UE : uint { One = 1, Big = 4000000000 }
+    public enum BE : byte { A, B = 200 }
+    public enum LE : long { One = 1, Big = 9000000000 }
+    public record Rec(int A, string B);
 
     public class Ref
     {
@@ -470,6 +576,7 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
         public Ref? Ref { get; set; }
         public Owned? Own { get; set; }
         public string Code { get; set; } = "";
+        public UE U { get; set; } = UE.Big;
     }
 
     public class Other

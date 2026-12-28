@@ -776,7 +776,7 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     {
         // Mirror of the projected-collection-Count test with a constant leaf (`Select(i => 8)`) on source1. The combined
         // stream uses source1's shaper, which on its own embeds a bare constant leaf as a literal, so every row would read
-        // back 8. CanRebindConstantLeafToDocument rebinds that leaf to read the `$literal`-projected value per document
+        // back 8. TryFindBakedInLeaves finds that leaf, and the shaper is made to read the `$literal`-projected value per document
         // (see NativeSetOperationProjectionTests for the full matrix).
         var collection = SeedCollection(
             nameof(Constant_projected_operand_as_source1_goes_native_and_reads_each_row_from_the_document));
