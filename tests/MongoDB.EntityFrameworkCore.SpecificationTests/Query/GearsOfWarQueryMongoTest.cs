@@ -4662,8 +4662,12 @@ Weapons.{ "$group" : { "_id" : "$SynergyWithId" } }, { "$project" : { "_v" : { "
 
     public override async Task Checked_context_with_cast_does_not_fail(bool isAsync)
     {
-        // Fails: a checked cast is not translated #283
-        await SpecFails.TranslationFailedAsync(() => base.Checked_context_with_cast_does_not_fail(isAsync));
+        await base.Checked_context_with_cast_does_not_fail(isAsync);
+
+        AssertMql(
+            """
+LocustLeaders.{ "$match" : { "ThreatLevel" : { "$gte" : 5 } } }
+""");
     }
 
     public override async Task Checked_context_with_addition_does_not_fail(bool isAsync)
@@ -5344,8 +5348,12 @@ Weapons.{ "$match" : { "AmmunitionType" : { "$in" : [1] } } }
 
     public override async Task Where_equals_method_on_nullable_with_object_overload(bool async)
     {
-        // Fails: Equals(object) on a nullable value is not translated #283
-        await SpecFails.TranslationFailedAsync(() => base.Where_equals_method_on_nullable_with_object_overload(async));
+        await base.Where_equals_method_on_nullable_with_object_overload(async);
+
+        AssertMql(
+            """
+Missions.{ "$match" : { "Rating" : { "$eq" : null } } }
+""");
     }
 
     public override async Task Where_bool_column_and_Contains(bool async)
@@ -7949,16 +7957,24 @@ LocustLeaders.{ "$lookup" : { "from" : "LocustHighCommands", "localField" : "Hig
 #if EF8
     public override async Task Coalesce_operator_in_predicate(bool async)
     {
-        // Fails: ?? over a bool cast to bool? is not translated #283
-        await SpecFails.TranslationFailedAsync(() => base.Coalesce_operator_in_predicate(async));
+        await base.Coalesce_operator_in_predicate(async);
+
+        AssertMql(
+            """
+Weapons.{ "$match" : { "$expr" : { "$eq" : [{ "$ifNull" : ["$IsAutomatic", { "$literal" : false }] }, true] } } }
+""");
     }
 #endif
 
 #if EF8
     public override async Task Coalesce_operator_in_predicate_with_other_conditions(bool async)
     {
-        // Fails: ?? over a bool cast to bool? is not translated #283
-        await SpecFails.TranslationFailedAsync(() => base.Coalesce_operator_in_predicate_with_other_conditions(async));
+        await base.Coalesce_operator_in_predicate_with_other_conditions(async);
+
+        AssertMql(
+            """
+Weapons.{ "$match" : { "$and" : [{ "AmmunitionType" : { "$eq" : 1 } }, { "$expr" : { "$eq" : [{ "$ifNull" : ["$IsAutomatic", { "$literal" : false }] }, true] } }] } }
+""");
     }
 #endif
 
@@ -7969,7 +7985,7 @@ LocustLeaders.{ "$lookup" : { "from" : "LocustHighCommands", "localField" : "Hig
 
         AssertMql(
             """
-Weapons.
+Weapons.{ "$project" : { "_v" : { "$and" : [{ "$eq" : ["$AmmunitionType", 1] }, { "$eq" : [{ "$ifNull" : ["$IsAutomatic", { "$literal" : false }] }, true] }] }, "_id" : 0 } }
 """);
     }
 #endif

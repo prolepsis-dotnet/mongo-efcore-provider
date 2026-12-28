@@ -202,6 +202,95 @@ public class ComplexTypeCoverageTests(TemporaryDatabaseFixture database) : IClas
         public GeoPoint? Pin { get; set; }
     }
 
+    public struct Box
+    {
+        public Price Inner { get; set; }
+        public int Direct { get; set; }
+    }
+
+    public class Crate
+    {
+        public Price Inner { get; set; }
+        public int Direct { get; set; }
+    }
+
+    public struct Price
+    {
+        public int Cents { get; set; }
+    }
+
+    public class BoxHolder
+    {
+        public ObjectId Id { get; set; }
+        public string Name { get; set; } = null!;
+        public Box? Box { get; set; }
+        public Crate? Crate { get; set; }
+        public Shell? Shell { get; set; }
+    }
+
+    public class Shell
+    {
+        public int Direct { get; set; }
+    }
+
+    [Fact]
+    public void Values_under_an_optional_complex_property_are_read_as_mapped()
+    {
+        var collection = database.NewCollection<BoxHolder>(Unique(nameof(Values_under_an_optional_complex_property_are_read_as_mapped)));
+        void Configure(ModelBuilder mb)
+        {
+            var box = mb.Entity<BoxHolder>().ComplexProperty(h => h.Box);
+            box.ComplexProperty<Price>(nameof(Box.Inner)).Property(x => x.Cents).HasConversion(v => v + 100, v => v - 100);
+            box.Property<int>(nameof(Box.Direct)).HasConversion(v => v + 100, v => v - 100);
+            var crate = mb.Entity<BoxHolder>().ComplexProperty(h => h.Crate);
+            crate.ComplexProperty<Price>(nameof(Crate.Inner)).Property(x => x.Cents).HasConversion(v => v + 100, v => v - 100);
+            crate.Property<int>(nameof(Crate.Direct)).HasConversion(v => v + 100, v => v - 100);
+            mb.Entity<BoxHolder>().OwnsOne(h => h.Shell).Property(s => s.Direct).HasConversion(v => v + 100, v => v - 100);
+        }
+
+        using (var db = Context(collection, MongoQueryProvider.NativeOnly, Configure))
+        {
+            var inner = new Price { Cents = 5 };
+            db.Entities.Add(new BoxHolder { Name = "full", Box = new Box { Direct = 6, Inner = inner }, Crate = new Crate { Direct = 6, Inner = inner }, Shell = new Shell { Direct = 6 } });
+            db.Entities.Add(new BoxHolder { Name = "none" });
+            db.SaveChanges();
+        }
+
+        Assert.Equal(105, Raw(collection).Find(new BsonDocument("Name", "full")).Single()["Box"]["Inner"]["Cents"].AsInt32);
+
+        using (var db = Context(collection, MongoQueryProvider.NativeOnly, Configure, QueryTrackingBehavior.NoTracking))
+        {
+            var full = db.Entities.Where(h => h.Name == "full");
+            Assert.Equal(5, full.Select(h => h.Box!.Value.Inner).ToList().Single().Cents);
+            Assert.Equal(5, full.Select(h => new { P = h.Box!.Value.Inner }).ToList().Single().P.Cents);
+            Assert.Equal(5, full.Select(h => h.Box!.Value.Inner.Cents).ToList().Single());
+            Assert.Equal(6, full.Select(h => h.Box!.Value.Direct).ToList().Single());
+            Assert.Equal((5, 6), full.Select(h => new { I = h.Box!.Value.Inner.Cents, D = h.Box!.Value.Direct }).AsEnumerable().Select(x => (x.I, x.D)).Single());
+            Assert.Equal(6, full.Select(h => (int?)h.Box!.Value.Direct).ToList().Single());
+
+            Assert.Equal(5, full.Select(h => h.Crate!.Inner.Cents).ToList().Single());
+            Assert.Equal(6, full.Select(h => h.Crate!.Direct).ToList().Single());
+            Assert.Equal((5, 6), full.Select(h => new { I = h.Crate!.Inner.Cents, D = h.Crate!.Direct }).AsEnumerable().Select(x => (x.I, x.D)).Single());
+
+            Assert.Equal(["full"], db.Entities.Where(h => h.Box!.Value.Direct == 6).Select(h => h.Name).ToList());
+
+            var none = db.Entities.Where(h => h.Name == "none");
+            Assert.Throws<InvalidOperationException>(() => none.Select(h => h.Box!.Value.Direct).ToList());
+            Assert.Throws<InvalidOperationException>(() => none.Select(h => h.Crate!.Direct).ToList());
+            Assert.Null(none.Select(h => (int?)h.Box!.Value.Direct).ToList().Single());
+            Assert.Null(none.Select(h => (int?)h.Box!.Value.Inner.Cents).ToList().Single());
+            Assert.Null(none.Select(h => (int?)h.Crate!.Direct).ToList().Single());
+            Assert.Null(none.Select(h => (int?)h.Crate!.Inner.Cents).ToList().Single());
+            Assert.Null(none.Select(h => (int?)(h.Crate!.Direct + 1)).ToList().Single());
+            Assert.Null(none.Select(h => (int?)h.Shell!.Direct).ToList().Single());
+            Assert.Null(none.Select(h => new { h.Name, D = (int?)h.Crate!.Direct }).ToList().Single().D);
+
+            Assert.Equal(6, full.Select(h => (int?)h.Crate!.Direct).ToList().Single());
+            Assert.Equal(7, full.Select(h => (int?)(h.Crate!.Direct + 1)).ToList().Single());
+            Assert.Equal(6, full.Select(h => (int?)h.Shell!.Direct).ToList().Single());
+        }
+    }
+
     private static void ConfigurePinHolder(ModelBuilder mb) => mb.Entity<PinHolder>().ComplexProperty(h => h.Pin);
 
     [Fact]
@@ -249,6 +338,10 @@ public class ComplexTypeCoverageTests(TemporaryDatabaseFixture database) : IClas
             Assert.Null(db.Entities.Single().Pin);
             Assert.Equal(["<null>"], db.Entities.Select(h => h.Pin).ToList().Select(Format).ToList());
             Assert.Equal(["p"], db.Entities.Where(h => h.Pin == null).Select(h => h.Name).ToList());
+            // There is no Lat, and its type has no null.
+            Assert.Throws<InvalidOperationException>(() => db.Entities.Select(h => h.Pin!.Value.Lat).ToList());
+            Assert.Equal([null], db.Entities.Select(h => (double?)h.Pin!.Value.Lat).ToList());
+            Assert.Empty(db.Entities.Where(h => h.Pin!.Value.Lat < 5).ToList());
         }
 
         // The stored value is set again, then removed with a bulk update.

@@ -186,14 +186,12 @@ public class ConvertToProviderTypesMongoTest(ConvertToProviderTypesMongoTest.Con
 
 #if (EF10 || EF11) || EF9
 #if !EF11
-    // Fails: Query over converted property fails binding ValueConverterSerializer EF-X303
     public override Task Can_query_using_any_data_type_nullable_shadow()
-        => SpecFails.Async<global::System.ArgumentException>(() => base.Can_query_using_any_data_type_nullable_shadow(), "Expression of type 'MongoDB.EntityFrameworkCore.Serializers.ValueConve");
+        => base.Can_query_using_any_data_type_nullable_shadow();
 #endif
 #elif EF8
-    // Fails: Query over converted property fails binding ValueConverterSerializer EF-X303
     public override void Can_query_using_any_data_type_nullable_shadow()
-        => SpecFails.Sync<global::System.ArgumentException>(() => base.Can_query_using_any_data_type_nullable_shadow(), "Expression of type 'MongoDB.EntityFrameworkCore.Serializers.ValueConve");
+        => base.Can_query_using_any_data_type_nullable_shadow();
 #endif
 
 #if (EF10 || EF11) || EF9
@@ -208,14 +206,12 @@ public class ConvertToProviderTypesMongoTest(ConvertToProviderTypesMongoTest.Con
 
 #if (EF10 || EF11) || EF9
 #if !EF11
-    // Fails: Query over converted property fails binding ValueConverterSerializer EF-X303
     public override Task Can_query_using_any_nullable_data_type()
-        => SpecFails.Async<global::System.ArgumentException>(() => base.Can_query_using_any_nullable_data_type(), "Expression of type 'MongoDB.EntityFrameworkCore.Serializers.ValueConve");
+        => base.Can_query_using_any_nullable_data_type();
 #endif
 #elif EF8
-    // Fails: Query over converted property fails binding ValueConverterSerializer EF-X303
     public override void Can_query_using_any_nullable_data_type()
-        => SpecFails.Sync<global::System.ArgumentException>(() => base.Can_query_using_any_nullable_data_type(), "Expression of type 'MongoDB.EntityFrameworkCore.Serializers.ValueConve");
+        => base.Can_query_using_any_nullable_data_type();
 #endif
 
 #if (EF10 || EF11) || EF9

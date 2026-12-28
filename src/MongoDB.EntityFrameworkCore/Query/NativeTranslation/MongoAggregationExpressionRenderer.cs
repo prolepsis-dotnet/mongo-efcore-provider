@@ -113,7 +113,7 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoConditionalExpression conditional
                 => new BsonDocument("$cond", new BsonDocument
                 {
-                    { "if", RenderConditionTest(conditional.Test, placeholders, elementVariable) },
+                    { "if", RenderBoolean(conditional.Test, placeholders, elementVariable) },
                     { "then", RenderBranch(conditional.IfTrue, placeholders, elementVariable) },
                     { "else", RenderBranch(conditional.IfFalse, placeholders, elementVariable) }
                 }),
@@ -203,10 +203,6 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoArrayAnyExpression any => CanRenderArrayAny(any),
             MongoNumericTypeBracketExpression => true,
             MongoConstantExpression or MongoParameterExpression => true,
-            // $and/$or test a bare operand by truthiness, so a value-converted bool field would render but answer
-            // wrong (see CanRenderLogicalOperand).
-            MongoBinaryExpression { Operator: MongoBinaryOperator.AndAlso or MongoBinaryOperator.OrElse } logical
-                => CanRenderLogicalOperand(logical.Left) && CanRenderLogicalOperand(logical.Right),
             MongoBinaryExpression binary
                 => IsRenderableOperator(binary.Operator) && CanRender(binary.Left) && CanRender(binary.Right),
             MongoSizeExpression => true,
@@ -225,7 +221,7 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoConvertExpression convert
                 => MongoConvertExpression.ToOperatorFor(convert.Type) is not null && CanRender(convert.Operand),
             MongoConditionalExpression conditional
-                => CanRender(conditional.Test) && !IsUnsafeConditionTest(conditional.Test) && CanRender(conditional.IfTrue) && CanRender(conditional.IfFalse),
+                => CanRender(conditional.Test) && !YieldsConvertedBool(conditional.Test) && CanRender(conditional.IfTrue) && CanRender(conditional.IfFalse),
             MongoCoalesceExpression coalesce => CanRender(coalesce.Left) && CanRender(coalesce.Right),
             MongoDateTimeOffsetLocalExpression local => CanRender(local.Operand),
             MongoClockExpression => true,
@@ -262,18 +258,6 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoTupleExpression tuple => tuple.Elements.All(CanRender),
             MongoDocumentConstructionExpression construction => construction.Members.All(m => CanRender(m.Value)),
             _ => false
-        };
-
-    // $and/$or truthiness-test a bare stored operand, so a bare field operand must be default-serialized
-    // (mirrors the Not arm and RenderUnary).
-    private static bool CanRenderLogicalOperand(MongoExpression node)
-        => node switch
-        {
-            MongoFieldExpression or MongoOuterFieldExpression
-                => !MongoExpressionTranslator.IsUnsafeTruthinessRoot(node, out _),
-            MongoBinaryExpression { Operator: MongoBinaryOperator.AndAlso or MongoBinaryOperator.OrElse } nested
-                => CanRenderLogicalOperand(nested.Left) && CanRenderLogicalOperand(nested.Right),
-            _ => CanRender(node)
         };
 
     // Must match RenderBinary's switch (currently every MongoBinaryOperator); re-check when either changes.
@@ -688,18 +672,13 @@ internal static partial class MongoAggregationExpressionRenderer
     {
         var variable = NestedElementVariable(elementVariable);
 
-        // $filter's cond is truthiness-tested, and a bare-field predicate bypasses the AndAlso/OrElse/Not guards.
-        // Checked at render time: a translate-time decline would hard-fail in every mode, whereas this throw is
-        // caught by TryBuildPipeline as a driver-LINQ fallback.
-        CheckBooleanRootSerialization(node.ElementPredicate);
-
         return new BsonDocument("$size",
             new BsonDocument("$filter", new BsonDocument
             {
                 // $filter over a missing or null array is a server error.
                 { "input", IfNull(FieldRef(node.ArrayPath, elementVariable), new BsonArray()) },
                 { "as", variable },
-                { "cond", Render(node.ElementPredicate, placeholders, variable) }
+                { "cond", RenderBoolean(node.ElementPredicate, placeholders, variable) }
             }));
     }
 
@@ -774,16 +753,13 @@ internal static partial class MongoAggregationExpressionRenderer
     {
         var variable = NestedElementVariable(elementVariable);
 
-        // $anyElementTrue/$allElementsTrue truthiness-test each "in" result, and a bare-field predicate passes
-        // CanRender unchecked, so a value-converted bool (stored as "False", truthy) would answer wrong. Guard here.
-        CheckBooleanRootSerialization(node.ElementPredicate);
 
         var map = new BsonDocument("$map", new BsonDocument
         {
             // $map over a missing or null array is a server error; [] gives false/true, matching LINQ Any/All.
             { "input", IfNull(Render(node.ArrayPath, placeholders, elementVariable), new BsonArray()) },
             { "as", variable },
-            { "in", Render(node.ElementPredicate, placeholders, variable) }
+            { "in", RenderBoolean(node.ElementPredicate, placeholders, variable) }
         });
 
         var op = node.Kind == MongoExpressionTranslator.MongoQuantifierKind.All ? "$allElementsTrue" : "$anyElementTrue";
@@ -903,8 +879,8 @@ internal static partial class MongoAggregationExpressionRenderer
         return placeholders.CreateRegexPlaceholder(parameter.Name, kind, options);
     }
 
-    // True iff start >= 0 and indexOfCP(field, term, start) == start, where start = strLenCP(field) - strLenCP(term),
-    // bound once via $let as the driver's CreateAst does.
+    // True iff start >= 0 and the text from start is the term, where start = strLenCP(field) - strLenCP(term), bound once via $let.
+    // $indexOfCP doesn't find an empty term at the end of the text, where every text ends with it.
     private static BsonValue RenderEndsWithAsExpr(BsonValue field, BsonValue term)
     {
         var start = new BsonDocument("$subtract", new BsonArray
@@ -918,8 +894,11 @@ internal static partial class MongoAggregationExpressionRenderer
             new BsonDocument("$gte", new BsonArray { "$$start", 0 }),
             new BsonDocument("$eq", new BsonArray
             {
-                new BsonDocument("$indexOfCP", new BsonArray { field, term, "$$start" }),
-                "$$start"
+                new BsonDocument("$substrCP", new BsonArray
+                {
+                    field, new BsonDocument("$max", new BsonArray { "$$start", 0 }), new BsonDocument("$strLenCP", term)
+                }),
+                term
             })
         });
 
@@ -930,43 +909,21 @@ internal static partial class MongoAggregationExpressionRenderer
         });
     }
 
-    // Throws if node is a bare non-default-serialized bool (e.g. stored as "True"/"False", both truthy) in a position
-    // that tests it by truthiness.
-    private static void ThrowIfUnsafeTruthinessRoot(MongoExpression node, string position, string reason)
-    {
-        if (MongoExpressionTranslator.IsUnsafeTruthinessRoot(node, out var property))
-        {
-            throw new NativeTranslationNotSupportedException(
-                $"Cannot render '{property.Name}' as {position}: it does not use default BSON serialization, and "
-                + $"{reason}, which would answer the wrong boolean.");
-        }
-    }
+    // A value that the server tests by truthiness ($and/$or, $filter, $map under $anyElementTrue, $cond). A converted bool can't be ("N" is
+    // truthy), so it is compared with what is stored for true.
+    private static BsonValue RenderBoolean(MongoExpression node, PlaceholderTable placeholders, string? elementVariable)
+        => YieldsConvertedBool(node)
+            ? throw new NativeTranslationNotSupportedException(
+                "Cannot render a condition that yields the stored value of a converted bool: it does not use default BSON "
+                + "serialization, and a condition is evaluated by truthiness, which would answer the wrong boolean.")
+            : Render(MongoExpressionTranslator.AsBoolean(node), placeholders, elementVariable);
 
-    // For positions that truthiness-test a whole sub-expression ($filter cond, quantifier $map "in"). A bare-field
-    // root reaches neither RenderBinary nor RenderUnary, so these callers must invoke it; nested AndAlso/OrElse/Not
-    // re-check their own operands.
-    private static void CheckBooleanRootSerialization(MongoExpression node)
-        => ThrowIfUnsafeTruthinessRoot(node, "a bare boolean predicate root", "this position is evaluated by truthiness");
+    // `(x.NFlag ?? false) ? a : b`: a coalesce one of whose sides is a converted bool yields its stored value.
+    private static bool YieldsConvertedBool(MongoExpression node)
+        => node is MongoCoalesceExpression coalesce && (IsConvertedBool(coalesce.Left) || IsConvertedBool(coalesce.Right));
 
-    // A bare converted bool, or a coalesce one of whose sides is (`(x.NFlag ?? false) ? a : b` yields the stored value).
-    private static bool IsUnsafeConditionTest(MongoExpression test)
-        => MongoExpressionTranslator.IsUnsafeTruthinessRoot(test, out _)
-           || (test is MongoCoalesceExpression coalesce
-               && (IsUnsafeConditionTest(coalesce.Left) || IsUnsafeConditionTest(coalesce.Right)));
-
-    // A $cond tests its condition by truthiness: a converted bool (stored "True"/"False", both truthy) takes the wrong branch (EF-466).
-    private static BsonValue RenderConditionTest(MongoExpression test, PlaceholderTable placeholders, string? elementVariable)
-    {
-        ThrowIfUnsafeTruthinessRoot(test, "a conditional test", "a conditional is evaluated by truthiness");
-        if (IsUnsafeConditionTest(test))
-        {
-            throw new NativeTranslationNotSupportedException(
-                "Cannot render a conditional test that yields the stored value of a converted bool: it does not use default BSON "
-                + "serialization, and a conditional is evaluated by truthiness, which would answer the wrong boolean.");
-        }
-
-        return Render(test, placeholders, elementVariable);
-    }
+    private static bool IsConvertedBool(MongoExpression node)
+        => MongoExpressionTranslator.IsUnsafeTruthinessRoot(node, out _) || YieldsConvertedBool(node);
 
     // { $in: [needle, haystack] }; negation wraps in $not (the query dialect has $nin, this one doesn't).
     private static BsonValue RenderIn(MongoInExpression inExpr, PlaceholderTable placeholders, string? elementVariable)
@@ -1041,11 +998,12 @@ internal static partial class MongoAggregationExpressionRenderer
 
     private static BsonValue RenderBinary(MongoBinaryExpression binary, PlaceholderTable placeholders, string? elementVariable)
     {
-        // Render-time counterpart of CanRenderLogicalOperand, for callers that skip CanRender (the filtered-count path).
         if (binary.Operator is MongoBinaryOperator.AndAlso or MongoBinaryOperator.OrElse)
         {
-            CheckLogicalOperandSerialization(binary.Left);
-            CheckLogicalOperandSerialization(binary.Right);
+            return new BsonDocument(binary.Operator == MongoBinaryOperator.AndAlso ? "$and" : "$or", new BsonArray
+            {
+                RenderBoolean(binary.Left, placeholders, elementVariable), RenderBoolean(binary.Right, placeholders, elementVariable)
+            });
         }
 
         // C# integer division truncates; $divide yields a double. Without $trunc an integral member fails to
@@ -1068,8 +1026,6 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoBinaryOperator.LessThanOrEqual => "$lte",
             MongoBinaryOperator.GreaterThan => "$gt",
             MongoBinaryOperator.GreaterThanOrEqual => "$gte",
-            MongoBinaryOperator.AndAlso => "$and",
-            MongoBinaryOperator.OrElse => "$or",
             MongoBinaryOperator.Add => "$add",
             MongoBinaryOperator.Subtract => "$subtract",
             MongoBinaryOperator.Multiply => "$multiply",
@@ -1648,10 +1604,6 @@ internal static partial class MongoAggregationExpressionRenderer
 
     private static bool IsNullableClrType(Type type)
         => !type.IsValueType || Nullable.GetUnderlyingType(type) is not null;
-
-    private static void CheckLogicalOperandSerialization(MongoExpression operand)
-        => ThrowIfUnsafeTruthinessRoot(
-            operand, "a bare logical (&&/||) operand", "$and/$or evaluate operands by truthiness");
 }
 
 /// <summary>

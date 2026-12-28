@@ -39,13 +39,12 @@ internal static partial class MongoAggregationExpressionRenderer
 
             case MongoArrayOperation.Filter:
             {
-                CheckBooleanRootSerialization(array.Argument!);
                 var variable = NestedElementVariable(elementVariable);
                 return new BsonDocument("$filter", new BsonDocument
                 {
                     { "input", RenderArray(array.Source!, placeholders, elementVariable) },
                     { "as", variable },
-                    { "cond", Render(array.Argument!, placeholders, variable) }
+                    { "cond", RenderBoolean(array.Argument!, placeholders, variable) }
                 });
             }
 
@@ -102,6 +101,23 @@ internal static partial class MongoAggregationExpressionRenderer
             case MongoArrayOperation.Take:
                 return RenderTake(array, placeholders, elementVariable);
 
+            case MongoArrayOperation.TakeWhile or MongoArrayOperation.SkipWhile:
+                return RenderWhile(array, placeholders, elementVariable);
+
+            case MongoArrayOperation.DefaultIfEmpty:
+                return new BsonDocument("$let", new BsonDocument
+                {
+                    { "vars", new BsonDocument("items", RenderArray(array.Source!, placeholders, elementVariable)) },
+                    {
+                        "in", new BsonDocument("$cond", new BsonDocument
+                        {
+                            { "if", new BsonDocument("$eq", new BsonArray { "$$items", new BsonArray() }) },
+                            { "then", RenderArray(array.Second!, placeholders, elementVariable) },
+                            { "else", "$$items" }
+                        })
+                    }
+                });
+
             default:
                 throw new NativeTranslationNotSupportedException($"Unhandled {nameof(MongoArrayOperation)} '{array.Operation}'.");
         }
@@ -155,6 +171,44 @@ internal static partial class MongoAggregationExpressionRenderer
         });
     }
 
+    // $filter keeps the elements it wants wherever they are, so the array is cut at the first element the predicate isn't true for.
+    private static BsonValue RenderWhile(MongoArrayExpression array, PlaceholderTable placeholders, string? elementVariable)
+    {
+        var variable = NestedElementVariable(elementVariable);
+        var firstOther = new BsonDocument("$indexOfArray", new BsonArray
+        {
+            new BsonDocument("$map", new BsonDocument
+            {
+                { "input", "$$items" },
+                { "as", variable },
+                { "in", new BsonDocument("$not", new BsonArray { RenderBoolean(array.Argument!, placeholders, variable) }) }
+            }),
+            true
+        });
+
+        // $slice accepts a count of zero only without a position.
+        var isTake = array.Operation == MongoArrayOperation.TakeWhile;
+        BsonValue allHold = isTake ? "$$items" : new BsonArray();
+        var cut = new BsonDocument("$slice", isTake ? new BsonArray { "$$items", "$$first" } : new BsonArray { "$$items", "$$first", int.MaxValue });
+
+        return new BsonDocument("$let", new BsonDocument
+        {
+            { "vars", new BsonDocument("items", RenderArray(array.Source!, placeholders, elementVariable)) },
+            {
+                "in", new BsonDocument("$let", new BsonDocument
+                {
+                    { "vars", new BsonDocument("first", firstOther) },
+                    {
+                        "in", new BsonDocument("$cond", new BsonDocument
+                        {
+                            { "if", new BsonDocument("$lt", new BsonArray { "$$first", 0 }) }, { "then", allHold }, { "else", cut }
+                        })
+                    }
+                })
+            }
+        });
+    }
+
     private static BsonValue RenderArrayItem(MongoArrayItemExpression item, PlaceholderTable placeholders, string? elementVariable)
         => IfNull(
             RenderItemOrMissing(item, placeholders, elementVariable),
@@ -205,13 +259,12 @@ internal static partial class MongoAggregationExpressionRenderer
             return NotIf(any.Negated, new BsonDocument("$in", new BsonArray { value, array }));
         }
 
-        CheckBooleanRootSerialization(any.Predicate!);
         var variable = NestedElementVariable(elementVariable);
         return NotIf(any.Negated, new BsonDocument("$anyElementTrue", new BsonDocument("$map", new BsonDocument
         {
             { "input", array },
             { "as", variable },
-            { "in", Render(any.Predicate!, placeholders, variable) }
+            { "in", RenderBoolean(any.Predicate!, placeholders, variable) }
         })));
     }
 
@@ -220,12 +273,10 @@ internal static partial class MongoAggregationExpressionRenderer
            && (array.Source is null || CanRenderArray(array.Source))
            && (array.Second is null || CanRenderArray(array.Second))
            && (array.Items is null || array.Items.All(CanRender))
-           && (array.Argument is null || CanRender(array.Argument))
-           && !(array.Operation == MongoArrayOperation.Filter && MongoExpressionTranslator.IsUnsafeTruthinessRoot(array.Argument!, out _));
+           && (array.Argument is null || CanRender(array.Argument));
 
     private static bool CanRenderArrayAny(MongoArrayAnyExpression any)
         => CanRenderArray(any.Array)
            && (any.Item is null || CanRender(any.Item))
-           && (any.Predicate is null
-               || (CanRender(any.Predicate) && !MongoExpressionTranslator.IsUnsafeTruthinessRoot(any.Predicate, out _)));
+           && (any.Predicate is null || CanRender(any.Predicate));
 }

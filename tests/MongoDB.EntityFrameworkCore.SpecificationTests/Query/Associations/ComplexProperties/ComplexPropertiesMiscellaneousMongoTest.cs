@@ -78,7 +78,7 @@ ValueRootEntity.?
         await base.Where_property_on_nullable_value_type_Value();
 
         AssertMql(
-            """
+"""
 ValueRootEntity.?
 """);
     }

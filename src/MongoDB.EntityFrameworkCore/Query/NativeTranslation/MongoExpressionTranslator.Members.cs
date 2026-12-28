@@ -639,6 +639,7 @@ internal sealed partial class MongoExpressionTranslator
         while (current.TryGetMemberOrEFProperty(out var inner, out var name))
         {
             hopNames.Add(name);
+            // `x.Pin.Value.Lat`: an optional struct's members are those of its stored value.
             // EF.Property takes an object, so a complex value that is a struct is boxed.
             current = NativeProjectionBinder.UnwrapContainerElementBoxing(inner).RemoveNullableValue();
         }
@@ -672,6 +673,9 @@ internal sealed partial class MongoExpressionTranslator
         scopePath = joinedScope?.Path;
         return true;
     }
+
+    private static bool IsNullableValue(Expression node)
+        => node is MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: { } nullable } && nullable.Type.IsNullableValueType();
 
     /// <summary>
     /// Resolves a multi-hop chain to a dotted field path, e.g. <c>p.Address.City</c> → <c>"Address.City"</c>.

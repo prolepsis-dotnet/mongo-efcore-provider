@@ -506,8 +506,8 @@ public class ComplexTypeOptionalFilterTests(TemporaryDatabaseFixture database) :
             Assert.Throws<InvalidOperationException>(() => rows.Select(h => new { h, C = h.Class!.Cents }).ToList());
             Assert.Equal(-1, rows.Select(h => h.Class != null ? Twice(h.Class.Cents) : -1).Single());
             Assert.Null(rows.Select(h => (int?)h.Class!.Cents).Single());
-            // The client computes this one, and it could be null. What matters is that it is not 1.
-            Assert.Throws<InvalidOperationException>(() => rows.Select(h => (int?)(h.Class!.Cents + 1)).ToList());
+            Assert.Null(rows.Select(h => (int?)(h.Class!.Cents + 1)).Single());
+            Assert.Null(rows.Select(h => (int?)(h.Pin!.Value.Cents + 1)).Single());
             Assert.Null(rows.Select(h => h.Pin!.Value.Label).Single());
             Assert.Null(rows.Select(h => (int?)h.Pin!.Value.Cents).Single());
             Assert.Null(rows.Select(h => h.Pin!.Value.Score).Single());
