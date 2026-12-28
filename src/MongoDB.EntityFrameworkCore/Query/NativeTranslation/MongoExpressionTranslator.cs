@@ -752,7 +752,7 @@ internal sealed partial class MongoExpressionTranslator
         => node.NodeType == ExpressionType.OrElse
            || (node.NodeType == ExpressionType.Or && IsNonNullableBoolLogical(node));
 
-    // x.Flag.Value or (bool)x.Flag, for a Flag that is a bool?, with any number of negations.
+    // x.Flag.Value, for a Flag that is a bool?, with any number of negations. A bare x.Flag is not one: it is what !x.Flag negates, which is null for a null.
     private static bool TryGetNullableBoolRead(Expression node, [NotNullWhen(true)] out Expression? nullableBool, out bool isTrue)
     {
         isTrue = true;
@@ -762,14 +762,7 @@ internal sealed partial class MongoExpressionTranslator
             node = not.Operand;
         }
 
-        nullableBool = node switch
-        {
-            MemberExpression { Member.Name: nameof(Nullable<bool>.Value), Expression: { } receiver } => receiver,
-            UnaryExpression { NodeType: ExpressionType.Convert, Method: null, Operand: var operand } when node.Type == typeof(bool) => operand,
-            // The caller has removed the cast.
-            MemberExpression or MethodCallExpression => node,
-            _ => null
-        };
+        nullableBool = node is MemberExpression { Member.Name: nameof(Nullable<bool>.Value), Expression: { } receiver } ? receiver : null;
         return nullableBool?.Type == typeof(bool?);
     }
 

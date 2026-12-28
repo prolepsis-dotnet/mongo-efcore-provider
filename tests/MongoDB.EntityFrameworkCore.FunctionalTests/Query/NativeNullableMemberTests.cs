@@ -268,6 +268,11 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
         var items = db.Entities.AsNoTracking();
 
         Assert.Equal([1, 0, 0, 0], items.OrderBy(x => x.Title).Select(x => x.Flag!.Value ? 1 : 0).ToList());
+
+        // The flag itself has three values, and so does its negation.
+        Assert.Equal([true, null, null, false], items.OrderBy(x => x.Title).Select(x => new { V = x.Flag }).ToList().Select(x => x.V));
+        Assert.Equal([false, null, null, true], items.OrderBy(x => x.Title).Select(x => new { V = !x.Flag }).ToList().Select(x => x.V));
+        Assert.Equal([false, null, null, true], items.OrderBy(x => x.Title).Select(x => !x.Flag).ToList());
         Assert.Equal(["r1_ten", "r2_null", "r3_missing", "r4_three"], items.OrderBy(x => x.Flag!.Value ? 0 : 1).ThenBy(x => x.Title).Select(x => x.Title).ToList());
         Assert.Equal([(1, 1)], items.GroupBy(x => 1).Select(g => new { T = g.Count(x => x.Flag!.Value), F = g.Count(x => !x.Flag!.Value) })
             .ToList().Select(x => (x.T, x.F)));
