@@ -903,6 +903,8 @@ Shapers and projections:
   member, two branches of a conditional read the last value bound. The reader is strict (`refusesUnresolvedLeaves`), so a value it can't find in a document
   goes to the driver (`Native`) or is refused (`NativeOnly`). A count of a list inside a bare computed value is computed by the server, so only if the query
   runs natively (`allowSizes`).
+  Over the rows of a projected `Distinct` or a `GroupBy` with a `Select`, the shaper builds each row and evaluates the selector over it
+  (`TryEvaluateSelectOverGroupedRows`), only if the rows hold nothing but values.
 - **The mixed reader reads a computed scalar leaf whole** (`IsClientComputedLeaf`, `TryBindClientComputedLeaf`);
   operand-by-operand binding makes every operand read as the last one bound. Ambiguous member-less construction arguments
   are recorded in `AliasedConstructionMembers` and the mixed reader declines them loudly.

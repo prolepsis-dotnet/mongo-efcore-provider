@@ -32,26 +32,27 @@ public class ComplexNavigationsSharedTypeQueryMongoTest : ComplexNavigationsShar
         => TestHelpers.AssertAllMethodsOverridden(GetType());
 
 #if EF11
-    // Fails: new in the EF11 upstream package; asserts any failure until triaged. EF-X605
+    // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
     public override Task Join_on_anonymous_type_with_multiple_properties(bool async)
-        => SpecFails.ThrowsAsync(() => base.Join_on_anonymous_type_with_multiple_properties(async));
+        => SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Join_on_anonymous_type_with_multiple_properties(async), "NativeTranslationNotSupportedException");
 
+    // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
     public override Task Join_on_anonymous_type_with_single_property(bool async)
-        => SpecFails.ThrowsAsync(() => base.Join_on_anonymous_type_with_single_property(async));
+        => SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Join_on_anonymous_type_with_single_property(async), "NativeTranslationNotSupportedException");
 #endif
 
     public override async Task Join_navigation_self_ref(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Join_navigation_self_ref(async));
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Join_navigation_self_ref(async), "NativeTranslationNotSupportedException");
     }
 
 #if (EF10 || EF11)
 #if !EF11
     public override async Task Join_condition_optimizations_applied_correctly_when_anonymous_type_with_multiple_properties(bool async)
     {
-        // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Join_condition_optimizations_applied_correctly_when_anonymous_type_with_multiple_properties(async), "Unsupported cross-DbSet query");
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Join_condition_optimizations_applied_correctly_when_anonymous_type_with_multiple_properties(async), "NativeTranslationNotSupportedException");
     }
 #endif
 #endif
@@ -60,8 +61,8 @@ public class ComplexNavigationsSharedTypeQueryMongoTest : ComplexNavigationsShar
 #if !EF11
     public override async Task Join_condition_optimizations_applied_correctly_when_anonymous_type_with_single_property(bool async)
     {
-        // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Join_condition_optimizations_applied_correctly_when_anonymous_type_with_single_property(async), "Unsupported cross-DbSet query");
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Join_condition_optimizations_applied_correctly_when_anonymous_type_with_single_property(async), "NativeTranslationNotSupportedException");
     }
 #endif
 #endif
@@ -138,32 +139,32 @@ public class ComplexNavigationsSharedTypeQueryMongoTest : ComplexNavigationsShar
 
     public override async Task Project_shadow_properties1(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Project_shadow_properties1(async), "Failure");
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Project_shadow_properties1(async), "NativeTranslationNotSupportedException");
     }
 
     public override async Task Project_shadow_properties2(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Project_shadow_properties2(async), "Failure");
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Project_shadow_properties2(async), "NativeTranslationNotSupportedException");
     }
 
     public override async Task Project_shadow_properties3(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Project_shadow_properties3(async), "Failure");
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Project_shadow_properties3(async), "NativeTranslationNotSupportedException");
     }
 
     public override async Task Project_shadow_properties4(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Project_shadow_properties4(async), "Failure");
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Project_shadow_properties4(async), "NativeTranslationNotSupportedException");
     }
 
     public override async Task Project_shadow_properties9(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Project_shadow_properties9(async), "Failure");
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Project_shadow_properties9(async), "NativeTranslationNotSupportedException");
     }
 
 #if EF9 || (EF10 || EF11)
@@ -297,7 +298,7 @@ Fields.{ "$lookup" : { "from" : "MultilingualStrings", "localField" : "Placehold
     public override async Task Join_navigation_key_access_optional(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Join_navigation_key_access_optional(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Join_navigation_key_access_optional(async));
     }
 #endif
 
@@ -305,7 +306,7 @@ Fields.{ "$lookup" : { "from" : "MultilingualStrings", "localField" : "Placehold
     public override async Task Join_navigation_key_access_required(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Join_navigation_key_access_required(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Join_navigation_key_access_required(async));
     }
 #endif
 
@@ -466,8 +467,8 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if (EF10 || EF11)
     public override async Task Join_navigation_in_outer_selector_translated_to_extra_join(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.Join_navigation_in_outer_selector_translated_to_extra_join(async), "ArgumentException");
+        // Fails: Manual left join / transparent identifier shape not translated EF-X533
+        await SpecFails.TranslationFailedAsync(() => base.Join_navigation_in_outer_selector_translated_to_extra_join(async));
     }
 #endif
 
@@ -498,32 +499,32 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if (EF10 || EF11)
     public override async Task Join_navigation_in_inner_selector(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.Join_navigation_in_inner_selector(async), "ArgumentException");
+        // Fails: Manual left join / transparent identifier shape not translated EF-X533
+        await SpecFails.TranslationFailedAsync(() => base.Join_navigation_in_inner_selector(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Join_navigations_in_inner_selector_translated_without_collision(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.Join_navigations_in_inner_selector_translated_without_collision(async), "ArgumentException");
+        // Fails: Manual left join / transparent identifier shape not translated EF-X533
+        await SpecFails.TranslationFailedAsync(() => base.Join_navigations_in_inner_selector_translated_without_collision(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Join_navigation_non_key_join(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.Join_navigation_non_key_join(async), "ArgumentException");
+        // Fails: Manual left join / transparent identifier shape not translated EF-X533
+        await SpecFails.TranslationFailedAsync(() => base.Join_navigation_non_key_join(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Join_with_orderby_on_inner_sequence_navigation_non_key_join(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.Join_with_orderby_on_inner_sequence_navigation_non_key_join(async), "ArgumentException");
+        // Fails: Manual left join / transparent identifier shape not translated EF-X533
+        await SpecFails.TranslationFailedAsync(() => base.Join_with_orderby_on_inner_sequence_navigation_non_key_join(async));
     }
 #endif
 
@@ -549,7 +550,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
     public override async Task Join_navigation_deeply_nested_required(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Join_navigation_deeply_nested_required(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Join_navigation_deeply_nested_required(async));
     }
 #endif
 
@@ -1071,50 +1072,50 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
     public override async Task Where_navigation_property_to_collection(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_navigation_property_to_collection(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_navigation_property_to_collection(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Where_navigation_property_to_collection2(bool async)
     {
-        // Fails: Join key selector that is a sub-query: serializer cannot be created for MongoQuery EF-X534
-        await SpecFails.ThrowsAsync(() => base.Where_navigation_property_to_collection2(async), "BsonSerializationException");
+        // Fails: Join key selector that is a sub-query not translated EF-X534
+        await SpecFails.TranslationFailedAsync(() => base.Where_navigation_property_to_collection2(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Where_navigation_property_to_collection_of_original_entity_type(bool async)
     {
-        // Fails: Join key selector that is a sub-query: serializer cannot be created for MongoQuery EF-X534
-        await SpecFails.ThrowsAsync(() => base.Where_navigation_property_to_collection_of_original_entity_type(async), "BsonSerializationException");
+        // Fails: Join key selector that is a sub-query not translated EF-X534
+        await SpecFails.TranslationFailedAsync(() => base.Where_navigation_property_to_collection_of_original_entity_type(async));
     }
 #endif
 
     public override async Task Correlated_subquery_doesnt_project_unnecessary_columns_in_top_level(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Correlated_subquery_doesnt_project_unnecessary_columns_in_top_level(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Correlated_subquery_doesnt_project_unnecessary_columns_in_top_level(async));
     }
 
 #if (EF10 || EF11)
     public override async Task Correlated_subquery_doesnt_project_unnecessary_columns_in_top_level_join(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Correlated_subquery_doesnt_project_unnecessary_columns_in_top_level_join(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Correlated_subquery_doesnt_project_unnecessary_columns_in_top_level_join(async));
     }
 #endif
 
     public override async Task Correlated_nested_subquery_doesnt_project_unnecessary_columns_in_top_level(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Correlated_nested_subquery_doesnt_project_unnecessary_columns_in_top_level(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Correlated_nested_subquery_doesnt_project_unnecessary_columns_in_top_level(async));
     }
 
     public override async Task Correlated_nested_two_levels_up_subquery_doesnt_project_unnecessary_columns_in_top_level(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Correlated_nested_two_levels_up_subquery_doesnt_project_unnecessary_columns_in_top_level(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Correlated_nested_two_levels_up_subquery_doesnt_project_unnecessary_columns_in_top_level(async));
     }
 
     public override async Task SelectMany_where_with_subquery(bool async)
@@ -1204,7 +1205,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if (EF10 || EF11)
     public override async Task Projection_select_correct_table_with_anonymous_projection_in_subquery(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
         await SpecFails.TranslationFailedAsync(() => base.Projection_select_correct_table_with_anonymous_projection_in_subquery(async));
     }
 #endif
@@ -1212,7 +1213,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if (EF10 || EF11)
     public override async Task Projection_select_correct_table_in_subquery_when_materialization_is_not_required_in_multiple_joins(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
         await SpecFails.TranslationFailedAsync(() => base.Projection_select_correct_table_in_subquery_when_materialization_is_not_required_in_multiple_joins(async));
     }
 #endif
@@ -1434,7 +1435,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
     public override async Task Contains_with_subquery_optional_navigation_and_constant_item(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Contains_with_subquery_optional_navigation_and_constant_item(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Contains_with_subquery_optional_navigation_and_constant_item(async));
     }
 #endif
 
@@ -1442,14 +1443,14 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
     public override async Task Contains_with_subquery_optional_navigation_scalar_distinct_and_constant_item(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Contains_with_subquery_optional_navigation_scalar_distinct_and_constant_item(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Contains_with_subquery_optional_navigation_scalar_distinct_and_constant_item(async));
     }
 #endif
 
     public override async Task Complex_query_with_optional_navigations_and_client_side_evaluation(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Complex_query_with_optional_navigations_and_client_side_evaluation(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Complex_query_with_optional_navigations_and_client_side_evaluation(async));
     }
 
     public override async Task Required_navigation_on_a_subquery_with_First_in_projection(bool async)
@@ -1467,8 +1468,8 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if (EF10 || EF11)
     public override async Task Required_navigation_on_a_subquery_with_First_in_predicate(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.Required_navigation_on_a_subquery_with_First_in_predicate(async), "ArgumentException");
+        // Fails: Manual left join / transparent identifier shape not translated EF-X533
+        await SpecFails.TranslationFailedAsync(() => base.Required_navigation_on_a_subquery_with_First_in_predicate(async));
     }
 #endif
 
@@ -1483,7 +1484,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if (EF10 || EF11)
     public override async Task Optional_navigation_propagates_nullability_to_manually_created_left_join1(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
+        // Fails: The query contains an expression that is not translated EF-X527
         await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_propagates_nullability_to_manually_created_left_join1(async));
     }
 #endif
@@ -1549,8 +1550,8 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if (EF10 || EF11)
     public override async Task GroupJoin_on_a_subquery_containing_another_GroupJoin_projecting_outer_with_client_method(bool async)
     {
-        // Fails: Skip/Take/Distinct between two cross-collection joins (Include/ThenInclude) not supported EF-X535
-        await SpecFails.ThrowsAsync(() => base.GroupJoin_on_a_subquery_containing_another_GroupJoin_projecting_outer_with_client_method(async));
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.GroupJoin_on_a_subquery_containing_another_GroupJoin_projecting_outer_with_client_method(async), "NativeTranslationNotSupportedException");
     }
 #endif
 
@@ -1585,7 +1586,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if (EF10 || EF11)
     public override async Task GroupJoin_on_right_side_being_a_subquery(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
+        // Fails: The query contains an expression that is not translated EF-X527
         await SpecFails.TranslationFailedAsync(() => base.GroupJoin_on_right_side_being_a_subquery(async));
     }
 #endif
@@ -1593,32 +1594,32 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
     public override async Task GroupJoin_in_subquery_with_client_result_operator(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.GroupJoin_in_subquery_with_client_result_operator(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.GroupJoin_in_subquery_with_client_result_operator(async));
     }
 
     public override async Task GroupJoin_in_subquery_with_client_projection(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.GroupJoin_in_subquery_with_client_projection(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.GroupJoin_in_subquery_with_client_projection(async));
     }
 
     public override async Task GroupJoin_in_subquery_with_client_projection_nested1(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.GroupJoin_in_subquery_with_client_projection_nested1(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.GroupJoin_in_subquery_with_client_projection_nested1(async));
     }
 
     public override async Task GroupJoin_in_subquery_with_client_projection_nested2(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.GroupJoin_in_subquery_with_client_projection_nested2(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.GroupJoin_in_subquery_with_client_projection_nested2(async));
     }
 
 #if (EF10 || EF11)
     public override async Task GroupJoin_client_method_on_outer(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.GroupJoin_client_method_on_outer(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.GroupJoin_client_method_on_outer(async));
     }
 #endif
 
@@ -1634,7 +1635,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
     public override async Task GroupJoin_without_DefaultIfEmpty(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.GroupJoin_without_DefaultIfEmpty(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.GroupJoin_without_DefaultIfEmpty(async));
     }
 #endif
 
@@ -1697,13 +1698,13 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
     public override async Task Explicit_GroupJoin_in_subquery_with_scalar_result_operator(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Explicit_GroupJoin_in_subquery_with_scalar_result_operator(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Explicit_GroupJoin_in_subquery_with_scalar_result_operator(async));
     }
 
     public override async Task Explicit_GroupJoin_in_subquery_with_multiple_result_operator_distinct_count_materializes_main_clause(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Explicit_GroupJoin_in_subquery_with_multiple_result_operator_distinct_count_materializes_main_clause(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Explicit_GroupJoin_in_subquery_with_multiple_result_operator_distinct_count_materializes_main_clause(async));
     }
 
 #if (EF10 || EF11)
@@ -1790,7 +1791,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
     public override async Task Navigations_compared_to_each_other3(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Navigations_compared_to_each_other3(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Navigations_compared_to_each_other3(async));
     }
 #endif
 
@@ -1798,7 +1799,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
     public override async Task Navigations_compared_to_each_other4(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Navigations_compared_to_each_other4(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Navigations_compared_to_each_other4(async));
     }
 #endif
 
@@ -1860,7 +1861,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if (EF10 || EF11)
     public override async Task Project_collection_navigation_count(bool async)
     {
-        // Fails: Server error executing the generated pipeline EF-X528
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
         await SpecFails.TranslationFailedAsync(() => base.Project_collection_navigation_count(async));
     }
 #endif
@@ -2165,16 +2166,16 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if (EF10 || EF11)
     public override async Task Include18_3_3(bool async)
     {
-        // Fails: Query translates natively but returns different data than the expected result EF-X600
-        await SpecFails.ThrowsAsync<global::Xunit.Sdk.EqualException>(() => base.Include18_3_3(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Include18_3_3(async));
     }
 #endif
 
 #if (EF10 || EF11)
     public override async Task Include18_4(bool async)
     {
-        // Fails: Missing property values issue EF-164
-        await SpecFails.ThrowsAsync(() => base.Include18_4(async), "Document element is missing for required");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Include18_4(async));
     }
 #endif
 
@@ -2267,8 +2268,8 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if (EF10 || EF11)
     public override async Task OrderBy_collection_count_ThenBy_reference_navigation(bool async)
     {
-        // Fails: Join key selector that is a sub-query: serializer cannot be created for MongoQuery EF-X534
-        await SpecFails.ThrowsAsync(() => base.OrderBy_collection_count_ThenBy_reference_navigation(async), "BsonSerializationException");
+        // Fails: Join key selector that is a sub-query not translated EF-X534
+        await SpecFails.TranslationFailedAsync(() => base.OrderBy_collection_count_ThenBy_reference_navigation(async));
     }
 #endif
 
@@ -2293,7 +2294,7 @@ LevelOne.{ "$project" : { "_id" : "$_id" } }, { "$group" : { "_id" : null, "v" :
     public override async Task Sum_with_filter_with_include_selector_cast_using_as(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Sum_with_filter_with_include_selector_cast_using_as(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Sum_with_filter_with_include_selector_cast_using_as(async));
     }
 
 #if (EF10 || EF11)
@@ -2600,7 +2601,7 @@ InheritanceLeafTwo.{ "$project" : { "Id" : "$_id", "DifferentTypeReference_Inher
     public override async Task GroupJoin_SelectMany_with_predicate_using_closure(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.GroupJoin_SelectMany_with_predicate_using_closure(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.GroupJoin_SelectMany_with_predicate_using_closure(async));
     }
 #endif
 
@@ -2616,7 +2617,7 @@ InheritanceLeafTwo.{ "$project" : { "Id" : "$_id", "DifferentTypeReference_Inher
     public override async Task GroupJoin_SelectMany_with_predicate_using_closure_nested(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.GroupJoin_SelectMany_with_predicate_using_closure_nested(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.GroupJoin_SelectMany_with_predicate_using_closure_nested(async));
     }
 #endif
 
@@ -2632,7 +2633,7 @@ InheritanceLeafTwo.{ "$project" : { "Id" : "$_id", "DifferentTypeReference_Inher
     public override async Task GroupJoin_SelectMany_with_predicate_using_closure_nested_same_param(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.GroupJoin_SelectMany_with_predicate_using_closure_nested_same_param(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.GroupJoin_SelectMany_with_predicate_using_closure_nested_same_param(async));
     }
 #endif
 
@@ -2683,16 +2684,16 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if EF8 || EF9
     public override async Task Join_condition_optimizations_applied_correctly_when_anonymous_type_with_multiple_properties(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Join_condition_optimizations_applied_correctly_when_anonymous_type_with_multiple_properties(async), "Failure");
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Join_condition_optimizations_applied_correctly_when_anonymous_type_with_multiple_properties(async), "NativeTranslationNotSupportedException");
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Join_condition_optimizations_applied_correctly_when_anonymous_type_with_single_property(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Join_condition_optimizations_applied_correctly_when_anonymous_type_with_single_property(async), "Failure");
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Join_condition_optimizations_applied_correctly_when_anonymous_type_with_single_property(async), "NativeTranslationNotSupportedException");
     }
 #endif
 
@@ -2947,40 +2948,40 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if EF8 || EF9
     public override async Task Join_navigation_in_outer_selector_translated_to_extra_join(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603
-        await SpecFails.ThrowsAsync<global::System.ArgumentException>(() => base.Join_navigation_in_outer_selector_translated_to_extra_join(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Join_navigation_in_outer_selector_translated_to_extra_join(async));
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Join_navigation_in_inner_selector(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603
-        await SpecFails.ThrowsAsync<global::System.ArgumentException>(() => base.Join_navigation_in_inner_selector(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Join_navigation_in_inner_selector(async));
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Join_navigations_in_inner_selector_translated_without_collision(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603
-        await SpecFails.ThrowsAsync<global::System.ArgumentException>(() => base.Join_navigations_in_inner_selector_translated_without_collision(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Join_navigations_in_inner_selector_translated_without_collision(async));
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Join_navigation_non_key_join(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603
-        await SpecFails.ThrowsAsync<global::System.ArgumentException>(() => base.Join_navigation_non_key_join(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Join_navigation_non_key_join(async));
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Join_with_orderby_on_inner_sequence_navigation_non_key_join(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603
-        await SpecFails.ThrowsAsync<global::System.ArgumentException>(() => base.Join_with_orderby_on_inner_sequence_navigation_non_key_join(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Join_with_orderby_on_inner_sequence_navigation_non_key_join(async));
     }
 #endif
 
@@ -3392,14 +3393,14 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if EF8
     public override async Task Where_navigation_property_to_collection2(bool async)
     {
-        // Fails: Other unexpected exception from query execution EF-X605
-        await SpecFails.ThrowsAsync<global::MongoDB.Bson.BsonSerializationException>(() => base.Where_navigation_property_to_collection2(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Where_navigation_property_to_collection2(async));
     }
 #else
     public override async Task Where_navigation_property_to_collection2(bool async)
     {
-        // Fails: Other unexpected exception from query execution EF-X605
-        await SpecFails.ThrowsAsync<global::MongoDB.Bson.BsonSerializationException>(() => base.Where_navigation_property_to_collection2(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Where_navigation_property_to_collection2(async));
     }
 #endif
 #endif
@@ -3408,14 +3409,14 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if EF8
     public override async Task Where_navigation_property_to_collection_of_original_entity_type(bool async)
     {
-        // Fails: Other unexpected exception from query execution EF-X605
-        await SpecFails.ThrowsAsync<global::MongoDB.Bson.BsonSerializationException>(() => base.Where_navigation_property_to_collection_of_original_entity_type(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Where_navigation_property_to_collection_of_original_entity_type(async));
     }
 #else
     public override async Task Where_navigation_property_to_collection_of_original_entity_type(bool async)
     {
-        // Fails: Other unexpected exception from query execution EF-X605
-        await SpecFails.ThrowsAsync<global::MongoDB.Bson.BsonSerializationException>(() => base.Where_navigation_property_to_collection_of_original_entity_type(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Where_navigation_property_to_collection_of_original_entity_type(async));
     }
 #endif
 #endif
@@ -3563,8 +3564,8 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if EF8 || EF9
     public override async Task Required_navigation_on_a_subquery_with_First_in_predicate(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603
-        await SpecFails.ThrowsAsync<global::System.ArgumentException>(() => base.Required_navigation_on_a_subquery_with_First_in_predicate(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Required_navigation_on_a_subquery_with_First_in_predicate(async));
     }
 #endif
 
@@ -3579,7 +3580,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if EF8 || EF9
     public override async Task Optional_navigation_propagates_nullability_to_manually_created_left_join1(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
+        // Fails: The query contains an expression that is not translated EF-X527
         await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_propagates_nullability_to_manually_created_left_join1(async));
     }
 #endif
@@ -3627,8 +3628,8 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if EF8 || EF9
     public override async Task GroupJoin_on_a_subquery_containing_another_GroupJoin_projecting_outer_with_client_method(bool async)
     {
-        // Fails: Query shape (navigation/projection/set operation) not translated, with a different message than the upstream test expects EF-X526
-        await SpecFails.ThrowsAsync<global::Xunit.Sdk.XunitException>(() => base.GroupJoin_on_a_subquery_containing_another_GroupJoin_projecting_outer_with_client_method(async), "Unsupported cross-DbSet query");
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.GroupJoin_on_a_subquery_containing_another_GroupJoin_projecting_outer_with_client_method(async), "NativeTranslationNotSupportedException");
     }
 #endif
 
@@ -3663,7 +3664,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if EF8 || EF9
     public override async Task GroupJoin_on_right_side_being_a_subquery(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
+        // Fails: The query contains an expression that is not translated EF-X527
         await SpecFails.TranslationFailedAsync(() => base.GroupJoin_on_right_side_being_a_subquery(async));
     }
 #endif
@@ -4087,16 +4088,16 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if EF8 || EF9
     public override async Task Include18_3_3(bool async)
     {
-        // Fails: Query translates natively but returns different data than the expected result EF-X600
-        await SpecFails.ThrowsAsync<global::Xunit.Sdk.EqualException>(() => base.Include18_3_3(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Include18_3_3(async));
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Include18_4(bool async)
     {
-        // Fails: InvalidOperationException from query execution or materialization EF-X604
-        await SpecFails.ThrowsAsync<global::System.InvalidOperationException>(() => base.Include18_4(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Include18_4(async));
     }
 #endif
 
@@ -4156,14 +4157,14 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 #if EF8
     public override async Task OrderBy_collection_count_ThenBy_reference_navigation(bool async)
     {
-        // Fails: Other unexpected exception from query execution EF-X605
-        await SpecFails.ThrowsAsync<global::MongoDB.Bson.BsonSerializationException>(() => base.OrderBy_collection_count_ThenBy_reference_navigation(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.OrderBy_collection_count_ThenBy_reference_navigation(async));
     }
 #else
     public override async Task OrderBy_collection_count_ThenBy_reference_navigation(bool async)
     {
-        // Fails: Other unexpected exception from query execution EF-X605
-        await SpecFails.ThrowsAsync<global::MongoDB.Bson.BsonSerializationException>(() => base.OrderBy_collection_count_ThenBy_reference_navigation(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.OrderBy_collection_count_ThenBy_reference_navigation(async));
     }
 #endif
 #endif
@@ -4349,7 +4350,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
         public override async LifetimeTask InitializeAsync()
         {
             var server = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(server, pinDefaultQueryProvider: true);
+            _testStoreFactory = new MongoTestStoreFactory(server);
 
             await base.InitializeAsync();
         }
