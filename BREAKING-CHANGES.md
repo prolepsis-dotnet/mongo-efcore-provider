@@ -676,6 +676,32 @@ The stored data or the deleted documents could be wrong.
 
 Write the filter or value with operations that translate, compute values before the call and pass them in, or load the entities, change them and call `SaveChanges`.
 
+### `ExecuteUpdate` no longer stores a computed number that doesn't fit the property
+
+This applies to the `Native` (default) and `NativeOnly` query providers, not to `MongoQueryProvider.DriverLinq`.
+
+#### Old behavior
+
+The server's arithmetic is wider than .NET's, and `ExecuteUpdate` stored its result as it was. An `int` that overflowed was stored as a 64-bit integer, a `long` as a double, and a `float` computed as a double that usually isn't a `float`. Reading the entity then threw `OverflowException` or `TruncationException`, or returned a different number.
+
+```csharp
+db.Items.ExecuteUpdate(u => u.SetProperty(i => i.Ratio, i => i.Ratio + 1));   // float: the item couldn't be read back
+db.Items.ExecuteUpdate(u => u.SetProperty(i => i.Count, i => i.Count + 1));   // int.MaxValue: the same
+```
+
+#### New behavior
+
+* An `int` or `long` value that is computed is converted to that type on the server, so a value that doesn't fit fails the update with `MongoWriteException`. As with any server error outside a transaction, documents updated before the failing one stay updated.
+* A computed value for a `float`, `uint`, `ulong`, `short`, `ushort`, `byte`, `sbyte` or `char` property is refused with `InvalidOperationException`, including ones that would have fit. Constants, captured values, copies of properties of the same type, choices between these (`?:`, `??`) and bitwise operators on enum flags are still accepted.
+
+#### Why
+
+The stored document couldn't be read, or held another number.
+
+#### Mitigations
+
+Use a wider property type, or load the entities, change them and call `SaveChanges`. Run the update in a transaction if a failure must leave every document unchanged.
+
 ### A bulk operation that would write or match the wrong text throws
 
 This applies to `ExecuteUpdate` and `ExecuteDelete` with the `Native` (default) and `NativeOnly` query providers.
