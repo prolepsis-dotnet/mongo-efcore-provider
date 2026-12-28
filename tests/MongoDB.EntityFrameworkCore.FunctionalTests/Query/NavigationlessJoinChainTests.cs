@@ -50,7 +50,7 @@ public class NavigationlessJoinChainTests(TemporaryDatabaseFixture database)
         Assert.Equal("R1", result.r.Name);
         Assert.Equal("A", result.l.Label);
 
-        // NMid has no navigation from NRoot, so its $lookup uses the "_lookup_NMid" fallback alias;
+        // NMid has no navigation from NRoot, so its $lookup uses the "_lookup_NMid" alias;
         // the second hop's $lookup must be scoped under that alias, not the root document.
         Assert.Contains(logs, l => l.Contains("\"as\" : \"_lookup_NMid\""));
         Assert.Contains(logs, l => l.Contains("\"localField\" : \"_lookup_NMid.LeafId\""));

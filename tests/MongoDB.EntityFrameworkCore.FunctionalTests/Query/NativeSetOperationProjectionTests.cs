@@ -59,19 +59,18 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
 
     private static List<T> RunSorted<T>(
         TestCollection<Entity> collection, Func<SingleEntityDbContext<Entity>, IQueryable<T>> query, IComparer<T>? comparer = null)
-        => NativeModeAssert.NativeAndParity(mode =>
+        => NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return query(db).ToList().OrderBy(v => v, comparer ?? Comparer<T>.Default).ToList();
         });
 
-    private static List<T> DeclinesSorted<T>(
+    private static void AssertRefused<T>(
         TestCollection<Entity> collection, Func<SingleEntityDbContext<Entity>, IQueryable<T>> query)
-        => NativeModeAssert.DeclinesCleanly(mode =>
-        {
-            using var db = CreateContext(collection, mode);
-            return query(db).ToList().OrderBy(v => v).ToList();
-        });
+    {
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        Assert.Throws<NativeTranslationNotSupportedException>(() => query(db).ToList());
+    }
 
     private static SingleEntityDbContext<Entity> CreateContext(
         TestCollection<Entity> collection, MongoQueryProvider mode, List<string>? logs = null)
@@ -91,7 +90,7 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
     private List<int> Run(string name, Func<SingleEntityDbContext<Entity>, IQueryable<int>> query)
     {
         var collection = Seed(name);
-        return NativeModeAssert.NativeAndParity(mode =>
+        return NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return query(db).ToList().OrderBy(v => v).ToList();
@@ -177,7 +176,7 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
     public void Union_of_two_member_anonymous_operands_goes_native()
     {
         var collection = Seed(nameof(Union_of_two_member_anonymous_operands_goes_native));
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.Select(x => new { x.Id, x.N })
@@ -192,7 +191,7 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
     public void Union_of_single_member_anonymous_operands_goes_native()
     {
         var collection = Seed(nameof(Union_of_single_member_anonymous_operands_goes_native));
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.Select(x => new { x.Id })
@@ -209,21 +208,14 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
     public void Union_with_filtered_distinct_operand_of_a_different_alias_declines()
     {
         var collection = Seed(nameof(Union_with_filtered_distinct_operand_of_a_different_alias_declines));
-        var results = NativeModeAssert.DeclinesCleanly(mode =>
-        {
-            using var db = CreateContext(collection, mode);
-            return db.Entities.Select(x => x.Id)
-                .Concat(db.Entities.Select(x => x.N).Distinct().Where(v => v > 5))
-                .ToList().OrderBy(v => v).ToList();
-        });
-
-        Assert.Equal([1, 2, 3, 4, 10, 20], results);
+        AssertRefused(collection,
+            db => db.Entities.Select(x => x.Id)
+                .Concat(db.Entities.Select(x => x.N).Distinct().Where(v => v > 5)));
     }
 
     // A value-converted column's stored representation ("c5") differs from a computed value's, and every combined row is
     // read through the first operand's shaper, so the pair declines at translation instead of failing (or misreading)
-    // at materialization. There is no parity leg: the driver-LINQ fallback reads the combined rows with a single
-    // serializer too, and fails on "c5" the same way.
+    // at materialization.
     public class Coded
     {
         public int Id { get; set; }
@@ -410,8 +402,7 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
         Assert.Contains("{ \"$project\" : { \"_v\" : \"$N\", \"_id\" : 0 } }", mql);
     }
 
-    // Intersect/Except have no driver-LINQ oracle (they hard-fail on the fallback), so these are NativeOnly with hand
-    // oracles. The difference stage groups on $$ROOT after each operand's $project, so the operands must share an
+    // Intersect/Except. The difference stage groups on $$ROOT after each operand's $project, so the operands must share an
     // alias: without the re-alias `{_id: 2}` never equals `{_v: 2}` (Intersect would be empty, Except all of source1).
     // Ids {1, 2, 3, 4}; N + 1 = {11, 21, 2, 11}.
     private static List<T> RunNativeOnlySorted<T>(TestCollection<Entity> collection, Func<SingleEntityDbContext<Entity>, IQueryable<T>> query)
@@ -455,48 +446,34 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
     // constant ([8, 8] for the first test). Nothing rebinds it, so these decline.
     [Fact]
     public void Union_of_distinct_constant_and_column_declines()
-        => Assert.Equal(
-            [8, 20],
-            DeclinesSorted(SeedWithAnEight(nameof(Union_of_distinct_constant_and_column_declines)),
-                db => db.Entities.Select(x => 8).Distinct().Union(db.Entities.Select(x => x.N))));
+        => AssertRefused(SeedWithAnEight(nameof(Union_of_distinct_constant_and_column_declines)),
+                db => db.Entities.Select(x => 8).Distinct().Union(db.Entities.Select(x => x.N)));
 
     [Fact]
     public void Concat_of_distinct_constant_and_column_declines()
-        => Assert.Equal(
-            [8, 8, 20],
-            DeclinesSorted(SeedWithAnEight(nameof(Concat_of_distinct_constant_and_column_declines)),
-                db => db.Entities.Select(x => 8).Distinct().Concat(db.Entities.Select(x => x.N))));
+        => AssertRefused(SeedWithAnEight(nameof(Concat_of_distinct_constant_and_column_declines)),
+                db => db.Entities.Select(x => 8).Distinct().Concat(db.Entities.Select(x => x.N)));
 
     [Fact]
     public void Union_of_distinct_constant_and_constant_declines()
-        => Assert.Equal(
-            [8, 9],
-            DeclinesSorted(SeedWithAnEight(nameof(Union_of_distinct_constant_and_constant_declines)),
-                db => db.Entities.Select(x => 8).Distinct().Union(db.Entities.Select(x => 9))));
+        => AssertRefused(SeedWithAnEight(nameof(Union_of_distinct_constant_and_constant_declines)),
+                db => db.Entities.Select(x => 8).Distinct().Union(db.Entities.Select(x => 9)));
 
     [Fact]
     public void Union_of_distinct_parameter_and_column_declines()
     {
         var p = 8;
-        Assert.Equal(
-            [8, 20],
-            DeclinesSorted(SeedWithAnEight(nameof(Union_of_distinct_parameter_and_column_declines)),
-                db => db.Entities.Select(x => p).Distinct().Union(db.Entities.Select(x => x.N))));
+        AssertRefused(SeedWithAnEight(nameof(Union_of_distinct_parameter_and_column_declines)),
+            db => db.Entities.Select(x => p).Distinct().Union(db.Entities.Select(x => x.N)));
     }
 
     [Fact]
     public void Union_of_distinct_anonymous_operand_with_a_constant_member_declines()
     {
         var collection = SeedWithAnEight(nameof(Union_of_distinct_anonymous_operand_with_a_constant_member_declines));
-        var results = NativeModeAssert.DeclinesCleanly(mode =>
-        {
-            using var db = CreateContext(collection, mode);
-            return db.Entities.Select(x => new { A = 8, x.N }).Distinct()
-                .Union(db.Entities.Select(x => new { A = x.Id, N = 7 }))
-                .ToList().Select(v => v.A + ":" + v.N).OrderBy(s => s, StringComparer.Ordinal).ToList();
-        });
-
-        Assert.Equal(["1:7", "2:7", "8:20", "8:8"], results);
+        AssertRefused(collection,
+            db => db.Entities.Select(x => new { A = 8, x.N }).Distinct()
+                .Union(db.Entities.Select(x => new { A = x.Id, N = 7 })));
     }
 
     // A grouped constant result on source1: the server-side pipeline is right, but the rebind binds a plain projection
@@ -505,10 +482,8 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
     // goes native.
     [Fact]
     public void Union_of_grouped_constant_result_and_column_declines()
-        => Assert.Equal(
-            [1, 8, 10, 20],
-            DeclinesSorted(Seed(nameof(Union_of_grouped_constant_result_and_column_declines)),
-                db => db.Entities.GroupBy(x => x.N).Select(g => 8).Union(db.Entities.Select(x => x.N))));
+        => AssertRefused(Seed(nameof(Union_of_grouped_constant_result_and_column_declines)),
+                db => db.Entities.GroupBy(x => x.N).Select(g => 8).Union(db.Entities.Select(x => x.N)));
 
     [Fact]
     public void Union_of_column_and_grouped_constant_result_goes_native()
@@ -523,7 +498,7 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
     public void Union_of_grouped_constant_key_and_anonymous_column_operand_goes_native()
     {
         var collection = Seed(nameof(Union_of_grouped_constant_key_and_anonymous_column_operand_goes_native));
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.GroupBy(x => 8).Select(g => new { A = g.Key, C = g.Count() })
@@ -539,15 +514,9 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
     public void Union_of_grouped_anonymous_operand_with_a_constant_member_declines()
     {
         var collection = Seed(nameof(Union_of_grouped_anonymous_operand_with_a_constant_member_declines));
-        var results = NativeModeAssert.DeclinesCleanly(mode =>
-        {
-            using var db = CreateContext(collection, mode);
-            return db.Entities.GroupBy(x => x.N).Select(g => new { A = 8, C = g.Count() })
-                .Union(db.Entities.Select(x => new { A = x.Id, C = x.N }))
-                .ToList().Select(v => v.A + ":" + v.C).OrderBy(s => s, StringComparer.Ordinal).ToList();
-        });
-
-        Assert.Equal(["1:10", "2:20", "3:1", "4:10", "8:1", "8:2"], results);
+        AssertRefused(collection,
+            db => db.Entities.GroupBy(x => x.N).Select(g => new { A = 8, C = g.Count() })
+                .Union(db.Entities.Select(x => new { A = x.Id, C = x.N })));
     }
 
     // Round-trip-unsafe constant types stay out of scope: a constant DateTime reads back as UTC-kind, a Guid depends on
@@ -564,10 +533,8 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
     {
         var d1 = new DateTime(2020, 1, 1);
         var d2 = new DateTime(2021, 1, 1);
-        Assert.Equal(
-            [d1, d2],
-            DeclinesSorted(SeedWithAnEight(nameof(Union_of_DateTime_parameters_declines)),
-                db => db.Entities.Select(x => d1).Union(db.Entities.Select(x => d2))));
+        AssertRefused(SeedWithAnEight(nameof(Union_of_DateTime_parameters_declines)),
+            db => db.Entities.Select(x => d1).Union(db.Entities.Select(x => d2)));
     }
 
     // Pins the decline, not the allow-list: a Guid leaf declines before CanRebindConstantLeafToDocument decides (it
@@ -577,37 +544,26 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
     {
         var g1 = new Guid("00000000-0000-0000-0000-000000000001");
         var g2 = new Guid("00000000-0000-0000-0000-000000000002");
-        Assert.Equal(
-            [g1, g2],
-            DeclinesSorted(SeedWithAnEight(nameof(Union_of_Guid_constants_declines)),
-                db => db.Entities.Select(x => g1).Union(db.Entities.Select(x => g2))));
+        AssertRefused(SeedWithAnEight(nameof(Union_of_Guid_constants_declines)),
+            db => db.Entities.Select(x => g1).Union(db.Entities.Select(x => g2)));
     }
 
     [Fact]
     public void Union_of_enum_constants_declines()
-        => Assert.Equal(
-            [Color.Red, Color.Green],
-            DeclinesSorted(SeedWithAnEight(nameof(Union_of_enum_constants_declines)),
-                db => db.Entities.Select(x => Color.Red).Union(db.Entities.Select(x => Color.Green))));
+        => AssertRefused(SeedWithAnEight(nameof(Union_of_enum_constants_declines)),
+                db => db.Entities.Select(x => Color.Red).Union(db.Entities.Select(x => Color.Green)));
 
     // A constant inside a construction is read by member name from a baked-in shaper; only a bare leaf is rebound.
     [Fact]
     public void Union_of_anonymous_operands_with_a_constant_member_declines()
     {
         var collection = SeedWithAnEight(nameof(Union_of_anonymous_operands_with_a_constant_member_declines));
-        var results = NativeModeAssert.DeclinesCleanly(mode =>
-        {
-            using var db = CreateContext(collection, mode);
-            return db.Entities.Select(x => new { A = 8, x.N })
-                .Union(db.Entities.Select(x => new { A = x.Id, N = 7 }))
-                .ToList().Select(v => v.A + ":" + v.N).OrderBy(s => s, StringComparer.Ordinal).ToList();
-        });
-
-        Assert.Equal(["1:7", "2:7", "8:20", "8:8"], results);
+        AssertRefused(collection,
+            db => db.Entities.Select(x => new { A = 8, x.N })
+                .Union(db.Entities.Select(x => new { A = x.Id, N = 7 })));
     }
 
-    // One projection, but a construction shaper. NativeOnly only: the driver-LINQ fallback fails on this shape too
-    // (FormatException "Expected element name to be '_v', not 'A'"), so there is no parity oracle.
+    // One projection, but a construction shaper.
     [Fact]
     public void Union_of_single_member_anonymous_operands_with_a_constant_member_declines()
     {
@@ -619,8 +575,7 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
 
     // A constructor call binds its arguments as separate projections (`_ctorArg0` = the constant 'a', `_ctorArg1` = N)
     // and a construction shaper of type string. The constant first argument must not be mistaken for a bare leaf:
-    // rebinding would read 'a' as the whole string. NativeOnly only: the driver-LINQ fallback can't translate
-    // `new string(char, int)`.
+    // rebinding would read 'a' as the whole string.
     [Fact]
     public void Union_of_string_constructor_operands_with_a_constant_argument_declines()
     {
@@ -631,7 +586,6 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
     }
 
     // A per-row client-evaluated leaf is not a server-rendered constant/parameter; it never reaches the rebind.
-    // NativeOnly only: driver-LINQ can't translate the client method either ("Expression not supported").
     private static int ClientTwice(int n) => n * 2;
 
     [Fact]

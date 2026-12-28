@@ -30,18 +30,17 @@ using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 
 /// <summary>
-/// <c>ExecuteUpdate</c>/<c>ExecuteDelete</c> over complex COLLECTIONS. The filter and every <c>SetProperty</c> value run on
-/// the driver-LINQ bridge, which evaluates a NULL element's members as MISSING (ordered below every value, never equal to
-/// null) where a query reads them as null: a relational comparison over an element leaf selected and DELETED
-/// rows the query excludes (measured at 6740680c). Bulk operations therefore admit only element
-/// predicates built from atoms the driver answers exactly as C# does (equality with a non-null value, a bare bool member, a
-/// non-nullable list's <c>Contains</c>, and <c>&amp;&amp;</c>/<c>||</c>/<c>!</c> over them) and refuse everything else before
-/// any document is written. Every row asserts the RAW stored documents and the affected count.
+/// <c>ExecuteUpdate</c>/<c>ExecuteDelete</c> over complex COLLECTIONS. The members of a NULL element are missing, which the
+/// server orders below every value, where a query reads them as null: an operation that didn't guard against that would update or
+/// DELETE rows the query excludes. Bulk operations therefore admit only element predicates built from a few atoms (equality with a
+/// non-null value, a bare bool member, a non-nullable list's <c>Contains</c>, and <c>&amp;&amp;</c>/<c>||</c>/<c>!</c> over
+/// them) and refuse everything else before any document is written. Every row asserts the RAW stored documents and the affected
+/// count.
 /// </summary>
 [XUnitCollection("UpdateTests")]
 public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
-    private const string Refusal = "ExecuteUpdate and ExecuteDelete run their filter and SetProperty values on driver-LINQ";
+    private const string Refusal = "Inside a complex collection's element predicate a bulk operation supports";
 
     public class Tag
     {
@@ -168,9 +167,9 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
         return new Store(collection, seed);
     }
 
-    private static string[] QueryRows(Store store, Expression<Func<Route, bool>> predicate, MongoQueryProvider mode = MongoQueryProvider.NativeOnly)
+    private static string[] QueryRows(Store store, Expression<Func<Route, bool>> predicate)
     {
-        using var db = store.Context(mode);
+        using var db = store.Context(MongoQueryProvider.NativeOnly);
         return [.. db.Entities.AsNoTracking().Where(predicate).Select(r => r.Name).ToList().Order(StringComparer.Ordinal)];
     }
 
@@ -179,11 +178,8 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
     /// select exactly those rows (affected count + raw documents; untouched documents byte-identical).
     /// </summary>
     private void Supported(Expression<Func<Route, bool>> predicate, string[] expected, [CallerMemberName] string name = "")
-        => Supported(predicate, expected, MongoQueryProvider.NativeOnly, name);
-
-    private void Supported(Expression<Func<Route, bool>> predicate, string[] expected, MongoQueryProvider queryProvider, string name)
     {
-        Assert.Equal(expected, QueryRows(Seed(name), predicate, queryProvider));
+        Assert.Equal(expected, QueryRows(Seed(name), predicate));
 
         var update = Seed(name);
         using (var db = update.Context())
@@ -250,7 +246,7 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
         Assert.Contains("could not be translated", ex.FullMessage());
         if (ex.InnerException is not NativeTranslationNotSupportedException refusal)
         {
-            Assert.Contains("don't fall back to the driver's LINQ provider", ex.FullMessage());
+            Assert.Contains("load the entities and use SaveChanges", ex.FullMessage());
             return;
         }
 
@@ -259,8 +255,7 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
         Assert.Contains("No document was modified", refusal.FullMessage());
     }
 
-    // ── A. The data-loss shapes: refused (measured RED at 6740680c: the bulk operation deleted/updated the rows in the
-    //    comment; the query's rows are asserted beside the refusal) ─────────────────────────────────────────────────
+    // ── A. Refused shapes ───────────────────────────────────────────────────────────────────────────────────────────
 
     // The refusal prints the predicate's SHAPE: an inlined literal is replaced by `?` (it may be sensitive; exception text is
     // not gated by EnableSensitiveDataLogging), while member names and the collection stay in the message.
@@ -277,11 +272,10 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
             Assert.Contains(".Note.StartsWith(?)", refusal.FullMessage());
             Assert.Contains(".Floor < ?", refusal.FullMessage());
             Assert.Contains("Route.Stops", refusal.FullMessage());
-            // The OUTER message prints the captured query too: its literals are redacted as well (RED at 5547cfa2: the
-            // outer message held "hunter2-secret"), and the shape and remedy stay.
+            // The OUTER message prints the captured query too: its literals are redacted as well, and the shape and remedy stay.
             Assert.DoesNotContain("hunter2-secret", ex.FullMessage(skipEfWrapper: true));
             Assert.Contains(".Note.StartsWith(?)", ex.FullMessage());
-            Assert.Contains("MongoQueryProvider.DriverLinq", ex.FullMessage());
+            Assert.Contains("select the keys with a query", ex.FullMessage());
 
             // A literal in the filter's root predicate and in a SIBLING setter value.
             ex = Assert.Throws<InvalidOperationException>(() => db.Entities
@@ -300,12 +294,11 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
     [Fact]
     public void Relational_comparisons_over_element_leaves_are_refused()
     {
-        // RED: ExecuteDelete deleted [r-emptyelem, r-mixed, r-null] (missing Floor < 1 on the server); the query returns [].
+        // The server orders the missing Floor of r-emptyelem, r-mixed and r-null below 1; the query returns [].
         Refused(r => r.Stops.Any(s => s.Floor < 1), [], "the element predicate");
-        // RED: deleted all 7; the query keeps r-emptyelem, r-mixed, r-null (a null element fails `< 9`).
+        // A null element fails `< 9`, so the query leaves out r-emptyelem, r-mixed and r-null.
         Refused(r => r.Stops.All(s => s.Floor < 9), ["r-empty", "r-full", "r-missing", "r-nullarr"], "the element predicate");
-        // Rows would agree here (missing > 1 is false on both paths), but `>` is still refused: the allow-list has no
-        // relational atom (cost of a positive list; see report).
+        // Missing > 1 is false on the server too, but `>` is still refused: the allow-list has no relational atom.
         Refused(r => r.Stops.Any(s => s.Floor > 1), ["r-full", "r-mixed"], "the element predicate");
         Refused(r => r.Stops.Any(s => !(s.Floor > 9)), ["r-emptyelem", "r-full", "r-mixed", "r-null"], "the element predicate");
         Refused(r => r.Stops.Any(s => s.Location.Lat < 1), [], "the element predicate");
@@ -315,13 +308,10 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
     public void Null_tests_over_element_leaves_are_refused()
     {
         int? none = null;
-        // RED: `!= null` deleted [r-emptyelem, r-full, r-mixed, r-null]; the query returns [r-full, r-mixed].
         Refused(r => r.Stops.Any(s => s.Zip != null), ["r-full", "r-mixed"], "the element predicate");
-        // RED: `== null` deleted nothing; the query returns [r-emptyelem, r-mixed, r-null] (no data loss, wrong rows).
         Refused(r => r.Stops.Any(s => s.Zip == null), ["r-emptyelem", "r-mixed", "r-null"], "the element predicate");
         Refused(r => r.Stops.Any(s => s.Note == null), ["r-emptyelem", "r-mixed", "r-null"], "the element predicate");
-        // The query net's documented limits are refused here: other null-test spellings, a null parameter, a null
-        // root member as the comparand.
+        // Other null-test spellings, a null parameter, and a null root member as the comparand.
         Refused(r => r.Stops.Any(s => s.Zip.HasValue), ["r-full", "r-mixed"], "the element predicate");
         Refused(r => r.Stops.Any(s => s.Zip == none), ["r-emptyelem", "r-mixed", "r-null"], "the element predicate");
         Refused(r => r.Stops.Any(s => string.IsNullOrEmpty(s.Note)), ["r-emptyelem", "r-mixed", "r-null"], "the element predicate");
@@ -333,13 +323,12 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
     {
         var no = false;
         var withNull = new int?[] { null, 7 };
-        // A null element's bool reads false; the driver's `$eq: [missing, false]` is false. RED: selected nothing.
+        // A null element's bool reads false; on the server `$eq: [missing, false]` is false.
         Refused(r => r.Stops.Any(s => s.Verified == false), ["r-emptyelem", "r-mixed", "r-null"], "the element predicate");
         Refused(r => r.Stops.Any(s => s.Verified == no), ["r-emptyelem", "r-mixed", "r-null"], "the element predicate");
-        // `$in` of a missing value never matches null. RED: `!Contains` deleted [r-emptyelem, r-full, r-mixed, r-null].
+        // On the server `$in` of a missing value never matches null.
         Refused(r => r.Stops.Any(s => withNull.Contains(s.Zip)), ["r-emptyelem", "r-mixed", "r-null"], "the element predicate");
         Refused(r => r.Stops.Any(s => !withNull.Contains(s.Zip)), ["r-full", "r-mixed"], "the element predicate");
-        // RED: deleted [r-emptyelem, r-mixed, r-null].
         Refused(r => r.Stops.Any(s => s.When.AddDays(1) < May), [], "the element predicate");
         Refused(r => r.Stops.Any(s => s.When.Year < 2030), ["r-full", "r-mixed"], "the element predicate");
     }
@@ -347,7 +336,6 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
     [Fact]
     public void Counts_with_a_null_guard_requiring_predicate_are_refused()
     {
-        // RED: deleted [r-emptyelem, r-mixed, r-null].
         Refused(r => r.Stops.Count(s => s.Floor < 1) > 0, [], "the element predicate");
         Refused(r => r.Stops.Count(s => !(s.Zip > 0)) > 0, ["r-emptyelem", "r-mixed", "r-null"], "the element predicate");
         Refused(r => r.Stops.LongCount(s => s.Zip != null) == 1, ["r-full", "r-mixed"], "the element predicate");
@@ -356,11 +344,11 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
     [Fact]
     public void Shapes_outside_the_allow_list_are_refused()
     {
-        // The limit shapes of the query net, and every operator outside the allow-list: element-leaf Select chains,
-        // nested element lambdas, indexers/First/aggregates, string methods, nested collections inside an element.
+        // Element-leaf Select chains, nested element lambdas, First/aggregates, string methods, nested collections inside an
+        // element.
         // (EF folds the Select into the predicate before the provider sees it: `Any(s => s.Floor < 1)`.)
         Refused(r => r.Stops.Select(s => s.Floor).Any(f => f < 1), [], "the element predicate");
-        // (These two have no native query translation; `null` = the query declines, the rows aren't compared.)
+        // (These two have no native query translation either; `null` = there are no query rows to compare.)
         Refused(r => r.Stops.Any(s => r.Stops.Select(s2 => s.Floor).First() < 1), null, "the element predicate");
         Refused(r => r.Stops.Max(s => s.Floor) < 1, null, "the operator 'Max'");
         Refused(r => r.Stops.Any(s => s.City.StartsWith("O")), ["r-full", "r-mixed"], "the element predicate");
@@ -370,10 +358,8 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
     }
 
     [Fact]
-    public void Shapes_the_query_declines_are_refused_too()
+    public void Reads_of_the_collection_outside_an_allowed_operator_are_refused()
     {
-        // `Stops[0]`, `First()` (no native translation; the query falls back): refused for bulk as reads of the collection
-        // outside an allowed operator.
         var store = Seed();
         using (var db = store.Context())
         {
@@ -391,9 +377,8 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
     [Fact]
     public void Operators_over_an_optional_complex_collection_are_refused()
     {
-        // The bridge does not normalize a null OPTIONAL array, so `$anyElementTrue`/`$size` over r-nullarr's null Detours is
-        // a server error (measured at 6740680c: "$anyElementTrue's argument must be an array" mid-operation). Refused up
-        // front; the optional collection's own null check is supported (below).
+        // A null OPTIONAL array doesn't read as empty, and `$anyElementTrue`/`$size` over r-nullarr's null Detours would be a server
+        // error in the middle of the operation. Refused up front.
         var store = Seed();
         using (var db = store.Context())
         {
@@ -418,21 +403,6 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
         }
 
         store.AssertUnchanged();
-    }
-
-    [Fact]
-    public void Explicit_DriverLinq_mode_runs_the_driver_evaluation()
-    {
-        // The documented opt-out: the user asked for driver-LINQ semantics (the matching DriverLinq query returns the same
-        // rows), so the bulk operation runs them: the null-element rows ARE deleted.
-        var store = Seed();
-        Assert.Equal(["r-emptyelem", "r-mixed", "r-null"], QueryRows(store, r => r.Stops.Any(s => s.Floor < 1), MongoQueryProvider.DriverLinq));
-        using (var db = store.Context(MongoQueryProvider.DriverLinq))
-        {
-            Assert.Equal(3, db.Entities.Where(r => r.Stops.Any(s => s.Floor < 1)).ExecuteDelete());
-        }
-
-        Assert.Equal(["r-empty", "r-full", "r-missing", "r-nullarr"], store.Names());
     }
 
     [Fact]
@@ -492,7 +462,7 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
     [Fact]
     public void Counts_quantifiers_and_null_or_missing_arrays()
     {
-        // A required collection that is null or missing reads EMPTY on both paths (the bridge's coalesce to []).
+        // A required collection that is null or missing reads EMPTY.
         Supported(r => r.Stops.Any(), ["r-emptyelem", "r-full", "r-mixed", "r-null"]);
         Supported(r => !r.Stops.Any(), ["r-empty", "r-missing", "r-nullarr"]);
         Supported(r => r.Stops.Count == 0, ["r-empty", "r-missing", "r-nullarr"]);
@@ -506,15 +476,12 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
     [Fact]
     public void Optional_collection_null_checks_are_refused()
     {
-        // The driver renders `r.Detours == null` as `{Detours: null}`, which ALSO matches an array that CONTAINS
-        // a null element: r-null's Detours [null] is selected though it is a non-null collection. C#: the rows whose Detours
-        // reads null (BSON null or missing): r-empty, r-emptyelem, r-missing, r-mixed, r-nullarr. The native path declines a
-        // collection null check, so the default mode REFUSES rather than falling back to the driver's rows (measured RED
-        // before the refusal: Native returned the driver's rows below); a bulk operation refuses it too.
+        // C#: the rows whose Detours reads null (BSON null or missing) are r-empty, r-emptyelem, r-missing, r-mixed and r-nullarr;
+        // r-null's Detours [null] is not null. A `{Detours: null}` filter would match r-null too.
         var store = Seed();
-        RefusedCollectionNullCheck(store, db => Names(db.Entities.Where(r => r.Detours == null)), "Route.Detours",
-            ["r-empty", "r-emptyelem", "r-missing", "r-mixed", "r-null", "r-nullarr"]);
-        RefusedCollectionNullCheck(store, db => Names(db.Entities.Where(r => r.Detours != null)), "Route.Detours", ["r-full"]);
+        RefusedQuery(store, db => Names(db.Entities.Where(r => r.Detours == null)));
+        // C#: [r-full, r-null].
+        RefusedQuery(store, db => Names(db.Entities.Where(r => r.Detours != null)));
         using (var db = store.Context())
         {
             AssertRefused(() => db.Entities.Where(r => r.Detours == null).ExecuteDelete(), "a read of the collection");
@@ -525,41 +492,34 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
     }
 
     [Fact]
-    public void Collection_null_checks_are_refused_in_every_query_shape_the_native_path_declines()
+    public void Collection_null_checks_are_refused_except_in_a_final_Select()
     {
-        // Per shape. The server would have to do every check below except the two in a final Select. The native path declines those
-        // (NativeOnly throws), so the default mode would serve the DRIVER's rows, pinned under explicit DriverLinq as
-        // known driver behaviour (the opt-in). C# answers in the comments.
+        // The server would have to do every check below except the two in a final Select.
         var store = Seed();
         // C#: [r-empty, r-emptyelem, r-full, r-missing, r-mixed, r-nullarr] (r-null's [null] is not null).
-        RefusedCollectionNullCheck(store, db => Names(db.Entities.Where(r => r.Detours == null || r.Rank == 3)), "Route.Detours",
-            ["r-empty", "r-emptyelem", "r-full", "r-missing", "r-mixed", "r-null", "r-nullarr"]);
-        RefusedCollectionNullCheck(store, db => Names(db.Entities.Where(r => !(r.Detours == null))), "Route.Detours", ["r-full"]);
-        RefusedCollectionNullCheck(store, db => Names(db.Entities.Where(r => null == r.Detours)), "Route.Detours",
-            ["r-empty", "r-emptyelem", "r-missing", "r-mixed", "r-null", "r-nullarr"]);
-        RefusedCollectionNullCheck(store, db => Names(db.Entities.Where(r => EF.Property<List<Stop>?>(r, nameof(Route.Detours)) == null)),
-            "Route.Detours", ["r-empty", "r-emptyelem", "r-missing", "r-mixed", "r-null", "r-nullarr"]);
+        RefusedQuery(store, db => Names(db.Entities.Where(r => r.Detours == null || r.Rank == 3)));
+        // C#: [r-full, r-null].
+        RefusedQuery(store, db => Names(db.Entities.Where(r => !(r.Detours == null))));
+        // C#: [r-empty, r-emptyelem, r-missing, r-mixed, r-nullarr].
+        RefusedQuery(store, db => Names(db.Entities.Where(r => null == r.Detours)));
+        RefusedQuery(store, db => Names(db.Entities.Where(r => EF.Property<List<Stop>?>(r, nameof(Route.Detours)) == null)));
         // C#: 5.
-        RefusedCollectionNullCheck(store, db => [db.Entities.Count(r => r.Detours == null).ToString()], "Route.Detours", ["6"]);
+        RefusedQuery(store, db => [db.Entities.Count(r => r.Detours == null).ToString()]);
         // In the final Select the client evaluates the check, over the collection as it is read. C#: r-full and r-null false, every other row true.
-        ServedCollectionNullCheck(store,
+        ServedQuery(store,
             db => db.Entities.AsNoTracking().Select(r => new { r.Name, B = r.Detours == null }).ToList().Select(x => $"{x.Name}:{x.B}"),
-            ["r-empty:True", "r-emptyelem:True", "r-full:False", "r-missing:True", "r-mixed:True", "r-null:False", "r-nullarr:True"],
             ["r-empty:True", "r-emptyelem:True", "r-full:False", "r-missing:True", "r-mixed:True", "r-null:False", "r-nullarr:True"]);
-        // C#: 0 for the five null rows; the driver treats a MISSING array as present (only r-nullarr answers 0).
-        ServedCollectionNullCheck(store,
+        // C#: 0 for the five null rows.
+        ServedQuery(store,
             db => db.Entities.AsNoTracking().Select(r => new { r.Name, B = r.Detours == null ? 0 : 1 }).ToList().Select(x => $"{x.Name}:{x.B}"),
-            ["r-empty:0", "r-emptyelem:0", "r-full:1", "r-missing:0", "r-mixed:0", "r-null:1", "r-nullarr:0"],
-            ["r-empty:1", "r-emptyelem:1", "r-full:1", "r-missing:1", "r-mixed:1", "r-null:1", "r-nullarr:0"]);
-        RefusedCollectionNullCheck(store,
-            db => db.Entities.AsNoTracking().OrderBy(r => r.Detours == null).ThenBy(r => r.Name).Select(r => r.Name).ToList(),
-            "Route.Detours", ["r-empty", "r-emptyelem", "r-full", "r-missing", "r-mixed", "r-null", "r-nullarr"]);
-        // A REQUIRED collection's null check (C#: none; a null/missing array reads empty): the driver's `{Stops: null}`
-        // selects the missing/null arrays and the [null]-holding ones.
-        RefusedCollectionNullCheck(store, db => Names(db.Entities.Where(r => r.Stops == null)), "Route.Stops",
-            ["r-missing", "r-mixed", "r-null", "r-nullarr"]);
+            ["r-empty:0", "r-emptyelem:0", "r-full:1", "r-missing:0", "r-mixed:0", "r-null:1", "r-nullarr:0"]);
+        // C#: [r-full, r-null, r-empty, r-emptyelem, r-missing, r-mixed, r-nullarr].
+        RefusedQuery(store,
+            db => db.Entities.AsNoTracking().OrderBy(r => r.Detours == null).ThenBy(r => r.Name).Select(r => r.Name).ToList());
+        // A REQUIRED collection's null check. C#: [] (a null or missing array reads empty).
+        RefusedQuery(store, db => Names(db.Entities.Where(r => r.Stops == null)));
 
-        // The remedies the message names are native (NativeOnly) and answer C#.
+        // The empty checks are native.
         using (var db = store.Context(MongoQueryProvider.NativeOnly))
         {
             Assert.Equal(["r-empty", "r-emptyelem", "r-missing", "r-mixed", "r-nullarr"], Names(db.Entities.Where(r => !r.Detours!.Any())));
@@ -569,48 +529,24 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
         store.AssertUnchanged();
     }
 
-    private const string CollectionNullCheckRefusal = "with null incorrectly";
-
     private static List<string> Names(IQueryable<Route> query)
         => [.. query.AsNoTracking().Select(r => r.Name).ToList().Order(StringComparer.Ordinal)];
 
-    /// <summary>The native modes answer as C# does (<paramref name="expected"/>), and explicit DriverLinq gives <paramref name="driverRows"/>.</summary>
-    private static void ServedCollectionNullCheck(
-        Store store, Func<SingleEntityDbContext<Route>, IEnumerable<string>> query, string[] expected, string[] driverRows)
+    /// <summary>The query is translated natively and returns <paramref name="expected"/>.</summary>
+    private static void ServedQuery(Store store, Func<SingleEntityDbContext<Route>, IEnumerable<string>> query, string[] expected)
     {
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
             using var db = store.Context(mode);
-            Assert.Equal(mode == MongoQueryProvider.DriverLinq ? driverRows : expected, query(db).Order(StringComparer.Ordinal));
+            Assert.Equal(expected, query(db).Order(StringComparer.Ordinal));
         }
     }
 
-    /// <summary>
-    /// The shape is declined natively (NativeOnly throws), refused under the default Native mode with a message naming
-    /// the collection and the remedies, and served by the driver under explicit DriverLinq (<paramref name="driverRows"/>,
-    /// known driver behaviour).
-    /// </summary>
-    private static void RefusedCollectionNullCheck(
-        Store store, Func<SingleEntityDbContext<Route>, IEnumerable<string>> query, string collection, string[] driverRows)
+    /// <summary>The query has no native translation, and is refused.</summary>
+    private static void RefusedQuery(Store store, Func<SingleEntityDbContext<Route>, IEnumerable<string>> query)
     {
-        using (var db = store.Context(MongoQueryProvider.NativeOnly))
-        {
-            Assert.IsType<NativeTranslationNotSupportedException>(Record.Exception(() => query(db).ToList()));
-        }
-
-        using (var db = store.Context(MongoQueryProvider.Native))
-        {
-            var refusal = Assert.IsType<NativeTranslationNotSupportedException>(Record.Exception(() => query(db).ToList()));
-            Assert.Contains(CollectionNullCheckRefusal, refusal.FullMessage());
-            Assert.Contains($"'{collection}'", refusal.FullMessage());
-            Assert.Contains("'!c.Collection.Any()'", refusal.FullMessage());
-            Assert.Contains("MongoQueryProvider.DriverLinq", refusal.FullMessage());
-        }
-
-        using (var db = store.Context(MongoQueryProvider.DriverLinq))
-        {
-            Assert.Equal(driverRows, query(db).Order(StringComparer.Ordinal));
-        }
+        using var db = store.Context(MongoQueryProvider.NativeOnly);
+        Assert.Throws<NativeTranslationNotSupportedException>(() => query(db).ToList());
     }
 
     [Fact]
@@ -622,8 +558,7 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
             Assert.Equal(7, db.Entities.ExecuteUpdate(s => s.SetProperty(r => r.Rank, r => r.Stops.Count(st => st.City == "Oslo") * 10 + r.Stops.Count)));
         }
 
-        // Hand-written: Oslo stops x10 + stops (a null element is not Oslo; null/missing arrays count 0). (The equivalent
-        // count projection is not translatable as a query: pre-existing.)
+        // Hand-written: Oslo stops x10 + stops (a null element is not Oslo; null/missing arrays count 0).
         Assert.Equal(["r-empty:0", "r-emptyelem:1", "r-full:11", "r-missing:0", "r-mixed:12", "r-null:1", "r-nullarr:0"],
             store.Stored().Select(d => $"{d["Name"]}:{d["Rank"]}").Order(StringComparer.Ordinal));
     }
@@ -700,7 +635,8 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
 
         store.AssertUnchanged();
     }
-    // ── Navigation root (a documented limit of the query net) ───────────────────────────────────────────────────
+
+    // ── Navigation root ─────────────────────────────────────────────────────────────────────────────────────────
 
     public class Shop
     {
@@ -740,9 +676,7 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
     [Fact]
     public void Element_predicates_through_a_navigation_are_refused()
     {
-        // The query net keys lambdas by root entity type, so `s.Shop.Tags.Any(...)` is a known limit for queries. Bulk
-        // refuses any lambda over complex elements it can't bind, and a cross-collection bulk source is refused anyway
-        // (pre-existing: single-collection bulk only). Either way nothing is written.
+        // A bulk operation reads a single collection, and nothing is written.
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var shops = "bulkshops" + suffix;
         var sales = "bulksales" + suffix;
@@ -768,7 +702,8 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
 
         Assert.Equal(sale.ToJson(), rawSales.Find(FilterDefinition<BsonDocument>.Empty).Single().ToJson());
     }
-    // ── Collection CLR types the bridge cannot normalise ───────────────────────────────────────────
+
+    // ── Collection CLR types ────────────────────────────────────────────────────────────────────────────────────
 
     public class Crate
     {
@@ -812,9 +747,8 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
         public IList<Tag> Items { get; set; } = [];
     }
 
-    // The first scanned document matches, a LATER one has a null array: measured at 5eece0ae, ExecuteUpdate over a T[] /
-    // ObservableCollection<T> wrote a-match (Rank 1) and then failed on b-null ("$anyElementTrue's argument must be an
-    // array, but is null"): a partial operation. IList<T> is normalised by the bridge and correct.
+    // The first scanned document matches and a LATER one has a null array: an operator that didn't read it as empty would write
+    // a-match and then fail on b-null, a partial operation.
     private static BsonDocument[] CrateSeed() =>
     [
         new() { { "_id", ObjectId.GenerateNewId() }, { "Name", "a-match" }, { "Rank", 0 }, { "Items", new BsonArray { new BsonDocument("Label", "l") } } },
@@ -829,14 +763,11 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
         var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
         var seed = CrateSeed();
         raw.InsertMany(seed.Select(d => d.DeepClone().AsBsonDocument));
-        // The allow-list refusal runs for Native and NativeOnly and is opted out of by DriverLinq, the default provider, so a run under
-        // the default opts in to Native.
         var db = SingleEntityDbContext.Create(collection, configure, null,
             b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(
-                    TestQueryProvider.IsDriverLinq ? MongoQueryProvider.Native : TestQueryProvider.Current);
+                new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
             });
         return (raw, db, seed);
     }
@@ -902,9 +833,9 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
     }
 
     [Fact]
-    public void An_IList_typed_collection_is_normalised_and_served()
+    public void An_IList_typed_collection_is_served()
     {
-        var (raw, db, _) = Crates<IListCrate>(nameof(An_IList_typed_collection_is_normalised_and_served),
+        var (raw, db, _) = Crates<IListCrate>(nameof(An_IList_typed_collection_is_served),
             mb => mb.Entity<IListCrate>().ComplexCollection(c => c.Items));
         using (db)
         {
@@ -929,7 +860,7 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
     [Fact]
     public void A_query_filter_with_an_unsafe_element_predicate_is_refused_unless_ignored()
     {
-        // EF applies the model filter to the bulk source before the provider translates it, so the scanner sees it.
+        // EF applies the model filter to the bulk source before the provider translates it, so it is checked too.
         var store = Seed();
         using (var db = FilteredContext(store, r => r.Stops.Any(s => s.Floor < 1)))
         {
@@ -1014,10 +945,9 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
     [Fact]
     public void A_required_collection_under_an_optional_hop_is_served_when_the_predicate_is_safe()
     {
-        // Admitted by the allow-list: the collection itself is REQUIRED (the bridge coalesces it to [], and under an absent
-        // parent the driver reads the missing path as empty too), and the predicate is an allowed atom. Measured at 5eece0ae
-        // and now: the query (NativeOnly) and both bulk operations select the same rows, including h-null (Opt BSON null),
-        // h-missing (no Opt) and h-empty (Opt {}).
+        // Admitted by the allow-list: the collection itself is REQUIRED (it reads as empty, also under an absent parent), and the
+        // predicate is an allowed atom. The query (NativeOnly) and both bulk operations select the same rows, including h-null
+        // (Opt BSON null), h-missing (no Opt) and h-empty (Opt {}).
         BsonDocument Row(string name, BsonValue? opt)
         {
             var d = new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Name", name }, { "Rank", 0 } };

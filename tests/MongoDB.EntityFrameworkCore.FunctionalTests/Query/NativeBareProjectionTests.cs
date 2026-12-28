@@ -32,10 +32,9 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// Routing is proven by <see cref="MongoQueryProvider.NativeOnly"/>, never by MQL shape.
 /// </summary>
 /// <remarks>
-/// Each leaf kind has a parameterized-<c>Where</c> leg: a captured local in <c>StartsWith</c> makes the native
-/// factory decline late under <see cref="MongoQueryProvider.Native"/>, handing the native shaper a driver-rendered
-/// pipeline (whose bare alias is <c>_v</c>). Legs assert values, because that failure is silent (null scalars,
-/// empty arrays) for everything except non-nullable value types.
+/// Each leaf kind has a parameterized-<c>Where</c> leg, with a captured local in <c>StartsWith</c>. Legs assert
+/// values, because a shaper that reads the wrong alias fails silently (null scalars, empty arrays) for everything
+/// except non-nullable value types.
 /// </remarks>
 public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -118,14 +117,11 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedRagged(nameof(Bare_scalar_projection_behind_a_parameterized_predicate_returns_correct_values));
 
-        // Captured `prefix` makes the native renderer refuse the regex term, so TryBuildNativeFactory declines
-        // late and the shaper gets a driver-rendered pipeline. Correct only because the late-fallback strip
-        // removes the pushed-down Select, leaving whole documents.
         var prefix = "p";
 
         using var db = CreateContext(collection, MongoQueryProvider.Native);
 
-        // Nullable leaves run first: without the strip they silently return all nulls, while Title throws;
+        // Nullable leaves run first: read under a wrong alias they silently return all nulls, while Title throws;
         // running Title first would hide the silent half.
         var notes = db.Entities.AsNoTracking()
             .Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
@@ -357,18 +353,16 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
         var collection = SeedHop(nameof(Bare_owned_hop_scalar_projection_goes_native_under_the_synthetic_alias));
 
         // A dotted document path ("Home.City") can't be its own $project alias (read back as a literal key, rendered
-        // nested), so it takes the driver's bare alias `_v` (NativeProjectionBinder.TryDeriveSyntheticAlias, gate 1f):
-        // native and an un-stripped fallback both write `_v`. Formerly a deliberate decline (EF-362).
+        // nested), so it takes the reserved bare alias `_v` (NativeProjectionBinder.TryDeriveSyntheticAlias, gate 1f).
         Assert.Equal(
             ["Bristol", "Cardiff"],
-            NativeModeAssert.NativeAndParity(mode =>
+            NativeModeAssert.NativeRows(mode =>
             {
                 using var db = CreateHopContext(collection, mode);
                 return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Home.City).ToList();
             }));
 
-        // Late fallback: a parameterized StartsWith makes the native factory decline under Native, so the `_v`
-        // push-down runs on driver-LINQ through the same shaper.
+        // The same behind a parameterized StartsWith.
         var prefix = "B";
         using var native = CreateHopContext(collection, MongoQueryProvider.Native);
         Assert.Equal(

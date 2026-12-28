@@ -37,7 +37,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// through, so it declines.
 /// </summary>
 /// <remarks>
-/// The oracle is the same LINQ run in memory over the tracked entities (so each date is what the property's own
+/// Expected values come from the same LINQ run in memory over the tracked entities (so each date is what the property's own
 /// serializer materializes). Values are formatted as <c>Kind@Ticks</c>. The seeded instants are chosen so their
 /// local and UTC representations differ in any time zone with a non-zero offset on those dates; in a UTC host zone
 /// the tick comparison can't tell Local from Utc, so every test also asserts the <c>Kind</c> explicitly.
@@ -177,7 +177,7 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
         var reference = Reference(seed, query);
         Assert.Contains(reference, s => s.Contains(expectedKind + "@"));
 
-        var native = NativeModeAssert.NativeAndParity(mode => Execute(seed, mode, query));
+        var native = NativeModeAssert.NativeRows(mode => Execute(seed, mode, query));
         Assert.Equal(reference, native);
     }
 
@@ -202,7 +202,7 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
     private void AssertDeclines(Func<IQueryable<Order>, IQueryable<Owner>, List<string>> query)
     {
         var seed = Seed();
-        NativeModeAssert.DeclinesCleanly(mode => Execute(seed, mode, query));
+        NativeModeAssert.Refused(mode => Execute(seed, mode, query));
     }
 
     [Fact]
@@ -401,8 +401,7 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
     [Fact]
     public void Set_operation_mixing_local_and_default_kind_properties_declines()
         // Every combined row is read through the first operand's leaf, so the second operand's Local rows can't keep
-        // their kind. The driver-LINQ fallback is wrong too (it reads every row with a single kind), so the parity leg
-        // here only pins that Native falls back rather than answering.
+        // their kind.
         => AssertDeclines((q, _) =>
             q.Select(o => new { D = o.PlainDate }).Concat(q.Select(o => new { D = o.LocalDate })).AsEnumerable()
                 .Select(x => F(x.D)).ToList());
@@ -489,8 +488,7 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
 
     // Whole composite keys across a set op: a kind-sensitive key is rebuilt part by part while a default-kind key of the
     // same type is read whole by class map, and every combined row reads through the outer side's leaf, so a pairing
-    // whose date parts differ in kind can't be reproduced. The driver-LINQ fallback is wrong too (it reads every row
-    // with the other side's kind), so the parity leg here only pins that Native falls back rather than answering.
+    // whose date parts differ in kind can't be reproduced.
     [Fact]
     public void Set_operation_over_whole_composite_keys_mixing_kinds_declines()
     {
@@ -537,7 +535,7 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
     public void TimeOfDay_projection_over_a_utc_kind_property_stays_native()
     {
         var seed = Seed();
-        var native = NativeModeAssert.NativeAndParity(mode => Execute(seed, mode, (q, _) =>
+        var native = NativeModeAssert.NativeRows(mode => Execute(seed, mode, (q, _) =>
             q.Select(o => o.UtcDate.TimeOfDay).AsEnumerable().Select(t => t.Ticks.ToString()).ToList()));
         Assert.Equal(Sorted([D1.TimeOfDay.Ticks.ToString(), D2.TimeOfDay.Ticks.ToString(), D3.TimeOfDay.Ticks.ToString()]), native);
     }
@@ -561,8 +559,7 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
     [Fact]
     public void Ternary_mixing_local_and_default_kind_properties_declines()
     {
-        // The driver-LINQ fallback rejects this shape itself ("IfTrue and IfFalse expressions have different
-        // serializers"), so there is no parity leg: the point is only that native must not return wrong Kinds.
+        // Must be refused rather than return wrong Kinds.
         var seed = Seed();
         Assert.Throws<NativeTranslationNotSupportedException>(() => Execute(seed, MongoQueryProvider.NativeOnly, (q, _) =>
             q.Select(o => new { D = o.Country == "UK" ? o.LocalDate : o.PlainDate }).AsEnumerable().Select(x => F(x.D)).ToList()));
@@ -579,7 +576,7 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
         ]);
         Assert.Equal(["aFR" + F(D3.ToLocalTime()), "aUK" + F(D2.ToLocalTime()), "bFR" + F(D3.ToLocalTime())], reference);
 
-        var native = NativeModeAssert.NativeAndParity(mode => Execute(seed, mode, (q, _) =>
+        var native = NativeModeAssert.NativeRows(mode => Execute(seed, mode, (q, _) =>
         [
             ..q.Where(o => o.LocalDate > Threshold).AsEnumerable().Select(o => "a" + o.Country + F(o.LocalDate)),
             ..q.Where(o => o.NLocalDate > Threshold).AsEnumerable().Select(o => "b" + o.Country + F(o.LocalDate)),
@@ -613,7 +610,7 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
             q.Where(o => o.LocalDate.AddHours(1) > Threshold).AsEnumerable().Select(o => o.Country + F(o.LocalDate)).ToList();
         var reference = Reference(seed, query);
         Assert.NotEmpty(reference);
-        Assert.Equal(reference, NativeModeAssert.NativeAndParity(mode => Execute(seed, mode, query)));
+        Assert.Equal(reference, NativeModeAssert.NativeRows(mode => Execute(seed, mode, query)));
     }
 
     [Fact]
@@ -684,29 +681,11 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
     private static Func<IQueryable<Order>, List<string>> LocalShape(string name)
         => DatePartShapes.Single(s => s.Name == name).Local;
 
-    // Correct answer or a loud refusal, never a wrong answer.
-    [Theory]
-    [MemberData(nameof(LocalShapeNames))]
-    public void Date_part_over_a_local_kind_property_is_correct_or_loud(string shape)
-    {
-        var seed = Seed();
-        var query = LocalShape(shape);
-        var reference = Sorted(Reference(seed, (o, _) => query(o)));
-
-        try
-        {
-            Assert.Equal(reference, Execute(seed, MongoQueryProvider.NativeOnly, (o, _) => query(o)));
-        }
-        catch (NativeTranslationNotSupportedException)
-        {
-        }
-    }
-
     // The shapes whose date part is only in the final Select.
     private static readonly HashSet<string> EvaluatedOnTheClient =
         ["Select_Hour", "Select_Date", "Select_Year_Month_Day", "Select_AddDays", "Nullable_Hour", "Navigation_Hour", "Anonymous_Select_Hour", "Owned_Hour"];
 
-    // The outcome this fix chooses (D2): decline, not render. The client evaluates a final Select; the others are refused.
+    // The client evaluates a final Select; the others are refused.
     [Theory]
     [MemberData(nameof(LocalShapeNames))]
     public void Date_part_over_a_local_kind_property_is_local_in_a_final_Select_and_throws_elsewhere(string shape)
@@ -798,7 +777,7 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
         var seed = Seed();
         var query = DatePartShapes.Single(s => s.Name == shape).Utc;
         var reference = Reference(seed, (o, _) => query(o));
-        var native = NativeModeAssert.NativeAndParity(mode => Execute(seed, mode, (o, _) => query(o)));
+        var native = NativeModeAssert.NativeRows(mode => Execute(seed, mode, (o, _) => query(o)));
         Assert.Equal(reference, native);
     }
 
@@ -818,6 +797,6 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
         var seed = Seed();
         Func<IQueryable<Order>, List<string>> query = q => q.Where(o => o.PlainDate.Hour == 10).Select(o => o.PlainDate.Day + "/" + o.PlainDate.Hour).AsEnumerable().ToList();
         var reference = Reference(seed, (o, _) => query(o));
-        Assert.Equal(reference, NativeModeAssert.NativeAndParity(mode => Execute(seed, mode, (o, _) => query(o))));
+        Assert.Equal(reference, NativeModeAssert.NativeRows(mode => Execute(seed, mode, (o, _) => query(o))));
     }
 }

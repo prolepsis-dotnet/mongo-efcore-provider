@@ -668,9 +668,50 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
 
         ThrowIfConditionalBetweenWholeComplexValues(source, selector);
 
+        (source, selector) = OverRowOfJoinedEntityDistinct(source, selector);
+
         var translated = TranslateSelectCore(source, selector);
         RecordComplexValueShaperLeaf(translated);
         return translated;
+    }
+
+    /// <summary>
+    /// The rows of a <c>Distinct</c> over the inner entity of a join (<c>Join(..).Select(x =&gt; x.Inner).Distinct()</c>) are still those of the join,
+    /// with that entity under the join's field and nothing of the root. So the selector becomes one over the join, <c>r =&gt; r.Name</c> being
+    /// <c>ti =&gt; ti.Inner.Name</c>: its own parameter would be taken for the root. Any other source and selector come back as they are.
+    /// </summary>
+    private (ShapedQueryExpression Source, LambdaExpression Selector) OverRowOfJoinedEntityDistinct(
+        ShapedQueryExpression source, LambdaExpression selector)
+    {
+        var select = ((MongoQueryExpression)source.QueryExpression).Select;
+        if (!NativeJoinScopeGate.IsDistinctOverInnerEntity((MongoQueryExpression)source.QueryExpression)
+            || select.HasTerminalOperator
+            || selector.Body.UnwrapIncludes().RemoveConvert() == selector.Parameters[0])
+        {
+            return (source, selector);
+        }
+
+        if (select.JoinScope is not { Levels: [var level] } scope
+            || level.InnerEntityType.ClrType != selector.Parameters[0].Type)
+        {
+            select.MarkNotNativelyRepresentable(QueryRefusal.Selector("Select", selector));
+            return (source, selector);
+        }
+
+        var inner = NativeJoinScopeTranslator.CreateInnerAccess(scope);
+        var row = (ParameterExpression)inner.Expression!;
+        var overRow = Expression.Lambda(ReplacingExpressionVisitor.Replace(selector.Parameters[0], inner, selector.Body), row);
+        if (_selectorsReadByAnOperator.Contains(selector))
+        {
+            _selectorsReadByAnOperator.Add(overRow);
+        }
+
+        // Nothing reads the root.
+        var rowShaper = Expression.New(
+            row.Type.GetConstructors().Single(),
+            [Expression.Default(scope.OuterEntityType.ClrType), source.ShaperExpression],
+            row.Type.GetField("Outer")!, inner.Member);
+        return (source.UpdateShaperExpression(rowShaper), overRow);
     }
 
     /// <summary>
@@ -803,8 +844,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         }
         // A bare `x.Outer`/`x.Inner` selector over an eligible single-level join, recorded as an unconfirmed candidate.
         // Confirming here rather than in TranslateJoinCore defers AddLookup until the consuming Select is known; registering
-        // eagerly would flip UsesDriverJoinFields and change the driver-LINQ fallback's document shape (see
-        // Recording_join_scope_does_not_change_driver_LINQ_fallback_MQL). Depth-1 only; a root leaf over a chain is the next arm.
+        // eagerly would flip UsesDriverJoinFields and change the driver-LINQ fallback's document shape.
+        // Depth-1 only; a root leaf over a chain is the next arm.
         else if (IsTransparentIdentifierMemberAccessSelector(selector)
                  && mongoQueryExpression.Select.JoinScope is { Levels.Count: 1 } bareLeafScope
                  && NativeJoinScopeGate.TryAdmitSingleEligibleNativeJoinScope(mongoQueryExpression, out var bareLeafJoin))
@@ -866,7 +907,12 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         // A wrapped `new {...}`/MemberInit projection over the same eligible single-level join. TryBindProjection is the
         // whole gate and mutates nothing on decline, so false falls through to the projected-Select branch.
         else if (NativeJoinScopeGate.TryAdmitSingleEligibleNativeJoinScope(mongoQueryExpression, out var wrappedLeafJoin)
-                 && NativeJoinScopeProjectionBinder.TryBindProjection(mongoQueryExpression, selector, wrappedLeafJoin))
+                 && NativeJoinScopeProjectionBinder.TryBindProjection(
+                     mongoQueryExpression, selector, wrappedLeafJoin,
+                     // A final Select calls the constructor in the shaper. An operator that reads the rows needs the arguments on the server.
+                     allowConstructorArguments: _selectorsReadByAnOperator.Contains(selector)
+                                                && ((MongoQueryCompilationContext)QueryCompilationContext).QueryProvider
+                                                != Infrastructure.MongoQueryProvider.DriverLinq))
         {
             // Build the shaper by index, not via the generic fold: ApplyProjection early-returns because a join query's
             // Projection is already non-empty, so members would never resolve and GetProjectionIndex would throw. Same
@@ -948,9 +994,9 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             if (mongoQueryExpression.Select.HasTerminalOperator && !mongoQueryExpression.Select.IsSetOpTerminalOnly
                 && !mongoQueryExpression.Select.GroupsToWholeDocument)
             {
-                if (TryEvaluateSelectOverDistinctRows(mongoQueryExpression, source, selector, out var overDistinctRows))
+                if (TryEvaluateSelectOverGroupedRows(mongoQueryExpression, source, selector, out var overGroupedRows))
                 {
-                    return overDistinctRows;
+                    return overGroupedRows;
                 }
 
                 mongoQueryExpression.Select.MarkNotNativelyRepresentable(
@@ -1083,9 +1129,9 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
            // An owned type in a collection of its own isn't in the document, and would be read as null.
            && !mongoQueryExpression.CollectionExpression.EntityType.GetNavigations().Any(n => n.TargetEntityType.IsOwned() && !n.IsOnDependent && !n.IsEmbedded());
 
-    // A final Select after a Distinct: the server returns the distinct rows, and the shaper evaluates the selector over each row as LINQ over
-    // objects does. Only when no later operator reads the values, which exist on the client alone.
-    private bool TryEvaluateSelectOverDistinctRows(
+    // A final Select after a Distinct or a GroupBy with a Select of its own: the server returns the rows, and the shaper evaluates the selector over
+    // each of them as LINQ over objects does. Only when no later operator reads the values, which exist on the client alone.
+    private bool TryEvaluateSelectOverGroupedRows(
         MongoQueryExpression mongoQueryExpression,
         ShapedQueryExpression source,
         LambdaExpression selector,
@@ -1095,7 +1141,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
 
         var select = mongoQueryExpression.Select;
         if (!mongoQueryExpression.AllowsComputedLeafBesideDocument
-            || !select.IsProjectedDistinctOutput
+            || !select.IsProjectedDistinctOutput && !select.IsFinalizedKeyedGroupOutput
             || select.Cardinality != null
             || select.Route == NativeRoute.Fallback
             || select.EvaluatesProjectionOnClient
@@ -2077,6 +2123,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             select.GroupByJoinScope = groupByJoinScope;
 
             if (resultSelector != null
+                // The key would be read from the root.
+                || groupByJoinScope is null && NativeJoinScopeGate.IsDistinctOverInnerEntity(mongoQueryExpression)
                 || !NativeGroupByBinder.TryBindGroupKey(mongoQueryExpression, keySelector))
             {
                 select.MarkNotNativelyRepresentable(

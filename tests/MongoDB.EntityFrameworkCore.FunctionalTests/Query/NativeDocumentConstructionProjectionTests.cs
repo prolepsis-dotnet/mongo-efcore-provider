@@ -285,11 +285,11 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
         => $"{value.Id}|{value.Name}";
 
     [Fact]
-    public void Bare_ternary_over_constant_constructions_goes_native_with_parity()
+    public void Bare_ternary_over_constant_constructions_goes_native()
     {
-        var collection = SeedPlaces(nameof(Bare_ternary_over_constant_constructions_goes_native_with_parity));
+        var collection = SeedPlaces(nameof(Bare_ternary_over_constant_constructions_goes_native));
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.AsNoTracking()
@@ -323,11 +323,11 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     }
 
     [Fact]
-    public void Bare_ternary_with_a_branch_reading_a_row_value_goes_native_with_parity()
+    public void Bare_ternary_with_a_branch_reading_a_row_value_goes_native()
     {
-        var collection = SeedPlaces(nameof(Bare_ternary_with_a_branch_reading_a_row_value_goes_native_with_parity));
+        var collection = SeedPlaces(nameof(Bare_ternary_with_a_branch_reading_a_row_value_goes_native));
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.AsNoTracking()
@@ -344,11 +344,11 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     }
 
     [Fact]
-    public void Bare_ternary_with_both_branches_reading_row_values_goes_native_with_parity()
+    public void Bare_ternary_with_both_branches_reading_row_values_goes_native()
     {
-        var collection = SeedPlaces(nameof(Bare_ternary_with_both_branches_reading_row_values_goes_native_with_parity));
+        var collection = SeedPlaces(nameof(Bare_ternary_with_both_branches_reading_row_values_goes_native));
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.AsNoTracking()
@@ -366,11 +366,11 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
 
     // One field read under two members (across branches, or within one branch): staged once and shared by both.
     [Fact]
-    public void Bare_ternary_reading_one_field_under_two_members_goes_native_with_parity()
+    public void Bare_ternary_reading_one_field_under_two_members_goes_native()
     {
-        var collection = SeedPlaces(nameof(Bare_ternary_reading_one_field_under_two_members_goes_native_with_parity));
+        var collection = SeedPlaces(nameof(Bare_ternary_reading_one_field_under_two_members_goes_native));
 
-        var acrossBranches = NativeModeAssert.NativeAndParity(mode =>
+        var acrossBranches = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.AsNoTracking()
@@ -384,7 +384,7 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
         });
         Assert.Equal(["PAY|Alpha", "Beta|Rec", "Delta|Rec", "Gamma|Rec"], acrossBranches);
 
-        var withinBranch = NativeModeAssert.NativeAndParity(mode =>
+        var withinBranch = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.AsNoTracking()
@@ -411,12 +411,12 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     // A captured value (a query parameter) in a branch is evaluated client-side with this execution's value, and a
     // captured value in the test is rendered server-side.
     [Fact]
-    public void Bare_ternary_with_captured_values_goes_native_with_parity()
+    public void Bare_ternary_with_captured_values_goes_native()
     {
-        var collection = SeedPlaces(nameof(Bare_ternary_with_captured_values_goes_native_with_parity));
+        var collection = SeedPlaces(nameof(Bare_ternary_with_captured_values_goes_native));
 
         List<string> Run(string city, string label)
-            => NativeModeAssert.NativeAndParity(mode =>
+            => NativeModeAssert.NativeRows(mode =>
             {
                 using var db = CreateContext(collection, mode);
                 return db.Entities.AsNoTracking()
@@ -440,7 +440,7 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     {
         var collection = SeedPlaces(nameof(Bare_ternary_whose_branches_read_different_fields_into_one_member_reads_each_field));
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.AsNoTracking()
@@ -459,11 +459,11 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     // The latent crash: the wrapped form was admitted as a server-side $cond over sub-documents carrying "Id", which
     // IdName's class map (expecting "_id") then failed to read back with FormatException.
     [Fact]
-    public void Wrapped_ternary_over_constant_constructions_goes_native_with_parity()
+    public void Wrapped_ternary_over_constant_constructions_goes_native()
     {
-        var collection = SeedPlaces(nameof(Wrapped_ternary_over_constant_constructions_goes_native_with_parity));
+        var collection = SeedPlaces(nameof(Wrapped_ternary_over_constant_constructions_goes_native));
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.AsNoTracking()
@@ -484,11 +484,11 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     }
 
     [Fact]
-    public void Wrapped_ternary_with_a_branch_reading_a_row_value_goes_native_with_parity()
+    public void Wrapped_ternary_with_a_branch_reading_a_row_value_goes_native()
     {
-        var collection = SeedPlaces(nameof(Wrapped_ternary_with_a_branch_reading_a_row_value_goes_native_with_parity));
+        var collection = SeedPlaces(nameof(Wrapped_ternary_with_a_branch_reading_a_row_value_goes_native));
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.AsNoTracking()
@@ -514,7 +514,7 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     {
         var collection = SeedPlaces(nameof(Wrapped_ternary_whose_branch_member_is_named_like_a_sibling_reads_its_own_value));
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.AsNoTracking()
@@ -536,11 +536,11 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
 
     // A wrapped ternary beside the whole entity.
     [Fact]
-    public void Wrapped_ternary_beside_the_whole_entity_goes_native_with_parity()
+    public void Wrapped_ternary_beside_the_whole_entity_goes_native()
     {
-        var collection = SeedPlaces(nameof(Wrapped_ternary_beside_the_whole_entity_goes_native_with_parity));
+        var collection = SeedPlaces(nameof(Wrapped_ternary_beside_the_whole_entity_goes_native));
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.AsNoTracking()
@@ -573,7 +573,7 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     {
         var collection = SeedPlaces(nameof(Wrapped_ternary_over_constructions_the_class_map_reads_by_name_stays_a_server_side_cond));
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.AsNoTracking()
@@ -607,7 +607,7 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     {
         var collection = SeedPlaces(nameof(Join_scope_ternary_over_constructions_the_class_map_misreads_is_built_by_the_shaper));
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return (from a in db.Entities.AsNoTracking()
@@ -635,7 +635,7 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     {
         var collection = SeedPlaces(nameof(Bare_boxed_join_scope_ternary_over_constructions_the_class_map_misreads_is_built_by_the_client));
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return (from a in db.Entities.AsNoTracking()
@@ -654,11 +654,11 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
 
     // A construction its class map reads by member name stays a native $cond over the join scope.
     [Fact]
-    public void Join_scope_ternary_over_constructions_the_class_map_reads_by_name_goes_native_with_parity()
+    public void Join_scope_ternary_over_constructions_the_class_map_reads_by_name_goes_native()
     {
-        var collection = SeedPlaces(nameof(Join_scope_ternary_over_constructions_the_class_map_reads_by_name_goes_native_with_parity));
+        var collection = SeedPlaces(nameof(Join_scope_ternary_over_constructions_the_class_map_reads_by_name_goes_native));
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return (from a in db.Entities.AsNoTracking()
@@ -683,7 +683,7 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     {
         var collection = SeedPlaces(nameof(Grouped_ternary_over_constructions_the_class_map_misreads_is_evaluated_by_the_shaper));
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.AsNoTracking()
@@ -710,7 +710,7 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
         var collection = SeedPlaces(nameof(Grouped_ternary_over_constructions_that_read_the_group_is_evaluated_by_the_shaper));
         var suffix = "!";
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.AsNoTracking()
@@ -761,7 +761,7 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     {
         var collection = SeedPlaces(nameof(OrderBy_over_a_client_evaluated_ternary_declines));
 
-        NativeModeAssert.DeclinesCleanly(mode =>
+        NativeModeAssert.Refused(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.AsNoTracking()
@@ -780,7 +780,7 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     {
         var collection = SeedPlaces(nameof(Where_over_a_client_evaluated_ternary_declines));
 
-        NativeModeAssert.DeclinesCleanly(mode =>
+        NativeModeAssert.Refused(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.AsNoTracking()
@@ -800,7 +800,7 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     {
         var collection = SeedPlaces(nameof(Union_over_a_client_evaluated_ternary_declines));
 
-        NativeModeAssert.DeclinesCleanly(mode =>
+        NativeModeAssert.Refused(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.AsNoTracking()
@@ -827,7 +827,7 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     {
         var collection = SeedPlaces(nameof(Distinct_over_a_client_evaluated_ternary_declines));
 
-        NativeModeAssert.DeclinesCleanly(mode =>
+        NativeModeAssert.Refused(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.AsNoTracking()

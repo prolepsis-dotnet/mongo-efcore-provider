@@ -22,13 +22,9 @@ using MongoDB.EntityFrameworkCore.Extensions;
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
-/// EF-352: the shadow-via-<c>EF.Property</c>-in-join-projection defect also occurs in the FLAT
-/// (<c>$lookup</c> + <c>$unwind</c>) cross-collection mode, which is triggered by a SECOND
-/// cross-collection join (more than one inner collection). Flat mode sets
-/// <c>UsesDriverJoinFields = false</c> and places each joined document under its own root-level
-/// <c>_lookup_&lt;Navigation&gt;</c> field instead of <c>_inner</c>, so the shaper must read the joined
-/// entity's scalars from that field. Translates and reproduces on all supported EF versions, so this
-/// is not version-guarded.
+/// EF-352: a shadow property read via <c>EF.Property</c> in the projection of TWO cross-collection joins. Each joined
+/// document is under its own root-level <c>_lookup_&lt;Navigation&gt;</c> field, so the shaper must read the joined entity's
+/// scalars from that field.
 /// </summary>
 public class ShadowPropertyFlatJoinProjectionTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>

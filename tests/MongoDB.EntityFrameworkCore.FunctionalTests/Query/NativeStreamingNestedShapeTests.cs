@@ -243,7 +243,7 @@ public class NativeStreamingNestedShapeTests(TemporaryDatabaseFixture database)
     // ---- owned parts beneath an owned reference ----------------------------------------------------------
 
     [Fact]
-    public void Owned_collection_beneath_an_owned_reference_streams_and_matches_driver_linq()
+    public void Owned_collection_beneath_an_owned_reference_streams()
     {
         var suffix = Seed();
 
@@ -253,7 +253,7 @@ public class NativeStreamingNestedShapeTests(TemporaryDatabaseFixture database)
             AssertStreams(db.Orders);
         }
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = Db(mode, suffix);
             var untracked = db.Orders.AsNoTracking().OrderBy(o => o.Id).AsEnumerable().Select(Describe).ToList();
@@ -262,7 +262,8 @@ public class NativeStreamingNestedShapeTests(TemporaryDatabaseFixture database)
         });
 
         var expected = new[] { "1:one:air@Oslo[p1@A,p2@-]:[a,b]", "2:two:sea@-[]:[]", "3:three:-:[]" };
-        Assert.Equal(expected.Concat(expected).ToArray(), results.Take(6).ToArray());
+        // Three orders, two Shippings, two Addresses, two Parcels and two Lines.
+        Assert.Equal([.. expected, .. expected, "entries=11"], results);
     }
 
     [Fact]
@@ -282,7 +283,7 @@ public class NativeStreamingNestedShapeTests(TemporaryDatabaseFixture database)
     // ---- a joined entity or element that owns parts -------------------------------------------------------
 
     [Fact]
-    public void Joined_hierarchy_entity_that_owns_parts_streams_and_matches_driver_linq()
+    public void Joined_hierarchy_entity_that_owns_parts_streams()
     {
         var suffix = Seed();
 
@@ -292,7 +293,7 @@ public class NativeStreamingNestedShapeTests(TemporaryDatabaseFixture database)
             AssertStreams(db.Articles.Include(a => a.Author));
         }
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = Db(mode, suffix);
             var untracked = db.Articles.AsNoTracking().Include(a => a.Author).OrderBy(a => a.Id).AsEnumerable()
@@ -306,12 +307,14 @@ public class NativeStreamingNestedShapeTests(TemporaryDatabaseFixture database)
             [
                 "a1=E:1:ann:dev:Oslo:[Rome,Bonn]/5[xy]", "a2=C:2:bob:7:-:[]/-[]", "a3=-/9[]",
                 "a1=E:1:ann:dev:Oslo:[Rome,Bonn]", "a2=C:2:bob:7:-:[]", "a3=-",
+                // Three articles, two Stats, two authors and ann's three Addresses.
+                "entries=10",
             ],
-            results.Take(6).ToArray());
+            results);
     }
 
     [Fact]
-    public void Collection_include_of_elements_that_own_parts_streams_and_matches_driver_linq()
+    public void Collection_include_of_elements_that_own_parts_streams()
     {
         var suffix = Seed();
 
@@ -320,7 +323,7 @@ public class NativeStreamingNestedShapeTests(TemporaryDatabaseFixture database)
             AssertStreams(db.Categories.AsNoTracking().Include(c => c.Articles));
         }
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = Db(mode, suffix);
             return db.Categories.AsNoTracking().Include(c => c.Articles).OrderBy(c => c.Id).AsEnumerable()
@@ -332,7 +335,7 @@ public class NativeStreamingNestedShapeTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Collection_include_of_a_hierarchy_streams_and_matches_driver_linq()
+    public void Collection_include_of_a_hierarchy_streams()
     {
         var suffix = Seed();
 
@@ -342,7 +345,7 @@ public class NativeStreamingNestedShapeTests(TemporaryDatabaseFixture database)
             AssertStreams(db.Categories.Include(c => c.Staff));
         }
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = Db(mode, suffix);
             var untracked = db.Categories.AsNoTracking().Include(c => c.Staff).OrderBy(c => c.Id).AsEnumerable()

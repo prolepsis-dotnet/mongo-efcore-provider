@@ -203,10 +203,8 @@ public class UnstoredOwnedKeyTests(TemporaryDatabaseFixture database) : IClassFi
     {
         using var db = Seed(nameof(Filter_by_only_a_part_of_the_key_of_an_element_is_refused));
 
-        var exception = Assert.Throws<InvalidOperationException>(
+        Assert.Throws<NativeTranslationNotSupportedException>(
             () => db.Entities.SelectMany(o => o.Stops).Where(s => EF.Property<int>(s, "OrderId") == 1).Select(s => s.City).ToList());
-
-        Assert.Contains("the key property 'OrderId' of the owned type 'Place'", exception.Message);
     }
 
     [Fact]
@@ -215,12 +213,10 @@ public class UnstoredOwnedKeyTests(TemporaryDatabaseFixture database) : IClassFi
         // No element is at both, so reading either of them would be wrong.
         using var db = Seed(nameof(Filter_by_two_positions_is_refused));
 
-        var exception = Assert.Throws<InvalidOperationException>(
+        Assert.Throws<NativeTranslationNotSupportedException>(
             () => db.Entities.SelectMany(o => o.Stops)
                 .Where(s => EF.Property<int>(s, "OrderId") == 1 && EF.Property<int>(s, "Id") == 1 && EF.Property<int>(s, "Id") == 2)
                 .Select(s => s.City).ToList());
-
-        Assert.Contains("of the owned type 'Place'", exception.Message);
     }
 
     [Fact]
@@ -249,7 +245,7 @@ public class UnstoredOwnedKeyTests(TemporaryDatabaseFixture database) : IClassFi
             .Join(db.Entities, o => o.Next, i => EF.Property<int>(i.Origin!, "OrderId"), (o, i) => i.Id).ToList());
     }
 
-    private SingleEntityDbContext<Order> Seed(string name, MongoQueryProvider mode = MongoQueryProvider.Native)
+    private SingleEntityDbContext<Order> Seed(string name, MongoQueryProvider mode = MongoQueryProvider.NativeOnly)
     {
         var collection = _collection = database.NewCollection<Order>(TemporaryDatabaseFixtureBase.CreateCollectionName(name));
         using (var db = Create(collection, mode))

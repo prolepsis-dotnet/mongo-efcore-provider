@@ -139,14 +139,13 @@ public class NativeTupleEqualityTests(TemporaryDatabaseFixture database) : IClas
     {
         var g = G1;
         var collection = Seed(nameof(Guid_element_against_computed_counterpart_declines_cleanly));
-        var result = NativeModeAssert.DeclinesCleanly(mode =>
+        NativeModeAssert.Refused(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.AsNoTracking()
                 .Where(d => new Tuple<Guid, int>(g, d.N + 0) == new Tuple<Guid, int>(g, 1))
                 .OrderBy(d => d.Code).Select(d => d.Code).ToList();
         });
-        Assert.Equal(["abc", "def"], result);
     }
 
     [Theory]

@@ -139,11 +139,11 @@ public class NativeOwnedArrayPruningTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void A_pruned_element_select_returns_what_driver_linq_returns()
+    public void A_pruned_element_select_returns_every_element()
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = Db(mode, suffix);
             var skus = db.Orders.AsNoTracking().OrderBy(o => o.Id).Select(o => new { o.Code, Skus = o.Lines.Select(l => l.Sku).ToList() })
@@ -164,7 +164,7 @@ public class NativeOwnedArrayPruningTests(TemporaryDatabaseFixture database)
     private List<string> Run(Func<PruneContext, IEnumerable<string>> query)
     {
         var suffix = Seed();
-        return NativeModeAssert.NativeAndParity(mode =>
+        return NativeModeAssert.NativeRows(mode =>
         {
             using var db = Db(mode, suffix);
             return query(db).ToList();

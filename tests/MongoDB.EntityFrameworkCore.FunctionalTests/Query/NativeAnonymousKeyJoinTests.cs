@@ -581,7 +581,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
         spy.AssertExecutedMqlContains("\"$and\"");
     }
 
-    // g.Sum(...) over a GroupJoin grouping is an aggregate over the keyed array lookup (native and bridge); a missing/null outer key
+    // g.Sum(...) over a GroupJoin grouping is an aggregate over the keyed array lookup; a missing/null outer key
     // matches nothing, as the rewrite's `outerKey != null` guard says.
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
@@ -1003,8 +1003,8 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
         Assert.Equal(expected, actual);
     }
 
-    // A correlation that is not a clean conjunction of one equality and at most one null guard per compared outer property declines
-    // (NativeOnly refuses; the fallback finds nothing to read), never answering by the part it did understand.
+    // A correlation that is not a clean conjunction of one equality and at most one null guard per compared outer property is
+    // refused, never answered by the part that was understood.
     [Theory]
     [InlineData("GuardOnAPropertyThatIsNotCompared")]
     [InlineData("TheSameOuterPropertyTwice")]
@@ -1036,7 +1036,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
     {
         using var db = CreateContext(mode, out _);
 
-        // `r.Price > 100` is not part of the key, so the correlation is not recognized: every mode refuses rather than count by the keys alone.
+        // `r.Price > 100` is not part of the key, so the correlation is not recognized: the query is refused rather than counted by the keys alone.
         Assert.ThrowsAny<Exception>(() => db.Shipments
             .Select(s => new { s.Id, N = db.Rates.Where(r => r.Region == s.Region && r.Zone == s.Zone && r.Price > 100).Count() })
             .AsEnumerable().ToList());

@@ -552,31 +552,6 @@ public class BulkOperationsEventDataTests(TemporaryDatabaseFixture database)
         Assert.Equal(0, collection.Raw.CountDocuments(new BsonDocument("Status", "shipped")));
     }
 
-    // The driver translates the phase-1 query when it is first enumerated, which is inside the ReadTargets round trip: a shape it rejects is
-    // reported as a failure of that round trip, carrying the canonical "could not be translated" exception the caller sees. Only explicit
-    // DriverLinq hands a bulk operation to the driver; the other modes refuse the source when the plan is built.
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Two_phase_source_the_driver_cannot_translate_raises_a_ReadTargets_failure(bool async)
-    {
-        var collection = Seed(nameof(Two_phase_source_the_driver_cannot_translate_raises_a_ReadTargets_failure) + async);
-        using var collector = BulkEventCollector.Start(collection.CollectionNamespace);
-        using var db = SingleEntityDbContext.Create(
-            collection,
-            optionsBuilderAction: o => new MongoDbContextOptionsBuilder(o).UseQueryProvider(MongoQueryProvider.DriverLinq));
-        var source = db.Entities.Where(o => db.Entities.GroupBy(x => x.Status).Count() > 1).OrderBy(o => o.Quantity).Take(1);
-
-        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() => Delete(source, async));
-
-        Assert.Contains("could not be translated", thrown.Message);
-        AssertSequence(collector, "ExecutingBulkDelete", "BulkDeleteFailed");
-        var failed = Failure(collector, 1);
-        Assert.Same(thrown, failed.Exception);
-        Assert.Equal("ReadTargets", failed.Phase);
-        Assert.Equal(2, collection.Count());
-    }
-
     // The cancelled token reaches the read after the explicit transaction (which the caller owns, and which was started without it) is joined.
     [Fact]
     public async Task Cancelled_ReadTargets_in_an_explicit_transaction_raises_a_ReadTargets_failure()

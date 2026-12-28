@@ -435,14 +435,13 @@ public class ExecuteDeleteTests(TemporaryDatabaseFixture database)
         Assert.Equal(3, db.Entities.Count());
     }
 
-    // Phase 1 is translated by the driver when its query is first enumerated, so a source that only fails there (a GroupBy subquery
-    // inside the Where) used to surface as a raw driver ExpressionNotSupportedException instead of EF's canonical translation failure.
+    // A source that can't be translated (a GroupBy subquery inside the Where) reports EF's canonical translation failure.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ExecuteDelete_two_phase_with_a_source_the_driver_cannot_translate_reports_a_translation_failure(bool async)
+    public async Task ExecuteDelete_two_phase_with_an_untranslatable_source_reports_a_translation_failure(bool async)
     {
-        using var db = CreateSeededContext(collectionName: $"{nameof(ExecuteDelete_two_phase_with_a_source_the_driver_cannot_translate_reports_a_translation_failure)}_{async}");
+        using var db = CreateSeededContext(collectionName: $"{nameof(ExecuteDelete_two_phase_with_an_untranslatable_source_reports_a_translation_failure)}_{async}");
         var source = db.Entities.Where(o => db.Entities.GroupBy(x => x.Status).Count() > 1).OrderBy(o => o.Quantity).Take(1);
 
         var ex = async
@@ -453,8 +452,8 @@ public class ExecuteDeleteTests(TemporaryDatabaseFixture database)
         Assert.Equal(3, db.Entities.Count());
     }
 
-    // The driver's own translation failure prints the failing expression with its constants and captured values inlined. An exception message
-    // is often logged or shown, so none of that may reach the exception (message or inner exception).
+    // An exception message is often logged or shown, so no predicate constant or captured value may reach the exception
+    // (message or inner exception).
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -476,32 +475,6 @@ public class ExecuteDeleteTests(TemporaryDatabaseFixture database)
             Assert.DoesNotContain("SECRET-LITERAL-VALUE", e.Message);
             Assert.DoesNotContain("SECRET-CAPTURED-VALUE", e.Message);
         }
-    }
-
-    // With sensitive-data logging on the driver's description is kept, as it is in the bulk Command. Only explicit DriverLinq hands a
-    // bulk operation to the driver.
-    [Fact]
-    public void ExecuteDelete_two_phase_translation_failure_keeps_the_driver_detail_with_sensitive_logging()
-    {
-        var collection = database.NewCollection<Order>();
-        using var db = SingleEntityDbContext.Create(collection, ConfigureModel, optionsBuilderAction: o =>
-        {
-            o.EnableSensitiveDataLogging();
-            new MongoDbContextOptionsBuilder(o).UseQueryProvider(MongoQueryProvider.DriverLinq);
-        });
-        var source = db.Entities
-            .Where(o => db.Entities.Where(x => x.Status == "VISIBLE-LITERAL").GroupBy(x => x.Status).Count() > 1)
-            .OrderBy(o => o.Quantity).Take(1);
-
-        var ex = Assert.Throws<InvalidOperationException>(() => source.ExecuteDelete());
-
-        var all = new System.Text.StringBuilder();
-        for (Exception? e = ex; e != null; e = e.InnerException)
-        {
-            all.AppendLine(e.Message);
-        }
-
-        Assert.Contains("VISIBLE-LITERAL", all.ToString());
     }
 
     // The mapping is narrow on purpose: phase 1 is an I/O site, so cancellation must propagate as itself, not be relabelled as a

@@ -27,13 +27,13 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 
 /// <summary>
 /// Robustness of complex types deep nesting, unusual element names, malformed stored BSON, one CLR type at
-/// several paths, BSON attributes, and the leaf type matrix. Every query runs in all three modes against a hand-written
+/// several paths, BSON attributes, and the leaf type matrix. Every query is compared with a hand-written
 /// answer; stored shapes are asserted on the raw BSON.
 /// </summary>
 [XUnitCollection("QueryTests")]
 public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
-    private static readonly MongoQueryProvider[] AllModes = [MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq];
+    private static readonly MongoQueryProvider[] AllModes = [MongoQueryProvider.NativeOnly, MongoQueryProvider.Native];
 
     private TestCollection<T> Collection<T>([CallerMemberName] string name = "")
         => database.NewCollection<T>(TemporaryDatabaseFixtureBase.CreateCollectionName(name) + Guid.NewGuid().ToString("N")[..8]);
@@ -44,7 +44,7 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
     private static SingleEntityDbContext<T> Context<T>(
         TestCollection<T> collection,
         Action<ModelBuilder> configure,
-        MongoQueryProvider mode = MongoQueryProvider.Native,
+        MongoQueryProvider mode = MongoQueryProvider.NativeOnly,
         QueryTrackingBehavior tracking = QueryTrackingBehavior.TrackAll,
         Action<ModelConfigurationBuilder>? conventions = null)
         where T : class
@@ -446,7 +446,7 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
         => $"{r.Name}|{r.Value.City}|{r.Value.Note ?? "-"}|{r.Value.Floor}|{r.Value.Geo.Lat}|{r.Value.Geo.Alt?.ToString() ?? "-"}";
 
     // Each read is run so that NativeOnly ToList takes the one-pass streaming materializer (the entity is streaming
-    // eligible), First takes the native DOM shaper, and DriverLinq takes the driver DOM path.
+    // eligible) and First takes the native DOM shaper.
     private static IEnumerable<(string Read, MongoQueryProvider Mode, Func<TestCollection<MRoot>, List<string>> Run)> MalformedReads()
     {
         foreach (var mode in AllModes)
@@ -505,8 +505,8 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
         var collection = SeedRaw(nameof(Duplicate_elements_in_a_stored_subdocument_fail_loudly_in_every_path_like_a_duplicate_root_element),
             new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Name", "a" }, { "Value", value } });
 
-        // Measured: every materializer (one-pass, native DOM, driver DOM, whole-value projection) refuses the document
-        // (the driver's BsonDocument reader rejects the duplicate), never reading the first or last one silently.
+        // Every materializer (one-pass, native DOM, whole-value projection) refuses the document (the BsonDocument reader
+        // rejects the duplicate), never reading the first or last one silently.
         var outcomes = MalformedReads().Select(r => $"{r.Read}[{r.Mode}]={Outcome(() => r.Run(collection))}").ToList();
         Assert.Equal(
             string.Join("\n", MalformedReads().Select(r => $"{r.Read}[{r.Mode}]=InvalidOperationException: Duplicate element name 'City'.")),
@@ -524,9 +524,7 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
         Assert.Equal(
         [
             "ToList[NativeOnly]=2", "First[NativeOnly]=2", "Proj[NativeOnly]=1",
-            "ToList[Native]=2", "First[Native]=2", "Proj[Native]=1",
-            "ToList[DriverLinq]=InvalidOperationException: Duplicate element name 'Floor'.",
-            "First[DriverLinq]=InvalidOperationException: Duplicate element name 'Floor'.", "Proj[DriverLinq]=1"
+            "ToList[Native]=2", "First[Native]=2", "Proj[Native]=1"
         ], AllModes.SelectMany(mode => new[]
         {
             $"ToList[{mode}]=" + Outcome(() => Query(scalars, _ => { }, mode, q => q.ToList().Select(s => s.Floor.ToString()))),
@@ -602,7 +600,8 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
     {
         var collection = Collection<ScalarRoot>(nameof(RootScalarWrongTypeMessage));
         Raw(collection).InsertOne(new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Floor", value } });
-        var ex = Assert.Throws<FormatException>(() => Query(collection, _ => { }, MongoQueryProvider.DriverLinq, q => q.ToList().Select(s => s.Floor.ToString())));
+        var ex = Assert.Throws<FormatException>(() => Query(collection, _ => { }, MongoQueryProvider.NativeOnly, q => q.ToList().Select(s => s.Floor.ToString())));
+        Assert.Contains(value, ex.Message);
         return ex.Message;
     }
 
@@ -789,28 +788,23 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
 
         // EF8/EF9 wrap the root of an entity with an owned navigation in an auto-include, which the preprocessor removes
         // from a complex member (ComplexMemberIncludeRemover).
-        PerMode(m => Query(collection, ConfigureShipper, m, q => q.OrderBy(s => s.Name)
+        Native(m => Query(collection, ConfigureShipper, m, q => q.OrderBy(s => s.Name)
                 .Select(s => new { B = s.Billing.City, S = s.Shipping.City, P = s.Previous.Code, D = s.Depot.Spot.City }).ToList()
                 .Select(x => $"{x.B}/{x.S}/{x.P}/{x.D}")),
-            ["B1/S1/100/D1", "S1/B1/200/B1"], Serves, Serves, Serves);
-        PerMode(m => Query(collection, ConfigureShipper, m, q => q.OrderBy(s => s.Name)
+            ["B1/S1/100/D1", "S1/B1/200/B1"]);
+        Native(m => Query(collection, ConfigureShipper, m, q => q.OrderBy(s => s.Name)
                 .Select(s => new { s.Billing, s.Shipping }).ToList().Select(x => $"{x.Billing.City}:{x.Billing.Code}/{x.Shipping.City}:{x.Shipping.Code}")),
-            ["B1:1/S1:10", "S1:2/B1:20"], Serves, Serves, Serves);
+            ["B1:1/S1:10", "S1:2/B1:20"]);
 
-        // Member-wise equality between two paths of the same CLR type with different element names: native compares
-        // member by member through each path's own names (b's Shipping and Previous are both B1 but differ in Code;
-        // a third row below makes them equal); the driver refuses the stored pair (its serializers differ) and the
-        // complex serializer refuses an instance comparand.
-        PerMode(m => Query(collection, ConfigureShipper, m, q => q.Where(s => s.Shipping == s.Previous).Select(s => s.Name)), [],
-            Serves, Serves, Throws<MongoDB.Driver.Linq.ExpressionNotSupportedException>("because the two arguments are serialized differently"));
-        PerMode(m => Query(collection, ConfigureShipper, m, q => q.Where(s => s.Billing != s.Previous).OrderBy(s => s.Name).Select(s => s.Name)), ["a", "b"],
-            Serves, Serves, Throws<MongoDB.Driver.Linq.ExpressionNotSupportedException>("because the two arguments are serialized differently"));
+        // Member-wise equality between two paths of the same CLR type with different element names compares member by member
+        // through each path's own names (b's Shipping and Previous are both B1 but differ in Code; a third row below makes
+        // them equal).
+        Native(m => Query(collection, ConfigureShipper, m, q => q.Where(s => s.Shipping == s.Previous).Select(s => s.Name)), []);
+        Native(m => Query(collection, ConfigureShipper, m, q => q.Where(s => s.Billing != s.Previous).OrderBy(s => s.Name).Select(s => s.Name)), ["a", "b"]);
         var target = S("B1", 20);
-        PerMode(m => Query(collection, ConfigureShipper, m, q => q.Where(s => s.Shipping == target).Select(s => s.Name)), ["b"],
-            Serves, Serves, Throws<NotSupportedException>("as a whole value is not supported"));
+        Native(m => Query(collection, ConfigureShipper, m, q => q.Where(s => s.Shipping == target).Select(s => s.Name)), ["b"]);
         var targetForBilling = S("B1", 1);
-        PerMode(m => Query(collection, ConfigureShipper, m, q => q.Where(s => s.Billing == targetForBilling).Select(s => s.Name)), ["a"],
-            Serves, Serves, Throws<NotSupportedException>("as a whole value is not supported"));
+        Native(m => Query(collection, ConfigureShipper, m, q => q.Where(s => s.Billing == targetForBilling).Select(s => s.Name)), ["a"]);
 #if !EF8 && !EF9
         NativeModeAssert.NativeAndExpected(m => Query(collection, ConfigureShipper, m, q => q.Where(s => s.History.Any(h => h.City == "B1")).Select(s => s.Name)), ["b"]);
         NativeModeAssert.NativeAndExpected(m => Query(collection, ConfigureShipper, m, q => q.Where(s => s.History.Any(h => h.Code == 8)).Select(s => s.Name)), ["a"]);
@@ -951,13 +945,10 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
 
         // Equality compares mapped members only: an instance whose ignored member differs is still equal.
         var instance = new AttributedValue { Elemented = "e1", Columned = "k1", Required = "r", Represented = 1, Ignored = "something else" };
-        PerMode(m => Query(collection, ConfigureAttributed, m, q => q.Where(h => h.Value == instance).Select(h => h.Name)), ["a"],
-            Serves, Serves, Throws<NotSupportedException>("as a whole value is not supported"));
+        Native(m => Query(collection, ConfigureAttributed, m, q => q.Where(h => h.Value == instance).Select(h => h.Name)), ["a"]);
 
-        // An ignored member is not part of the model: a predicate over it never reads the stored decoy. Native declines;
-        // the driver refuses (the complex serializer has no such member). Loud in every mode, never rows.
-        PerMode(m => Query(collection, ConfigureAttributed, m, q => q.Where(h => h.Value.Ignored == "stored").Select(h => h.Name)), [],
-            NotNative, Throws<MongoDB.Driver.Linq.ExpressionNotSupportedException>("does not have a member named Ignored"), Throws<MongoDB.Driver.Linq.ExpressionNotSupportedException>("does not have a member named Ignored"));
+        // An ignored member is not part of the model: a predicate over it is refused and never reads the stored decoy.
+        Refuses(m => Query(collection, ConfigureAttributed, m, q => q.Where(h => h.Value.Ignored == "stored").Select(h => h.Name)));
     }
 
     [Fact]
@@ -1333,8 +1324,10 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
     {
         var collection = SeedTyped(nameof(Every_leaf_type_filters_against_the_hand_written_answer_like_the_same_root_scalar) + name.Replace("-", ""));
         var (predicate, expected) = LeafPredicates[name];
+        var refused = RefusedLeafPredicates.Contains(name);
+        MongoQueryProvider[] modes = refused ? [MongoQueryProvider.NativeOnly] : [.. AllModes];
 
-        var complexOutcomes = AllModes.Select(m => $"{m}={Outcome(() => Query(collection, ConfigureTyped, m,
+        var complexOutcomes = modes.Select(m => $"{m}={Outcome(() => Query(collection, ConfigureTyped, m,
             q => q.Where(predicate).OrderBy(r => r.Name).Select(r => r.Name)))}").ToList();
 
         // The same predicate over ROOT scalars (and root collection-typed properties) of the same types and values.
@@ -1346,16 +1339,17 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
         }
 
         var flatPredicate = (System.Linq.Expressions.Expression<Func<TypedFlatRoot, bool>>)new FlattenToRoot().Visit(predicate);
-        var rootOutcomes = AllModes.Select(m => $"{m}={Outcome(() => Query(roots, ConfigureTypedFlat, m,
+        var rootOutcomes = modes.Select(m => $"{m}={Outcome(() => Query(roots, ConfigureTypedFlat, m,
             q => q.Where(flatPredicate).OrderBy(r => r.Name).Select(r => r.Name)))}").ToList();
 
-        var served = string.Join(";", expected);
         // Messages name the member chain; normalise the complex chain to the root spelling before comparing.
         complexOutcomes = complexOutcomes.Select(o => o.Replace("t.Leaves.Scalars.", "t.").Replace("t.Leaves.", "t.")).ToList();
         Assert.True(rootOutcomes.SequenceEqual(complexOutcomes),
             $"complex: {string.Join(" / ", complexOutcomes)}\nroot:    {string.Join(" / ", rootOutcomes)}");
-        var pinned = LeafPredicateOutcomes.TryGetValue(name, out var p) ? p : null;
-        Assert.Equal(pinned ?? AllModes.Select(m => $"{m}={served}").ToArray(), complexOutcomes.ToArray());
+        var outcome = refused
+            ? nameof(MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException)
+            : string.Join(";", expected);
+        Assert.Equal(modes.Select(m => $"{m}={outcome}").ToArray(), complexOutcomes.ToArray());
     }
 
     [Theory]
@@ -1417,26 +1411,8 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
         }
     }
 
-    private const string NativeOnlyDecline =
-        "NativeOnly=NativeTranslationNotSupportedException";
-
-    // Measured exceptions to "native and right in every mode". Each is IDENTICAL for the same root scalar (asserted
-    // above), so none is complex-specific: native gaps (the fallback serves the right rows; list Count and array Length are
-    // now native in every mode) and two pre-existing root-scalar problems (a dictionary Count the driver refuses, and an
-    // empty byte[] Length that returns NO ROWS: Jira candidate, wrong rows on the driver path for root and leaf alike).
-    private static readonly Dictionary<string, string[]> LeafPredicateOutcomes = new()
-    {
-        // datetime-utc, dto, dateonly and timeonly are served natively on future, for root scalars and complex leaves alike.
-        ["list-count"] = ["NativeOnly=a", "Native=a", "DriverLinq=a"],
-        ["array-length"] = ["NativeOnly=b", "Native=b", "DriverLinq=b"],
-        ["bytes-length"] = [NativeOnlyDecline, "Native=", "DriverLinq="],
-        ["dictionary-count"] =
-        [
-            NativeOnlyDecline,
-            "Native=ExpressionNotSupportedException: Expression not supported: t.Counts.Count because the expression is not represented as an array in the database.",
-            "DriverLinq=ExpressionNotSupportedException: Expression not supported: t.Counts.Count because the expression is not represented as an array in the database."
-        ]
-    };
+    // Refused, identically for the same root scalar.
+    private static readonly string[] RefusedLeafPredicates = ["bytes-length", "dictionary-count"];
 
     [Fact]
     public void Every_scalar_leaf_type_takes_part_in_member_wise_equality()
@@ -1445,10 +1421,8 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
 
         // A captured instance equal to a's scalars matches a only; one leaf changed (each type in turn) matches nothing.
         var equal = Fill(new ScalarLeaves(), true);
-        PerMode(m => Query(collection, ConfigureTyped, m, q => q.Where(r => r.Leaves.Scalars == equal).Select(r => r.Name)), ["a"],
-            Serves, Serves, Throws<NotSupportedException>("as a whole value is not supported"));
-        PerMode(m => Query(collection, ConfigureTyped, m, q => q.Where(r => r.Leaves.Scalars != equal).Select(r => r.Name)), ["b"],
-            Serves, Serves, Throws<NotSupportedException>("as a whole value is not supported"));
+        Native(m => Query(collection, ConfigureTyped, m, q => q.Where(r => r.Leaves.Scalars == equal).Select(r => r.Name)), ["a"]);
+        Native(m => Query(collection, ConfigureTyped, m, q => q.Where(r => r.Leaves.Scalars != equal).Select(r => r.Name)), ["b"]);
 
         foreach (var member in typeof(ScalarLeaves).GetProperties())
         {
@@ -1463,12 +1437,11 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
     [Fact]
     public void Collection_typed_leaves_make_member_wise_equality_decline()
     {
-        // The compared value holds byte[]/List/array/Dictionary leaves: declined natively (a stored array/document is not
-        // compared element-wise). Loud in every mode, never rows.
+        // The compared value holds byte[]/List/array/Dictionary leaves: refused, as a stored array/document is not compared
+        // element-wise.
         var collection = SeedTyped();
         var value = Leaves(true);
-        PerMode(m => Query(collection, ConfigureTyped, m, q => q.Where(r => r.Leaves == value).Select(r => r.Name)), [],
-            NotNative, NotNative, Throws<NotSupportedException>("as a whole value is not supported"));
+        Refuses(m => Query(collection, ConfigureTyped, m, q => q.Where(r => r.Leaves == value).Select(r => r.Name)));
     }
 
     public class Floats
@@ -1511,10 +1484,9 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
         // The server orders NaN below every number (C# compares NaN false both ways): the documented server semantics.
         NativeModeAssert.NativeAndExpected(m => Query(collection, Configure, m, q => q.OrderBy(h => h.Value.D).Select(h => h.Name)),
             ["nan", "ninf", "zero", "pinf"]);
-        // double.IsNaN has no translation in any mode (root scalars too); loud, never rows. `D != D` is the NaN test the
+        // double.IsNaN has no translation (root scalars too). `D != D` is the NaN test the
         // server cannot express either, so the supported spelling is an ordering bound.
-        PerMode(m => Query(collection, Configure, m, q => q.Where(h => double.IsNaN(h.Value.D)).Select(h => h.Name)), [],
-            NotNative, Throws<MongoDB.Driver.Linq.ExpressionNotSupportedException>("Expression not supported: IsNaN"), Throws<MongoDB.Driver.Linq.ExpressionNotSupportedException>("Expression not supported: IsNaN"));
+        Refuses(m => Query(collection, Configure, m, q => q.Where(h => double.IsNaN(h.Value.D)).Select(h => h.Name)));
     }
 
     public class ConvertedPair
@@ -1560,22 +1532,18 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
         Assert.Equal(BsonType.String, stored["Left"]["B"].BsonType);
         Assert.Equal(BsonType.Int32, stored["Right"]["B"].BsonType);
 
-        // Leaf vs leaf: numbers stored as strings are compared as numbers, never in their stored form ("2" vs 2). The driver refuses it.
-        PerMode(m => Query(collection, Configure, m, q => q.Where(h => h.Left.A == h.Right.A).Select(h => h.Name)), ["same"],
-            Serves, Serves, Throws<MongoDB.Driver.Linq.ExpressionNotSupportedException>("because the two arguments are serialized differently"));
-        PerMode(m => Query(collection, Configure, m, q => q.Where(h => h.Left.B == h.Right.B).OrderBy(h => h.Name).Select(h => h.Name)),
-            ["diff", "same"], Serves, Serves, Throws<NotSupportedException>("which are stored differently"));
+        // Leaf vs leaf: numbers stored as strings are compared as numbers, never in their stored form ("2" vs 2).
+        Native(m => Query(collection, Configure, m, q => q.Where(h => h.Left.A == h.Right.A).Select(h => h.Name)), ["same"]);
+        Native(m => Query(collection, Configure, m, q => q.Where(h => h.Left.B == h.Right.B).OrderBy(h => h.Name).Select(h => h.Name)),
+            ["diff", "same"]);
 
         // Whole values: B is not stored alike on both sides, so member-wise equality declines (stored-alike rule).
-        PerMode(m => Query(collection, Configure, m, q => q.Where(h => h.Left == h.Right).Select(h => h.Name)), ["same"],
-            NotNative, Throws<MongoDB.Driver.Linq.ExpressionNotSupportedException>("because the two arguments are serialized differently"), Throws<MongoDB.Driver.Linq.ExpressionNotSupportedException>("because the two arguments are serialized differently"));
+        Refuses(m => Query(collection, Configure, m, q => q.Where(h => h.Left == h.Right).Select(h => h.Name)));
 
-        // Against a captured instance each leaf is serialized through its own converter: native and right.
+        // Against a captured instance each leaf is serialized through its own converter.
         var value = new ConvertedPair { A = 3, B = 2 };
-        PerMode(m => Query(collection, Configure, m, q => q.Where(h => h.Right == value).Select(h => h.Name)), ["diff"],
-            Serves, Serves, Throws<NotSupportedException>("as a whole value is not supported"));
-        PerMode(m => Query(collection, Configure, m, q => q.Where(h => h.Left == value).Select(h => h.Name)), [],
-            Serves, Serves, Throws<NotSupportedException>("as a whole value is not supported"));
+        Native(m => Query(collection, Configure, m, q => q.Where(h => h.Right == value).Select(h => h.Name)), ["diff"]);
+        Native(m => Query(collection, Configure, m, q => q.Where(h => h.Left == value).Select(h => h.Name)), []);
     }
 
     // ── The projection binder never turns an untranslatable leaf into default(T) ──────────────────────
@@ -1655,8 +1623,8 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
         return collection;
     }
 
-    // Each spelling: the hand-written answer. A shape either serves exactly these rows in every mode, or declines
-    // natively (Native/DriverLinq then serve them or fail loudly); it must never return default/null rows.
+    // Each spelling: the hand-written answer. A shape either returns exactly these rows or is refused; it must never return
+    // default/null rows.
     public static readonly Dictionary<string, (Func<IQueryable<ARoot>, IEnumerable<string>> Run, string[] Expected)> AuditShapes = new()
     {
         ["efprop_complex"] = (q => q.OrderBy(r => r.Title).Select(r => new { V = EF.Property<string>(EF.Property<AValue>(r, "Value"), "City") }).ToList().Select(x => x.V), ["Oslo", "Rome"]),
@@ -1691,66 +1659,15 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
         var collection = SeedAudit(nameof(Untranslatable_or_unusual_leaf_spellings_never_read_default_rows) + shape);
         var (run, expected) = AuditShapes[shape];
 
-        var outcomes = new List<string>();
-        foreach (var mode in AllModes)
+        if (RefusedAuditShapes.Contains(shape))
         {
-            List<string>? rows = null;
-            Exception? error = null;
-            try
-            {
-                rows = Query(collection, ConfigureAudit, mode, run);
-            }
-            catch (Exception e) when (e is not Xunit.Sdk.XunitException)
-            {
-                error = e;
-            }
-
-            outcomes.Add($"{mode}={(error == null ? string.Join(";", rows!) : Describe(error))}");
-            if (error == null)
-            {
-                Assert.True(expected.SequenceEqual(rows!), $"{shape} [{mode}] served wrong rows [{string.Join(";", rows!)}], expected [{string.Join(";", expected)}]");
-            }
-            else if (mode == MongoQueryProvider.NativeOnly)
-            {
-                Assert.True(error is MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException,
-                    $"{shape} [NativeOnly]: a decline must be NativeTranslationNotSupportedException, got {error.GetType().Name}: {error.Message}");
-            }
-        }
-
-        var served = AllModes.Select(m => $"{m}={string.Join(";", expected)}").ToArray();
-        if (DecliningAuditShapes.TryGetValue(shape, out var fallback))
-        {
-            Assert.Equal(NativeOnlyDecline, outcomes[0]);
-            if (fallback == null)
-            {
-                Assert.Equal(served[1..], outcomes[1..]);
-            }
-            else
-            {
-                Assert.All(outcomes[1..], o => Assert.Contains(fallback, o));
-            }
-        }
-        else if (RefusedByTheDriver.TryGetValue(shape, out var refusal))
-        {
-            Assert.Equal(served[..2], outcomes[..2]);
-            Assert.Contains(refusal, outcomes[2]);
+            NativeModeAssert.Refused(m => Query(collection, ConfigureAudit, m, run));
         }
         else
         {
-            Assert.Equal(served, outcomes.ToArray());
+            NativeModeAssert.NativeAndExpected(m => Query(collection, ConfigureAudit, m, run), [.. expected]);
         }
     }
 
-    // Shapes the client evaluates natively and explicit DriverLinq refuses.
-    private static readonly Dictionary<string, string> RefusedByTheDriver = new()
-    {
-        ["nullable_getvalueordefault"] = "GetValueOrDefault()) because unable to determine which serializer to use for the result."
-    };
-
-    // Measured: shapes that decline natively (null = the fallback serves the hand-written rows; otherwise the fallback
-    // fails loudly with this fragment). None returns default rows; the rest are native and right in every mode.
-    private static readonly Dictionary<string, string?> DecliningAuditShapes = new()
-    {
-        ["efprop_unmapped_leaf"] = null,
-    };
+    private static readonly string[] RefusedAuditShapes = ["efprop_unmapped_leaf"];
 }

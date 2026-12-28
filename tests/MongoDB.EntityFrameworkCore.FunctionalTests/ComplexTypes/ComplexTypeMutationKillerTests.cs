@@ -113,7 +113,7 @@ public class ComplexTypeMutationKillerTests(TemporaryDatabaseFixture database) :
     private TestCollection<T> Create<T>(string name)
         => database.NewCollection<T>(TemporaryDatabaseFixtureBase.CreateCollectionName(name) + Guid.NewGuid().ToString("N")[..6]);
 
-    private static readonly MongoQueryProvider[] Modes = [MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq];
+    private static readonly MongoQueryProvider[] Modes = [MongoQueryProvider.NativeOnly, MongoQueryProvider.Native];
 
     // Kills ComplexTypeMaterializationBuilder.BuildCollection (wrong BSON type for the collection) and CreateCollection (wrong
     // BSON type for an element): a complex collection whose stored value is not an array of documents/nulls must throw the same
@@ -207,7 +207,7 @@ public class ComplexTypeMutationKillerTests(TemporaryDatabaseFixture database) :
         var collection = SeedDoc(nameof(Bulk_set_of_a_whole_complex_value_with_a_null_required_member_below_the_first_level_is_refused_and_writes_nothing));
         var before = Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList().Select(d => d.ToJson()).ToList();
 
-        using (var db = Context(collection, MongoQueryProvider.Native, ConfigureDoc))
+        using (var db = Context(collection, MongoQueryProvider.NativeOnly, ConfigureDoc))
         {
             var nested = new KOuter { N = 2, Inner = new KTag { Label = null! } };
             var ex = Assert.ThrowsAny<InvalidOperationException>(() => db.Entities.ExecuteUpdate(s => s.SetProperty(d => d.Outer, nested)));
@@ -231,7 +231,7 @@ public class ComplexTypeMutationKillerTests(TemporaryDatabaseFixture database) :
         var collection = SeedDoc(nameof(Bulk_setter_reading_the_Count_of_an_optional_complex_collection_is_refused_and_writes_nothing));
         var before = Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList().Select(d => d.ToJson()).ToList();
 
-        using (var db = Context(collection, MongoQueryProvider.Native, ConfigureDoc))
+        using (var db = Context(collection, MongoQueryProvider.NativeOnly, ConfigureDoc))
         {
             var ex = Assert.Throws<InvalidOperationException>(
                 () => db.Entities.ExecuteUpdate(s => s.SetProperty(d => d.Rank, d => d.Opt!.Count)));

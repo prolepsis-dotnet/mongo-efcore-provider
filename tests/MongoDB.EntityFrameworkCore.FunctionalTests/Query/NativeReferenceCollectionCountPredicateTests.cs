@@ -24,6 +24,7 @@ using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 using MongoDB.EntityFrameworkCore.Infrastructure;
+using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -105,91 +106,48 @@ public class NativeReferenceCollectionCountPredicateTests(TemporaryDatabaseFixtu
     }
 
     [Fact]
-    public void Differential_native_result_matches_in_memory_oracle_across_related_row_counts()
+    public void Count_predicate_excludes_an_owner_with_no_related_rows()
     {
         var ownerWithNoOrders = new Owner { Id = ObjectId.GenerateNewId(), Name = "Carol" };
         var seed = SeedOwnersAndOrders();
         var allOwners = seed.Owners.Append(ownerWithNoOrders).ToArray();
         var combinedSeed = new Seed(allOwners, seed.Orders);
 
-        using var native = CreateContext(combinedSeed, MongoQueryProvider.NativeOnly,
-            nameof(Differential_native_result_matches_in_memory_oracle_across_related_row_counts) + "Native");
-        using var driverLinq = CreateContext(combinedSeed, MongoQueryProvider.DriverLinq,
-            nameof(Differential_native_result_matches_in_memory_oracle_across_related_row_counts) + "DriverLinq");
+        using var db = CreateContext(combinedSeed, MongoQueryProvider.NativeOnly,
+            nameof(Count_predicate_excludes_an_owner_with_no_related_rows));
 
-        var nativeNames = native.Owners.Where(o => o.Orders.Count >= 1).Select(o => o.Name).OrderBy(n => n).ToList();
-        var oracleNames = driverLinq.Owners.Where(o => o.Orders.Count >= 1).Select(o => o.Name).OrderBy(n => n).ToList();
+        var names = db.Owners.Where(o => o.Orders.Count >= 1).Select(o => o.Name).OrderBy(n => n).ToList();
 
-        Assert.Equal(oracleNames, nativeNames);
+        Assert.Equal(["Alice", "Bob"], names);
     }
 
-    //
-    // The predicate binder registers its $lookup eagerly, before a later set operation is known. That lowering doesn't
-    // flush PostJoinOps where this $match needs it, so MongoSelectDefinition.Route declines the combination: driver-LINQ
-    // fallback under Native, a clean throw under NativeOnly. A projected Distinct or keyed GroupBy does run after the
-    // $match, and goes native. Each test checks against an in-memory oracle.
     [Fact]
-    public void Union_after_count_predicate_falls_back_to_correct_data_under_Native()
+    public void Union_after_count_predicate_is_refused()
     {
         var seed = SeedThreeOwnersAndOrders();
-        using var native = CreateContext(seed, MongoQueryProvider.Native, nameof(Union_after_count_predicate_falls_back_to_correct_data_under_Native));
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(Union_after_count_predicate_is_refused));
 
-        var result = native.Owners.Union(native.Owners).Where(o => o.Orders.Count > 1).ToList();
-        var oracle = InMemoryOracle(seed, o => o.Orders.Count > 1);
-
-        AssertSameOwnersByName(oracle, result);
+        Assert.Throws<NativeTranslationNotSupportedException>(() => db.Owners.Union(db.Owners).Where(o => o.Orders.Count > 1).ToList());
     }
 
     [Fact]
-    public void Union_after_count_predicate_declines_cleanly_under_NativeOnly()
+    public void Concat_after_count_predicate_is_refused()
     {
         var seed = SeedThreeOwnersAndOrders();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(Union_after_count_predicate_declines_cleanly_under_NativeOnly));
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(Concat_after_count_predicate_is_refused));
 
-        Assert.ThrowsAny<Exception>(() => db.Owners.Union(db.Owners).Where(o => o.Orders.Count > 1).ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(() =>
+            db.Owners.Where(o => o.Orders.Count > 1).Concat(db.Owners.Where(o => o.Name == "Bob")).ToList());
     }
 
     [Fact]
-    public void Concat_after_count_predicate_falls_back_to_correct_data_under_Native()
-    {
-        var seed = SeedThreeOwnersAndOrders();
-        using var native = CreateContext(seed, MongoQueryProvider.Native, nameof(Concat_after_count_predicate_falls_back_to_correct_data_under_Native));
-
-        var result = native.Owners.Where(o => o.Orders.Count > 1).Concat(native.Owners.Where(o => o.Name == "Bob")).ToList();
-        var oracle = InMemoryOracle(seed, o => o.Orders.Count > 1)
-            .Concat(seed.Owners.Where(o => o.Name == "Bob"))
-            .ToList();
-
-        AssertSameOwnersByName(oracle, result);
-    }
-
-    [Fact]
-    public void Count_predicate_before_projected_Union_falls_back_to_correct_data_under_Native()
-    {
-        var seed = SeedThreeOwnersAndOrders();
-        using var native = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(Count_predicate_before_projected_Union_falls_back_to_correct_data_under_Native));
-
-        var result = native.Owners.Where(o => o.Orders.Count > 1).Select(o => new { o.Name })
-            .Union(native.Owners.Where(o => o.Name == "Zed").Select(o => new { o.Name }))
-            .ToList();
-
-        var oracleNames = InMemoryOracle(seed, o => o.Orders.Count > 1).Select(o => o.Name)
-            .Union(seed.Owners.Where(o => o.Name == "Zed").Select(o => o.Name))
-            .OrderBy(n => n)
-            .ToList();
-
-        Assert.Equal(oracleNames, result.Select(r => r.Name).OrderBy(n => n).ToList());
-    }
-
-    [Fact]
-    public void Count_predicate_before_projected_Union_declines_cleanly_under_NativeOnly()
+    public void Count_predicate_before_projected_Union_is_refused()
     {
         var seed = SeedThreeOwnersAndOrders();
         using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
-            nameof(Count_predicate_before_projected_Union_declines_cleanly_under_NativeOnly));
+            nameof(Count_predicate_before_projected_Union_is_refused));
 
-        Assert.ThrowsAny<Exception>(() =>
+        Assert.Throws<NativeTranslationNotSupportedException>(() =>
             db.Owners.Where(o => o.Orders.Count > 1).Select(o => new { o.Name })
                 .Union(db.Owners.Where(o => o.Name == "Zed").Select(o => new { o.Name }))
                 .ToList());
@@ -295,12 +253,10 @@ public class NativeReferenceCollectionCountPredicateTests(TemporaryDatabaseFixtu
 
     //
     // The predicate lives in the inner MongoSelectDefinition.PostJoinOps, so IsBareCollectionScan must check
-    // PostJoinOps; otherwise the inner reads as bare and the filter is silently dropped in every mode (including
-    // DriverLinq, since IsBareCollectionScan also gates MarkSawNonBareJoinInner).
+    // PostJoinOps; otherwise the inner reads as bare and the filter is silently dropped.
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Count_predicate_on_join_inner_side_declines_cleanly_in_every_mode(MongoQueryProvider mode)
     {
         var seed = SeedThreeOwnersAndOrders();
@@ -321,7 +277,6 @@ public class NativeReferenceCollectionCountPredicateTests(TemporaryDatabaseFixtu
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Count_predicate_before_correlated_SelectMany_declines_cleanly_in_every_mode(MongoQueryProvider mode)
     {
         var seed = SeedThreeOwnersAndOrders();
@@ -347,7 +302,6 @@ public class NativeReferenceCollectionCountPredicateTests(TemporaryDatabaseFixtu
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Include_ordered_Take_on_same_nav_as_count_predicate_returns_correct_data(MongoQueryProvider mode)
     {
         var seed = SeedFourOwnersAndOrders();
@@ -370,7 +324,6 @@ public class NativeReferenceCollectionCountPredicateTests(TemporaryDatabaseFixtu
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Include_ordered_Skip_on_same_nav_as_count_predicate_returns_correct_data(MongoQueryProvider mode)
     {
         var seed = SeedFourOwnersAndOrders();
@@ -391,7 +344,6 @@ public class NativeReferenceCollectionCountPredicateTests(TemporaryDatabaseFixtu
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Include_ordered_Skip_Take_on_same_nav_as_count_predicate_returns_correct_data(MongoQueryProvider mode)
     {
         var seed = SeedFourOwnersAndOrders();
@@ -424,7 +376,6 @@ public class NativeReferenceCollectionCountPredicateTests(TemporaryDatabaseFixtu
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Include_ordered_Take_on_same_self_referencing_nav_as_count_predicate_returns_correct_data(MongoQueryProvider mode)
     {
         var rootA = new Node { Id = ObjectId.GenerateNewId(), Order = 0 };

@@ -29,8 +29,7 @@ using MongoDB.EntityFrameworkCore.Metadata;
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 
 /// <summary>
-/// <c>ExecuteUpdate</c>/<c>ExecuteDelete</c> over single complex properties (bulk operations run on the driver-LINQ bridge:
-/// owner decision). Every row is asserted on the RAW stored documents (each untouched document must equal its seed exactly)
+/// <c>ExecuteUpdate</c>/<c>ExecuteDelete</c> over single complex properties. Every row is asserted on the RAW stored documents (each untouched document must equal its seed exactly)
 /// and on the returned affected count; filters are also checked against the same query (the bulk operation must select
 /// exactly the rows the query returns).
 /// </summary>
@@ -509,8 +508,8 @@ public class ComplexTypeBulkTests(TemporaryDatabaseFixture database) : IClassFix
     public void SetProperty_on_a_whole_complex_property_from_another_is_refused()
     {
         // Decline reason: copying the STORED subdocument would carry the source property's element names / converters /
-        // representations (Shipping stores City as "City" and Code as a string; Billing expects "town" and an int), and the
-        // driver cannot render a whole complex value. Refused at translation, before any write.
+        // representations (Shipping stores City as "City" and Code as a string; Billing expects "town" and an int). Refused at
+        // translation, before any write.
         var store = Seed();
         using (var db = store.Context())
         {
@@ -596,51 +595,14 @@ public class ComplexTypeBulkTests(TemporaryDatabaseFixture database) : IClassFix
     }
 
     [Fact]
-    public void Relational_filters_on_converted_or_represented_leaves_are_refused_by_the_bridge_and_touch_nothing()
+    public void Whole_complex_value_equality_filters_compare_member_by_member()
     {
-        // EF-337: "2" < "10" as strings; the stored form doesn't order like the int, so the bridge refuses.
-        var store = Seed();
-        using (var db = store.Context(MongoQueryProvider.DriverLinq))
-        {
-            var delete = Assert.Throws<InvalidOperationException>(() => db.Entities.Where(c => c.Shipping.Code > 3).ExecuteDelete());
-            Assert.IsType<NotSupportedException>(delete.InnerException);
-            Assert.Contains("stored through a value converter or a BsonRepresentation", delete.InnerException!.Message);
-
-            var update = Assert.Throws<InvalidOperationException>(
-                () => db.Entities.Where(c => c.Billing.Rep < 40).ExecuteUpdate(s => s.SetProperty(c => c.Rank, 0)));
-            Assert.Contains("stored through a value converter or a BsonRepresentation", update.InnerException!.Message);
-        }
-
-        store.AssertUnchanged();
-    }
-
-    [Fact]
-    public void Whole_complex_value_equality_filters_are_refused_and_touch_nothing()
-    {
-        // Member-wise complex equality is native-only; the bridge's complex serializer refuses it. Under DriverLinq the bulk path
-        // surfaces EF's canonical "could not be translated" with the serializer's NotSupportedException inside.
         var store = Seed();
         var other = new BAddr { City = "X", Street = "b-st", Code = 1, Rep = 10, Location = new GeoPoint { Lat = 1.5 } };
-        using (var db = store.Context(MongoQueryProvider.DriverLinq))
-        {
-            var captured = Assert.Throws<InvalidOperationException>(() => db.Entities.Where(c => c.Billing == other).ExecuteDelete());
-            Assert.Contains("could not be translated", captured.FullMessage());
-            Assert.IsType<NotSupportedException>(captured.InnerException);
-            Assert.Contains("as a whole value is not supported", captured.InnerException!.Message);
-
-            var stored = Assert.Throws<InvalidOperationException>(
-                () => db.Entities.Where(c => c.Billing == c.Shipping).ExecuteUpdate(s => s.SetProperty(c => c.Rank, 0)));
-            Assert.Contains("could not be translated", stored.FullMessage());
-            Assert.Contains("serialized differently", stored.InnerException!.Message);
-        }
-
-        store.AssertUnchanged();
-
-        // The same query is served natively (member-wise): the refusal is the bridge's limit, not wrong rows.
         using var query = store.Context(MongoQueryProvider.NativeOnly);
         Assert.Equal(["a"], query.Entities.AsNoTracking().Where(c => c.Billing == other).Select(c => c.Name).ToList());
 
-        // And so is the bulk operation, now that the native translator renders its filter (Native and NativeOnly).
+        // The bulk operation selects the same row.
         foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
         {
             var native = Seed();

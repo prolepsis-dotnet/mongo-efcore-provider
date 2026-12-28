@@ -144,11 +144,11 @@ public class NativeStreamingOwnedCollectionProjectionTests(TemporaryDatabaseFixt
     }
 
     [Fact]
-    public void Owned_collection_with_nested_owned_elements_matches_driver_linq()
+    public void Owned_collection_with_nested_owned_elements_returns_the_right_rows()
     {
         var collection = SeedOrders();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode, OrderModel);
             return db.Entities.AsNoTracking().OrderBy(o => o.Id)
@@ -174,7 +174,7 @@ public class NativeStreamingOwnedCollectionProjectionTests(TemporaryDatabaseFixt
     {
         var collection = SeedOrders();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode, OrderModel);
             return db.Entities.AsNoTracking().OrderBy(o => o.Id)
@@ -188,11 +188,11 @@ public class NativeStreamingOwnedCollectionProjectionTests(TemporaryDatabaseFixt
     }
 
     [Fact]
-    public void Collection_alone_and_a_client_select_over_it_match_driver_linq()
+    public void Collection_alone_and_a_client_select_over_it_return_the_right_rows()
     {
         var collection = SeedOrders();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode, OrderModel);
             var lists = db.Entities.AsNoTracking().OrderBy(o => o.Id).Select(o => o.Lines).AsEnumerable().Select(Describe).ToList();
@@ -213,11 +213,11 @@ public class NativeStreamingOwnedCollectionProjectionTests(TemporaryDatabaseFixt
     }
 
     [Fact]
-    public void Collection_with_scalars_and_a_filter_matches_driver_linq()
+    public void Collection_with_scalars_and_a_filter_returns_the_right_rows()
     {
         var collection = SeedOrders();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode, OrderModel);
             return db.Entities.AsNoTracking().Where(o => o.Id > 1).OrderByDescending(o => o.Id)

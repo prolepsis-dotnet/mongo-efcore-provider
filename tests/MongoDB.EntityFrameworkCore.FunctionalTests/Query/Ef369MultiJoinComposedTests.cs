@@ -23,7 +23,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
 /// EF-369: a user-composed operator (Where/OrderBy/Skip/Take/Select) landing outside a MULTI-join
-/// Include chain was discarded by StripJoinForLookup, silently returning unfiltered results.
+/// Include chain must not be discarded, which would silently return unfiltered results.
 /// These tests assert ROW COUNTS, not MQL — the wrong MQL is indistinguishable from a legitimately
 /// unfiltered query.
 /// </summary>

@@ -32,14 +32,13 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 /// <summary>
 /// Native queries over complex COLLECTIONS (EF10 only: <c>ComplexCollection</c> does not exist on EF8/EF9): element
 /// quantifiers (<c>Any</c>/<c>All</c>), counts, membership (<c>Contains</c> of a whole element, member-wise), ordering by a
-/// count, count projections, nested and correlated element predicates, and the shapes that decline to the driver-LINQ
-/// fallback (element-leaf projections, indexers, element aggregates). Every row is pinned per mode against a hand-written
-/// answer: each mode serves exactly those rows or fails with a named message.
+/// count, count projections, nested and correlated element predicates, element-leaf projections and indexers. Every query returns
+/// the hand-written rows, or is refused.
 /// </summary>
 /// <remarks>
 /// <para>
 /// Stored shapes (seeded as raw BSON): an array of subdocuments; <c>[]</c>; BSON null; MISSING; a BSON null ELEMENT (EF10
-/// writes one for a null element: measured, <c>[{...}, null]</c>); elements with unmapped extra fields (ignored); elements
+/// writes one for a null element: <c>[{...}, null]</c>); elements with unmapped extra fields (ignored); elements
 /// whose members are missing or null.
 /// </para>
 /// <para>
@@ -51,12 +50,10 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 [XUnitCollection("QueryTests")]
 public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
-    // The driver-LINQ path can't compare a whole complex value (the complex serializer refuses it).
-    private const string WholeValueRefusedMessage = "as a whole value is not supported";
-    private static readonly Outcome WholeValueRefused = Throws<NotSupportedException>(WholeValueRefusedMessage);
     private const string NotTranslatedMessage = "could not be translated";
 
     private static readonly Outcome NotTranslated = Throws<InvalidOperationException>(NotTranslatedMessage);
+
     public class Tag
     {
         public string Label { get; set; } = null!;
@@ -170,16 +167,11 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
     public void Any_with_string_operators_on_element_leaves()
     {
         Native(Customers(q => Names(q.Where(c => c.Addresses.Any(a => a.City.StartsWith("Pa"))))), "a-two", "e-one");
-        // The driver (before 3.14) rendered EndsWith with $strLenCP, a server error over the null element's missing City; all
-        // three providers now serve it.
-        PerMode(Customers(q => Names(q.Where(c => c.Addresses.Any(a => a.City.EndsWith("lo"))))), ["f-nullelem"],
-            Serves, Serves, Serves);
+        Native(Customers(q => Names(q.Where(c => c.Addresses.Any(a => a.City.EndsWith("lo"))))), ["f-nullelem"]);
         Native(Customers(q => Names(q.Where(c => c.Addresses.Any(a => a.City.Contains("om"))))), "a-two");
-        // Length over the null element's missing City: native answers C#'s (null == 4 is false; Oslo has 4); the driver's
-        // $strLenCP is a server error on a missing string (known driver behaviour, loud).
-        PerMode(Customers(q => Names(q.Where(c => c.Addresses.Any(a => a.City.Length == 4)))), ["a-two", "f-nullelem"],
-            Serves, Serves, Throws<MongoDB.Driver.MongoCommandException>("$strLenCP requires a string argument"));
-        // `string.Compare(null, "P") < 0` is true in C#: the null element (members null) matches, as driver-LINQ answers.
+        // The null element's City has no length (null == 4 is false); Oslo and Rome have 4.
+        Native(Customers(q => Names(q.Where(c => c.Addresses.Any(a => a.City.Length == 4)))), ["a-two", "f-nullelem"]);
+        // `string.Compare(null, "P") < 0` is true in C#: the null element (members null) matches.
         Native(Customers(q => Names(q.Where(c => c.Addresses.Any(a => string.Compare(a.City, "P") < 0)))), "f-nullelem");
     }
 
@@ -189,11 +181,10 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
         Native(Customers(q => Names(q.Where(c => c.Addresses.Any(a => a.Location.Lat > 1)))), "a-two", "e-one", "f-nullelem");
         Native(Customers(q => Names(q.Where(c => c.Addresses.Any(a => a.Location.Lat > 2)))), "e-one");
         // f-nullelem's null element reads Lat null, so `< 1` is false for it (and its Oslo is 2): excluded. a-two's Rome
-        // has 0.5. Driver-LINQ's unguarded `$lt` reads the missing Lat as below every value and includes f-nullelem.
-        NullElement(Customers(q => Names(q.Where(c => c.Addresses.Any(a => a.Location.Lat < 1)))), ["a-two"], ["a-two", "f-nullelem"]);
+        // has 0.5.
+        Native(Customers(q => Names(q.Where(c => c.Addresses.Any(a => a.Location.Lat < 1)))), ["a-two"]);
         // All: the null element fails `Lat < 5`, so f-nullelem is excluded; empty/null/missing are vacuously true.
-        NullElement(Customers(q => Names(q.Where(c => c.Addresses.All(a => a.Location.Lat < 5)))),
-            ["a-two", "b-empty", "c-null", "d-missing", "e-one"], ["a-two", "b-empty", "c-null", "d-missing", "e-one", "f-nullelem"]);
+        Native(Customers(q => Names(q.Where(c => c.Addresses.All(a => a.Location.Lat < 5)))), ["a-two", "b-empty", "c-null", "d-missing", "e-one"]);
     }
 
     [Fact]
@@ -202,10 +193,9 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
         // a-two's Rome has Zip null; f-nullelem's Oslo has Zip null; e-one's Paris has 9.
         Native(Customers(q => Names(q.Where(c => c.Addresses.Any(a => a.Zip == null)))), "a-two", "f-nullelem");
         Native(Customers(q => Names(q.Where(c => c.Addresses.Any(a => a.Street == null)))), "a-two", "e-one", "f-nullelem");
-        // The null element's leaves read null, so `!= null` is false for it (C#'s answer). Driver-LINQ's element-scope
-        // `$ne` against null is not missing-safe and still includes it (known driver behaviour, pinned).
-        NullElement(Customers(q => Names(q.Where(c => c.Addresses.Any(a => a.Zip != null)))), ["a-two", "e-one"], ["a-two", "e-one", "f-nullelem"]);
-        NullElement(Customers(q => Names(q.Where(c => c.Addresses.Any(a => a.Street != null)))), [], ["f-nullelem"]);
+        // The null element's leaves read null, so `!= null` is false for it.
+        Native(Customers(q => Names(q.Where(c => c.Addresses.Any(a => a.Zip != null)))), ["a-two", "e-one"]);
+        Native(Customers(q => Names(q.Where(c => c.Addresses.Any(a => a.Street != null)))), []);
     }
 
     [Fact]
@@ -290,99 +280,58 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
     {
         // r-mixed's Oslo has 5 everywhere; only the null element could satisfy `< 1`. Every leaf type: int, double,
         // decimal, DateTime, a nested struct hop, int?.
-        string[] driverReadsMissingAsLowest = ["r-mixed", "r-null"];
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Floor < 1)))), [], driverReadsMissingAsLowest);
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Lat < 1)))), [], driverReadsMissingAsLowest);
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Fee < 1)))), [], driverReadsMissingAsLowest);
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.When < May)))), [], driverReadsMissingAsLowest);
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Location.Lat < 1)))), [], driverReadsMissingAsLowest);
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Zip < 1)))), [], driverReadsMissingAsLowest);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Floor < 1)))), []);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Lat < 1)))), []);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Fee < 1)))), []);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.When < May)))), []);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Location.Lat < 1)))), []);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Zip < 1)))), []);
 
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => !(s.Floor > 9))))), ["r-full", "r-mixed", "r-null"]);
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.All(s => s.Location.Lat < 9)))), ["r-full"], ["r-full", "r-mixed", "r-null"]);
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.All(s => !(s.Location.Lat > 9))))), ["r-full", "r-mixed", "r-null"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => !(s.Floor > 9))))), ["r-full", "r-mixed", "r-null"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.All(s => s.Location.Lat < 9)))), ["r-full"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.All(s => !(s.Location.Lat > 9))))), ["r-full", "r-mixed", "r-null"]);
     }
 
     [Fact]
     public void Null_element_equality_and_null_checks()
     {
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.City == "Oslo")))), ["r-full", "r-mixed"]);
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.City != "Oslo")))), ["r-mixed", "r-null"]);
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Zip == null)))), ["r-mixed", "r-null"], []);
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Zip != null)))), ["r-full", "r-mixed"], ["r-full", "r-mixed", "r-null"]);
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Note == null)))), ["r-mixed", "r-null"], []);
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.All(s => s.Note != null)))), ["r-full"], ["r-full", "r-mixed", "r-null"]);
-        NullElement(Routes(q => RPerRow(q, r => r.Stops.Count(s => s.Zip == null))), ["0", "1", "1"], ["0", "0", "0"]);
-        NullElement(Routes(q => RPerRow(q, r => r.Stops.Count(s => s.Floor < 1))), ["0", "0", "0"], ["0", "1", "1"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.City == "Oslo")))), ["r-full", "r-mixed"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.City != "Oslo")))), ["r-mixed", "r-null"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Zip == null)))), ["r-mixed", "r-null"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Zip != null)))), ["r-full", "r-mixed"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Note == null)))), ["r-mixed", "r-null"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.All(s => s.Note != null)))), ["r-full"]);
+        Native(Routes(q => RPerRow(q, r => r.Stops.Count(s => s.Zip == null))), ["0", "1", "1"]);
+        Native(Routes(q => RPerRow(q, r => r.Stops.Count(s => s.Floor < 1))), ["0", "0", "0"]);
         // Correlated: the null element's City (null) never equals the row's Home.
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.City == r.Home)))), ["r-full", "r-mixed"]);
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.All(s => s.City == r.Home)))), ["r-full"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.City == r.Home)))), ["r-full", "r-mixed"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.All(s => s.City == r.Home)))), ["r-full"]);
     }
 
     [Fact]
     public void Null_element_bool_leaf_reads_false()
     {
         // r-mixed's Oslo is verified: only the null element makes `!Verified` true there.
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => !s.Verified)))), ["r-mixed", "r-null"]);
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Verified)))), ["r-full", "r-mixed"]);
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.All(s => s.Verified)))), ["r-full"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => !s.Verified)))), ["r-mixed", "r-null"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Verified)))), ["r-full", "r-mixed"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.All(s => s.Verified)))), ["r-full"]);
     }
 
     [Fact]
     public void Null_element_string_operators_are_false()
     {
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => !s.City.StartsWith("O"))))), ["r-mixed", "r-null"]);
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.All(s => s.City.Contains("s"))))), ["r-full"]);
-        // The driver's $strLenCP over the missing City is a server error (known driver behaviour, loud).
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.City.Length == 4)))), ["r-full", "r-mixed"],
-            driverError: "$strLenCP requires a string argument");
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.All(s => s.City.Length == 4)))), ["r-full"],
-            driverError: "$strLenCP requires a string argument");
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => !s.City.StartsWith("O"))))), ["r-mixed", "r-null"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.All(s => s.City.Contains("s"))))), ["r-full"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.City.Length == 4)))), ["r-full", "r-mixed"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.All(s => s.City.Length == 4)))), ["r-full"]);
     }
 
     [Fact]
     public void Null_element_nested_collection_reads_empty()
     {
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => !s.Tags.Any())))), ["r-mixed", "r-null"]);
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.All(s => s.Tags.Any(t => t.Label == "x"))))), ["r-full"]);
-        NullElement(Routes(q => RPerRow(q, r => r.Stops.Count(s => s.Tags.Count == 0))), ["0", "1", "1"]);
-    }
-
-    // Native modes serve the C#-semantics rows; driver-LINQ is pinned to its own measured rows (known driver behaviour: its element-scope
-    // `$eq`/`$ne` against null don't equate MISSING with null, and its relational operators carry no null guard, so it
-    // reads a null element's missing leaves as below every value). Breaks loudly when the driver changes.
-    private static void NullElement(
-        Func<MongoQueryProvider, List<string>> run, string[] expected, string[]? driverRows = null, string? driverError = null,
-        Type? driverErrorType = null, bool nativeOnlyDeclines = false)
-    {
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            if (nativeOnlyDeclines)
-            {
-                // Not translated natively (DateTimeOffset.DateTime / .Date), and the driver-LINQ fallback misreads a null element
-                // (null-element refusal scanner), so Native refuses too rather than return the driver's rows.
-                Assert.ThrowsAny<MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(() => run(mode));
-                continue;
-            }
-
-            var rows = run(mode);
-            Assert.True(expected.SequenceEqual(rows), $"{mode}: expected [{string.Join("; ", expected)}], got [{string.Join("; ", rows)}]");
-        }
-
-        if (driverError is not null)
-        {
-            var e = Assert.ThrowsAny<Exception>(() => run(MongoQueryProvider.DriverLinq));
-            Assert.Contains(driverError, e.Message);
-            if (driverErrorType is not null)
-            {
-                Assert.IsType(driverErrorType, e);
-            }
-            return;
-        }
-
-        var driver = run(MongoQueryProvider.DriverLinq);
-        var want = driverRows ?? expected;
-        Assert.True(want.SequenceEqual(driver), $"DriverLinq: expected [{string.Join("; ", want)}], got [{string.Join("; ", driver)}]");
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => !s.Tags.Any())))), ["r-mixed", "r-null"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.All(s => s.Tags.Any(t => t.Label == "x"))))), ["r-full"]);
+        Native(Routes(q => RPerRow(q, r => r.Stops.Count(s => s.Tags.Count == 0))), ["0", "1", "1"]);
     }
 
     // A computed value fed by a null element's leaf is null, so a relational comparison over it is false.
@@ -390,88 +339,56 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
     public void Null_element_date_add_coalesce_and_conditional_read_null()
     {
         // r-full [Oslo(When May+5d, Floor=Zip=5)], r-mixed [Oslo, null], r-null [null].
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.When.AddDays(1) < May)))), [], ["r-mixed", "r-null"]);
-        NullElement(Routes(q => RPerRow(q, r => r.Stops.Count(s => s.When.AddDays(1) < May))), ["0", "0", "0"], ["0", "1", "1"]);
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.When.AddDays(-10) < May)))), ["r-full", "r-mixed"], ["r-full", "r-mixed", "r-null"]);
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.When.AddMonths(1) < May)))), [], ["r-mixed", "r-null"]);
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.When.AddHours(1) < May)))), [], ["r-mixed", "r-null"]);
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.When.AddMinutes(1) < May)))), [], ["r-mixed", "r-null"]);
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.When.AddYears(1) < May)))), [], ["r-mixed", "r-null"]);
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => !(s.When.AddDays(1) < May))))), ["r-full", "r-mixed", "r-null"], ["r-full", "r-mixed"]);
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.All(s => s.When.AddDays(1) > May)))), ["r-full"]);
-        // A date part over a date-add is native since the EF-322c base (null-guarded, so the C# answer is [r-full, r-mixed]); driver-LINQ's
-        // unguarded `$lt` reads the null element's missing value as below every value and adds r-null (pinned, explicit
-        // DriverLinq only). The still-declined shapes are in
-        // Null_element_shapes_the_native_path_declines_are_refused_rather_than_served_wrong.
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.When.AddDays(1).Year < 2030)))), ["r-full", "r-mixed"], ["r-full", "r-mixed", "r-null"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.When.AddDays(1) < May)))), []);
+        Native(Routes(q => RPerRow(q, r => r.Stops.Count(s => s.When.AddDays(1) < May))), ["0", "0", "0"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.When.AddDays(-10) < May)))), ["r-full", "r-mixed"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.When.AddMonths(1) < May)))), []);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.When.AddHours(1) < May)))), []);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.When.AddMinutes(1) < May)))), []);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.When.AddYears(1) < May)))), []);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => !(s.When.AddDays(1) < May))))), ["r-full", "r-mixed", "r-null"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.All(s => s.When.AddDays(1) > May)))), ["r-full"]);
+        // A date part over a date-add. The refused shapes are in Null_element_shapes_without_a_native_translation_are_refused.
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.When.AddDays(1).Year < 2030)))), ["r-full", "r-mixed"]);
 
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => (s.Zip ?? s.Floor) < 1)))), [], ["r-mixed", "r-null"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => (s.Zip ?? s.Floor) < 1)))), []);
         // A constant fallback: the null element's Zip reads null and coalesces to 0, so `0 < 1` holds.
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => (s.Zip ?? 0) < 1)))), ["r-mixed", "r-null"]);
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => (s.Zip ?? s.Floor) + 1 < 2)))), [], ["r-mixed", "r-null"]);
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.All(s => (s.Zip ?? s.Floor) > 1)))), ["r-full"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => (s.Zip ?? 0) < 1)))), ["r-mixed", "r-null"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => (s.Zip ?? s.Floor) + 1 < 2)))), []);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.All(s => (s.Zip ?? s.Floor) > 1)))), ["r-full"]);
 
         // A null element's test reads false (City null != "X"), so the false branch (Floor, null) is taken.
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => (s.City == "X" ? 0 : s.Floor) < 1)))), [], ["r-mixed", "r-null"]);
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => (s.City != "X" ? s.Floor : 0) < 1)))), [], ["r-mixed", "r-null"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => (s.City == "X" ? 0 : s.Floor) < 1)))), []);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => (s.City != "X" ? s.Floor : 0) < 1)))), []);
         // Constant branch taken by the null element (City == "Oslo" is false for it): `0 < 1`.
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => (s.City == "Oslo" ? s.Floor : 0) < 1)))), ["r-mixed", "r-null"]);
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.All(s => (s.City == "X" ? 0 : s.Floor) > 1)))), ["r-full"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => (s.City == "Oslo" ? s.Floor : 0) < 1)))), ["r-mixed", "r-null"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.All(s => (s.City == "X" ? 0 : s.Floor) > 1)))), ["r-full"]);
     }
 
-    // Null-element refusal: the default mode serves correct rows or refuses. A shape the native path DECLINES inside a complex
-    // element scope, whose fallback (driver-LINQ) would read a null element's missing members as below every value or as
-    // unequal to null, is refused at the compile-time gate under Native (NativeTranslationNotSupportedException naming the
-    // collection and what to do); NativeOnly still throws its usual decline; explicit DriverLinq runs the driver, whose
-    // rows are pinned (known driver behaviour). Structural, so it refuses even when the data has no null element.
-    private const string NullElementRefusalMessage = "incorrectly when the element is null";
-    private static readonly Outcome NullElementRefusal = Throws<MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(NullElementRefusalMessage);
-
-    private static void Refused(Func<MongoQueryProvider, List<string>> run, string[] driverRows)
-        => CompositionAssert.Refused(run, driverRows, NullElementRefusalMessage, "MongoQueryProvider.DriverLinq");
-
     [Fact]
-    public void Null_element_shapes_the_native_path_declines_are_refused_rather_than_served_wrong()
+    public void Null_element_shapes_without_a_native_translation_are_refused()
     {
-        // r-full [Oslo(When May+5d, Floor = Zip = 5, verified)], r-mixed [Oslo, null], r-null [null]. The C# answers are in the
-        // comments; the driver's measured rows are the pins.
-        // The EF-322c base made a date part over a date-add native (null-guarded: C# [r-full, r-mixed]; the driver adds r-null);
-        // AddTicks by a stored amount still declines, so the declined shape here is a relational comparison over one (C#
-        // [r-full, r-mixed]; the driver includes r-null).
-        Refused(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.When.AddTicks(s.Floor * 10000L) < May.AddDays(1000))))), ["r-full", "r-mixed", "r-null"]);
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.When.AddMonths(1).Month < 13)))), ["r-full", "r-mixed"], ["r-full", "r-mixed", "r-null"]);
-        // Count(pred) PROJECTION with the same element predicate: the projection binder can't bind the declined element
-        // predicate and the fallback can't either: "could not be translated" in EVERY mode (loud, never rows; pre-existing
-        // outcome of an unbindable count leaf, not a null-element refusal).
-        PerMode(Routes(q => RPerRow(q, r => r.Stops.Count(s => s.When.AddTicks(s.Floor * 10000L) < May.AddDays(1000)))), [], NotTranslated, NotTranslated, NotTranslated);
-        // Count(pred) in a PREDICATE: C# [r-full, r-mixed]; the driver counts the null element ([all 3]): refused.
-        Refused(Routes(q => RNames(q.Where(r => r.Stops.Count(s => s.When.AddTicks(s.Floor * 10000L) < May.AddDays(1000)) > 0))), ["r-full", "r-mixed", "r-null"]);
-        // All with the same predicate: C# [r-full]; the driver's missing-below-everything makes every element pass.
-        Refused(Routes(q => RNames(q.Where(r => r.Stops.All(s => s.When.AddTicks(s.Floor * 10000L) < May.AddDays(1000))))), ["r-full", "r-mixed", "r-null"]);
-        // The declined computation beside a comparison with null: C# [r-mixed, r-null]; the driver's `$eq` isn't
-        // missing-safe ([]).
-        Refused(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.When.AddTicks(s.Floor * 10000L) < May.AddDays(1000) && s.Note == null)))), []);
-        // Element predicate under a pass-through operator before the quantifier (Where(...).Any()): same refusal, same
-        // driver rows.
-        Refused(Routes(q => RNames(q.Where(r => r.Stops.Where(s => s.When.AddTicks(s.Floor * 10000L) < May.AddDays(1000)).Any()))), ["r-full", "r-mixed", "r-null"]);
+        // r-full [Oslo(When May+5d, Floor = Zip = 5, verified)], r-mixed [Oslo, null], r-null [null]. AddTicks by a stored amount
+        // has no native translation.
+        // C#: [r-full, r-mixed].
+        Refuses(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.When.AddTicks(s.Floor * 10000L) < May.AddDays(1000))))));
+        // A Count(predicate) projection reports EF's general translation failure.
+        Fails(Routes(q => RPerRow(q, r => r.Stops.Count(s => s.When.AddTicks(s.Floor * 10000L) < May.AddDays(1000)))), NotTranslated);
+        // Count(predicate) in a predicate. C#: [r-full, r-mixed].
+        Refuses(Routes(q => RNames(q.Where(r => r.Stops.Count(s => s.When.AddTicks(s.Floor * 10000L) < May.AddDays(1000)) > 0))));
+        // C#: [r-full].
+        Refuses(Routes(q => RNames(q.Where(r => r.Stops.All(s => s.When.AddTicks(s.Floor * 10000L) < May.AddDays(1000))))));
+        // Beside a comparison with null. C#: [] (no element has both a When and a null Note).
+        Refuses(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.When.AddTicks(s.Floor * 10000L) < May.AddDays(1000) && s.Note == null)))));
+        // Under a Where before the quantifier. C#: [r-full, r-mixed].
+        Refuses(Routes(q => RNames(q.Where(r => r.Stops.Where(s => s.When.AddTicks(s.Floor * 10000L) < May.AddDays(1000)).Any()))));
+        // An equality. C#: [r-full, r-mixed].
+        Refuses(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.When.AddTicks(s.Floor * 10000L - s.Floor * 10000L) == May.AddDays(5))))));
 
-        // Controls (NOT refused):
-        // (1) the same date-add comparison WITHOUT the date part is native: served correctly in every native mode.
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.When.AddDays(1) < May)))), [], ["r-mixed", "r-null"]);
-        // (2) a declined shape whose predicate needs no null guard (equality with a constant over the declined TimeOfDay):
-        // the fallback's answer equals C#'s, so it falls back and serves.
-        PerMode(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.When.AddTicks(s.Floor * 10000L - s.Floor * 10000L) == May.AddDays(5))))), ["r-full", "r-mixed"], NotNative, Serves, Serves);
-        // (3) an indexer read has no element lambda; the null element's City reads missing, never "Oslo", in every mode.
-        PerMode(Routes(q => RNames(q.Where(r => r.Stops[0].City == "Oslo"))), ["r-full", "r-mixed"], Serves, Serves, Serves);
-        // (4) the refusal is structural: the same shape over a collection with NO null element is refused too (compile time;
-        // the stored data isn't consulted). The cost of the refusal: a loud failure where the rows would have been right.
-        var collection = database.NewCollection<Route>(Unique(nameof(Null_element_shapes_the_native_path_declines_are_refused_rather_than_served_wrong)));
-        Raw(collection).InsertOne(new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Name", "r-full" }, { "Home", "Oslo" }, { "Stops", new BsonArray { StopDoc("Oslo", 5, true, "x") } } });
-        Refused(m => Run(collection, m, mb => mb.Entity<Route>().ComplexCollection(r => r.Stops, s =>
-        {
-            s.ComplexProperty(x => x.Location);
-            s.ComplexCollection(x => x.Tags);
-        }), q => RNames(q.Where(r => r.Stops.Any(s => s.When.AddTicks(s.Floor * 10000L) < May.AddDays(1000))))), ["r-full"]);
+        // Controls: a date part over a date-add, a date-add, and an indexer read (the null element's City is never "Oslo").
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.When.AddMonths(1).Month < 13)))), ["r-full", "r-mixed"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.When.AddDays(1) < May)))), []);
+        Native(Routes(q => RNames(q.Where(r => r.Stops[0].City == "Oslo"))), ["r-full", "r-mixed"]);
     }
 
     public class OwnedStop
@@ -488,11 +405,9 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
     }
 
     [Fact]
-    public void Owned_collection_element_shapes_are_not_refused_by_the_null_element_rule()
+    public void A_date_part_over_a_date_add_in_an_owned_collection_element()
     {
-        // The null-element refusal is keyed on a COMPLEX element scope. The same declined shape over an OWNED collection (an entity
-        // element; EF never stores a null owned element) is served natively.
-        var collection = database.NewCollection<OwnedRoute>(Unique(nameof(Owned_collection_element_shapes_are_not_refused_by_the_null_element_rule)));
+        var collection = database.NewCollection<OwnedRoute>(Unique(nameof(A_date_part_over_a_date_add_in_an_owned_collection_element)));
         Raw(collection).InsertMany(
         [
             new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Name", "o-one" }, { "Stops", new BsonArray { new BsonDocument { { "City", "Oslo" }, { "When", May } } } } },
@@ -500,7 +415,7 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
         ]);
         static void Configure(ModelBuilder mb) => mb.Entity<OwnedRoute>().OwnsMany(r => r.Stops);
         IEnumerable<string> N(IQueryable<OwnedRoute> q) => q.Select(r => r.Name).ToList().Order(StringComparer.Ordinal);
-        PerMode(m => Run(collection, m, Configure, q => N(q.Where(r => r.Stops.Any(s => s.When.AddDays(1).Year < 2030)))), ["o-one"], Serves, Serves, Serves);
+        Native(m => Run(collection, m, Configure, q => N(q.Where(r => r.Stops.Any(s => s.When.AddDays(1).Year < 2030)))), ["o-one"]);
     }
 
     [Fact]
@@ -508,13 +423,13 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
     {
         // A missing non-nullable bool reads false, so every spelling agrees with `!s.Verified`.
         var no = false;
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Verified == false)))), ["r-mixed", "r-null"], []);
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Verified != true)))), ["r-mixed", "r-null"]);
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Verified == no)))), ["r-mixed", "r-null"], []);
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Verified == true)))), ["r-full", "r-mixed"]);
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Verified && s.City == "Oslo")))), ["r-full", "r-mixed"]);
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => !(s.Verified || s.City == "X"))))), ["r-mixed", "r-null"]);
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.All(s => s.Verified == true)))), ["r-full"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Verified == false)))), ["r-mixed", "r-null"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Verified != true)))), ["r-mixed", "r-null"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Verified == no)))), ["r-mixed", "r-null"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Verified == true)))), ["r-full", "r-mixed"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Verified && s.City == "Oslo")))), ["r-full", "r-mixed"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => !(s.Verified || s.City == "X"))))), ["r-mixed", "r-null"]);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.All(s => s.Verified == true)))), ["r-full"]);
     }
 
     [Fact]
@@ -525,21 +440,18 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
         int?[] withNull = [null, 7];
         int?[] seven = [7];
         string?[] streets = [null, "x"];
-        NullElement(Customers(q => Names(q.Where(c => c.Addresses.Any(a => withNull.Contains(a.Zip))))), ["a-two", "f-nullelem"]);
-        NullElement(Customers(q => Names(q.Where(c => c.Addresses.Any(a => seven.Contains(a.Zip))))), ["a-two"]);
+        Native(Customers(q => Names(q.Where(c => c.Addresses.Any(a => withNull.Contains(a.Zip))))), ["a-two", "f-nullelem"]);
+        Native(Customers(q => Names(q.Where(c => c.Addresses.Any(a => seven.Contains(a.Zip))))), ["a-two"]);
         // Every element of a-two and f-nullelem is in the list; only e-one has one outside it.
-        // Driver-LINQ's aggregation $in doesn't equate the null element's MISSING Zip with null (pinned rows).
-        NullElement(Customers(q => Names(q.Where(c => c.Addresses.Any(a => !withNull.Contains(a.Zip))))), ["e-one"], ["e-one", "f-nullelem"]);
-        NullElement(Customers(q => PerRow(q, c => c.Addresses.Count(a => withNull.Contains(a.Zip)))), ["2", "0", "0", "0", "0", "2"],
-            ["2", "0", "0", "0", "0", "1"]);
-        NullElement(Customers(q => Names(q.Where(c => c.Addresses.All(a => withNull.Contains(a.Zip))))),
-            ["a-two", "b-empty", "c-null", "d-missing", "f-nullelem"], ["a-two", "b-empty", "c-null", "d-missing"]);
+        Native(Customers(q => Names(q.Where(c => c.Addresses.Any(a => !withNull.Contains(a.Zip))))), ["e-one"]);
+        Native(Customers(q => PerRow(q, c => c.Addresses.Count(a => withNull.Contains(a.Zip)))), ["2", "0", "0", "0", "0", "2"]);
+        Native(Customers(q => Names(q.Where(c => c.Addresses.All(a => withNull.Contains(a.Zip))))), ["a-two", "b-empty", "c-null", "d-missing", "f-nullelem"]);
         // Street is stored BSON null on every present element and MISSING on the null element.
-        NullElement(Customers(q => Names(q.Where(c => c.Addresses.Any(a => streets.Contains(a.Street))))), ["a-two", "e-one", "f-nullelem"]);
+        Native(Customers(q => Names(q.Where(c => c.Addresses.Any(a => streets.Contains(a.Street))))), ["a-two", "e-one", "f-nullelem"]);
         int?[] onlyNull = [null];
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => onlyNull.Contains(s.Zip))))), ["r-mixed", "r-null"], []);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => onlyNull.Contains(s.Zip))))), ["r-mixed", "r-null"]);
         // Discriminating: r-mixed's Oslo has Zip 5 (not in the list), so only its null element can match {null, 7}.
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Any(s => withNull.Contains(s.Zip))))), ["r-mixed", "r-null"], []);
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Any(s => withNull.Contains(s.Zip))))), ["r-mixed", "r-null"]);
     }
 
     public class Clock
@@ -564,7 +476,7 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
         var at = new DateTimeOffset(2024, 5, 10, 0, 0, 0, TimeSpan.Zero);
         var collection = database.NewCollection<Schedule>(Unique(nameof(Null_element_DateTimeOffset_members_read_null)));
         static void Configure(ModelBuilder mb) => mb.Entity<Schedule>().ComplexCollection(s => s.Clocks);
-        using (var db = Context(collection, MongoQueryProvider.Native, Configure))
+        using (var db = Context(collection, MongoQueryProvider.NativeOnly, Configure))
         {
             db.Entities.Add(new Schedule { Name = "d-full", Clocks = [new Clock { Label = "c", At = at }] });
             db.Entities.Add(new Schedule { Name = "d-mixed", Clocks = [new Clock { Label = "c", At = at }, null!] });
@@ -575,19 +487,16 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
         IEnumerable<string> N(IQueryable<Schedule> q) => q.Select(s => s.Name).ToList().Order(StringComparer.Ordinal);
         var cutoff = new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         Func<Func<IQueryable<Schedule>, IEnumerable<string>>, Func<MongoQueryProvider, List<string>>> run = query => m => Run(collection, m, Configure, query);
-        // Driver-LINQ can't translate a DateTimeOffset member here at all (CSHARP-5296: its serializer exposes no member
-        // fields; the bridge's rewrite only covers entity/complex-hop receivers): loud in every row.
-        const string DriverDto = "does not represent members as fields";
-        NullElement(run(q => N(q.Where(s => s.Clocks.Any(c => c.At.UtcDateTime < cutoff)))), ["d-full", "d-mixed"], driverError: DriverDto, driverErrorType: typeof(MongoDB.Driver.Linq.ExpressionNotSupportedException));
-        NullElement(run(q => N(q.Where(s => s.Clocks.All(c => c.At.UtcDateTime < cutoff)))), ["d-full"], driverError: DriverDto, driverErrorType: typeof(MongoDB.Driver.Linq.ExpressionNotSupportedException));
-        NullElement(run(q => N(q.Where(s => s.Clocks.Any(c => c.At.UtcDateTime > cutoff)))), [], driverError: DriverDto, driverErrorType: typeof(MongoDB.Driver.Linq.ExpressionNotSupportedException));
-        NullElement(run(q => N(q.Where(s => s.Clocks.All(c => c.At.Year == 2024)))), ["d-full"], driverError: DriverDto, driverErrorType: typeof(MongoDB.Driver.Linq.ExpressionNotSupportedException));
-        NullElement(run(q => N(q.Where(s => s.Clocks.Any(c => c.At.Year != 2024)))), ["d-mixed", "d-null"], driverError: DriverDto, driverErrorType: typeof(MongoDB.Driver.Linq.ExpressionNotSupportedException));
-        NullElement(run(q => N(q.Where(s => s.Clocks.Any(c => c.At.Year < 2030)))), ["d-full", "d-mixed"], driverError: DriverDto, driverErrorType: typeof(MongoDB.Driver.Linq.ExpressionNotSupportedException));
-        NullElement(run(q => N(q.Where(s => s.Clocks.Any(c => c.At.DateTime < cutoff)))), ["d-full", "d-mixed"], driverError: DriverDto, driverErrorType: typeof(MongoDB.Driver.Linq.ExpressionNotSupportedException));
-        NullElement(run(q => N(q.Where(s => s.Clocks.Any(c => c.At.Date < cutoff)))), ["d-full", "d-mixed"], driverError: DriverDto, driverErrorType: typeof(MongoDB.Driver.Linq.ExpressionNotSupportedException));
+        Native(run(q => N(q.Where(s => s.Clocks.Any(c => c.At.UtcDateTime < cutoff)))), ["d-full", "d-mixed"]);
+        Native(run(q => N(q.Where(s => s.Clocks.All(c => c.At.UtcDateTime < cutoff)))), ["d-full"]);
+        Native(run(q => N(q.Where(s => s.Clocks.Any(c => c.At.UtcDateTime > cutoff)))), []);
+        Native(run(q => N(q.Where(s => s.Clocks.All(c => c.At.Year == 2024)))), ["d-full"]);
+        Native(run(q => N(q.Where(s => s.Clocks.Any(c => c.At.Year != 2024)))), ["d-mixed", "d-null"]);
+        Native(run(q => N(q.Where(s => s.Clocks.Any(c => c.At.Year < 2030)))), ["d-full", "d-mixed"]);
+        Native(run(q => N(q.Where(s => s.Clocks.Any(c => c.At.DateTime < cutoff)))), ["d-full", "d-mixed"]);
+        Native(run(q => N(q.Where(s => s.Clocks.Any(c => c.At.Date < cutoff)))), ["d-full", "d-mixed"]);
         // A date-add over the (null) UtcDateTime and a date part over it.
-        NullElement(run(q => N(q.Where(s => s.Clocks.Any(c => c.At.UtcDateTime.AddDays(1) < cutoff)))), ["d-full", "d-mixed"], driverError: DriverDto, driverErrorType: typeof(MongoDB.Driver.Linq.ExpressionNotSupportedException));
+        Native(run(q => N(q.Where(s => s.Clocks.Any(c => c.At.UtcDateTime.AddDays(1) < cutoff)))), ["d-full", "d-mixed"]);
     }
 
     [System.Flags]
@@ -616,15 +525,15 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
     }
 
     [Fact]
-    public void Null_element_remaining_shapes_per_mode()
+    public void Null_element_remaining_shapes()
     {
         // full [Oslo/Note "lo"/Opt false/Zip 5/Marks A/At 2024-05-10+02:00/Labels [x]], mixed [same, null], null [null].
         // Seeded through SaveChanges (EF10 writes the null element as BSON null).
-        var collection = database.NewCollection<ProbeHolder>(Unique(nameof(Null_element_remaining_shapes_per_mode)));
+        var collection = database.NewCollection<ProbeHolder>(Unique(nameof(Null_element_remaining_shapes)));
         static void Configure(ModelBuilder mb) => mb.Entity<ProbeHolder>().ComplexCollection(h => h.Ps);
         var at = new DateTimeOffset(2024, 5, 10, 0, 0, 0, TimeSpan.FromHours(2));
         Probe P() => new() { City = "Oslo", Note = "lo", Opt = false, Zip = 5, Marks = Mark.A, At = at, Labels = ["x"] };
-        using (var db = Context(collection, MongoQueryProvider.Native, Configure))
+        using (var db = Context(collection, MongoQueryProvider.NativeOnly, Configure))
         {
             db.Entities.AddRange(
                 new ProbeHolder { Name = "full", Ps = [P()] }, new ProbeHolder { Name = "mixed", Ps = [P(), null!] },
@@ -638,65 +547,53 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
         var pattern = "^O";
 
         // A NULLABLE bool leaf keeps three-valued semantics: null == false is false, null == null true, null != true true.
-        NullElement(Q(q => N(q.Where(h => h.Ps.Any(p => p.Opt == false)))), ["full", "mixed"]);
-        NullElement(Q(q => N(q.Where(h => h.Ps.Any(p => p.Opt == null)))), ["mixed", "null"], []);
-        NullElement(Q(q => N(q.Where(h => h.Ps.Any(p => p.Opt != true)))), ["full", "mixed", "null"]);
+        Native(Q(q => N(q.Where(h => h.Ps.Any(p => p.Opt == false)))), ["full", "mixed"]);
+        Native(Q(q => N(q.Where(h => h.Ps.Any(p => p.Opt == null)))), ["mixed", "null"]);
+        Native(Q(q => N(q.Where(h => h.Ps.Any(p => p.Opt != true)))), ["full", "mixed", "null"]);
         // Field-to-field string operators: a null receiver is false.
-        NullElement(Q(q => N(q.Where(h => h.Ps.Any(p => p.City.IndexOf(p.Note!) >= 0)))), ["full", "mixed"]);
-        NullElement(Q(q => N(q.Where(h => h.Ps.Any(p => p.City.Contains(p.Note!))))), ["full", "mixed"]);
-        // D5: field-to-field EndsWith: $strLenCP over the null element's missing strings is a server error in every mode
-        // (native renders the driver's shape; loud, never rows).
-        PerMode(Q(q => N(q.Where(h => h.Ps.Any(p => p.City.EndsWith(p.Note!))))), [],
-            Throws<MongoDB.Driver.MongoCommandException>("$strLenCP requires a string argument"), Throws<MongoDB.Driver.MongoCommandException>("$strLenCP requires a string argument"), Throws<MongoDB.Driver.MongoCommandException>("$strLenCP requires a string argument"));
-        NullElement(Q(q => N(q.Where(h => h.Ps.Any(p => Regex.IsMatch(p.City, pattern))))), ["full", "mixed"]);
-        // A null field PATTERN reads null: no match (C# would throw; the driver can't translate it).
-        NullElement(Q(q => N(q.Where(h => h.Ps.Any(p => Regex.IsMatch("Oslo", p.Note!))))), ["full", "mixed"],
-            driverError: "Expression not supported", driverErrorType: typeof(MongoDB.Driver.Linq.ExpressionNotSupportedException));
-        NullElement(Q(q => N(q.Where(h => h.Ps.Any(p => p.Marks == Mark.None)))), []);
-        // A direct DateTimeOffset comparison: native compares the stored form with the null guard; driver-LINQ's
-        // unguarded comparison includes the null element (pinned).
-        NullElement(Q(q => N(q.Where(h => h.Ps.Any(p => p.At < cutoff)))), ["full", "mixed"], ["full", "mixed", "null"]);
+        Native(Q(q => N(q.Where(h => h.Ps.Any(p => p.City.IndexOf(p.Note!) >= 0)))), ["full", "mixed"]);
+        Native(Q(q => N(q.Where(h => h.Ps.Any(p => p.City.Contains(p.Note!))))), ["full", "mixed"]);
+        // Field-to-field EndsWith: $strLenCP over the null element's missing strings is a server error.
+        Fails(Q(q => N(q.Where(h => h.Ps.Any(p => p.City.EndsWith(p.Note!))))),
+            Throws<MongoDB.Driver.MongoCommandException>("$strLenCP requires a string argument"));
+        Native(Q(q => N(q.Where(h => h.Ps.Any(p => Regex.IsMatch(p.City, pattern))))), ["full", "mixed"]);
+        // A null field PATTERN reads null: no match (C# would throw).
+        Native(Q(q => N(q.Where(h => h.Ps.Any(p => Regex.IsMatch("Oslo", p.Note!))))), ["full", "mixed"]);
+        Native(Q(q => N(q.Where(h => h.Ps.Any(p => p.Marks == Mark.None)))), []);
+        // A direct DateTimeOffset comparison compares the stored form; the null element's At reads null, so it's excluded.
+        Native(Q(q => N(q.Where(h => h.Ps.Any(p => p.At < cutoff)))), ["full", "mixed"]);
 
-        // Declined natively; the fallback answers or refuses loudly (never rows that differ from C#'s). A relational
-        // comparison over an element member is a null-element refusal, so Native refuses it at the gate (before the driver's own
-        // "Expression not supported" would); explicit DriverLinq runs the driver.
-        PerMode(Q(q => N(q.Where(h => h.Ps.Any(p => p.Zip.GetValueOrDefault() < 1)))), [], NotNative,
-            NullElementRefusal, Throws<MongoDB.Driver.Linq.ExpressionNotSupportedException>("Expression not supported"));
-        PerMode(Q(q => N(q.Where(h => h.Ps.Select(p => p.City).Contains("Oslo")))), ["full", "mixed"], Serves, Serves, Serves);
-        PerMode(Q(q => N(q.Where(h => h.Ps.Any(p => p.At.Offset == TimeSpan.FromHours(2))))), [], NotNative,
-            Throws<MongoDB.Driver.Linq.ExpressionNotSupportedException>("does not represent members as fields"), Throws<MongoDB.Driver.Linq.ExpressionNotSupportedException>("does not represent members as fields"));
-        PerMode(Q(q => N(q.Where(h => h.Ps.Any(p => p.At.Ticks < 1)))), [], NotNative,
-            NullElementRefusal, Throws<MongoDB.Driver.Linq.ExpressionNotSupportedException>("does not represent members as fields"));
+        Native(Q(q => N(q.Where(h => h.Ps.Select(p => p.City).Contains("Oslo")))), ["full", "mixed"]);
+
+        // No native translation.
+        Refuses(Q(q => N(q.Where(h => h.Ps.Any(p => p.Zip.GetValueOrDefault() < 1)))));
+        Refuses(Q(q => N(q.Where(h => h.Ps.Any(p => p.At.Offset == TimeSpan.FromHours(2))))));
+        Refuses(Q(q => N(q.Where(h => h.Ps.Any(p => p.At.Ticks < 1)))));
         // An enum's flags: a null element has none. $bitAnd needs MongoDB 6.3.
         if (database.TestServer.SupportsBitwiseOperators)
         {
-            var driverRefuses = Throws<MongoDB.Driver.Linq.ExpressionNotSupportedException>("Expression not supported");
-            PerMode(Q(q => N(q.Where(h => h.Ps.Any(p => p.Marks.HasFlag(Mark.A))))), ["full", "mixed"], Serves, Serves, driverRefuses);
-            PerMode(Q(q => N(q.Where(h => h.Ps.Any(p => !p.Marks.HasFlag(Mark.A))))), ["mixed", "null"], Serves, Serves, driverRefuses);
+            Native(Q(q => N(q.Where(h => h.Ps.Any(p => p.Marks.HasFlag(Mark.A))))), ["full", "mixed"]);
+            Native(Q(q => N(q.Where(h => h.Ps.Any(p => !p.Marks.HasFlag(Mark.A))))), ["mixed", "null"]);
         }
 
-        // A primitive-collection leaf on an element: Contains has no native element-scope rendering ($in over an array field is
-        // query-dialect only) and the fallback's $in over the null element's missing array is a server error that fails the whole
-        // query (#40), so Native refuses it at the gate; explicit DriverLinq runs the driver. Its size is native
-        // since the EF-322c base (a null element's missing array reads empty, as the nested complex collection does).
-        PerMode(Q(q => N(q.Where(h => h.Ps.Any(p => p.Labels.Contains("x"))))), ["full", "mixed"], Serves, Serves, Throws<MongoDB.Driver.MongoCommandException>("Command aggregate failed"));
-        // #40: a constant item is translated natively ($in over the array $ifNull'd to empty, so a null element's missing array
-        // is an empty list); the complement reads a null element as "does not contain".
-        PerMode(Q(q => N(q.Where(h => h.Ps.Any(p => !p.Labels.Contains("x"))))), ["mixed", "null"], Serves, Serves, Throws<MongoDB.Driver.MongoCommandException>("Command aggregate failed"));
-        PerMode(Q(q => N(q.Where(h => h.Ps.All(p => p.Labels.Contains("x"))))), ["full"], Serves, Serves, Throws<MongoDB.Driver.MongoCommandException>("Command aggregate failed"));
-        PerMode(Q(q => N(q.Where(h => h.Ps.All(p => !p.Labels.Contains("x"))))), ["null"], Serves, Serves, Throws<MongoDB.Driver.MongoCommandException>("Command aggregate failed"));
-        PerMode(Q(q => N(q.Where(h => h.Ps.Any(p => p.Labels.Contains("x") && p.City == "Oslo")))), ["full", "mixed"], Serves, Serves, Throws<MongoDB.Driver.MongoCommandException>("Command aggregate failed"));
-        PerMode(Q(q => N(q.Where(h => h.Ps.Any(p => p.Labels.Contains("x") || p.Zip == 99)))), ["full", "mixed"], Serves, Serves, Throws<MongoDB.Driver.MongoCommandException>("Command aggregate failed"));
-        PerMode(Q(q => N(q.Where(h => h.Ps.Count(p => p.Labels.Contains("x")) == 1))), ["full", "mixed"], Serves, Serves, Throws<MongoDB.Driver.MongoCommandException>("Command aggregate failed"));
-        PerMode(Q(q => N(q.Where(h => h.Ps.Any(p => p.Labels.Contains("nope"))))), [], Serves, Serves, Throws<MongoDB.Driver.MongoCommandException>("Command aggregate failed"));
+        // A primitive-collection leaf on an element (#40): a null element's missing array reads as an empty list, so it contains
+        // nothing.
+        Native(Q(q => N(q.Where(h => h.Ps.Any(p => p.Labels.Contains("x"))))), ["full", "mixed"]);
+        Native(Q(q => N(q.Where(h => h.Ps.Any(p => !p.Labels.Contains("x"))))), ["mixed", "null"]);
+        Native(Q(q => N(q.Where(h => h.Ps.All(p => p.Labels.Contains("x"))))), ["full"]);
+        Native(Q(q => N(q.Where(h => h.Ps.All(p => !p.Labels.Contains("x"))))), ["null"]);
+        Native(Q(q => N(q.Where(h => h.Ps.Any(p => p.Labels.Contains("x") && p.City == "Oslo")))), ["full", "mixed"]);
+        Native(Q(q => N(q.Where(h => h.Ps.Any(p => p.Labels.Contains("x") || p.Zip == 99)))), ["full", "mixed"]);
+        Native(Q(q => N(q.Where(h => h.Ps.Count(p => p.Labels.Contains("x")) == 1))), ["full", "mixed"]);
+        Native(Q(q => N(q.Where(h => h.Ps.Any(p => p.Labels.Contains("nope"))))), []);
         // A captured string is translated too: in an element scope (always the aggregation dialect) `$in: [null, array]` is
         // `list.Contains(null)`, so a null parameter needs no special case.
         var captured = "x";
-        PerMode(Q(q => N(q.Where(h => h.Ps.Any(p => p.Labels.Contains(captured))))), ["full", "mixed"], Serves, Serves, Throws<MongoDB.Driver.MongoCommandException>("Command aggregate failed"));
-        PerMode(Q(q => N(q.Where(h => h.Ps.Any(p => p.Labels.Count == 0)))), ["mixed", "null"], Serves, Serves, Throws<MongoDB.Driver.MongoCommandException>("Command aggregate failed"));
-        // Sum over an element leaf: refused in every mode.
-        PerMode(Q(q => q.OrderBy(h => h.Name).Select(h => h.Ps.Sum(p => p.Zip)).ToList().Select(x => x?.ToString() ?? "<null>")), [],
-            NotTranslated, NotTranslated, NotTranslated);
+        Native(Q(q => N(q.Where(h => h.Ps.Any(p => p.Labels.Contains(captured))))), ["full", "mixed"]);
+        Native(Q(q => N(q.Where(h => h.Ps.Any(p => p.Labels.Count == 0)))), ["mixed", "null"]);
+        // Sum over an element leaf has no translation.
+        Fails(Q(q => q.OrderBy(h => h.Name).Select(h => h.Ps.Sum(p => p.Zip)).ToList().Select(x => x?.ToString() ?? "<null>")),
+            NotTranslated);
     }
 
     public class Stamped
@@ -709,10 +606,9 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
     [Fact]
     public void Root_nullable_DateTimeOffset_member_comparisons_leave_out_null_and_missing_rows()
     {
-        // A null or missing DateTimeOffset? is null, so no ordering comparison over its members matches it. Driver-LINQ matches
-        // those rows for DateTime and Year.
+        // A null or missing DateTimeOffset? is null, so no ordering comparison over its members matches it.
         var collection = database.NewCollection<Stamped>(Unique(nameof(Root_nullable_DateTimeOffset_member_comparisons_leave_out_null_and_missing_rows)));
-        using (var db = Context(collection, MongoQueryProvider.Native, _ => { }))
+        using (var db = Context(collection, MongoQueryProvider.NativeOnly, _ => { }))
         {
             db.Entities.AddRange(new Stamped { Name = "v", Dto = new DateTimeOffset(2024, 5, 1, 0, 0, 0, TimeSpan.Zero) }, new Stamped { Name = "n" });
             db.SaveChanges();
@@ -722,9 +618,9 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
         var d = new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         Func<MongoQueryProvider, List<string>> Q(System.Linq.Expressions.Expression<Func<Stamped, bool>> predicate)
             => m => Run(collection, m, _ => { }, q => q.Where(predicate).Select(e => e.Name).ToList().Order(StringComparer.Ordinal));
-        NullElement(Q(e => e.Dto!.Value.DateTime < d), ["v"], ["m", "n", "v"]);
-        NullElement(Q(e => e.Dto!.Value.Year < 2030), ["v"], ["m", "n", "v"]);
-        NullElement(Q(e => e.Dto!.Value.UtcDateTime < d), ["v"]);
+        Native(Q(e => e.Dto!.Value.DateTime < d), ["v"]);
+        Native(Q(e => e.Dto!.Value.Year < 2030), ["v"]);
+        Native(Q(e => e.Dto!.Value.UtcDateTime < d), ["v"]);
     }
 
     // ── Counts ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -745,10 +641,8 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
     {
         Native(Customers(q => Names(q.Where(c => c.Addresses.Count(a => a.City == "Paris") == 1))), "a-two", "e-one");
         // A null element's members read null: `a.Zip == null` holds for it, so f-nullelem counts its Oslo (Zip null)
-        // AND its null element: 2. Driver-LINQ's `$eq` against null misses the missing Zip and counts 1 (known driver
-        // behaviour, pinned).
-        NullElement(Customers(q => PerRow(q, c => c.Addresses.Count(a => a.Zip == null))), ["1", "0", "0", "0", "0", "2"],
-            ["1", "0", "0", "0", "0", "1"]);
+        // AND its null element: 2.
+        Native(Customers(q => PerRow(q, c => c.Addresses.Count(a => a.Zip == null))), ["1", "0", "0", "0", "0", "2"]);
     }
 
     [Fact]
@@ -788,10 +682,9 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
         => Native(Customers(q => Names(q.Where(c => c.Addresses.Any(a => a.City == c.HomeCity)))), "a-two", "f-nullelem");
 
     [Fact]
-    public void Correlation_from_a_nested_element_scope_declines()
-        // The inner scope references the OUTER element (`a.City`), two scopes up from the tag: declined natively.
-        => PerMode(Customers(q => Names(q.Where(c => c.Addresses.Any(a => a.Tags.Any(t => t.Label == a.City))))),
-            [], NotNative, Serves, Serves);
+    public void Correlation_from_a_nested_element_scope_is_refused()
+        // The inner scope references the OUTER element (`a.City`), two scopes up from the tag. C#: [] (no tag is a city).
+        => Refuses(Customers(q => Names(q.Where(c => c.Addresses.Any(a => a.Tags.Any(t => t.Label == a.City))))));
 
     // ── Membership: whole elements (member-wise) and element leaves ────────────────────────────────────────────
 
@@ -855,12 +748,11 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
     {
         // Member-wise: element order and unmapped fields don't matter, a missing Zip equals a null one (C# reads both null).
         var spot = new Spot { City = "Rome", Zip = null, Location = new GeoPoint { Lat = 3, Lon = 0 } };
-        PerMode(Travellers(q => TNames(q.Where(t => t.Spots.Contains(spot)))), ["t-match", "t-zipmissing"], Serves, Serves, WholeValueRefused);
+        Native(Travellers(q => TNames(q.Where(t => t.Spots.Contains(spot)))), ["t-match", "t-zipmissing"]);
         // EF rewrites Any(s => s == spot) to Contains(spot): the same answer.
-        PerMode(Travellers(q => TNames(q.Where(t => t.Spots.Any(s => s == spot)))), ["t-match", "t-zipmissing"], Serves, Serves, WholeValueRefused);
+        Native(Travellers(q => TNames(q.Where(t => t.Spots.Any(s => s == spot)))), ["t-match", "t-zipmissing"]);
         // The exact complement: every element differs (vacuously true for an empty/null array; a null element differs).
-        PerMode(Travellers(q => TNames(q.Where(t => !t.Spots.Contains(spot)))), ["t-empty", "t-near", "t-null", "t-nullelem"],
-            Serves, Serves, WholeValueRefused);
+        Native(Travellers(q => TNames(q.Where(t => !t.Spots.Contains(spot)))), ["t-empty", "t-near", "t-null", "t-nullelem"]);
     }
 
     [Fact]
@@ -870,38 +762,38 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
         Spot? spot = null;
         var run = Travellers(q => TNames(q.Where(t => t.Spots.Contains(spot!))));
         // A null comparand matches a null ELEMENT (null == null), never a present one.
-        PerMode(run, ["t-nullelem"], Serves, Serves, Serves);
+        Native(run, ["t-nullelem"]);
         spot = new Spot { City = "Rome", Location = new GeoPoint { Lat = 3.5 } };
-        PerMode(run, ["t-near"], Serves, Serves, WholeValueRefused);
+        Native(run, ["t-near"]);
     }
 
     [Fact]
     public void Contains_of_an_inline_constructed_element()
-        => PerMode(Travellers(q => TNames(q.Where(t => t.Spots.Contains(new Spot { City = "Rome", Zip = null, Location = new GeoPoint { Lat = 3.5, Lon = 0 } })))),
-            ["t-near"], Serves, Serves, WholeValueRefused);
+        => Native(Travellers(q => TNames(q.Where(t => t.Spots.Contains(new Spot { City = "Rome", Zip = null, Location = new GeoPoint { Lat = 3.5, Lon = 0 } })))),
+            ["t-near"]);
 
     [Fact]
-    public void Contains_of_an_element_whose_type_holds_a_nested_collection_declines()
+    public void Contains_of_an_element_whose_type_holds_a_nested_collection_is_refused()
     {
         // Member-wise equality doesn't compare collections.
         var addr = new Addr { City = "Rome", Location = new GeoPoint { Lat = 0.5 } };
-        PerMode(Customers(q => Names(q.Where(c => c.Addresses.Contains(addr)))), [], NotNative, NotNative, WholeValueRefused);
+        Refuses(Customers(q => Names(q.Where(c => c.Addresses.Contains(addr)))));
     }
 
     [Fact]
     public void Contains_of_an_element_leaf_reads_a_null_or_missing_array_as_empty()
-        => PerMode(Customers(q => Names(q.Where(c => c.Addresses.Select(a => a.City).Contains("Rome")))),
-            ["a-two"], Serves, Serves, Serves);
+        => Native(Customers(q => Names(q.Where(c => c.Addresses.Select(a => a.City).Contains("Rome")))),
+            ["a-two"]);
 
     [Fact]
-    public void Null_element_test_is_refused_by_EF_in_every_mode()
+    public void Null_element_test_is_refused_by_EF()
     {
         // EF's own QueryOptimizingExpressionVisitor rewrites `Any(a => a == null)` / `All(a => a != null)` to a Contains with
-        // an object-typed null and throws ArgumentException before the provider sees the query (EF limitation, every mode).
-        PerMode(Customers(q => Names(q.Where(c => c.Addresses.Any(a => a == null)))), [],
-            Throws<ArgumentException>("cannot be used for parameter of type"), Throws<ArgumentException>("cannot be used for parameter of type"), Throws<ArgumentException>("cannot be used for parameter of type"));
-        PerMode(Customers(q => Names(q.Where(c => c.Addresses.All(a => a != null)))), [],
-            Throws<ArgumentException>("cannot be used for parameter of type"), Throws<ArgumentException>("cannot be used for parameter of type"), Throws<ArgumentException>("cannot be used for parameter of type"));
+        // an object-typed null and throws ArgumentException before the provider sees the query.
+        Fails(Customers(q => Names(q.Where(c => c.Addresses.Any(a => a == null)))),
+            Throws<ArgumentException>("cannot be used for parameter of type"));
+        Fails(Customers(q => Names(q.Where(c => c.Addresses.All(a => a != null)))),
+            Throws<ArgumentException>("cannot be used for parameter of type"));
     }
 
     public class Note
@@ -944,20 +836,11 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
         IEnumerable<string> N(IQueryable<Book> q) => q.Select(b => b.Name).ToList().Order();
         var blank = new Note();
         var five = new Note { Text = "t", Stars = 5 };
-        PerMode(m => Run(collection, m, Configure, q => N(q.Where(b => b.Reviews.Any(r => r.Note == blank)))), ["k-blank"], Serves, Serves, WholeValueRefused);
-        PerMode(m => Run(collection, m, Configure, q => N(q.Where(b => b.Reviews.Any(r => r.Note == five)))), ["k-value"], Serves, Serves, WholeValueRefused);
+        Native(m => Run(collection, m, Configure, q => N(q.Where(b => b.Reviews.Any(r => r.Note == blank)))), ["k-blank"]);
+        Native(m => Run(collection, m, Configure, q => N(q.Where(b => b.Reviews.Any(r => r.Note == five)))), ["k-value"]);
         // The exact complement: the null element's absent Note differs from every instance.
-        PerMode(m => Run(collection, m, Configure, q => N(q.Where(b => b.Reviews.Any(r => r.Note != blank)))), ["k-nullelem", "k-value"],
-            Serves, Serves, WholeValueRefused);
-        // Driver-LINQ misses the null element's MISSING Note (its `$eq` against null isn't missing-safe in a $map scope):
-        // the same driver behaviour pinned for owned elements (not filed). Pinned so the test
-        // breaks when the driver changes.
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            Assert.Equal(["k-nullelem"], Run(collection, mode, Configure, q => N(q.Where(b => b.Reviews.Any(r => r.Note == null)))));
-        }
-
-        Assert.Empty(Run(collection, MongoQueryProvider.DriverLinq, Configure, q => N(q.Where(b => b.Reviews.Any(r => r.Note == null)))));
+        Native(m => Run(collection, m, Configure, q => N(q.Where(b => b.Reviews.Any(r => r.Note != blank)))), ["k-nullelem", "k-value"]);
+        Native(m => Run(collection, m, Configure, q => N(q.Where(b => b.Reviews.Any(r => r.Note == null)))), ["k-nullelem"]);
     }
 
     // ── Indexers and element operators ──────────────────────────────────────────────────────────────────────────
@@ -967,10 +850,9 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
     {
         // e-one's first element is Paris; a-two's first is Paris; f-nullelem's first is Oslo. (A null/missing/empty array
         // has no first element: its City reads null.)
-        PerMode(Customers(q => Names(q.Where(c => c.Addresses[0].City == "Paris"))), ["a-two", "e-one"], Serves, Serves, Serves);
-        PerMode(Customers(q => Names(q.Where(c => c.Addresses.ElementAt(0).City == "Paris"))), ["a-two", "e-one"], Serves, Serves, Serves);
-        PerMode(Customers(q => Names(q.Where(c => c.Addresses.First(a => a.Zip != null).City == "Paris"))), ["a-two", "e-one"],
-            Serves, Serves, Serves);
+        Native(Customers(q => Names(q.Where(c => c.Addresses[0].City == "Paris"))), ["a-two", "e-one"]);
+        Native(Customers(q => Names(q.Where(c => c.Addresses.ElementAt(0).City == "Paris"))), ["a-two", "e-one"]);
+        Native(Customers(q => Names(q.Where(c => c.Addresses.First(a => a.Zip != null).City == "Paris"))), ["a-two", "e-one"]);
     }
 
     // ── Projections ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -985,13 +867,10 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
 
     [Fact]
     public void Whole_collection_beside_scalars_and_a_count()
-        // Native. Under DriverLinq the shaper can't read the count member beside a whole complex value (pre-existing bridge
-        // limitation for a computed member beside a complex value: loud, never rows).
-        => PerMode(Customers(q => q.OrderBy(c => c.Name).Select(c => new { c.Name, N = c.Addresses.Count, c.Addresses }).ToList()
+        => Native(Customers(q => q.OrderBy(c => c.Name).Select(c => new { c.Name, N = c.Addresses.Count, c.Addresses }).ToList()
                 .Select(x => $"{x.Name}:{x.N}:{Fmt(x.Addresses)}")),
             ["a-two:2:[Paris|7|1.5|x;Rome|-|0.5|y]", "b-empty:0:[]", "c-null:0:[]", "d-missing:0:[]", "e-one:1:[Paris|9|3|y,x]",
-                "f-nullelem:2:[Oslo|-|2|;<null>]"],
-            Serves, Serves, Throws<InvalidOperationException>("The property 'Customer.N' could not be found"));
+                "f-nullelem:2:[Oslo|-|2|;<null>]"]);
 
     [Fact]
     public void Paging_after_a_whole_collection_projection()
@@ -1000,32 +879,32 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
     [Fact]
     public void Element_leaf_projections_preserve_order_and_read_a_null_or_missing_array_as_empty()
     {
-        PerMode(Customers(q => q.OrderBy(c => c.Name).Select(c => c.Addresses.Select(a => a.City).ToList()).ToList().Select(l => string.Join(",", l))),
-            ["Paris,Rome", "", "", "", "Paris", "Oslo,"], Serves, Serves, Serves);
-        PerMode(Customers(q => q.OrderBy(c => c.Name).Select(c => new { c.Name, Cities = c.Addresses.Select(a => a.City) }).ToList()
+        Native(Customers(q => q.OrderBy(c => c.Name).Select(c => c.Addresses.Select(a => a.City).ToList()).ToList().Select(l => string.Join(",", l))),
+            ["Paris,Rome", "", "", "", "Paris", "Oslo,"]);
+        Native(Customers(q => q.OrderBy(c => c.Name).Select(c => new { c.Name, Cities = c.Addresses.Select(a => a.City) }).ToList()
                 .Select(x => $"{x.Name}:{string.Join(",", x.Cities)}")),
-            ["a-two:Paris,Rome", "b-empty:", "c-null:", "d-missing:", "e-one:Paris", "f-nullelem:Oslo,"], Serves, Serves, Serves);
+            ["a-two:Paris,Rome", "b-empty:", "c-null:", "d-missing:", "e-one:Paris", "f-nullelem:Oslo,"]);
         // A count beside an element-leaf list.
-        PerMode(Customers(q => q.OrderBy(c => c.Name)
+        Native(Customers(q => q.OrderBy(c => c.Name)
                 .Select(c => new { c.Name, Count = c.Addresses.Count, Cities = c.Addresses.Select(a => a.City) }).ToList()
                 .Select(x => $"{x.Name}:{x.Count}:{string.Join(",", x.Cities)}")),
-            ["a-two:2:Paris,Rome", "b-empty:0:", "c-null:0:", "d-missing:0:", "e-one:1:Paris", "f-nullelem:2:Oslo,"], Serves, Serves, Serves);
+            ["a-two:2:Paris,Rome", "b-empty:0:", "c-null:0:", "d-missing:0:", "e-one:1:Paris", "f-nullelem:2:Oslo,"]);
     }
 
     [Fact]
-    public void Element_leaf_aggregates_are_refused_in_every_mode()
+    public void Element_leaf_aggregates_are_refused()
     {
-        // Sum/Max over element leaves can't be translated by any path (the same as for an owned collection).
-        PerMode(Customers(q => PerRow(q, c => c.Addresses.Sum(a => a.Location.Lat))), [], NotTranslated, NotTranslated, NotTranslated);
-        PerMode(Customers(q => PerRow(q, c => c.Addresses.Max(a => a.Location.Lat))), [], NotTranslated, NotTranslated, NotTranslated);
+        // Sum/Max over element leaves can't be translated (the same as for an owned collection).
+        Fails(Customers(q => PerRow(q, c => c.Addresses.Sum(a => a.Location.Lat))), NotTranslated);
+        Fails(Customers(q => PerRow(q, c => c.Addresses.Max(a => a.Location.Lat))), NotTranslated);
     }
 
     [Fact]
     public void Operators_over_a_whole_collection_projection_are_refused()
     {
         // A projected whole complex value (a collection is one) can't be the operand of a value-reading operator.
-        PerMode(Customers(q => q.Select(c => c.Addresses).Distinct().ToList().Select(Fmt)), [],
-            Throws<NotSupportedException>("cannot be the operand of 'Distinct'"), Throws<NotSupportedException>("cannot be the operand of 'Distinct'"), Throws<NotSupportedException>("cannot be the operand of 'Distinct'"));
+        Fails(Customers(q => q.Select(c => c.Addresses).Distinct().ToList().Select(Fmt)),
+            Throws<NotSupportedException>("cannot be the operand of 'Distinct'"));
         // Scalar counts are not complex values: Distinct and GroupBy over them are native.
         Native(Customers(q => q.Select(c => c.Addresses.Count).Distinct().ToList().Order().Select(n => n.ToString())), "0", "1", "2");
     }
@@ -1086,11 +965,9 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
         Native(m => Run(collection, m, Configure, q => N(q.Where(t => t.Inbound.Any(l => l.Code == "CD")))), "x");
         Native(m => Run(collection, m, Configure, q => N(q.Where(t => t.Inbound.Any(l => l.Seats == 4)))), "x");
         Native(m => Run(collection, m, Configure, q => N(q.Where(t => t.Outbound.Count(l => l.Seats > 1) == 1))), "x");
-        // A relational comparison converts the stored string: as text, "4" > "100". Under explicit DriverLinq the bridge refuses it (EF-337).
-        PerMode(m => Run(collection, m, Configure, q => N(q.Where(t => t.Inbound.Any(l => l.Seats > 3)))), ["x"],
-            Serves, Serves, Throws<NotSupportedException>("stored through a value converter or a BsonRepresentation"));
-        PerMode(m => Run(collection, m, Configure, q => N(q.Where(t => t.Inbound.Any(l => l.Seats > 100)))), [],
-            Serves, Serves, Throws<NotSupportedException>("stored through a value converter or a BsonRepresentation"));
+        // A relational comparison converts the stored string: as text, "4" > "100".
+        Native(m => Run(collection, m, Configure, q => N(q.Where(t => t.Inbound.Any(l => l.Seats > 3)))), ["x"]);
+        Native(m => Run(collection, m, Configure, q => N(q.Where(t => t.Inbound.Any(l => l.Seats > 100)))), []);
     }
 
     [Fact]
@@ -1171,7 +1048,7 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
 
         IEnumerable<string> N(IQueryable<Member> q) => q.Select(t => t.Name).ToList().Order();
         // Premise: the list on the owned type is a complex collection (EF10 maps it via [ComplexType]).
-        using (var db = Context(collection, MongoQueryProvider.Native, Configure))
+        using (var db = Context(collection, MongoQueryProvider.NativeOnly, Configure))
         {
             Assert.True(db.Model.FindEntityType(typeof(Membership))!.FindComplexProperty(nameof(Membership.Badges))!.IsCollection);
         }
@@ -1180,9 +1057,9 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
         Native(m => Run(collection, m, Configure, q => N(q.Where(x => !x.Profile.Tags.Any()))), "m2");
         Native(m => Run(collection, m, Configure, q => N(q.Where(x => x.Membership.Badges.Any(b => b.Code == "gold")))), "m1");
         Native(m => Run(collection, m, Configure, q => N(q.Where(x => x.Membership.Badges.Count == 0))), "m2");
-        // A count PROJECTION through an owned hop reads a missing or null array as empty; explicit DriverLinq can't bind it.
-        PerMode(m => Run(collection, m, Configure, q => q.OrderBy(x => x.Name).Select(x => x.Membership.Badges.Count).ToList().Select(n => n.ToString())),
-            ["1", "0"], Serves, Serves, NotTranslated);
+        // A count PROJECTION through an owned hop reads a missing or null array as empty.
+        Native(m => Run(collection, m, Configure, q => q.OrderBy(x => x.Name).Select(x => x.Membership.Badges.Count).ToList().Select(n => n.ToString())),
+            ["1", "0"]);
     }
 
     // ── Joins / Include alongside an entity with a complex collection (smoke) ───────────────────────────────────
@@ -1252,8 +1129,8 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
         };
 
         // Reference navigation filter + a complex-collection quantifier on the joined side's owner.
-        PerMode(Shops(db => db.Sales.Where(s => s.Shop.Tags.Any(t => t.Label == "hot")).Select(s => s.Amount.ToString()).ToList()),
-            ["5"], Serves, Serves, Serves);
+        Native(Shops(db => db.Sales.Where(s => s.Shop.Tags.Any(t => t.Label == "hot")).Select(s => s.Amount.ToString()).ToList()),
+            ["5"]);
         // Collection Include with the complex collection materialized on the root.
         Native(Shops(db => db.Shops.Include(s => s.Sales).OrderBy(s => s.Name).ToList()
                 .Select(s => $"{s.Name}:{string.Join(",", s.Tags.Select(t => t.Label))}:{string.Join(",", s.Sales.Select(x => x.Amount))}")),
@@ -1292,21 +1169,17 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
             });
 
         IEnumerable<string> N(IQueryable<Itinerary> q) => q.Select(i => i.Name).ToList().Order();
-        // The null check of the collection itself is not a supported native shape (a whole complex value compared with
-        // null is single-valued only). The driver's `{Extra: null}` also matches an array holding a null element,
-        // so the default mode refuses it (structurally: here no array holds one, and explicit DriverLinq answers right).
-        PerMode(m => Run(collection, m, Configure, q => N(q.Where(i => i.Extra == null))), ["i-missing", "i-null"], NotNative,
-            Throws<MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>("comparison of the complex collection 'Itinerary.Extra' with null incorrectly"), Serves);
-        // `i.Extra!.Any()` over a null collection has no C# answer (it would throw); native reads the stored null/missing
-        // array as empty ($ifNull, as for every array quantifier), while driver-LINQ's $size over the null array is a server
-        // error: the optional collection is deliberately NOT normalized on the fallback (it reads null), so it stays loud.
-        PerMode(m => Run(collection, m, Configure, q => N(q.Where(i => i.Extra!.Any()))), ["i-one"], Serves, Serves,
-            Throws<MongoDB.Driver.MongoCommandException>("The argument to $size must be an array"));
+        // The null check of the collection itself has no native translation (a whole complex value compared with null is
+        // single-valued only). C#: [i-missing, i-null].
+        Refuses(m => Run(collection, m, Configure, q => N(q.Where(i => i.Extra == null))));
+        // `i.Extra!.Any()` over a null collection has no C# answer (it would throw); the query reads the stored null/missing
+        // array as empty, as for every array quantifier.
+        Native(m => Run(collection, m, Configure, q => N(q.Where(i => i.Extra!.Any()))), ["i-one"]);
         Native(m => Run(collection, m, Configure, q => q.OrderBy(i => i.Name).Select(i => i.Extra!.Count).ToList().Select(n => n.ToString())),
             "0", "0", "0", "1");
     }
 
-    // ── Collection types the bridge cannot normalise (ObservableCollection<T>); T[] is refused by the model ─────────
+    // ── Collection types other than List<T> ─────────────────────────────────────────────────────────────────────
 
     public class Crate
     {
@@ -1323,12 +1196,10 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
     }
 
     [Fact]
-    public void Non_list_collection_quantifiers_are_native_and_the_fallback_stays_loud_on_a_null_array()
+    public void Non_list_collection_quantifiers_read_a_null_array_as_empty()
     {
-        // Native $ifNull's the null/missing array. The bridge's `?? new List<T>()` normalization only applies to collection
-        // types a List<T> is assignable to, so an ObservableCollection<T> property keeps the raw field on driver-LINQ: a
-        // server error on a null array (loud, never rows).
-        var collection = database.NewCollection<Crate>(Unique(nameof(Non_list_collection_quantifiers_are_native_and_the_fallback_stays_loud_on_a_null_array)));
+        // An ObservableCollection<T> property: a null or missing array reads as empty.
+        var collection = database.NewCollection<Crate>(Unique(nameof(Non_list_collection_quantifiers_read_a_null_array_as_empty)));
         Raw(collection).InsertMany(
         [
             new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Name", "x" }, { "Items", new BsonArray { new BsonDocument("Label", "l") } } },
@@ -1337,8 +1208,7 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
         ]);
         static void Configure(ModelBuilder mb) => mb.Entity<Crate>().ComplexCollection(c => c.Items);
         IEnumerable<string> N(IQueryable<Crate> q) => q.Select(c => c.Name).ToList().Order();
-        PerMode(m => Run(collection, m, Configure, q => N(q.Where(c => c.Items.Any(i => i.Label == "l")))), ["x"],
-            Serves, Serves, Throws<MongoDB.Driver.MongoCommandException>("$anyElementTrue's argument must be an array"));
+        Native(m => Run(collection, m, Configure, q => N(q.Where(c => c.Items.Any(i => i.Label == "l")))), ["x"]);
     }
 
     // A T[] complex collection is read by the provider (EF cannot snapshot one, so SaveChanges and tracking queries fail inside
@@ -1363,12 +1233,12 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
         }
     }
 
-    // ── Bulk operations: the bridge normalization also serves ExecuteUpdate/ExecuteDelete (smoke) ──
+    // ── Bulk operations (smoke) ─────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
     public void ExecuteUpdate_and_ExecuteDelete_filter_on_a_complex_collection_quantifier()
     {
-        // Bulk ops run on the driver-LINQ bridge. Rows: one match, a null array, a missing array, a null element only.
+        // Rows: one match, a null array, a missing array, a null element only.
         BsonDocument[] Seed() =>
         [
             new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Name", "u-match" }, { "Spots", new BsonArray { S("Rome", 1, 1) } } },
@@ -1379,7 +1249,7 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
 
         var update = database.NewCollection<Traveller>(Unique(nameof(ExecuteUpdate_and_ExecuteDelete_filter_on_a_complex_collection_quantifier) + "u"));
         Raw(update).InsertMany(Seed());
-        using (var db = Context(update, MongoQueryProvider.Native, ConfigureTraveller))
+        using (var db = Context(update, MongoQueryProvider.NativeOnly, ConfigureTraveller))
         {
             // Required collection: null/missing arrays read empty (Any() false) instead of aborting the server-side $size.
             Assert.Equal(1, db.Entities.Where(t => t.Spots.Any(s => s.City == "Rome")).ExecuteUpdate(s => s.SetProperty(t => t.Name, t => t.Name + "!")));
@@ -1391,7 +1261,7 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
 
         var delete = database.NewCollection<Traveller>(Unique(nameof(ExecuteUpdate_and_ExecuteDelete_filter_on_a_complex_collection_quantifier) + "d"));
         Raw(delete).InsertMany(Seed());
-        using (var db = Context(delete, MongoQueryProvider.Native, ConfigureTraveller))
+        using (var db = Context(delete, MongoQueryProvider.NativeOnly, ConfigureTraveller))
         {
             Assert.Equal(3, db.Entities.Where(t => t.Spots.Count == 0 || t.Spots.Any(s => s.City == "Rome")).ExecuteDelete());
         }
@@ -1399,7 +1269,7 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
         Assert.Equal(["u-nullelem"], Raw(delete).Find(FilterDefinition<BsonDocument>.Empty).ToList().Select(d => d["Name"].AsString).ToArray());
     }
 
-    // ── Model limits (measured) ─────────────────────────────────────────────────────────────────────────────────
+    // ── Model limits ───────────────────────────────────────────────────────────────────────────────────────────
 
     public class PointHolder
     {
@@ -1413,14 +1283,13 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
         var collection = database.NewCollection<PointHolder>(Unique(nameof(Struct_element_collections_are_rejected_by_EF10_at_model_building)));
         var ex = Assert.Throws<InvalidOperationException>(() =>
         {
-            using var db = Context(collection, MongoQueryProvider.Native, mb => mb.Entity<PointHolder>().ComplexCollection(h => h.Points));
+            using var db = Context(collection, MongoQueryProvider.NativeOnly, mb => mb.Entity<PointHolder>().ComplexCollection(h => h.Points));
             _ = db.Model;
         });
         Assert.Contains("complex value type collections are not supported", ex.Message);
     }
 
-
-    // ── Known limits of the null-element refusal scanner: characterization pins ─────────────────────────────────────────
+    // ── Navigations, selected leaves and nested lambdas ─────────────────────────────────────────────────────────
 
     public class StoreTag
     {
@@ -1527,89 +1396,62 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
         }), query);
     }
 
-    /// <summary>
-    /// A KNOWN LIMIT of the null-element refusal scanner: the native path declines, the scanner doesn't key the shape, and the default
-    /// mode serves the DRIVER's rows, which differ from the hand-written C# answer. Pinned to the exact measured rows so the
-    /// test breaks loudly when the behaviour changes (the shape becomes native, refused, or the driver changes).
-    /// </summary>
-    private static void KnownLimit(Func<MongoQueryProvider, List<string>> run, string[] csharpRows, string[] measuredRows)
-    {
-        Assert.False(csharpRows.SequenceEqual(measuredRows), "not a limit: the measured rows equal C#'s; pin it as correct instead");
-        PerMode(run, measuredRows, NotNative, Serves, Serves);
-    }
-
     [Fact]
-    public void Known_limits_of_the_null_element_refusal_scanner_serve_driver_rows_in_default_mode()
+    public void Element_predicates_through_a_navigation()
     {
-        // The null-element refusal scanner is a BEST-EFFORT net for structurally keyable shapes, not a guarantee. Each row below is
-        // "known limit: default mode serves driver rows that differ from C#'s" unless its comment says otherwise. The C#
-        // answer is in the comment; the pin is the MEASURED rows.
-
-        // Element predicates reached through a NAVIGATION root are served natively (correct). s3's only element is null: C# excludes 9
-        // (`null != null` false; `null < 1` false); the driver evaluates the predicate with missing semantics and includes it in both.
-        NullElement(Receipts(db => Amounts(db.Receipts.Where(s => s.Store.Tags.Any(t => t.Label != null)))), ["5"], ["5", "9"]);
-        NullElement(Receipts(db => Amounts(db.Receipts.Where(s => s.Store.Tags.Any(t => t.Rank < 1)))), [], ["9"]);
-        // Control: an equality through the same navigation needs no guard, so the driver agrees.
+        // s3's only element is null, so its Label and Rank read null: `null != null` and `null < 1` are both false.
+        Native(Receipts(db => Amounts(db.Receipts.Where(s => s.Store.Tags.Any(t => t.Label != null)))), ["5"]);
+        Native(Receipts(db => Amounts(db.Receipts.Where(s => s.Store.Tags.Any(t => t.Rank < 1)))), []);
         Native(Receipts(db => Amounts(db.Receipts.Where(s => s.Store.Tags.Any(t => t.Label == "hot")))), "5");
-
-        // Element-leaf Select chains. `Select(s => s.Floor).Any(f => f < 1)` is served NATIVELY (correct: C# []; the
-        // driver's unguarded $lt over the $map'd missing Floor includes the null-element rows): pinned as correct, not a limit.
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Select(s => s.Floor).Any(f => f < 1)))), [], ["r-mixed", "r-null"]);
-        // `Select(s => s.Verified).Contains(false)`: C# says a null element's Verified reads false ([r-mixed, r-null]), and so does the
-        // native translation; the driver's projected list holds MISSING for the null element, which its $in never equates with false: [].
-        NullElement(Routes(q => RNames(q.Where(r => r.Stops.Select(s => s.Verified).Contains(false)))), ["r-mixed", "r-null"], []);
-
-        // Null tests NOT spelled `== null` inside a declined predicate (an equality over AddTicks by a stored amount declines natively; the
-        // disjunct is never true). The scanner looks for `==`/`!=` against a null CONSTANT only.
-        // `Zip.HasValue`: C# [r-full, r-mixed] (the null element's Zip is null); the driver's `$ne: [missing, null]` adds r-null.
-        KnownLimit(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Zip.HasValue || s.When.AddTicks(s.Floor * 10000L) == May.AddDays(1000))))),
-            ["r-full", "r-mixed"], ["r-full", "r-mixed", "r-null"]);
-        // `Zip == none` (a null PARAMETER): C# [r-mixed, r-null]; the driver's `$eq` isn't missing-safe: [].
-        int? none = null;
-        KnownLimit(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Zip == none || s.When.AddTicks(s.Floor * 10000L) == May.AddDays(1000))))), ["r-mixed", "r-null"], []);
-        // `string.IsNullOrEmpty(Note)`: C# [r-mixed, r-null] (Oslo's Note is "n"); the driver: [].
-        KnownLimit(Routes(q => RNames(q.Where(r => r.Stops.Any(s => string.IsNullOrEmpty(s.Note) || s.When.AddTicks(s.Floor * 10000L) == May.AddDays(1000))))),
-            ["r-mixed", "r-null"], []);
-        // `Note == r.Alias` (a null ROOT member): C# [r-mixed, r-null] (null == null); the driver: [].
-        KnownLimit(AliasedRoutes(q => q.Where(r => r.Stops.Any(s => s.Note == r.Alias || s.When.AddTicks(s.Floor * 10000L) == May.AddDays(1000))).Select(r => r.Name).ToList().Order(StringComparer.Ordinal)),
-            ["r-mixed", "r-null"], []);
-
-        // Indexed overloads: EF itself refuses `Where((s, i) => ...)` over the collection in EVERY mode (loud, never rows), so
-        // the unkeyed indexed lambda can't serve wrong rows today. Already refused; pinned.
-        PerMode(Routes(q => RNames(q.Where(r => r.Stops.Where((s, i) => s.Floor < 1).Any()))), [], NotTranslated, NotTranslated, NotTranslated);
-
-        // `SelectMany(r => r.Stops)` over a complex collection (untested before this round): EF refuses it in EVERY mode (bare,
-        // with a leaf Select, with Count(), with a relational Where): "could not be translated". Already refused; pinned.
-        PerMode(Routes(q => q.SelectMany(r => r.Stops).ToList().Select(s => s == null ? "<null>" : s.City)), [], NotTranslated, NotTranslated, NotTranslated);
-        PerMode(Routes(q => q.SelectMany(r => r.Stops).Select(s => s.City).ToList()), [], NotTranslated, NotTranslated, NotTranslated);
-        PerMode(Routes(q => [q.SelectMany(r => r.Stops).Count().ToString()]), [], NotTranslated, NotTranslated, NotTranslated);
-        PerMode(Routes(q => q.SelectMany(r => r.Stops).Where(s => s.Floor < 1).Select(s => s.City).ToList()), [], NotTranslated, NotTranslated, NotTranslated);
     }
 
     [Fact]
-    public void Relational_over_a_nested_element_lambda_count_is_not_refused()
+    public void Operators_over_a_selected_element_leaf()
     {
-        // The scanner's operand check stops at a NESTED lambda. A relational whose operand is a COUNT over a nested
-        // lambda that merely reads the outer element (`s.City`) compares the count, never a member of the element, so the
-        // driver's rows equal C#'s and the fallback serves them. (A bare `Count(s => s.City == "Oslo") > 0` at the root was
-        // never refused: the element parameter is keyed only inside its own lambda.)
-        // r-full [Oslo]: 1 Oslo >= 1. r-mixed [Oslo, null]: for Oslo 1 >= 1; for the null element `null == null` counts the null
-        // element itself. r-null [null]: the same. C# and the driver: [all 3].
-        Declines(Routes(q => RNames(q.Where(r => r.Stops.Any(s => r.Stops.Count(s2 => s2.City == s.City) >= 1)))), "r-full", "r-mixed", "r-null");
-        // `> 1`: no element's City appears twice (the null element's null City matches only itself): C# [] = the driver.
-        Declines(Routes(q => RNames(q.Where(r => r.Stops.Any(s => r.Stops.Count(s2 => s2.City == s.City) > 1)))));
-        Declines(Routes(q => RNames(q.Where(r => r.Stops.Any(s => r.Stops.Where(s2 => s2.City == s.City).Count() >= 1)))), "r-full", "r-mixed", "r-null");
-        // NOT that case: a count over the element's OWN nested collection (`s.Tags.Count(...)`) reads the element directly (the
-        // receiver `s.Tags`, outside any lambda), so it is still refused although a count is never null and the rows (C# and
-        // the driver: [all 3], `0 >= 0`) would be right: the structural cost of the refusal (narrowing by operand kind is deferred).
-        Refused(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Tags.Count(t => t.Label == s.City) >= 0)))), ["r-full", "r-mixed", "r-null"]);
-        // Control: a relational that reads the element DIRECTLY on one side (the count on the other) is still refused: C#
-        // [] (`1 > 5` false for Oslo; `1 > null` false for the null element); the driver reads the missing Floor as lowest.
-        Refused(Routes(q => RNames(q.Where(r => r.Stops.Any(s => r.Stops.Count(s2 => s2.City == s.City) > s.Floor)))), ["r-mixed", "r-null"]);
-        // The cost of that check (a known limit): an element member read INSIDE the nested lambda whose RESULT is the relational's
-        // operand (`Select(s2 => s.Floor).First() < 1`) is no longer found. C# [] (Oslo's Floor is 5; the null element's is
-        // null); the driver projects MISSING and reads it as below every value.
-        KnownLimit(Routes(q => RNames(q.Where(r => r.Stops.Any(s => r.Stops.Select(s2 => s.Floor).First() < 1)))), [], ["r-mixed", "r-null"]);
+        // The null element's Floor reads null, so `null < 1` is false.
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Select(s => s.Floor).Any(f => f < 1)))), []);
+        // The null element's Verified reads false.
+        Native(Routes(q => RNames(q.Where(r => r.Stops.Select(s => s.Verified).Contains(false)))), ["r-mixed", "r-null"]);
+    }
+
+    [Fact]
+    public void Null_tests_beside_an_untranslatable_comparison_are_refused()
+    {
+        // AddTicks by a stored amount has no native translation. That disjunct is never true, so the null test alone decides the
+        // C# answer.
+        // C#: [r-full, r-mixed] (the null element's Zip is null).
+        Refuses(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Zip.HasValue || s.When.AddTicks(s.Floor * 10000L) == May.AddDays(1000))))));
+        // C#: [r-mixed, r-null], for a null parameter, IsNullOrEmpty (Oslo's Note is "n") and a null root member.
+        int? none = null;
+        Refuses(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Zip == none || s.When.AddTicks(s.Floor * 10000L) == May.AddDays(1000))))));
+        Refuses(Routes(q => RNames(q.Where(r => r.Stops.Any(s => string.IsNullOrEmpty(s.Note) || s.When.AddTicks(s.Floor * 10000L) == May.AddDays(1000))))));
+        Refuses(AliasedRoutes(q => q.Where(r => r.Stops.Any(s => s.Note == r.Alias || s.When.AddTicks(s.Floor * 10000L) == May.AddDays(1000))).Select(r => r.Name).ToList().Order(StringComparer.Ordinal)));
+    }
+
+    [Fact]
+    public void Indexed_Where_and_SelectMany_are_refused_by_EF()
+    {
+        Fails(Routes(q => RNames(q.Where(r => r.Stops.Where((s, i) => s.Floor < 1).Any()))), NotTranslated);
+        Fails(Routes(q => q.SelectMany(r => r.Stops).ToList().Select(s => s == null ? "<null>" : s.City)), NotTranslated);
+        Fails(Routes(q => q.SelectMany(r => r.Stops).Select(s => s.City).ToList()), NotTranslated);
+        Fails(Routes(q => [q.SelectMany(r => r.Stops).Count().ToString()]), NotTranslated);
+        Fails(Routes(q => q.SelectMany(r => r.Stops).Where(s => s.Floor < 1).Select(s => s.City).ToList()), NotTranslated);
+    }
+
+    [Fact]
+    public void Relational_over_a_nested_element_lambda_is_refused()
+    {
+        // An element predicate that reads the collection again, or an outer element from a nested lambda, has no native translation.
+        // C#: all 3 rows for `>= 1` (Oslo matches itself, and the null element's null City matches itself), and none for `> 1`.
+        Refuses(Routes(q => RNames(q.Where(r => r.Stops.Any(s => r.Stops.Count(s2 => s2.City == s.City) >= 1)))));
+        Refuses(Routes(q => RNames(q.Where(r => r.Stops.Any(s => r.Stops.Count(s2 => s2.City == s.City) > 1)))));
+        Refuses(Routes(q => RNames(q.Where(r => r.Stops.Any(s => r.Stops.Where(s2 => s2.City == s.City).Count() >= 1)))));
+        // A count over the element's own nested collection. C#: all 3 rows (`0 >= 0`).
+        Refuses(Routes(q => RNames(q.Where(r => r.Stops.Any(s => s.Tags.Count(t => t.Label == s.City) >= 0)))));
+        // C#: [] (`1 > 5` is false for Oslo, `1 > null` for the null element).
+        Refuses(Routes(q => RNames(q.Where(r => r.Stops.Any(s => r.Stops.Count(s2 => s2.City == s.City) > s.Floor)))));
+        // C#: [] (Oslo's Floor is 5; the null element's is null).
+        Refuses(Routes(q => RNames(q.Where(r => r.Stops.Any(s => r.Stops.Select(s2 => s.Floor).First() < 1)))));
     }
 
     // ── Plumbing ────────────────────────────────────────────────────────────────────────────────────────────────

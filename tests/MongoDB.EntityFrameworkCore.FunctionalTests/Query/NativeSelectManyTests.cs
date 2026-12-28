@@ -504,9 +504,9 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     {
         // The inner filter's regex receiver is computed ((i.Name + "").StartsWith), so MongoFieldPrefixRewriter must
         // recurse into MongoRegexExpression.Field (not cast it to a field) to prefix it with the "Items" scope.
-        // NativeAndParity proves it goes native; the in-memory expectation pins the values.
+        // NativeRows proves it goes native; the in-memory expectation pins the values.
         var seed = SeedOwners();
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(seed, mode, nameof(Inner_filter_with_computed_string_receiver_goes_native) + mode);
             return db.Entities
@@ -878,8 +878,7 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     [Fact]
     public void Filtered_owned_computed_operator_hard_fails_in_every_mode()
     {
-        // An unsupported filter operator (ToUpper over a computed receiver) declines normally; no oracle, so
-        // hard-fail in every mode.
+        // An unsupported filter operator (ToUpper over a computed receiver) declines, so the query throws.
         var seed = SeedOwners();
         foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
         {
@@ -910,9 +909,9 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     [Fact]
     public void Cross_scope_computed_leaf_in_selectmany_goes_native()
     {
-        // Computed leaf mixing outer (o.Rank) and inner (i.Price) scopes: the cross-scope fallback translates each
+        // Computed leaf mixing outer (o.Rank) and inner (i.Price) scopes: the cross-scope translator translates each
         // operand against its own scope. Distinct Ranks and Prices make mis-scoping ("$Items.Rank", "$Price") show
-        // up as wrong values. Has a driver oracle, so all modes must agree.
+        // up as wrong values.
         var seed = SeedOwners();
         var expected = seed.SelectMany(o => o.Items, (o, i) => new { Total = o.Rank * i.Price })
             .OrderBy(r => r.Total).ToList();
@@ -2377,24 +2376,14 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     // `r.Tag.ToUpper()` is a MethodCallExpression, so NativeProjectionBinder.IsArithmeticLeafShape declines it. (String `+` goes native
     // via $concat; see Reference_form_string_concat_computed_leaf_goes_native.)
     [Fact]
-    public void Reference_form_computed_leaf_hard_fails_in_every_mode()
+    public void Reference_form_computed_leaf_is_refused()
     {
         // TryBindReferenceNavUnwind succeeds on structure, then the trailing projection rejects the computed leaf and
-        // calls MarkNotNativelyRepresentable(). Unlike the owned form, the fallback itself throws "Unsupported
-        // cross-DbSet query" under Native; NativeOnly throws its own exception first.
-        foreach (var mode in new[] { MongoQueryProvider.Native })
-        {
-            using var db = CreateRefContext(mode, nameof(Reference_form_computed_leaf_hard_fails_in_every_mode) + mode, out _, out _);
+        // calls MarkNotNativelyRepresentable().
+        using var db = CreateRefContext(MongoQueryProvider.NativeOnly, nameof(Reference_form_computed_leaf_is_refused), out _, out _);
 
-            Assert.Throws<InvalidOperationException>(() =>
-                db.Owners.SelectMany(o => o.Refs, (o, r) => new { X = r.Tag.ToUpper() }).ToList());
-        }
-
-        using var nativeOnlyDb = CreateRefContext(MongoQueryProvider.NativeOnly,
-            nameof(Reference_form_computed_leaf_hard_fails_in_every_mode) + "NativeOnly", out _, out _);
-
-        Assert.ThrowsAny<Exception>(() =>
-            nativeOnlyDb.Owners.SelectMany(o => o.Refs, (o, r) => new { X = r.Tag.ToUpper() }).ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(() =>
+            db.Owners.SelectMany(o => o.Refs, (o, r) => new { X = r.Tag.ToUpper() }).ToList());
     }
 
     [Fact]
@@ -2566,9 +2555,7 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     [Fact]
     public void Reference_form_followed_by_GroupBy_hard_fails_in_every_mode()
     {
-        // GroupBy hard-fails for both owned and reference forms, here via "Calling
-        // 'ShapedQueryExpression.VisitChildren' is not allowed" (TranslateGroupBy's fallback can't rebuild the
-        // by-index SelectMany shaper) rather than the cross-DbSet message. ThrowsAny across all modes.
+        // GroupBy after SelectMany throws for both owned and reference forms.
         foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
         {
             using var db = CreateRefContext(mode, nameof(Reference_form_followed_by_GroupBy_hard_fails_in_every_mode) + mode, out _, out _);
@@ -2600,8 +2587,8 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     [Fact]
     public void Reference_SelectMany_after_client_OrderBy_fails_translation_in_every_mode()
     {
-        // The client-method OrderBy sends the source to the driver-LINQ fallback, which cannot read the native by-index
-        // SelectMany shaper. TranslateSelectMany declines up front, so every mode gets EF's standard translation failure
+        // The client-method OrderBy makes the source non-native. TranslateSelectMany declines up front, so the result is
+        // EF's standard translation failure
         // rather than a bare "Operation is not valid due to the current state of the object" from the shaper compile.
         foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
         {
@@ -2684,7 +2671,7 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     public void Bare_SelectMany_tracking_query_throws_InvalidOperationException_in_every_mode()
     {
         // Tracking bare `SelectMany(o => o.Items)`: routes native, but EF Core's own "owned entity without its owner"
-        // guard fires at materializer injection, before the native/driver-LINQ split, so all modes throw the same
+        // guard fires at materializer injection, so all modes throw the same
         // InvalidOperationException. The tracking contract is EF Core's, not the provider's.
         foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
         {
@@ -2778,7 +2765,7 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     public void OrderBy_after_SelectMany_hard_fails_in_every_mode()
     {
         // The native SelectMany's Select is terminal (HasTerminalOperator includes UnwindSource != null), so the
-        // post-terminal guard marks this OrderBy non-native; there is no graceful fallback, so every mode throws.
+        // post-terminal guard marks this OrderBy non-native, so it throws.
         foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
         {
             using var db = CreateContext(SeedOwners(), mode,
@@ -2837,9 +2824,7 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     public void GroupBy_after_SelectMany_hard_fails_in_every_mode()
     {
         // TranslateGroupBy reads HasTerminalOperator directly (before setting IsGroupBy) and marks the query
-        // non-native, but its fallback can't rebuild a shaper over the by-index SelectMany projection
-        // ("Calling 'ShapedQueryExpression.VisitChildren' is not allowed"). Exception type differs under NativeOnly,
-        // hence ThrowsAny.
+        // non-native.
         foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
         {
             using var db = CreateContext(SeedOwners(), mode, nameof(GroupBy_after_SelectMany_hard_fails_in_every_mode) + mode);
@@ -2873,20 +2858,20 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     public void Operator_after_SelectMany_is_unsupported_and_never_returns_silent_wrong_data()
     {
         // A Where after the native SelectMany hits TranslateSelect's post-terminal guard (as for GroupBy/Distinct; see
-        // NativeGroupByTests/NativeDistinctTests ..._never_returns_silent_null_data). No fallback shaper can re-read
-        // the by-index SelectMany projection (the ProjectionBindingExpression pass-through is Route == Projection
-        // only), so it throws in every mode rather than returning stale data.
+        // NativeGroupByTests/NativeDistinctTests ..._never_returns_silent_null_data). The by-index SelectMany projection
+        // can't be re-read (the ProjectionBindingExpression pass-through is Route == Projection only), so it throws
+        // rather than returning stale data.
         var seed = SeedOwners();
 
-        using var nativeDb = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(Operator_after_SelectMany_is_unsupported_and_never_returns_silent_wrong_data) + "N");
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+            nameof(Operator_after_SelectMany_is_unsupported_and_never_returns_silent_wrong_data));
 
         Exception? Run(SingleEntityDbContext<Owner> db) => Record.Exception(() =>
             db.Entities.SelectMany(o => o.Items.Select(i => new { o.Name, i.Price }))
                 .Where(r => r.Price > 10)
                 .ToList());
 
-        Assert.NotNull(Run(nativeDb));   // Native throws — NOT a silent wrong-data success
+        Assert.NotNull(Run(db));   // Throws — NOT a silent wrong-data success
     }
 
     [Fact]
@@ -3506,8 +3491,8 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     [Fact]
     public void Explicit_result_selector_form_followed_by_GroupBy_hard_fails_in_every_mode()
     {
-        // Unlike Where/OrderBy/Skip/Take/Count, GroupBy hard-fails in every mode: TranslateGroupBy's fallback can't
-        // rebuild a shaper over the by-index SelectMany projection, whichever form produced it.
+        // Unlike Where/OrderBy/Skip/Take/Count, GroupBy over a by-index SelectMany projection throws, whichever form
+        // produced it.
         foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
         {
             using var db = CreateContext(SeedOwners(), mode,
@@ -3785,7 +3770,7 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     // $unwind for source2 and runs source1's $unwind (and inner-element filter) after the $unionWith, over both
     // sides. Without IsPlainWholeEntitySelect's UnwindSource check, left-filtered Concat returned 4 rows (filter
     // leaked onto the right side) and right-filtered Concat 10 (right filter dropped); the correct answer is 7.
-    // Driver-LINQ can't run these shapes either, so the guard turns silent wrong rows into a throw.
+    // The guard turns silent wrong rows into a throw.
     [Fact]
     public void Whole_owned_element_SelectMany_as_set_op_operand_does_not_go_native()
     {
@@ -3794,28 +3779,13 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
         // Price > 5m keeps Widget and Gadget; the unfiltered side is all five items. 2 + 5 = 7 either way round.
         Assert.Equal(7, seed.SelectMany(o => o.Items.Where(i => i.Price > 5m)).Concat(seed.SelectMany(o => o.Items)).Count());
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(
-                seed, mode, nameof(Whole_owned_element_SelectMany_as_set_op_operand_does_not_go_native) + mode);
-            var owners = db.Entities.AsNoTracking();
+        using var db = CreateContext(
+            seed, MongoQueryProvider.NativeOnly, nameof(Whole_owned_element_SelectMany_as_set_op_operand_does_not_go_native));
+        var owners = db.Entities.AsNoTracking();
 
-            var leftFiltered = Record.Exception(() => owners.SelectMany(o => o.Items.Where(i => i.Price > 5m))
-                .Concat(owners.SelectMany(o => o.Items)).ToList());
-            var rightFiltered = Record.Exception(() => owners.SelectMany(o => o.Items)
-                .Concat(owners.SelectMany(o => o.Items.Where(i => i.Price > 5m))).ToList());
-
-            if (mode == MongoQueryProvider.NativeOnly)
-            {
-                Assert.IsType<NativeTranslationNotSupportedException>(leftFiltered);
-                Assert.IsType<NativeTranslationNotSupportedException>(rightFiltered);
-            }
-            else
-            {
-                // The Native fallback reaches driver-LINQ, which rejects the shape; it must not return rows.
-                Assert.NotNull(leftFiltered);
-                Assert.NotNull(rightFiltered);
-            }
-        }
+        Assert.Throws<NativeTranslationNotSupportedException>(() => owners.SelectMany(o => o.Items.Where(i => i.Price > 5m))
+            .Concat(owners.SelectMany(o => o.Items)).ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(() => owners.SelectMany(o => o.Items)
+            .Concat(owners.SelectMany(o => o.Items.Where(i => i.Price > 5m))).ToList());
     }
 }

@@ -21,10 +21,8 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 
 /// <summary>
 /// <c>ElementAt</c>, <c>ElementAtOrDefault</c> and <c>DefaultIfEmpty</c> read no projected VALUE, but after a projected whole
-/// complex value they stay refused with the whole-value message in every mode (documented as not supported): none of them has a native
-/// translation even for a scalar projection (measured: <c>Select(c =&gt; c.Name).ElementAt(1)</c> runs only on driver-LINQ,
-/// <c>ElementAtOrDefault</c> fails there, <c>DefaultIfEmpty</c> is untranslatable), and the driver-LINQ fallback cannot read
-/// a complex value back, so admitting them would only trade the clear refusal for a less clear failure. Never wrong rows.
+/// complex value they stay refused with the whole-value message (documented as not supported): none of them has a
+/// translation even for a scalar projection. Never wrong rows.
 /// </summary>
 [XUnitCollection("QueryTests")]
 public class ComplexValueElementOperatorTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
@@ -61,7 +59,7 @@ public class ComplexValueElementOperatorTests(TemporaryDatabaseFixture database)
                 "ElementAtOrDefault" => [db.Clients.OrderBy(c => c.Name).Select(c => c.Billing).ElementAtOrDefault(1) is { } a ? Composition.Fmt(a) : "<null>"],
                 _ => [.. db.Clients.Where(c => c.Name == "none").Select(c => c.Billing).DefaultIfEmpty().ToList().Select(a => a is null ? "<null>" : Composition.Fmt(a))]
             }, "ElementOps" + op);
-            PerMode(run, [], outcome, outcome, outcome);
+            Fails(run, outcome);
         }
     }
 }

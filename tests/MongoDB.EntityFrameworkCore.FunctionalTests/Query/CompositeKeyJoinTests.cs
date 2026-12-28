@@ -101,10 +101,9 @@ public class CompositeKeyJoinTests(TemporaryDatabaseFixture database)
         Assert.Equal(expected.OrderBy(x => x.Name).ThenBy(x => x.Quantity), actual.OrderBy(x => x.Name).ThenBy(x => x.Quantity));
     }
 
-    // EF-456: the CHAINED form (MEASURED on v10.0.4: no rows). A chain of two or more joins registers every hop's
-    // $lookup at translation time, so the raw-key lookups are emitted — both the first hop's foreignField and the
-    // second hop's through-hop-prefixed localField are composite-PK components that live under `_id`. A single join
-    // (the theory above) is translated by the driver's own join and was never affected; it is kept as a guard.
+    // EF-456: the CHAINED form. A chain of two or more joins registers every hop's $lookup at translation time, and both the
+    // first hop's foreignField and the second hop's through-hop-prefixed localField are composite-PK components that live
+    // under `_id`.
     [Fact]
     public void Chained_navigation_less_join_onto_a_composite_key_component_matches_oracle()
     {

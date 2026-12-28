@@ -371,13 +371,12 @@ public class CompiledQueryParameterMemberTests(TemporaryDatabaseFixture database
     }
 
     [Fact]
-    public void Negated_null_check_guards_the_rest_of_the_condition()
+    public void Negated_condition_containing_a_boolean_parameter_is_refused()
     {
-        // In the default mode, because the native translator refuses to negate a condition that contains a boolean parameter.
-        using var db = Seed(mode: MongoQueryProvider.Native);
-        AssertRows(
-            db, (ShopContext c, Customer? o) => c.Customers.Where(x => !(o == null || x.Rank > 0) && x.Name == o!.Name).Select(x => x.Name),
-            (Like("bob"), "bob"), (null, ""));
+        using var db = Seed();
+        var query = EF.CompileQuery(
+            (ShopContext c, Customer? o) => c.Customers.Where(x => !(o == null || x.Rank > 0) && x.Name == o!.Name).Select(x => x.Name));
+        Assert.Throws<NativeTranslationNotSupportedException>(() => query(db, Like("bob")).ToList());
     }
 
     [Fact]

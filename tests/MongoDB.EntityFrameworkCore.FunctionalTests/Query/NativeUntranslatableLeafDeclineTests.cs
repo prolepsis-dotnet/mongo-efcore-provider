@@ -29,9 +29,8 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// Leaf spellings over an owned-then-complex chain (owned <c>Home</c> holding a <c>[ComplexType]</c> struct
 /// <c>Spot</c>). Each runs NativeOnly + Native against a hand-written answer, or, where the projection
-/// binder can't bind a leaf (<c>MongoProjectionBindingExpressionVisitor.TranslationFailed</c>), must DECLINE (NativeOnly
-/// throws, Native falls back with the right rows): a binder failure used to become a <c>default(T)</c> read, i.e. silent
-/// null rows.
+/// binder can't bind a leaf (<c>MongoProjectionBindingExpressionVisitor.TranslationFailed</c>), must be refused: a binder
+/// failure must never become a <c>default(T)</c> read, i.e. silent null rows.
 /// </summary>
 [XUnitCollection("QueryTests")]
 public class NativeUntranslatableLeafDeclineTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
@@ -130,16 +129,16 @@ public class NativeUntranslatableLeafDeclineTests(TemporaryDatabaseFixture datab
         Assert.Equal([1.5f, 2.5f], Run(collection, MongoQueryProvider.NativeOnly, run));
         Assert.Equal([1.5f, 2.5f], Run(collection, MongoQueryProvider.Native, run));
     }
+
     [Fact]
-    public void EF_Property_of_an_unmapped_member_declines_and_falls_back_to_driver_linq()
+    public void EF_Property_of_an_unmapped_member_is_refused()
     {
-        // Unbindable spellings (an unknown member as the leaf or as the hop): the native path declines rather than
-        // reading default; driver-LINQ answers null for the missing element.
-        var collection = Seed(nameof(EF_Property_of_an_unmapped_member_declines_and_falls_back_to_driver_linq));
-        Assert.Equal(["<null>", "<null>"], NativeModeAssert.DeclinesCleanly(m => Run(collection, m,
-            q => q.OrderBy(h => h.Title).Select(h => new { V = EF.Property<string>(h.Home, "Nope") }).ToList().Select(x => x.V ?? "<null>"))));
-        Assert.Equal(["<null>", "<null>"], NativeModeAssert.DeclinesCleanly(m => Run(collection, m,
+        // Unbindable spellings (an unknown member as the leaf or as the hop): refused rather than reading default.
+        var collection = Seed(nameof(EF_Property_of_an_unmapped_member_is_refused));
+        NativeModeAssert.Refused(m => Run(collection, m,
+            q => q.OrderBy(h => h.Title).Select(h => new { V = EF.Property<string>(h.Home, "Nope") }).ToList().Select(x => x.V ?? "<null>")));
+        NativeModeAssert.Refused(m => Run(collection, m,
             q => q.OrderBy(h => h.Title).Select(h => new { V = EF.Property<string>(EF.Property<Home>(h, "Nope"), "City") }).ToList()
-                .Select(x => x.V ?? "<null>"))));
+                .Select(x => x.V ?? "<null>")));
     }
 }

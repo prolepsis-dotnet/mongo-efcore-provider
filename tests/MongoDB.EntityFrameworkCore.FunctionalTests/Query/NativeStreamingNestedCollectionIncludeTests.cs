@@ -175,11 +175,11 @@ public class NativeStreamingNestedCollectionIncludeTests(TemporaryDatabaseFixtur
     }
 
     [Fact]
-    public void Collection_then_collection_include_matches_driver_linq()
+    public void Collection_then_collection_include_returns_the_right_rows()
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = Db(mode, suffix);
             var untracked = db.Customers.AsNoTracking().Include(c => c.Orders).ThenInclude(o => o.Items).OrderBy(c => c.Id).AsEnumerable()
@@ -198,11 +198,11 @@ public class NativeStreamingNestedCollectionIncludeTests(TemporaryDatabaseFixtur
     }
 
     [Fact]
-    public void Three_levels_of_collections_match_driver_linq()
+    public void Three_levels_of_collections_return_the_right_rows()
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = Db(mode, suffix);
             var untracked = db.Customers.AsNoTracking()
@@ -223,11 +223,11 @@ public class NativeStreamingNestedCollectionIncludeTests(TemporaryDatabaseFixtur
     }
 
     [Fact]
-    public void Sibling_collection_includes_match_driver_linq()
+    public void Sibling_collection_includes_return_the_right_rows()
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = Db(mode, suffix);
             var untracked = db.Customers.AsNoTracking().Include(c => c.Orders).Include(c => c.Tags)
@@ -253,7 +253,7 @@ public class NativeStreamingNestedCollectionIncludeTests(TemporaryDatabaseFixtur
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = Db(mode, suffix);
             var customers = db.Customers.Include(c => c.Orders).ThenInclude(o => o.Items).OrderBy(c => c.Id).ToList();
@@ -273,11 +273,11 @@ public class NativeStreamingNestedCollectionIncludeTests(TemporaryDatabaseFixtur
     }
 
     [Fact]
-    public void A_filtered_nested_include_matches_driver_linq()
+    public void A_filtered_nested_include_returns_the_right_rows()
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = Db(mode, suffix);
             return db.Customers.AsNoTracking().Include(c => c.Orders).ThenInclude(o => o.Items.OrderByDescending(i => i.Id).Take(1))

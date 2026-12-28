@@ -98,7 +98,7 @@ public class NativeStreamingCompositeKeyTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedInvoices();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode, InvoiceModel);
             var all = db.Entities.AsNoTracking().OrderBy(i => i.Region).ThenBy(i => i.Number).AsEnumerable().Select(Describe).ToList();
@@ -116,7 +116,7 @@ public class NativeStreamingCompositeKeyTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedInvoices();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode, InvoiceModel);
             var tracked = db.Entities.Single(i => i.Region == "eu" && i.Number == 2);

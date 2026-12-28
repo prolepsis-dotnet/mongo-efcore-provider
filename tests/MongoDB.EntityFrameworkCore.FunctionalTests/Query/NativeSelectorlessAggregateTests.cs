@@ -67,7 +67,7 @@ public class NativeSelectorlessAggregateTests(TemporaryDatabaseFixture database)
     private List<T> Run<T>(string name, (int, int?)[] rows, Func<IQueryable<Row>, T> query)
     {
         var collection = Seed(name, rows);
-        return NativeModeAssert.NativeAndParity<T>(mode =>
+        return NativeModeAssert.NativeRows<T>(mode =>
         {
             using var db = CreateContext(collection, mode);
             return [query(db.Entities)];
@@ -111,8 +111,7 @@ public class NativeSelectorlessAggregateTests(TemporaryDatabaseFixture database)
         => Assert.Equal([0], Run(nameof(Sum_over_empty_nullable_cast_select_returns_zero), [],
             q => q.Select(e => (int?)e.Value).Sum()));
 
-    // NativeOnly-only, no parity leg: the driver-LINQ fallback itself throws "Sequence contains no elements" for this
-    // shape (its SingleFinalizer over an empty $group), so it cannot serve as the oracle. LINQ's contract is null.
+    // LINQ's contract for an empty nullable Max is null.
     [Fact]
     public void Max_over_empty_nullable_select_returns_null()
     {
@@ -133,9 +132,9 @@ public class NativeSelectorlessAggregateTests(TemporaryDatabaseFixture database)
     private static int TimesTen(Row row) => row.Value * 10;
 
     [Fact]
-    public void Aggregate_over_client_method_projection_declines()
+    public void Aggregate_over_client_method_projection_is_refused()
     {
-        var collection = Seed(nameof(Aggregate_over_client_method_projection_declines), OneTwoThree);
+        var collection = Seed(nameof(Aggregate_over_client_method_projection_is_refused), OneTwoThree);
         using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
         Assert.Throws<NativeTranslationNotSupportedException>(() => db.Entities.Select(e => TimesTen(e)).Sum());
     }
@@ -161,18 +160,8 @@ public class NativeSelectorlessAggregateTests(TemporaryDatabaseFixture database)
                 new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
             });
 
-        AssertDeclinesOrEquals(19, () => db.Entities.Select(e => e.Value).Sum());
-        AssertDeclinesOrEquals(10, () => db.Entities.Select(e => e.Value).Max());
-    }
-
-    private static void AssertDeclinesOrEquals(int expected, Func<int> query)
-    {
-        int? actual = null;
-        var ex = Record.Exception(() => actual = query());
-        if (ex is null)
-            Assert.Equal(expected, actual);
-        else
-            Assert.IsType<NativeTranslationNotSupportedException>(ex);
+        Assert.Equal(19, db.Entities.Select(e => e.Value).Sum());
+        Assert.Equal(10, db.Entities.Select(e => e.Value).Max());
     }
 
     public enum Level

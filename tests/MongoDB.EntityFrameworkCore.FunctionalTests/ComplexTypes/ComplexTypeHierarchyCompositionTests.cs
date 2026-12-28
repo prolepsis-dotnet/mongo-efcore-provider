@@ -27,7 +27,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 /// <summary>
 /// Complex properties composed with TPH hierarchies (complex property on the base and on a derived type), shared-type
 /// entity types, and owned types (owned → complex chains, complex values inside owned collection elements). Every shape is
-/// pinned per mode against a hand-written answer (<see cref="CompositionAssert"/>).
+/// pinned against a hand-written answer (<see cref="CompositionAssert"/>).
 /// </summary>
 [XUnitCollection("QueryTests")]
 public class ComplexTypeHierarchyCompositionTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
@@ -222,11 +222,11 @@ public class ComplexTypeHierarchyCompositionTests(TemporaryDatabaseFixture datab
             };
 
         Native(Run(db => [.. db.A.Where(x => x.Where.City == "Paris").Select(x => x.Name)]), "a1");
-        // Whole shared-type entities decline natively (pre-existing; a shared-type entity without complex properties too).
-        Declines(Run(db => [.. db.B.Where(x => x.Where.City == "Oslo").ToList().Select(x => x.Name + "|" + x.Where.City + "|" + x.Where.Geo.Lat)]), "b1|Oslo|3");
+        // Whole shared-type entities are refused (a shared-type entity without complex properties too).
+        Refuses(Run(db => [.. db.B.Where(x => x.Where.City == "Oslo").ToList().Select(x => x.Name + "|" + x.Where.City + "|" + x.Where.Geo.Lat)]));
         Native(Run(db => [.. db.B.Where(x => x.Where.City == "Paris").Select(x => x.Name)]));
-        PerMode(Run(db => [.. db.A.Select(x => x.Where.City).Union(db.B.Select(x => x.Where.City)).ToList().Order()]),
-            ["Oslo", "Paris", "Rome"], Serves, Serves, Throws<InvalidOperationException>("cross-DbSet"));
+        Native(Run(db => [.. db.A.Select(x => x.Where.City).Union(db.B.Select(x => x.Where.City)).ToList().Order()]),
+            ["Oslo", "Paris", "Rome"]);
         // A join between two shared-type entity types of one CLR type: each side is read through its own element names (#286), not B's
         // `y.Where.City` through those of A, which answers the decoy.
         Native(
@@ -325,13 +325,11 @@ public class ComplexTypeHierarchyCompositionTests(TemporaryDatabaseFixture datab
     [Fact]
     public void Complex_leaves_inside_owned_collection_elements()
     {
-        PerMode(Owners(db => [.. db.Owners.Where(o => o.Lots.Any(l => l.Plate.Row > 2)).Select(o => o.Name)]), ["Ann"], Serves, Serves, Serves);
-        // A filtered Count over an owned collection in a PROJECTION is refused by explicit DriverLinq, for a scalar element
-        // member too.
-        PerMode(Owners(db => [.. db.Owners.OrderBy(o => o.Name).Select(o => o.Lots.Count(l => l.Plate.Label != "L2").ToString())]), ["1", "1"],
-            Serves, Serves, Throws<InvalidOperationException>("could not be translated"));
-        PerMode(Owners(db => [.. db.Owners.SelectMany(o => o.Lots, (o, l) => new { o.Name, l.Sku, l.Plate.Label }).ToList()
+        Native(Owners(db => [.. db.Owners.Where(o => o.Lots.Any(l => l.Plate.Row > 2)).Select(o => o.Name)]), ["Ann"]);
+        // A filtered Count over an owned collection in a PROJECTION.
+        Native(Owners(db => [.. db.Owners.OrderBy(o => o.Name).Select(o => o.Lots.Count(l => l.Plate.Label != "L2").ToString())]), ["1", "1"]);
+        Native(Owners(db => [.. db.Owners.SelectMany(o => o.Lots, (o, l) => new { o.Name, l.Sku, l.Plate.Label }).ToList()
                 .Select(x => $"{x.Name}|{x.Sku}|{x.Label}").Order()]),
-            ["Ann|x|L1", "Ann|y|L2", "Bob|z|L3"], Serves, Serves, Serves);
+            ["Ann|x|L1", "Ann|y|L2", "Bob|z|L3"]);
     }
 }

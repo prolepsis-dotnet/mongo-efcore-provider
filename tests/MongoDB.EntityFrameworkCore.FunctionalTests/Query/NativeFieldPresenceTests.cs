@@ -50,7 +50,7 @@ public class NativeFieldPresenceTests(TemporaryDatabaseFixture database) : IClas
     [InlineData("tags_not_null_or_missing", new[] { "r1", "r4", "r5" })]
     [InlineData("combined", new[] { "r2" })]
     [InlineData("ef_property_spelling", new[] { "r2", "r3" })]
-    public void Presence_tests_match_the_stored_state_in_every_mode(string shape, string[] expected)
+    public void Presence_tests_match_the_stored_state(string shape, string[] expected)
     {
         var collection = Seed();
         NativeModeAssert.NativeAndExpected(
@@ -73,10 +73,7 @@ public class NativeFieldPresenceTests(TemporaryDatabaseFixture database) : IClas
                 };
                 return q.Select(r => r.Id).OrderBy(id => id).ToList();
             },
-            [.. expected],
-            // Driver-LINQ renders IsNullOrMissing(array) as { Tags: null }, which also matches an array that CONTAINS null
-            // (r4). Wrong on main.
-            driverKnownWrong: shape is "tags_null_or_missing" or "tags_not_null_or_missing");
+            [.. expected]);
     }
 
     private static SingleEntityDbContext<Row> Create(TestCollection<Row> collection, MongoQueryProvider mode)

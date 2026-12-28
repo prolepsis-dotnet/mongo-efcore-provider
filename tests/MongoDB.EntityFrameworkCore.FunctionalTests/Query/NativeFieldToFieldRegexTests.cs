@@ -209,7 +209,7 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
     public void FirstOrDefault_Contains_over_projected_conditional_concat()
     {
         var collection = Seed(Rows());
-        var result = NativeModeAssert.NativeAndParity<string?>(mode =>
+        var result = NativeModeAssert.NativeRows<string?>(mode =>
         {
             using var db = CreateContext(collection, mode);
             return
@@ -235,7 +235,7 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
         Assert.Equal([rows[0].Id, rows[1].Id], computed); // "abc" and null + "ab"; both-null rows are excluded
 
         // The existing field-receiver behavior for a null field: no match, same as the computed receiver.
-        var field = NativeModeAssert.NativeAndParity(mode => Query(collection, mode, x => x.S!.StartsWith("a")));
+        var field = NativeModeAssert.NativeRows(mode => Query(collection, mode, x => x.S!.StartsWith("a")));
         Assert.Equal([rows[0].Id], field);
     }
 
@@ -247,18 +247,17 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
     {
         var rows = Rows();
         var collection = Seed(rows);
-        var bothNull = rows[3].Id;
 
-        var computed = NativeModeAssert.NativeAndParity(mode => Query(collection, mode, x => (x.S ?? x.S2)!.StartsWith("a")));
-        var field = NativeModeAssert.NativeAndParity(mode => Query(collection, mode, x => x.S!.StartsWith("a")));
-        Assert.DoesNotContain(bothNull, computed);
-        Assert.DoesNotContain(bothNull, field);
+        var computed = NativeModeAssert.NativeRows(mode => Query(collection, mode, x => (x.S ?? x.S2)!.StartsWith("a")));
+        var field = NativeModeAssert.NativeRows(mode => Query(collection, mode, x => x.S!.StartsWith("a")));
+        Assert.Equal([rows[0].Id, rows[1].Id], computed);
+        Assert.Equal([rows[0].Id], field);
 
-        var negatedComputed = NativeModeAssert.NativeAndParity(
+        var negatedComputed = NativeModeAssert.NativeRows(
             mode => Query(collection, mode, x => !(x.S ?? x.S2)!.StartsWith("a")));
-        var negatedField = NativeModeAssert.NativeAndParity(mode => Query(collection, mode, x => !x.S!.StartsWith("a")));
-        Assert.Contains(bothNull, negatedComputed);
-        Assert.Contains(bothNull, negatedField);
+        var negatedField = NativeModeAssert.NativeRows(mode => Query(collection, mode, x => !x.S!.StartsWith("a")));
+        Assert.Equal([rows[2].Id, rows[3].Id], negatedComputed);
+        Assert.Equal([rows[1].Id, rows[2].Id, rows[3].Id], negatedField);
     }
 
     // ulong above long.MaxValue: EF's default UInt64Serializer (Int64 representation, no overflow allowed) refuses
@@ -295,7 +294,7 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
     public void Unsigned_ToString_at_the_storable_maximum()
     {
         var collection = Seed([new Row { U = int.MaxValue, UL = long.MaxValue }, new Row { U = 5, UL = 5 }]);
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(mode =>
         {
             using var db = CreateContext(collection, mode);
             return db.Entities.AsNoTracking()
@@ -309,7 +308,7 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
     {
         var rows = Rows();
         var collection = Seed(rows);
-        var result = NativeModeAssert.NativeAndParity(mode => Query(collection, mode, predicate));
+        var result = NativeModeAssert.NativeRows(mode => Query(collection, mode, predicate));
         Assert.Equal(Oracle(rows, predicate), result);
     }
 

@@ -28,7 +28,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 
 /// <summary>
 /// <c>list.Contains(item)</c> over a primitive collection that is a member of a complex collection's element (#40), compared
-/// with an in-memory LINQ oracle over data that holds a NULL element, an element whose lists are missing or BSON null, an
+/// with the same query in memory over data that holds a NULL element, an element whose lists are missing or BSON null, an
 /// empty collection and a missing root list. A null element reads every member as missing inside the aggregation scope, so a
 /// bare <c>$in</c> over it is a server error that fails the whole query; the native rendering reads a missing/null array as
 /// empty, as <c>Count</c> over the same member does.
@@ -174,7 +174,7 @@ public class ComplexElementArrayContainsTests(TemporaryDatabaseFixture database)
     private TestCollection<TypedHolder> Seed(string name, bool withNullElements)
     {
         var collection = database.NewCollection<TypedHolder>(Unique(name));
-        using (var db = Context(collection, MongoQueryProvider.Native))
+        using (var db = Context(collection, MongoQueryProvider.NativeOnly))
         {
             db.Entities.AddRange(CleanData());
             if (withNullElements)
@@ -279,7 +279,6 @@ public class ComplexElementArrayContainsTests(TemporaryDatabaseFixture database)
             h => h.Top.Contains(5) || h.Many.Any(m => V(m).Nums.Contains(7)));
     }
 
-    // Served natively over a null element too, where driver-LINQ fails (see A_null_element_still_fails_...).
     private static IEnumerable<Case> ArrayOperatorCases()
     {
         yield return new("Where(..).Count() chain", h => h.Many.Where(m => m.Nums.Contains(5)).Count() == 1,
@@ -313,32 +312,22 @@ public class ComplexElementArrayContainsTests(TemporaryDatabaseFixture database)
         foreach (var (label, query, expected) in ServedCases())
         {
             var rows = Expected(withNullElements: true, expected);
-            // NativeOnly proves it did not fall back; Native may not have fallen back either (it would be refused on this data).
             Assert.True(rows.SequenceEqual(Run(collection, MongoQueryProvider.NativeOnly, query, label)), $"NativeOnly: {label}");
             Assert.True(rows.SequenceEqual(Run(collection, MongoQueryProvider.Native, query, label)), $"Native: {label}");
         }
     }
 
     [Fact]
-    public void The_same_cases_agree_with_driver_LINQ_over_data_with_no_null_element()
+    public void The_same_cases_match_in_memory_LINQ_over_data_with_no_null_element()
     {
-        var collection = Seed(nameof(The_same_cases_agree_with_driver_LINQ_over_data_with_no_null_element), withNullElements: false);
+        var collection = Seed(nameof(The_same_cases_match_in_memory_LINQ_over_data_with_no_null_element), withNullElements: false);
 
         foreach (var (label, query, expected) in ServedCases())
         {
             var rows = Expected(withNullElements: false, expected);
             Assert.True(rows.SequenceEqual(Run(collection, MongoQueryProvider.NativeOnly, query, label)), $"NativeOnly: {label}");
             Assert.True(rows.SequenceEqual(Run(collection, MongoQueryProvider.Native, query, label)), $"Native: {label}");
-            Assert.True(rows.SequenceEqual(Run(collection, MongoQueryProvider.DriverLinq, query, label)), $"DriverLinq: {label}");
         }
-    }
-
-    [Fact]
-    public void A_null_element_still_fails_the_whole_query_on_explicit_driver_LINQ()
-    {
-        // The reason native translation matters: the driver's `$in` over a null element's missing array.
-        var collection = Seed(nameof(A_null_element_still_fails_the_whole_query_on_explicit_driver_LINQ), withNullElements: true);
-        Assert.Throws<MongoCommandException>(() => Run(collection, MongoQueryProvider.DriverLinq, h => h.Many.Any(m => m.Nums.Contains(5))));
     }
 
     [Fact]
@@ -354,9 +343,6 @@ public class ComplexElementArrayContainsTests(TemporaryDatabaseFixture database)
                 Assert.True(Expected(withNullElements: true, expected).SequenceEqual(Run(withNull, mode, query, label)), $"{mode}: {label}");
                 Assert.True(Expected(withNullElements: false, expected).SequenceEqual(Run(clean, mode, query, label)), $"{mode}, clean data: {label}");
             }
-
-            Assert.True(
-                Expected(withNullElements: false, expected).SequenceEqual(Run(clean, MongoQueryProvider.DriverLinq, query, label)), $"DriverLinq: {label}");
         }
     }
 
@@ -419,24 +405,10 @@ public class ComplexElementArrayContainsTests(TemporaryDatabaseFixture database)
         var oracle = Oracle(withNullElements: true).OrderBy(h => h.Top.Contains(5)).ThenBy(h => h.Name, StringComparer.Ordinal)
             .Select(h => h.Name).ToList();
 
-        foreach (var mode in new[] { MongoQueryProvider.Native })
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
             using var db = Context(collection, mode);
             Assert.Equal(oracle, db.Entities.OrderBy(h => h.Top.Contains(5)).ThenBy(h => h.Name).Select(h => h.Name).ToList());
-        }
-    }
-
-    private static bool Throws<TException>(Action action)
-        where TException : Exception
-    {
-        try
-        {
-            action();
-            return false;
-        }
-        catch (TException)
-        {
-            return true;
         }
     }
 }

@@ -27,7 +27,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 /// string-converted Code), so an operand read from the wrong path, or through the wrong serializer, shows.
 /// </summary>
 /// <remarks>
-/// Each shape is pinned per mode against a hand-written answer (<see cref="CompositionAssert"/>). Whole complex values as
+/// Each shape is pinned against a hand-written answer (<see cref="CompositionAssert"/>). Whole complex values as
 /// operands of value-reading operators are refused and pinned in <see cref="ComplexTypeMaterializationTests"/>;
 /// joins are in <see cref="ComplexTypeJoinCompositionTests"/>, hierarchies and owned/shared types in
 /// <see cref="ComplexTypeHierarchyCompositionTests"/>.
@@ -71,11 +71,10 @@ public class ComplexTypeCompositionTests(TemporaryDatabaseFixture database) : IC
     [Fact]
     public void Intersect_and_Except_of_two_complex_paths()
     {
-        // No driver-LINQ oracle for Intersect/Except (Query AGENTS.md): pinned as native, DriverLinq refusing.
-        PerMode(Clients(db => Sorted(db.Clients.Select(c => c.Billing.City).Intersect(db.Clients.Select(c => c.Shipping.City)))),
-            ["Oslo", "Paris", "Rome"], Serves, Serves, Throws<MongoDB.Driver.Linq.ExpressionNotSupportedException>("not supported||Expression not supported"));
-        PerMode(Clients(db => Sorted(db.Clients.Select(c => c.Billing.City).Except(db.Clients.Select(c => c.Shipping.City)))),
-            ["Hidden"], Serves, Serves, Throws<MongoDB.Driver.Linq.ExpressionNotSupportedException>("not supported||Expression not supported"));
+        Native(Clients(db => Sorted(db.Clients.Select(c => c.Billing.City).Intersect(db.Clients.Select(c => c.Shipping.City)))),
+            ["Oslo", "Paris", "Rome"]);
+        Native(Clients(db => Sorted(db.Clients.Select(c => c.Billing.City).Except(db.Clients.Select(c => c.Shipping.City)))),
+            ["Hidden"]);
     }
 
     [Fact]
@@ -84,7 +83,7 @@ public class ComplexTypeCompositionTests(TemporaryDatabaseFixture database) : IC
         Native(Clients(db => Sorted(db.Clients.Select(c => c.Billing.Geo.Lat).Union(db.Clients.Select(c => c.Shipping.Geo.Lat)))),
             "1", "2", "3", "5");
         // Billing.Zip: 75, BSON null, missing, missing; Shipping.Zip: missing, missing, 9, missing. A missing value is null, so the
-        // Union holds null once. Driver-LINQ keeps the two apart.
+        // Union holds null once.
         Assert.Equal(["75", "9", "<null>"],
             Clients(db => Sorted(db.Clients.Select(c => c.Billing.Zip).Union(db.Clients.Select(c => c.Shipping.Zip))))(
                 MongoQueryProvider.NativeOnly));
@@ -102,12 +101,11 @@ public class ComplexTypeCompositionTests(TemporaryDatabaseFixture database) : IC
     [Fact]
     public void Union_of_a_complex_leaf_with_a_root_scalar_and_with_another_collections_complex_leaf()
     {
-        // Across two collections there is no driver-LINQ oracle (cross-DbSet): native serves, DriverLinq refuses.
-        PerMode(Clients(db => Sorted(db.Clients.Select(c => c.Billing.City).Union(db.Orders.Select(o => o.City)))),
-            ["Hidden", "Lima", "Oslo", "Paris", "Rome"], Serves, Serves, Throws<InvalidOperationException>("cross-DbSet"));
-        PerMode(Clients(db => Sorted(db.Clients.Where(c => c.Rank < 3).Select(c => c.Shipping.City)
+        Native(Clients(db => Sorted(db.Clients.Select(c => c.Billing.City).Union(db.Orders.Select(o => o.City)))),
+            ["Hidden", "Lima", "Oslo", "Paris", "Rome"]);
+        Native(Clients(db => Sorted(db.Clients.Where(c => c.Rank < 3).Select(c => c.Shipping.City)
                 .Concat(db.Orders.Where(o => o.Rank > 3).Select(o => o.Ship.City)))),
-            ["Hidden", "Oslo", "Oslo", "Rome"], Serves, Serves, Throws<InvalidOperationException>("cross-DbSet"));
+            ["Hidden", "Oslo", "Oslo", "Rome"]);
         Native(Clients(db => Sorted(db.Clients.Select(c => new { c.Name, c.Billing.City })
                 .Union(db.Clients.Where(c => c.Shipping.Geo.Lat > 2).Select(c => new { c.Name, City = c.Shipping.City })))),
             "{ Name = Ann, City = Paris }", "{ Name = Bob, City = Rome }", "{ Name = Cid, City = Oslo }", "{ Name = Cid, City = Paris }",
@@ -115,15 +113,12 @@ public class ComplexTypeCompositionTests(TemporaryDatabaseFixture database) : IC
     }
 
     [Fact]
-    public void Set_operation_over_complex_leaves_stored_differently_declines_natively()
+    public void Set_operation_over_complex_leaves_stored_differently_is_refused()
     {
         // Billing.Code is an int; Shipping.Code is stored as a string (HasConversion<string>): the operands are not
-        // stored alike (OperandSerializationsMatch / StoredSerialization.StoredAlike), so the native set op declines. C#
-        // answers 1, 2, 3, 4; the driver-LINQ fallback dedups the STORED forms (2 and "2" differ) and answers every value
-        // twice. PRE-EXISTING, not complex-specific: an int and a converted root scalar of one entity answer the same way
-        // (measured: `[1; 1]`). Jira candidate (not filed); pinned so a fix is noticed.
-        PerMode(Clients(db => Sorted(db.Clients.Select(c => c.Billing.Code).Union(db.Clients.Select(c => c.Shipping.Code)))),
-            ["1", "1", "2", "2", "3", "3", "4", "4"], NotNative, Serves, Serves);
+        // stored alike (OperandSerializationsMatch / StoredSerialization.StoredAlike), so the set op is refused: deduplicating
+        // the STORED forms (2 and "2" differ) would answer every value twice.
+        Refuses(Clients(db => Sorted(db.Clients.Select(c => c.Billing.Code).Union(db.Clients.Select(c => c.Shipping.Code)))));
     }
 
     // ── Distinct over complex leaves ────────────────────────────────────────────────────────────────────────────
@@ -165,9 +160,8 @@ public class ComplexTypeCompositionTests(TemporaryDatabaseFixture database) : IC
         Native(Clients(db => [F(db.Clients.SingleOrDefault(c => c.Billing.Zip == 9))]), "<none>");
         Native(Clients(db => [F(db.Clients.OrderBy(c => c.Billing.Geo.Lat).ThenBy(c => c.Name).Last())]), Hid);
         Native(Clients(db => [F(db.Clients.OrderBy(c => c.Name).LastOrDefault(c => c.Billing.Geo.Lat == 1))]), Cid);
-        // Two rows match: Single throws EF's "Sequence contains more than one element" in every mode, never a row.
-        PerMode(Clients(db => [F(db.Clients.Single(c => c.Shipping.City == "Paris"))]), [], Throws<InvalidOperationException>("more than one element"), Throws<InvalidOperationException>("more than one element"),
-            Throws<InvalidOperationException>("more than one element"));
+        // Two rows match: Single throws EF's "Sequence contains more than one element", never a row.
+        Fails(Clients(db => [F(db.Clients.Single(c => c.Shipping.City == "Paris"))]), Throws<InvalidOperationException>("more than one element"));
     }
 
     [Fact]
@@ -210,8 +204,8 @@ public class ComplexTypeCompositionTests(TemporaryDatabaseFixture database) : IC
         Native(Clients(db => [.. db.Clients.Where(c => c.Shipping.City == "Paris").Select(c => c.Name)], Filter.ClientBillingCity), "Cid");
         Native(Clients(db => [db.Clients.Count().ToString()], Filter.ClientBillingCity), "3");
         Native(Clients(db => Sorted(db.Clients.Select(c => c.Billing.City).Distinct()), Filter.ClientBillingCity), "Oslo", "Paris", "Rome");
-        PerMode(Clients(db => Sorted(db.Clients.Select(c => c.Shipping.City).Union(db.Orders.Select(o => o.Ship.City))), Filter.OrderShipCity),
-            ["Oslo", "Paris", "Rome"], Serves, Serves, Throws<InvalidOperationException>("cross-DbSet"));
+        Native(Clients(db => Sorted(db.Clients.Select(c => c.Shipping.City).Union(db.Orders.Select(o => o.Ship.City))), Filter.OrderShipCity),
+            ["Oslo", "Paris", "Rome"]);
     }
 
     [Fact]
@@ -259,7 +253,6 @@ public class ComplexTypeCompositionTests(TemporaryDatabaseFixture database) : IC
     [Fact]
     public void Complex_leaves_of_a_reference_navigation_in_projection_predicate_and_ordering()
     {
-        // Before the bridge complex-hop fix the fallback read `o.Client!.Shipping.City` under its CLR name and answered empty.
         Native(Clients(db => [.. db.Orders.Where(o => o.Client!.Billing.City == "Paris").OrderBy(o => o.Rank)
                 .Select(o => new { o.Rank, C = o.Client!.Shipping.City, o.Ship.City }).ToList().Select(x => $"{x.Rank}|{x.C}|{x.City}")]),
             "1|Rome|Rome", "2|Rome|Paris");
@@ -275,7 +268,7 @@ public class ComplexTypeCompositionTests(TemporaryDatabaseFixture database) : IC
     public void Filtered_Include_ordered_by_a_complex_leaf_sorts_by_the_leaf_not_a_same_named_root_property()
     {
         // Order has a root City AND Ship.City. The filtered-Include $lookup's $sort resolved the key by simple name and
-        // sorted by the root `City` (silent wrong order, every mode). Ann's orders, with o2 re-seeded so the two orders
+        // sorted by the root `City` (silent wrong order). Ann's orders, with o2 re-seeded so the two orders
         // disagree: o1 (rank 1) City Paris / Ship Rome, o2 (rank 2) City Lima -> Zurich / Ship Paris. By Ship.City
         // ascending: o2 (Paris), o1 (Rome) = 2,1; by root City: o1 (Paris), o2 (Zurich) = 1,2.
         var collections = Seed(database, nameof(Filtered_Include_ordered_by_a_complex_leaf_sorts_by_the_leaf_not_a_same_named_root_property));
