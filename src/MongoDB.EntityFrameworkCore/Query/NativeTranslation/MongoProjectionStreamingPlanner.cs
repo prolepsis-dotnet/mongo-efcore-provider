@@ -385,16 +385,19 @@ internal static class MongoProjectionStreamingPlanner
                 ScalarProjectionName => Expression.Call(
                     ScalarProjectionMethod.MakeGenericMethod(type, slot.ValueType),
                     state, value, Expression.Constant(alias), Expression.Constant(property!.Property, typeof(Microsoft.EntityFrameworkCore.Metadata.IReadOnlyProperty)),
-                    Expression.Constant(property.Serializer is MongoDB.Bson.Serialization.Serializers.BooleanSerializer)),
+                    Expression.Constant(
+                        property.NullReadsAsDefault || property.Serializer is MongoDB.Bson.Serialization.Serializers.BooleanSerializer)),
                 StreamedValueName when type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>) => Expression.Call(
                     StreamedListMethod.MakeGenericMethod(type.GetGenericArguments()[0]), state, value),
                 StreamedValueName => Expression.Call(StreamedEntityMethod.MakeGenericMethod(type), state, value, node.Arguments[3]),
                 PropertyAtElementName => Expression.Call(
                     PropertyAtElementMethod.MakeGenericMethod(type, slot.ValueType),
-                    state, value, Expression.Constant(alias), Expression.Constant(property!.Property, typeof(Microsoft.EntityFrameworkCore.Metadata.IReadOnlyProperty))),
+                    state, value, Expression.Constant(alias), Expression.Constant(property!.Property, typeof(Microsoft.EntityFrameworkCore.Metadata.IReadOnlyProperty)),
+                    Expression.Constant(property.NullReadsAsDefault)),
                 PropertyAtPathName => Expression.Call(
                     PropertyAtPathMethod.MakeGenericMethod(type, slot.ValueType),
-                    state, value, Expression.Constant(alias), Expression.Constant(property!.Property, typeof(Microsoft.EntityFrameworkCore.Metadata.IReadOnlyProperty))),
+                    state, value, Expression.Constant(alias), Expression.Constant(property!.Property, typeof(Microsoft.EntityFrameworkCore.Metadata.IReadOnlyProperty)),
+                    Expression.Constant(property.NullReadsAsDefault)),
                 _ => Expression.Call(
                     ElementMethod.MakeGenericMethod(type, slot.ValueType),
                     state, value, Expression.Constant(alias)),

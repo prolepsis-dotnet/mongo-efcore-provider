@@ -138,20 +138,21 @@ internal static class BsonBinding
     /// <summary>
     /// Create the expression which reads a bare scalar projection leaf like <see cref="CreateGetValueExpression(Expression, string?, IProperty, Type)"/>, but
     /// via <see cref="GetScalarProjectionValueAtElement{T}"/>: a missing element of a required property reads
-    /// <see langword="default"/>.
+    /// <see langword="default"/>, and so does a null one with <paramref name="nullReadsAsDefault"/>.
     /// </summary>
     internal static Expression CreateGetScalarProjectionValueExpression(
         Expression bsonDocExpression,
         string name,
         IProperty property,
-        Type mappedType)
+        Type mappedType,
+        bool nullReadsAsDefault = false)
         => Expression.Call(
             null,
             GetScalarProjectionValueAtElementMethodInfo.MakeGenericMethod(
                 property.IsNullable ? mappedType.MakeNullable() : mappedType),
             bsonDocExpression,
             Expression.Constant(name),
-            Expression.Constant(new PropertyReadInfo(property)));
+            Expression.Constant(new PropertyReadInfo(property, nullReadsAsDefault)));
 
     /// <summary>
     /// A read of a value the streaming projection reader has already produced for <paramref name="name"/> with <paramref name="serializer"/>
@@ -374,14 +375,14 @@ internal static class BsonBinding
     /// reads whole, un-projected documents.
     /// </remarks>
     internal static MethodCallExpression CreateGetPropertyValueAtPath(
-        Expression bsonDocExpression, string[] path, IProperty property, Type mappedType)
+        Expression bsonDocExpression, string[] path, IProperty property, Type mappedType, bool nullReadsAsDefault = false)
         => Expression.Call(
             null,
             GetPropertyValueAtPathMethodInfo.MakeGenericMethod(
                 property.IsNullable ? mappedType.MakeNullable() : mappedType),
             bsonDocExpression,
             Expression.Constant(path),
-            Expression.Constant(new PropertyReadInfo(property)));
+            Expression.Constant(new PropertyReadInfo(property, nullReadsAsDefault)));
 
     private static readonly MethodInfo GetPropertyValueAtPathMethodInfo
         = typeof(BsonBinding).GetMethods(BindingFlags.Static | BindingFlags.NonPublic)
@@ -627,6 +628,9 @@ internal static class BsonBinding
         // value lives at the flat alias name in the projected document, not at the property's original
         // (possibly nested, e.g. ["_id", name] for a composite key) path. Re-introducing the path here
         // would break aliased projections of composite-key parts.
+        if (property.NullReadsAsDefault && (!document.TryGetValue(elementName, out var stored) || stored.IsBsonNull))
+            return default;
+
         if (TryReadElementValue(document, elementName, null, property.Serializer, property.NominalType, out T? value))
         {
             ThrowIfNullForRequired(value, property.Property);
@@ -656,6 +660,9 @@ internal static class BsonBinding
         // bool has a ValueConverterSerializer, not a BooleanSerializer, so it takes the throwing branch; see
         // MongoAggregationExpressionRenderer.DriverReadsNullAsDefault).
         TryGetAliasValue(document, elementName, out var raw);
+        if (property.NullReadsAsDefault && raw is { IsBsonNull: true })
+            return default;
+
         if (!property.Property.IsNullable && raw is { IsBsonNull: true }
             && property.Serializer is not BooleanSerializer)
         {
@@ -932,9 +939,10 @@ internal static class BsonBinding
 /// </summary>
 internal sealed class PropertyReadInfo
 {
-    public PropertyReadInfo(IReadOnlyProperty property)
+    public PropertyReadInfo(IReadOnlyProperty property, bool nullReadsAsDefault = false)
     {
         Property = property;
+        NullReadsAsDefault = nullReadsAsDefault;
         var info = BsonSerializerFactory.GetPropertySerializationInfo(property);
         // The driver throws from ElementName when the info has a path (a composite-key part), so read only the one that is set.
         ElementPath = info.ElementPath?.ToArray();
@@ -944,6 +952,13 @@ internal sealed class PropertyReadInfo
     }
 
     public IReadOnlyProperty Property { get; }
+
+    /// <summary>
+    /// Whether a null value is read as <c>default</c> also when the property is required: the rows of another operand of a set operation are read
+    /// through it too (<see cref="Query.NativeTranslation.MongoProjectedAliasScope.AnOperandCanGiveNull"/>).
+    /// </summary>
+    public bool NullReadsAsDefault { get; }
+
     public string? ElementName { get; }
     public string[]? ElementPath { get; }
     public IBsonSerializer Serializer { get; }

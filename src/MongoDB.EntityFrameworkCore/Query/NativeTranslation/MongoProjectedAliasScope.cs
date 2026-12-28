@@ -219,6 +219,20 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
                        : readType.IsNullableType() || AlwaysHasValue(ValueOf(operand, expression), operand, []));
         });
 
+    /// <summary>
+    /// Whether <paramref name="select"/> is a set operation over projections and one of its operands can give null under <paramref name="alias"/>. All rows
+    /// are read as the first operand projects them, so a required property there says nothing about the rows of the others.
+    /// </summary>
+    public static bool AnOperandCanGiveNull(MongoSelectDefinition select, string alias)
+    {
+        return select is { SetOperation.OperandsProjected: true, GroupsSetOperation: false } && CanGiveNull(select);
+
+        bool CanGiveNull(MongoSelectDefinition operand)
+            => ProjectionOf(operand, alias).Expression is not { } expression
+               || !AlwaysHasValue(ValueOf(operand, expression), operand, [])
+               || operand.SetOperations.Any(link => link.OperandsProjected && CanGiveNull(link.OperandSelect));
+    }
+
     /// <summary>Whether every operand stores the value under <paramref name="alias"/> in its type's default form.</summary>
     public bool HasDefaultStorage(string alias)
         => Operands.All(operand => ProjectionOf(operand, alias).Expression is { } expression

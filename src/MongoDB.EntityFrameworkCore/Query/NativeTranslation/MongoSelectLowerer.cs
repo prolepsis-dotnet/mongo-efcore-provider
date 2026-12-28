@@ -156,8 +156,8 @@ internal sealed class MongoSelectLowerer
         if (setOp.OperandsProjected)
         {
             // source1's pre-combine lookup must precede its $project and not apply to the other operand's rows, so it's emitted here.
-            // A join-scope source1 (MQTEV.IsPreCombineJoinScope) also runs its inner-side filter/sort/paging and deferred paging here;
-            // dropping them would silently return source1's unfiltered joined rows.
+            // What reads a joined document or a looked up collection, and paging deferred past a join, run here too;
+            // dropping them would silently return source1's unfiltered rows.
             AppendLookupAndPostJoinStages(query, stages, sortFields);
 
             // source1's own $group/$project. Ops composed on source1's projected Distinct/GroupBy output
@@ -173,8 +173,7 @@ internal sealed class MongoSelectLowerer
         AppendSelectOpStages(select.TrailingOps, stages, sortFields);
 
         // Deferred lookups run over the combined stream, after dedup/source tagging: those compare whole documents, so a joined
-        // array present then would change the comparison key. Skipped when OperandsProjected. OperandSelect has no lookup
-        // plumbing, so a right-hand operand with its own lookup is unsupported.
+        // array present then would change the comparison key. Skipped when OperandsProjected.
         if (!setOp.OperandsProjected)
         {
             AppendLookupStages(query, stages);
@@ -434,18 +433,32 @@ internal sealed class MongoSelectLowerer
     private static bool IsAtOrUnder(string path, string alias)
         => path == alias || path.StartsWith(alias + ".", StringComparison.Ordinal);
 
-    // A projected set-op operand's pre-combine stages (source1 or a link's operand): its own $group (projected
-    // Distinct only), its $project, then the ops composed on that output.
+    // A projected set-op operand's pre-combine stages (source1 or a link's operand), which follow its joins: its own $group with the ops on
+    // the groups, its $project, then the ops composed on that output.
     private static void AppendProjectedOperandStages(
         MongoSelectDefinition operand,
         List<MongoPipelineStage> stages,
         SyntheticSortFieldAllocator sortFields)
     {
         if (operand.Grouping is { } grouping)
+        {
             stages.Add(new MongoGroupStage(grouping));
-        stages.Add(new MongoProjectStage(operand.Projection, missingAsNull: true));
+            AppendSelectOpStages(operand.GroupOps, stages, sortFields);
+        }
+
+        stages.Add(new MongoProjectStage([.. operand.EmittedProjection.Select(p => WithNullUnderMissingParent(operand, p))], missingAsNull: true));
         AppendSelectOpStages(operand.PostGroupOps, stages, sortFields);
     }
+
+    // A Distinct tells a missing required member from a null one (MongoGroupingKeyPart.MarksMissing). Under a parent it is missing whenever the parent
+    // isn't there, a joined document or an owned object, and other operands have null for that.
+    private static MongoProjection WithNullUnderMissingParent(MongoSelectDefinition operand, MongoProjection projection)
+        => operand is { IsDistinct: true, Grouping: { } grouping }
+           && projection.Expression is MongoConditionalExpression { IfFalse: MongoElementRefExpression key }
+           && grouping.Key.FirstOrDefault(k => k.Name != null && key.Path == "_id." + k.Name) is { MarksMissing: true, FieldRef: MongoFieldExpression field }
+           && field.ElementName.Contains('.')
+            ? projection with { Expression = new MongoElementRefExpression(key.Path, key.Type.MakeNullable()), RenderedAs = null }
+            : projection;
 
     // One stage per set-op link, in LINQ source order (a left-nested chain has several). Each Union dedups
     // right after its own $unionWith: Concat(Union(A,B),C) must dedup A,B before C joins, and hoisting the
@@ -475,7 +488,7 @@ internal sealed class MongoSelectLowerer
         }
     }
 
-    // The operand's sub-pipeline: its ops, its pre-combine $group/$project (projected operand), then its own set-op chain
+    // The operand's sub-pipeline: its ops, its joins and its pre-combine $group/$project (projected operand), then its own set-op chain
     // (right-nested operand, A.Concat(B.Union(C))) and what follows that.
     private static List<MongoPipelineStage> AppendSetOpOperandStages(
         MongoSetOperation link,
@@ -486,11 +499,21 @@ internal sealed class MongoSelectLowerer
 
         if (link.OperandsProjected)
         {
+            if (link.OperandQuery is { } operandQuery)
+            {
+                AppendLookupAndPostJoinStages(operandQuery, operandStages, sortFields);
+            }
+
             AppendProjectedOperandStages(link.OperandSelect, operandStages, sortFields);
         }
 
         AppendSetOpChainStages(link.OperandSelect, operandStages, sortFields);
         AppendSelectOpStages(link.OperandSelect.TrailingOps, operandStages, sortFields);
+
+        if (link.RenamedFrom is var (from, to))
+        {
+            operandStages.Add(new MongoProjectStage([new MongoProjection(to, new MongoElementRefExpression(from, typeof(object)))]));
+        }
 
         return operandStages;
     }

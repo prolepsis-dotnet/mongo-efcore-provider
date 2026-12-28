@@ -362,7 +362,8 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                             && fieldAccess.Property.ClrType.UnwrapNullableType() != typeof(BsonDocument)
                             && fieldAccess.Property.ClrType.UnwrapNullableType() != typeof(BsonArray)
                             ? BsonBinding.CreateGetScalarProjectionValueExpression(
-                                DocParameter, projection.Alias, fieldAccess.Property, projectionBindingExpression.Type)
+                                DocParameter, projection.Alias, fieldAccess.Property, projectionBindingExpression.Type,
+                                ReadsNullOfAnOperand(projection.Alias, projectionBindingExpression.Type))
                             : BsonBinding.CreateGetValueExpression(
                                 DocParameter,
                                 projection.Alias,
@@ -1178,7 +1179,9 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             MongoFieldExpression field => ReadDocumentConstructionMember(construction, path[0], memberName, field, memberType),
             MongoDocumentConstructionExpression nested => BuildDocumentConstructionExpression(nested, [..path, memberName]),
             MongoElementRefExpression { ValueProperty: { } property } when !StoredSerialization.HasDefaultKeySerialization(property)
-                => BsonBinding.CreateGetPropertyValueAtPath(_elementDocument ?? DocParameter, [..path, memberName], property, memberType),
+                => BsonBinding.CreateGetPropertyValueAtPath(
+                    _elementDocument ?? DocParameter, [..path, memberName], property, memberType,
+                    _elementDocument is null && ReadsNullOfAnOperand(string.Join(".", [..path, memberName]), memberType)),
             _ => ReadDocumentConstructionMemberGeneric(construction, path, memberName, value.Type)
         };
 
@@ -1315,7 +1318,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                 && MongoAggregationExpressionRenderer.ReadsConvertedDistinctKeyThroughProperty(type, keyPart.FieldRef))
             {
                 read = BsonBinding.CreateGetScalarProjectionValueExpression(
-                    DocParameter, alias, ((MongoFieldExpression)keyPart.FieldRef).Property, type);
+                    DocParameter, alias, ((MongoFieldExpression)keyPart.FieldRef).Property, type, ReadsNullOfAnOperand(alias, type));
                 return true;
             }
 
@@ -1409,7 +1412,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             }
 
             read = BsonBinding.CreateGetScalarProjectionValueExpression(
-                DocParameter, alias, ((MongoFieldExpression)projection.Expression).Property, type);
+                DocParameter, alias, ((MongoFieldExpression)projection.Expression).Property, type, ReadsNullOfAnOperand(alias, type));
             return true;
         }
 
@@ -1459,7 +1462,8 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                 && projection.Expression is MongoElementRefExpression { ValueProperty: { } property }
                 && !StoredSerialization.HasDefaultKeySerialization(property))
             {
-                read = BsonBinding.CreateGetScalarProjectionValueExpression(DocParameter, alias, property, type).ConvertIfRequired(type);
+                read = BsonBinding.CreateGetScalarProjectionValueExpression(DocParameter, alias, property, type, ReadsNullOfAnOperand(alias, type))
+                    .ConvertIfRequired(type);
                 return true;
             }
         }
@@ -1504,6 +1508,12 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             : list.ConvertIfRequired(type);
     }
 
+    // The first operand of a set operation may project a required property where another one has null.
+    private bool ReadsNullOfAnOperand(string alias, Type type)
+        => type.IsNullableType()
+           && !ReadsUnprojectedDocuments
+           && MongoProjectedAliasScope.AnOperandCanGiveNull(_queryExpression.Select, alias);
+
     // `type` read as T? and unwrapped: a missing or null alias throws EF's "Nullable object must have a value.". A bool reads
     // both as false instead (driver-LINQ's BooleanSerializer reads null as false; DriverReadsNullAsDefault).
     private Expression CreateStrictAliasRead(string alias, Type type)
@@ -1546,7 +1556,8 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     protected virtual Expression ReadDocumentConstructionMember(
         MongoDocumentConstructionExpression construction, string alias, string memberName, MongoFieldExpression field,
         Type memberType)
-        => BsonBinding.CreateGetPropertyValueAtPath(DocParameter, [alias, memberName], field.Property, memberType);
+        => BsonBinding.CreateGetPropertyValueAtPath(
+            DocParameter, [alias, memberName], field.Property, memberType, ReadsNullOfAnOperand(alias + "." + memberName, memberType));
 
     /// <summary>
     /// Create a new compilable <see cref="Expression"/> the shaper can use to obtain the value from the <see cref="BsonDocument"/>.
