@@ -48,6 +48,17 @@ Only Storage may call the driver client/collection/session types directly.
   `IsRowVersion`/`[Timestamp]` property (or concurrency token with `ValueGenerated.OnAddOrUpdate`) would never change, so
   `MongoModelValidator.ValidateRowVersionTypes` rejects it (otherwise a concurrency check that never fails). A new generated
   type must be added to both.
+- **A row version that was generated but not stored must not stay on a tracked entity** (#339, #340): versions are counters, so the next
+  writer stores the same number, and the entity's next save would match it and overwrite that writer's change. Such an entity gets
+  `RowVersion.GetUnknownRowVersion` (0 or empty, which is never stored), so its next save is a conflict. That happens after a conflict an
+  interceptor suppressed (`ForgetUnstoredRowVersions`, which reads the documents back to find out which updates of the batch were stored)
+  and when a transaction ends without a commit, or it is not known whether it was committed (`MongoTransaction.ForgetSavedRowVersions`).
+  Contexts that share a transaction share its list of saved versions. One that joined through a caller's session looks at the state of the
+  driver's transaction when it detaches and before it saves again. A new way for a transaction to end must do the same.
+  An interceptor that reloads the entity or gives it other original values before it suppresses the conflict has dealt with it: the
+  version it read is kept. Not covered: a commit that fails on a caller's session (the driver reports `Committed` all the same), and an
+  entity that was read again or detached before the transaction ended.
+- **The next row version is counted from the original value** (#420), the one the write is filtered on. "Client wins" sets only that.
 - **`AutoTransactionBehavior.Never` removes optimistic concurrency's atomicity**, not the tokens.
 - **Cross-collection atomicity comes from the transaction**, not `BulkWrite` (one per collection).
 - **Write order within a collection is deletes, then updates, then inserts** (`MongoUpdateBatch.CreateBatches`, #102), because EF
