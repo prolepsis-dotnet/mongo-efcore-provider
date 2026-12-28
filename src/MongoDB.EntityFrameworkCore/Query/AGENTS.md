@@ -550,6 +550,10 @@ Scope, joins, grouping:
   `MongoGroupValueExpression` naming what the `$group` outputs, with an accumulator for each aggregate (`GroupValueRewriter`); the ordinary translator
   does the rest. In a lambda over the group's elements `g.Key` is the key selector applied to the element. A list or an element of the group that no
   accumulator can give (`g.Select(..).ToList()`, `g.OrderBy(..).Take(2)`, `g.OrderBy(..).Select(..).First()`) reads the pushed elements as an array.
+- **A list of the group's whole elements** (`g.ToList()`, `g.OrderBy(..).Skip(1).Take(2)`) is shaped as entities (`TryBindGroupEntityList`), tracked
+  as the query tracks. Only as a member of the result (a nested construction is read by its class map), and only over rows that are the collection's
+  own documents (no join, set operation, unwind or earlier stage): that is what lets a `Distinct` over them be left out. An `Include` of another
+  collection on the elements declines; owned types are included by the element shaper.
 - **Operators directly on a group** (`Where`/`OrderBy`/`Skip`/`Take` over `IGrouping`) wait in `PendingGroupOps` until the `Select` or terminal
   finalizes the grouping (`TryResolveGroupOps`). If one can't be resolved, the query is marked non-native but the `Select` is still bound: the
   fallback reads its rows with that shaper, and without one the placeholder `GroupByShaperExpression` crashes the compiler. Not for a client

@@ -1339,11 +1339,41 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             return boundConstruction;
         }
 
+        if (TryBindGroupEntityList(mongoQueryExpression, alias, valueExpression, out var entityList))
+        {
+            return entityList;
+        }
+
         var receiver = NativeCaseMapping.PeelResultMemberCaseMapping(valueExpression);
         var index = mongoQueryExpression.AddToProjection(receiver, alias);
         var boundReceiver = RuntimeClock.ReadAsLocalTime(
             ResolveGroupKey(receiver, grouping, key), new ProjectionBindingExpression(mongoQueryExpression, index, receiver.Type));
         return ReapplyCaseMapping(valueExpression, receiver, boundReceiver);
+    }
+
+    // A list of the group's elements themselves ($push of whole documents): each is read back as an entity, as an entity query reads it.
+    private static bool TryBindGroupEntityList(
+        MongoQueryExpression mongoQueryExpression, string alias, Expression valueExpression, [NotNullWhen(true)] out Expression? bound)
+    {
+        bound = null;
+        if (mongoQueryExpression.Select.Projection.Where(p => p.Alias == alias).Select(p => p.Expression).FirstOrDefault()
+            is not MongoArrayExpression { Element: { Construction: null, StructuralType: IEntityType entityType } })
+        {
+            return false;
+        }
+
+        var array = new ArrayAliasProjectionExpression(entityType, new RootReferenceExpression(entityType, alias), alias);
+        var elementShaper = MongoProjectionBindingExpressionVisitor.CreateElementShaperWithOwnedIncludes(entityType, array.InnerProjection);
+        var index = mongoQueryExpression.AddToProjection(array, alias);
+        Expression list = new CollectionShaperExpression(
+            new ProjectionBindingExpression(mongoQueryExpression, index, array.Type), elementShaper, navigation: null, entityType.ClrType);
+
+        bound = valueExpression.Type.IsArray
+            ? Expression.Call(EnumerableMethods.ToArray.MakeGenericMethod(entityType.ClrType), list)
+            : valueExpression.Type == typeof(IQueryable<>).MakeGenericType(entityType.ClrType)
+                ? Expression.Call(QueryableMethods.AsQueryable.MakeGenericMethod(entityType.ClrType), list)
+                : Expression.Convert(list, valueExpression.Type);
+        return true;
     }
 
     // A whole composite key is read through its class map, which can't know that a member of it is a local time.
