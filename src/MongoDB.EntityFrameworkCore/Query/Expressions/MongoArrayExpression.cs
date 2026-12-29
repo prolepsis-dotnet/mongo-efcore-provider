@@ -41,10 +41,13 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 /// <param name="IsRebuilt">
 /// Whether a set operator has made the document again from its mapped members, so whether a member was stored can't be asked any more.
 /// </param>
+/// <param name="MayBeNull">
+/// Whether a scalar element can be null although its type can't: a <c>Select</c> read it from an object that may not be there.
+/// </param>
 internal sealed record MongoArrayElementInfo(
     Type ClrType, IBsonSerializer? Serializer, IProperty? Property, ITypeBase? StructuralType, bool IsDefaultSerialized,
     MongoDocumentConstructionExpression? Construction = null, IReadOnlyList<MongoExpressionTranslator.JoinedScope>? RowScopes = null,
-    bool IsRebuilt = false)
+    bool IsRebuilt = false, bool MayBeNull = false)
 {
     /// <summary>Whether the members of an element are read from what is stored.</summary>
     public bool IsStoredDocument => StructuralType is not null || RowScopes is not null;
@@ -226,8 +229,14 @@ internal sealed class MongoArrayExpression : MongoExpression
     /// <summary><c>Concat</c> or a set operator with <paramref name="second"/>, whose elements are stored as this array's are.</summary>
     public MongoArrayExpression Combine(MongoArrayOperation operation, MongoArrayExpression second)
         => operation == MongoArrayOperation.Concat
-            ? new(operation, second.Element.IsRebuilt ? Element.AsSetElement() : Element, IsOrdered && second.IsOrdered) { Source = this, Second = second }
-            : new(operation, Element.AsSetElement(), isOrdered: false) { Source = this, Second = second };
+            ? new(operation, CombinedElement(second, second.Element.IsRebuilt), IsOrdered && second.IsOrdered) { Source = this, Second = second }
+            : new(operation, CombinedElement(second, isRebuilt: true), isOrdered: false) { Source = this, Second = second };
+
+    private MongoArrayElementInfo CombinedElement(MongoArrayExpression second, bool isRebuilt)
+    {
+        var element = isRebuilt ? Element.AsSetElement() : Element;
+        return second.Element.MayBeNull && !element.MayBeNull ? element with { MayBeNull = true } : element;
+    }
 
     public static MongoArrayExpression ForParameter(MongoParameterExpression list, MongoArrayElementInfo element)
         => new(MongoArrayOperation.Values, element, isOrdered: true) { Argument = list };
