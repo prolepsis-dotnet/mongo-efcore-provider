@@ -386,7 +386,7 @@ internal sealed class MongoPipelineFactory
     {
         // $project reads a bare value as an inclusion/exclusion flag, so a constant/parameter leaf
         // (Select(x => 8)) must be $literal-wrapped, or a 0/false constant aborts the aggregate.
-        var body = RenderFields(stage.Projections, placeholders, stage.MissingAsNull);
+        var body = RenderFields(stage.Projections, placeholders, stage.MissingAsNull ? stage.PresentDocuments : null);
 
         // Suppress the default _id unless the projection deliberately emits an "_id" output field.
         if (!body.Contains("_id"))
@@ -405,7 +405,7 @@ internal sealed class MongoPipelineFactory
 
     // One "<alias>: <value>" element per field, each value $literal-wrapped if a constant/parameter (see RenderBranch).
     private static BsonDocument RenderFields(
-        IEnumerable<MongoProjection> fields, PlaceholderTable placeholders, bool missingAsNull = false)
+        IEnumerable<MongoProjection> fields, PlaceholderTable placeholders, IReadOnlyList<string>? missingAsNullExceptIn = null)
     {
         var body = new BsonDocument();
         foreach (var field in fields)
@@ -417,16 +417,19 @@ internal sealed class MongoPipelineFactory
                 field.Alias,
                 field.PrunedElementFields is { } keptFields && field.Expression is MongoElementRefExpression arrayRef
                     ? RenderPrunedArray(arrayRef.Path, keptFields)
-                    : RenderField(field.ServerExpression, placeholders, missingAsNull));
+                    : RenderField(field.ServerExpression, placeholders, missingAsNullExceptIn));
         }
 
         return body;
     }
 
-    private static BsonValue RenderField(MongoExpression expression, PlaceholderTable placeholders, bool missingAsNull)
+    private static BsonValue RenderField(
+        MongoExpression expression, PlaceholderTable placeholders, IReadOnlyList<string>? missingAsNullExceptIn)
     {
         var rendered = MongoAggregationExpressionRenderer.RenderBranch(expression, placeholders);
-        return missingAsNull ? MongoAggregationExpressionRenderer.ComparedMissingAsNull(expression, rendered) : rendered;
+        return missingAsNullExceptIn is { } present
+            ? MongoAggregationExpressionRenderer.ComparedMissingAsNull(expression, rendered, present)
+            : rendered;
     }
 
     // A projected owned array with the sub-documents and arrays its consumer never reads left out of each element
@@ -467,7 +470,7 @@ internal sealed class MongoPipelineFactory
                       ?? throw new NativeTranslationNotSupportedException("The members of an owned object can't be compared.")
                     : RenderField(
                         value.ServerExpression, placeholders,
-                        missingAsNull: value.ServerExpression is not MongoFieldExpression { Property.IsNullable: false }));
+                        missingAsNullExceptIn: value.ServerExpression is MongoFieldExpression { Property.IsNullable: false } ? null : []));
         }
 
         return new BsonDocument(

@@ -17,6 +17,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
@@ -1126,18 +1127,19 @@ internal static partial class MongoAggregationExpressionRenderer
     /// <paramref name="rendered"/>, read as null where it is MISSING, for a value that documents are compared by (a set-operation
     /// operand). Left alone for the root key, which every document has, and for a non-nullable member of the document itself, where
     /// a document without it is malformed and the read side tells it from a null one. A member under a parent is wrapped whatever
-    /// its type: the parent may be an absent optional value. Left alone too where a Distinct removed the member on purpose
+    /// its type: the parent may be an absent optional value. One of <paramref name="presentDocuments"/> (their paths) never is, so its members are
+    /// like the root's. Left alone too where a Distinct removed the member on purpose
     /// (<c>$$REMOVE</c>), so it reads as the Distinct's own result does. The members of a constructed object are each read so,
     /// but not where C# reads a non-nullable type: a missing value throws there, and a null would be read as its default.
     /// </summary>
-    internal static BsonValue ComparedMissingAsNull(MongoExpression node, BsonValue rendered)
+    internal static BsonValue ComparedMissingAsNull(MongoExpression node, BsonValue rendered, IReadOnlyList<string> presentDocuments)
         => node is MongoDocumentConstructionExpression construction && rendered is BsonDocument document
             ? RewriteMembers(
                 construction, document,
                 (value, member, readType) => value is MongoDocumentConstructionExpression || readType.IsNullableType()
-                    ? ComparedMissingAsNull(value, member)
+                    ? ComparedMissingAsNull(value, member, presentDocuments)
                     : member)
-            : !IsRootPrimaryKey(node) && !RemovesMissing(node) && (IsNullableClrType(node.Type) || IsUnderParent(node))
+            : !IsRootPrimaryKey(node) && !RemovesMissing(node) && (IsNullableClrType(node.Type) || IsUnderParent(node, presentDocuments))
             ? MissingAsNull(node, rendered)
             : rendered;
 
@@ -1150,8 +1152,11 @@ internal static partial class MongoAggregationExpressionRenderer
     private static bool RemovesMissing(MongoExpression node)
         => node is MongoConditionalExpression { IfTrue: MongoElementRefExpression { Path: MongoElementRefExpression.RemoveSentinelPath } };
 
-    private static bool IsUnderParent(MongoExpression node)
-        => node is MongoFieldExpression { ElementName: var name } && name.Contains('.');
+    private static bool IsUnderParent(MongoExpression node, IReadOnlyList<string> presentDocuments)
+        => node is MongoFieldExpression { ElementName: var name, Property: var property }
+           && name.LastIndexOf('.') is >= 0 and var end
+           // A document of another type doesn't have the property of a derived one.
+           && !(property.DeclaringType is IEntityType { BaseType: null } && presentDocuments.Contains(name[..end]));
 
     // Whether node is null because a stored value under it is missing, which MayBeNull, judging by CLR type, doesn't see for a
     // non-nullable member (one under an absent optional owned value, say).
@@ -1215,7 +1220,7 @@ internal static partial class MongoAggregationExpressionRenderer
                 => IsNullableClrType(arithmetic.Type) || MayBeNull(arithmetic.Left) || MayBeNull(arithmetic.Right),
             // `$toInt` of a missing element is null, which would be less than any number; the query dialect leaves such a document out.
             MongoConvertExpression convert
-                => IsNullableClrType(convert.Type) || MongoExpressionTranslator.IsStoredNumberField(convert.Operand) || MayBeNull(convert.Operand),
+                => IsNullableClrType(convert.Type) || MongoExpressionTranslator.IsStoredNumberRead(convert) || MayBeNull(convert.Operand),
             MongoDatePartExpression datePart => MayBeNull(datePart.Operand),
             // Structural: these take their CLR type from one operand, but are null whenever the operands that
             // feed them are, e.g. a null complex element's NullSafe leaf. The type check stays as the fallback, so a node

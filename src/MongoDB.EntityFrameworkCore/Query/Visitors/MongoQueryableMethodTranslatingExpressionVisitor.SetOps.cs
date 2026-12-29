@@ -97,7 +97,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             && (kind is not (MongoSetOperationKind.Intersect or MongoSetOperationKind.Except)
                 || !mongo2.Select.Projection.Any(p => mongo2.Select.ThrowsWhenUnmatched(p.Alias)))
             && ((ProjectionShapesMatch(mongo1.Select.Projection, mongo2.Select.Projection)
-                 && OperandSerializationsMatch(mongo1.Select, mongo2.Select))
+                 && OperandSerializationsMatch(mongo1.Select, mongo2.Select)
+                 && NewObjectsHaveOneMemberOrder(mongo1.Select, mongo2.Select))
                 // Aligned bare scalars already require default serialization on both sides (ReadsOnlyDefaultSerializedFields).
                 || (alignBareScalarAliases = CanAlignBareScalarAliases(source1, mongo1, source2, mongo2)))
             && TryStoreCharsAlike(mongo1.Select, mongo2.Select))
@@ -225,18 +226,20 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
            && !mongo.Select.IsSetOp
            && mongo.Select.Grouping == null
            && mongo.Select.Cardinality == null
-           && mongo.Select.UnwindSource == null
            && HasOnlyPreCombineLookups(mongo)
            && !mongo.CapturedExpression.ContainsVectorSearch();
 
     // The lookups that the lowerer emits ahead of an operand's $group or $project, with what follows them (PostJoinOps, PostLookupPagingOps):
-    // those of its joins, and the ones that a collection's Count, Any or aggregate reads (InjectAfterRoot).
+    // those of its joins and of its SelectMany (UnwindOps), and the ones that a collection's Count, Any or aggregate reads (InjectAfterRoot).
     // HasConfirmedJoinLookup is set on a projected or grouped select only behind NativeJoinScopeGate, so this reuses that decision rather than
     // re-running it (it may defer PipelineOps). It is defence in depth: an unconfirmed candidate already makes Route Fallback.
     private static bool HasOnlyPreCombineLookups(MongoQueryExpression mongo)
         => (!mongo.IsJoinQuery || mongo.Select is { HasConfirmedJoinLookup: true, JoinScope: { } scope } && scope.Levels.Count == mongo.Joins.Count)
-           && mongo.Lookups.All(l => l.InjectAfterRoot || mongo.Joins.Any(j => ReferenceEquals(j.Lookup, l)))
-           && !(mongo.Lookups.Count > 0 && HoldsAnEntity(mongo));
+           && mongo.Lookups.All(
+               l => l.InjectAfterRoot
+                    || mongo.Joins.Any(j => ReferenceEquals(j.Lookup, l))
+                    || mongo.Select.UnwindSources.Any(s => ReferenceEquals(s.Lookup, l)))
+           && !((mongo.Lookups.Count > 0 || mongo.Select.UnwindSources.Count > 0) && HoldsAnEntity(mongo));
 
     // Whether an operand projects an entity beside other values. The root has the joined documents in it, which would be compared too, and a joined
     // entity is projected under its join's alias, not its member's, so another operand's entity there may belong to another member.
@@ -244,7 +247,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         => mongo.Select.Projection.Any(
             p => KeyValue(mongo.Select, p.Expression).AnyNode(
                 node => MongoElementRefExpression.IsWholeRootDocument(node)
-                        || node is MongoElementRefExpression { Path: var path } && mongo.Lookups.Any(l => l.As == path)));
+                        || node is MongoElementRefExpression { Path: var path }
+                        && (mongo.Lookups.Any(l => l.As == path) || mongo.Select.UnwindSources.Any(s => s.InnerScopePath == path))));
 
     // A projected Distinct (Select(new {...}).Distinct(), Route == GroupBy) as a set-op operand; its $group + flattening
     // $project become its pre-combine pipeline. IsDistinct and IsGroupBy are mutually exclusive (a real GroupBy is
@@ -265,7 +269,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
            && !mongo.Select.HasClientCaseMappingProjectionLeaf;
 
     // The conjuncts IsPlainDistinctSelect and IsPlainGroupBySelect share: a Grouping-bearing GroupBy-route select with no
-    // prior grouping, scalar cardinality, SelectMany unwind or VectorSearch, and no lookups that the lowerer would leave out.
+    // prior grouping, scalar cardinality or VectorSearch, and no lookups that the lowerer would leave out.
     private static bool IsPlainGroupedOperandSelect(MongoQueryExpression mongo)
         => mongo.Select.Route == NativeRoute.GroupBy
            && mongo.Select.Grouping != null
@@ -274,14 +278,14 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
            // combined before the $group instead of after it.
            && mongo.Select.SetOperation is not { OperandsProjected: false }
            && mongo.Select.Cardinality == null
-           && mongo.Select.UnwindSource == null
            && HasOnlyPreCombineLookups(mongo)
            && !mongo.CapturedExpression.ContainsVectorSearch();
 
-    // A joined Select leaves its constants and captured values to the shaper. The rows of the other operands need them in the documents.
+    // A Select over joined or unwound rows leaves its constants and captured values to the shaper. The rows of the other operands need them in the
+    // documents.
     private static void ProjectJoinedConstants(Expression shaper, MongoSelectDefinition select)
     {
-        if (!select.HasConfirmedJoinLookup || !shaper.TryGetProjectionMembers(out var members))
+        if (!select.HasConfirmedJoinLookup && select.UnwindSources.Count == 0 || !shaper.TryGetProjectionMembers(out var members))
             return;
 
         foreach (var (name, value) in members)
@@ -492,6 +496,36 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
 
         static MongoExpression? Member(MongoDocumentConstructionExpression? made, string name)
             => made?.Members.FirstOrDefault(m => m.MemberName == name).Value;
+    }
+
+    // The server compares objects with the order of their members, which two constructions of a class can write differently. The lowerer gives those
+    // that an operand projects the first operand's order (InOrderOf); an object in the key of a Distinct or GroupBy keeps its own.
+    private static bool NewObjectsHaveOneMemberOrder(MongoSelectDefinition select1, MongoSelectDefinition select2)
+    {
+        return select1.Projection.All(
+            p1 => MongoProjectedAliasScope.For(parameter: null, select2).Operands.All(
+                operand => operand.Projection.FirstOrDefault(p => p.Alias == p1.Alias).Expression is not { } value
+                           || HaveOneOrder(p1.Expression, value, operand)));
+
+        bool HaveOneOrder(MongoExpression value1, MongoExpression value2, MongoSelectDefinition operand)
+            => (value1, value2) is (MongoDocumentConstructionExpression made1, MongoDocumentConstructionExpression made2)
+                ? made1.Members.All(
+                    m1 => made2.Members.FirstOrDefault(m2 => m2.MemberName == m1.MemberName).Value is not { } member
+                          || HaveOneOrder(m1.Value, member, operand))
+                : MemberPaths(select1, value1).SequenceEqual(MemberPaths(operand, value2));
+
+        static IEnumerable<string> MemberPaths(MongoSelectDefinition select, MongoExpression value)
+            => KeyValue(select, value) switch
+            {
+                MongoDocumentConstructionExpression made
+                    => made.Members.SelectMany(m => MemberPaths(select, m.Value).Select(path => (m.MemberName + "." + path).TrimEnd('.'))),
+                // A constructed key, whose members are the parts of the `_id`.
+                MongoElementRefExpression { Path: var path } when select.Grouping is { } grouping
+                                                                 && (path == "_id" || path.StartsWith("_id.", StringComparison.Ordinal))
+                    => grouping.Key.Where(k => path == "_id" ? k.Name != null : k.Name?.StartsWith(path["_id.".Length..] + ".", StringComparison.Ordinal) == true)
+                        .Select(k => path == "_id" ? k.Name! : k.Name![(path.Length - "_id.".Length + 1)..]).DefaultIfEmpty(""),
+                _ => [""]
+            };
     }
 
     // A list of a group's values is equal only to itself in C#, but the server would deduplicate, intersect or subtract lists by their values.

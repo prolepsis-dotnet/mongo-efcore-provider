@@ -83,6 +83,83 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
                 new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
+    // The member has the name of the field that the argument comes from, but not its value, and the order is another one too.
+    private sealed class Backwards(string country) : IEquatable<Backwards>, IComparable<Backwards>
+    {
+        public string Country { get; } = new(country.Reverse().ToArray());
+        public string? Extra { get; init; }
+
+        public bool Equals(Backwards? other) => other is not null && Country == other.Country && Extra == other.Extra;
+        public override bool Equals(object? other) => Equals(other as Backwards);
+        public override int GetHashCode() => Country.GetHashCode();
+        public int CompareTo(Backwards? other) => string.CompareOrdinal(Country, other?.Country);
+        public override string ToString() => Country + Extra;
+    }
+
+    private static readonly Dictionary<string, Func<IQueryable<Order>, object?>> ConstructedRowQueries = new()
+    {
+        // Refused: an operator would have to know what the constructor does.
+        ["Where"] = q => q.Select(o => new Backwards(o.Country)).Distinct().Where(b => b.Country == "SU").ToList(),
+        ["Where_length"] = q => q.Select(o => new Backwards(o.Country)).Distinct().Where(b => b.Country.StartsWith("S")).ToList(),
+        ["OrderBy"] = q => q.Select(o => new Backwards(o.Country)).Distinct().OrderBy(b => b.Country).ToList(),
+        ["OrderBy_the_row"] = q => q.Select(o => new Backwards(o.Country)).Distinct().OrderBy(b => b).ToList(),
+        ["OrderBy_computed"] = q => q.Select(o => new Backwards(o.Country)).Distinct().OrderBy(b => b.Country + "x").ToList(),
+        ["GroupBy"] = q => q.Select(o => new Backwards(o.Country)).Distinct().GroupBy(b => b.Country).Select(g => g.Key).ToList(),
+        ["Max"] = q => q.Select(o => new Backwards(o.Country)).Distinct().Max(b => b.Country),
+        ["Max_of_the_rows"] = q => q.Select(o => new Backwards(o.Country)).Distinct().Max(),
+        ["Any"] = q => q.Select(o => new Backwards(o.Country)).Distinct().Any(b => b.Country == "SU"),
+        ["All"] = q => q.Select(o => new Backwards(o.Country)).Distinct().All(b => b.Country != "US"),
+        ["Count_of_some"] = q => q.Select(o => new Backwards(o.Country)).Distinct().Count(b => b.Country == "SU"),
+        ["First_of_some"] = q => q.Select(o => new Backwards(o.Country)).Distinct().First(b => b.Country == "SU"),
+        ["Computed_argument"] = q => q.Select(o => new Backwards(o.Country + "!")).Distinct().Where(b => b.Country == "!SU").ToList(),
+        ["Record"] = q => q.Select(o => new CountryRow(o.Country)).Distinct().Where(b => b.Country == "US").ToList(),
+
+        // Answered: the rows are made after the server is done, or the members are known.
+        ["Rows"] = q => q.Select(o => new Backwards(o.Country)).Distinct().ToList().Order().ToList(),
+        ["Count"] = q => q.Select(o => new Backwards(o.Country)).Distinct().Count(),
+        ["Select_member"] = q => q.Select(o => new Backwards(o.Country)).Distinct().Select(b => b.Country).ToList().Order().ToList(),
+        ["Sorted_first"] = q => q.Select(o => o.Country).Distinct().OrderBy(c => c).Select(c => new Backwards(c)).ToList(),
+        ["Tuple"] = q => q.Select(o => new Tuple<string>(o.Country)).Distinct().Where(t => t.Item1 == "US").ToList(),
+        ["Anonymous"] = q => q.Select(o => new { o.Country }).Distinct().Where(b => b.Country == "US").OrderBy(b => b.Country).ToList(),
+
+        // Either will do.
+        ["Nested?"] = q => q.Select(o => new { B = new Backwards(o.Country) }).Distinct().Where(x => x.B.Country == "SU").ToList(),
+        ["Nested_beside_the_field?"] = q => q.Select(o => new { o.Country, B = new Backwards(o.Country) }).Distinct().Where(x => x.B.Country == "SU").ToList(),
+        ["With_an_initializer?"] = q => q.Select(o => new Backwards(o.Country) { Extra = o.City }).Distinct().Where(b => b.Country == "SU").ToList(),
+        ["Without_Distinct?"] = q => q.Select(o => new Backwards(o.Country)).Where(b => b.Country == "SU").ToList(),
+        ["Without_Distinct_sorted?"] = q => q.OrderBy(o => o.Year).ThenBy(o => o.Amount).Select(o => new Backwards(o.Country)).Take(3).Where(b => b.Country == "SU").ToList(),
+        ["Without_Distinct_Max?"] = q => q.Select(o => new Backwards(o.Country)).Max(b => b.Country),
+        ["Without_Distinct_Max_of_the_rows?"] = q => q.Select(o => new Backwards(o.Country)).Max(),
+        ["Union?"] = q => q.Select(o => new Backwards(o.Country)).Union(q.Select(o => new Backwards(o.City))).Where(b => b.Country == "SU").ToList(),
+        ["Paged?"] = q => q.Select(o => new Backwards(o.Country)).Distinct().Take(3).Where(b => b.Country == "SU").ToList()
+    };
+
+    public static IEnumerable<object[]> ConstructedRowCases()
+        => ConstructedRowQueries.Keys.Select((k, i) => new object[] { k, k.EndsWith('?') ? "either" : i < 14 ? "refused" : "answered" });
+
+    // #400
+    [Theory]
+    [MemberData(nameof(ConstructedRowCases))]
+    public void A_member_of_an_object_that_a_constructor_makes_is_not_the_field_with_its_name(string query, string outcome)
+    {
+        var seed = SeedOrders();
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly, "ConstructedRows" + ConstructedRowQueries.Keys.ToList().IndexOf(query));
+
+        object? actual = null;
+        var ex = Record.Exception(() => actual = ConstructedRowQueries[query](db.Entities.AsNoTracking()));
+
+        if (ex is null)
+        {
+            Assert.Equal(ConstructedRowQueries[query](seed.AsQueryable()), actual);
+        }
+
+        Assert.True(outcome switch { "answered" => ex is null, "refused" => ex is not null, _ => true }, $"{outcome}, but {ex?.Message ?? "answered"}");
+        if (ex is not null)
+        {
+            Assert.True(ex is NativeTranslationNotSupportedException || ex.Message.Contains("could not be translated"), ex.ToString());
+        }
+    }
+
     [Fact]
     public void Distinct_anonymous_projection_goes_native_and_dedups()
     {

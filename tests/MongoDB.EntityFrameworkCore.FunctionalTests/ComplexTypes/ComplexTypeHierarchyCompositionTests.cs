@@ -222,8 +222,7 @@ public class ComplexTypeHierarchyCompositionTests(TemporaryDatabaseFixture datab
             };
 
         Native(Run(db => [.. db.A.Where(x => x.Where.City == "Paris").Select(x => x.Name)]), "a1");
-        // Whole shared-type entities are refused (a shared-type entity without complex properties too).
-        Refuses(Run(db => [.. db.B.Where(x => x.Where.City == "Oslo").ToList().Select(x => x.Name + "|" + x.Where.City + "|" + x.Where.Geo.Lat)]));
+        Native(Run(db => [.. db.B.Where(x => x.Where.City == "Oslo").ToList().Select(x => x.Name + "|" + x.Where.City + "|" + x.Where.Geo.Lat)]), "b1|Oslo|3");
         Native(Run(db => [.. db.B.Where(x => x.Where.City == "Paris").Select(x => x.Name)]));
         Native(Run(db => [.. db.A.Select(x => x.Where.City).Union(db.B.Select(x => x.Where.City)).ToList().Order()]),
             ["Oslo", "Paris", "Rome"]);
