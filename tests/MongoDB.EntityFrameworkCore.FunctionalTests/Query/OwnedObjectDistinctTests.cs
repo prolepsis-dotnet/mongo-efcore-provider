@@ -127,6 +127,113 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
         Assert.Equal(all.Distinct().Order(), Shapes[shape](db.Orders.AsNoTracking(), Operator.Union).Order());
     }
 
+    // A set operator, or for LINQ to objects one that compares the text of the rows.
+    private sealed class Sets(bool inMemory)
+    {
+        public IQueryable<T> Distinct<T>(IQueryable<T> rows, Func<T, string> text)
+            => inMemory ? rows.AsEnumerable().DistinctBy(text).AsQueryable() : rows.Distinct();
+
+        public IQueryable<T> Union<T>(IQueryable<T> first, IQueryable<T> second, Func<T, string> text)
+            => inMemory ? Distinct(first.Concat(second), text) : first.Union(second);
+    }
+
+    private static readonly Dictionary<string, Func<IQueryable<Order>, Sets, object>> Combinations = new()
+    {
+        ["concat, filters"] = (q, s) => q.Where(o => o.Id < 3).Select(o => o.Home).Concat(q.Where(o => o.Id > 4).Select(o => o.Home)).AsEnumerable().Select(Text),
+        ["union, filters"] = (q, s) => s.Union(q.Where(o => o.Id < 3).Select(o => o.Home), q.Where(o => o.Id > 4).Select(o => o.Home), Text).AsEnumerable().Select(Text),
+        ["union, list, filters"] = (q, s) => s.Union(q.Where(o => o.Id < 3).Select(o => o.Lines), q.Where(o => o.Id > 4).Select(o => o.Lines), Text).AsEnumerable().Select(Text),
+        ["concat, parameter names"] = (q, s) => q.Select(o => new { o.Title, o.Lines }).Concat(q.Select(x => new { x.Title, x.Lines })).AsEnumerable().Select(r => r.Title + Text(r.Lines)),
+        ["concat, one side paged"] = (q, s) => q.OrderBy(o => o.Id).Take(2).Select(o => o.Home).Concat(q.Select(o => o.Home)).AsEnumerable().Select(Text),
+        ["concat, other side paged"] = (q, s) => q.Select(o => o.Home).Concat(q.OrderByDescending(o => o.Id).Take(2).Select(o => o.Home)).AsEnumerable().Select(Text),
+        ["union, both paged"] = (q, s) => s.Union(q.OrderBy(o => o.Id).Take(2).Select(o => o.Home), q.OrderByDescending(o => o.Id).Take(3).Select(o => o.Home), Text).AsEnumerable().Select(Text),
+        ["paged after the select"] = (q, s) => q.OrderBy(o => o.Id).Select(o => o.Home).Take(2).Concat(q.Select(o => o.Home)).AsEnumerable().Select(Text),
+        ["filtered after the select"] = (q, s) => q.Select(o => o.Home).Where(h => h.Zip == "2").Concat(q.Select(o => o.Home)).AsEnumerable().Select(Text),
+        ["three concats"] = (q, s) => q.Where(o => o.Id < 3).Select(o => o.Home).Concat(q.Where(o => o.Id == 5).Select(o => o.Home)).Concat(q.Where(o => o.Id == 6).Select(o => o.Home)).AsEnumerable().Select(Text),
+        ["concat then union"] = (q, s) => s.Union(q.Where(o => o.Id < 3).Select(o => o.Home).Concat(q.Where(o => o.Id == 5).Select(o => o.Home)), q.Select(o => o.Home), Text).AsEnumerable().Select(Text),
+        ["union then concat"] = (q, s) => s.Union(q.Where(o => o.Id < 3).Select(o => o.Home), q.Where(o => o.Id < 6).Select(o => o.Home), Text).Concat(q.Where(o => o.Id < 3).Select(o => o.Home)).AsEnumerable().Select(Text),
+        ["concat of a union"] = (q, s) => q.Where(o => o.Id < 3).Select(o => o.Home).Concat(s.Union(q.Select(o => o.Home), q.Where(o => o.Id < 3).Select(o => o.Home), Text)).AsEnumerable().Select(Text),
+        ["distinct side, concat"] = (q, s) => s.Distinct(q.Select(o => o.Home), Text).Concat(q.Where(o => o.Id < 3).Select(o => o.Home)).AsEnumerable().Select(Text),
+        ["concat, distinct side"] = (q, s) => q.Where(o => o.Id < 3).Select(o => o.Home).Concat(s.Distinct(q.Select(o => o.Home), Text)).AsEnumerable().Select(Text),
+        ["concat, distinct"] = (q, s) => s.Distinct(q.Select(o => o.Address).Concat(q.Select(o => o.Address)), Text).AsEnumerable().Select(Text),
+        ["concat, count"] = (q, s) => q.Select(o => o.Home).Concat(q.Select(o => o.Home)).Count(),
+        ["union, count"] = (q, s) => s.Union(q.Select(o => o.Address), q.Select(o => o.Address), Text).Count(),
+        ["union, count predicate"] = (q, s) => s.Union(q.Select(o => o.Home), q.Select(o => o.Home), Text).Count(h => h.City == "h"),
+        ["union, any"] = (q, s) => s.Union(q.Select(o => o.Home), q.Select(o => o.Home), Text).Any(h => h.City == "q"),
+        ["union, where"] = (q, s) => s.Union(q.Select(o => new { o.Title, o.Home }), q.Select(o => new { o.Title, o.Home }), r => r.Title + Text(r.Home)).Where(r => r.Home.City == "h" && r.Title == "b").AsEnumerable().Select(r => r.Title + Text(r.Home)),
+        ["concat, sort, page"] = (q, s) => string.Join(";", q.Select(o => new { o.Id, o.Home }).Concat(q.Select(o => new { o.Id, o.Home })).OrderBy(r => r.Home.City).ThenByDescending(r => r.Id).Skip(1).Take(4).AsEnumerable().Select(r => r.Id + Text(r.Home))),
+        ["concat, first"] = (q, s) => Text(q.Where(o => o.Id == 5).Select(o => o.Home).Concat(q.Where(o => o.Id == 5).Select(o => o.Home)).First()),
+        ["union, single"] = (q, s) => Text(s.Union(q.Where(o => o.Id == 5).Select(o => o.Home), q.Where(o => o.Id == 5).Select(o => o.Home), Text).Single()),
+        ["concat, member"] = (q, s) => q.Select(o => o.Home).Concat(q.Select(o => o.Home)).Select(h => h.City),
+        ["union, member"] = (q, s) => s.Union(q.Select(o => o.Home), q.Select(o => o.Home), Text).Select(h => h.City),
+        ["concat, list count"] = (q, s) => q.Where(o => o.Id < 7).Select(o => new { o.Id, o.Lines }).Concat(q.Where(o => o.Id < 7).Select(o => new { o.Id, o.Lines })).Where(r => r.Lines.Count > 1).Select(r => r.Id),
+        ["concat, max"] = (q, s) => q.Select(o => new { o.Id, o.Home }).Concat(q.Select(o => new { o.Id, o.Home })).Max(r => r.Home.City)!,
+        ["union, sum"] = (q, s) => s.Union(q.Select(o => new { N = o.Id % 2, o.Home }), q.Select(o => new { N = o.Id % 2, o.Home }), r => r.N + Text(r.Home)).Sum(r => r.N),
+        ["concat, shadowing name"] = (q, s) => q.Select(o => new { Title = o.Home.City, o.Home }).Concat(q.Select(o => new { Title = o.Home.City, o.Home })).Where(r => r.Title == "x").AsEnumerable().Select(r => r.Title + Text(r.Home)),
+        ["contains count"] = (q, s) => q.Select(o => o.Home).Concat(q.Select(o => o.Home)).All(h => h.City != "q"),
+        ["captured, both"] = (q, s) => { var t = "z"; return q.Select(o => new { T = t, o.Home }).Concat(q.Select(o => new { T = t, o.Home })).AsEnumerable().Select(r => r.T + Text(r.Home)); },
+        ["concat, sort, first"] = (q, s) => "" + q.Select(o => new { o.Id, o.Home }).Concat(q.Select(o => new { o.Id, o.Home })).OrderByDescending(r => r.Id).First().Id,
+        ["concat, first predicate"] = (q, s) => "" + q.Select(o => new { o.Id, o.Home }).Concat(q.Select(o => new { o.Id, o.Home })).First(r => r.Id == 5).Id,
+        ["concat, single or default"] = (q, s) => "" + (q.Select(o => new { o.Id, o.Home }).Concat(q.Select(o => new { o.Id, o.Home })).SingleOrDefault(r => r.Id == 55) == null),
+        ["concat, list any"] = (q, s) => q.Where(o => o.Id < 7).Select(o => new { o.Id, o.Home, o.Lines }).Concat(q.Where(o => o.Id < 7).Select(o => new { o.Id, o.Home, o.Lines })).Where(r => r.Lines.Any(l => l.Sku == "s")).Select(r => r.Id),
+        ["concat, any in a list"] = (q, s) => q.Where(o => o.Id < 7).Select(o => new { o.Id, o.Home, o.Lines }).Concat(q.Where(o => o.Id < 7).Select(o => new { o.Id, o.Home, o.Lines })).Where(r => r.Lines.Any()).Select(r => r.Id),
+        ["concat, not null"] = (q, s) => q.Where(o => o.Id < 7).Select(o => new { o.Id, o.Home, o.Lines }).Concat(q.Where(o => o.Id < 7).Select(o => new { o.Id, o.Home, o.Lines })).Where(r => r.Home != null).Select(r => r.Id),
+        ["concat, list count selected"] = (q, s) => q.Where(o => o.Id < 7).Select(o => new { o.Id, o.Lines }).Concat(q.Where(o => o.Id < 7).Select(o => new { o.Id, o.Lines })).Select(r => new { r.Id, N = r.Lines.Count }).AsEnumerable().Select(r => r.Id + ":" + r.N),
+        ["concat, list members"] = (q, s) => q.Where(o => o.Id < 7).Select(o => new { o.Id, o.Lines }).Concat(q.Where(o => o.Id < 7).Select(o => new { o.Id, o.Lines })).Select(r => new { r.Id, S = r.Lines.Select(l => l.Sku).ToList() }).AsEnumerable().Select(r => r.Id + string.Join(",", r.S)),
+        ["distinct, list count"] = (q, s) => s.Distinct(q.Where(o => o.Id < 7).Select(o => new { o.Id, o.Lines }), r => r.Id + Text(r.Lines)).Where(r => r.Lines.Count > 1).Select(r => r.Id),
+        ["distinct, list count selected"] = (q, s) => s.Distinct(q.Where(o => o.Id < 7).Select(o => new { o.Id, o.Lines }), r => r.Id + Text(r.Lines)).Select(r => new { r.Id, N = r.Lines.Count }).AsEnumerable().Select(r => r.Id + ":" + r.N),
+        ["distinct, list count method"] = (q, s) => s.Distinct(q.Where(o => o.Id < 7).Select(o => new { o.Id, o.Lines }), r => r.Id + Text(r.Lines)).Select(r => new { r.Id, N = r.Lines.Count() }).AsEnumerable().Select(r => r.Id + ":" + r.N),
+        ["distinct, list any"] = (q, s) => s.Distinct(q.Where(o => o.Id < 7).Select(o => new { o.Id, o.Lines }), r => r.Id + Text(r.Lines)).Where(r => r.Lines.Any(l => l.Sku == "t")).Select(r => r.Id),
+        ["distinct, nested in a list"] = (q, s) => s.Distinct(q.Where(o => o.Id < 7).Select(o => new { o.Id, o.Lines }), r => r.Id + Text(r.Lines)).Where(r => r.Lines.Any(l => l.Geo != null && l.Geo.Lat == 3)).Select(r => r.Id),
+        ["distinct, filtered list count"] = (q, s) => s.Distinct(q.Where(o => o.Id < 7).Select(o => new { o.Id, o.Lines }), r => r.Id + Text(r.Lines)).Where(r => r.Lines.Where(l => l.Sku == "s").Count() == 1).Select(r => r.Id),
+        ["distinct, first of a list"] = (q, s) => s.Distinct(q.Where(o => o.Id < 6).Select(o => new { o.Id, o.Lines }), r => r.Id + Text(r.Lines)).Where(r => r.Lines.First().Sku == "t").Select(r => r.Id),
+        ["distinct, sort by list count"] = (q, s) => string.Join(";", s.Distinct(q.Where(o => o.Id < 7).Select(o => new { o.Id, o.Lines }), r => r.Id + Text(r.Lines)).OrderBy(r => r.Lines.Count).ThenBy(r => r.Id).Select(r => r.Id)),
+        ["distinct, list members"] = (q, s) => s.Distinct(q.Where(o => o.Id < 7).Select(o => new { o.Id, o.Lines }), r => r.Id + Text(r.Lines)).Select(r => new { r.Id, S = r.Lines.Select(l => l.Sku).ToList() }).AsEnumerable().Select(r => r.Id + string.Join(",", r.S)),
+        ["distinct of lists, count"] = (q, s) => s.Distinct(q.Where(o => o.Id < 7).Select(o => o.Lines), Text).Where(l => l.Count == 2).AsEnumerable().Select(Text),
+        ["concat, member max"] = (q, s) => q.Select(o => o.Home).Concat(q.Select(o => o.Home)).Select(h => h.City).Max()!,
+        ["concat, member contains"] = (q, s) => q.Select(o => o.Home).Concat(q.Select(o => o.Home)).Select(h => h.City).Contains("x"),
+        ["concat, member first"] = (q, s) => q.Select(o => o.Home).Concat(q.Select(o => o.Home)).OrderBy(h => h.City).ThenBy(h => h.Zip).Select(h => h.City + h.Zip).First(),
+        ["concat, nested sum"] = (q, s) => q.Select(o => o.Home).Concat(q.Select(o => o.Home)).Where(h => h.Geo != null).Select(h => h.Geo!.Lat).Sum(),
+        ["concat, member last"] = (q, s) => q.Select(o => o.Home).Concat(q.Select(o => o.Home)).OrderBy(h => h.City).ThenBy(h => h.Zip).Select(h => h.City).Last(),
+        ["concat, member distinct count"] = (q, s) => q.Select(o => o.Home).Concat(q.Select(o => o.Home)).Select(h => h.City).Distinct().Count(),
+        ["union, member max"] = (q, s) => s.Union(q.Select(o => o.Home), q.Select(o => o.Home), Text).Select(h => h.City).Max()!,
+        ["union, member contains"] = (q, s) => s.Union(q.Select(o => o.Home), q.Select(o => o.Home), Text).Select(h => h.City).Contains("x"),
+        ["union, member first"] = (q, s) => s.Union(q.Select(o => o.Home), q.Select(o => o.Home), Text).OrderBy(h => h.City).ThenBy(h => h.Zip).Select(h => h.City + h.Zip).First(),
+        ["union, nested sum"] = (q, s) => s.Union(q.Select(o => o.Home), q.Select(o => o.Home), Text).Where(h => h.Geo != null).Select(h => h.Geo!.Lat).Sum(),
+        ["union, member last"] = (q, s) => s.Union(q.Select(o => o.Home), q.Select(o => o.Home), Text).OrderBy(h => h.City).ThenBy(h => h.Zip).Select(h => h.City).Last(),
+        ["union, member distinct count"] = (q, s) => s.Union(q.Select(o => o.Home), q.Select(o => o.Home), Text).Select(h => h.City).Distinct().Count()
+    };
+
+    public static TheoryData<string, MongoQueryProvider> CombinationCases
+    {
+        get
+        {
+            var cases = new TheoryData<string, MongoQueryProvider>();
+            foreach (var name in Combinations.Keys)
+            {
+                cases.Add(name, MongoQueryProvider.Native);
+                cases.Add(name, MongoQueryProvider.NativeOnly);
+            }
+
+            return cases;
+        }
+    }
+
+    [Theory, MemberData(nameof(CombinationCases))]
+    public void Set_operations_combine_with_other_operators(string name, MongoQueryProvider provider)
+    {
+        using var db = Create(provider);
+        var query = Combinations[name];
+
+        Assert.Equal(
+            Show(query(db.Orders.AsNoTracking().ToList().AsQueryable(), new Sets(inMemory: true))),
+            Show(query(db.Orders.AsNoTracking(), new Sets(inMemory: false))));
+
+        static string Show(object result)
+            => result is System.Collections.IEnumerable rows and not string
+                ? string.Join(" ", rows.Cast<object>().Select(r => r.ToString()).Order())
+                : result.ToString()!;
+    }
+
     [Theory, MemberData(nameof(Cases))]
     public void Objects_with_equal_contents_are_one_row(string shape)
     {
@@ -286,6 +393,13 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
         // What the constructor does with its arguments isn't known.
         Refuses(orders.Select(o => new Pair(o.Address, o.Lines)).Distinct().Where(p => p.Address!.City == "x"));
         Refuses(orders.Select(o => new Holder(o.Home)).Distinct().OrderBy(p => p.Address.City));
+
+        // Values that are made in another way on each side. The driver returns nulls for the first.
+        Refuses(orders.Select(o => new { K = "a", o.Home }).Union(orders.Select(o => new { K = "b", o.Home })));
+        if (provider == MongoQueryProvider.NativeOnly)
+        {
+            Refuses(orders.Select(o => o.Address!.Geo).Union(orders.Select(o => o.Home.Geo)));
+        }
 
         // The translator would look up the members of the rows in the order.
         var rows = orders.Select(o => new { Title = o.Home.City, CustomerId = o.OtherId, o.Home, o.Lines }).Distinct();

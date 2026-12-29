@@ -251,18 +251,76 @@ internal sealed class OwnedDistinctRewriter(MongoQueryCompilationContext compila
     // `outer(inner(x))`, where a member of an object that `inner` constructs is the value it is constructed with.
     private static LambdaExpression Compose(LambdaExpression outer, LambdaExpression inner)
         => Expression.Lambda(
-            new ReadIncludeRemover().Visit(ReplacingExpressionVisitor.Replace(outer.Parameters[0], inner.Body, outer.Body)), inner.Parameters);
+            new ReadSimplifier().Visit(ReplacingExpressionVisitor.Replace(outer.Parameters[0], inner.Body, outer.Body)), inner.Parameters);
 
-    // `Include(o.Home, Geo).City` reads nothing of the include.
-    private sealed class ReadIncludeRemover : ExpressionVisitor
+    // `Include(o.Home, Geo).City` reads nothing of the include, and an operator over a list that would be loaded, such as `Lines.Count` or
+    // `Lines.Any(p)`, is one over the stored list: navigation expansion would have written it so if it had known the list.
+    private sealed class ReadSimplifier : ExpressionVisitor
     {
         protected override Expression VisitMember(MemberExpression node)
-            => node.Update(RemoveIncludes(Visit(node.Expression))!);
+            => Visit(node.Expression) is var source && source is MaterializeCollectionNavigationExpression list
+                ? node.Member.Name == nameof(ICollection<object>.Count)
+                    ? Expression.Call(QueryableMethods.CountWithoutPredicate.MakeGenericMethod(GetItemType(list)), StoredItems(list))
+                    : node.Update(source)
+                : node.Update(RemoveIncludes(source)!);
 
         protected override Expression VisitMethodCall(MethodCallExpression node)
-            => base.VisitMethodCall(node) is var visited && visited is MethodCallExpression call && call.Method.IsEFPropertyMethod()
-                ? call.Update(null, [RemoveIncludes(call.Arguments[0])!, call.Arguments[1]])
-                : visited;
+        {
+            if (base.VisitMethodCall(node) is not MethodCallExpression call)
+            {
+                return node;
+            }
+
+            if (call.Method.IsEFPropertyMethod())
+            {
+                return call.Update(null, [RemoveIncludes(call.Arguments[0])!, call.Arguments[1]]);
+            }
+
+            return call.Method.DeclaringType == typeof(Enumerable) && call.Method.IsGenericMethod ? OverStoredItems(call) : call;
+        }
+
+        // The Queryable method for an Enumerable one over the items of a list. ToList() and the like have none.
+        private static MethodCallExpression OverStoredItems(MethodCallExpression call)
+        {
+            var source = call.Arguments[0] switch
+            {
+                MaterializeCollectionNavigationExpression list => StoredItems(list),
+                MethodCallExpression inner when inner.Method.DeclaringType == typeof(Queryable) => inner,
+                _ => null
+            };
+
+            if (source is null)
+            {
+                return call;
+            }
+
+            var types = call.Method.GetGenericArguments();
+            var parameters = call.Method.GetParameters().Skip(1).Select(p => p.ParameterType).ToList();
+            var method = typeof(Queryable).GetMethods()
+                .Where(m => m.Name == call.Method.Name && m.IsGenericMethodDefinition && m.GetGenericArguments().Length == types.Length)
+                .Select(m => m.MakeGenericMethod(types))
+                .SingleOrDefault(m => m.GetParameters().Skip(1).Select(p => WithoutQuote(p.ParameterType)).SequenceEqual(parameters));
+
+            return method is null || !method.GetParameters()[0].ParameterType.IsAssignableFrom(source.Type)
+                ? call
+                : Expression.Call(
+                    method, call.Arguments.Skip(1).Select(argument => argument is LambdaExpression ? Expression.Quote(argument) : argument).Prepend(source));
+        }
+
+        private static Type WithoutQuote(Type type)
+            => type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Expression<>) ? type.GetGenericArguments()[0] : type;
+
+        private static Type GetItemType(MaterializeCollectionNavigationExpression list)
+            => list.Navigation.TargetEntityType.ClrType;
+
+        // Without the Select that includes what the items own.
+        private static Expression StoredItems(MaterializeCollectionNavigationExpression list)
+            => list.Subquery is MethodCallExpression select
+               && IsMethod(select, QueryableMethods.Select)
+               && select.Arguments[1].UnwrapLambdaFromQuote() is var selector
+               && RemoveIncludes(selector.Body) == selector.Parameters[0]
+                ? select.Arguments[0]
+                : list.Subquery;
     }
 
     private static Expression? RemoveIncludes(Expression? entity)
