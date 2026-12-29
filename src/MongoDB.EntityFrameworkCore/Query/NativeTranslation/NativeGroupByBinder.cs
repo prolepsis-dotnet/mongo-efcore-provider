@@ -95,6 +95,8 @@ internal static partial class NativeGroupByBinder
 
         select.PendingGroupKey = parts;
         select.PendingGroupKeySelector = keySelector;
+        // The driver would compare the stored documents of the objects.
+        select.HasDistinctOfOwnedValues |= parts.Exists(part => IsKeyObject(part, out _));
         return true;
     }
 
@@ -103,6 +105,12 @@ internal static partial class NativeGroupByBinder
     {
         if (IsKeyConstruction(node, out var members))
             return members.All(m => TryBindKeyParts(m.Value, name is null ? m.MemberName : name + "." + m.MemberName, translator, parts));
+
+        if (translator.TryTranslateObject(node, out var keyObject))
+        {
+            parts.Add(new MongoGroupingKeyPart(name, keyObject, ThrowsOnNull: translator.MayReadAnUnmatchedJoinSide(node)));
+            return true;
+        }
 
         if (!TryBindKeyPartValue(node, translator, out var value, out var throwsOnNull))
             return false;
@@ -405,6 +413,10 @@ internal static partial class NativeGroupByBinder
 
         if (TryResolveKeyAccess(MongoExpressionTranslator.Unwrap(value), scope, out var keyPath, out var keySource))
         {
+            // An object of the key has the form in which it is compared, from which none is made.
+            if (HoldsKeyObject(keyPath, scope))
+                return false;
+
             // Only a read of the throwing part itself can throw; a construction's members can't.
             if (IsKeyConstruction(keySource, out _))
             {
@@ -413,7 +425,7 @@ internal static partial class NativeGroupByBinder
             }
             else
             {
-                throwsOnNull = FindKeyPart(keyPath, scope) is { ThrowsOnNull: true };
+                throwsOnNull = FindKeyPart(keyPath, scope) is { ThrowsOnNull: true } || ReadsValueOfOptionalKeyObject(keyPath, keySource.Type, scope);
             }
 
             result = ReadKeyMember(mongoQ.Select, keyPath, keySource, scope);

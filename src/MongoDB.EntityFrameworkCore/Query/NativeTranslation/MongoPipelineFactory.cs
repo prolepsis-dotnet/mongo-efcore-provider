@@ -525,7 +525,7 @@ internal sealed class MongoPipelineFactory
                     owner = owner[name].AsBsonDocument;
                 }
 
-                owner.Add(names[^1], RenderCompositeKeyPart(part.FieldRef, placeholders));
+                owner.Add(names[^1], TryRenderKeyObject(part) ?? RenderCompositeKeyPart(part.FieldRef, placeholders));
                 if (part.MarksMissing)
                 {
                     // `$type` answers "missing" only for MISSING (an explicit null is "null"); see MarksMissing.
@@ -541,7 +541,7 @@ internal sealed class MongoPipelineFactory
         {
             // A constant/parameter key part is $literal-wrapped: a "$"-prefixed string as _id (or an _id sub-field)
             // would otherwise be read as a field path and silently group by that field.
-            id = MongoAggregationExpressionRenderer.RenderBranch(grouping.Key[0].FieldRef, placeholders);
+            id = TryRenderKeyObject(grouping.Key[0]) ?? MongoAggregationExpressionRenderer.RenderBranch(grouping.Key[0].FieldRef, placeholders);
         }
 
         var group = new BsonDocument { { "_id", id } };
@@ -556,6 +556,13 @@ internal sealed class MongoPipelineFactory
 
         return new BsonDocument("$group", group);
     }
+
+    // A whole object in the key, by its mapped members, or null if it isn't there.
+    private static BsonDocument? TryRenderKeyObject(MongoGroupingKeyPart part)
+        => part.FieldRef is MongoElementRefExpression { OwnedValue: { } value, Path: var path }
+            ? MongoAggregationExpressionRenderer.TryRenderOwnedContents(value, path)
+              ?? throw new NativeTranslationNotSupportedException("The members of an object in the key can't be compared.")
+            : null;
 
     // A composite _id omits a sub-key whose value is missing, so later reads of "_id.<Name>" (HAVING, flatten $project, projection
     // ternaries) would see missing, not null: $eq: [missing, null] is false and a missing and a null part would form two groups

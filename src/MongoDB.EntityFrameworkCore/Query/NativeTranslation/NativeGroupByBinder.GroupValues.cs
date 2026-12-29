@@ -52,13 +52,101 @@ internal static partial class NativeGroupByBinder
             return true;
         }
 
-        if (!TryResolveKeyAccess(owner, scope, out var ownerPath, out var ownerSource)
-            || !TryGetConstructedMember(ownerSource, member.Member.Name, member.Type, out var partName, out source))
+        if (!TryResolveKeyAccess(owner, scope, out var ownerPath, out var ownerSource))
+            return false;
+
+        if (TryGetKeyObject(ownerPath, scope) is { } keyObject)
+        {
+            if (GetElementNameOfMember(keyObject, member) is not { } elementName)
+                return false;
+
+            path = ownerPath + "." + elementName;
+            source = Expression.MakeMemberAccess(ownerSource, member.Member);
+            return true;
+        }
+
+        if (!TryGetConstructedMember(ownerSource, member.Member.Name, member.Type, out var partName, out source))
             return false;
 
         path = ownerPath + "." + partName;
         return true;
     }
+
+    // A key part that is a whole owned object or complex value (`GroupBy(o => o.Address)`). It is grouped by its contents, in the form of
+    // MongoAggregationExpressionRenderer.TryRenderOwnedContents: a document with an element for each mapped member, or null if there is no object.
+    private static bool IsKeyObject(MongoGroupingKeyPart part, [NotNullWhen(true)] out ITypeBase? type)
+        => (type = part.FieldRef is MongoElementRefExpression { OwnedValue: { IsCollection: false } value } ? value.EntityType : null) is not null;
+
+    private static string PathOf(MongoGroupingKeyPart part)
+        => part.Name is null ? GroupIdFieldName : GroupIdFieldName + "." + part.Name;
+
+    // The type of the object of the key that is at `path`, which can be inside another one.
+    private static ITypeBase? TryGetKeyObject(string path, GroupBindingScope scope)
+    {
+        foreach (var part in scope.KeyParts)
+        {
+            if (!IsKeyObject(part, out var type))
+                continue;
+
+            var partPath = PathOf(part);
+            if (path == partPath)
+                return type;
+
+            if (!path.StartsWith(partPath + ".", StringComparison.Ordinal))
+                continue;
+
+            foreach (var name in path[(partPath.Length + 1)..].Split('.'))
+            {
+                type = type is null ? null : ObjectsOf(type).FirstOrDefault(o => o.ElementName == name).Type;
+            }
+
+            return type;
+        }
+
+        return null;
+    }
+
+    private static bool HoldsKeyObject(string path, GroupBindingScope scope)
+        => TryGetKeyObject(path, scope) is not null
+           || scope.KeyParts.Any(part => IsKeyObject(part, out _) && PathOf(part).StartsWith(path + ".", StringComparison.Ordinal));
+
+    // The single objects that are stored inside an object.
+    private static IEnumerable<(string Name, string? ElementName, ITypeBase Type)> ObjectsOf(ITypeBase type)
+        => type.GetComplexProperties().Where(p => !p.IsCollection).Select(p => (p.Name, (string?)p.GetElementName(), (ITypeBase)p.ComplexType))
+            .Concat(
+                type is IEntityType entityType
+                    ? entityType.GetNavigations().Where(n => n.IsEmbedded() && !n.IsCollection)
+                        .Select(n => (n.Name, n.TargetEntityType.GetContainingElementName(), (ITypeBase)n.TargetEntityType))
+                    : []);
+
+    private static string? GetElementNameOfMember(ITypeBase type, MemberExpression member)
+        => type.FindProperty(member.Member.Name) is { } property
+            ? !property.IsPrimitiveCollection && !property.IsCompositeKeyPart() && property.ClrType == member.Type ? property.GetElementName() : null
+            : ObjectsOf(type).FirstOrDefault(o => o.Name == member.Member.Name).ElementName;
+
+    // Whether `path` reads a value that can't be null of an object of the key that may be missing: there is no value then, which isn't a 0.
+    private static bool ReadsValueOfOptionalKeyObject(string path, Type type, GroupBindingScope scope)
+        => IsNonNullableValueType(type)
+           && path.LastIndexOf('.') is > 0 and var end
+           && TryGetKeyObject(path[..end], scope) is { } keyObject
+           && (IsOptional(keyObject)
+               || scope.KeyParts.Any(p => p.ThrowsOnNull && IsKeyObject(p, out _) && (path[..end] + ".").StartsWith(PathOf(p) + ".", StringComparison.Ordinal)));
+
+    // Whether an object, or one that it is stored in, may be missing.
+    private static bool IsOptional(ITypeBase type)
+        => type switch
+        {
+            IComplexType { ComplexProperty: var property } => property.IsNullable || IsOptional(property.DeclaringType),
+            IEntityType entityType when entityType.FindOwnership() is { IsUnique: true } ownership
+                => !ownership.IsRequiredDependent || IsOptional(ownership.PrincipalEntityType),
+            _ => false
+        };
+
+    // The property of an object of the key whose value is at `path`.
+    private static IProperty? TryGetKeyObjectProperty(string path, GroupBindingScope scope)
+        => path.LastIndexOf('.') is > 0 and var end && TryGetKeyObject(path[..end], scope) is { } type
+            ? type.GetProperties().FirstOrDefault(p => p.GetElementName() == path[(end + 1)..])
+            : null;
 
     /// <summary>
     /// The value a construction gives its member <paramref name="name"/>, and the name of its key part. A constructor argument belongs to the property that is
@@ -124,6 +212,11 @@ internal static partial class NativeGroupByBinder
     /// </summary>
     private static MongoElementRefExpression ReadKeyPart(string path, Type type, GroupBindingScope scope, bool throwsOnNull = false)
     {
+        // Missing if there is no object.
+        if (TryGetKeyObjectProperty(path, scope) is { } property)
+            return new MongoElementRefExpression(
+                path, type, nullSafe: true, valueProperty: property, throwsOnNull: throwsOnNull && ReadsValueOfOptionalKeyObject(path, type, scope));
+
         var part = FindKeyPart(path, scope);
         return new MongoElementRefExpression(
             path, type, valueProperty: part is null ? null : ValuePropertyOf(part.FieldRef, type), throwsOnNull: throwsOnNull && part is { ThrowsOnNull: true },
@@ -131,7 +224,7 @@ internal static partial class NativeGroupByBinder
     }
 
     private static MongoGroupingKeyPart? FindKeyPart(string path, GroupBindingScope scope)
-        => scope.KeyParts.FirstOrDefault(p => path == (p.Name is null ? GroupIdFieldName : GroupIdFieldName + "." + p.Name));
+        => scope.KeyParts.FirstOrDefault(p => path == PathOf(p));
 
     /// <summary>The property whose stored value <paramref name="value"/> passes on unchanged, if it reads as <paramref name="type"/>.</summary>
     internal static Microsoft.EntityFrameworkCore.Metadata.IProperty? ValuePropertyOf(MongoExpression value, Type type)
@@ -171,15 +264,20 @@ internal static partial class NativeGroupByBinder
     // A constructed key is never null.
     private static ConstantExpression? TryFoldKeyNullCheck(BinaryExpression node, GroupBindingScope scope)
     {
-        if (node.NodeType is not (ExpressionType.Equal or ExpressionType.NotEqual))
-            return null;
-
-        var other = IsNull(node.Left) ? node.Right : IsNull(node.Right) ? node.Left : null;
-        return other is not null
+        return TryGetNullCheckOperand(node, out var other)
                && TryResolveKeyAccess(MongoExpressionTranslator.Unwrap(other), scope, out _, out var source)
                && source is NewExpression or MemberInitExpression
             ? Expression.Constant(node.NodeType == ExpressionType.NotEqual)
             : null;
+    }
+
+    private static bool TryGetNullCheckOperand(BinaryExpression node, [NotNullWhen(true)] out Expression? operand)
+    {
+        operand = node.NodeType is not (ExpressionType.Equal or ExpressionType.NotEqual) ? null
+            : IsNull(node.Left) ? node.Right
+            : IsNull(node.Right) ? node.Left
+            : null;
+        return operand is not null;
 
         static bool IsNull(Expression side) => MongoExpressionTranslator.Unwrap(side) is ConstantExpression { Value: null };
     }
@@ -211,9 +309,14 @@ internal static partial class NativeGroupByBinder
         }
 
         protected override Expression VisitMember(MemberExpression node)
-            => TryResolveKeyAccess(node, scope, out var path, out var source) && !IsKeyConstruction(source, out _) && source is not NewExpression { Arguments.Count: 0 }
-                ? ReadKey(path, node.Type)
-                : base.VisitMember(node);
+        {
+            if (!TryResolveKeyAccess(node, scope, out var path, out var source) || IsKeyConstruction(source, out _) || source is NewExpression { Arguments.Count: 0 })
+                return base.VisitMember(node);
+
+            // Only a comparison with null reads a whole object (VisitBinary).
+            _failed |= HoldsKeyObject(path, scope);
+            return ReadKey(path, node.Type);
+        }
 
         // The rows with a null key are still read when the key is, which throws for them.
         private MongoGroupValueExpression ReadKey(string path, Type type)
@@ -237,7 +340,21 @@ internal static partial class NativeGroupByBinder
         }
 
         protected override Expression VisitBinary(BinaryExpression node)
-            => TryFoldKeyNullCheck(node, scope) ?? base.VisitBinary(node);
+            => TryFoldKeyNullCheck(node, scope) ?? TryReadKeyObjectNullCheck(node) ?? base.VisitBinary(node);
+
+        // `g.Key == null`, or an object inside the key.
+        private BinaryExpression? TryReadKeyObjectNullCheck(BinaryExpression node)
+        {
+            if (!TryGetNullCheckOperand(node, out var operand)
+                || !TryResolveKeyAccess(MongoExpressionTranslator.Unwrap(operand), scope, out var path, out _)
+                || TryGetKeyObject(path, scope) is null)
+                return null;
+
+            // Whether there is a value doesn't depend on its type, and the translator knows no value of this one.
+            return Expression.MakeBinary(
+                node.NodeType, new MongoGroupValueExpression(new MongoElementRefExpression(path, typeof(string), nullSafe: true), typeof(string)),
+                Expression.Constant(null, typeof(string)));
+        }
 
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
