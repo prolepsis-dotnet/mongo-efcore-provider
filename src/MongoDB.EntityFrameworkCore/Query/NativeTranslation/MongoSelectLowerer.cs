@@ -210,11 +210,14 @@ internal sealed class MongoSelectLowerer
     }
 
     // A SelectMany, if there is one: each unwind where it was written, among the operators over the unwound rows. The caller appends what shapes the
-    // result. `wholeElementPath` is the element that the result is, if this is the operand of a MongoConcatOp: its rows need the element's position too.
+    // result. For the operand of a MongoConcatOp, `wholeElementPath` is the element that the result is, and `keptArrays` the arrays that are read after it:
+    // its rows need the element's position and the copies too.
     private static void AppendUnwindStages(
-        MongoQueryExpression query, List<MongoPipelineStage> stages, SyntheticSortFieldAllocator sortFields, string? wholeElementPath = null)
+        MongoQueryExpression query, List<MongoPipelineStage> stages, SyntheticSortFieldAllocator sortFields, string? wholeElementPath = null,
+        IEnumerable<string>? keptArrays = null)
     {
         wholeElementPath ??= query.Select.WholeElementSource?.InnerScopePath;
+        var kept = query.Select.UnwindSources.Where(s => s.KeepsArray).Select(s => s.InnerScopePath).Concat(keptArrays ?? []).ToHashSet();
         var ops = new List<MongoSelectOp>();
         foreach (var op in query.Select.UnwindOps)
         {
@@ -225,7 +228,7 @@ internal sealed class MongoSelectLowerer
 
                 var operandStages = new List<MongoPipelineStage>();
                 AppendSelectOpStages(operand.Select.PipelineOps, operandStages, sortFields);
-                AppendUnwindStages(operand, operandStages, sortFields, wholeElementPath);
+                AppendUnwindStages(operand, operandStages, sortFields, wholeElementPath, kept);
                 stages.Add(new MongoUnionWithStage(operandStages, operand.CollectionExpression.CollectionName, dedup: false));
                 continue;
             }
@@ -241,6 +244,16 @@ internal sealed class MongoSelectLowerer
 
             if (source.Kind == MongoUnwindSourceKind.Owned)
             {
+                if (kept.Contains(source.InnerScopePath))
+                {
+                    stages.Add(new MongoAddFieldsStage(
+                    [
+                        new MongoProjection(
+                            MongoUnwindSource.KeptArraysField + "." + source.InnerScopePath,
+                            new MongoElementRefExpression(source.InnerScopePath, typeof(object)))
+                    ]));
+                }
+
                 stages.Add(new MongoUnwindFieldStage(
                     source.InnerScopePath,
                     includeArrayIndex: source.InnerScopePath == wholeElementPath ? MongoReplaceRootStage.OrdinalField : null));
@@ -829,7 +842,7 @@ internal sealed class MongoSelectLowerer
     //
     // Walks GetDerivedTypesInclusive(): TPH derived types share the top-level namespace, but a base type's
     // Get*() methods omit derived members, so a derived element could be clobbered by $set and removed by $unset.
-    private static void AddTopLevelElementNames(IEntityType entityType, HashSet<string> names)
+    internal static void AddTopLevelElementNames(IEntityType entityType, HashSet<string> names)
     {
         foreach (var type in entityType.GetDerivedTypesInclusive())
         {

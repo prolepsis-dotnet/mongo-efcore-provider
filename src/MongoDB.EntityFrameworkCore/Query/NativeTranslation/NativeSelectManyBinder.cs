@@ -70,10 +70,11 @@ internal static class NativeSelectManyBinder
         if (navigation.TargetEntityType.GetContainingElementName() is not { } unwindPath)
             return false;
 
-        if (!TryBuildOwnedInnerFilter(userPredicates, navigation.TargetEntityType, unwindPath, outerParam, outerEntityType, out var filter))
+        var source = MongoUnwindSource.Owned(unwindPath, navigation.TargetEntityType);
+        if (!TryBuildOwnedInnerFilter(userPredicates, source, outerParam, outerEntityType, out var filter))
             return false;
 
-        unwind = MongoUnwindSource.Owned(unwindPath, navigation.TargetEntityType);
+        unwind = source;
         unwind.Filter = filter;
         return true;
     }
@@ -553,24 +554,40 @@ internal static class NativeSelectManyBinder
     }
 
     /// <summary>
-    /// Translates the peeled owned-element predicates and ANDs them into <paramref name="filter"/>: inner-only layers are prefixed with <paramref name="unwindPath"/>;
-    /// layers referencing the outer parameter (<c>i.Name == o.Name</c>) use the two-scope translator (by parameter identity, rendered as <c>$expr</c>). A null filter
+    /// Translates the peeled owned-element predicates and ANDs them into <paramref name="filter"/>: inner-only layers are prefixed with the path of
+    /// <paramref name="source"/>; layers referencing the outer parameter (<c>i.Name == o.Name</c>) use the two-scope translator (by parameter identity, rendered as
+    /// <c>$expr</c>), with a third scope for the array itself (<c>o.Items.Count</c>), because the filter runs after the <c>$unwind</c>. A null filter
     /// when there are no predicates. A decline hard-fails in every mode: a correlated owned <c>SelectMany</c> has no driver-LINQ oracle.
     /// </summary>
     private static bool TryBuildOwnedInnerFilter(
-        IReadOnlyList<LambdaExpression> userPredicates, IEntityType innerEntityType, string unwindPath,
+        IReadOnlyList<LambdaExpression> userPredicates, MongoUnwindSource source,
         ParameterExpression outerParam, IEntityType outerEntityType, out MongoExpression? filter)
     {
         filter = null;
         if (userPredicates.Count == 0)
             return true;
 
+        var (innerEntityType, unwindPath) = (source.InnerEntityType, source.InnerScopePath);
         var innerTranslator = new MongoExpressionTranslator(innerEntityType);
+        var outer = new MongoExpressionTranslator.JoinedScope(outerParam, outerEntityType, Path: null, MayBeMissing: false);
         foreach (var userPredicate in userPredicates)
         {
-            if (userPredicate.Parameters.Count != 1
-                || !TryTranslateScopedFilterLayer(
-                    userPredicate.Body, innerTranslator, innerEntityType, unwindPath, outerParam, outerEntityType, out var conjunct))
+            var body = userPredicate.Body;
+            MongoExpressionTranslator.JoinedScope? keptArrays = null;
+            if (userPredicate.Parameters is not [var element]
+                || !NativeJoinScopeTranslator.TryReadKeptArrays([source], outer, ref body, ref keptArrays))
+                return false;
+
+            MongoExpression? conjunct;
+            if (keptArrays is { } kept)
+            {
+                var translator = new MongoExpressionTranslator(
+                    [outer, new MongoExpressionTranslator.JoinedScope(element, innerEntityType, unwindPath, MayBeMissing: false), kept]);
+                if (!translator.TryTranslate(body, out conjunct))
+                    return false;
+            }
+            else if (!TryTranslateScopedFilterLayer(
+                         body, innerTranslator, innerEntityType, unwindPath, outerParam, outerEntityType, out conjunct))
                 return false;
 
             filter = filter == null

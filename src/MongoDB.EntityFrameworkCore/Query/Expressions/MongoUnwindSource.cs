@@ -72,8 +72,17 @@ internal sealed class MongoUnwindSource
     /// <summary>Whether a row is kept when nothing matches, so that the document can be missing from it.</summary>
     public bool MayBeMissing => Lookup is { PreserveNullAndEmptyArrays: true };
 
+    /// <summary>The field of a row that holds the arrays that are read again after their <c>$unwind</c>, each under its own name (<see cref="KeepsArray"/>).</summary>
+    internal const string KeptArraysField = "__mongoef_unwound";
+
     /// <summary>
-    /// The navigation whose array the <c>$unwind</c> replaces with one of its elements. The array itself can't be read from a row any more.
+    /// Whether something reads the whole array of an owned collection after its <c>$unwind</c> (<c>o.Items.Count</c>). The lowerer then copies it to
+    /// <see cref="KeptArraysField"/> first.
+    /// </summary>
+    public bool KeepsArray { get; set; }
+
+    /// <summary>
+    /// The navigation whose array the <c>$unwind</c> replaces with one of its elements. The array itself can't be read from its own place in a row any more.
     /// </summary>
     public string? UnwoundNavigationName
         => Kind == MongoUnwindSourceKind.Owned ? InnerEntityType.FindOwnership()?.PrincipalToDependent?.Name : null;

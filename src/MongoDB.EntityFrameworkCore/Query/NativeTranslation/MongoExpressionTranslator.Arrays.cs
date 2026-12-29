@@ -1033,29 +1033,23 @@ internal sealed partial class MongoExpressionTranslator
         if (element.RowScopes is { } rowScopes)
             return new MongoExpressionTranslator(rowScopes) { ReadsMissingAsNull = true, SelfParam = null };
 
-        ParameterExpression? outerParam = null;
-        IEntityType? outerEntityType = null;
-        if (ReferencesEnclosingScope(lambda.Body, lambda.Parameters[0], out var freeParam))
+        IReadOnlyList<JoinedScope>? outerScopes = null;
+        if (ReferencesEnclosingScope(lambda.Body, lambda.Parameters[0], out var freeParams)
+            && (!TryGetEnclosingScopes(freeParams, out outerScopes) || DistinctAliasScope is not null || ProjectedAliasScope is not null))
         {
-            outerParam = SelfParam ?? _outerParam;
-            outerEntityType = SelfParam is not null ? _scopeType as IEntityType : _outerEntityType;
-            if (IsElementScope || outerParam is null || outerEntityType is null || !ReferenceEquals(freeParam, outerParam)
-                || DistinctAliasScope is not null || ProjectedAliasScope is not null)
-            {
-                return null;
-            }
+            return null;
         }
 
         var scopeType = element.StructuralType ?? _scopeType;
         var elementParam = element.StructuralType is null ? lambda.Parameters[0] : null;
         var elementValue = element.StructuralType is null ? new MongoCurrentElementExpression(element) : null;
         var ownedElementParam = element.StructuralType is IEntityType ? lambda.Parameters[0] : null;
-        return outerParam is null
+        return outerScopes is null
             ? new MongoExpressionTranslator(scopeType)
             {
                 ReadsMissingAsNull = true, ElementParam = ownedElementParam, ElementValueParam = elementParam, ElementValue = elementValue
             }
-            : new MongoExpressionTranslator(scopeType, outerParam, outerEntityType!, innerPrefix: null)
+            : new MongoExpressionTranslator(scopeType, outerScopes)
             {
                 ReadsMissingAsNull = true, ElementParam = ownedElementParam, ElementValueParam = elementParam, ElementValue = elementValue
             };

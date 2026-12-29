@@ -220,8 +220,16 @@ Scope, joins, grouping:
 - **What follows a `SelectMany` runs over the unwound rows (#284)**: `MongoSelectDefinition.UnwindOps` holds each unwind (`MongoUnwindOp`) and the
   operators after it, in the order written, and `ActiveOps` records there while `IsUnwindTerminalOnly`. The rows are resolved like a joined row
   (`NativeJoinScopeTranslator.TryGetRowScope`, `TryRewriteJoined`): the owner, then one scope for each source.
-  - After `{ $unwind: "$Items" }` the owner's `Items` is ONE element. A read of the collection off the owner (`o.Items.Count`) must decline
-    (`ReadsUnwoundCollection`); the pipeline would fail on the server, or read null. A new arm that translates an owner-scope expression must ask it.
+  - After `{ $unwind: "$Items" }` the owner's `Items` is ONE element. A read of the collection off the owner (`o.Items.Count`) reads a copy of the array,
+    which a `$set` before the `$unwind` puts in `__mongoef_unwound` (`TryReadKeptArrays`, `MongoUnwindSource.KeepsArray`): one more scope of the row, so it is translated like
+    any other document. The array's own place would fail on the server, or read null, so a new arm that translates an owner-scope expression must use
+    `TryRewriteJoined` or ask `ReadsUnwoundCollection`. Not for a referenced collection, nor through a cast of the owner.
+    - The copy is made only if something reads it: every row holds the whole array.
+    - The operand of a `MongoConcatOp` makes the copies that are read after it (`AppendUnwindStages`).
+  - A condition on the elements of an array can read every document of a joined row (`o.Items.Any(x => x.Price > i.Price)`, also over a plain join), but not one
+    that a left join can leave out (`TryGetEnclosingScopes`). Each has a path of its own (`MongoOuterFieldExpression`), so whatever resolves a member must prefix it
+    with that of `FindJoinedScope` or `FindOuterScope`: without it the root's field of that name is read, without an error. Refused in the list of a group, whose
+    rows are not the root of the document.
   - A join from the rows (`join p in products on i.ProductId equals p.Id`, or a navigation of a referenced element) is one more source
     (`MongoUnwindSource.Join`, `TryTranslateJoinFromUnwoundRows`), not a `JoinInfo`: its `$lookup` reads its key from inside the unwound element, so the
     lowerer emits it in its place among `UnwindOps` and leaves it out of the `$lookup`s before them. The fallback must not see that `$lookup`: the
@@ -663,7 +671,8 @@ Scope, joins, grouping:
   sorting, paging, `First`/`Single`/`Last`, scalar aggregates, `Contains`, `Distinct` and further set ops. An alias's rows come from every
   operand, so check all of them (`Operands`): each must be a property stored alike, which then serializes the other side of a comparison, or a
   default-serialized value of a type `BsonValue.Create` maps. A value that some operand can store as null behind a non-nullable type declines,
-  because a filter would silently drop or keep the row that reading must throw for (`HasValueInEveryRow`). A member of an object that an
+  because a filter would silently drop or keep the row that reading must throw for (`HasValueInEveryRow`). A value of a reference has one on the
+  branch where a test of that reference proves it is there (`x.Ref == null ? 0 : x.Ref.Num`), not where its key is tested. A member of an object that an
   operand constructs, or of its whole key (`x.N.Value`), is looked up by its path (`ProjectionOf`). EF rejects a second `Select`.
 - **After a `Select` on a set op of whole entities** (`a.Concat(b).Select(x => x.Rank)`, `IsProjectionOfSetOpOutput`) the rows are documents until the final
   `$project`, as without a set op: the `$limit` of `First`/`Single` and the `$match` of `Contains` go to `TrailingOps`, and `Sum`/`Max` reduce the projected value.
@@ -1226,7 +1235,10 @@ Shapers and projections:
     ahead of its `Select` after navigation expansion (`OwnedDistinctRewriter`): `DistinctBy(s).Where(p of s).Select(f of s)`. `MongoDistinctOp.By` groups by the values
     that `s` reads and keeps the first document of each group, so whatever follows is an operator over an ordinary entity query and needs no arm of its own.
     - Every operator with a lambda over the rows must be composed with `s` or refused there (`VisitMethodCall`). One left on top of the `Select` finds the members of
-      the rows by name in the entity below it, and answers with other values. `GroupBy`, joins and `SelectMany` are refused.
+      the rows by name in the entity below it, and answers with other values. Joins and `SelectMany` are refused.
+    - `GroupBy` groups the documents by the key composed with `s`, and `GroupReader` composes the lambdas that read elements of `g` (`g.Max(r => r.City)`) in the operators over
+      the groups. An element selector of `s` in its place gives wrong rows: navigation expansion applies those, so `TranslateGroupBy` ignores one that is still there.
+      What it can't compose is refused in every mode. After a `Concat` of `Select`s, what it composes but the binder declines can still fall back.
     - `A.Select(s).Concat(B.Select(s))` with the same `s` is `A.Concat(B).Select(s)`, and `Union` has a `DistinctBy(s)` in between. Other selectors, `Intersect`
       and `Except` stay as they are written, and decline: `HoldsAnEntity`, `HasArrayProjectionLeaf`.
     - The elements of two `SelectMany`s over the same owned list are combined while the rows are still unwound documents, all of one form: a `MongoConcatOp` among
