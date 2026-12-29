@@ -23,7 +23,7 @@ using MongoDB.EntityFrameworkCore.Infrastructure;
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary><c>GroupBy</c> over the rows of a derived type reads the members that the type itself declares (#511). LINQ to objects gives the expected rows.</summary>
-public class GroupByDerivedMembersTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
+public class GroupByAfterOfTypeTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
     private static readonly Dictionary<string, Func<IQueryable<Dog>, object>> Queries = new()
     {
