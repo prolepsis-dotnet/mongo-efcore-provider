@@ -181,7 +181,7 @@ internal sealed class MongoPipelineFactory
             else if (stage is MongoSetDifferenceStage setDiff)
                 template.AddRange(RenderSetDifference(setDiff, renderer, placeholders).Select(StageSlot.Rendered));
             else if (stage is MongoVectorSearchStage vectorSearch)
-                template.Add(StageSlot.Deferred(CreateVectorSearchBuilder(vectorSearch.Search, renderer, placeholders)));
+                template.Add(StageSlot.Deferred(CreateVectorSearchBuilder(vectorSearch.Search, placeholders)));
             else if (stage is MongoUnwindStage { ClientFiltered: true })
                 continue;
             else if (stage is MongoUnwindStage { AtMostOneMatch: true } singleMatch)
@@ -294,12 +294,11 @@ internal sealed class MongoPipelineFactory
     /// </remarks>
     private static Func<MongoNativeBuildContext, BsonDocument> CreateVectorSearchBuilder(
         MongoVectorSearch search,
-        MongoQueryLanguageRenderer renderer,
         PlaceholderTable placeholders)
     {
         var preFilterTemplate = search.PreFilter is null
             ? null
-            : (BsonDocument)renderer.Render(search.PreFilter, placeholders);
+            : (BsonDocument)new MongoQueryLanguageRenderer { IsVectorSearchFilter = true }.Render(search.PreFilter, placeholders);
 
         return context =>
         {
@@ -1047,7 +1046,12 @@ internal sealed class MongoPipelineFactory
     {
         // Test for sentinel BEFORE recursing — a sentinel is a one-element BsonDocument.
         if (PlaceholderTable.TryGetPlaceholderIndex(value, out var index))
-            return SerializeParameter(index, parameterValues);
+        {
+            var parameterValue = SerializeParameter(index, parameterValues);
+            return _placeholders.Entries[index].ArrayEquality is { } comparison
+                ? MongoQueryLanguageRenderer.ArrayEqualityOperators(comparison, parameterValue)
+                : parameterValue;
+        }
 
         return value switch
         {
