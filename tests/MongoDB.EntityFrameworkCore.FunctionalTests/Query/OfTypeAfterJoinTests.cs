@@ -26,8 +26,8 @@ using MongoDB.EntityFrameworkCore.Infrastructure;
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
-/// <c>OfType</c> over the rows of a join, and what follows it. For the entity that the query started with, each query gives what it gives over objects, or
-/// is refused. For the joined entity it is always refused.
+/// <c>OfType</c> over the rows of a join, and what follows it. For the entity that the query started with, it is moved ahead of the join, unless the rows are
+/// paged in between, and each query gives what it gives over objects, or is refused. For the joined entity it is always refused.
 /// </summary>
 public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClassFixture<OfTypeAfterJoinTests.Fixture>
 {
@@ -37,7 +37,65 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
         ["outer"] = s => s.Animals.Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a),
         ["outer, paged"] = s => s.Animals.Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a).OrderBy(a => a.Id).Take(3),
         ["outer of two, paged"] = s => s.Animals.Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a)
-            .Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a).OrderBy(a => a.Id).Take(3)
+            .Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a).OrderBy(a => a.Id).Take(3),
+        ["outer of two"] = s => s.Animals.Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a)
+            .Join(s.Visits, a => a.Id, v => v.AnimalId, (a, v) => a),
+        ["outer, repeated"] = s => s.Animals.Join(s.Visits, a => a.Id, v => v.AnimalId, (a, v) => a),
+        ["outer, filtered"] = s => s.Animals.Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a).Where(a => a.Id != 4),
+        ["outer, sorted"] = s => s.Animals.Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a).OrderBy(a => a.Name).ThenByDescending(a => a.Id),
+        ["paged, outer"] = s => s.Animals.OrderBy(a => a.Id).Take(4).Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a)
+    };
+
+    private static readonly Dictionary<string, Func<Source, object?>> Shapes = new()
+    {
+        ["paged ahead of the join, All"] = s => s.Animals.OrderBy(a => a.Id).Take(3).Join(s.Visits, a => a.Id, v => v.AnimalId, (a, v) => a).All(a => a.Id < 3),
+        ["paged after the join, All"] = s => s.Animals.Join(s.Visits, a => a.Id, v => v.AnimalId, (a, v) => a).OrderBy(a => a.Id).Take(3).All(a => a.Id < 3),
+        ["paged ahead of the join and after it, All"] = s => s.Animals.OrderBy(a => a.Id).Take(3).Join(s.Visits, a => a.Id, v => v.AnimalId, (a, v) => a)
+            .OrderBy(a => a.Id).Take(3).All(a => a.Id < 3),
+        ["composite key"] = s => s.Animals.Join(s.Clinics, a => new { Id = a.ClinicId, a.Name }, c => new { c.Id, c.Name }, (a, c) => a)
+            .OfType<Dog>().Where(d => d.Id > 0).ToList().Select(d => d.Id).Order(),
+        ["filter tests the type"] = s => s.Animals.Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a).Where(a => a is Puppy)
+            .OfType<Dog>().Where(d => d.Id > 0).ToList().Select(d => d.Id).Order(),
+        ["filter casts"] = s => s.Animals.Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a).Where(a => a is Dog && ((Dog)a).Bark == "wau")
+            .OfType<Dog>().Where(d => d.Id > 0).ToList().Select(d => d.Id).Order(),
+        ["filter compares entities"] = s => s.Animals.Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a).Where(a => a != null)
+            .OfType<Dog>().Where(d => d.Id > 0).ToList().Select(d => d.Id).Order(),
+        ["derived type"] = s => s.Animals.Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a).OfType<Puppy>().Where(d => d.Weeks > 0).ToList().Select(d => d.Id),
+        ["same type"] = s => s.Animals.Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a).OfType<Animal>().Where(d => d.Id > 2).ToList().Select(d => d.Id).Order(),
+        ["two types"] = s => s.Animals.Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a).OfType<Dog>().OfType<Puppy>().Where(d => d.Id > 2).ToList().Select(d => d.Id),
+        ["type between joins"] = s => s.Animals.Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a).OfType<Dog>()
+            .Join(s.Visits, d => d.Id, v => v.AnimalId, (d, v) => d).Where(d => d.Bark == "wuff").ToList().Select(d => d.Id).Order(),
+        ["type between joins, joined entity"] = s => s.Animals.Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a).OfType<Dog>()
+            .Join(s.Visits, d => d.Id, v => v.AnimalId, (d, v) => v).Select(v => v.Id).ToList().Order(),
+        ["type after two joins and a filter"] = s => s.Animals.Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a).Where(a => a.Name != "Tom")
+            .Join(s.Visits, a => a.Id, v => v.AnimalId, (a, v) => a).OfType<Dog>().Where(d => d.Bark == "wuff").ToList().Select(d => d.Id).Order(),
+        ["filtered inner"] = s => s.Animals.Join(s.Clinics.Where(c => c.Name == "Rex"), a => a.ClinicId, c => c.Id, (a, c) => a)
+            .OfType<Dog>().Where(d => d.Id > 0).ToList().Select(d => d.Id).Order(),
+        ["typed inner"] = s => s.Animals.Join(s.Animals.OfType<Cat>(), a => a.ClinicId, c => c.ClinicId, (a, c) => a)
+            .OfType<Dog>().Where(d => d.Id > 2).ToList().Select(d => d.Id).Order(),
+        ["not tracked"] = s => s.Animals.Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a).AsNoTracking()
+            .OfType<Dog>().Where(d => d.Id > 0).ToList().Select(d => d.Id).Order(),
+        ["tagged"] = s => s.Animals.Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a).TagWith("t")
+            .OfType<Dog>().Where(d => d.Id > 0).ToList().Select(d => d.Id).Order(),
+        ["query syntax"] = s => (from a in s.Animals join c in s.Clinics on a.ClinicId equals c.Id select a)
+            .OfType<Dog>().Where(d => d.Id > 0).ToList().Select(d => d.Id).Order(),
+        ["query syntax, filtered"] = s => (from a in s.Animals join c in s.Clinics on a.ClinicId equals c.Id where a.Id != 4 select a)
+            .OfType<Dog>().Where(d => d.Id > 0).ToList().Select(d => d.Id).Order(),
+        ["query syntax, filtered by the joined"] = s => (from a in s.Animals join c in s.Clinics on a.ClinicId equals c.Id where c.Name == "Rex" select a)
+            .OfType<Dog>().Where(d => d.Id > 0).ToList().Select(d => d.Id).Order(),
+        ["both of a set operation"] = s => s.Animals.Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a).OfType<Dog>().Where(d => d.Id > 4)
+            .Union(s.Animals.Join(s.Visits, a => a.Id, v => v.AnimalId, (a, v) => a).OfType<Dog>().Where(d => d.Id < 5)).ToList().Select(d => d.Id).Order(),
+        ["over a set operation"] = s => s.Animals.Where(a => a.Id < 3).Concat(s.Animals.Where(a => a.Id > 3))
+            .Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a).OfType<Dog>().Select(d => d.Id).ToList().Order(),
+        ["over a set operation, filtered"] = s => s.Animals.Where(a => a.Id < 3).Concat(s.Animals.Where(a => a.Id > 3))
+            .Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a).OfType<Dog>().Where(d => d.Bark == "wuff").ToList().Select(d => d.Id).Order(),
+        ["over a Distinct"] = s => s.Animals.Distinct().Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a).OfType<Dog>().ToList().Select(d => d.Id).Order(),
+        ["group join"] = s => s.Animals.GroupJoin(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a).OfType<Dog>().Where(d => d.Id > 0).ToList().Select(d => d.Id).Order(),
+        ["left join in query syntax"] = s => (from a in s.Animals join c in s.Clinics on a.ClinicId equals c.Id into cs from c in cs.DefaultIfEmpty() select a)
+            .OfType<Dog>().Where(d => d.Id > 0).ToList().Select(d => d.Id).Order(),
+#if EF10 || EF11
+        ["left join"] = s => s.Animals.LeftJoin(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a).OfType<Dog>().Where(d => d.Id > 0).ToList().Select(d => d.Id).Order(),
+#endif
     };
 
     private static readonly Dictionary<string, Func<Source, IQueryable<Animal>>> JoinedRows = new()
@@ -48,6 +106,7 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
             .Join(s.Animals, a => a.ClinicId, b => b.ClinicId, (a, b) => b).OrderBy(b => b.Id).Take(3),
         ["inner, distinct"] = s => s.Clinics.Join(s.Animals, c => c.Id, a => a.ClinicId, (c, a) => a).Distinct(),
         ["reference"] = s => s.Visits.Select(v => v.Animal!),
+        ["reference, joined"] = s => s.Visits.Select(v => v.Animal!).Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a),
         ["reference, paged"] = s => s.Visits.OrderBy(v => v.Id).Take(3).Select(v => v.Animal!),
         ["reference, paged by it"] = s => s.Visits.OrderBy(v => v.Animal!.Id).ThenBy(v => v.Id).Take(3).Select(v => v.Animal!)
     };
@@ -105,7 +164,7 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
         ["Contains"] = q => q.Select(d => d.Name).Contains("Rex")
     };
 
-    // A reference of the dog is a join after the OfType: read by a Select it is translated, and by another operator it is refused in both modes, because
+    // After paging, a reference of the dog is a join after the OfType: read by a Select it is translated, and by another operator it is refused in both modes, because
     // the driver would find no rows.
     private static readonly string[] ReadsReferenceInOperator =
     [
@@ -117,6 +176,9 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
         => (rows, mode) switch
         {
             ("not joined, paged", _) => [],
+            // The value that Contains looks for can't be compared after a join, with or without an OfType.
+            (not ("outer, paged" or "outer of two, paged"), MongoQueryProvider.NativeOnly) => ["Contains"],
+            (not ("outer, paged" or "outer of two, paged"), _) => [],
             // Paging after two joins is not translated.
             ("outer of two, paged", MongoQueryProvider.Native) =>
             [
@@ -129,7 +191,7 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
             _ =>
             [
                 .. ReadsReferenceInOperator, "Count, filtered", "Where", "Select itself", "sorted", "sorted, First", "paged", "Include, sorted",
-                "Include, filtered", "Contains", .. rows == "outer, paged" ? ["Distinct"] : Array.Empty<string>()
+                "Include, filtered", "Contains", "Distinct"
             ]
         };
 
@@ -172,8 +234,66 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
             refused.Remove("reference grouped");
         }
 
-        Assert.Equal(Refused(rows, mode).Order(), refused.Order());
+        Assert.Equal(string.Join(", ", Refused(rows, mode).Order()), string.Join(", ", refused.Order()));
     }
+
+    public static IEnumerable<object[]> ShapeCases
+        => from shape in Shapes.Keys
+           from filters in new[] { false, true }
+           from mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native }
+           where !(filters && shape == "composite key") // Not translated for an entity with a query filter, with or without an OfType.
+           select new object[] { shape, filters, mode };
+
+    [Theory]
+    [MemberData(nameof(ShapeCases))]
+    public void Gives_the_rows_of_each_shape(string shape, bool filters, MongoQueryProvider mode)
+    {
+        using var db = filters ? fixture.CreateContext<FilteredDb>(mode, o => new FilteredDb(o)) : fixture.CreateContext(mode);
+        var objects = Fixture.Objects;
+        if (filters)
+        {
+            objects = new(objects.Animals.Where(a => a.Id != 5), objects.Clinics.Where(c => c.Name == "Rex"), objects.Visits.Where(v => v.Id != 12));
+        }
+
+        Source source = new(db.Animals, db.Clinics, db.Visits);
+        // The entity is selected from the pair of a filter ahead of the Select, not by the join.
+        if (shape is "query syntax, filtered" or "query syntax, filtered by the joined" or "left join in query syntax"
+            && (filters || mode == MongoQueryProvider.NativeOnly))
+        {
+            var message = Assert.ThrowsAny<InvalidOperationException>(() => Text(Shapes[shape](source))).Message;
+            Assert.Contains(filters && mode == MongoQueryProvider.Native ? "filters its inner side" : "could not be translated", message);
+            return;
+        }
+
+        Assert.Equal(Text(Shapes[shape](objects)), Text(Shapes[shape](source)));
+    }
+
+    [Theory]
+    [InlineData(MongoQueryProvider.NativeOnly)]
+    [InlineData(MongoQueryProvider.Native)]
+    public void Reads_a_key_and_a_filter_by_EF_Property(MongoQueryProvider mode)
+    {
+        using var db = fixture.CreateContext(mode);
+
+        var ids = db.Animals.Join(db.Clinics, a => EF.Property<int>(a, "ClinicId"), c => c.Id, (a, c) => a)
+            .Where(a => EF.Property<string>(a, "Name") == "Rex").OfType<Dog>().Where(d => d.Bark == "wuff").Select(d => d.Id).ToList();
+
+        Assert.Equal([2, 5], ids.Order());
+    }
+
+#if !EF8
+    [Theory]
+    [InlineData(MongoQueryProvider.NativeOnly)]
+    [InlineData(MongoQueryProvider.Native)]
+    public void Bulk_operations_are_refused(MongoQueryProvider mode)
+    {
+        using var db = fixture.CreateContext(mode);
+        var dogs = db.Animals.Join(db.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a).OfType<Dog>().Where(d => d.Id < 0);
+
+        Assert.Throws<InvalidOperationException>(() => dogs.ExecuteDelete());
+        Assert.Throws<InvalidOperationException>(() => dogs.ExecuteUpdate(u => u.SetProperty(d => d.Bark, "")));
+    }
+#endif
 
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
@@ -237,6 +357,11 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
         public Kennel? Summer { get; set; }
     }
 
+    public class Puppy : Dog
+    {
+        public int Weeks { get; set; }
+    }
+
     public class Cat : Animal
     {
         public int Lives { get; set; }
@@ -257,7 +382,7 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
-            modelBuilder.Entity<Animal>().HasDiscriminator<string>("_t").HasValue<Dog>("Dog").HasValue<Cat>("Cat");
+            modelBuilder.Entity<Animal>().HasDiscriminator<string>("_t").HasValue<Dog>("Dog").HasValue<Puppy>("Puppy").HasValue<Cat>("Cat");
             modelBuilder.Entity<Dog>().HasOne(d => d.Kennel).WithMany().HasForeignKey(d => d.KennelId).IsRequired();
             modelBuilder.Entity<Dog>().HasOne(d => d.Summer).WithMany().HasForeignKey(d => d.SummerId);
             modelBuilder.Entity<Visit>().HasOne(v => v.Animal).WithMany().HasForeignKey(v => v.AnimalId).IsRequired();
@@ -268,9 +393,20 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
         }
     }
 
+    public class FilteredDb(DbContextOptions options) : Db(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            base.OnModelCreating(modelBuilder);
+            modelBuilder.Entity<Animal>().HasQueryFilter(a => a.Id != 5);
+            modelBuilder.Entity<Clinic>().HasQueryFilter(c => c.Name == "Rex");
+            modelBuilder.Entity<Visit>().HasQueryFilter(v => v.Id != 12);
+        }
+    }
+
     public class Fixture : TemporaryDatabaseFixture
     {
-        // The first animal is a cat, so a page that is filtered too early holds other rows.
+        // The first animal is a cat, so a page that is filtered too early holds other rows. The clinic of the first puppy doesn't exist.
         internal static Source Objects
         {
             get
@@ -282,12 +418,14 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
                     new Dog { Id = 2, Name = "Rex", ClinicId = 5, Bark = "wuff", KennelId = 1, Kennel = north, SummerId = 2, Summer = south },
                     new Cat { Id = 3, Name = "Rex", ClinicId = 6 },
                     new Dog { Id = 4, Name = "Bo", ClinicId = 6, Bark = "wau", KennelId = 2, Kennel = south },
-                    new Dog { Id = 5, Name = "Rex", ClinicId = 5, Bark = "wuff", KennelId = 2, Kennel = south, SummerId = 1, Summer = north }
+                    new Dog { Id = 5, Name = "Rex", ClinicId = 5, Bark = "wuff", KennelId = 2, Kennel = south, SummerId = 1, Summer = north },
+                    new Puppy { Id = 6, Name = "Rex", ClinicId = 7, Bark = "wuff", KennelId = 1, Kennel = north, Weeks = 6 },
+                    new Puppy { Id = 7, Name = "Bo", ClinicId = 6, Bark = "wuff", KennelId = 1, Kennel = north, SummerId = 1, Summer = north, Weeks = 7 }
                 ];
                 return new(
                     animals.AsQueryable(),
                     new Clinic[] { new() { Id = 5, Name = "Rex" }, new() { Id = 6, Name = "Other" } }.AsQueryable(),
-                    new[] { 1, 2, 2, 4, 3, 5 }
+                    new[] { 1, 2, 2, 4, 3, 5, 6, 7, 7 }
                         .Select((animal, i) => new Visit { Id = i + 11, AnimalId = animal, Animal = animals[animal - 1] }).ToArray().AsQueryable());
             }
         }
@@ -305,7 +443,10 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
         }
 
         public Db CreateContext(MongoQueryProvider mode)
-            => new(new DbContextOptionsBuilder()
+            => CreateContext<Db>(mode, o => new Db(o));
+
+        internal TContext CreateContext<TContext>(MongoQueryProvider mode, Func<DbContextOptions<TContext>, TContext> create) where TContext : DbContext
+            => create(new DbContextOptionsBuilder<TContext>()
                 .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
                 .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .Options);
