@@ -143,8 +143,6 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
             Assert.DoesNotContain("reference and its own", refused);
             Assert.DoesNotContain("names, distinct", refused);
         }
-
-        TestContext.Current.TestOutputHelper?.WriteLine($"ZZ {mode} {rows}: refused {string.Join(", ", refused)}");
     }
 
     [Theory]
