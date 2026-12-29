@@ -122,6 +122,32 @@ public class JoinFromSelectedEntityTests(JoinFromSelectedEntityTests.Fixture fix
         Assert.Equal(2, db.Set<Animal>().Join(db.Set<Clinic>(), a => a.ClinicId, c => c.Id, (a, c) => a).OfType<Dog>().Count());
     }
 
+    [Theory]
+    [InlineData(MongoQueryProvider.Native)]
+    [InlineData(MongoQueryProvider.NativeOnly)]
+    public void Compares_the_entity_beside_a_condition_on_a_reference(MongoQueryProvider mode)
+    {
+        using var db = fixture.Create(mode);
+        Animal bo = new Dog { Id = 4 };
+
+        var ids = db.Set<Animal>().Join(db.Set<Clinic>(), a => a.ClinicId, c => c.Id, (a, c) => a)
+            .Where(a => a == bo || a.Home.Name == "k3").OfType<Dog>().ToList().Select(d => d.Id);
+
+        Assert.Equal([4, 5], ids.Order());
+    }
+
+    // An owned type that is used twice has no single entity type for its CLR type.
+    [Theory]
+    [InlineData(MongoQueryProvider.Native)]
+    [InlineData(MongoQueryProvider.NativeOnly)]
+    public void Reads_the_type_after_a_join_from_a_filter_on_an_owned_type_that_is_used_twice(MongoQueryProvider mode)
+    {
+        using var db = fixture.Create<OwnedTwiceDb>(mode, options => new OwnedTwiceDb(options));
+
+        Assert.Equal(0, db.Set<Kid>().Where(k => k.First.City == "x").Join(db.Set<Clinic>(), k => k.ClinicId, c => c.Id, (k, c) => k)
+            .OfType<BigKid>().Count(k => k.Size > 1));
+    }
+
     private static IQueryable<Animal> Joined(Source s)
         => s.Animals.Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a);
 
@@ -189,6 +215,35 @@ public class JoinFromSelectedEntityTests(JoinFromSelectedEntityTests.Fixture fix
             b.Entity<Animal>().HasOne(a => a.Clinic).WithMany().HasForeignKey(a => a.ClinicId).IsRequired();
             b.Entity<Animal>().HasOne(a => a.Home).WithMany().HasForeignKey(a => a.HomeId).IsRequired();
             b.Entity<Dog>().HasOne(a => a.Kennel).WithMany().HasForeignKey(a => a.KennelId).IsRequired();
+        }
+    }
+
+    public class Place
+    {
+        public string City { get; set; } = "";
+    }
+
+    public class Kid
+    {
+        public int Id { get; set; }
+        public int ClinicId { get; set; }
+        public Place First { get; set; } = null!;
+        public Place Second { get; set; } = null!;
+    }
+
+    public class BigKid : Kid
+    {
+        public int Size { get; set; }
+    }
+
+    public class OwnedTwiceDb(DbContextOptions options) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder b)
+        {
+            b.Entity<Clinic>();
+            b.Entity<Kid>().OwnsOne(k => k.First);
+            b.Entity<Kid>().OwnsOne(k => k.Second);
+            b.Entity<BigKid>();
         }
     }
 

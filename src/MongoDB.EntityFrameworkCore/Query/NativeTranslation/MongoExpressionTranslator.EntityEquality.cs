@@ -56,7 +56,8 @@ internal sealed partial class MongoExpressionTranslator
         {
             { Method.Name: nameof(Equals), Object: { } receiver, Arguments: [var argument] }
                 => TryTranslateEntityEquality(receiver, argument, isNotEqual: false, out result),
-            { Method.Name: nameof(Equals), Object: null, Arguments: [var first, var second] }
+            // Not a static method of the user that has this name.
+            { Method.Name: nameof(Equals), Object: null, Arguments: [var first, var second] } when call.Method.DeclaringType == typeof(object)
                 => TryTranslateEntityEquality(first, second, isNotEqual: false, out result),
             _ => false
         };
@@ -66,7 +67,7 @@ internal sealed partial class MongoExpressionTranslator
     {
         result = null;
 
-        if (SelfParam is null)
+        if (SelfParam is null || IsDowncastOfSelf(leftSide) || IsDowncastOfSelf(rightSide))
             return false;
 
         var left = Unwrap(leftSide);
@@ -112,10 +113,14 @@ internal sealed partial class MongoExpressionTranslator
         return result is not null;
     }
 
+    // `(Dog)a != dog`: the cast fails for a row of another type, so the key alone doesn't answer it.
+    private bool IsDowncastOfSelf(Expression node)
+        => MemberOwnerType.IsDowncast(node, out var row, out _) && IsSelfParamTheEntity(Unwrap(row));
+
     // A type of the hierarchy that the entity is of: they share one key, so a dog can be compared with an animal.
     private bool IsOfScopeHierarchy(Type type)
         => type == _scopeType.ClrType
-           || ScopeEntityType.Model.FindEntityType(type) is { } entityType && entityType.GetRootType() == ScopeEntityType.GetRootType();
+           || ScopeEntityType.Model.FindEntityTypes(type).Any(e => e.GetRootType() == ScopeEntityType.GetRootType());
 
     private static MongoExpression? CombineKeyComparisons(
         IReadOnlyList<IProperty> keyProperties, Func<IProperty, MongoExpression?> buildComparison, bool combineWithAnd)
@@ -214,7 +219,7 @@ internal sealed partial class MongoExpressionTranslator
         result = null;
 
         if (SelfParam is null || !TryMatchContainsMethod(call, out var collection, out var item)
-            || !IsSelfParamTheEntity(Unwrap(item)))
+            || !IsSelfParamTheEntity(Unwrap(item)) || IsDowncastOfSelf(item))
             return false;
 
         var elementType = Unwrap(collection).Type.TryGetEnumerableElementType();

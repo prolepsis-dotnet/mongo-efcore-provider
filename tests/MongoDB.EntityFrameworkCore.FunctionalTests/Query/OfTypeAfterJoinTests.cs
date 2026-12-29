@@ -22,6 +22,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Infrastructure;
+using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -300,6 +301,28 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
 
         static IEnumerable<int> Ids(IQueryable<Animal> rows)
             => rows.OfType<Dog>().ToList().Select(d => d.Id).Order();
+    }
+
+    // Under Native these are left to the driver, which does compare the keys.
+    [Fact]
+    public void Does_not_take_another_comparison_for_one_by_key()
+    {
+        using var db = fixture.CreateContext(MongoQueryProvider.NativeOnly);
+        Animal animal = new Dog { Id = 4, Name = "Rex" };
+        Dog dog = new() { Id = 4 };
+        var animals = db.Animals.Join(db.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a);
+
+        // A method of the user that has the name Equals.
+        Assert.Throws<NativeTranslationNotSupportedException>(() => db.Animals.Where(a => ByName.Equals(a, animal)).ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(() => animals.Where(a => ByName.Equals(a, animal)).OfType<Dog>().ToList());
+        // The cast fails for a cat.
+        Assert.Throws<NativeTranslationNotSupportedException>(() => db.Animals.Where(a => (Dog)a != dog).ToList());
+    }
+
+    private static class ByName
+    {
+        public static bool Equals(Animal left, Animal right)
+            => left.Name == right.Name;
     }
 
     [Theory]

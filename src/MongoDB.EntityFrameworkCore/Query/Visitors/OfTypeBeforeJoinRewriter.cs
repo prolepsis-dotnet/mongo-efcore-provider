@@ -226,7 +226,7 @@ internal sealed class OfTypeBeforeJoinRewriter : ExpressionVisitor
         }
 
         private bool IsReference(Type type)
-            => model.FindEntityType(type) is { } entityType && !entityType.IsOwned();
+            => model.FindEntityTypes(type).Any(e => !e.IsOwned());
 
         private static IEnumerable<LambdaExpression> GetQueryFilters(IReadOnlyEntityType entityType)
 #if EF10 || EF11
