@@ -342,8 +342,12 @@ internal sealed class OwnedDistinctRewriter(MongoQueryCompilationContext compila
                     ]);
             }
 
-            return IsValue(node.Type) && TryReadStoredItems(node) is { } values ? values : base.VisitMethodCall(node);
+            // Only for an operator over a list: TryReadStoredItems visits anything else, which would come back here.
+            return IsListOperator(node) && IsValue(node.Type) && TryReadStoredItems(node) is { } values ? values : base.VisitMethodCall(node);
         }
+
+        private static bool IsListOperator(MethodCallExpression node)
+            => node.Method.IsGenericMethod && node.Method.DeclaringType == typeof(Enumerable);
 
         // Whether a result, or each item of it, can't be an owned object or hold one.
         private static bool IsValue(Type type)
@@ -363,7 +367,7 @@ internal sealed class OwnedDistinctRewriter(MongoQueryCompilationContext compila
         // The Queryable operators for the Enumerable ones over the items of a list, or null if it is something else. ToList() and the like have none.
         private Expression? TryReadStoredItems(Expression node)
         {
-            if (node is not MethodCallExpression { Method: { IsGenericMethod: true } enumerable } call || enumerable.DeclaringType != typeof(Enumerable))
+            if (node is not MethodCallExpression call || !IsListOperator(call))
             {
                 return Visit(node) is MaterializeCollectionNavigationExpression list ? StoredItems(list) : null;
             }
@@ -374,6 +378,7 @@ internal sealed class OwnedDistinctRewriter(MongoQueryCompilationContext compila
             }
 
             var arguments = call.Arguments.Skip(1).Select(argument => Visit(argument)!).ToList();
+            var enumerable = call.Method;
             var types = enumerable.GetGenericArguments();
             var parameters = enumerable.GetParameters().Skip(1).Select(p => p.ParameterType).ToList();
             var method = typeof(Queryable).GetMethods()
