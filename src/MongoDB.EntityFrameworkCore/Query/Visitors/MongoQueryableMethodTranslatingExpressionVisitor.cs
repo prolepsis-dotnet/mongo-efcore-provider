@@ -926,6 +926,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
                  && NativeJoinScopeGate.TryAdmitSingleEligibleNativeJoinScope(mongoQueryExpression, out _))
         {
             NativeJoinScopeProjectionBinder.ConfirmEntireChain(mongoQueryExpression, chainedLeafScope);
+            mongoQueryExpression.Select.MarkBareJoinEntityLeaf(mongoQueryExpression.Joins[^1].Lookup!, isInner: false);
         }
         // A bare entity of a chain that is not the root (`Select(o => o.Customer.Region)`): projected and read like one that is a member of a
         // construction. At depth 1 the bare-leaf arm above reads it from the whole row.
@@ -1821,9 +1822,26 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
                     return source.UpdateShaperExpression(entityShaperExpression.WithType(resultEntityType));
                 }
 
-                if (MongoDiscriminatorPredicate.TryBuild(resultEntityType, includeDerived: true, negated: false, out var predicate))
+                MongoExpression? predicate;
+                if (mongoQueryExpression.Select is { HasBareJoinInnerEntityLeaf: true, BareJoinEntityLeaf: (var joined, true) })
                 {
-                    mongoQueryExpression.Select.AddPredicateConjunct(predicate);
+                    // `Join(..).Select(x => x.Inner).OfType<Dog>()`: the type is that of the joined document, not of the row's own.
+                    if (NativeJoinScopeTranslator.TryGetJoinedScopes(mongoQueryExpression) is { } scopes
+                        && new MongoExpressionTranslator(scopes).TryTranslate(
+                            Expression.TypeIs(scopes.Single(s => s.Path == joined.As).Parameter, resultType), out predicate))
+                    {
+                        mongoQueryExpression.Select.MarkJoinInnerAccessConfirmed();
+                        mongoQueryExpression.Select.AddPredicateAfterDeferredPaging(predicate);
+                    }
+                    else
+                    {
+                        mongoQueryExpression.Select.MarkNotNativelyRepresentable(
+                            $"'OfType<{resultType.Name}>' can't be applied to this joined entity.");
+                    }
+                }
+                else if (MongoDiscriminatorPredicate.TryBuild(resultEntityType, includeDerived: true, negated: false, out predicate))
+                {
+                    mongoQueryExpression.Select.AddPredicateAfterDeferredPaging(predicate);
                 }
                 else
                 {
@@ -1994,7 +2012,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
     /// </summary>
     /// <remarks>
     /// Over a bare join leaf (<see cref="MongoSelectDefinition.BareJoinEntityLeaf"/>) the op must run after the
-    /// <c>$lookup</c>/<c>$unwind</c> and dedup the selected side only. Declines if any other <c>$lookup</c> is registered (its
+    /// <c>$lookup</c>/<c>$unwind</c> and dedup the selected side only. Declines if a <c>$lookup</c> is registered that isn't a join's (its
     /// field would be dropped for Inner, compared for Outer), or if paging was deferred past the join (it lowers after
     /// <see cref="MongoSelectDefinition.PostJoinOps"/>, so it would wrongly run after this Distinct).
     /// </remarks>
@@ -2019,13 +2037,15 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
 
         if (select.BareJoinEntityLeaf is var (lookup, isInner))
         {
-            if (mongoQ.GetPendingLookups() is not [var only] || only.As != lookup.As
-                || select.PostLookupPagingOps.Count > 0)
+            var pending = mongoQ.GetPendingLookups();
+            if (select.PostLookupPagingOps.Count > 0
+                || (isInner ? pending is not [var only] || only.As != lookup.As : !pending.All(l => mongoQ.Joins.Any(j => j.Lookup == l))))
                 return false;
 
             select.AppendPostJoinDistinct(isInner
                 ? new MongoDistinctOp(KeepOnlyField: lookup.As)
-                : new MongoDistinctOp(ExcludeField: lookup.As));
+                // A document inside another joined one (`_lookup_Owner._lookup_Region`) goes with it.
+                : new MongoDistinctOp(ExcludeFields: [.. mongoQ.Joins.Select(j => j.Lookup!.As).Where(alias => !alias.Contains('.'))]));
             return true;
         }
 

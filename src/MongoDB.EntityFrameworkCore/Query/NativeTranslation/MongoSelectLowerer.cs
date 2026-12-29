@@ -613,9 +613,9 @@ internal sealed class MongoSelectLowerer
                         [new MongoProjection(keepOnly, new MongoElementRefExpression(keepOnly, typeof(object)))]));
                 }
 
-                if (distinctOp.ExcludeField is { } exclude)
+                if (distinctOp.ExcludeFields is { } exclude)
                 {
-                    stages.Add(new MongoUnsetStage([exclude]));
+                    stages.Add(new MongoUnsetStage(exclude));
                 }
 
                 stages.Add(new MongoGroupByRootStage(distinctOp.By));

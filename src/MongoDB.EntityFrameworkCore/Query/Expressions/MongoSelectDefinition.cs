@@ -273,6 +273,18 @@ internal sealed class MongoSelectDefinition
     /// </summary>
     internal void AppendLimitAfterJoins(MongoExpression count) => _postLookupPagingOps.Add(new MongoLimitOp(count));
 
+    /// <summary>
+    /// Filters the rows after paging that was deferred past the joins (<see cref="PostLookupPagingOps"/>), or like <see cref="AddPredicateConjunct"/>
+    /// if there is none.
+    /// </summary>
+    internal void AddPredicateAfterDeferredPaging(MongoExpression predicate)
+    {
+        if (_postLookupPagingOps.Count > 0)
+            _postLookupPagingOps.Add(new MongoMatchOp(predicate));
+        else
+            AddPredicateConjunct(predicate);
+    }
+
     /// <summary>Whole-entity <c>Distinct()</c>; a projected Distinct uses <see cref="Grouping"/>.</summary>
     public void AppendDistinct(IReadOnlyList<MongoProjection>? by = null) => ActiveOps.Add(new MongoDistinctOp(By: by));
 
@@ -320,11 +332,11 @@ internal sealed class MongoSelectDefinition
     internal bool HasPostJoinDistinct => _postJoinOps.Exists(o => o is MongoDistinctOp);
 
     /// <summary>
-    /// Whether a <c>Distinct</c> over the outer entity of a join removes the joined document from the rows (<see cref="MongoDistinctOp.ExcludeField"/>).
+    /// Whether a <c>Distinct</c> over the outer entity of a join removes the joined document from the rows (<see cref="MongoDistinctOp.ExcludeFields"/>).
     /// The shaper then can't tell from the row whether the join matched.
     /// </summary>
     internal bool IsRemovedByDistinct(LookupExpression lookup)
-        => _postJoinOps.Exists(o => o is MongoDistinctOp { ExcludeField: { } field } && field == lookup.As);
+        => _postJoinOps.Exists(o => o is MongoDistinctOp { ExcludeFields: { } fields } && fields.Contains(lookup.As));
 
     /// <summary><see langword="true"/> when any <c>$sort</c> op is present (declines the bare-value shape over a chained join in the queryable translator; the select lowerer relies on pre-group ops being safe ahead of a keyed $group).</summary>
     internal bool HasOrdering => OpsBeforeJoins.Exists(o => o is MongoSortOp);
@@ -1186,7 +1198,8 @@ internal sealed class MongoSelectDefinition
     internal void MarkBareJoinInnerEntityLeaf() => _hasBareJoinInnerEntityLeaf = true;
 
     /// <summary>
-    /// The join <c>$lookup</c> and side selected by a bare whole-entity leaf (<c>Select(ti =&gt; ti.Outer)</c>/<c>.Inner</c>).
+    /// The join <c>$lookup</c> and side selected by a bare whole-entity leaf (<c>Select(ti =&gt; ti.Outer)</c>/<c>.Inner</c>), the last join's for the
+    /// root of a chain.
     /// The row is still the flattened join document, so a following <c>Distinct()</c> must compare only the selected
     /// entity, not the (outer, inner) pair (see <see cref="MongoDistinctOp"/>).
     /// </summary>

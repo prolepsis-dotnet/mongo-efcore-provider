@@ -283,6 +283,38 @@ public class NativeEntitySetOperationTests(NativeSetOperationOperandTests.Fixtur
         Assert.Equal([2], cats.Union(dogs).Where(a => a.Kennel!.Name == "North" && a.Id > 1).Select(a => a.Id).ToList());
     }
 
+    // The page is taken first. A join defers it, and OfType must not run ahead of it then.
+    [Theory]
+    [InlineData(MongoQueryProvider.NativeOnly)]
+    [InlineData(MongoQueryProvider.Native)]
+    public void OfType_after_a_join(MongoQueryProvider mode)
+    {
+        var animals = fixture.NewCollection(values: [mode]);
+        animals.Insert(
+            new BsonDocument { { "_id", 1 }, { "_t", "Cat" }, { "KennelId", 1 }, { "Lives", 9 } },
+            new BsonDocument { { "_id", 2 }, { "_t", "Dog" }, { "KennelId", 1 }, { "Bark", "wuff" } },
+            new BsonDocument { { "_id", 3 }, { "_t", "Dog" }, { "KennelId", 1 }, { "Bark", "wau" } });
+        var kennels = fixture.NewCollection("Kennels" + nameof(OfType_after_a_join) + mode);
+        kennels.Insert(new BsonDocument { { "_id", 1 }, { "Name", "North" } });
+        using var db = new AnimalContext(fixture, animals.Name, kennels.Name, mode);
+
+        var page = db.Animals.Join(db.Set<Kennel>(), a => a.KennelId, k => k.Id, (a, k) => a).OrderBy(a => a.Id).Take(2);
+
+        AssertPage([2], page.OfType<Dog>());
+        AssertPage([2, 3], page.OfType<Dog>().Concat(db.Animals.OfType<Dog>().Where(d => d.Id == 3)));
+        AssertPage([2], db.Animals.Where(a => a.Kennel!.Name == "North").OrderBy(a => a.Id).Take(2).OfType<Dog>());
+
+        // The type of the joined animals, not of the rows' own documents.
+        var joined = db.Set<Kennel>().Join(db.Animals, k => k.Id, a => a.KennelId, (k, a) => a);
+        AssertPage([2, 3], joined.OfType<Dog>());
+        AssertPage([2], joined.OrderBy(a => a.Id).Take(2).OfType<Dog>());
+        AssertPage([2, 3], joined.Distinct().OfType<Dog>());
+        Assert.Equal(2, joined.OfType<Dog>().Count());
+
+        static void AssertPage(int[] expected, IQueryable<Dog> dogs)
+            => Assert.Equal(expected, dogs.ToList().Select(d => d.Id).Order());
+    }
+
     // As without the set operation: the join of a required reference drops an order whose owner isn't there, and that of an optional one doesn't.
     [Fact]
     public void A_required_reference_to_nothing_drops_the_row()
@@ -447,10 +479,11 @@ public class NativeEntitySetOperationTests(NativeSetOperationOperandTests.Fixtur
         public int Lives { get; set; }
     }
 
-    private class AnimalContext(NativeSetOperationOperandTests.Fixture fixture, string animals, string kennels) : DbContext(
+    private class AnimalContext(NativeSetOperationOperandTests.Fixture fixture, string animals, string kennels,
+        MongoQueryProvider mode = MongoQueryProvider.NativeOnly) : DbContext(
         new DbContextOptionsBuilder()
             .UseMongoDB(
-                fixture.Client, fixture.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(MongoQueryProvider.NativeOnly))
+                fixture.Client, fixture.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
             .ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options)
