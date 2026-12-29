@@ -754,6 +754,9 @@ Rendering (null/missing/dialect semantics):
     (`NativeDateTimeKindReadBack`), and compared with what a value shows, not with its instant (`TryTranslateConstructedDateComparison`). An unmarked reference
     would compare in local time, which no test shows on a computer in UTC.
   - The renderer refuses whatever else an expression does with it (`MongoConstructedDateExpression.IsMisreadBy`): beside another date it would be read back with the wrong kind.
+  - The driver compares such a key in local time. A query that returns one bare value for each group (`Select(g => g.Key)`) and can't be translated is refused in the default mode too
+    (`MongoSelectDefinition.BareConstructedDateGroupRows`, `ThrowIfDriverLinqMisreads`): it threw before these keys were translated. One that returns objects, or an aggregate over
+    the groups, was always answered by the driver, and still is.
 - **The current date and time (`DateTime.Now/UtcNow/Today`, `DateTimeOffset.Now/UtcNow`) is the server's, `$$NOW`, never the client's** (#281,
   `MongoExpressionTranslator.Clock.cs`). `TryEvaluateClosedSubtree` declines any clock; what the server can't compute from it is refused, not evaluated by the client.
   - `$$NOW` exists only in the aggregation dialect: in the query dialect it is an ordinary string that matches nothing, without an error. So `MongoClockExpression` is not an

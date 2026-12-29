@@ -849,6 +849,10 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
                 ? BindGroupMember(mongoQueryExpression, bareGroupLeafAlias, selector.Body, selector.Parameters[0], grouped.KeySelector)
                 : TryBuildGroupResultShaper(mongoQueryExpression, selector, grouped.KeySelector);
 
+            if ((bareGroupLeafAlias != null || mongoQueryExpression.Select.GroupsToWholeDocument)
+                && mongoQueryExpression.Select.Grouping!.Key.Any(part => MongoDatePartExpression.IsConstructedDate(part.FieldRef)))
+                mongoQueryExpression.Select.BareConstructedDateGroupRows = groupShaper;
+
             // A shape we cannot rewrite keeps the placeholder GroupByShaperExpression; the gate rejects it under
             // NativeOnly and the driver reports it under Native.
             return groupShaper == null ? source : source.UpdateShaperExpression(groupShaper);
@@ -2257,6 +2261,9 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         ThrowIfGroupByOverComplexValue(source, keySelector, elementSelector, resultSelector);
 
         var mongoQueryExpression = (MongoQueryExpression)source.QueryExpression;
+
+        mongoQueryExpression.Select.GroupsBareConstructedDateGroupRows
+            |= mongoQueryExpression.Select.IsConstructedDateGroupMisreadBy(source.ShaperExpression);
 
         // A GroupBy over an existing grouping/distinct terminal must not rebind by default: TryBindGroupKey would overwrite the
         // Grouping and silently drop the Distinct. This override bypasses the guards in NativeSlotPopulator/

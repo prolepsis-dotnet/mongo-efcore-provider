@@ -308,7 +308,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         {
             ThrowIfNativeOnlyForbidsFallback(queryProvider, mongoQueryExpression, "The query groups without a supported aggregate projection.");
             ThrowIfDriverLinqCaseMapsGroupedResult(mongoQueryExpression.CapturedExpression);
-            ThrowIfDriverLinqMisreads(mongoQueryExpression, queryProvider);
+            ThrowIfDriverLinqMisreads(mongoQueryExpression, shapedQueryExpression.ShaperExpression, queryProvider);
         }
 
         VerifyNoClientConstant(shapedQueryExpression.ShaperExpression);
@@ -452,7 +452,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         ThrowIfNativeOnlyForbidsFallback(queryProvider, mongoQueryExpression, "The projection can't be computed by the server or read from the documents.");
         ThrowIfComputedLeafNeedsNativePipeline(mongoQueryExpression);
         ThrowIfDriverLinqCaseMapsGroupedResult(mongoQueryExpression.CapturedExpression);
-        ThrowIfDriverLinqMisreads(mongoQueryExpression, queryProvider);
+        ThrowIfDriverLinqMisreads(mongoQueryExpression, shapedQueryExpression.ShaperExpression, queryProvider);
 
         // HasStringSequenceProjectionLeaf restores what ProjectionAnalyzer.CanPushDown can no longer see: the native string-sequence leaf
         // erases the Enumerable.* call from the shaper, and without this the driver throws ("unable to determine which serializer to use").
@@ -614,10 +614,23 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
     /// members as null; the driver reads them as MISSING, below every value). Called at every point where the gate commits
     /// to the fallback; a no-op under explicit <see cref="MongoQueryProvider.DriverLinq"/> and on EF8/EF9 (no complex
     /// collections). See <c>ComplexElementNullGuardRefusal</c> (an EF10-only type). So is a query that reads the key of an owned element,
-    /// which is not stored (<see cref="UnstoredOwnedKeyRefusal"/>).
+    /// which is not stored (<see cref="UnstoredOwnedKeyRefusal"/>), and one that returns bare values of groups by a date that it constructs from its
+    /// parts (<see cref="MongoSelectDefinition.BareConstructedDateGroupRows"/>).
     /// </summary>
-    private static void ThrowIfDriverLinqMisreads(MongoQueryExpression mongoQueryExpression, MongoQueryProvider mode)
+    private void ThrowIfDriverLinqMisreads(MongoQueryExpression mongoQueryExpression, Expression shaper, MongoQueryProvider mode)
     {
+        if (mode != MongoQueryProvider.DriverLinq && mongoQueryExpression.Select.IsConstructedDateGroupMisreadBy(shaper))
+        {
+            var original = ((MongoQueryCompilationContext)QueryCompilationContext).OriginalExpression;
+            throw QueryRefusal.Create(
+                original,
+                QueryLimitations.Explain(
+                    mongoQueryExpression,
+                    mongoQueryExpression.Select.DeclineReason ?? "The query uses the groups by a date that it constructs from its parts in a way that can't be translated.",
+                    original),
+                mode);
+        }
+
         UnstoredOwnedKeyRefusal.ThrowIfDriverLinqReadsUnstoredKey(
             mongoQueryExpression.CapturedExpression, mongoQueryExpression.CollectionExpression.EntityType.Model, mode);
 #if !EF8 && !EF9
@@ -769,7 +782,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         if (nativeFactory == null)
         {
             ThrowIfDriverLinqCaseMapsGroupedResult(mongoQueryExpression.CapturedExpression);
-            ThrowIfDriverLinqMisreads(mongoQueryExpression, mode);
+            ThrowIfDriverLinqMisreads(mongoQueryExpression, shapedQueryExpression.ShaperExpression, mode);
             ThrowIfComputedLeafNeedsNativePipeline(mongoQueryExpression);
         }
 

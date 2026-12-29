@@ -249,6 +249,55 @@ public class NativeGroupByConstructedDateTests(TemporaryDatabaseFixture database
         Assert.ThrowsAny<Exception>(() => Rows(query(db.Entities)));
     }
 
+    // The driver would compare the key in local time, which no test shows on a computer in UTC.
+    public static TheoryData<string, Func<IQueryable<Order>, IEnumerable>> QueriesOfBareValuesThatCannotBeTranslated
+    {
+        get
+        {
+            var from = February;
+            var july = new DateTime(2024, 7, 1);
+            var rows = new[] { new { Key = from, N = 2 } };
+            return new TheoryData<string, Func<IQueryable<Order>, IEnumerable>>
+            {
+                { "array", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Where(g => new[] { g.Key, july }.Contains(from)).Select(g => g.Key) },
+                { "object in a list of objects", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Where(g => rows.Contains(new { g.Key, N = g.Count() })).Select(g => g.Key) },
+                { "objects compared", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Where(g => new { g.Key, N = g.Count() }.Equals(new { Key = from, N = 2 })).Select(g => g.Key) },
+                { "bare count", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Where(g => new[] { g.Key, july }.Contains(from)).Select(g => g.Count()) },
+                { "list of the group", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Where(g => new[] { g.Key, july }.Contains(from)).Select(g => g.Select(o => o.Id).ToList()) },
+                { "first entity of the group", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Where(g => new[] { g.Key, july }.Contains(from)).Select(g => g.OrderBy(o => o.Id).First()) },
+                { "key or a value", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Where(g => (g.Count() > 1 ? g.Key : from) == from).Select(g => g.Key) },
+                { "whole key", q => q.GroupBy(o => new { Month = new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1), o.Rank }).Where(g => g.Key == new { Month = from, Rank = 2 }).Select(g => g.Key) },
+                { "sorted", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).OrderBy(g => g.Count() > 1 ? g.Key : july).Select(g => g.Key).Take(2) },
+                { "after the Select", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Select(g => g.Key).Where(k => new[] { k, july }.Contains(from)) },
+                { "after Distinct", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Select(g => g.Key).Distinct().Where(k => new[] { k, july }.Contains(from)) },
+                { "first", q => new[] { q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Where(g => new[] { g.Key, july }.Contains(from)).Select(g => g.Key).First() } },
+                { "concatenated", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Select(g => g.Key).Concat(q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Where(g => new[] { g.Key, july }.Contains(from)).Select(g => g.Key)) },
+                { "grouped again", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Select(g => g.Key).Where(k => new[] { k, july }.Contains(from)).GroupBy(k => k.Year).Select(g => new { g.Key, N = g.Count() }) }
+            };
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(QueriesOfBareValuesThatCannotBeTranslated))]
+    public void Does_not_fall_back_for_bare_values(string name, Func<IQueryable<Order>, IEnumerable> query)
+    {
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
+        {
+            using var db = CreateContext(mode, "bare " + name);
+            Assert.Contains("could not be translated", Assert.ThrowsAny<InvalidOperationException>(() => Rows(query(db.Entities))).Message);
+        }
+    }
+
+    [Fact]
+    public void Falls_back_for_an_aggregate_or_objects()
+    {
+        using var db = CreateContext(MongoQueryProvider.Native, nameof(Falls_back_for_an_aggregate_or_objects));
+        var groups = db.Entities.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Where(g => g.Key < DateTime.UtcNow);
+
+        Assert.Equal(5, groups.Select(g => g.Key).Count());
+        Assert.Equal(5, groups.Select(g => new { g.Key, N = g.Count() }).ToList().Count);
+    }
+
     [Fact]
     public void Select_Distinct_and_GroupBy_agree()
     {
