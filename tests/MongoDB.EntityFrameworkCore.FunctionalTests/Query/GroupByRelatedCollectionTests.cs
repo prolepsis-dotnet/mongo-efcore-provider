@@ -116,6 +116,30 @@ public class GroupByRelatedCollectionTests(TemporaryDatabaseFixture database) : 
         });
 
     [Fact]
+    public void FirstOrDefault_of_no_elements_is_zero()
+        => Run(check =>
+        {
+            check("key", (c, _) => c.GroupBy(x => x.Orders.OrderByDescending(o => o.Id).Select(o => o.Quantity).FirstOrDefault()).Select(g => new { g.Key, N = g.Count() }));
+            check("aggregates", (c, _) => c.GroupBy(x => x.Id > 1).Select(g => new
+            {
+                g.Key, V = g.Average(x => x.Orders.OrderBy(o => o.Id).Select(o => o.Quantity).FirstOrDefault()),
+                W = g.Min(x => x.Orders.OrderBy(o => o.Id).Select(o => o.Quantity).FirstOrDefault())
+            }));
+            check("condition", (c, _) => c.GroupBy(x => x.Name).Select(g => new { g.Key, V = g.Count(x => x.Orders.OrderBy(o => o.Id).Select(o => o.Quantity).FirstOrDefault() == 0) }));
+            check("nullable", (c, _) => c.GroupBy(x => x.Orders.OrderBy(o => o.Id).Select(o => (int?)o.Quantity).FirstOrDefault()).Select(g => new { g.Key, N = g.Count() }));
+            check("filter", (c, _) => c.Where(x => x.Orders.OrderBy(o => o.Id).Select(o => o.Quantity).FirstOrDefault() == 0).Select(x => new { x.Id }));
+            check("sort", (c, _) => c.OrderBy(x => x.Orders.OrderBy(o => o.Id).Select(o => o.Quantity).FirstOrDefault()).ThenBy(x => x.Id).Take(2).Select(x => new { x.Id }));
+        });
+
+    [Fact]
+    public void FirstOrDefault_of_no_dates_is_the_default_date()
+    {
+        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        var keys = db.Customers.GroupBy(c => c.Orders.OrderBy(o => o.Id).Select(o => o.PlacedAt).FirstOrDefault()).Select(g => new { g.Key, N = g.Count() }).ToList();
+        Assert.Equal([default, new DateTime(2024, 1, 1), new DateTime(2024, 2, 1), new DateTime(2024, 3, 1)], keys.Select(k => k.Key).Order());
+    }
+
+    [Fact]
     public void Operators_around_the_grouping()
         => Run(check =>
         {

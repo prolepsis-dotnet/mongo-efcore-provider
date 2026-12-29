@@ -530,7 +530,7 @@ Scope, joins, grouping:
     is `MongoMappedArrayReduceExpression` with `MinByOperator`/`MaxByOperator` (`TranslateReferencedOrderedFirst`): a `$map` of `{k: key, m: member}` pairs,
     a `$reduce` that keeps the FIRST pair with the smallest (largest) key (strict `$lt`/`$gt`, so a tie keeps the earlier element as LINQ does, which a
     `$sort` + `$limit` would not guarantee), and `$ifNull: ["$$best.m", null]` (`$$best.m` of an empty group is MISSING, and `$eq: [missing, null]` is false).
-    An empty group answers null; LINQ throws for a non-nullable member, as for the aggregates above. Only the referenced-collection binder wires
+    An empty group answers null, or `default(T)` for `Select(o => o.Quantity).FirstOrDefault()` with a non-nullable type (EF makes the selector of `MinBy(..).Quantity` nullable). Only the referenced-collection binder wires
     `ReferencedCollectionWithNestedResolver` (the projection binder does not, so projections are unchanged: the arm declines there).
     - **The key may read the collections its element is correlated with** (`5 + o.OrderDetails.Max(d => d.ProductID)`, or another `MinBy`). Each becomes a
       keyed lookup in `LookupExpression.ElementNestedLookups`, rendered as a `$lookup` stage inside the element array's sub-pipeline (after the element

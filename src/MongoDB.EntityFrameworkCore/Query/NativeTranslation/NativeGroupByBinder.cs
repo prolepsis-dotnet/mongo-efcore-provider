@@ -77,7 +77,10 @@ internal static partial class NativeGroupByBinder
     internal static bool TryBindGroupKey(MongoQueryExpression mongoQ, LambdaExpression keySelector)
     {
         var select = mongoQ.Select;
-        select.PendingGroupLookups = select.HasTerminalOperatorOverEntities || select.JoinScope is not null ? null : new PendingProjectionStaging();
+        // A join that can't be translated leaves no scope, and the fallback must not see lookups beside it.
+        select.PendingGroupLookups = select.HasTerminalOperatorOverEntities || select.JoinScope is not null || mongoQ.Joins.Count > 0
+            ? null
+            : new PendingProjectionStaging();
 
         // A GroupBy over a prior finalized grouping resolves its key against that stage's flattened output alias, never the entity (DistinctAliasScope); the
         // handling of PriorRows lives in the MongoGroupElementTranslator constructor.
