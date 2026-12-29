@@ -351,6 +351,27 @@ A comparison with `null` is false, and true under `!`, as in C#: both queries ma
 To select the documents without a value, say so: `Where(o => o.Discount == null)`. To treat a missing limit as no limit:
 `Where(o => max == null || o.Discount <= max)`.
 
+### An array with a null item is not null
+
+#### Old behavior
+
+`x.Tags == null` in a filter also matched the documents whose array contains `null`, and `x.Tags != null` left them out:
+
+```csharp
+// { _id: 1, Tags: [null, "a"] }
+db.Items.Where(x => x.Tags == null);                                  // returned document 1
+db.Items.Where(x => x.Tags != null && x.Tags.Contains("a"));          // didn't
+db.Items.Where(x => x.Tags == null).ExecuteDelete();                  // deleted it
+```
+
+#### New behavior
+
+Only an array that is itself `null`, or missing, is `null`. This is about arrays whose items can be `null`, such as `List<string>` or `int?[]`.
+
+#### Mitigations
+
+To find the arrays that contain `null` too, say so: `Where(x => x.Tags == null || x.Tags.Contains(null))`.
+
 ### A `bool` of a missing reference is neither true nor false
 
 This applies to the native query provider, which is the default.

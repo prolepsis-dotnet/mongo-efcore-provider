@@ -675,6 +675,11 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
                 q => q.OfType<Crate>().SelectMany(b => b.Things, (b, t) => new { b, t }).Where(r => r.b.Labels.Any(x => x.Size > r.t.Size + r.b.Things.Count))
                     .Select(r => r.t.Size));
 
+            // A member of the row that only its derived type has.
+            AssertSame(q => q.OfType<Crate>().Where(b => b.Things.Any(x => x.Size > b.Weight)).Select(b => b.Id));
+            AssertSame(q => q.OfType<Crate>().Where(b => !b.Things.Any(x => b.Codes.Contains(x.Size))).Select(b => b.Id));
+            AssertSame(q => q.OfType<Crate>().GroupBy(b => b.OtherId).Select(g => g.Key * 100 + g.Sum(r => r.Things.Count(x => x.Size > r.Weight))));
+
             // A member of a joined document that is read through a cast, inside a condition on the elements.
             AssertSame(q => q.Join(q, b => b.OtherId, c => c.Id, (b, c) => new { b, c }).Where(r => r.b.Things.Any(x => x.Size > ((Crate)r.c).Weight)).Select(r => r.b.Id));
             AssertSame(q => q.Join(q, b => b.OtherId, c => c.Id, (b, c) => new { b, c }).Where(r => !r.b.Things.Any(x => x.Size > (r.c as Crate)!.Weight)).Select(r => r.b.Id));

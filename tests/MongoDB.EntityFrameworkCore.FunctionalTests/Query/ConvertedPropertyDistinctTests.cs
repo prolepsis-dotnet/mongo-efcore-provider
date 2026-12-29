@@ -151,12 +151,6 @@ public class ConvertedPropertyDistinctTests(TemporaryDatabaseFixture database) :
         "Union mixed",
     ];
 
-    // An operator that reads what a Select after a Distinct produced isn't translated for any property.
-    private static readonly HashSet<string> NotTranslated =
-    [
-        "wrapped Select Distinct",
-    ];
-
     public static TheoryData<string> Names => new(Queries.Keys);
 
     private static readonly List<Order> Orders =
@@ -189,8 +183,6 @@ public class ConvertedPropertyDistinctTests(TemporaryDatabaseFixture database) :
         using var db = Create();
         if (Refused.Contains(name))
             Assert.Throws<NativeTranslationNotSupportedException>(() => Text(query(db.Set<Order>())));
-        else if (NotTranslated.Contains(name))
-            Assert.Throws<InvalidOperationException>(() => Text(query(db.Set<Order>())));
         else
             Assert.Equal(Text(query(Orders.AsQueryable())), Text(query(db.Set<Order>())));
 

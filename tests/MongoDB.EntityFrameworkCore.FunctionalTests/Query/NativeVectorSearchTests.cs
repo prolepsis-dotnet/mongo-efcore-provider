@@ -538,6 +538,23 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
         }
     }
 
+    // Elsewhere a null check of an array uses $type (#302), or $expr on the driver path. The filter of a vector search takes neither.
+    [AtlasTheory]
+    [InlineData(MongoQueryProvider.NativeOnly)]
+    [InlineData(MongoQueryProvider.DriverLinq)]
+    public void Pre_filter_with_a_null_check_of_an_array(MongoQueryProvider mode)
+    {
+        using var db = CreateContext(mode);
+        List<string>? noTags = null;
+
+        Assert.Equal(["B", "C", "E"], db.Docs
+            .VectorSearch(e => e.Embedding, e => e.Tags == null || e.Flag, QueryVector, limit: 4).ToList().Select(e => e.Label));
+        Assert.Equal(["B", "C", "E"], db.Docs
+            .VectorSearch(e => e.Embedding, e => e.Tags == noTags || e.Flag, QueryVector, limit: 4).ToList().Select(e => e.Label));
+        Assert.Equal(["B", "C", "E"], db.Docs
+            .VectorSearch(e => e.Embedding, e => e.Tags != null && e.Flag, QueryVector, limit: 4).ToList().Select(e => e.Label));
+    }
+
     // `Tags.0` is not an indexed filter path, so a pre-filter over an item of the array is declined rather than sent to the server.
     [AtlasFact]
     public void Array_item_pre_filter_is_declined()
