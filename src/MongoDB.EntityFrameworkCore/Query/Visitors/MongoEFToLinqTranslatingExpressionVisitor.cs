@@ -698,9 +698,11 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
             object? filterDefinition = null;
             if (preFilterExpression != null)
             {
+                _inVectorSearchFilter = true;
                 filterDefinition = Activator.CreateInstance(
                     typeof(ExpressionFilterDefinition<>).MakeGenericType(entityType!.ClrType),
                     Visit(preFilterExpression));
+                _inVectorSearchFilter = false;
             }
 
             var vectorSearchPipelineStage = CreateDriverVectorSearchStage(
@@ -1623,7 +1625,7 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
         if (NeverTrueForNull(visited) is { } neverTrue)
             return neverTrue;
 
-        if (visited is BinaryExpression { NodeType: ExpressionType.Equal or ExpressionType.NotEqual } equality)
+        if (visited is BinaryExpression { NodeType: ExpressionType.Equal or ExpressionType.NotEqual } equality && !_inVectorSearchFilter)
             return CompareWholeArrayWithNull(equality);
 
         // A relational comparison of a nullable aggregate over a referenced collection (`c.Orders.Max(o => (int?)o.Total) < 650`): the
@@ -1679,7 +1681,7 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
     private static Expression CompareWholeArrayWithNull(BinaryExpression equality)
     {
         var value = (IsNullConstant(equality.Right) ? equality.Left : IsNullConstant(equality.Left) ? equality.Right : null)?.RemoveConvert();
-        if (value is not (MemberExpression or MethodCallExpression)
+        if (value is null || !IsStoredValue(value)
             || !NativeTranslation.MongoQueryLanguageRenderer.HasNullableItems(value.Type))
         {
             return equality;
@@ -1690,7 +1692,22 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
             Expression.Call(IsMissingMethod.MakeGenericMethod(value.Type), value),
             Expression.Equal(Expression.Coalesce(value, nullValue), nullValue));
         return equality.NodeType is ExpressionType.Equal ? isNull : Expression.Not(isNull);
+
+        // A member of a row, or an entry of a dictionary in it. Anything else is a computed value already, and has no element that can be missing.
+        static bool IsStoredValue(Expression expression)
+            => expression.RemoveConvert() switch
+            {
+                MemberExpression { Expression: { } owner } => owner.RemoveConvert() is ParameterExpression || IsStoredValue(owner),
+                MethodCallExpression { Method: { Name: "get_Item" }, Object: { } dictionary, Arguments: [{ } key] }
+                    => key.Type == typeof(string) && IsStoredValue(dictionary),
+                MethodCallExpression { Method: { Name: nameof(Mql.Field), DeclaringType: var type }, Arguments: [var owner, ..] }
+                    => type == typeof(Mql) && (owner.RemoveConvert() is ParameterExpression || IsStoredValue(owner)),
+                _ => false
+            };
     }
+
+    // The filter language of $vectorSearch has no $expr.
+    private bool _inVectorSearchFilter;
 
     private static readonly MethodInfo IsMissingMethod = typeof(Mql).GetMethod(nameof(Mql.IsMissing))!;
 

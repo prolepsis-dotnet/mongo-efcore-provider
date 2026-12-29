@@ -299,7 +299,7 @@ internal sealed class MongoPipelineFactory
     {
         var preFilterTemplate = search.PreFilter is null
             ? null
-            : (BsonDocument)renderer.Render(search.PreFilter, placeholders);
+            : (BsonDocument)new MongoQueryLanguageRenderer { IsVectorSearchFilter = true }.Render(search.PreFilter, placeholders);
 
         return context =>
         {
@@ -1047,7 +1047,12 @@ internal sealed class MongoPipelineFactory
     {
         // Test for sentinel BEFORE recursing — a sentinel is a one-element BsonDocument.
         if (PlaceholderTable.TryGetPlaceholderIndex(value, out var index))
-            return SerializeParameter(index, parameterValues);
+        {
+            var parameterValue = SerializeParameter(index, parameterValues);
+            return _placeholders.Entries[index].ArrayEquality is { } comparison
+                ? MongoQueryLanguageRenderer.ArrayEqualityOperators(comparison, parameterValue)
+                : parameterValue;
+        }
 
         return value switch
         {

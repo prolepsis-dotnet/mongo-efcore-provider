@@ -112,25 +112,32 @@ internal sealed partial class MongoQueryLanguageRenderer
 
     // Bare field on the left, constant/parameter on the right; anything else goes to $expr. Shared with
     // MongoExpressionNegator, which must decline any comparison this rejects.
-    // An array that may hold null has no operator that is right for a parameter, which may be null too: see NullArrayOperators.
     internal static bool IsQueryNativeComparison(MongoBinaryExpression b)
         => b.Left is MongoFieldExpression or MongoDictionaryEntryExpression
-           && b.Right is MongoConstantExpression or MongoParameterExpression
-           && !(b.Right is MongoParameterExpression && HasNullableItems(b.Left.Type));
+           && b.Right is MongoConstantExpression or MongoParameterExpression;
 
     /// <summary>Whether a value of the type is an array that may have a null item. Neither a string nor a <c>byte[]</c> is one.</summary>
     internal static bool HasNullableItems(Type type)
         => type.TryGetEnumerableElementType() is { } itemType && itemType.IsNullableType();
 
     /// <summary>
-    /// The operators for an array that is, or isn't, null. <c>{ Tags: null }</c> also matches an array that has a null item (#302), but
-    /// <c>$type: "array"</c> only the array itself. The two are exact complements, whatever is stored.
+    /// The operators for an array that equals, or doesn't equal, <paramref name="value"/>. <c>{ Tags: null }</c> also matches an array that has a
+    /// null item (#302), but <c>$type: "array"</c> only the array itself. The two are exact complements, whatever is stored.
     /// </summary>
-    private static BsonDocument NullArrayOperators(MongoBinaryOperator comparison)
+    internal static BsonDocument ArrayEqualityOperators(MongoBinaryOperator comparison, BsonValue value)
     {
-        var isNull = new BsonDocument { { "$eq", BsonNull.Value }, { "$not", new BsonDocument("$type", "array") } };
+        if (!value.IsBsonNull)
+            return new BsonDocument(comparison is MongoBinaryOperator.Equal ? "$eq" : "$ne", value);
+
+        var isNull = new BsonDocument { { "$eq", value }, { "$not", new BsonDocument("$type", "array") } };
         return comparison is MongoBinaryOperator.Equal ? isNull : new BsonDocument("$not", isNull);
     }
+
+    /// <summary>
+    /// Whether this renders the filter of a <c>$vectorSearch</c>, which has no <c>$type</c>: a null check of an array there also finds an array that
+    /// has a null item.
+    /// </summary>
+    internal bool IsVectorSearchFilter { get; init; }
 
     private BsonDocument RenderAsExpr(MongoExpression node, PlaceholderTable placeholders)
         => new BsonDocument("$expr", MongoAggregationExpressionRenderer.Render(node, placeholders));
@@ -146,8 +153,13 @@ internal sealed partial class MongoQueryLanguageRenderer
                 $"Expected MongoFieldExpression on the left side of a comparison; got '{binary.Left.GetType().Name}'.")
         };
         var value = MongoValueRenderer.RenderValue(binary.Right, placeholders);
-        if (value.IsBsonNull && binary.Operator is (MongoBinaryOperator.Equal or MongoBinaryOperator.NotEqual) && HasNullableItems(binary.Left.Type))
-            return new BsonDocument(elementName, NullArrayOperators(binary.Operator));
+        if (binary.Operator is MongoBinaryOperator.Equal or MongoBinaryOperator.NotEqual
+            && HasNullableItems(binary.Left.Type) && !IsVectorSearchFilter)
+        {
+            // Whether a parameter is null is only known per execution.
+            return new BsonDocument(
+                elementName, placeholders.TryMakeArrayEquality(value, binary.Operator) ? value : ArrayEqualityOperators(binary.Operator, value));
+        }
 
         var op = binary.Operator switch
         {
