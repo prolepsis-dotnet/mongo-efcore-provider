@@ -34,6 +34,9 @@ Query/Storage/Serializers/ValueGeneration; fluent entry points to `Extensions/`.
   (`A.Main#Item`) and leaves it owned without an owner. Don't repair that by registering the type for the user: EF Core then drops the
   foreign key, delete behavior and required setting of the relationship without a word. `MongoRelationshipDiscoveryConvention` leaves
   such a navigation alone, so that a later `Entity<Item>()` still works, and `MongoModelValidator` says what to do.
+- **`HasMany`/`HasOne` that leaves the type embedded only warns** (#461, `RelationshipToEmbeddedTypeIgnored`): `HasMany(a => a.Items).WithOne()`
+  keeps the ownership, and such models can have embedded data, so they are not refused. The sign is a navigation with the configuration
+  source `Explicit` whose ownership is still from a convention. The join type of a many-to-many relationship doesn't count.
 - **`Mongo:StoredOwnedTypeKey` marks a foreign key property (`Line.OrderId`, shadow `SeatRow`) that became part of an owned key
   that way.** Key properties of an owned type have the element name `""` and are not stored; a marked one is stored under its own
   name, as before #342, because indexes in the database and queries use it (a unique index on a field that is no longer written

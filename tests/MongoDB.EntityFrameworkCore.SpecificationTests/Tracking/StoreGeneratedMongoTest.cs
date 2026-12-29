@@ -17,6 +17,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.EntityFrameworkCore.TestUtilities;
+using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 
 namespace MongoDB.EntityFrameworkCore.SpecificationTests.Tracking;
@@ -51,6 +52,10 @@ public class StoreGeneratedMongoTest(StoreGeneratedMongoTest.StoreGeneratedMongo
 
         protected override ITestStoreFactory TestStoreFactory
             => _testStoreFactory!;
+
+        // The base model configures 'Darwin.Species' and 'Darwin.MixedMetaphors' as relationships, but Species stays embedded (#461).
+        public override DbContextOptionsBuilder AddOptions(DbContextOptionsBuilder builder)
+            => base.AddOptions(builder.ConfigureWarnings(w => w.Ignore(MongoEventId.RelationshipToEmbeddedTypeIgnored)));
 
         protected override void OnModelCreating(ModelBuilder modelBuilder, DbContext context)
         {
