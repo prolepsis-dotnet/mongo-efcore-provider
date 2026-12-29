@@ -1,0 +1,279 @@
+/* Copyright 2023-present MongoDB Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using MongoDB.EntityFrameworkCore.Extensions;
+using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
+using MongoDB.EntityFrameworkCore.Infrastructure;
+using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
+
+namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
+
+/// <summary>
+/// Operators that read rows which a constructor makes, such as records. A member that matches a constructor parameter by name is taken to hold the argument.
+/// </summary>
+public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFixture<ConstructedRowTests.Fixture>
+{
+    public class Order
+    {
+        public int Id { get; set; }
+        public string Country { get; set; } = "";
+        public string City { get; set; } = "";
+        public int Year { get; set; }
+        public int? Rank { get; set; }
+        public Owner? Owner { get; set; }
+        public int? OwnerId { get; set; }
+        public List<Line> Lines { get; set; } = [];
+    }
+
+    public class Owner
+    {
+        public int Id { get; set; }
+        public string Name { get; set; } = "";
+    }
+
+    public class Line
+    {
+        public string Sku { get; set; } = "";
+        public int Count { get; set; }
+    }
+
+    public sealed record NameRow(string Name);
+
+    public sealed record PlaceRow(string Country, int Year);
+
+    public readonly record struct PlaceStruct(string Country, int Year);
+
+    public sealed record CountRow(string Key, int N);
+
+    public sealed record RankRow(int Id, int? Rank);
+
+    public sealed record EntityRow(int Id, Owner Owner);
+
+    // The rule is a convention, and this type doesn't keep to it.
+    public sealed class Backwards(string name)
+    {
+        public string Name { get; } = new(name.Reverse().ToArray());
+    }
+
+    public sealed class PlaceClass(string country, int year) : IEquatable<PlaceClass>
+    {
+        public string Country { get; } = country;
+        public readonly int Year = year;
+        public int Age => 2030 - Year;
+
+        public bool Equals(PlaceClass? other) => other is not null && (Country, Year) == (other.Country, other.Year);
+        public override bool Equals(object? other) => Equals(other as PlaceClass);
+        public override int GetHashCode() => (Country, Year).GetHashCode();
+        public override string ToString() => Country + Year;
+    }
+
+    // No member has the name of the parameter.
+    public sealed class Renamed(string text) : IEquatable<Renamed>
+    {
+        public string Name { get; } = text;
+
+        public bool Equals(Renamed? other) => other is not null && Name == other.Name;
+        public override bool Equals(object? other) => Equals(other as Renamed);
+        public override int GetHashCode() => Name.GetHashCode();
+        public override string ToString() => Name;
+    }
+
+    // Sorted by its length, which the server doesn't know.
+    public sealed record Sortable(string Name) : IComparable<Sortable>
+    {
+        public int CompareTo(Sortable? other) => Name.Length.CompareTo(other?.Name.Length);
+    }
+
+    // Two of them are never equal.
+    public sealed class ByReference(string name)
+    {
+        public string Name { get; } = name;
+        public override string ToString() => Name;
+    }
+
+    private static readonly Dictionary<string, Func<IQueryable<Order>, object?>> Translated = new()
+    {
+        ["Concat"] = q => q.Select(o => new NameRow(o.Country)).Concat(q.Select(o => new NameRow(o.City))).ToList(),
+        ["Union"] = q => q.Select(o => new NameRow(o.Country)).Union(q.Select(o => new NameRow(o.City))).ToList(),
+        ["Intersect"] = q => q.Select(o => new NameRow(o.Country)).Intersect(q.Select(o => new NameRow(o.City))).ToList(),
+        ["Except"] = q => q.Select(o => new NameRow(o.Country)).Except(q.Select(o => new NameRow(o.City))).ToList(),
+        ["Union, two arguments"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Union(q.Select(o => new PlaceRow(o.City, o.Year))).ToList(),
+        ["Union of structs"] = q => q.Select(o => new PlaceStruct(o.Country, o.Year)).Union(q.Select(o => new PlaceStruct(o.City, o.Year))).ToList(),
+        ["Union of a class"] = q => q.Select(o => new PlaceClass(o.Country, o.Year)).Union(q.Select(o => new PlaceClass(o.City, o.Year))).ToList(),
+        ["Union, constant"] = q => q.Select(o => new PlaceRow(o.Country, 1)).Union(q.Select(o => new PlaceRow(o.City, 2))).ToList(),
+        ["Union, null"] = q => q.Select(o => new RankRow(o.Id, o.Rank)).Union(q.Select(o => new RankRow(o.Id, null))).ToList(),
+        ["Union, Count"] = q => q.Select(o => new NameRow(o.Country)).Union(q.Select(o => new NameRow(o.City))).Count(),
+        ["Union, Where"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Union(q.Select(o => new PlaceRow(o.City, o.Year))).Where(r => r.Year > 2020).ToList(),
+        ["Union, OrderBy, Take"] = q => q.Select(o => new NameRow(o.Country)).Union(q.Select(o => new NameRow(o.City))).OrderBy(r => r.Name).Take(2).ToList(),
+        ["Concat of members"] = q => q.Select(o => o.Country).Concat(q.Select(o => o.City)).ToList(),
+        ["Union of Distincts"] = q => q.Select(o => new NameRow(o.Country)).Distinct().Union(q.Select(o => new NameRow(o.City)).Distinct()).ToList(),
+        ["Concat of groups"] = q => q.GroupBy(o => o.Country).Select(g => new CountRow(g.Key, g.Count())).Concat(q.GroupBy(o => o.City).Select(g => new CountRow(g.Key, g.Count()))).ToList(),
+
+        ["Distinct, Where"] = q => q.Select(o => new NameRow(o.Country)).Distinct().Where(r => r.Name != "US").ToList(),
+        ["Distinct, Where, two arguments"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Distinct().Where(r => r.Country != "US" && r.Year > 2020).ToList(),
+        ["Distinct, Where, struct"] = q => q.Select(o => new PlaceStruct(o.Country, o.Year)).Distinct().Where(r => r.Year > 2020).ToList(),
+        ["Distinct, Where, class"] = q => q.Select(o => new PlaceClass(o.Country, o.Year)).Distinct().Where(r => r.Year > 2020 && r.Country != "UK").ToList(),
+        ["Distinct, Where, computed argument"] = q => q.Select(o => new NameRow(o.Country + "!")).Distinct().Where(r => r.Name == "US!").ToList(),
+        ["Distinct, Where, null"] = q => q.Select(o => new RankRow(o.Id, o.Rank)).Distinct().Where(r => r.Rank == null).ToList(),
+        ["Distinct, OrderBy"] = q => q.Select(o => new NameRow(o.Country)).Distinct().OrderBy(r => r.Name).Take(2).ToList(),
+        ["Distinct, OrderBy, member"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Distinct().OrderBy(r => r.Year).ThenBy(r => r.Country).Select(r => r.Country).First(),
+        ["Distinct, Max"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Distinct().Max(r => r.Year),
+        ["Distinct, Any"] = q => q.Select(o => new NameRow(o.Country)).Distinct().Any(r => r.Name == "US"),
+        ["Distinct, All"] = q => q.Select(o => new NameRow(o.Country)).Distinct().All(r => r.Name != "US"),
+        ["Distinct, Count of some"] = q => q.Select(o => new NameRow(o.Country)).Distinct().Count(r => r.Name != "US"),
+        ["Distinct, First of some"] = q => q.Select(o => new NameRow(o.Country)).Distinct().First(r => r.Name == "UK"),
+        ["Distinct, GroupBy"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Distinct().GroupBy(r => r.Country).Select(g => new { g.Key, N = g.Count() }).ToList(),
+
+        ["Where"] = q => q.Select(o => new NameRow(o.Country)).Where(r => r.Name != "US").ToList(),
+        ["Where, two arguments"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Where(r => r.Year > 2020).ToList(),
+        ["OrderBy, Take, Where"] = q => q.OrderBy(o => o.Id).Select(o => new PlaceRow(o.Country, o.Year)).Take(3).Where(r => r.Year > 2020).ToList(),
+        ["OrderBy"] = q => q.Select(o => new NameRow(o.City)).OrderBy(r => r.Name).Take(2).ToList(),
+        ["Max"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Max(r => r.Year),
+        ["Sum"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Sum(r => r.Year),
+        ["groups, Where"] = q => q.GroupBy(o => o.Country).Select(g => new CountRow(g.Key, g.Count())).Where(r => r.N > 1).ToList(),
+        ["groups, OrderBy"] = q => q.GroupBy(o => o.Country).Select(g => new CountRow(g.Key, g.Count())).OrderByDescending(r => r.N).ThenBy(r => r.Key).Take(2).ToList(),
+        ["reference, Where"] = q => q.Select(o => new NameRow(o.Owner!.Name)).Distinct().Where(r => r.Name != "Ann").ToList(),
+        ["reference, Union"] = q => q.Select(o => new NameRow(o.Owner!.Name)).Union(q.Select(o => new NameRow(o.City))).ToList(),
+        ["elements, Where"] = q => q.SelectMany(o => o.Lines, (o, l) => new CountRow(l.Sku, l.Count)).Where(r => r.N > 1).ToList(),
+
+        // The other way to write what is refused below.
+        ["compared by members"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Distinct().Where(r => r.Country == "UK" && r.Year == 2021).ToList(),
+        ["row in another, filtered before"] = q => q.Where(o => o.Country == "UK").Select(o => new { R = new NameRow(o.Country), o.Id }).ToList(),
+        ["one argument or another"] = q => q.Select(o => new NameRow(o.Year > 2020 ? o.Country : o.City)).Distinct().Where(r => r.Name == "UK").ToList(),
+
+        // Three operands, a computed value, and an entity in the row.
+        ["three Unions"] = q => q.Select(o => new NameRow(o.Country)).Union(q.Select(o => new NameRow(o.City))).Union(q.Select(o => new NameRow("x"))).ToList(),
+        ["length"] = q => q.Select(o => new NameRow(o.Country)).Distinct().Where(r => r.Name.Length > 2).ToList(),
+        ["entity, Where"] = q => q.Select(o => new EntityRow(o.Id, o.Owner!)).Where(r => r.Id > 3).ToList().Select(r => r.Id + r.Owner.Name),
+        ["Where, whole row"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Where(r => r.Year > 2020).Select(r => r.ToString()).ToList(),
+
+        // These worked without the rule.
+        ["rows"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).ToList(),
+        ["Distinct"] = q => q.Select(o => new Renamed(o.Country)).Distinct().ToList(),
+        ["Distinct, Count"] = q => q.Select(o => new Renamed(o.Country)).Distinct().Count(),
+        ["Distinct, member"] = q => q.Select(o => new Renamed(o.Country)).Distinct().Select(r => r.Name).ToList()
+    };
+
+    private static readonly Dictionary<string, Func<IQueryable<Order>, object?>> Refused = new()
+    {
+        ["no such parameter, Where"] = q => q.Select(o => new Renamed(o.Country)).Distinct().Where(r => r.Name == "US").ToList(),
+        ["no such parameter, Union"] = q => q.Select(o => new Renamed(o.Country)).Union(q.Select(o => new Renamed(o.City))).ToList(),
+        ["Concat, member"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Concat(q.Select(o => new PlaceRow(o.City, o.Year))).Select(r => r.Country).ToList(),
+        ["computed member"] = q => q.Select(o => new PlaceClass(o.Country, o.Year)).Distinct().Where(r => r.Age > 9).ToList(),
+        ["sorted by the row"] = q => q.Select(o => new Sortable(o.City)).Distinct().OrderBy(r => r).ToList(),
+        ["sorted by the row and a member"] = q => q.Select(o => new Sortable(o.City)).Distinct().Where(r => r.Name != "NYC").OrderBy(r => r).ToList(),
+        ["greatest row"] = q => q.Select(o => new Sortable(o.City)).Distinct().Where(r => r.Name != "NYC").Max(),
+        ["greatest row after a Union"] = q => q.Select(o => new Sortable(o.City)).Union(q.Select(o => new Sortable(o.Country))).Max(),
+        ["compared by reference"] = q => q.Select(o => new ByReference(o.City)).Distinct().Where(r => r.Name != "" && r == new ByReference("NYC")).ToList(),
+        ["compared with a row"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Distinct().Where(r => r == new PlaceRow("UK", 2021)).ToList(),
+        ["row in another"] = q => q.Select(o => new { R = new NameRow(o.Country), o.Id }).Where(x => x.R.Name == "UK").ToList(),
+        ["one row or another"] = q => q.Select(o => o.Year > 2020 ? new NameRow(o.Country) : new NameRow(o.City)).Distinct().Where(r => r.Name == "UK").ToList()
+    };
+
+    public static TheoryData<string> TranslatedNames => new(Translated.Keys);
+    public static TheoryData<string> RefusedNames => new(Refused.Keys);
+
+    private static string Text(object? result)
+        => result is System.Collections.IEnumerable rows and not string
+            ? string.Join("; ", rows.Cast<object?>().Select(r => r?.ToString() ?? "null").Order(StringComparer.Ordinal))
+            : result?.ToString() ?? "null";
+
+    [Theory]
+    [MemberData(nameof(TranslatedNames))]
+    public void Rows_of_a_constructor_are_read_by_the_names_of_its_parameters(string name)
+    {
+        using var db = fixture.CreateContext();
+        Assert.Equal(Text(Translated[name](Fixture.Orders().AsQueryable())), Text(Translated[name](db.Orders.AsNoTracking())));
+    }
+
+    [Theory]
+    [MemberData(nameof(RefusedNames))]
+    public void What_the_constructor_does_not_tell_is_refused(string name)
+    {
+        using var db = fixture.CreateContext();
+        var exception = Assert.ThrowsAny<Exception>(() => Refused[name](db.Orders.AsNoTracking()));
+        Assert.True(exception is NativeTranslationNotSupportedException || exception.Message.Contains("could not be translated"), exception.ToString());
+    }
+
+    [Fact]
+    public void A_member_with_the_name_of_a_parameter_is_the_argument_also_if_the_constructor_changes_it()
+    {
+        using var db = fixture.CreateContext();
+
+        Assert.Equal("KU", Assert.Single(db.Orders.Select(o => new Backwards(o.Country)).Distinct().Where(b => b.Name == "UK").ToList()).Name);
+        // Without an operator that reads the rows, the constructor decides.
+        Assert.Equal(["KU", "SU", "ocanoM"], db.Orders.Select(o => new Backwards(o.Country)).Distinct().Select(b => b.Name).ToList().Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void A_member_after_a_set_operation_is_still_read_through_the_driver()
+    {
+        using var db = fixture.CreateContext(MongoQueryProvider.Native);
+        var query = Refused["Concat, member"];
+
+        Assert.Equal(Text(query(Fixture.Orders().AsQueryable())), Text(query(db.Orders.AsNoTracking())));
+    }
+
+    public class Context(DbContextOptions options) : DbContext(options)
+    {
+        public DbSet<Order> Orders => Set<Order>();
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<Order>().ToCollection("orders");
+            modelBuilder.Entity<Order>().Property(o => o.Id).ValueGeneratedNever();
+            modelBuilder.Entity<Order>().OwnsMany(o => o.Lines);
+            modelBuilder.Entity<Order>().HasOne(o => o.Owner).WithMany().HasForeignKey(o => o.OwnerId);
+            modelBuilder.Entity<Owner>().ToCollection("owners");
+            modelBuilder.Entity<Owner>().Property(o => o.Id).ValueGeneratedNever();
+        }
+    }
+
+    public class Fixture : TemporaryDatabaseFixture
+    {
+        public static List<Order> Orders()
+        {
+            Owner ann = new() { Id = 1, Name = "Ann" }, bo = new() { Id = 2, Name = "Bo" };
+            return
+            [
+                new() { Id = 1, Country = "US", City = "NYC", Year = 2020, Rank = 7, Owner = ann, Lines = [new() { Sku = "a", Count = 1 }, new() { Sku = "b", Count = 3 }] },
+                new() { Id = 2, Country = "US", City = "NYC", Year = 2020, Owner = bo, Lines = [new() { Sku = "a", Count = 2 }] },
+                new() { Id = 3, Country = "US", City = "US", Year = 2021, Owner = bo },
+                new() { Id = 4, Country = "UK", City = "London", Year = 2021, Rank = 2, Owner = ann, Lines = [new() { Sku = "c", Count = 1 }] },
+                new() { Id = 5, Country = "Monaco", City = "Monaco", Year = 2022, Owner = bo }
+            ];
+        }
+
+        public override async ValueTask InitializeAsync()
+        {
+            await base.InitializeAsync();
+            await using var db = CreateContext();
+            db.AddRange(Orders());
+            await db.SaveChangesAsync();
+        }
+
+        public Context CreateContext(MongoQueryProvider mode = MongoQueryProvider.NativeOnly)
+            => new(
+                new DbContextOptionsBuilder()
+                    .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                    .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
+                    .Options);
+    }
+}

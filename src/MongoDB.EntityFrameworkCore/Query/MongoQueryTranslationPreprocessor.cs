@@ -52,9 +52,12 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
         query = ParameterExpressionEvaluatingVisitor.Evaluate(query, QueryCompilationContext, Dependencies.EvaluatableExpressionFilter);
         query = InnerSelectHoistingVisitor.Hoist(query);
         query = GroupByResultSelectorRewriter.Rewrite(query);
-        // The driver misreads some of what follows a join after an OfType.
         if (QueryCompilationContext is MongoQueryCompilationContext { QueryProvider: not Infrastructure.MongoQueryProvider.DriverLinq })
+        {
+            // The driver misreads some of what follows a join after an OfType.
             query = OfTypeBeforeJoinRewriter.Rewrite(query, QueryCompilationContext.Model);
+            query = ConstructedRowMembers.Add(query, QueryCompilationContext.Model);
+        }
 #if EF11
         query = DefaultIfEmptyBeforeFirstRewriter.Rewrite(query);
         query = LetSingleResultMemberRewriter.Rewrite(query);
