@@ -376,7 +376,8 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
             // Numeric Negate/widening-cast leaves (`-x.A`) join via the emit side's IsNumericComputedLeafShape: the
             // default walk would re-apply Negate over the already-negated server value (+x.A). With Route == Projection a
             // top-level widening Convert is claimed by the numeric-cast case above.
-            case MethodCallExpression or UnaryExpression { NodeType: ExpressionType.Not } or BinaryExpression
+            // `x.Bytes.Length` is an ArrayLength, where the length of a string is a member.
+            case MethodCallExpression or UnaryExpression { NodeType: ExpressionType.Not or ExpressionType.ArrayLength } or BinaryExpression
                 when IsNativeComputedLeaf(expression):
             case UnaryExpression
                 when NativeProjectionBinder.IsNumericComputedLeafShape(expression) && IsNativeComputedLeaf(expression):
@@ -596,7 +597,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
            && ExpressionEqualityComparer.Instance.Equals(source, expression)
            && projection.Value.Expression is MongoRegexExpression or MongoStringIndexOfExpression or MongoBinaryExpression
                or MongoUnaryExpression or MongoMathExpression or MongoTrimExpression or MongoSubstringExpression
-               or MongoReplaceExpression or MongoStringFirstOrLastExpression
+               or MongoReplaceExpression or MongoStringFirstOrLastExpression or MongoStringLengthExpression
                // `x.S.Substring(0, 1) ?? "none"`: the server computes the whole $ifNull, so the client form must not
                // re-apply the left-hand call over the alias (it would answer "n" for a null S).
                or MongoCoalesceExpression

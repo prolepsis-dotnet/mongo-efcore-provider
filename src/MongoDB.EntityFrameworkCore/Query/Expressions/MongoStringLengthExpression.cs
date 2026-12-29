@@ -19,7 +19,7 @@ using System.Collections.Generic;
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
 /// <summary>
-/// <c>string.Length</c>, rendered in the aggregation-expression dialect as <c>$strLenCP</c>.
+/// The length of a string, rendered in the aggregation-expression dialect as <c>$strLenCP</c>, or of a <c>byte[]</c>, as <c>$binarySize</c>.
 /// </summary>
 /// <remarks>
 /// Produces an integer value, not a predicate, so it has no query-dialect form and must never be admitted by

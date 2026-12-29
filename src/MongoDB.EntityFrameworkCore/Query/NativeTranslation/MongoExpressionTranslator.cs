@@ -2492,7 +2492,7 @@ internal sealed partial class MongoExpressionTranslator
         }
 
         // string.Length has no backing IProperty, so TryResolveMember wouldn't match.
-        if (TryMatchStringLength(node, out var lengthReceiver))
+        if (TryMatchStringLength(node, out var lengthReceiver) || TryMatchByteLength(node, out lengthReceiver))
         {
             var lengthOperand = TranslateOperand(lengthReceiver, allowNumericWidening);
             return lengthOperand is null ? null : new MongoStringLengthExpression(lengthOperand);

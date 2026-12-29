@@ -59,14 +59,20 @@ public class ByteArrayTranslationsMongoTest : ByteArrayTranslationsTestBase<Mong
     public override Task Index()
         => SpecFails.TranslationFailedAsync(() => base.Index());
 
-    // Fails: byte[].Length not translated EF-X324
-    public override Task Length()
-        => SpecFails.TranslationFailedAsync(() => base.Length());
-
     // Fails: byte[] Contains with a column and SequenceEqual not translated EF-X323
     public override Task SequenceEqual()
         => SpecFails.TranslationFailedAsync(() => base.SequenceEqual());
     // </generated>
+
+    public override async Task Length()
+    {
+        await base.Length();
+
+        AssertMql(
+            """
+BasicTypesEntities.{ "$match" : { "$expr" : { "$eq" : [{ "$binarySize" : "$ByteArray" }, 4] } } }
+""");
+    }
 
     private void AssertMql(params string[] expected)
         => Fixture.TestMqlLoggerFactory.AssertBaseline(expected);

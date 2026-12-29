@@ -864,6 +864,15 @@ internal sealed partial class MongoExpressionTranslator
         return true;
     }
 
+    // The number of bytes of a byte[], which is stored as binary data and not as an array: `Length` or `Count()`.
+    private static bool TryMatchByteLength(Expression node, [NotNullWhen(true)] out Expression? receiver)
+    {
+        receiver = TryMatchCountExpression(node, out var source, out var predicate) && predicate is null && source.Type == typeof(byte[])
+            ? source
+            : null;
+        return receiver is not null;
+    }
+
     // string.FirstOrDefault()/LastOrDefault() bind to the static Enumerable.*<char>(string) overloads with no cast
     // wrapper. Predicated overloads and non-char sources fall through.
     private static bool TryMatchStringFirstOrLastMethod(
