@@ -89,29 +89,32 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
 
     public override async Task GroupJoin_aggregate_anonymous_key_selectors(bool async)
     {
-        // Fails: GroupJoin shape not translated EF-X023
-        await AssertTranslationFailed(() => base.GroupJoin_aggregate_anonymous_key_selectors(async));
+        await base.GroupJoin_aggregate_anonymous_key_selectors(async);
 
         AssertMql(
-        );
+            """
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "let" : { "o0" : { "$ifNull" : ["$City", null] } }, "pipeline" : [{ "$match" : { "$expr" : { "$and" : [{ "$ne" : ["$$o0", null] }, { "$eq" : ["$$o0", { "$literal" : "London" }] }] } } }], "as" : "_lookup_Order_CustomerID__id_f1" } }, { "$project" : { "CustomerID" : "$_id", "Sum" : { "$sum" : { "$map" : { "input" : { "$ifNull" : ["$_lookup_Order_CustomerID__id_f1", []] }, "as" : "e", "in" : { "$cond" : { "if" : { "$eq" : [{ "$ifNull" : [{ "$ifNull" : ["$$e.CustomerID", null] }, null] }, null] }, "then" : null, "else" : { "$strLenCP" : { "$ifNull" : ["$$e.CustomerID", null] } } } } } } }, "_id" : 0 } }
+""");
     }
 
     public override async Task GroupJoin_aggregate_anonymous_key_selectors2(bool async)
     {
-        // Fails: GroupJoin shape not translated EF-X023
-        await AssertTranslationFailed(() => base.GroupJoin_aggregate_anonymous_key_selectors2(async));
+        await base.GroupJoin_aggregate_anonymous_key_selectors2(async);
 
         AssertMql(
-        );
+            """
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "pipeline" : [{ "$match" : { "$expr" : { "$eq" : [1996, { "$year" : "$OrderDate" }] } } }], "as" : "_lookup_Order_CustomerID__id_f1" } }, { "$project" : { "CustomerID" : "$_id", "Sum" : { "$sum" : { "$map" : { "input" : { "$ifNull" : ["$_lookup_Order_CustomerID__id_f1", []] }, "as" : "e", "in" : { "$cond" : { "if" : { "$eq" : [{ "$ifNull" : [{ "$ifNull" : ["$$e.CustomerID", null] }, null] }, null] }, "then" : null, "else" : { "$strLenCP" : { "$ifNull" : ["$$e.CustomerID", null] } } } } } } }, "_id" : 0 } }
+""");
     }
 
     public override async Task GroupJoin_aggregate_anonymous_key_selectors_one_argument(bool async)
     {
-        // Fails: GroupJoin shape not translated EF-X023
-        await AssertTranslationFailed(() => base.GroupJoin_aggregate_anonymous_key_selectors_one_argument(async));
+        await base.GroupJoin_aggregate_anonymous_key_selectors_one_argument(async);
 
         AssertMql(
-        );
+            """
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$project" : { "CustomerID" : "$_id", "Sum" : { "$sum" : { "$map" : { "input" : { "$ifNull" : ["$_lookup_Orders", []] }, "as" : "e", "in" : { "$cond" : { "if" : { "$eq" : [{ "$ifNull" : [{ "$ifNull" : ["$$e.CustomerID", null] }, null] }, null] }, "then" : null, "else" : { "$strLenCP" : { "$ifNull" : ["$$e.CustomerID", null] } } } } } } }, "_id" : 0 } }
+""");
     }
 
     public override async Task GroupJoin_aggregate_nested_anonymous_key_selectors(bool async)
