@@ -54,6 +54,13 @@ public class ComplexTypesTrackingMongoTest(ComplexTypesTrackingMongoFixture fixt
         await base.Can_change_state_from_Deleted_with_complex_field_record_collection(newState, async);
     }
 
+    // EF Core saves a null for a required complex property if the complex type has only optional properties. The document couldn't be read back, so it is refused (#279).
+    public override async Task Can_save_null_third_level_complex_property_with_all_optional_properties(bool async)
+        => Assert.Contains(
+            "'Yogurt.Culture#Culture.License#License.Tag' is configured as required (non-nullable) but has a null value",
+            (await Assert.ThrowsAsync<InvalidOperationException>(
+                () => base.Can_save_null_third_level_complex_property_with_all_optional_properties(async))).Message);
+
     public override async Task Can_save_default_values_in_optional_complex_property_with_multiple_properties(bool async)
     {
         await base.Can_save_default_values_in_optional_complex_property_with_multiple_properties(async);

@@ -138,6 +138,8 @@ Only Storage may call the driver client/collection/session types directly.
   properties are skipped, inserts write everything. Bulk setters serialize a client value through
   `SerializeDetachedComplexValue`, the same code path, so bulk and `SaveChanges` store the same shape. Concurrency tokens
   are read from the entity type's own properties only; the model validator rejects tokens inside complex types.
+  It refuses a null for a required complex property or collection: from EF10 on, EF only does that itself if the complex type has
+  a required scalar member (#279).
 - **Serializers come from `BsonSerializerFactory`** (`MongoUpdate.WriteProperty`); a `BsonWriter`/`BsonReader` here is
   almost certainly a layering mistake.
 - **Queryable Encryption auto-schema is injected at client construction** in `MongoClientWrapper`.
