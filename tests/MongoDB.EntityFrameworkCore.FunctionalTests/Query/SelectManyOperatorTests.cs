@@ -38,13 +38,6 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
     private static readonly Grade Captured = Grade.High;
     private static bool Flag { get; } = true;
 
-    // Shapes that only the driver LINQ fallback answers: it runs the join from the element itself, as if no native translation had been tried.
-    private static readonly Dictionary<string, Func<Source, IEnumerable<object?>>> OnlyWithFallback = new()
-    {
-        ["Join_then_Union"] = s => (from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id select p.Name).Union(s.Products.Select(x => x.Name)),
-        ["Join_reads_the_unwound_array"] = s => from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id where o.Items.Count > 1 select new { i.Name, P = p.Name },
-    };
-
     // Rows whose order the query doesn't say.
     private static readonly Dictionary<string, Func<Source, IEnumerable<object?>>> Unordered = new()
     {
@@ -127,7 +120,6 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
         ["Where_then_Distinct"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price }).Where(r => r.Price > 5).Distinct(),
         ["Distinct_whole_element"] = s => s.Owners.SelectMany(o => o.Items).Distinct(),
 
-        // The operands of a set operation are not covered here: they have refused a SelectMany in every mode.
 
         // Scalars
         ["Count"] = s => [s.Owners.SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price }).Count()],
@@ -379,9 +371,123 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
         ["Client_then_First"] = s => [s.Owners.SelectMany(o => o.Items).OrderBy(i => i.Price).Select(i => i.Grade.ToString()).First()],
     };
 
+    // A set operation with a SelectMany as an operand (#183): its $unwind runs in that operand's pipeline, ahead of the combine.
+    private static readonly Dictionary<string, Func<Source, IEnumerable<object?>>> SetOperations = new()
+    {
+        // Bare values, on either side, over an owned collection, a referenced one and two levels.
+        ["Union_values"] = s => s.Owners.SelectMany(o => o.Items).Select(i => i.Name).Union(s.Products.Select(p => p.Name)),
+        ["Concat_values"] = s => s.Owners.SelectMany(o => o.Items).Select(i => i.Name).Concat(s.Products.Select(p => p.Name)),
+        ["Union_values_second"] = s => s.Products.Select(p => p.Name).Union(s.Owners.SelectMany(o => o.Items).Select(i => i.Name)),
+        ["Concat_values_second"] = s => s.Products.Select(p => p.Name).Concat(s.Owners.SelectMany(o => o.Items).Select(i => i.Name)),
+        ["Intersect_values"] = s => s.Owners.SelectMany(o => o.Items).Select(i => i.Name).Intersect(s.Owners.Select(o => o.Name)),
+        ["Intersect_values_second"] = s => s.Owners.Select(o => o.Name).Intersect(s.Owners.SelectMany(o => o.Items).Select(i => i.Name)),
+        ["Except_values"] = s => s.Owners.SelectMany(o => o.Items).Select(i => i.Name).Except(s.Owners.Select(o => o.Name)),
+        ["Except_values_second"] = s => s.Owners.Select(o => o.Name).Except(s.Owners.SelectMany(o => o.Items).Select(i => i.Name)),
+        ["Concat_owned_and_referenced"] = s => s.Owners.SelectMany(o => o.Items).Select(i => i.Name).Concat(s.Owners.SelectMany(o => o.Refs).Select(r => r.Name)),
+        ["Union_referenced_and_owned"] = s => s.Owners.SelectMany(o => o.Refs).Select(r => r.Name).Union(s.Owners.SelectMany(o => o.Items).Select(i => i.Name)),
+        ["Intersect_two_levels"] = s => s.Owners.SelectMany(o => o.Refs).Select(r => r.Name).Intersect(s.Owners.SelectMany(o => o.Refs).SelectMany(r => r.Leaves).Select(l => l.Name)),
+        ["Concat_two_levels"] = s => (from o in s.Owners from r in o.Refs from l in r.Leaves select new { o.Name, Inner = l.Name }).Concat(from o in s.Owners from i in o.Items select new { o.Name, Inner = i.Name }),
+        ["Union_numbers"] = s => s.Owners.SelectMany(o => o.Refs).Select(r => r.Id).Union(s.Products.Select(p => p.Id)).ToList().Cast<object?>(),
+        ["Union_converted"] = s => s.Owners.SelectMany(o => o.Items).Select(i => i.Grade).Union(s.Owners.SelectMany(o => o.Items).Select(i => i.Grade)).ToList().Cast<object?>(),
+        ["Union_dates"] = s => s.Owners.SelectMany(o => o.Items).Select(i => i.When).Union(s.Owners.SelectMany(o => o.Items).Select(i => i.When)).ToList().Cast<object?>(),
+        ["Union_coalesce"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => i.Note ?? o.Name).Union(s.Products.Select(p => p.Name)),
+
+        // Values of the owner and the element.
+        ["Concat_both"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price }).Concat(s.Owners.SelectMany(o => o.Refs, (o, r) => new { o.Name, Price = r.Value })),
+        ["Union_both"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price }).Union(s.Products.Select(p => new { p.Name, Price = p.Rank })),
+        ["Union_computed"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { Total = o.Rank * i.Price }).Union(s.Products.Select(p => new { Total = p.Rank * 9 })),
+        ["Union_text"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { Text = o.Name + i.Name }).Union(s.Products.Select(p => new { Text = p.Name + "x" })),
+        ["Concat_type"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new Pair { Left = o.Name, Right = i.Name }).Concat(s.Products.Select(p => new Pair { Left = p.Name, Right = p.Name })),
+        ["Concat_inner_Select"] = s => s.Owners.SelectMany(o => o.Items.Select(i => new { o.Name, i.Price })).Concat(s.Owners.SelectMany(o => o.Refs.Select(r => new { o.Name, Price = r.Value }))),
+        ["Union_nested_members"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { i.Size.Width, o.Address.City }).Union(s.Products.Select(p => new { Width = p.Id, City = p.Name })),
+        ["Union_count"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { N = i.Parts.Count }).Union(s.Products.Select(p => new { N = p.Id })),
+        ["Concat_looked_up_count"] = s => s.Owners.Select(o => new { o.Name, N = o.Refs.Count }).Concat(s.Owners.SelectMany(o => o.Items, (o, i) => new { i.Name, N = i.Quantity })),
+        ["Concat_array"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { i.Name, o.Tags }).Concat(s.Owners.SelectMany(o => o.Items, (o, i) => new { i.Name, o.Tags })),
+
+        // Nulls
+        ["Union_null_member"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { i.Name, i.Note }).Union(s.Owners.SelectMany(o => o.Items, (o, i) => new { i.Name, i.Note })),
+        ["Union_null_value"] = s => s.Owners.SelectMany(o => o.Items).Select(i => i.Note).Union(s.Owners.SelectMany(o => o.Items).Select(i => (string?)i.Name)),
+        ["Union_nullable_and_required"] = s => s.Owners.SelectMany(o => o.Refs, (o, r) => new { r.OtherId }).Union(s.Owners.SelectMany(o => o.Items, (o, i) => new { OtherId = (int?)i.ProductId })),
+        ["Union_nullable_of_the_owner"] = s => s.Owners.SelectMany(o => o.Refs, (o, r) => new { r.OtherId }).Union(s.Owners.Select(o => new { OtherId = o.Score })),
+
+        // Constants, which the shaper of a SelectMany has otherwise.
+        ["Concat_constants"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { i.Name, Kind = "item" }).Concat(s.Owners.SelectMany(o => o.Refs, (o, r) => new { r.Name, Kind = "ref" })),
+        ["Concat_constant_second"] = s => s.Products.Select(p => new { p.Name, Kind = 2 }).Concat(s.Owners.SelectMany(o => o.Items, (o, i) => new { i.Name, Kind = 1 })),
+        ["Union_parameter"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { i.Name, X = Limit }).Union(s.Owners.SelectMany(o => o.Refs, (o, r) => new { r.Name, X = r.Value })),
+        ["Concat_constant_null"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { i.Name, X = (string?)null }).Concat(s.Owners.SelectMany(o => o.Items, (o, i) => new { i.Name, X = i.Note })),
+        ["Concat_only_constants"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { X = 1 }).Concat(s.Owners.SelectMany(o => o.Refs, (o, r) => new { X = 2 })),
+        ["Union_only_constants"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { X = 1 }).Union(s.Products.Select(p => new { X = p.Id })),
+
+        // The server compares documents with the order of their fields.
+        ["Union_constant_first"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { Kind = "x", i.Name }).Union(s.Owners.Select(o => new { Kind = "x", o.Name })),
+        ["Union_constant_first_second"] = s => s.Owners.Select(o => new { Kind = "x", o.Name }).Union(s.Owners.SelectMany(o => o.Items, (o, i) => new { Kind = "x", i.Name })),
+        ["Intersect_constant_first"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { Kind = "x", i.Name }).Intersect(s.Owners.Select(o => new { Kind = "x", o.Name })),
+        ["Except_parameter_first"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { X = Limit, i.Name }).Except(s.Owners.Select(o => new { X = o.ProductId + 3m, o.Name })),
+        ["Union_constant_first_joined"] = s => s.Owners.Join(s.Products, o => o.ProductId, p => p.Id, (o, p) => new { Kind = "x", p.Name }).Union(s.Products.Select(p => new { Kind = "x", p.Name })),
+        ["Union_constant_first_nested"] = s => s.Products.Select(p => new { Kind = "x", p.Name }).Union(s.Owners.SelectMany(o => o.Items, (o, i) => new { Kind = "x", i.Name }).Union(s.Owners.Select(o => new { Kind = "x", o.Name }))),
+        ["Union_constant_first_nested_paged"] = s => s.Owners.Select(o => new { Kind = "x", o.Name }).Union(s.Owners.SelectMany(o => o.Items, (o, i) => new { Kind = "x", i.Name }).Union(s.Products.Select(p => new { Kind = "x", p.Name })).OrderBy(r => r.Name).Take(3)),
+        ["Union_constant_first_Distinct"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { Kind = "x", i.Name }).Distinct().Union(s.Owners.Select(o => new { Kind = "x", o.Name }).Distinct()),
+        ["Union_members_in_another_order"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new Row { Number = i.Price, Name = i.Name }).Union(s.Owners.SelectMany(o => o.Items, (o, i) => new Row { Name = i.Name, Number = i.Price })),
+        ["Union_plain_members_in_another_order"] = s => s.Products.Select(p => new Row { Number = p.Rank, Name = p.Name }).Union(s.Products.Select(p => new Row { Name = p.Name, Number = p.Rank })),
+        ["Union_inner_members_in_another_order"] = s => s.Products.Select(p => new { p.Id, R = new Row { Number = p.Rank, Name = p.Name } }).Union(s.Products.Select(p => new { p.Id, R = new Row { Name = p.Name, Number = p.Rank } })),
+        ["Concat_inner_members_in_another_order"] = s => s.Products.Select(p => new { p.Id, R = new Row { Number = p.Rank, Name = p.Name } }).Concat(s.Products.Select(p => new { p.Id, R = new Row { Name = p.Name, Number = p.Rank } })),
+        ["Union_grouped_key_in_the_same_order"] = s => s.Products.GroupBy(p => new Row { Name = p.Name, Number = p.Rank }).Select(g => new { g.Key }).Union(s.Products.Select(p => new { Key = new Row { Name = p.Name, Number = p.Rank } })),
+        ["Union_anonymous_key"] = s => s.Owners.SelectMany(o => o.Items).GroupBy(i => new { i.Name, i.Price }).Select(g => new { g.Key }).Union(s.Products.Select(p => new { Key = new { p.Name, Price = p.Rank } })),
+
+        // Operators inside an operand
+        ["Concat_filters_in_selector"] = s => s.Owners.SelectMany(o => o.Items.Where(i => i.Price > 5), (o, i) => new { o.Name, i.Price }).Concat(s.Owners.SelectMany(o => o.Items.Where(i => i.Price < 5), (o, i) => new { o.Name, i.Price })),
+        ["Concat_filters_in_selector_referenced"] = s => s.Owners.SelectMany(o => o.Refs.Where(r => r.Value > 5), (o, r) => new { o.Name, r.Value }).Concat(s.Owners.SelectMany(o => o.Refs.Where(r => r.Value < 5), (o, r) => new { o.Name, r.Value })),
+        ["Concat_filters_after"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price }).Where(r => r.Price > 5).Concat(s.Owners.SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price }).Where(r => r.Price < 5)),
+        ["Concat_filters_before"] = s => s.Owners.Where(o => o.Rank > 1).SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price }).Concat(s.Owners.Where(o => o.Rank < 2).SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price })),
+        ["Concat_paging_after"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price }).OrderBy(r => r.Price).Take(2).Concat(s.Owners.SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price }).OrderByDescending(r => r.Price).Take(2)),
+        ["Concat_paging_after_referenced"] = s => s.Owners.SelectMany(o => o.Refs, (o, r) => new { o.Name, r.Value }).OrderByDescending(r => r.Value).Take(2).Concat(s.Owners.SelectMany(o => o.Refs, (o, r) => new { o.Name, r.Value }).OrderBy(r => r.Value).Skip(1)),
+        ["Concat_paging_before"] = s => s.Owners.OrderBy(o => o.Id).Take(1).SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price }).Concat(s.Owners.OrderBy(o => o.Id).Skip(1).SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price })),
+        ["Concat_computed_sorts"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price }).OrderBy(r => r.Price * 2).Take(2).Concat(s.Owners.SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price }).OrderBy(r => r.Price * -1).Take(2)),
+        ["Concat_Distinct"] = s => s.Owners.SelectMany(o => o.Items).Select(i => i.Name).Distinct().Concat(s.Products.Select(p => p.Name)),
+        ["Concat_Distinct_second"] = s => s.Products.Select(p => p.Name).Concat(s.Owners.SelectMany(o => o.Items).Select(i => i.Name).Distinct()),
+        ["Concat_Distinct_null"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o.Name, i.Note }).Distinct().Concat(s.Owners.SelectMany(o => o.Items, (o, i) => new { o.Name, i.Note }).Distinct()),
+        ["Concat_Distinct_paged"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price }).Distinct().OrderBy(r => r.Price).Take(2).Concat(s.Owners.SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price })),
+        ["Concat_GroupBy"] = s => s.Owners.SelectMany(o => o.Items).GroupBy(i => i.Name).Select(g => new { g.Key, N = g.Count() }).Concat(s.Owners.GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Count() })),
+        ["Union_GroupBy_second"] = s => s.Owners.GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Sum(x => x.Rank) }).Union(s.Owners.SelectMany(o => o.Items).GroupBy(i => i.Name).Select(g => new { g.Key, N = g.Sum(x => x.Price) })),
+        ["Concat_GroupBy_both"] = s => (from o in s.Owners from i in o.Items group new { o, i } by o.Name into g select new { g.Key, N = g.Sum(x => x.o.Rank * x.i.Price) }).Where(x => x.N > 5).Concat(from o in s.Owners from r in o.Refs group r by o.Name into g select new { g.Key, N = g.Max(x => x.Value) }),
+
+        // Joins from the element
+        ["Join_then_Union"] = s => (from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id select p.Name).Union(s.Products.Select(x => x.Name)),
+        ["Join_second"] = s => s.Owners.Select(o => o.Name).Union(from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id select p.Name),
+        ["Join_in_both"] = s => (from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id select new { i.Name, P = p.Name }).Concat(from o in s.Owners from r in o.Refs join p in s.Products on r.ProductId equals p.Id select new { r.Name, P = p.Name }),
+        ["Join_paged"] = s => s.Products.Select(x => new { x.Name, Price = x.Rank }).Concat((from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id orderby p.Rank, i.Price select new { p.Name, i.Price }).Skip(1).Take(2)),
+        ["Join_grouped"] = s => (from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id group new { i, p } by p.Name into g select new { g.Key, N = g.Sum(x => x.i.Price * x.p.Rank) }).Union(s.Products.Select(p => new { Key = p.Name, N = p.Rank })),
+        ["Join_plain_and_SelectMany"] = s => (from o in s.Owners join p in s.Products on o.ProductId equals p.Id select new { o.Name, P = p.Name }).Concat(from o in s.Owners from i in o.Items select new { i.Name, P = o.Name }),
+        ["LeftJoin_unmatched"] = s => (from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id into j from p in j.DefaultIfEmpty() where p == null select i.Name).Concat(s.Products.Select(p => p.Name)),
+        ["LeftJoin_conditional"] = s => (from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id into j from p in j.DefaultIfEmpty() select new { i.Name, R = p == null ? 0 : p.Rank }).Concat(s.Products.Select(p => new { p.Name, R = p.Rank })),
+
+        // Several set operations
+        ["Three_operands"] = s => s.Owners.SelectMany(o => o.Items).Select(i => i.Name).Union(s.Products.Select(p => p.Name)).Union(s.Owners.SelectMany(o => o.Refs).Select(r => r.Name)),
+        ["Nested_operand"] = s => s.Products.Select(p => p.Name).Concat(s.Owners.SelectMany(o => o.Items).Select(i => i.Name).Union(s.Owners.SelectMany(o => o.Refs).Select(r => r.Name))),
+        ["Nested_operand_paged"] = s => s.Products.Select(p => p.Name).Concat(s.Owners.SelectMany(o => o.Items).Select(i => i.Name).Union(s.Owners.SelectMany(o => o.Refs).Select(r => r.Name)).OrderBy(x => x).Take(2)),
+        ["Filter_between"] = s => s.Owners.SelectMany(o => o.Items).Select(i => i.Name).Union(s.Products.Select(p => p.Name)).Where(x => x != "P1").Except(s.Owners.SelectMany(o => o.Refs).Select(r => r.Name)),
+
+        // Operators over the combined rows
+        ["Then_Where"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price }).Concat(s.Products.Select(p => new { p.Name, Price = p.Rank })).Where(r => r.Price > 2),
+        ["Then_Where_null"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { i.Name, i.Note }).Concat(s.Products.Select(p => new { p.Name, Note = (string?)p.Name })).Where(r => r.Note == null),
+        ["Then_Where_converted"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { i.Name, i.Grade }).Concat(s.Owners.SelectMany(o => o.Items, (o, i) => new { i.Name, i.Grade })).Where(r => r.Grade == Grade.High),
+        ["Then_Where_bool"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { i.Name, i.Flag }).Concat(s.Owners.SelectMany(o => o.Items, (o, i) => new { i.Name, i.Flag })).Where(r => !r.Flag),
+        ["Then_OrderBy_Take"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price }).Concat(s.Products.Select(p => new { p.Name, Price = p.Rank })).OrderBy(r => r.Price).ThenBy(r => r.Name).Take(3),
+        ["Then_Distinct"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price }).Concat(s.Products.Select(p => new { p.Name, Price = p.Rank })).Distinct(),
+        ["Then_GroupBy"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price }).Concat(s.Products.Select(p => new { p.Name, Price = p.Rank })).GroupBy(r => r.Name).Select(g => new { g.Key, N = g.Sum(x => x.Price) }),
+        ["Then_GroupBy_filtered"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price }).Concat(s.Owners.SelectMany(o => o.Refs, (o, r) => new { o.Name, Price = r.Value })).GroupBy(r => r.Name).Where(g => g.Count() > 1).Select(g => new { g.Key, N = g.Max(x => x.Price) }),
+        ["Then_Count"] = s => [s.Owners.SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price }).Union(s.Products.Select(p => new { p.Name, Price = p.Rank })).Count()],
+        ["Then_Sum"] = s => [s.Owners.SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price }).Concat(s.Products.Select(p => new { p.Name, Price = p.Rank })).Sum(r => r.Price)],
+        ["Then_Average"] = s => [s.Owners.SelectMany(o => o.Refs, (o, r) => r.Value).Concat(s.Owners.SelectMany(o => o.Items, (o, i) => i.Price)).Average()],
+        ["Then_Max"] = s => [s.Owners.SelectMany(o => o.Items).Select(i => i.Price).Concat(s.Products.Select(p => p.Rank)).Max()],
+        ["Then_Contains"] = s => [s.Owners.SelectMany(o => o.Items).Select(i => i.Name).Union(s.Products.Select(p => p.Name)).Contains("Bob")],
+        ["Then_First"] = s => [s.Owners.SelectMany(o => o.Items).Select(i => i.Name).Union(s.Products.Select(p => p.Name)).OrderBy(x => x).First()],
+        ["Then_Last"] = s => [s.Owners.SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price }).Concat(s.Products.Select(p => new { p.Name, Price = p.Rank })).OrderBy(r => r.Price).Last()],
+    };
+
     public static TheoryData<string> UnorderedNames => new(Unordered.Keys);
     public static TheoryData<string> OrderedNames => new(Ordered.Keys);
-    public static TheoryData<string> OnlyWithFallbackNames => new(OnlyWithFallback.Keys);
+    public static TheoryData<string> SetOperationNames => new(SetOperations.Keys);
 
     [Theory]
     [MemberData(nameof(UnorderedNames))]
@@ -394,13 +500,9 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
         => AssertSameRows(Ordered[name], rows => rows);
 
     [Theory]
-    [MemberData(nameof(OnlyWithFallbackNames))]
-    public void Falls_back_with_the_rows_of_LINQ_to_objects(string name)
-    {
-        AssertSameRows(OnlyWithFallback[name], rows => rows.Order(), MongoQueryProvider.Native);
-
-        Assert.ThrowsAny<Exception>(() => AssertSameRows(OnlyWithFallback[name], rows => rows.Order()));
-    }
+    [MemberData(nameof(SetOperationNames))]
+    public void Set_operation_gives_the_rows_of_LINQ_to_objects(string name)
+        => AssertSameRows(SetOperations[name], rows => rows.Order(StringComparer.Ordinal));
 
     [Fact]
     public void Refuses_to_read_the_unwound_array_as_a_whole()
@@ -426,6 +528,12 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
         Assert.ThrowsAny<Exception>(
             () => db.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).GroupBy(r => r.o.Name)
                 .Select(g => new { g.Key, L = g.OrderBy(r => r.i.Price).Select(r => r.o.Items.Count).ToList() }).ToList());
+        Assert.ThrowsAny<Exception>(
+            () => (from o in db.Owners
+                   from i in o.Items
+                   join p in db.Products on i.ProductId equals p.Id
+                   where o.Items.Count > 1
+                   select new { i.Name, P = p.Name }).ToList());
 
         // Ahead of the SelectMany it still is an array.
         Assert.Equal(
@@ -452,6 +560,159 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
         Assert.ThrowsAny<Exception>(() => db.Owners.SelectMany(o => o.Items).Select(i => Decorate(i.Name + DateTime.UtcNow.ToString())).ToList());
         Assert.ThrowsAny<Exception>(() => db.Owners.SelectMany(o => o.Items).Select(i => Decorate(EF.Property<string>(i, "Missing"))).ToList());
         Assert.ThrowsAny<Exception>(() => db.Owners.SelectMany(o => o.Items, (o, i) => Decorate(o.Items.Count.ToString())).ToList());
+    }
+
+    // Rows of one type, each made in another way.
+    private static readonly Dictionary<string, Func<Source, IQueryable<Row>>> Operands = new()
+    {
+        ["Plain"] = s => s.Products.Select(p => new Row { Name = p.Name, Number = p.Rank }),
+        ["Constant"] = s => s.Products.Select(p => new Row { Name = "P1", Number = p.Rank }),
+        ["Owned"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new Row { Name = i.Name, Number = i.Price }),
+        ["Owned_null"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new Row { Name = i.Note, Number = o.Rank }),
+        ["Owned_constant"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new Row { Name = i.Name, Number = 2 }),
+        ["Owned_filtered"] = s => s.Owners.Where(o => o.Rank < 3).SelectMany(o => o.Items.Where(i => i.Price > 2), (o, i) => new { o, i }).Where(x => x.i.Quantity > 2).Select(x => new Row { Name = x.i.Name, Number = x.o.Rank }),
+        ["Owned_paged"] = s => s.Owners.SelectMany(o => o.Items).OrderBy(i => i.Price).Skip(1).Take(3).Select(i => new Row { Name = i.Name, Number = i.Price }),
+        ["Owned_distinct"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new Row { Name = i.Name, Number = i.Weight > 1 ? 9 : 2 }).Distinct(),
+        ["Owned_grouped"] = s => s.Owners.SelectMany(o => o.Items).GroupBy(i => i.Name).Select(g => new Row { Name = g.Key, Number = g.Sum(i => i.Price) }),
+        ["Owned_joined"] = s => from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id select new Row { Name = p.Name, Number = p.Rank },
+        ["Owned_left_joined"] = s => from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id into j from p in j.DefaultIfEmpty() select new Row { Name = p.Name, Number = i.Price },
+        ["Referenced"] = s => s.Owners.SelectMany(o => o.Refs, (o, r) => new Row { Name = r.Name, Number = r.Value }),
+        ["Referenced_paged"] = s => s.Owners.SelectMany(o => o.Refs).Where(r => r.Value > 1).OrderBy(r => r.Value).Take(1).Select(r => new Row { Name = r.Name, Number = r.Value }),
+        ["Referenced_twice"] = s => from o in s.Owners from r in o.Refs from l in r.Leaves select new Row { Name = l.Name, Number = r.Value },
+        ["Combined"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new Row { Name = i.Name, Number = i.Price }).Concat(s.Owners.SelectMany(o => o.Refs, (o, r) => new Row { Name = r.Name, Number = r.Value })),
+    };
+
+    public static TheoryData<string> OperandNames => new(Operands.Keys);
+
+    [Theory]
+    [MemberData(nameof(OperandNames))]
+    public void Every_operand_combines_with_every_other(string name)
+    {
+        using var db = CreateContext();
+        Source source = new(db.Owners.AsNoTracking(), db.Products.AsNoTracking());
+        var alone = Operands.ToDictionary(o => o.Key, o => o.Value(source).ToList());
+        var first = Operands[name](source);
+
+        Assert.All(alone, rows => Assert.NotEmpty(rows.Value));
+
+        foreach (var (otherName, other) in Operands)
+        {
+            Check("Concat", first.Concat(other(source)), alone[name].Concat(alone[otherName]));
+            Check("Union", first.Union(other(source)), alone[name].Union(alone[otherName]));
+            Check("Intersect", first.Intersect(other(source)), alone[name].Intersect(alone[otherName]));
+            Check("Except", first.Except(other(source)), alone[name].Except(alone[otherName]));
+
+            void Check(string operation, IQueryable<Row> actual, IEnumerable<Row> expected)
+                => Assert.Equal(
+                    expected.Select(r => $"{operation} {otherName}: {r.Name ?? "null"} {r.Number}").Order(StringComparer.Ordinal),
+                    actual.ToList().Select(r => $"{operation} {otherName}: {r.Name ?? "null"} {r.Number}").Order(StringComparer.Ordinal));
+        }
+    }
+
+    [Fact]
+    public void Refuses_a_set_operation_over_whole_elements()
+    {
+        // The rows of an operand would have to be compared as entities, or as owned objects without the key of their owner.
+        using var db = CreateContext();
+
+        Assert.ThrowsAny<Exception>(() => db.Owners.SelectMany(o => o.Items).Concat(db.Owners.SelectMany(o => o.Items)).ToList());
+        Assert.ThrowsAny<Exception>(() => db.Owners.SelectMany(o => o.Refs).Union(db.Owners.SelectMany(o => o.Refs)).ToList());
+        Assert.ThrowsAny<Exception>(
+            () => db.Owners.SelectMany(o => o.Items, (o, i) => new { o.Name, i }).Union(db.Owners.SelectMany(o => o.Items, (o, i) => new { o.Name, i })).ToList());
+        Assert.ThrowsAny<Exception>(
+            () => db.Owners.SelectMany(o => o.Refs, (o, r) => new { o.Name, r }).Union(db.Owners.SelectMany(o => o.Refs, (o, r) => new { o.Name, r })).Count());
+        Assert.ThrowsAny<Exception>(
+            () => db.Owners.SelectMany(o => o.Items, (o, i) => new { i.Name, o.Address }).Union(db.Owners.SelectMany(o => o.Items, (o, i) => new { i.Name, o.Address })).ToList());
+        Assert.ThrowsAny<Exception>(
+            () => db.Owners.SelectMany(o => o.Items, (o, i) => new { o.Name, i.Size }).Union(db.Owners.SelectMany(o => o.Items, (o, i) => new { o.Name, i.Size })).Count());
+    }
+
+    [Fact]
+    public void Refuses_a_set_operation_over_keys_with_their_members_in_another_order()
+    {
+        // The server compares objects with the order of their members, and a key is written once for its group.
+        using var db = CreateContext();
+        var grouped = db.Products.GroupBy(p => new Row { Number = p.Rank, Name = p.Name }).Select(g => new { g.Key });
+        var plain = db.Products.Select(p => new { Key = new Row { Name = p.Name, Number = p.Rank } });
+
+        Assert.Equal(2, grouped.ToList().Count);
+        Assert.Throws<NativeTranslationNotSupportedException>(() => grouped.Union(plain).ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(() => plain.Union(grouped).ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(() => plain.Union(plain.Concat(grouped)).ToList());
+    }
+
+    [Fact]
+    public void Set_operation_reads_an_unmatched_document_like_the_query_without_it()
+    {
+        using var db = CreateContext();
+        var joined =
+            from o in db.Owners
+            from i in o.Items
+            join p in db.Products on i.ProductId equals p.Id into j
+            from p in j.DefaultIfEmpty()
+            select new { i, p };
+
+        // The product of "Bob" isn't there: a null is a value, but a number that can't be null has none, whichever operand it comes from.
+        Assert.Equal(
+            ["Bob:", "Gadget:P2", "Gizmo:P2", "P1:P1", "P2:P2", "Widget:P1"],
+            joined.Select(r => new { r.i.Name, X = (string?)r.p.Name }).Union(db.Products.Select(p => new { p.Name, X = (string?)p.Name }))
+                .ToList().Select(r => r.Name + ":" + r.X).Order());
+        Assert.Throws<InvalidOperationException>(
+            () => joined.Select(r => new { r.i.Name, X = r.p.Rank }).Concat(db.Products.Select(p => new { p.Name, X = p.Rank })).ToList());
+        Assert.Throws<InvalidOperationException>(
+            () => db.Products.Select(p => new { p.Name, X = p.Rank }).Concat(joined.Select(r => new { r.i.Name, X = r.p.Rank })).ToList());
+    }
+
+    [Fact]
+    public void Set_operation_reads_a_missing_element_like_the_query_without_it()
+    {
+        // Documents saved before the property was added: a required one reads as its default, unlike one that is stored as null.
+        using var db = CreateContext();
+        var items = db.Owners.SelectMany(o => o.Items, (o, i) => new { i.ProductId, i.Price });
+        var refs = db.Owners.SelectMany(o => o.Refs, (o, r) => new { ProductId = r.Id, Price = r.Value });
+
+        Change("Owners", Builders<BsonDocument>.Update.Unset("Items.0.Price"));
+        Change("Refs", Builders<BsonDocument>.Update.Unset("Value"));
+
+        decimal[] itemPrices = [0, 2, 4, 6, 19];
+        decimal[] refPrices = [0, 1, 7];
+        Assert.Equal(itemPrices, items.ToList().Select(r => r.Price).Order());
+        Assert.Equal(itemPrices, items.Union(items).ToList().Select(r => r.Price).Order());
+        Assert.Equal(itemPrices.Concat(itemPrices).Order(), items.Distinct().Concat(items).ToList().Select(r => r.Price).Order());
+        Assert.Equal(refPrices, refs.ToList().Select(r => r.Price).Order());
+        Assert.Equal(itemPrices.Concat(refPrices).Order(), items.Concat(refs).ToList().Select(r => r.Price).Order());
+
+        Change("Owners", Builders<BsonDocument>.Update.Set("Items.0.Price", BsonNull.Value));
+
+        Assert.Throws<InvalidOperationException>(() => items.ToList());
+        Assert.Throws<InvalidOperationException>(() => items.Union(items).ToList());
+        Assert.Throws<InvalidOperationException>(() => refs.Concat(items).ToList());
+
+        void Change(string collection, UpdateDefinition<BsonDocument> update)
+            => database.MongoDatabase.GetCollection<BsonDocument>(db.Prefix + collection).UpdateOne(Builders<BsonDocument>.Filter.Eq("_id", 1), update);
+    }
+
+    [Fact]
+    public void Set_operation_reads_a_member_of_a_derived_element_as_null_where_it_is_not_there()
+    {
+        var options = new DbContextOptionsBuilder<HierarchyDb>()
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName);
+        new MongoDbContextOptionsBuilder(options).UseQueryProvider(MongoQueryProvider.NativeOnly);
+        using var db = new HierarchyDb(options.Options, Guid.NewGuid().ToString("N")[..8]);
+        db.AddRange(
+            new Shelf { Id = 1, Score = null, Books = [new() { Id = 1 }, new Novel { Id = 2, Pages = 7 }] },
+            new Shelf { Id = 2, Score = 7, Books = [new() { Id = 3 }] });
+        db.SaveChanges();
+        db.ChangeTracker.Clear();
+
+        var pages = db.Shelves.SelectMany(s => s.Books, (s, b) => new { N = (int?)((Novel)b).Pages });
+        var scores = db.Shelves.Select(s => new { N = s.Score });
+
+        Assert.Equal([null, null, 7], pages.ToList().Select(r => r.N).Order());
+        Assert.Equal([null, 7], pages.Union(scores).ToList().Select(r => r.N).Order());
+        Assert.Equal([null, 7], scores.Union(pages).ToList().Select(r => r.N).Order());
+        Assert.Equal([null, 7], pages.Distinct().Union(pages).ToList().Select(r => r.N).Order());
+        Assert.Empty(pages.Except(scores).ToList());
     }
 
     [Fact]
@@ -595,13 +856,12 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
     private static string Decorate(string? text) => "<" + (text ?? "null") + ">";
 
     private void AssertSameRows(
-        Func<Source, IEnumerable<object?>> query, Func<IEnumerable<string>, IEnumerable<string>> order,
-        MongoQueryProvider provider = MongoQueryProvider.NativeOnly)
+        Func<Source, IEnumerable<object?>> query, Func<IEnumerable<string>, IEnumerable<string>> order)
     {
         var (owners, products) = CreateData();
         var expected = order(Rows(query(new(owners.AsQueryable(), products.AsQueryable())))).ToList();
 
-        using var db = CreateContext(provider);
+        using var db = CreateContext();
         var actual = order(Rows(query(new(db.Owners.AsNoTracking(), db.Products.AsNoTracking())))).ToList();
 
         Assert.Equal(expected, actual);
@@ -698,6 +958,16 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
         public List<Ref> Refs { get; set; } = [];
     }
 
+    public class Row : IEquatable<Row>
+    {
+        public string? Name { get; set; }
+        public decimal Number { get; set; }
+
+        public bool Equals(Row? other) => other is not null && Name == other.Name && Number == other.Number;
+        public override bool Equals(object? obj) => Equals(obj as Row);
+        public override int GetHashCode() => HashCode.Combine(Name, Number);
+    }
+
     public class Pair
     {
         public string? Left { get; set; }
@@ -766,6 +1036,7 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
 
     private sealed class Db(DbContextOptions<Db> options, string prefix) : DbContext(options)
     {
+        public string Prefix { get; } = prefix;
         public DbSet<Owner> Owners { get; set; } = null!;
         public DbSet<Product> Products { get; set; } = null!;
 
@@ -773,7 +1044,7 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
         {
             modelBuilder.Entity<Owner>(b =>
             {
-                b.ToCollection(prefix + "Owners");
+                b.ToCollection(Prefix + "Owners");
                 b.Property(o => o.Id).ValueGeneratedNever();
                 b.OwnsOne(o => o.Address);
                 b.OwnsMany(o => o.Items, i =>
@@ -787,20 +1058,60 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
             });
             modelBuilder.Entity<Ref>(b =>
             {
-                b.ToCollection(prefix + "Refs");
+                b.ToCollection(Prefix + "Refs");
                 b.Property(r => r.Id).ValueGeneratedNever();
                 b.HasMany(r => r.Leaves).WithOne().HasForeignKey(l => l.RefId);
             });
             modelBuilder.Entity<Leaf>(b =>
             {
-                b.ToCollection(prefix + "Leaves");
+                b.ToCollection(Prefix + "Leaves");
                 b.Property(l => l.Id).ValueGeneratedNever();
             });
             modelBuilder.Entity<Product>(b =>
             {
-                b.ToCollection(prefix + "Products");
+                b.ToCollection(Prefix + "Products");
                 b.Property(p => p.Id).ValueGeneratedNever();
             });
+        }
+    }
+
+    public class Shelf
+    {
+        public int Id { get; set; }
+        public int? Score { get; set; }
+        public List<Book> Books { get; set; } = [];
+    }
+
+    public class Book
+    {
+        public int Id { get; set; }
+        public int ShelfId { get; set; }
+    }
+
+    public class Novel : Book
+    {
+        public int Pages { get; set; }
+    }
+
+    private sealed class HierarchyDb(DbContextOptions<HierarchyDb> options, string prefix) : DbContext(options)
+    {
+        public DbSet<Shelf> Shelves { get; set; } = null!;
+        public DbSet<Book> Books { get; set; } = null!;
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<Shelf>(b =>
+            {
+                b.ToCollection(prefix + "Shelves");
+                b.Property(s => s.Id).ValueGeneratedNever();
+                b.HasMany(s => s.Books).WithOne().HasForeignKey(x => x.ShelfId);
+            });
+            modelBuilder.Entity<Book>(b =>
+            {
+                b.ToCollection(prefix + "Books");
+                b.Property(x => x.Id).ValueGeneratedNever();
+            });
+            modelBuilder.Entity<Novel>();
         }
     }
 
