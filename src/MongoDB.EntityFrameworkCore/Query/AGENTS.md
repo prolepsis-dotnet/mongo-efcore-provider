@@ -641,7 +641,12 @@ Scope, joins, grouping:
 - **`OfType` is a filter on the rows as they are at that point**: after paging that was deferred past a join it goes behind that paging
   (`AddPredicateAfterDeferredPaging`), and a join after it is placed after both (`MoveDeferredPagingAheadOfNextJoin`). On a joined entity it is refused, under
   `Native` too: what follows would read the row's own document, natively and through the driver.
-- **A join from an entity that was selected out of an earlier join** (`Join(..).OfType<Dog>().Select(d => d.Kennel.Name)`, `HasJoinAfterSelectedEntity`): the
+  - After a join that returns its outer row (`Join(.., (a, c) => a)`), also with a filter or a sort in between, `OfTypeBeforeJoinRewriter` moves it ahead of the join
+    before navigation expansion, so what follows is translated as for `Set<Dog>().Join(..)`. Not past paging, which it would change, and not from
+    `Select(x => x.a)` over the pair of a join (`join .. where .. select a`): that is still closed by the `Select`. It also stays where it is if the source of
+    the join has a join of its own, a written one or one for a reference that an operator or a query filter reads (`JoinFinder`), because hardly anything is
+    translated after an `OfType` between two joins; and if a filter in between casts the row to a type outside `T`'s line.
+- **A join from an entity that was selected out of an earlier join** (`Join(..).Take(3).OfType<Dog>().Select(d => d.Kennel.Name)`, `HasJoinAfterSelectedEntity`): the
   row shows only the later joins, and the scope has a level for every one. A `Select` is rewritten to a row of all joins (`OverRowOfAllJoins`); other
   operators decline. The driver-LINQ bridge loses every row if an `OfType` is between two joins that it can't strip (`GuardAgainstOfTypeBetweenJoins`).
 - **A joined entity that no arm of `Select` could bind declines the query** (`HasUnboundJoinInnerEntityLeaf`). Left alone, a later `Select` confirms the joins and
