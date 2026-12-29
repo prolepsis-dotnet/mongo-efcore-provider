@@ -44,6 +44,8 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
     {
         ["inner"] = s => s.Clinics.Join(s.Animals, c => c.Id, a => a.ClinicId, (c, a) => a),
         ["inner, paged"] = s => s.Clinics.Join(s.Animals, c => c.Id, a => a.ClinicId, (c, a) => a).OrderBy(a => a.Id).Take(3),
+        ["inner of two, paged"] = s => s.Animals.Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a)
+            .Join(s.Animals, a => a.ClinicId, b => b.ClinicId, (a, b) => b).OrderBy(b => b.Id).Take(3),
         ["inner, distinct"] = s => s.Clinics.Join(s.Animals, c => c.Id, a => a.ClinicId, (c, a) => a).Distinct(),
         ["reference"] = s => s.Visits.Select(v => v.Animal!),
         ["reference, paged"] = s => s.Visits.OrderBy(v => v.Id).Take(3).Select(v => v.Animal!),
@@ -73,6 +75,8 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
         ["paged"] = q => q.Take(1).ToList().Count,
         ["Distinct"] = q => q.Distinct().ToList().Select(d => d.Id).Order(),
         ["Include"] = q => q.Include(d => d.Kennel).ToList().Select(d => d.Id + d.Kennel!.Name).Order(),
+        ["Include, sorted"] = q => q.OrderByDescending(d => d.Id).Include(d => d.Kennel).ToList().Select(d => d.Id + d.Kennel!.Name),
+        ["Include, filtered"] = q => q.Where(d => d.Id > 2).Include(d => d.Kennel).ToList().Select(d => d.Id + d.Kennel!.Name).Order(),
         ["reference"] = q => q.Where(d => d.Kennel!.Name == "North").ToList().Select(d => d.Id).Order(),
         ["reference projected"] = q => q.Select(d => d.Kennel!.Name).ToList().Order(),
         ["reference and its own"] = q => q.Select(d => new { d.Id, d.Bark, d.Kennel!.Name }).ToList().OrderBy(d => d.Id),
@@ -100,6 +104,35 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
         ["optional, distinct"] = q => q.Select(d => d.SummerId).Distinct().ToList().Order(),
         ["Contains"] = q => q.Select(d => d.Name).Contains("Rex")
     };
+
+    // A reference of the dog is a join after the OfType: read by a Select it is translated, and by another operator it is refused in both modes, because
+    // the driver would find no rows.
+    private static readonly string[] ReadsReferenceInOperator =
+    [
+        "reference", "references, paged", "references, First", "reference sorted", "reference grouped", "reference Max", "reference Count",
+        "reference joined"
+    ];
+
+    private static IEnumerable<string> Refused(string rows, MongoQueryProvider mode)
+        => (rows, mode) switch
+        {
+            ("not joined, paged", MongoQueryProvider.Native) => [],
+            ("not joined, paged", _) => ["reference grouped"],
+            // Paging after two joins is not translated.
+            ("outer of two, paged", MongoQueryProvider.Native) =>
+            [
+                .. ReadsReferenceInOperator, "Include", "Include, sorted", "Include, filtered", "reference projected", "reference and its own",
+                "reference and itself", "reference and itself twice", "whole reference", "optional reference", "whole optional reference",
+                "two references", "two references together", "references, distinct"
+            ],
+            ("outer of two, paged", _) => Tails.Keys,
+            (_, MongoQueryProvider.Native) => ReadsReferenceInOperator,
+            _ =>
+            [
+                .. ReadsReferenceInOperator, "Count, filtered", "Where", "Select itself", "sorted", "sorted, First", "paged", "Include, sorted",
+                "Include, filtered", "Contains", .. rows == "outer, paged" ? ["Distinct"] : Array.Empty<string>()
+            ]
+        };
 
     public static IEnumerable<object[]> Cases
         => from rows in Rows.Keys
@@ -134,15 +167,7 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
         }
 
         Assert.True(wrong.Count == 0, string.Join("\n", wrong) + "\nrefused: " + string.Join(", ", refused));
-        // Paging after two joins is not translated.
-        if (rows != "outer of two, paged")
-        {
-            Assert.DoesNotContain("rows", refused);
-            Assert.DoesNotContain("Count", refused);
-            Assert.DoesNotContain("reference projected", refused);
-            Assert.DoesNotContain("reference and its own", refused);
-            Assert.DoesNotContain("names, distinct", refused);
-        }
+        Assert.Equal(Refused(rows, mode).Order(), refused.Order());
     }
 
     [Theory]
