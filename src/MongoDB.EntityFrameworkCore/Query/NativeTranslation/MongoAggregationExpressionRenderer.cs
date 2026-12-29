@@ -1315,6 +1315,8 @@ internal static partial class MongoAggregationExpressionRenderer
             // An item the array doesn't have is null, whatever its CLR type.
             MongoArrayItemExpression arrayItem => arrayItem.DefaultValue is null,
             MongoArrayAggregateExpression aggregate => aggregate.IsNullWhenEmpty,
+            // Select(x => x.Size.Width).Distinct() has a null for each x without a Size.
+            MongoCurrentElementExpression current => IsNullableClrType(current.Type) || current.Element.MayBeNull,
             // The looked-up array can be empty.
             MongoArrayReduceExpression { OperatorName: not "$sum" } or MongoMappedArrayReduceExpression { OperatorName: not "$sum" } => true,
             // Only its comparison-operand form is ever null (see RenderComparisonOperand).
