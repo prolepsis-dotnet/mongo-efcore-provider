@@ -64,6 +64,26 @@ internal static class StoredSerialization
         => source.ClrType.UnwrapNullableType() == target.ClrType.UnwrapNullableType() && StoredAlike(source, target);
 
     /// <summary>
+    /// Whether two values of <paramref name="property"/> are equal exactly if what is stored for them is, and every value can be stored. Not so for a
+    /// number as text (<c>1.0m == 1m</c>), text as an <c>ObjectId</c> (which other text can't be) or a converter of the user's, which can also read what
+    /// is stored as null.
+    /// </summary>
+    internal static bool PreservesClrEquality(IProperty property)
+    {
+        var type = property.ClrType.UnwrapNullableType();
+        return HasDefaultKeySerialization(property)
+               || (type.IsEnum || type == typeof(Guid) || type == typeof(bool))
+               && (EffectiveConverter(property)?.GetType() is not { } converter
+                   || converter == typeof(GuidToStringConverter)
+                   || converter == typeof(BoolToStringConverter)
+                   || converter.IsGenericType
+                   && converter.GetGenericTypeDefinition() is var definition
+                   && (definition == typeof(EnumToStringConverter<>)
+                       || definition == typeof(EnumToNumberConverter<,>)
+                       || definition == typeof(BoolToZeroOneConverter<>)));
+    }
+
+    /// <summary>
     /// The converter <see cref="Serializers.BsonSerializerFactory"/> wraps: the type mapping's, which also covers one derived
     /// from the provider type alone (<c>HasConversion&lt;string&gt;()</c>) that <c>GetValueConverter()</c> doesn't report.
     /// </summary>

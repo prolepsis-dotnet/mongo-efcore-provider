@@ -130,7 +130,8 @@ internal sealed class NativeBulkTranslation
                 }
 
                 if (value is null
-                    && !translator.TryTranslateClockOffset(body, out value) && !translator.TryTranslateValue(body, out value))
+                    && !translator.TryTranslateClockOffset(body, out value)
+                    && (!translator.TryTranslateValue(body, out value) || MongoExpressionTranslator.ComparesUnlikeClient(value)))
                 {
                     declined = $"the value of the setter for '{setter.Property.Name}' ({ExpressionShapePrinter.Print(body)}) is not natively representable";
                     return null;

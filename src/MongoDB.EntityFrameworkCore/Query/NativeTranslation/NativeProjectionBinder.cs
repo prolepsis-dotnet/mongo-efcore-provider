@@ -1128,10 +1128,12 @@ internal static class NativeProjectionBinder
     /// <summary>
     /// Whether a ternary/coalesce leaf that the read side reads back whole by its alias would be misread (<see cref="HasMisreadDocumentConstructionBranch"/>). The single gate every binder
     /// staging such a leaf calls (this one, <c>NativeJoinScopeProjectionBinder</c>, <c>NativeGroupByBinder</c>). A bare <see cref="MongoDocumentConstructionExpression"/> leaf is read member by member.
+    /// Also a value that depends on a comparison which the client answers differently (<see cref="MongoExpressionTranslator.ComparesUnlikeClient"/>).
     /// </summary>
     internal static bool IsMisreadWholeValueLeaf(MongoExpression value)
         => value is MongoConditionalExpression or MongoCoalesceExpression
-           && HasMisreadDocumentConstructionBranch(value);
+           && HasMisreadDocumentConstructionBranch(value)
+           || MongoExpressionTranslator.ComparesUnlikeClient(value);
 
     private static bool IsEnumType(Type type)
         => (Nullable.GetUnderlyingType(type) ?? type).IsEnum;
@@ -1362,7 +1364,8 @@ internal static class NativeProjectionBinder
         }
 
         if (!TryTranslateLeafCore(
-                mongoQ, translator, outerParameter, leafExpression, alias, staged, out result, out isArrayLeaf, out isOwnedNavEntityLeaf, allowWholeRootEntityLeaf))
+                mongoQ, translator, outerParameter, leafExpression, alias, staged, out result, out isArrayLeaf, out isOwnedNavEntityLeaf, allowWholeRootEntityLeaf)
+            || MongoExpressionTranslator.ComparesUnlikeClient(result))
         {
             throwsOnNull = false;
             return false;

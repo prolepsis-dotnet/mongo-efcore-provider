@@ -677,7 +677,7 @@ public class MongoExpressionNodeCoverageTests
         ["MongoBinaryExpression|Agg.CanRender"] = "true",
         ["MongoBinaryExpression|Agg.Render"] = "rendered",
         ["MongoBinaryExpression|AllFieldsDefaultSerialized"] = "true",
-        ["MongoBinaryExpression|AllFieldsDefaultSerialized(converted)"] = "false",
+        ["MongoBinaryExpression|AllFieldsDefaultSerialized(converted)"] = "true",
         ["MongoBinaryExpression|Negator.TryNegate"] = "true",
         ["MongoBinaryExpression|PrefixRewriter.Rewrite"] = "rendered",
         ["MongoBinaryExpression|QL.IsQueryDialectRenderable"] = "true",

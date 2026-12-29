@@ -665,7 +665,7 @@ internal sealed partial class MongoExpressionTranslator
             : node;
 
     // Whether every reachable field uses its property's default BSON serialization (no converter, no non-default
-    // BsonRepresentation), or is only compared with a field that is stored alike; the shared predicate behind the truthiness and raw-operator guards in both renderers. Don't use
+    // BsonRepresentation), or is only compared with a field that is stored alike or a value serialized like it; the shared predicate behind the truthiness and raw-operator guards in both renderers. Don't use
     // it to reject at translate time in TranslateOperand's filtered-count arm: that surfaces as an
     // InvalidOperationException from NativeProjectionBinder in every mode, whereas the render-time
     // NativeTranslationNotSupportedException lets TryBuildPipeline fall back.
@@ -676,7 +676,7 @@ internal sealed partial class MongoExpressionTranslator
             MongoOuterFieldExpression outerField => StoredSerialization.HasDefaultKeySerialization(outerField.Property),
             // `x.Sent.UtcDateTime`: a field of the document a DateTimeOffset is stored as by default.
             MongoElementRefExpression { ValueProperty: { } property } => StoredSerialization.HasDefaultKeySerialization(property),
-            MongoBinaryExpression b => b.Children.All(AllFieldsDefaultSerialized) || ComparesFieldsStoredAlike(b),
+            MongoBinaryExpression b => b.Children.All(AllFieldsDefaultSerialized) || ComparesFieldsStoredAlike(b) || ComparesFieldWithItsStoredValue(b),
             MongoConvertExpression c => IsStoredNumberRead(c) || IsNumericType(c.Type) && IsStoredAsItsNumber(c.Operand) || AllFieldsDefaultSerialized(c.Operand),
             // TimeOfDay is a number of ticks, not a TimeSpan's default (string) form: a later operator reducing or comparing
             // it (a terminal Max over the bare Select, a set op against a TimeSpan property) would read it wrongly.
@@ -2165,6 +2165,55 @@ internal sealed partial class MongoExpressionTranslator
             MongoBinaryOperator.LessThan or MongoBinaryOperator.LessThanOrEqual
                 or MongoBinaryOperator.GreaterThan or MongoBinaryOperator.GreaterThanOrEqual
                 => AreFieldsStoredAlike(comparison.Left, comparison.Right, ExpressionType.LessThan),
+            _ => false
+        };
+
+    // `x.Status == Status.Paid` for an enum that is stored as text: the value is serialized by the property, so the server compares what is stored.
+    // Whether the stored values have the order of the property's is checked where the comparison is built.
+    private static bool ComparesFieldWithItsStoredValue(MongoBinaryExpression comparison)
+        => comparison.IsComparison
+           && (FieldProperty(comparison.Left) is { } leftProperty && IsStoredValueOf(comparison.Right, leftProperty)
+               || FieldProperty(comparison.Right) is { } rightProperty && IsStoredValueOf(comparison.Left, rightProperty));
+
+    /// <summary>
+    /// Whether <paramref name="value"/> depends on comparing stored values that can differ where .NET's are equal, or the other way round
+    /// (<see cref="StoredSerialization.PreservesClrEquality"/>). A filter, a sort and an aggregate have to compare what is stored, but a <c>Select</c>
+    /// can compare the values themselves on the client. So what filters or reduces the elements of a collection doesn't count, but what is computed
+    /// for the row, or returned for each element, does.
+    /// </summary>
+    internal static bool ComparesUnlikeClient(MongoExpression value)
+        => value switch
+        {
+            MongoFilteredSizeExpression or MongoElemMatchExpression or MongoQuantifierExpression => false,
+            MongoMappedArrayReduceExpression reduction => reduction.ResultExpression is { } selected && ComparesUnlikeClient(selected),
+            MongoArrayAggregateExpression aggregate => ArrayComparesUnlikeClient(aggregate.Array, returnsElements: false),
+            MongoArrayAnyExpression any => ArrayComparesUnlikeClient(any.Array, returnsElements: false) || any.Item is { } item && ComparesUnlikeClient(item),
+            MongoArrayExpression array => ArrayComparesUnlikeClient(array, returnsElements: true),
+            MongoBinaryExpression comparison when ComparesFieldWithItsStoredValue(comparison)
+                => (FieldProperty(comparison.Left) ?? FieldProperty(comparison.Right)) is { } property
+                   && !StoredSerialization.PreservesClrEquality(property),
+            _ => value.Children.Any(ComparesUnlikeClient)
+        };
+
+    private static bool ArrayComparesUnlikeClient(MongoArrayExpression array, bool returnsElements)
+        => array.Source is { } source && ArrayComparesUnlikeClient(source, returnsElements)
+           || array.Second is { } second && ArrayComparesUnlikeClient(second, returnsElements)
+           || array.Item is { } item && ComparesUnlikeClient(item)
+           || array.Items?.Any(ComparesUnlikeClient) == true
+           || array.Argument is { } argument
+           && array.Operation switch
+           {
+               MongoArrayOperation.Filter or MongoArrayOperation.TakeWhile or MongoArrayOperation.SkipWhile => false,
+               MongoArrayOperation.Map => returnsElements,
+               _ => true
+           }
+           && ComparesUnlikeClient(argument);
+
+    private static bool IsStoredValueOf(MongoExpression value, IProperty property)
+        => value switch
+        {
+            MongoConstantExpression constant => constant.Value is null || ReferenceEquals(constant.ForSerialization, property),
+            MongoParameterExpression parameter => ReferenceEquals(parameter.ForSerialization, property),
             _ => false
         };
 

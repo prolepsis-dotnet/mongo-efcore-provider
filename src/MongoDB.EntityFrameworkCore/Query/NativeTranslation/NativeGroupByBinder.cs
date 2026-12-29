@@ -719,7 +719,9 @@ internal static partial class NativeGroupByBinder
         if (!IsPushableScalarElementType(elementType))
             return false;
 
-        if (!TryTranslateAccumulatorOperand("$push", ref selector, scope, out var operand))
+        // The elements are not there for the client to compare.
+        if (!TryTranslateAccumulatorOperand("$push", ref selector, scope, out var operand)
+            || MongoExpressionTranslator.ComparesUnlikeClient(operand))
             return false;
 
         // The list's generic DateTime readback is the serializer of a property with no configured DateTimeKind; a HasDateTimeKind property reads back differently (Local

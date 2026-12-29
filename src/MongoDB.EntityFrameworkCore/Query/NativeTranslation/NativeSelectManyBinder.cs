@@ -522,7 +522,8 @@ internal static class NativeSelectManyBinder
         }
 
         if (MongoExpressionTranslator.BelongsOnClientInSelect(rerooted)
-            || !translators[scope].TryTranslateValue(rerooted, out var computed))
+            || !translators[scope].TryTranslateValue(rerooted, out var computed)
+            || MongoExpressionTranslator.ComparesUnlikeClient(computed))
             return false;
 
         if (scope == 0)
