@@ -744,6 +744,7 @@ internal sealed class MongoSelectDefinition
         IsDistinct = false;
         PendingGroupKey = null;
         PendingGroupKeySelector = null;
+        PendingGroupLookups = null;
         _projections.Clear();
         _groupOps.Clear();
         _postGroupOps.Clear();
@@ -754,6 +755,12 @@ internal sealed class MongoSelectDefinition
 
     /// <summary>The selector that <see cref="PendingGroupKey"/> was parsed from: what <c>g.Key</c> stands for inside an aggregate, and how it is constructed.</summary>
     internal LambdaExpression? PendingGroupKeySelector { get; set; }
+
+    /// <summary>
+    /// Transient binder state: the related collections that the key and the aggregates read (<c>GroupBy(c =&gt; c.Orders.Count())</c>), registered on the query
+    /// once the grouping is bound. <see langword="null"/> if the grouped rows aren't the documents of the root, which alone can be joined to them.
+    /// </summary>
+    internal NativeTranslation.PendingProjectionStaging? PendingGroupLookups { get; set; }
 
     /// <summary>
     /// Transient binder state: the operators on a <c>GroupBy(key)</c> that has no <c>Select</c> yet, in the order written. Their lambdas can't be

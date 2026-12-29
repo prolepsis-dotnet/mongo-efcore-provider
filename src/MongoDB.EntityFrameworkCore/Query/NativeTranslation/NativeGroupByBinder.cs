@@ -40,7 +40,8 @@ internal static partial class NativeGroupByBinder
         => new(
             mongoQ.CollectionExpression.EntityType, mongoQ.Select.GroupByJoinScope, mongoQ.Select.PriorRows,
             elementIsInnerEntity: mongoQ.Select.HasPostJoinDistinct,
-            joinedRows: mongoQ);
+            joinedRows: mongoQ,
+            referencedRows: mongoQ);
 
     // What a grouped lambda body binds against: its grouping parameter `g` (by identity), the parsed key parts that g.Key / g.Key.<Sub> read, the selector they
     // were parsed from, and the translator for per-element values. Built once per entry point; each operator on the groups rebinds only GroupingParameter.
@@ -60,11 +61,14 @@ internal static partial class NativeGroupByBinder
             ? new GroupBindingScope(groupingParameter, keyParts, keySelector, CreateElementTranslator(mongoQ))
             : null;
 
-    // Registers the grouped join chain's $lookup(s) once the grouping has fully bound: deferred to the commit point so a decline leaves the join an unconfirmed
+    // Registers the $lookups of the related collections that the grouping reads, and the grouped join chain's $lookup(s), once the grouping has fully bound: deferred to the commit point so a decline leaves the join an unconfirmed
     // candidate (Route stays Fallback) and the driver-LINQ fallback keeps its unconfirmed document shape. Skipped when an earlier operator already forced a fallback. The joins that start from the rows of a
     // SelectMany are among its sources, and are not confirmed.
     private static void ConfirmGroupByJoinScope(MongoQueryExpression mongoQ)
     {
+        if (!mongoQ.Select.HasUnsupportedOperator)
+            mongoQ.Select.PendingGroupLookups?.CommitTo(mongoQ);
+
         if (mongoQ.Select is { GroupByJoinScope: { } scope, HasUnsupportedOperator: false, UnwindSources.Count: 0 })
             NativeJoinScopeProjectionBinder.ConfirmEntireChain(mongoQ, scope);
     }
@@ -73,6 +77,10 @@ internal static partial class NativeGroupByBinder
     internal static bool TryBindGroupKey(MongoQueryExpression mongoQ, LambdaExpression keySelector)
     {
         var select = mongoQ.Select;
+        // A join that can't be translated leaves no scope, and the fallback must not see lookups beside it.
+        select.PendingGroupLookups = select.HasTerminalOperatorOverEntities || select.JoinScope is not null || mongoQ.Joins.Count > 0
+            ? null
+            : new PendingProjectionStaging();
 
         // A GroupBy over a prior finalized grouping resolves its key against that stage's flattened output alias, never the entity (DistinctAliasScope); the
         // handling of PriorRows lives in the MongoGroupElementTranslator constructor.
@@ -805,7 +813,10 @@ internal static partial class NativeGroupByBinder
             return false;
 
         // A bare field is possibly null here only through an optional complex parent (a missing parent leaves it MISSING), which nothing absorbs: the null group is read strictly.
-        readsStrictly = operand is MongoFieldExpression && MongoAggregationExpressionRenderer.ReadsThroughOptionalComplexParent(operand);
+        // So is one that has no row with a related document (`g.Max(c => c.Orders.Max(o => o.Total))`).
+        readsStrictly = operand is MongoFieldExpression && MongoAggregationExpressionRenderer.ReadsThroughOptionalComplexParent(operand)
+                        || operand.AnyNode(node => node is MongoArrayReduceExpression or MongoMappedArrayReduceExpression)
+                        && MongoAggregationExpressionRenderer.ClassifyNonNullableValueRead(resultType, operand) == NonNullableValueRead.ThrowOnNull;
         return !readsStrictly;
     }
 

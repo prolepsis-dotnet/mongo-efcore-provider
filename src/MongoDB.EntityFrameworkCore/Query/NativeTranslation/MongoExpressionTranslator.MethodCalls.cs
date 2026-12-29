@@ -241,7 +241,7 @@ internal sealed partial class MongoExpressionTranslator
     /// <c>c.Orders.MinBy(o =&gt; key).Member</c> / <c>MaxBy</c> over a referenced collection, as nav-expansion lowers it:
     /// <c>Where(Orders, correlation).OrderBy(o =&gt; key).Select(o =&gt; o.Member).FirstOrDefault()</c>. The value is the member of the element
     /// with the smallest (largest) key, the first of them on a tie (<see cref="MongoMappedArrayReduceExpression.MinByOperator"/>); an empty
-    /// group answers <see langword="null"/>, where LINQ throws for a non-nullable result (as the aggregates here do).
+    /// group answers <see langword="null"/>, or the default of a type that isn't nullable.
     /// </summary>
     /// <remarks>
     /// The key is translated in the element's own scope and may read the collections its element is correlated with
@@ -313,11 +313,16 @@ internal sealed partial class MongoExpressionTranslator
         // The selected element's key and member are read from the elements.
         referenced.RecordUse?.Invoke(ReferencedUse.Array);
 
-        return new MongoMappedArrayReduceExpression(
+        var selected = new MongoMappedArrayReduceExpression(
             orderMethod.Name == nameof(Queryable.OrderBy)
                 ? MongoMappedArrayReduceExpression.MinByOperator
                 : MongoMappedArrayReduceExpression.MaxByOperator,
             referenced.ArrayPath, key, call.Type, member);
+
+        // `Select(o => o.Quantity).FirstOrDefault()` is 0 for no elements. EF makes the selector nullable for `MinBy(..).Quantity`.
+        return call.Type.IsValueType && !call.Type.IsNullableValueType()
+            ? new MongoCoalesceExpression(selected, new MongoConstantExpression(Activator.CreateInstance(call.Type), forSerialization: null))
+            : selected;
     }
 
     // A translator for a lambda over an element of a referenced collection, which resolves the collections its element is correlated with
