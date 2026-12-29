@@ -36,7 +36,7 @@ namespace MongoDB.EntityFrameworkCore.Query.Visitors;
 /// operators over an ordinary entity query, and so is the last <c>Select</c>, which holds the includes that navigation expansion adds for the owned types
 /// of an owned object. The translator gives <c>DistinctBy</c> its meaning: owned objects are equal by their contents.
 /// </remarks>
-internal sealed class OwnedDistinctRewriter(MongoQueryCompilationContext compilationContext) : ExpressionVisitor
+internal sealed partial class OwnedDistinctRewriter(MongoQueryCompilationContext compilationContext) : ExpressionVisitor
 {
     private readonly IModel _model = compilationContext.Model;
 
@@ -79,6 +79,13 @@ internal sealed class OwnedDistinctRewriter(MongoQueryCompilationContext compila
         if (!node.Method.IsStatic || node.Arguments.Count == 0 || !typeof(IQueryable).IsAssignableFrom(node.Arguments[0].Type))
         {
             return base.VisitMethodCall(node);
+        }
+
+        if (TryRewriteGroups(node.Arguments[0]) is var (groups, element))
+        {
+            // The driver gives wrong rows for some of what can't be composed.
+            return TryApplyToGroups(node, groups, element)
+                   ?? throw Refuse($"'{node.Method.Name}' can't be applied to these groups of rows with whole owned objects.");
         }
 
         if (TryRewrite(node.Arguments[0]) is not var (rows, values))
