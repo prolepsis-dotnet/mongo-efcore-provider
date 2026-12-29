@@ -184,15 +184,43 @@ internal sealed class OwnedDistinctRewriter(MongoQueryCompilationContext compila
             || HasSelectMany(source1)
             || HasSelectMany(source2)
             || selector1.Parameters[0].Type != selector2.Parameters[0].Type
-            // The comparer tells parameters of different names apart.
-            || !ExpressionEqualityComparer.Instance.Equals(
-                selector1.Body, ReplacingExpressionVisitor.Replace(selector2.Parameters[0], selector1.Parameters[0], selector2.Body)))
+            || !AreSame(selector1, selector2))
         {
             return null;
         }
 
         var source = Expression.Call(QueryableMethods.Concat.MakeGenericMethod(selector1.Parameters[0].Type), source1, source2);
         return (definition == QueryableMethods.Union ? CreateDistinctBy(source, selector1) : source, selector1);
+    }
+
+    private static bool AreSame(LambdaExpression selector1, LambdaExpression selector2)
+    {
+        // The comparer tells parameters of different names apart.
+        var body2 = ReplacingExpressionVisitor.Replace(selector2.Parameters[0], selector1.Parameters[0], selector2.Body);
+        var visitor = new ComparableNodesVisitor();
+        return ExpressionEqualityComparer.Instance.Equals(visitor.Visit(selector1.Body), visitor.Visit(body2));
+    }
+
+    // The comparer takes two of these nodes for equal only if they are the same instance. This gives nodes with the same parts that it can compare; they
+    // are only for comparing.
+    private sealed class ComparableNodesVisitor : ExpressionVisitor
+    {
+        protected override Expression VisitExtension(Expression node)
+            => node switch
+            {
+                MaterializeCollectionNavigationExpression list
+                    => Combine(list.Type, Expression.Constant(list.Navigation), Visit(list.Subquery)),
+                IncludeExpression include
+                    => Combine(
+                        include.Type, Visit(include.EntityExpression), Expression.Constant(include.Navigation), Visit(include.NavigationExpression),
+                        Expression.Constant(include.SetLoaded)),
+                _ => base.VisitExtension(node)
+            };
+
+        private static UnaryExpression Combine(Type type, params Expression[] parts)
+            => Expression.Convert(
+                Expression.Convert(
+                    Expression.NewArrayInit(typeof(object), parts.Select(part => Expression.Convert(part, typeof(object)))), typeof(object)), type);
     }
 
     // `rows` as a selector over documents, if they are a Select of owned objects.
