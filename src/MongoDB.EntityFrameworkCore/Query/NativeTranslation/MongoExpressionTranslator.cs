@@ -124,6 +124,12 @@ internal sealed partial class MongoExpressionTranslator
     /// </remarks>
     internal Func<Expression, ReferencedCollectionSource?>? ReferencedCollectionResolver { get; set; }
 
+    /// <summary>
+    /// Whether what is translated is a value or part of one, never a filter. A condition in it (<c>!c.Orders.Any(o =&gt; o.Paid)</c>) can't be an
+    /// <c>$elemMatch</c> then.
+    /// </summary>
+    internal bool ComputesValue { get; init; }
+
     // As ReferencedCollectionResolver, for a subquery whose per-element key reads arrays of its own (`c.Orders.MinBy(o => o.Details.Max(..))`):
     // the lookups given are run inside the sub-pipeline that builds the array, so every element holds them. Set by the same binders; null
     // where nothing can stage such an array.
@@ -269,7 +275,7 @@ internal sealed partial class MongoExpressionTranslator
         else if (receiverType == typeof(DateTime)
                  && UnwrapNullableValue(receiver) is MongoGroupValueExpression
                  {
-                     Value: MongoElementRefExpression { ThrowsOnNull: false, ValueProperty: { } keyProperty } groupKey
+                     Value: MongoElementRefExpression { ValueProperty: { } keyProperty } groupKey
                  }
                  && StoredSerialization.HasDefaultKeySerialization(keyProperty))
         {
@@ -1336,6 +1342,13 @@ internal sealed partial class MongoExpressionTranslator
             case MethodCallExpression call
                 when TryMatchQuantifierMethod(call, out var quantifier, out var quantifierSource, out var elementLambda):
             {
+                if (ComputesValue
+                    && IsReferencedQuantifier(call, out var referencedKind, out var referencedArray, out var referencedLambda)
+                    && TranslateReferencedQuantifierAsCount(referencedKind, referencedArray, referencedLambda) is { } counted)
+                {
+                    return counted;
+                }
+
                 var quantifierUse = elementLambda is null && quantifier == MongoQuantifierKind.Any ? ReferencedUse.Presence : ReferencedUse.Array;
                 if (!TryResolveEmbeddedCollectionPath(
                         Unwrap(quantifierSource), out var arrayPath, out var elementType, out var sourceIsOuter,
@@ -2603,45 +2616,10 @@ internal sealed partial class MongoExpressionTranslator
             return orderedFirst;
         }
 
-        // Any()/Any(pred)/All(pred) over a referenced collection as a projected VALUE. The predicate arm renders
-        // $elemMatch (query dialect only), so a projection uses counts: Any() is size >= 1, Any(pred) is Count(pred) >= 1,
-        // All(pred) is Count(not pred) == 0 (true for the empty group, as LINQ). Owned collections keep their behavior.
         if (node is MethodCallExpression { Method.Name: nameof(Enumerable.Any) or nameof(Enumerable.All) } quantifierValueCall
-            && ReferencedCollectionResolver is not null
-            && TryMatchQuantifierMethod(quantifierValueCall, out var valueQuantifier, out var valueQuantifierSource, out var valueQuantifierLambda)
-            && TryResolveEmbeddedCollectionPath(
-                valueQuantifierSource, out var valueQuantifierPath, out var valueQuantifierElementType, out var valueQuantifierOuter,
-                out var valueQuantifierLookup,
-                valueQuantifierLambda is null && quantifierValueCall.Method.Name == nameof(Enumerable.Any) ? ReferencedUse.Presence : ReferencedUse.Array)
-            && !valueQuantifierOuter)
+            && IsReferencedQuantifier(quantifierValueCall, out var valueQuantifier, out var quantifiedArray, out var quantifiedLambda))
         {
-            if (valueQuantifierLambda is null)
-            {
-                return new MongoBinaryExpression(
-                    MongoBinaryOperator.GreaterThanOrEqual,
-                    new MongoSizeExpression(valueQuantifierPath, typeof(int), nullSafe: true, countSource: valueQuantifierLookup),
-                    new MongoConstantExpression(1, forSerialization: null));
-            }
-
-            if (!TryCreateElementPredicateTranslator(valueQuantifierLambda, valueQuantifierElementType, out var valueQuantifierTranslator, out _)
-                || !valueQuantifierTranslator.TryTranslate(valueQuantifierLambda.Body, out var valueQuantifierPredicate))
-            {
-                return null;
-            }
-
-            var isAny = valueQuantifier == MongoQuantifierKind.Any;
-            var counted = isAny
-                ? valueQuantifierPredicate
-                : new MongoUnaryExpression(MongoUnaryOperator.Not, valueQuantifierPredicate);
-
-            // The aggregation dialect's boolean operators answer true/false for any operand, so Not is the exact complement.
-            if (!MongoAggregationExpressionRenderer.CanRender(counted))
-                return null;
-
-            return new MongoBinaryExpression(
-                isAny ? MongoBinaryOperator.GreaterThanOrEqual : MongoBinaryOperator.Equal,
-                new MongoFilteredSizeExpression(valueQuantifierPath, counted, typeof(int)),
-                new MongoConstantExpression(isAny ? 1 : 0, forSerialization: null));
+            return TranslateReferencedQuantifierAsCount(valueQuantifier, quantifiedArray, quantifiedLambda);
         }
 
         // An item, reduction or element of a stored array; see MongoExpressionTranslator.Arrays.cs.
@@ -2986,6 +2964,60 @@ internal sealed partial class MongoExpressionTranslator
             _ => !MongoQueryLanguageRenderer.IsQueryDialectRenderable(node)
                  && MongoAggregationExpressionRenderer.CanRender(node)
         };
+
+    // Any()/Any(pred)/All(pred) over a referenced collection.
+    private bool IsReferencedQuantifier(
+        MethodCallExpression call, out MongoQuantifierKind quantifier, out (string Path, ITypeBase ElementType, LookupExpression? Lookup) array,
+        out LambdaExpression? elementLambda)
+    {
+        array = default;
+        elementLambda = null;
+        quantifier = default;
+        if (ReferencedCollectionResolver is null
+            || !TryMatchQuantifierMethod(call, out quantifier, out var source, out elementLambda)
+            || !TryResolveEmbeddedCollectionPath(
+                source, out var path, out var elementType, out var isOuter, out var lookup,
+                elementLambda is null && quantifier == MongoQuantifierKind.Any ? ReferencedUse.Presence : ReferencedUse.Array)
+            || isOuter)
+        {
+            return false;
+        }
+
+        array = (path, elementType, lookup);
+        return true;
+    }
+
+    // A quantifier over a referenced collection as a VALUE. The predicate arm renders $elemMatch (query dialect only), so a value uses counts: Any() is
+    // size >= 1, Any(pred) is Count(pred) >= 1, All(pred) is Count(not pred) == 0 (true for the empty group, as LINQ).
+    private MongoExpression? TranslateReferencedQuantifierAsCount(
+        MongoQuantifierKind quantifier, (string Path, ITypeBase ElementType, LookupExpression? Lookup) array, LambdaExpression? elementLambda)
+    {
+        if (elementLambda is null)
+        {
+            return new MongoBinaryExpression(
+                MongoBinaryOperator.GreaterThanOrEqual,
+                new MongoSizeExpression(array.Path, typeof(int), nullSafe: true, countSource: array.Lookup),
+                new MongoConstantExpression(1, forSerialization: null));
+        }
+
+        if (!TryCreateElementPredicateTranslator(elementLambda, array.ElementType, out var elementTranslator, out _)
+            || !elementTranslator.TryTranslate(elementLambda.Body, out var predicate))
+        {
+            return null;
+        }
+
+        var isAny = quantifier == MongoQuantifierKind.Any;
+        var counted = isAny ? predicate : new MongoUnaryExpression(MongoUnaryOperator.Not, predicate);
+
+        // The aggregation dialect's boolean operators answer true/false for any operand, so Not is the exact complement.
+        if (!MongoAggregationExpressionRenderer.CanRender(counted))
+            return null;
+
+        return new MongoBinaryExpression(
+            isAny ? MongoBinaryOperator.GreaterThanOrEqual : MongoBinaryOperator.Equal,
+            new MongoFilteredSizeExpression(array.Path, counted, typeof(int)),
+            new MongoConstantExpression(isAny ? 1 : 0, forSerialization: null));
+    }
 
     // Any(pred) as { path: { $elemMatch: pred } }, and All(pred) as a negated $elemMatch over the exact complement of pred: no element
     // satisfies ¬pred, which also holds for an empty, missing, or null array, matching LINQ.
