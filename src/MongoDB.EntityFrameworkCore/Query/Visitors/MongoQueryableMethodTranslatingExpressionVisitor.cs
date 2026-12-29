@@ -2271,7 +2271,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         // Decided before IsGroupBy is set (which makes HasTerminalOperator true). A nested GroupBy over a finalized
         // grouping resolves against the prior stage's alias, never a join scope.
         var isUnwindTerminalOnly = mongoQueryExpression.Select.IsUnwindTerminalOnly;
-        var groupByJoinScope = hadTerminalGrouping && !isUnwindTerminalOnly && !wasSetOpTerminalOnly || hasPriorRows
+        var groupByJoinScope = mongoQueryExpression.Select.HasTerminalOperatorOverEntities && !isUnwindTerminalOnly || hasPriorRows
             ? null
             : NativeJoinScopeGate.TryGetGroupByJoinScope(mongoQueryExpression, keySelector);
 

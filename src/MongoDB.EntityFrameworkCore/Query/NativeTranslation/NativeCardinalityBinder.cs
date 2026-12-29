@@ -54,7 +54,7 @@ internal static class NativeCardinalityBinder
         // (MongoSelectDefinition.PostJoinOps).
         var isAfterJoins = (select.HasConfirmedJoinLookup || select.ConfirmedReferenceIncludeCount > 0)
                            && !select.RecordsPastLookups
-                           && select.SetOperation is null or { OperandsProjected: false } && !isPostGroupReducer
+                           && (select.SetOperation is null || select.CombinesEntities) && !isPostGroupReducer
                            && !mongoQ.AreAllJoinsRowCountPreserving();
 
         // Whether Last can flip the sort ahead of the joins of the Includes: only if none of them can repeat a row. A lookup by `_id` can't; one by an

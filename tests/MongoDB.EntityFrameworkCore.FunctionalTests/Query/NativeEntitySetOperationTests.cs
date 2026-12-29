@@ -147,6 +147,14 @@ public class NativeEntitySetOperationTests(NativeSetOperationOperandTests.Fixtur
             => q.Select(o => o.Owner).Distinct().Where(o => o!.Id > 1).OrderBy(o => o!.Id).ToList(),
         ["reference itself, distinct, projected"] = (q, s) => q.Select(o => o.Owner).Distinct().Select(o => o!.Name).ToList().Order(),
         ["reference itself, distinct, Max"] = (q, s) => q.Select(o => o.Owner).Distinct().Max(o => (int?)o!.Id),
+        ["projected reference, First"] = (q, s) => q.OrderByDescending(o => o.Id).Select(o => o.Owner!.Name).FirstOrDefault(),
+        ["projected reference, Single"] = (q, s) => q.Where(o => o.Id == 2).Select(o => o.Owner!.Name).SingleOrDefault(),
+        ["projected reference, Last"] = (q, s) => q.OrderByDescending(o => o.Id).Select(o => o.Reviewer!.Name).LastOrDefault(),
+        ["projected references, First"] = (q, s) => q.OrderBy(o => o.Id).Select(o => new { o.Id, o.Owner!.Name }).FirstOrDefault(),
+        ["projected reference, Max"] = (q, s) => q.Select(o => (int?)o.Owner!.Id).Max(),
+        ["projected reference, Sum"] = (q, s) => q.Select(o => o.Owner!.Id).Sum(),
+        ["projected reference, distinct, Count"] = (q, s) => q.Select(o => o.Owner!.Name).Distinct().Count(),
+        ["projected, distinct, Count"] = (q, s) => q.Select(o => o.Tag).Distinct().Count(),
         ["projected, distinct, sorted"] = (q, s) => q.Select(o => o.Owner!.Name).Distinct().OrderByDescending(n => n).Take(2).ToList(),
 
         ["grouped by reference"] = (q, s)
@@ -160,7 +168,9 @@ public class NativeEntitySetOperationTests(NativeSetOperationOperandTests.Fixtur
             => q.Join(s.Orders, o => o.OwnerId, x => x.OwnerId, (o, x) => new { A = o.Id, B = x.Id }).OrderBy(x => x.A).ThenBy(x => x.B).ToList(),
         ["paged, joined to many, paged"] = (q, s)
             => q.OrderBy(o => o.Id).Take(2).Join(s.Orders, o => o.OwnerId, x => x.OwnerId, (o, x) => new { A = o.Id, B = x.Id })
-                .OrderBy(x => x.A).ThenBy(x => x.B).Skip(1).Take(2).ToList()
+                .OrderBy(x => x.A).ThenBy(x => x.B).Skip(1).Take(2).ToList(),
+        ["joined to its owner"] = (q, s)
+            => q.Join(s.Owners, o => o.OwnerId, w => w.Id, (o, w) => new { o.Id, w.Name }).OrderBy(x => x.Id).ToList()
     };
 
     private static readonly Dictionary<string, Func<IQueryable<Owner>, Context, object?>> AfterOwners = new()
@@ -349,6 +359,42 @@ public class NativeEntitySetOperationTests(NativeSetOperationOperandTests.Fixtur
         }
     }
 
+    // The $limit of First follows a join that can drop the row it would have found.
+    [Fact]
+    public void First_of_a_projected_reference_skips_a_row_without_it()
+    {
+        var animals = fixture.NewCollection();
+        animals.Insert(
+            new BsonDocument { { "_id", 1 }, { "_t", "Dog" }, { "KennelId", 77 }, { "Bark", "wuff" } },
+            new BsonDocument { { "_id", 2 }, { "_t", "Dog" }, { "KennelId", 1 }, { "Bark", "wau" } });
+        var kennels = fixture.NewCollection("Kennels" + nameof(First_of_a_projected_reference_skips_a_row_without_it));
+        kennels.Insert(new BsonDocument { { "_id", 1 }, { "Name", "North" } });
+        using var db = new AnimalContext(fixture, animals.Name, kennels.Name);
+
+        var combined = db.Animals.Where(a => a.Id == 1).Concat(db.Animals.Where(a => a.Id == 2)).OrderBy(a => a.Id);
+
+        Assert.Equal("North", combined.Select(a => a.Kennel!.Name).First());
+        Assert.Equal("North", combined.Select(a => a.Kennel!.Name).Single());
+        Assert.Equal(1, combined.Select(a => a.Id).First());
+    }
+
+    // The driver translates the whole query as it was written.
+    [Fact]
+    public void DriverLinq_reads_references_and_collections_of_combined_entities()
+    {
+        using var db = CreateContext(MongoQueryProvider.DriverLinq);
+        var orders = db.Orders.Where(o => o.Id > 2).Concat(db.Orders.Where(o => o.Id < 3));
+
+        Assert.Equal(3, orders.Count(o => o.Owner!.Name == "Alice"));
+        Assert.Equal(4, orders.Max(o => o.Owner!.Id));
+        Assert.Equal(
+            ["Alice", "Alice", "Bob", "Carol", "Alice", "Bob", "Zed"], orders.OrderBy(o => o.Id).Select(o => new { o.Id, o.Owner!.Name }).ToList().Select(x => x.Name));
+        Assert.Equal(
+            [("Alice", 3), ("Bob", 2), ("Carol", 1), ("Zed", 1)],
+            orders.GroupBy(o => o.Owner!.Name).Select(g => new { g.Key, N = g.Count() }).ToList().Select(x => (x.Key, x.N)).Order());
+        Assert.Equal(3, db.Orders.Where(o => o.Owner!.Name == "Alice").Concat(db.Orders.Where(o => o.Id == 3)).Count(o => o.Owner!.Name == "Alice"));
+    }
+
     // What can't be translated after the set operation has no fallback either, because the driver doesn't know the joins of the operands.
     [Fact]
     public void Operands_with_joins_have_no_fallback()
@@ -357,9 +403,12 @@ public class NativeEntitySetOperationTests(NativeSetOperationOperandTests.Fixtur
         {
             using var db = CreateContext(mode);
 
-            AssertNotTranslated(
+            var message = AssertNotTranslated(
                 () => db.Orders.Where(o => o.Owner!.Name == "Alice").Concat(db.Orders.Where(o => o.Id == 3))
                     .OrderBy(o => o.Id).Take(3).GroupBy(o => o.Owner!.Name).Select(g => new { g.Key, N = g.Count() }).ToList());
+
+            Assert.Contains("an operand that joins another collection", message);
+            Assert.DoesNotContain("owned objects", message);
         }
     }
 
@@ -370,8 +419,12 @@ public class NativeEntitySetOperationTests(NativeSetOperationOperandTests.Fixtur
             .Options);
 
     // Intersect and Except are refused by EF Core's own exception.
-    private static void AssertNotTranslated(Action query)
-        => Assert.Contains("could not be translated", Assert.ThrowsAny<InvalidOperationException>(query).Message);
+    private static string AssertNotTranslated(Action query)
+    {
+        var message = Assert.ThrowsAny<InvalidOperationException>(query).Message;
+        Assert.Contains("could not be translated", message);
+        return message;
+    }
 
     private static string Quote(string value)
         => "<" + value + ">";

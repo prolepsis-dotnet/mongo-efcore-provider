@@ -800,7 +800,7 @@ internal sealed class MongoSelectDefinition
     /// those of a collection (<see cref="FirstOperand"/>).
     /// </summary>
     internal bool HasTerminalOperatorOverEntities
-        => HasTerminalOperator && !IsSetOpTerminalOnly;
+        => HasTerminalOperator && !(CombinesEntities && IsSetOpTerminalOnly);
 
     /// <summary>
     /// <see langword="true"/> for a finalized keyed <c>GroupBy(key).Select(...)</c> with no terminal yet, where a predicate
@@ -875,8 +875,14 @@ internal sealed class MongoSelectDefinition
     /// </summary>
     internal MongoQueryExpression? FirstOperand { get; init; }
 
-    /// <summary>Whether <see cref="SetOperations"/> combine whole entities.</summary>
-    internal bool CombinesEntities => SetOperation is { OperandsProjected: false };
+    /// <summary>
+    /// Whether the rows are the entities that <see cref="SetOperations"/> combine. Not under <c>DriverLinq</c>, where a set operation of whole entities
+    /// is only noted on the first operand: the driver makes the pipeline from the query as it was written, and needs the joins as written too.
+    /// </summary>
+    internal bool CombinesEntities => FirstOperand is not null;
+
+    // A set operation of whole entities under DriverLinq (see CombinesEntities): this select is its first operand, with no place for later lookups.
+    private bool IsUncombinedSetOp => SetOperation is { OperandsProjected: false } && !CombinesEntities;
 
     /// <summary>The first set operation; the canonical "is this a set-op query?" test. Anything walking operands must iterate <see cref="SetOperations"/>.</summary>
     internal MongoSetOperation? SetOperation => _setOperations.Count > 0 ? _setOperations[0] : null;
@@ -1319,9 +1325,12 @@ internal sealed class MongoSelectDefinition
     /// </summary>
     internal bool HasUnreadableSetOperands { get; set; }
 
+    /// <summary>Whether the driver-LINQ fallback can't answer this query, so what the native pipeline can't do is refused.</summary>
+    internal bool HasNoFallback => HasDistinctOfOwnedValues || HasUnreadableSetOperands;
+
     /// <summary>The driver-LINQ fallback is known to return wrong rows; the gate hard-declines.</summary>
     internal bool IsFallbackWrongData
-        => _isGroupByFallbackUnsafe || (HasDistinctOfOwnedValues || HasUnreadableSetOperands) && Route == NativeRoute.Fallback;
+        => _isGroupByFallbackUnsafe || HasNoFallback && Route == NativeRoute.Fallback;
 
     /// <summary>Copies wrong-data provenance from a join's inner select; the gate reads only the outermost select, so a nested offending shape would silently run the fallback.</summary>
     internal void PropagateFallbackWrongDataFrom(MongoSelectDefinition inner)
@@ -1353,7 +1362,7 @@ internal sealed class MongoSelectDefinition
     internal string? DeclineReason
         => _declineReason
            ?? (HasUnconfirmedCandidateJoin ? "A join in the query can't be translated."
-               : _referenceCollectionCountPredicateConfirmed && (Grouping != null || _unwindSources.Count > 0)
+               : _referenceCollectionCountPredicateConfirmed && (IsUncombinedSetOp || Grouping != null || _unwindSources.Count > 0)
                    ? "A filter on a collection navigation can't be combined with a GroupBy or SelectMany."
                    : PendingGroupKey != null && Grouping == null
                        ? "A 'GroupBy' needs a projection of its key and aggregates that the server can compute."
@@ -1465,7 +1474,7 @@ internal sealed class MongoSelectDefinition
     /// </summary>
     internal NativeRoute Route
         => _hasUnsupportedOperator || HasUnconfirmedCandidateJoin
-            || _referenceCollectionCountPredicateConfirmed && _unwindSources.Count > 0
+            || _referenceCollectionCountPredicateConfirmed && (IsUncombinedSetOp || _unwindSources.Count > 0)
             ? NativeRoute.Fallback
             // A GroupBy key was bound but no aggregate Select finalized it: fall back rather than emit an ungrouped scan.
             : PendingGroupKey != null && Grouping == null ? NativeRoute.Fallback
