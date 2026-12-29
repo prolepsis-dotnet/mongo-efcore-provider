@@ -52,6 +52,7 @@ public class NativeDateTimeOffsetArrayTests(TemporaryDatabaseFixture database) :
         {
             Id = id,
             At = Base.ToOffset(TimeSpan.FromHours(-7)),
+            Maybe = id % 3 == 0 ? null : Base.AddTicks(id - 1).ToOffset(TimeSpan.FromHours(id)),
             Times = [.. times],
             Optional = [.. times.Select(t => (DateTimeOffset?)t), .. id % 2 == 0 ? new DateTimeOffset?[] { null } : []],
             Parts = [new Part { Times = [.. times] }, new Part { Times = [Base.AddDays(9)] }]
@@ -142,6 +143,31 @@ public class NativeDateTimeOffsetArrayTests(TemporaryDatabaseFixture database) :
         Check(e => e.Parts.Any(p => p.Times.Contains(e.At)));
     }
 
+    // `x.Sent ?? x.Received` and the like are stored documents still. A date computed from one isn't.
+    [Fact]
+    public void Computed_values_compare_by_instant()
+    {
+        var probe = Base.ToOffset(TimeSpan.FromHours(9));
+        var list = new List<DateTimeOffset> { probe, Base.AddDays(1) };
+
+        Check(e => list.Contains(e.Maybe ?? e.At));
+        Check(e => !list.Contains(e.Maybe ?? e.At));
+        Check(e => e.Times.Contains(e.Maybe ?? e.At));
+        Check(e => e.Times.Any(t => t == (e.Maybe ?? e.At)));
+        Check(e => e.Times.Any(t => t != (e.Maybe ?? e.At)));
+        Check(e => (e.Maybe ?? e.At) == probe);
+        Check(e => (e.Maybe ?? e.At) > probe);
+        Check(e => (e.Id > 2 ? e.At : e.Maybe) == probe);
+        Check(e => (e.Times.Count > 0 ? e.Times[0] : probe) == probe);
+        Check(e => e.Times.FirstOrDefault() == (e.Maybe ?? e.At));
+
+        using var db = CreateContext(Seed());
+        Assert.Equal(
+            Rows.Select(e => new { e.Id, First = e.Times.FirstOrDefault() }).Distinct().Where(r => list.Contains(r.First)).Select(r => r.Id),
+            db.Entities.Select(e => new { e.Id, First = e.Times.FirstOrDefault() }).Distinct().Where(r => list.Contains(r.First))
+                .AsEnumerable().Select(r => r.Id).Order());
+    }
+
     [Fact]
     public void Items_compare_by_instant_in_a_projection()
     {
@@ -165,6 +191,7 @@ public class NativeDateTimeOffsetArrayTests(TemporaryDatabaseFixture database) :
         Assert.Equal(2, db.Entities.Where(e => e.Times.Contains(probe)).ExecuteDelete());
         Assert.Equal(4, db.Entities.Where(e => !e.Times.Any(t => t > probe)).ExecuteDelete());
         Assert.Equal([4], db.Entities.Select(e => e.Id).ToList());
+        Assert.Equal(1, db.Entities.Where(e => !e.Times.Contains(e.Maybe ?? e.At)).ExecuteDelete());
     }
 #endif
 
@@ -255,6 +282,7 @@ public class NativeDateTimeOffsetArrayTests(TemporaryDatabaseFixture database) :
     {
         public int Id { get; set; }
         public DateTimeOffset At { get; set; }
+        public DateTimeOffset? Maybe { get; set; }
         public List<DateTimeOffset> Times { get; set; } = [];
         public List<DateTimeOffset?> Optional { get; set; } = [];
         public List<Part> Parts { get; set; } = [];

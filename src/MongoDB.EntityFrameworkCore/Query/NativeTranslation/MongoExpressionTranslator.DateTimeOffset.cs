@@ -93,7 +93,7 @@ internal sealed partial class MongoExpressionTranslator
         return true;
     }
 
-    // At least one side is an element or item of an array, or a value that an operator over one returns.
+    // At least one side is an element or item of an array, or a value computed from stored ones.
     private bool TryTranslateItemInstantComparison(
         Expression left, Expression right, MongoBinaryOperator comparison, ExpressionType nodeType, StoredOffset? leftField, MongoExpression? leftItem,
         StoredOffset? rightField, MongoExpression? rightItem, out MongoBinaryExpression? result)
@@ -132,14 +132,41 @@ internal sealed partial class MongoExpressionTranslator
     }
 
     /// <summary>
-    /// The instant of a <see cref="DateTimeOffset"/> that <paramref name="node"/> reads from an array, or <see langword="null"/> if it isn't one.
+    /// The instant of a <see cref="DateTimeOffset"/> that <paramref name="node"/> reads from an array, or computes in the form that it is stored
+    /// in (<c>x.Sent ?? x.Received</c>), or <see langword="null"/> if it isn't one.
     /// </summary>
     private MongoInstantExpression? TryTranslateItemInstant(Expression node)
-        => (TranslateArrayValue(node) ?? TranslateReferencedElementReduction(node)) is { } item
-           && StoredElement(item) is { } element
-           && IsStoredDateTimeOffset(element)
-            ? new MongoInstantExpression(item)
+    {
+        if (node.Type.UnwrapNullableType() != typeof(DateTimeOffset) || RuntimeClock.IsClosed(node))
+            return null;
+
+        var value = TranslateArrayValue(node) ?? TranslateReferencedElementReduction(node) ?? TranslateOperand(node);
+        return value is not null
+               && IsStoredDateTimeOffsetValue(value)
+               && MongoAggregationExpressionRenderer.CanRender(value)
+            ? new MongoInstantExpression(value)
             : null;
+    }
+
+    // Whether the value is a stored document in the default form on the server. A date computed from one, such as `x.Sent.AddDays(1)`, isn't.
+    private static bool IsStoredDateTimeOffsetValue(MongoExpression value)
+        => value switch
+        {
+            MongoCoalesceExpression coalesce => IsStoredDateTimeOffsetValue(coalesce.Left) && IsStoredDateTimeOffsetValue(coalesce.Right),
+            MongoConditionalExpression conditional
+                => IsStoredDateTimeOffsetValue(conditional.IfTrue) && IsStoredDateTimeOffsetValue(conditional.IfFalse),
+            MongoConstantExpression or MongoParameterExpression => true,
+            MongoFieldExpression field => IsStoredDateTimeOffset(field.Property),
+            MongoOuterFieldExpression field => IsStoredDateTimeOffset(field.Property),
+            // The member of the first or last element by a key.
+            MongoMappedArrayReduceExpression { IsElementSelection: true, ResultExpression: { } member } => IsStoredDateTimeOffsetValue(member),
+            // A value of an earlier stage.
+            MongoElementRefExpression { ValueProperty: null } => value.Type.UnwrapNullableType() == typeof(DateTimeOffset),
+            _ => StoredElement(value) is { } element && IsStoredDateTimeOffset(element)
+        };
+
+    private static bool IsStoredDateTimeOffset(IProperty property)
+        => property.ClrType.UnwrapNullableType() == typeof(DateTimeOffset) && StoredSerialization.HasDefaultKeySerialization(property);
 
     private static bool IsStoredDateTimeOffset(MongoArrayElementInfo element)
         => element is { StructuralType: null, IsDefaultSerialized: true } && element.ClrType.UnwrapNullableType() == typeof(DateTimeOffset);
