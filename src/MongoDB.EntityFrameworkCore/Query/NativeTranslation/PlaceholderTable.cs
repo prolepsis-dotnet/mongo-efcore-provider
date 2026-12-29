@@ -147,10 +147,12 @@ internal sealed class PlaceholderTable
     /// <summary>
     /// Appends a placeholder for the whole operator document of <c>string.Compare(field, parameter) RELATION 0</c>; at Build time
     /// <see cref="MongoQueryLanguageRenderer.StringComparisonOperators"/> builds it, because a null value needs different operators.
+    /// <paramref name="serializer"/> is <see langword="null"/> for text that is compared with stored text.
     /// </summary>
-    public BsonValue CreateStringComparisonPlaceholder(string parameterName, MongoBinaryOperator relation, int? arrayElementIndex)
+    public BsonValue CreateStringComparisonPlaceholder(
+        string parameterName, MongoBinaryOperator relation, int? arrayElementIndex, IBsonSerializer? serializer)
     {
-        return Add(new Entry(parameterName, null, false, null, null, arrayElementIndex, null, StringComparison: relation));
+        return Add(new Entry(parameterName, serializer, false, null, null, arrayElementIndex, null, StringComparison: relation));
     }
 
     /// <summary>

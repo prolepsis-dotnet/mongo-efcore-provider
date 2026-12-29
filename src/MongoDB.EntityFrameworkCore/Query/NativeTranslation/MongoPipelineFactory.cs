@@ -1118,7 +1118,7 @@ internal sealed class MongoPipelineFactory
 
         // Parameterized string.Compare/CompareTo: the operators depend on whether the value is null.
         if (stringComparison is { } relation)
-            return MongoQueryLanguageRenderer.StringComparisonOperators(relation, BsonValue.Create(rawValue));
+            return MongoQueryLanguageRenderer.StringComparisonOperators(relation, serializer is null ? BsonValue.Create(rawValue) : Serialize(rawValue));
 
         // Parameterized flag test: the operators depend on the value's sign and on whether it is null.
         if (bitTest is { } expected)

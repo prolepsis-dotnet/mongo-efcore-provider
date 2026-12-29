@@ -210,6 +210,19 @@ internal static class StoredOrdering
                    && (definition == typeof(NumberToStringConverter<>) || definition == typeof(EnumToStringConverter<>)));
     }
 
+    /// <summary>Whether <paramref name="property"/> is an enum whose <c>ToString()</c> is the stored text (<see cref="IsStoredAsToString"/>).</summary>
+    internal static bool IsEnumStoredAsToString(IReadOnlyProperty property)
+        => property.ClrType.IsEnum && property is IProperty stored && IsStoredAsToString(stored);
+
+    /// <summary>
+    /// Whether <paramref name="property"/> is a <c>string</c> that a <c>BsonRepresentation</c> stores as an <c>ObjectId</c>. An <c>ObjectId</c> sorts
+    /// as its text does, which is always 24 hexadecimal digits in lower case.
+    /// </summary>
+    internal static bool IsStoredAsObjectIdText(IProperty property)
+        => property.ClrType == typeof(string)
+           && property.GetBsonRepresentation()?.BsonType == BsonType.ObjectId
+           && IsExactlyOrderedRepresentation(property);
+
     /// <summary>
     /// Whether <c>$sum</c>/<c>$avg</c> over the stored value gives the CLR answer: stored as itself, or via EF's numeric casting converter
     /// (including integral narrowing). A <c>BsonRepresentation</c> is excluded: the server-side sum comes back as the represented BSON
