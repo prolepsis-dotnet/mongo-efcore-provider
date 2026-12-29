@@ -1237,6 +1237,12 @@ internal sealed class MongoSelectDefinition
     internal void MarkBareJoinInnerEntityLeaf() => _hasBareJoinInnerEntityLeaf = true;
 
     /// <summary>
+    /// A bare <c>Select(ti =&gt; ti.Inner)</c> that no arm could bind. Nothing in the native query says that the rows are the joined entity, so
+    /// what follows would read the root.
+    /// </summary>
+    internal bool HasUnboundJoinInnerEntityLeaf { get; set; }
+
+    /// <summary>
     /// The join <c>$lookup</c> and side selected by a bare whole-entity leaf (<c>Select(ti =&gt; ti.Outer)</c>/<c>.Inner</c>), the last join's for the
     /// root of a chain.
     /// The row is still the flattened join document, so a following <c>Distinct()</c> must compare only the selected
@@ -1357,6 +1363,12 @@ internal sealed class MongoSelectDefinition
     /// query, so there is no fallback.
     /// </summary>
     internal bool HasUnreadableSetOperands { get; set; }
+
+    /// <summary>
+    /// A join starts from an entity that a <c>Select</c> took out of an earlier join (<c>Join(..).OfType&lt;Dog&gt;().Select(d =&gt; d.Kennel.Name)</c>).
+    /// Its rows show that entity and the later joins only.
+    /// </summary>
+    internal bool HasJoinAfterSelectedEntity { get; set; }
 
     /// <summary>
     /// The shaper of a <c>Select</c> of one bare value (<c>g.Key</c>, <c>g.Count()</c>) over groups by a <see cref="MongoConstructedDateExpression"/>, if there is one.

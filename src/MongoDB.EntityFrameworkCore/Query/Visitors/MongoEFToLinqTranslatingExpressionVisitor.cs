@@ -251,12 +251,18 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
         {
             var stripped = StripJoinForLookup(efQueryExpression);
             GuardAgainstUnstrippableMultiJoin(stripped, efQueryExpression, isEntityShaped: false);
+            if (stripped is null)
+            {
+                GuardAgainstOfTypeBetweenJoins(efQueryExpression);
+            }
+
             expressionToTranslate = stripped ?? efQueryExpression;
             // See AppendLookupStages' forceUnwind rule: skip them when the strip did not fire (the driver renders the Join natively).
             _appendForceUnwindLookups = stripped != null;
         }
         else
         {
+            GuardAgainstOfTypeBetweenJoins(efQueryExpression);
             expressionToTranslate = RewriteLeftJoins(efQueryExpression, convertExplicitJoins: false);
         }
 
@@ -298,11 +304,17 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
             {
                 GuardAgainstUnstrippableForceUnwindJoin(stripped, efQueryExpression);
             }
+            if (stripped is null)
+            {
+                GuardAgainstOfTypeBetweenJoins(efQueryExpression);
+            }
+
             expressionToTranslate = stripped ?? efQueryExpression;
             _appendForceUnwindLookups = stripped != null;
         }
         else if (_innerSources.Count > 0)
         {
+            GuardAgainstOfTypeBetweenJoins(efQueryExpression);
             expressionToTranslate = StripOuterSelectForJoin(efQueryExpression) ?? efQueryExpression;
         }
 

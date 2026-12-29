@@ -1191,7 +1191,10 @@ internal static class NativeJoinScopeProjectionBinder
             return;
         }
 
-        for (var i = 0; i < scope.Levels.Count; i++)
+        // Joins that an earlier Select confirmed are not counted again when more joins followed it. Without one, a second confirmation is
+        // counted, so that the query is refused.
+        var confirmed = mongoQ.Select.ConfirmedReferenceIncludeCount;
+        for (var i = confirmed < scope.Levels.Count ? confirmed : 0; i < scope.Levels.Count; i++)
         {
             if (mongoQ.Joins[i].Lookup is { } levelLookup)
             {
