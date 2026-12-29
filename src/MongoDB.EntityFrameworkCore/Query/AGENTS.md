@@ -602,9 +602,24 @@ Scope, joins, grouping:
   keeps a missing value as null.
 - **A `bool` computed by a grouping or projection** used as a condition is compared with `true`, so a null is not true.
 - **Set ops form a tree; each `Union`'s dedup belongs to its own link**, never hoisted or flattened
-  (`A.Concat(B.Union(C))` differs from a left chain). Ops recorded between links go to `TrailingOps`, then move to the new
-  link's `PrecedingOps` (`AppendSetOperation`). Whole-entity `Intersect`/`Except` never nest; projected operands nest and chain with all
-  four operators (`IsProjectedSetOpChainSelect`).
+  (`A.Concat(B.Union(C))` differs from a left chain). Over projected operands, ops recorded between links go to `TrailingOps`, then move to the new
+  link's `PrecedingOps` (`AppendSetOperation`). All four operators nest and chain (`IsEntityOperand`, `IsProjectedSetOpChainSelect`).
+- **A set operation of whole entities is a query of its own** (`CombineEntities`): `MongoSelectDefinition.FirstOperand` and one link hold the operands, each
+  a whole query with its own joins, and the combined entities are the rows that the new query starts from. So a join, an `Include` or a collection read
+  after it is one of the new query, and goes after the combine (`AppendSetOperationStages`).
+  - Operators ahead of those joins are in `TrailingOps` where a query over a collection has them in `PipelineOps`: ask `OpsBeforeJoins`, and
+    `HasTerminalOperatorOverEntities` where only a set operation of entities is allowed. A `SelectMany` after one is still refused.
+  - An operand is lowered whole (`AppendEntityOperandStages`), and then what it joined is `$unset`: the combine compares whole documents.
+  - Not an operand: a joined entity (`Select(o => o.Customer)`), which is not the row's document.
+  - The driver-LINQ bridge sees only the lookups of the outermost query, so operands with joins have no fallback (`HasUnreadableSetOperands`; `HasNoFallback`
+    in the `catch` filters).
+  - Under explicit `DriverLinq` there is no new query (`CombinesEntities` is false): the set operation is only noted on source1, and the joins after it stay
+    unconfirmed, because the driver makes the pipeline from the query as written.
+- **A `Distinct` over the root of a join or a chain compares the root alone**: it `$unset`s the documents of every join before it (`MongoDistinctOp.ExcludeFields`),
+  and runs after all of them, also when no operator read them. A join that can drop rows is refused after it.
+- **`OfType` is a filter on the rows as they are at that point**: after paging that was deferred past a join it goes behind that paging
+  (`AddPredicateAfterDeferredPaging`), and a join after it is placed after both (`MoveDeferredPagingAheadOfNextJoin`). On a joined entity it is refused, under
+  `Native` too: what follows would read the row's own document, natively and through the driver.
 - **A projected set-op operand runs whole in its own pipeline, on either side**: its joins and what reads them (`MongoSetOperation.OperandQuery`,
   `AppendLookupAndPostJoinStages`), its `SelectMany` (`AppendUnwindStages`), its `$group` with the filter, sort and paging on the groups, its `$project`, and the operators on that. A new
   kind of stage has to be emitted there, or `IsProjectedOperandSelect` has to decline it: one that is left out is silently wrong.

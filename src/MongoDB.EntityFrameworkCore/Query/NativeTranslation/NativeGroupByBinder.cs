@@ -1288,6 +1288,8 @@ internal static partial class NativeGroupByBinder
             HasConstructedRows = shaper.RemoveConvert() is NewExpression { Members: null, Arguments.Count: > 0 } construction
                                  && !typeof(System.Runtime.CompilerServices.ITuple).IsAssignableFrom(construction.Type)
         };
+        // Of a set operation of whole entities it is the combined rows that are projected and grouped.
+        select.GroupsSetOperation = select.SetOperation != null;
         // IsDistinct (not IsGroupBy) so the post-group guards keyed on IsGroupBy || IsDistinct apply, while Distinct+Join stays a graceful fallback (GroupBy+Join
         // hard-declines: driver-LINQ returns empty joins). See MongoSelectDefinition.IsDistinct and TranslateJoinCore.
         select.IsDistinct = true;

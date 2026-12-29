@@ -47,16 +47,16 @@ internal sealed record MongoLimitOp(MongoExpression Count) : MongoSelectOp;
 /// For a Distinct over a bare join Inner leaf: the join's <c>_lookup_&lt;Nav&gt;</c> field, the only part of the
 /// flattened document that is the result entity. The dedup first projects the document down to it.
 /// </param>
-/// <param name="ExcludeField">
-/// For a Distinct over a bare join Outer leaf: the join's <c>_lookup_&lt;Nav&gt;</c> field, which is not part of
-/// the result entity. The dedup first unsets it, so an outer row matched by several inner rows comes back once.
+/// <param name="ExcludeFields">
+/// For a Distinct over the entity that a query with joins started from: the <c>_lookup_&lt;Nav&gt;</c> fields of the joins, which are not part of
+/// the result entity. The dedup first unsets them, so an outer row matched by several inner rows comes back once.
 /// </param>
 /// <param name="By">
 /// The values that make two rows equal, when that isn't the whole document: those of the projection that follows, or an owned object (#252). The first
 /// document of each group is kept as it is, so what follows reads it as if there were no Distinct.
 /// </param>
 internal sealed record MongoDistinctOp(
-    string? KeepOnlyField = null, string? ExcludeField = null, IReadOnlyList<MongoProjection>? By = null) : MongoSelectOp;
+    string? KeepOnlyField = null, IReadOnlyList<string>? ExcludeFields = null, IReadOnlyList<MongoProjection>? By = null) : MongoSelectOp;
 
 /// <summary>
 /// The <c>$lookup</c> and <c>$unwind</c> of a join that has to run after the ops before it, because they page the rows and the join can drop

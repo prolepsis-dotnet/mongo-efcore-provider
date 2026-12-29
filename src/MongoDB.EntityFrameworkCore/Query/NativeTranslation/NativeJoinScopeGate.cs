@@ -42,7 +42,7 @@ internal static class NativeJoinScopeGate
     /// <c>HasUnsupportedOperator</c> is defence in depth: confirming registers the <c>$lookup</c>, flipping
     /// <c>UsesDriverJoinFields</c> and changing the fallback's shape; <see cref="MongoSelectDefinition.HasBareJoinInnerEntityLeaf"/>
     /// now closes the wrong-rows case, and no test fails without this conjunct. Deliberately not <c>Route == Fallback</c>,
-    /// which is also true merely because this join is unconfirmed. <c>HasTerminalOperator</c>/<c>UnwindSource</c> are
+    /// which is also true merely because this join is unconfirmed. <c>HasTerminalOperatorOverEntities</c>/<c>UnwindSource</c> are
     /// excluded because the <c>$lookup</c> would be emitted at a different point than these arms assume.
     /// </remarks>
     internal static bool TryAdmitSingleEligibleNativeJoinScope(
@@ -152,7 +152,7 @@ internal static class NativeJoinScopeGate
         if (scope == null
             || scope.Levels.Count != mongoQueryExpression.Joins.Count
             || select.HasUnsupportedOperator
-            || select.HasTerminalOperator
+            || select.HasTerminalOperatorOverEntities
             || select.UnwindSource != null)
         {
             scope = null;
