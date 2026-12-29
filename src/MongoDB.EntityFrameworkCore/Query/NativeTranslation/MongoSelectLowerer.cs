@@ -80,11 +80,15 @@ internal sealed class MongoSelectLowerer
 
         AppendVectorSearchStages(select, stages);
 
+        if (select.FirstOperand is { } firstOperand)
+        {
+            AppendEntityOperandStages(firstOperand, stages, sortFields);
+        }
+
         AppendSelectOpStages(select.PipelineOps, stages, sortFields);
 
         // Lookups follow filter/sort/page ops and precede $project so a projected collection-nav Count's _lookup_<Nav> exists for $size.
-        // A set op of whole entities defers lookups until after the combine: they are for the combined rows, and a joined array would be compared.
-        // Projected operands have their own, which the OperandsProjected branch in AppendSetOperationStages emits with what follows them.
+        // Those of a query over a set operation have another place, in AppendSetOperationStages.
         if (select.SetOperation == null)
         {
             AppendLookupAndPostJoinStages(query, stages, sortFields);
@@ -140,7 +144,7 @@ internal sealed class MongoSelectLowerer
         }
     }
 
-    // Source1's pre-combine stages (projected operands only), the set-op chain, the ops composed after it, and the deferred lookups.
+    // Source1's pre-combine stages (projected operands only), the set-op chain, the ops composed after it, and the lookups for the combined entities.
     // Control falls through to the Projection/Grouping/Cardinality blocks of Lower.
     private void AppendSetOperationStages(
         MongoQueryExpression query,
@@ -171,11 +175,35 @@ internal sealed class MongoSelectLowerer
         // Post-set-op ops act on the combined result.
         AppendSelectOpStages(select.TrailingOps, stages, sortFields);
 
-        // Deferred lookups run over the combined stream, after dedup/source tagging: those compare whole documents, so a joined
-        // array present then would change the comparison key. Skipped when OperandsProjected.
+        // The joins of this query are onto the combined entities, so they follow the combine, which compares whole documents. Lookups of an operand
+        // are its own (AppendEntityOperandStages).
         if (!setOp.OperandsProjected)
         {
-            AppendLookupStages(query, stages);
+            AppendLookupAndPostJoinStages(query, stages, sortFields);
+        }
+    }
+
+    // An operand of whole entities: everything that decides which documents it gives, and then those documents alone, since the combine compares whole
+    // ones. What was joined to filter or sort them goes. A nested set operation is an operand like any other.
+    private static void AppendEntityOperandStages(
+        MongoQueryExpression operand, List<MongoPipelineStage> stages, SyntheticSortFieldAllocator sortFields)
+    {
+        var select = operand.Select;
+        if (select.FirstOperand is { } firstOperand)
+        {
+            AppendEntityOperandStages(firstOperand, stages, sortFields);
+        }
+
+        AppendSelectOpStages(select.PipelineOps, stages, sortFields);
+        AppendSetOpChainStages(select, stages, sortFields);
+        AppendSelectOpStages(select.TrailingOps, stages, sortFields);
+        AppendLookupAndPostJoinStages(operand, stages, sortFields);
+
+        // A lookup inside a joined document (`_lookup_Owner._lookup_Region`) goes with it.
+        var joined = operand.Lookups.Select(lookup => lookup.As.Split('.')[0]).Distinct().ToList();
+        if (joined.Count > 0)
+        {
+            stages.Add(new MongoUnsetStage(joined));
         }
     }
 
@@ -494,6 +522,12 @@ internal sealed class MongoSelectLowerer
         SyntheticSortFieldAllocator sortFields)
     {
         var operandStages = new List<MongoPipelineStage>();
+        if (link is { OperandsProjected: false, OperandQuery: { } entities })
+        {
+            AppendEntityOperandStages(entities, operandStages, sortFields);
+            return operandStages;
+        }
+
         AppendSelectOpStages(link.OperandSelect.PipelineOps, operandStages, sortFields);
 
         if (link.OperandsProjected)
@@ -717,6 +751,7 @@ internal sealed class MongoSelectLowerer
         var names = new HashSet<string>(StringComparer.Ordinal);
         AddTopLevelElementNames(query.CollectionExpression.EntityType, names);
 
+        // The first operand of a set operation of whole entities, and every other one, is of the same entity type.
         AddSetOpOperandElementNames(query.Select, names);
 
         return names;

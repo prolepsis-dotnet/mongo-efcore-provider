@@ -590,9 +590,16 @@ Scope, joins, grouping:
   keeps a missing value as null.
 - **A `bool` computed by a grouping or projection** used as a condition is compared with `true`, so a null is not true.
 - **Set ops form a tree; each `Union`'s dedup belongs to its own link**, never hoisted or flattened
-  (`A.Concat(B.Union(C))` differs from a left chain). Ops recorded between links go to `TrailingOps`, then move to the new
-  link's `PrecedingOps` (`AppendSetOperation`). Whole-entity `Intersect`/`Except` never nest; projected operands nest and chain with all
-  four operators (`IsProjectedSetOpChainSelect`).
+  (`A.Concat(B.Union(C))` differs from a left chain). Over projected operands, ops recorded between links go to `TrailingOps`, then move to the new
+  link's `PrecedingOps` (`AppendSetOperation`). All four operators nest and chain (`IsEntityOperand`, `IsProjectedSetOpChainSelect`).
+- **A set operation of whole entities is a query of its own** (`CombineEntities`): `MongoSelectDefinition.FirstOperand` and one link hold the operands, each
+  a whole query with its own joins, and the combined entities are the rows that the new query starts from. So a join, an `Include` or a collection read
+  after it is one of the new query, and goes after the combine (`AppendSetOperationStages`).
+  - Operators ahead of those joins are in `TrailingOps` where a query over a collection has them in `PipelineOps`: ask `OpsBeforeJoins`, and
+    `HasTerminalOperatorOverEntities` where only a set operation of entities is allowed. A `SelectMany` after one is still refused.
+  - An operand is lowered whole (`AppendEntityOperandStages`), and then what it joined is `$unset`: the combine compares whole documents.
+  - Not an operand: a joined entity (`Select(o => o.Customer)`), which is not the row's document.
+  - The driver-LINQ bridge sees only the lookups of the outermost query, so operands with joins have no fallback (`HasUnreadableSetOperands`).
 - **A projected set-op operand runs whole in its own pipeline, on either side**: its joins and what reads them (`MongoSetOperation.OperandQuery`,
   `AppendLookupAndPostJoinStages`), its `$group` with the filter, sort and paging on the groups, its `$project`, and the operators on that. A new
   kind of stage has to be emitted there, or `IsProjectedOperandSelect` has to decline it: one that is left out is silently wrong.

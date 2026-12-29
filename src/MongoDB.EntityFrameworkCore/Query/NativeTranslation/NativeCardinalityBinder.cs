@@ -51,7 +51,7 @@ internal static class NativeCardinalityBinder
         // (MongoSelectDefinition.PostJoinOps).
         var isAfterJoins = (select.HasConfirmedJoinLookup || select.ConfirmedReferenceIncludeCount > 0)
                            && !select.RecordsPastLookups
-                           && select.SetOperation is null && !isPostGroupReducer
+                           && select.SetOperation is null or { OperandsProjected: false } && !isPostGroupReducer
                            && !mongoQ.AreAllJoinsRowCountPreserving();
 
         // Whether Last can flip the sort ahead of the joins of the Includes: only if none of them can repeat a row. A lookup by `_id` can't; one by an
@@ -225,7 +225,7 @@ internal static class NativeCardinalityBinder
         // Deferred paging is lowered after every PostJoinOps entry, so the match would run ahead of it.
         if (select.PostLookupPagingOps.Count > 0
             || select.Grouping != null
-            || select.HasTerminalOperator
+            || select.HasTerminalOperatorOverEntities
             || NativeJoinScopeTranslator.TryGetJoinedScopes(mongoQ) is not { } scopes)
         {
             return false;

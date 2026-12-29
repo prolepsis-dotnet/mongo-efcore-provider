@@ -705,17 +705,16 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     }
 
     [Fact]
-    public void Reference_include_after_union_is_refused()
+    public void Reference_include_after_union()
     {
-        // Only the collection Include composes with a set operation. A reference Include is declined earlier
-        // (TryConfirmReferenceInclude's HasTerminalOperator conjunct).
-        var (itemsName, detailsName) = SeedLinked(nameof(Reference_include_after_union_is_refused));
+        var (itemsName, detailsName) = SeedLinked(nameof(Reference_include_after_union));
 
         using var db = new LinkedItemDbContext(database, itemsName, detailsName, MongoQueryProvider.NativeOnly);
-        Assert.Throws<NativeTranslationNotSupportedException>(() =>
-            db.Details.Where(d => d.Text == "a1").Include(d => d.Item)
-                .Union(db.Details.Where(d => d.Text == "b1").Include(d => d.Item))
-                .ToList());
+        var result = db.Details.Where(d => d.Text == "a1").Include(d => d.Item)
+            .Union(db.Details.Where(d => d.Text == "b1").Include(d => d.Item))
+            .ToList();
+
+        Assert.Equal([("a1", 1), ("b1", 2)], result.Select(d => (d.Text, d.Item!.Value)).Order());
     }
 
     [Fact]
@@ -1962,16 +1961,17 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     }
 
     [Fact]
-    public void Intersect_after_a_set_op_is_not_chained()
+    public void Intersect_after_a_set_operation()
     {
-        var collection = SeedCollection(nameof(Intersect_after_a_set_op_is_not_chained));
-        using var db = Make(collection, MongoQueryProvider.Native);
+        var collection = SeedCollection(nameof(Intersect_after_a_set_operation));
+        using var db = Make(collection, MongoQueryProvider.NativeOnly);
 
-        Assert.ThrowsAny<Exception>(() =>
-            db.Entities.Where(i => i.Value <= 2)
-                .Union(db.Entities.Where(i => i.Value >= 2))
-                .Intersect(db.Entities.Where(i => i.Value == 2))
-                .ToList());
+        var result = db.Entities.Where(i => i.Value <= 2)
+            .Union(db.Entities.Where(i => i.Value >= 2))
+            .Intersect(db.Entities.Where(i => i.Value == 2))
+            .ToList();
+
+        Assert.Equal(2, Assert.Single(result).Value);
     }
 
     [Theory]

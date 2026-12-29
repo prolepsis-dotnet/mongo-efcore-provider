@@ -731,7 +731,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
     {
         var select = ((MongoQueryExpression)source.QueryExpression).Select;
         if (!NativeJoinScopeGate.IsDistinctOverInnerEntity((MongoQueryExpression)source.QueryExpression)
-            || select.HasTerminalOperator
+            || select.HasTerminalOperatorOverEntities
             || selector.Body.UnwrapIncludes().RemoveConvert() == selector.Parameters[0])
         {
             return (source, selector);
@@ -882,8 +882,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
                  && !mongoQueryExpression.Select.IsSetOpTerminalOnly)
         {
         // Collection Include after a terminal operator: EF hoists a matching Include on both set-op operands to after the
-        // combinator (Union(A, B).Select(x => Include(x))). A set-op-only terminal is exempt because MongoSelectLowerer defers
-        // the lookup block until after the set-op stage and TrailingOps; this gate and that emission must move together.
+        // combinator (Union(A, B).Select(x => Include(x))). A set-op-only terminal is exempt because MongoSelectLowerer emits the lookups
+        // of the query after the set-op stage and TrailingOps; this gate and that emission must move together.
         // Includes over a join are handled above.
             mongoQueryExpression.Select.MarkNotNativelyRepresentable(
                     "A collection Include can't follow a GroupBy, Distinct or aggregate.");
@@ -1297,7 +1297,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
            && !RuntimeClock.ContainsClock(selector.Body)
            && mongoQueryExpression.Select is
            {
-               JoinScope: not null, UnwindSource: null, Projection.Count: 0, HasTerminalOperator: false, HasComputedLeafBesideDocument: false,
+               JoinScope: not null, UnwindSource: null, Projection.Count: 0, HasTerminalOperatorOverEntities: false, HasComputedLeafBesideDocument: false,
                EvaluatesProjectionOnClient: false
            };
 
@@ -2251,7 +2251,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         // Decided before IsGroupBy is set (which makes HasTerminalOperator true). A nested GroupBy over a finalized
         // grouping resolves against the prior stage's alias, never a join scope.
         var isUnwindTerminalOnly = mongoQueryExpression.Select.IsUnwindTerminalOnly;
-        var groupByJoinScope = hadTerminalGrouping && !isUnwindTerminalOnly || hasPriorRows
+        var groupByJoinScope = hadTerminalGrouping && !isUnwindTerminalOnly && !wasSetOpTerminalOnly || hasPriorRows
             ? null
             : NativeJoinScopeGate.TryGetGroupByJoinScope(mongoQueryExpression, keySelector);
 
