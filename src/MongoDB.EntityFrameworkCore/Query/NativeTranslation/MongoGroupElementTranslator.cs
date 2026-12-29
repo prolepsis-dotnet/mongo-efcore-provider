@@ -204,7 +204,9 @@ internal sealed class MongoGroupElementTranslator
             MongoConvertExpression convert => PropagatesMissingAsNull(convert.Operand),
             MongoMathExpression math => IsNullPropagatingMathFunction(math.Function) && math.Operands.All(PropagatesMissingAsNull),
             MongoDatePartExpression datePart => PropagatesMissingAsNull(datePart.Operand),
-            MongoConstructedDateExpression constructed => constructed.Parts.All(PropagatesMissingAsNull),
+            // The check of a stored number fails for a missing one.
+            MongoConstructedDateExpression constructed
+                => constructed.Parts.All(part => PropagatesMissingAsNull(part) && !MongoConstructedDateExpression.IsStoredNumber(part)),
             MongoTimeZoneExpression timeZone => PropagatesMissingAsNull(timeZone.Operand),
             MongoCoalesceExpression coalesce => PropagatesMissingAsNull(coalesce.Left) && PropagatesMissingAsNull(coalesce.Right),
             MongoTrimExpression trim => PropagatesMissingAsNull(trim.Source) && (trim.Chars is null || PropagatesMissingAsNull(trim.Chars)),

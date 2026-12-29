@@ -156,7 +156,8 @@ the data is migrated.
   complex property from two contexts are therefore last-writer-wins for that property; changes to different complex
   properties, or to scalar properties, do not overwrite each other.
 - A complex collection is rewritten as a whole when any element or member changes.
-- EF rejects `null` for a required complex property (and, on EF10, a required complex collection) at `SaveChanges`.
+- `SaveChanges` rejects `null` for a required complex property (and, from EF10 on, a required complex collection), and saves
+  nothing.
 - Replacing a complex value with an equal value is not a change.
 
 ## Queries
