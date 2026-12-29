@@ -185,9 +185,9 @@ internal static class NativeJoinScopeGate
     /// Pure: unlike <see cref="TryAdmitSingleEligibleNativeJoinScope"/> it never defers recorded ops. Called before <c>IsGroupBy</c> is set.
     /// </summary>
     /// <remarks>
-    /// Paging recorded ahead of the grouped join is kept only when every join is 1:1; any other paging declines rather than
-    /// being deferred, since deferral would silently change group counts (acceptable only for a projection). Chains decline
-    /// on any paging. The key selector's parameter must be the join's <c>TransparentIdentifier</c>: an entity-typed one
+    /// Paging recorded before any join (`Take(3).GroupBy(o => o.Customer.City)`) pages the rows of the collection, and is lowered ahead of the joins as it
+    /// was written. Paging recorded after a join is kept only over a single 1:1 join; otherwise it declines rather than
+    /// being deferred, since deferral would silently change group counts (acceptable only for a projection). The key selector's parameter must be the join's <c>TransparentIdentifier</c>: an entity-typed one
     /// can't be routed by <see cref="MongoGroupElementTranslator"/>. Defence in depth: no shape is known to reach a
     /// non-<c>TransparentIdentifier</c> parameter over a join scope.
     /// </remarks>
@@ -223,7 +223,7 @@ internal static class NativeJoinScopeGate
             return null;
         }
 
-        if (select.HasPaging
+        if (select.HasPagingDeferredPastAChainJoin
             && (scope.Levels.Count > 1
                 || select.RecordsPastLookups
                 || !mongoQueryExpression.AreAllJoinsRowCountPreserving()))

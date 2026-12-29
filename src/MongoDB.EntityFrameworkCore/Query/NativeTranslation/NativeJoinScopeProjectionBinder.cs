@@ -566,13 +566,13 @@ internal static class NativeJoinScopeProjectionBinder
         => leafBody is not (NewExpression or MemberInitExpression)
            && !MongoExpressionTranslator.BelongsOnClientInSelect(leafBody)
            && TryTranslateJoinedValue(mongoQ, rootParam, leafBody, out var value)
-            ? TryStageTranslatedValue(mongoQ, scope, rootParam, alias, leafBody, value, staged, seenAliases, clientMembers)
+            ? TryStageTranslatedValue(mongoQ, scope, rootParam, alias, leafBody, value, staged, seenAliases, clientMembers, isUnwoundRow: true)
             : TryStageClientMember(mongoQ, scope, rootParam, alias, leafBody, staged, seenAliases, clientMembers, isUnwoundRow: true);
 
     private static bool TryStageTranslatedValue(
         MongoQueryExpression mongoQ, MongoJoinScope scope, ParameterExpression rootParam, string alias, Expression leafBody, MongoExpression value,
         List<MongoProjection> staged, HashSet<string> seenAliases,
-        List<(string MemberName, IReadOnlyDictionary<Expression, string> Reads)> clientMembers)
+        List<(string MemberName, IReadOnlyDictionary<Expression, string> Reads)> clientMembers, bool isUnwoundRow = false)
     {
         // A non-nullable Length/IndexOf over a possibly-null (or unmatched left-outer) string is rendered null-safely, so the server answers null where EF throws
         // "Nullable object must have a value."; flag it (MongoProjection.ThrowsOnNull) so the read side throws rather than reading 0. An operator that may absorb
@@ -586,7 +586,7 @@ internal static class NativeJoinScopeProjectionBinder
         // A ternary/coalesce over constructions is read back whole by alias through the type's class map, which may name elements differently (`Id` vs `_id`).
         if (NativeProjectionBinder.IsMisreadWholeValueLeaf(value))
         {
-            return TryStageClientMember(mongoQ, scope, rootParam, alias, leafBody, staged, seenAliases, clientMembers);
+            return TryStageClientMember(mongoQ, scope, rootParam, alias, leafBody, staged, seenAliases, clientMembers, isUnwoundRow: isUnwoundRow);
         }
 
         if (!seenAliases.Add(alias))
@@ -1191,7 +1191,10 @@ internal static class NativeJoinScopeProjectionBinder
             return;
         }
 
-        for (var i = 0; i < scope.Levels.Count; i++)
+        // Joins that an earlier Select confirmed are not counted again when more joins followed it. Without one, a second confirmation is
+        // counted, so that the query is refused.
+        var confirmed = mongoQ.Select.ConfirmedReferenceIncludeCount;
+        for (var i = confirmed < scope.Levels.Count ? confirmed : 0; i < scope.Levels.Count; i++)
         {
             if (mongoQ.Joins[i].Lookup is { } levelLookup)
             {

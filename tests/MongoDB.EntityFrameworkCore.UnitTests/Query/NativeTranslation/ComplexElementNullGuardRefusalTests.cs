@@ -123,6 +123,8 @@ public class ComplexElementNullGuardRefusalTests
         ["MongoConvertExpression"] = (Query(q => q.Where(r => r.Stops.Any(s => (long)s.Floor < 1))), "a relational comparison"),
         ["MongoDatePartExpression"] = (Query(q => q.Where(r => r.Stops.Any(s => s.When.Year < 2030))), "a relational comparison"),
         ["MongoDateAddExpression"] = (Query(q => q.Where(r => r.Stops.Any(s => s.When.AddDays(1) < r.Departs))), "a relational comparison"),
+        // Only a group key holds one, so no element predicate lowers to it; the scanner refuses the LINQ form all the same.
+        ["MongoConstructedDateExpression"] = (Query(q => q.Where(r => r.Stops.Any(s => new DateTime(s.When.Year, s.When.Month, 1) < r.Departs))), "a relational comparison"),
         ["MongoConditionalExpression"] = (Query(q => q.Where(r => r.Stops.Any(s => (s.Verified ? s.Floor : 0) < 1))), "a relational comparison"),
         ["MongoCoalesceExpression"] = (Query(q => q.Where(r => r.Stops.Any(s => (s.Zip ?? s.Floor) < 1))), "a relational comparison"),
         ["MongoDateTimeOffsetLocalExpression"] = (Query(q => q.Where(r => r.Stops.Any(s => s.Stamp.DateTime < r.Departs))), "a relational comparison"),

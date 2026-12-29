@@ -601,38 +601,40 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     }
 
     [Fact]
-    public void Paging_before_a_required_navigation_group_declines_cleanly()
+    public void Paging_before_a_required_navigation_group_pages_the_outer_rows()
     {
-        // Review Focus #2. Correct answer: Take(3) by Total = o5, o4, o1, and the inner join drops o5 (dangling
-        // owner), so North = 2. Deferring the Take past the $lookup would page the joined rows (o4, o1, o2) and
-        // answer North = 3, silently. So this must decline, never go native.
+        // Take(3) by Total = o5, o4, o1, and the inner join drops o5 (dangling owner), so North = 2. Deferring the Take past the $lookup would page the
+        // joined rows (o4, o1, o2) and answer North = 3, silently.
         var seed = CreateSeed();
-        Assert.Throws<NativeTranslationNotSupportedException>(() =>
+        var result = NativeModeAssert.NativeRows(mode =>
         {
-            using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
-                nameof(Paging_before_a_required_navigation_group_declines_cleanly));
+            using var db = CreateContext(seed, mode, nameof(Paging_before_a_required_navigation_group_pages_the_outer_rows) + mode);
             return db.Orders
                 .OrderBy(o => o.Total).Take(3)
                 .GroupBy(o => o.Owner!.Region)
                 .Select(g => new { g.Key, Count = g.Count() })
-                .ToList();
+                .AsEnumerable().Select(x => (x.Key, x.Count)).ToList();
         });
+
+        Assert.Equal([("North", 2)], result);
     }
 
     [Fact]
-    public void Paging_before_a_two_level_chain_group_declines_cleanly()
+    public void Paging_before_a_two_level_chain_group_pages_the_outer_rows()
     {
+        // Take(2) by Quantity = the lines of o5 (dangling owner) and o3 (Bob, South). Paged after the joins it would be those of o3 and o1.
         var seed = CreateSeed();
-        Assert.Throws<NativeTranslationNotSupportedException>(() =>
+        var result = NativeModeAssert.NativeRows(mode =>
         {
-            using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
-                nameof(Paging_before_a_two_level_chain_group_declines_cleanly));
+            using var db = CreateContext(seed, mode, nameof(Paging_before_a_two_level_chain_group_pages_the_outer_rows) + mode);
             return db.OrderLines
-                .OrderBy(l => l.Quantity).Take(2)
+                .OrderByDescending(l => l.Quantity).Take(2)
                 .GroupBy(l => l.Order!.Owner!.Region)
                 .Select(g => new { g.Key, Count = g.Count() })
-                .ToList();
+                .AsEnumerable().Select(x => (x.Key, x.Count)).ToList();
         });
+
+        Assert.Equal([("South", 1)], result);
     }
 
     [Fact]

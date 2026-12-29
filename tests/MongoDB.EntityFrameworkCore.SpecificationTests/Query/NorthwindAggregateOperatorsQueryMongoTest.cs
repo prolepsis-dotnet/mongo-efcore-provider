@@ -340,20 +340,22 @@ OrderDetails.{ "$match" : { "$expr" : { "$in" : [["$_id.OrderID", "$_id.ProductI
 
     public override async Task Enumerable_min_is_mapped_to_Queryable_1(bool async)
     {
-        // Fails: Subquery selection EF-X001
-        await AssertTranslationFailed(() => base.Enumerable_min_is_mapped_to_Queryable_1(async));
+        await base.Enumerable_min_is_mapped_to_Queryable_1(async);
 
         AssertMql(
-        );
+            """
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$project" : { "_v" : { "$min" : "$_lookup_Orders._id" }, "_id" : 0 } }
+""");
     }
 
     public override async Task Enumerable_min_is_mapped_to_Queryable_2(bool async)
     {
-        // Fails: Subquery selection EF-X001
-        await AssertTranslationFailed(() => base.Enumerable_min_is_mapped_to_Queryable_2(async));
+        await base.Enumerable_min_is_mapped_to_Queryable_2(async);
 
         AssertMql(
-        );
+            """
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$project" : { "_v" : { "$min" : "$_lookup_Orders._id" }, "_id" : 0 } }
+""");
     }
 
     public override async Task Average_with_unmapped_property_access_throws_meaningful_exception(bool async)
@@ -489,11 +491,15 @@ Orders.{ "$match" : { "_id" : { "$eq" : -1 } } }, { "$group" : { "_id" : null, "
 
     public override async Task Min_no_data_subquery(bool async)
     {
-        // Fails: Subquery selection EF-X001
-        await AssertTranslationFailed(() => base.Min_no_data_subquery(async));
+        // No order has this key, and the result of the aggregate can't be null.
+        Assert.Contains(
+            "Nullable object",
+            (await Assert.ThrowsAsync<InvalidOperationException>(() => base.Min_no_data_subquery(async))).Message);
 
         AssertMql(
-        );
+            """
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "pipeline" : [{ "$match" : { "_id" : { "$eq" : -1 } } }], "as" : "_lookup_Order_CustomerID__id_f1" } }, { "$project" : { "_v" : { "$min" : "$_lookup_Order_CustomerID__id_f1._id" }, "_id" : 0 } }
+""");
     }
 
     public override async Task Max_no_data(bool async)
@@ -528,11 +534,15 @@ Orders.{ "$match" : { "_id" : { "$eq" : -1 } } }, { "$group" : { "_id" : null, "
 
     public override async Task Max_no_data_subquery(bool async)
     {
-        // Fails: Subquery selection EF-X001
-        await AssertTranslationFailed(() => base.Max_no_data_subquery(async));
+        // No order has this key, and the result of the aggregate can't be null.
+        Assert.Contains(
+            "Nullable object",
+            (await Assert.ThrowsAsync<InvalidOperationException>(() => base.Max_no_data_subquery(async))).Message);
 
         AssertMql(
-        );
+            """
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "pipeline" : [{ "$match" : { "_id" : { "$eq" : -1 } } }], "as" : "_lookup_Order_CustomerID__id_f1" } }, { "$project" : { "_v" : { "$max" : "$_lookup_Order_CustomerID__id_f1._id" }, "_id" : 0 } }
+""");
     }
 
     public override async Task Average_no_data(bool async)
@@ -567,11 +577,15 @@ Orders.{ "$match" : { "_id" : { "$eq" : -1 } } }, { "$group" : { "_id" : null, "
 
     public override async Task Average_no_data_subquery(bool async)
     {
-        // Fails: Subquery selection EF-X001
-        await AssertTranslationFailed(() => base.Average_no_data_subquery(async));
+        // No order has this key, and the result of the aggregate can't be null.
+        Assert.Contains(
+            "Nullable object",
+            (await Assert.ThrowsAsync<InvalidOperationException>(() => base.Average_no_data_subquery(async))).Message);
 
         AssertMql(
-        );
+            """
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "pipeline" : [{ "$match" : { "_id" : { "$eq" : -1 } } }], "as" : "_lookup_Order_CustomerID__id_f1" } }, { "$project" : { "_v" : { "$avg" : "$_lookup_Order_CustomerID__id_f1._id" }, "_id" : 0 } }
+""");
     }
 
     public override async Task Count_with_no_predicate(bool async)
@@ -2255,11 +2269,12 @@ Customers.{ "$count" : "v" }
 
     public override async Task Cast_before_aggregate_is_preserved(bool async)
     {
-        // Fails: Subquery selection EF-X001
-        await AssertTranslationFailed(() => base.Cast_before_aggregate_is_preserved(async));
+        await base.Cast_before_aggregate_is_preserved(async);
 
         AssertMql(
-        );
+            """
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$project" : { "_v" : { "$avg" : "$_lookup_Orders._id" }, "_id" : 0 } }
+""");
     }
 
     public override async Task Collection_Last_member_access_in_projection_translated(bool async)

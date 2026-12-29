@@ -352,11 +352,13 @@ Scope, joins, grouping:
   - **`Min`/`Max`/`Average` of an empty group is null also where the CLR type is not nullable** (`MayBeNull`), so `<` leaves the row out, where
     driver LINQ keeps it. For the same reason `Math.Max`, `Math.Min` and `Math.Sign` over one decline without a `??`.
   - `c.Orders.Select(o => o.Total).Sum()` is `c.Orders.Sum(o => o.Total)` (`TryMatchElementAggregateMethod`).
-  - **A computed selector** (`Sum(o => o.Price * o.Qty)`) is `MongoMappedArrayReduceExpression`: the reduction of a per-element `$map`
+  - **A computed selector** (`Sum(o => o.Paid ? o.Total : 0)`) is `MongoMappedArrayReduceExpression`: the reduction of a per-element `$map`
     (`TranslateReferencedComputedAggregate`), where `MongoArrayReduceExpression` reduces the path through the array to one property.
-    Only arithmetic over the element's own default-stored numeric properties, constants and query parameters, and numeric casts of them
-    (`IsNumericArithmeticOverElement`); anything else (a string `Length`, a conditional, a date part) declines, because a null or missing
-    operand would be read as 0 where LINQ throws. Integer division follows the result type, so it truncates per element as C# does; the
+    Whatever the element's translator accepts, values of the enclosing entity included, for a number, and for `Min`/`Max` also text, a date, a bool
+    or an enum. The reduction skips a null element, as SQL does and as LINQ to objects doesn't, and a `Max` of nothing else is null, which is read strictly.
+    A selector that could take a null for something else on the way (`Math.Max(o.Rating.Value, 1)`) declines (`ClassifyNonNullableValueRead`).
+    Any property of the element counts as one that can be missing there, so `Math.Max(o.Quantity, 1)` declines too.
+    A cast is only left out where it keeps the number (`UnwrapValuePreservingCasts`): `Sum(o => (int)o.Total)` is computed. Integer division follows the result type, so it truncates per element as C# does; the
     driver-LINQ bridge cannot answer that one (the driver turns `int / int` into a fractional `$divide` and fails on truncation), so it
     fails loudly there.
   - **A correlation with no collection navigation** (`o => c.Key != null && c.Key == o.Fk`) is a keyed array lookup
@@ -613,6 +615,9 @@ Scope, joins, grouping:
     `HasTerminalOperatorOverEntities` where only a set operation of entities is allowed. A `SelectMany` after one is still refused.
   - An operand is lowered whole (`AppendEntityOperandStages`), and then what it joined is `$unset`: the combine compares whole documents.
   - Not an operand: a joined entity (`Select(o => o.Customer)`), which is not the row's document.
+  - A projection, projected `Distinct` or grouping of the combined entities can be a projected operand (`a.Concat(b).Select(..).Union(..)`):
+    `MakeCombinedEntitiesTheSource` moves the set operation of entities to a query of its own, in `FirstOperand`, and what is left is lowered like any other
+    projected operand, on either side. It runs only after every check has passed.
   - The driver-LINQ bridge sees only the lookups of the outermost query, so operands with joins have no fallback (`HasUnreadableSetOperands`; `HasNoFallback`
     in the `catch` filters).
   - Under explicit `DriverLinq` there is no new query (`CombinesEntities` is false): the set operation is only noted on source1, and the joins after it stay
@@ -622,6 +627,11 @@ Scope, joins, grouping:
 - **`OfType` is a filter on the rows as they are at that point**: after paging that was deferred past a join it goes behind that paging
   (`AddPredicateAfterDeferredPaging`), and a join after it is placed after both (`MoveDeferredPagingAheadOfNextJoin`). On a joined entity it is refused, under
   `Native` too: what follows would read the row's own document, natively and through the driver.
+- **A join from an entity that was selected out of an earlier join** (`Join(..).OfType<Dog>().Select(d => d.Kennel.Name)`, `HasJoinAfterSelectedEntity`): the
+  row shows only the later joins, and the scope has a level for every one. A `Select` is rewritten to a row of all joins (`OverRowOfAllJoins`); other
+  operators decline. The driver-LINQ bridge loses every row if an `OfType` is between two joins that it can't strip (`GuardAgainstOfTypeBetweenJoins`).
+- **A joined entity that no arm of `Select` could bind declines the query** (`HasUnboundJoinInnerEntityLeaf`). Left alone, a later `Select` confirms the joins and
+  reads the root in its place.
 - **A projected set-op operand runs whole in its own pipeline, on either side**: its joins and what reads them (`MongoSetOperation.OperandQuery`,
   `AppendLookupAndPostJoinStages`), its `SelectMany` (`AppendUnwindStages`), its `$group` with the filter, sort and paging on the groups, its `$project`, and the operators on that. A new
   kind of stage has to be emitted there, or `IsProjectedOperandSelect` has to decline it: one that is left out is silently wrong.
@@ -746,6 +756,21 @@ Rendering (null/missing/dialect semantics):
   this into `HasDefaultKeySerialization`.
   The server would extract a date part of a Local-kind property in UTC (EF-459), so both paths refuse it wherever the server needs it: filters, sorts,
   groups, aggregates, set operations and bulk operations. In a final `Select` the client evaluates it, in the time zone of the computer.
+- **A date constructed from parts (`new DateTime(x.When.Year, x.When.Month, 1)`) is translated only as a group key** (`MongoConstructedDateExpression`, `$dateFromParts`).
+  A final `Select` constructs it on the client, and a `Distinct` compares its parts.
+  - .NET throws for a date that doesn't exist, where the server carries it over into the next month, so every part must be known to be in range (`TryCreate`): a stored
+    number is refused.
+  - With a variable as a part (`new DateTime(year, x.When.Month, 1)`, `MayNotExist`) the server checks each date: if one of its parts isn't what it was made of, it was carried
+    over, and a `$toDate` of a message fails the query. A check on the client would also throw where .NET doesn't: if no row is grouped, or for day 31 where all rows are in January.
+    - Refused if no part reads the row (`new DateTime(DateTime.UtcNow.Year, month, 1)`): the server evaluates such an expression, with the message, before it reads a row.
+    - Refused if the variable may be null (`(int)year` in a compiled query): the key would be null, which is read as `0001-01-01`.
+  - It is a clock time of kind `Unspecified`. Every reference to it from a later stage is marked (`MongoDatePartExpression.ComputedTimeOf`): it is read back with that kind
+    (`NativeDateTimeKindReadBack`), and compared with what a value shows, not with its instant (`TryTranslateConstructedDateComparison`). An unmarked reference
+    would compare in local time, which no test shows on a computer in UTC.
+  - The renderer refuses whatever else an expression does with it (`MongoConstructedDateExpression.IsMisreadBy`): beside another date it would be read back with the wrong kind.
+  - The driver compares such a key in local time. A query that returns one bare value for each group (`Select(g => g.Key)`) and can't be translated is refused in the default mode too
+    (`MongoSelectDefinition.BareConstructedDateGroupRows`, `ThrowIfDriverLinqMisreads`): it threw before these keys were translated. One that returns objects, or an aggregate over
+    the groups, was always answered by the driver, and still is.
 - **The current date and time (`DateTime.Now/UtcNow/Today`, `DateTimeOffset.Now/UtcNow`) is the server's, `$$NOW`, never the client's** (#281,
   `MongoExpressionTranslator.Clock.cs`). `TryEvaluateClosedSubtree` declines any clock; what the server can't compute from it is refused, not evaluated by the client.
   - `$$NOW` exists only in the aggregation dialect: in the query dialect it is an ordinary string that matches nothing, without an error. So `MongoClockExpression` is not an
@@ -780,6 +805,12 @@ Rendering (null/missing/dialect semantics):
 - **Two converted properties can be compared if they are stored alike** (`AreFieldsStoredAlike`: the same CLR type, representation and converter); `<` and `>`
   also need a stored form that is ordered like the values. `AllFieldsDefaultSerialized` accepts such a comparison, because its result is a bool, so it can
   be projected, sorted and grouped by. C# compares enums as numbers; `TryUnwrapEnumRelabel` takes that conversion off again.
+- **A converted property can also be compared with a constant or a parameter inside a computed value** (`g.Sum(o => o.Status == Status.Paid ? o.Total : 0)`),
+  for the same reason, if the value is serialized by that property (`ComparesFieldWithItsStoredValue`). Anything else computed from a converted property declines.
+  An aggregate, a key and a sort compare what is stored, like a filter. A projected value is left to the client where that can differ from .NET
+  (`1.0m == 1m` as text, a converter of the user's: `ComparesUnlikeClient`); a list of a group, whose elements
+  are not there, declines, and so does a bulk setter, unless it chooses between values for a property stored in another form (`TryTranslateInStoredForm`).
+  An array operator is asked for its parts: a position, an item to look for or a list in the query is of the row, a predicate is a filter.
 - **Local-collection folding never evaluates the filter at compile time** (`LocalCollectionFilterFoldingVisitor`). Every
   source, constant included, becomes a runtime parameter filtered per execution. A non-deterministic call is not folded
   at all, nor is a filter that reads the clock, which the server applies. The fold runs in the preprocessor for every mode, so a compile-time fold would bake a clock reading, or the answer

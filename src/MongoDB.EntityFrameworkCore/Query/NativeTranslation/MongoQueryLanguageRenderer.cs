@@ -675,6 +675,7 @@ internal sealed partial class MongoQueryLanguageRenderer
             MongoClockExpression or MongoClockOffsetExpression or MongoTimeZoneExpression => false,
             MongoDatePartExpression => false,
             MongoDateAddExpression => false,
+            MongoConstructedDateExpression => false,
             MongoStringIndexOfExpression => false,
             MongoStringLengthExpression => false,
             MongoMathExpression => false,

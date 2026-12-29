@@ -129,6 +129,70 @@ internal sealed partial class MongoExpressionTranslator
         return true;
     }
 
+    // A date that an earlier stage constructed from its parts (`g.Key >= from`) is a clock time. .NET compares two dates without looking at their kinds,
+    // so a value is sent as the clock time that it shows, where it would otherwise be converted from local time. Passes over unless a side is such a
+    // date; the result is then final, and null if the other side is neither one too nor a value known before the query runs.
+    private bool TryTranslateConstructedDateComparison(
+        Expression left, Expression right, ExpressionType nodeType, out MongoBinaryExpression? result)
+    {
+        result = null;
+        left = UnwrapNullableRelabel(left);
+        right = UnwrapNullableRelabel(right);
+        if (left.Type.UnwrapNullableType() != typeof(DateTime)
+            || right.Type.UnwrapNullableType() != typeof(DateTime)
+            || MapComparisonOperator(nodeType) is not { } comparison)
+        {
+            return false;
+        }
+
+        var leftDate = TryTranslateConstructedDate(left);
+        var rightDate = TryTranslateConstructedDate(right);
+        if (leftDate == null && rightDate == null)
+            return false;
+
+        if (leftDate == null)
+        {
+            comparison = MapComparisonOperator(Mirror(nodeType))!.Value;
+            (leftDate, rightDate, right) = (rightDate, null, left);
+        }
+
+        if (rightDate == null)
+        {
+            // A null literal tests for presence, which the general arms do.
+            if (right is ConstantExpression { Value: null })
+                return false;
+
+            if (!RuntimeClock.IsClosed(right))
+                return true;
+
+            rightDate = DateTimeOffsetBound(right, DateTimeOffsetBoundKind.ClockTime);
+        }
+
+        result = new MongoBinaryExpression(comparison, leftDate!, rightDate);
+        return true;
+    }
+
+    // A MongoComputedTime.ConstructedDate of an earlier stage, or one computed from it: `g.Key.AddMonths(1)`, `g.Key.Date`.
+    private MongoExpression? TryTranslateConstructedDate(Expression node)
+    {
+        if (TryResolveFlattenedAlias(node, out var element))
+            return MongoDatePartExpression.IsConstructedDate(element) ? element : null;
+
+        var receiver = node switch
+        {
+            MethodCallExpression { Object: { } moved } => moved,
+            MemberExpression { Member.Name: nameof(DateTime.Date), Expression: { } date } => date,
+            _ => null
+        };
+
+        return receiver?.Type.UnwrapNullableType() == typeof(DateTime)
+               && TryTranslateConstructedDate(receiver) is not null
+               && TranslateOperand(node) is { } computed
+               && MongoDatePartExpression.IsConstructedDate(computed)
+            ? computed
+            : null;
+    }
+
     private MongoExpression? TryResolveComputedTimeOfDay(Expression node)
     {
         if (node is MongoGroupValueExpression groupValue)
@@ -142,7 +206,7 @@ internal sealed partial class MongoExpressionTranslator
                    && projectedScope.TryGetProjection(node, out var projection)
                    && !projection.ThrowsOnNull
                    && MongoDatePartExpression.IsTimeOfDay(projection.Expression)
-                ? new MongoElementRefExpression(projection.Alias, node.Type, isTimeOfDay: true)
+                ? new MongoElementRefExpression(projection.Alias, node.Type, computedTime: MongoComputedTime.TimeOfDay)
                 : null;
         }
 
@@ -208,6 +272,15 @@ internal sealed partial class MongoExpressionTranslator
     private bool TryTranslateDateTimeOffsetContains(Expression collection, Expression item, [NotNullWhen(true)] out MongoExpression? result)
     {
         result = null;
+        if (RuntimeClock.IsClosed(collection) && TryTranslateConstructedDate(UnwrapNullableRelabel(item)) is { } constructedDate)
+        {
+            result = new MongoComputedInExpression(
+                constructedDate,
+                DateTimeOffsetBound(collection, DateTimeOffsetBoundKind.ClockTimeList, rawElementType: typeof(DateTime?)),
+                negated: false);
+            return true;
+        }
+
         if (RuntimeClock.IsClosed(collection) && TryTranslateClockTicks(UnwrapNullableRelabel(item)) is { } clockTicks)
         {
             _comparesStoredInstant = true;
@@ -331,7 +404,9 @@ internal sealed partial class MongoExpressionTranslator
         ListLower,
         ListUpper,
         ClockTicks,
-        ClockTicksList
+        ClockTicksList,
+        ClockTime,
+        ClockTimeList
     }
 
     private static DateTimeOffsetBoundKind LowerBound(MongoBinaryOperator comparison)
@@ -354,11 +429,14 @@ internal sealed partial class MongoExpressionTranslator
         // Ticks are null only for a null value, which the renderer guards an ordering against.
         var valueType = kind is DateTimeOffsetBoundKind.Instant or DateTimeOffsetBoundKind.ClockTicks
             ? value.Type.IsValueType && Nullable.GetUnderlyingType(value.Type) is null ? typeof(long) : typeof(long?)
-            : null;
+            : kind is DateTimeOffsetBoundKind.ClockTime ? value.Type : null;
         return new MongoParameterExpression(
             NativeQueryParameter.CreateSyntheticName("runtime", Interlocked.Increment(ref _runtimeParameterSeed)),
             forSerialization: null, rawElementType: rawElementType, valueType: valueType,
-            runtimeEvaluator: RuntimeClock.CompileEvaluator(bound));
+            runtimeEvaluator: RuntimeClock.CompileEvaluator(bound))
+        {
+            IsClockTime = kind is DateTimeOffsetBoundKind.ClockTime or DateTimeOffsetBoundKind.ClockTimeList
+        };
     }
 
     // Computed for each execution from the value, or the list of values, that is compared with the field. A null value is in the range of null
@@ -375,6 +453,15 @@ internal sealed partial class MongoExpressionTranslator
                 foreach (var element in (IEnumerable?)value ?? Array.Empty<object>())
                     clockTimes.Add(ClockTicksOf(element));
                 return clockTimes;
+
+            case DateTimeOffsetBoundKind.ClockTime:
+                return (object?)ClockTimeOf(value) ?? BsonNull.Value;
+
+            case DateTimeOffsetBoundKind.ClockTimeList:
+                var clockDates = new List<DateTime?>();
+                foreach (var element in (IEnumerable?)value ?? Array.Empty<object>())
+                    clockDates.Add(ClockTimeOf(element));
+                return clockDates;
 
             case DateTimeOffsetBoundKind.Instant:
                 return value is DateTimeOffset instant ? new BsonInt64(instant.UtcTicks) : BsonNull.Value;
@@ -425,6 +512,9 @@ internal sealed partial class MongoExpressionTranslator
 
                 return Range(extreme, upper: !lower);
         }
+
+        static DateTime? ClockTimeOf(object? compared)
+            => compared is DateTime dateTime ? DateTime.SpecifyKind(dateTime, DateTimeKind.Utc) : null;
 
         static long? ClockTicksOf(object? compared)
             => compared switch

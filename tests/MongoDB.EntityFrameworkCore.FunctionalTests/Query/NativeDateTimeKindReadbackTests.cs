@@ -541,6 +541,23 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
     }
 
     [Fact]
+    public void Boxed_group_key_reads_back_with_the_property_kind()
+        => AssertNativeMatchesEntities(DateTimeKind.Local, (q, _) =>
+            q.GroupBy(o => o.LocalDate).Select(g => new { K = (object)g.Key, C = g.Count() }).AsEnumerable()
+                .Select(x => F((DateTime)x.K) + "#" + x.C).ToList());
+
+    [Fact]
+    public void Group_key_or_a_captured_value_declines()
+    {
+        // The two come back in one element, which can only be read with one kind.
+        var value = D1;
+        AssertDeclinesLoudly((q, _) =>
+            q.GroupBy(o => o.NLocalDate).Select(g => new { K = g.Key ?? value }).AsEnumerable().Select(x => F(x.K)).ToList());
+        AssertDeclinesLoudly((q, _) =>
+            q.GroupBy(o => o.LocalDate).Select(g => new { K = g.Count() > 1 ? value : g.Key }).AsEnumerable().Select(x => F(x.K)).ToList());
+    }
+
+    [Fact]
     public void Computed_group_key_over_a_local_kind_property_declines()
         => AssertDeclinesLoudly((q, _) =>
             q.GroupBy(o => o.LocalDate.AddDays(1)).Select(g => new { g.Key, C = g.Count() }).AsEnumerable()

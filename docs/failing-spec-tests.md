@@ -343,7 +343,7 @@ grouping below is by symptom as each batch reported it; "same root cause" is a h
   it is not top-level, is not in a root entity type's hierarchy, and nothing outside its owner's document references it. The provider now
   applies that: a type deriving from a root is not owned (`EF-X538`); a type that an entity type outside its document navigates to, and that
   navigates back, is a root; a type that holds a collection of an independent entity type is a root (`EF-X102`); and the join entity type of a
-  skip navigation is a root (`EF-X539`). Explicit `OwnsOne`, `[Owned]` and `Owned<T>()` always win. `Set<T>()` on a type that is embedded is a
+  skip navigation is a root (`EF-X539`), unless exactly one side of the relationship holds a collection of it (#480). Explicit `OwnsOne`, `[Owned]` and `Owned<T>()` always win. `Set<T>()` on a type that is embedded is a
   runtime error by design, so a test must register the type with `Entity<T>()` instead (`EF-X213`, `EF-X112`, `EF-X308`, `EF-X544`, `EF-X545` remain).
 - **Derived types and the discriminator**: `EF-X200`, `EF-X206`, `EF-X216`, `EF-X537`. Basic hierarchy queries and
   `Find` through a derived set fail; three batches hit it independently, so it is likely to matter for ordinary inheritance use.

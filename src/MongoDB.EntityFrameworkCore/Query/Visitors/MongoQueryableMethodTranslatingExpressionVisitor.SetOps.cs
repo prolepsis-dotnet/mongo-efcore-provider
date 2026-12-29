@@ -109,6 +109,12 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
                 || (alignBareScalarAliases = CanAlignBareScalarAliases(source1, mongo1, source2, mongo2)))
             && TryStoreCharsAlike(mongo1.Select, mongo2.Select))
         {
+            foreach (var operand in new[] { mongo1, mongo2 })
+            {
+                if (operand.Select.CombinesEntities)
+                    operand.Select.MakeCombinedEntitiesTheSource(operand.CollectionExpression.EntityType);
+            }
+
             if (bakedInLeaves.Count > 0)
             {
                 source1 = source1.UpdateShaperExpression(ReadLeavesFromDocument(source1.ShaperExpression, mongo1, bakedInLeaves));
@@ -151,6 +157,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         MongoQueryExpression mongo1, MongoQueryExpression mongo2, MongoSetOperationKind kind, (string, string)? renamedFrom,
         bool operandsProjected = true)
     {
+        mongo1.Select.HasUnreadableSetOperands |= mongo2.Select.HasUnreadableSetOperands;
         mongo1.Select.AppendSetOperation(new MongoSetOperation(kind, mongo2, operandsProjected) { RenamedFrom = renamedFrom });
         mongo1.Select.IsSetOp = true;
     }
@@ -214,9 +221,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
     private static ShapedQueryExpression CombineEntities(
         MongoQueryExpression mongo1, MongoQueryExpression mongo2, IEntityType entityType, MongoSetOperationKind kind)
     {
-        var select = new MongoSelectDefinition
+        var select = new MongoSelectDefinition(mongo1)
         {
-            FirstOperand = mongo1,
             IsSetOp = true,
             HasUnreadableSetOperands = HasLookups(mongo1) || HasLookups(mongo2)
         };
@@ -254,8 +260,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
            && !mongo.Select.HasClientEvaluatedProjectionLeaf
            // Every combined row would be read through source1's property.
            && !mongo.Select.Projection.Any(p => p.Expression is MongoArrayItemExpression { IsReadThroughProperty: true })
-           && mongo.Select.SetOperation == null
-           && !mongo.Select.IsSetOp
+           // The entities that a set operation combined are projected like those of a collection (MakeCombinedEntitiesTheSource).
+           && (mongo.Select.SetOperation == null && !mongo.Select.IsSetOp || mongo.Select.CombinesEntities)
            && mongo.Select.Grouping == null
            && mongo.Select.Cardinality == null
            && HasOnlyPreCombineLookups(mongo)
@@ -306,9 +312,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         => mongo.Select.Route == NativeRoute.GroupBy
            && mongo.Select.Grouping != null
            && mongo.Select.PriorStage == null
-           // Grouped or distinct whole-entity set operation: the lowerer goes by the first link, so a further link would be
-           // combined before the $group instead of after it.
-           && mongo.Select.SetOperation is not { OperandsProjected: false }
+           // Under DriverLinq the set operation of entities below the grouping isn't one that can be moved aside (CombinesEntities).
+           && (mongo.Select.SetOperation is not { OperandsProjected: false } || mongo.Select.CombinesEntities)
            && mongo.Select.Cardinality == null
            && HasOnlyPreCombineLookups(mongo)
            && !mongo.CapturedExpression.ContainsVectorSearch();

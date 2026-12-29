@@ -1039,7 +1039,7 @@ internal sealed partial class MongoExpressionTranslator
         {
             outerParam = SelfParam ?? _outerParam;
             outerEntityType = SelfParam is not null ? _scopeType as IEntityType : _outerEntityType;
-            if (outerParam is null || outerEntityType is null || !ReferenceEquals(freeParam, outerParam)
+            if (IsElementScope || outerParam is null || outerEntityType is null || !ReferenceEquals(freeParam, outerParam)
                 || DistinctAliasScope is not null || ProjectedAliasScope is not null)
             {
                 return null;

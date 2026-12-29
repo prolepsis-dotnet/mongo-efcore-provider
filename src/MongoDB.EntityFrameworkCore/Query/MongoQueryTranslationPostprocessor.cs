@@ -42,7 +42,7 @@ public class MongoQueryTranslationPostprocessor(
             if (NativeDateTimeKindReadBack.HasUnreproducibleReadBack(queryExpression.Select))
             {
                 queryExpression.Select.MarkNotNativelyRepresentable(
-                    "A computed DateTime from a property stored with DateTimeKind.Local can't be read back with the right kind.");
+                    "A DateTime computed from a property stored with DateTimeKind.Local, or from dates of different kinds, can't be read back with the right kind.");
             }
         }
 

@@ -352,6 +352,84 @@ public class NativeEntitySetOperationTests(NativeSetOperationOperandTests.Fixtur
         }
     }
 
+    private static readonly Dictionary<string, Func<IQueryable<Order>, IQueryable<Row>>> Projections = new()
+    {
+        ["members"] = q => q.Select(o => new Row { Name = o.Tag, Number = o.Total }),
+        ["of a reference"] = q => q.Select(o => new Row { Name = o.Owner!.Name, Number = o.Total }),
+        ["of an optional reference"] = q => q.Select(o => new Row { Name = o.Reviewer!.Name, Number = o.Id }),
+        ["with a constant"] = q => q.Select(o => new Row { Name = "x", Number = o.Total }),
+        ["distinct"] = q => q.Select(o => new Row { Name = o.Tag, Number = o.Total }).Distinct(),
+        ["distinct, of a reference"] = q => q.Select(o => new Row { Name = o.Owner!.Name, Number = o.OwnerId }).Distinct(),
+        ["filtered by a reference"] = q => q.Where(o => o.Owner!.Name == "Alice").Select(o => new Row { Name = o.Tag, Number = o.Total }),
+        ["sorted, paged"] = q => q.OrderBy(o => o.Id).Skip(1).Take(2).Select(o => new Row { Name = o.Tag, Number = o.Total }),
+        ["sorted by a reference, paged"]
+            = q => q.OrderBy(o => o.Owner!.Name).ThenBy(o => o.Id).Take(2).Select(o => new Row { Name = o.Owner!.Name, Number = o.Total }),
+        ["paged after"] = q => q.Select(o => new Row { Name = o.Owner!.Name, Number = o.Total }).OrderBy(r => r.Number).ThenBy(r => r.Name).Take(3),
+        ["distinct, paged after"] = q => q.Select(o => new Row { Name = o.Owner!.Name, Number = o.Total }).Distinct()
+            .Where(r => r.Number > 2).OrderBy(r => r.Number).ThenBy(r => r.Name).Skip(1).Take(2),
+        ["grouped"] = q => q.GroupBy(o => o.Tag).Select(g => new Row { Name = g.Key, Number = g.Count() }),
+        ["grouped by a reference"] = q => q.GroupBy(o => o.Owner!.Name).Select(g => new Row { Name = g.Key, Number = g.Sum(o => o.Total) })
+    };
+
+    public static IEnumerable<object[]> ProjectionNames
+        => Projections.Keys.Select(name => new object[] { name });
+
+    // `a.Concat(b).Select(..).Union(c.Select(..))`: the projection of a set operation, as an operand of another on either side or on both.
+    [Theory]
+    [MemberData(nameof(ProjectionNames))]
+    public void Combines_projections_of_set_operations(string name)
+    {
+        foreach (var (inner, combineOrders) in Operators<Order>())
+        {
+            Func<Context, IQueryable<Row>> combined = s => Projections[name](
+                combineOrders(s.Orders.Where(o => o.Owner!.Name != "Bob"), s.Orders.Where(o => o.Id > 2)));
+            // The operators inside and outside don't depend on each other: the others are combined with one projection only.
+            foreach (var (other, project) in Projections.Where(p => inner == "Concat" || p.Key == "members"))
+            {
+                Func<Context, IQueryable<Row>> plain = s => project(s.Orders.Where(o => o.Id < 6));
+                foreach (var (outer, combine) in Operators<Row>())
+                {
+                    Check($"{inner}, {name}, {outer} {other}", s => combine(combined(s), plain(s)), combine(Alone(combined), Alone(plain)));
+                    Check($"{other} {outer} ({inner}, {name})", s => combine(plain(s), combined(s)), combine(Alone(plain), Alone(combined)));
+                }
+            }
+
+            Check($"{inner}, {name}, twice", s => combined(s).Union(combined(s)), Alone(combined).Union(Alone(combined)));
+            Check(
+                $"{inner}, {name}, three", s => combined(s).Concat(combined(s)).Except(Projections["members"](s.Orders)),
+                Alone(combined).Concat(Alone(combined)).Except(Alone(s => Projections["members"](s.Orders))));
+            Check(
+                $"{inner}, {name}, followed", s => combined(s).Union(Projections["members"](s.Orders)).Where(r => r.Number > 2)
+                    .GroupBy(r => r.Name).Select(g => new Row { Name = g.Key, Number = g.Count() }),
+                Alone(combined).Union(Alone(s => Projections["members"](s.Orders))).Where(r => r.Number > 2)
+                    .GroupBy(r => r.Name).Select(g => new Row { Name = g.Key, Number = g.Count() }));
+        }
+
+        IQueryable<Row> Alone(Func<Context, IQueryable<Row>> operand)
+        {
+            using var db = fixture.CreateContext();
+            return operand(db).ToList().AsQueryable();
+        }
+
+        void Check(string text, Func<Context, IQueryable<Row>> query, IQueryable<Row> expected)
+        {
+            using var db = fixture.CreateContext();
+            Assert.Equal($"{text}: {Text(expected.ToList().Order())}", $"{text}: {Text(query(db).ToList().Order())}");
+        }
+    }
+
+    [Fact]
+    public void Combines_values_of_set_operations()
+    {
+        using var db = fixture.CreateContext();
+        var combined = db.Orders.Where(o => o.Id < 3).Concat(db.Orders.Where(o => o.Id == 3));
+
+        Assert.Equal(["Alice", "Bob", "Carol", "Zed"], combined.Select(o => o.Owner!.Name).Union(db.Owners.Select(w => w.Name)).ToList().Order());
+        Assert.Equal(["Carol", "Zed"], db.Owners.Select(w => w.Name).Except(combined.Select(o => o.Owner!.Name)).ToList().Order());
+        Assert.Equal([1, 2, 3, 3, 10], combined.Select(o => o.Total).Distinct().Concat(combined.Select(o => o.Id)).ToList().Order());
+        Assert.Equal(6, combined.Select(o => o.Tag).Concat(combined.Select(o => o.Tag)).Count());
+    }
+
     // The $limit of First follows a join that can drop the row it would have found.
     [Fact]
     public void First_of_a_projected_reference_skips_a_row_without_it()
@@ -398,11 +476,21 @@ public class NativeEntitySetOperationTests(NativeSetOperationOperandTests.Fixtur
 
             var message = AssertNotTranslated(
                 () => db.Orders.Where(o => o.Owner!.Name == "Alice").Concat(db.Orders.Where(o => o.Id == 3))
-                    .OrderBy(o => o.Id).Take(3).GroupBy(o => o.Owner!.Name).Select(g => new { g.Key, N = g.Count() }).ToList());
+                    .GroupBy(o => o.Tag).Select(g => new { g.Key, N = g.Max(o => o.Owner!.Id) }).ToList());
 
             Assert.Contains("an operand that joins another collection", message);
             Assert.DoesNotContain("owned objects", message);
         }
+    }
+
+    // Compared by value, as the server does.
+    private record Row : IComparable<Row>
+    {
+        public string? Name { get; init; }
+        public int Number { get; init; }
+
+        public int CompareTo(Row? other)
+            => (Name, Number).CompareTo((other!.Name, other.Number));
     }
 
     private Context CreateContext(MongoQueryProvider mode)

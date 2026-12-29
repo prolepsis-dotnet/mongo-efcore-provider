@@ -209,22 +209,9 @@ public class NativeReferencedCollectionAggregateTests(TemporaryDatabaseFixture d
             .AsEnumerable().Select(z => z.Id + ":" + z.V).OrderBy(s => s).ToList();
 
     [Fact]
-    public void A_selector_that_is_not_plain_arithmetic_is_never_read_as_something_else()
-    {
-        // A conditional is not arithmetic over the element: it must refuse (or answer exactly), never fall back to a property read.
-        var names = Seed();
-        using var db = Create(names, MongoQueryProvider.NativeOnly);
-
-        var exception = Record.Exception(() => db.Set<Cust>().Select(c => new { c.Id, V = c.Orders.Sum(o => o.Total > 15 ? 1 : 0) })
-            .AsEnumerable().Select(z => z.Id + ":" + z.V).OrderBy(s => s).ToList());
-
-        if (exception is null)
-        {
-            Assert.Equal(["A1:2", "A2:1", "B1:1", "C0:0"],
-                db.Set<Cust>().Select(c => new { c.Id, V = c.Orders.Sum(o => o.Total > 15 ? 1 : 0) })
-                    .AsEnumerable().Select(z => z.Id + ":" + z.V).OrderBy(s => s).ToList());
-        }
-    }
+    public void Sum_of_a_conditional()
+        => Assert3(db => db.Set<Cust>().Select(c => new { c.Id, V = c.Orders.Sum(o => o.Total > 15 ? 1 : 0) }), z => z.Id + ":" + z.V,
+            ["A1:2", "A2:1", "B1:1", "C0:0"]);
 
     private static List<string> CountAbove(Ctx db, int cutoff)
         => db.Set<Cust>().Select(c => new { c.Id, V = c.Orders.Count(o => o.Total > cutoff) })

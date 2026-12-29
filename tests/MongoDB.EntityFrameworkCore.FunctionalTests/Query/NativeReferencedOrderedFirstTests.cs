@@ -184,6 +184,17 @@ public class NativeReferencedOrderedFirstTests(TemporaryDatabaseFixture database
     }
 
     [Fact]
+    public void A_key_whose_nested_aggregate_reads_the_order_is_refused()
+    {
+        // The nested lambda would read the customer's field of that name.
+        using var db = Create(Seed(), MongoQueryProvider.NativeOnly);
+        Assert.ThrowsAny<InvalidOperationException>(
+            () => WithOrders(db).OrderBy(c => c.Orders.OrderBy(o => o.Lines.Sum(l => l.Qty * o.Id)).Select(o => (int?)o.Id).FirstOrDefault()).ToList());
+        Assert.ThrowsAny<InvalidOperationException>(
+            () => WithOrders(db).OrderBy(c => c.Orders.OrderBy(o => o.Lines.Count(l => l.Qty > o.Id)).Select(o => (int?)o.Id).FirstOrDefault()).ToList());
+    }
+
+    [Fact]
     public void MinBy_with_a_filter_on_the_outer_entity_and_a_sum_selector_is_native()
     {
         // The same ordering key as a root MinBy/MaxBy, which is what the conformance suite asks.

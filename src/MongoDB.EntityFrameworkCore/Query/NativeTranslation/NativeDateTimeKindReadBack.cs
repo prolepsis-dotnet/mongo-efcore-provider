@@ -30,9 +30,10 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// <remarks>
 /// The generic serializer returns <c>Kind=Utc</c>; a <c>Local</c>-kind property's converts to local time. <c>Utc</c> and the default
 /// (<c>Unspecified</c>, read back as <c>Utc</c>) agree with the generic read, so only <c>Local</c> is kind-sensitive.
+/// A date constructed in the query (<see cref="MongoComputedTime.ConstructedDate"/>) is too: it is <c>Unspecified</c>, and comes back as that.
 /// <para>
-/// Two halves that must agree: <see cref="FindForProjectionAlias"/>/<see cref="FindForProjectionValue"/> name the property whose stored
-/// value a read-back surfaces unchanged; <see cref="HasUnreproducibleReadBack"/> finds a read-back computed from a kind-sensitive property
+/// Two halves that must agree: <see cref="FindForProjectionAlias"/>/<see cref="FindForProjectionValue"/> give the kind of a value that a read-back
+/// surfaces unchanged; <see cref="HasUnreproducibleReadBack"/> finds a read-back computed from a kind-sensitive property
 /// (<c>AddDays</c>, <c>.Date</c>, a ternary mixing kinds), which has no property to read through and is computed by the server in UTC, so
 /// the query declines. Element references are resolved through the stage that produces them (a <c>$group</c> output field to its key part
 /// or accumulator operand; a nested GroupBy's input to <see cref="MongoSelectDefinition.PriorGroupingProjection"/>). Filters are
@@ -90,6 +91,8 @@ internal static class NativeDateTimeKindReadBack
             MongoArrayExpression or MongoArrayItemExpression or MongoArrayAggregateExpression or MongoCurrentElementExpression
                 or MongoArrayReduceExpression { Element: not null }
                 => ReadsKindSensitiveArrayElement(value),
+            // A clock time, which the server computes with as .NET does.
+            MongoConstructedDateExpression => false,
             // No property to ask: a value of the query's own, the server's clock, a DateTimeOffset (which has no kind), or an alias of a group.
             MongoConstantExpression or MongoParameterExpression or MongoClockExpression or MongoTimeZoneExpression
                 or MongoDateTimeOffsetLocalExpression or MongoElementRefExpression or MongoArrayReduceExpression or MongoDictionaryEntryExpression => false,
@@ -102,20 +105,20 @@ internal static class NativeDateTimeKindReadBack
         => unit is MongoDateAddUnit.Year or MongoDateAddUnit.Month or MongoDateAddUnit.Day;
 
     /// <summary>
-    /// The kind-sensitive property whose stored value the projection output <paramref name="alias"/> holds unchanged, or
+    /// The kind of the kind-sensitive property, or constructed date, whose value the projection output <paramref name="alias"/> holds unchanged, or
     /// <see langword="null"/> (generic read is correct, or <see cref="HasUnreproducibleReadBack"/> declined the query).
     /// </summary>
-    internal static IReadOnlyProperty? FindForProjectionAlias(MongoSelectDefinition select, string alias)
+    internal static DateTimeKind? FindForProjectionAlias(MongoSelectDefinition select, string alias)
         => TryFindProjection(select, alias, out var projection)
             ? FindForProjectionValue(select, projection.Expression)
             : null;
 
     /// <summary>As <see cref="FindForProjectionAlias"/>, for a value that is (or is a member of) one of the projection leaves.</summary>
-    internal static IReadOnlyProperty? FindForProjectionValue(MongoSelectDefinition select, MongoExpression value)
+    internal static DateTimeKind? FindForProjectionValue(MongoSelectDefinition select, MongoExpression value)
         => Find(value, select, ProjectionLevel(select));
 
     /// <summary>As <see cref="FindForProjectionAlias"/>, for a terminal scalar aggregate's operand (a source field or an output alias of the select's own <c>$project</c>).</summary>
-    internal static IReadOnlyProperty? FindForAggregateOperand(MongoSelectDefinition select, MongoExpression operand)
+    internal static DateTimeKind? FindForAggregateOperand(MongoSelectDefinition select, MongoExpression operand)
         => Find(operand, select, Level.ProjectionOutput);
 
     /// <summary>Whether any <c>DateTime</c> read back (projection leaf, terminal <c>Min</c>/<c>Max</c>, set-op operand leaf) is computed from a kind-sensitive property, so no serializer reproduces it.</summary>
@@ -164,12 +167,17 @@ internal static class NativeDateTimeKindReadBack
     {
         var outerShape = KindShape(outerValue, outer, ProjectionLevel(outer));
         var operandShape = KindShape(operandValue, operand, ProjectionLevel(operand));
-        return outerShape != operandShape && (outerShape.Contains(SensitiveShape) || operandShape.Contains(SensitiveShape));
+        return outerShape != operandShape && (IsSensitive(outerShape) || IsSensitive(operandShape));
+
+        static bool IsSensitive(string shape)
+            => shape.Contains(SensitiveShape) || shape.Contains(ConstructedShape);
     }
 
     private const string SensitiveShape = "#L";
 
-    // How a leaf's DateTime positions read back: "#L" kind-sensitive source, "#U" any other DateTime, "#-" any other leaf (incl. a whole value
+    private const string ConstructedShape = "#C";
+
+    // How a leaf's DateTime positions read back: "#L" kind-sensitive source, "#C" constructed date, "#U" any other DateTime, "#-" any other leaf (incl. a whole value
     // read by class map), "{Name:shape,...}" (name order) for a construction. A composite key with a kind-sensitive part is always a
     // construction (NativeGroupByBinder rebuilds it or HasUnreproducibleReadBack declines), so pairing it with a class-map read declines.
     private static string KindShape(MongoExpression value, MongoSelectDefinition select, Level level)
@@ -182,7 +190,12 @@ internal static class NativeDateTimeKindReadBack
                     .Select(m => m.MemberName + ":" + KindShape(m.Value, select, level))) + "}";
 
             case var _ when IsDateTimeTyped(value):
-                return Find(value, select, level) != null || ReferencesKindSensitiveDate(value, select, level) ? SensitiveShape : "#U";
+                return Find(value, select, level) switch
+                {
+                    DateTimeKind.Unspecified => ConstructedShape,
+                    null when !ReferencesKindSensitiveDate(value, select, level) => "#U",
+                    _ => SensitiveShape
+                };
 
             default:
                 return "#-";
@@ -270,17 +283,22 @@ internal static class NativeDateTimeKindReadBack
             _ => (null, Level.Document)
         };
 
-    // The kind-sensitive property whose value `value` passes through unchanged; a ternary or coalesce when every branch is such a value or a null constant.
-    private static IReadOnlyProperty? Find(MongoExpression value, MongoSelectDefinition select, Level level)
+    // The kind of the kind-sensitive property or constructed date whose value `value` passes through unchanged; a ternary or coalesce when every branch is such a
+    // value, of one kind, or a null constant.
+    private static DateTimeKind? Find(MongoExpression value, MongoSelectDefinition select, Level level)
     {
         switch (value)
         {
+            // Also one that was moved, which keeps the kind.
+            case var _ when MongoDatePartExpression.IsConstructedDate(value) && value is not (MongoConditionalExpression or MongoCoalesceExpression):
+                return DateTimeKind.Unspecified;
+
             case MongoFieldExpression field:
-                return IsKindSensitive(field.Property) ? field.Property : null;
+                return KindOf(field.Property);
 
             // A root-side leaf of a manual Join (`(ow, o) => new { ow.LocalDate, ... }`).
             case MongoOuterFieldExpression outerField:
-                return IsKindSensitive(outerField.Property) ? outerField.Property : null;
+                return KindOf(outerField.Property);
 
             case MongoConditionalExpression conditional:
                 return FindCommon(conditional.IfTrue, conditional.IfFalse, select, level);
@@ -289,7 +307,7 @@ internal static class NativeDateTimeKindReadBack
                 return FindCommon(coalesce.Left, coalesce.Right, select, level);
 
             case MongoElementRefExpression { ValueProperty: { } valueProperty }:
-                return IsKindSensitive(valueProperty) ? valueProperty : null;
+                return KindOf(valueProperty);
 
             case MongoElementRefExpression elementRef:
                 return TryResolve(elementRef, select, level, valuePreservingOnly: true, out var target, out var targetLevel)
@@ -298,11 +316,11 @@ internal static class NativeDateTimeKindReadBack
 
             // g.OrderBy(k).Select(x => x.D).First(), read through its property.
             case MongoArrayItemExpression { IsReadThroughProperty: true } item:
-                return item.Value.Property is { } itemProperty && IsKindSensitive(itemProperty) ? itemProperty : null;
+                return item.Value.Property is { } itemProperty ? KindOf(itemProperty) : null;
 
             // c.Orders.Max(o => o.D)
             case MongoArrayReduceExpression { Element: not null } reduce:
-                return reduce.Element.Property is { } reducedProperty && IsKindSensitive(reducedProperty) ? reducedProperty : null;
+                return reduce.Element.Property is { } reducedProperty ? KindOf(reducedProperty) : null;
 
             // g.Select(x => x.D).Distinct().Max(): $max/$min over an $addToSet array returns one of the set's elements.
             case MongoArrayReduceExpression { OperatorName: "$min" or "$max" } reduce:
@@ -315,17 +333,20 @@ internal static class NativeDateTimeKindReadBack
         }
     }
 
-    private static IReadOnlyProperty? FindCommon(MongoExpression left, MongoExpression right, MongoSelectDefinition select, Level level)
+    private static DateTimeKind? KindOf(IReadOnlyProperty property)
+        => IsKindSensitive(property) ? property.GetDateTimeKind() : null;
+
+    private static DateTimeKind? FindCommon(MongoExpression left, MongoExpression right, MongoSelectDefinition select, Level level)
     {
-        var leftProperty = IsNeutral(left) ? null : Find(left, select, level);
-        var rightProperty = IsNeutral(right) ? null : Find(right, select, level);
+        var leftKind = IsNeutral(left) ? null : Find(left, select, level);
+        var rightKind = IsNeutral(right) ? null : Find(right, select, level);
 
-        if (leftProperty == null && !IsNeutral(left))
+        if (leftKind == null && !IsNeutral(left))
             return null;
-        if (rightProperty == null && !IsNeutral(right))
+        if (rightKind == null && !IsNeutral(right))
             return null;
 
-        return leftProperty ?? rightProperty;
+        return leftKind is { } one && rightKind is { } other && one != other ? null : leftKind ?? rightKind;
     }
 
     // Whether a DateTime-valued position of `value` derives from a kind-sensitive property. Walks only nodes that carry a DateTime through;
@@ -349,6 +370,7 @@ internal static class NativeDateTimeKindReadBack
                 => ReferencesKindSensitiveDate(coalesce.Left, select, level)
                    || ReferencesKindSensitiveDate(coalesce.Right, select, level),
             MongoElementRefExpression { Path: MongoElementRefExpression.RemoveSentinelPath } => false,
+            MongoConstructedDateExpression or MongoElementRefExpression { ComputedTime: MongoComputedTime.ConstructedDate } => true,
             MongoElementRefExpression { ValueProperty: { } valueProperty } => IsKindSensitive(valueProperty),
             MongoElementRefExpression elementRef
                 => TryResolve(elementRef, select, level, valuePreservingOnly: false, out var target, out var targetLevel)
@@ -358,6 +380,8 @@ internal static class NativeDateTimeKindReadBack
                 => TryResolveArrayReduce(reduce, select, level, out var setOperand, out var setLevel)
                     ? ReferencesKindSensitiveDate(setOperand, select, setLevel)
                     : IsDateTimeTyped(reduce),
+            // c.Orders.Max(o => o.Paid ? o.D : null): the fields are those of the element, which has no aliases to resolve.
+            MongoMappedArrayReduceExpression reduce => ReferencesKindSensitiveProperty(reduce),
             MongoConstantExpression or MongoParameterExpression or MongoClockExpression => false,
             // DateTimeOffset.DateTime/LocalDateTime over a DateTimeOffset field: HasDateTimeKind applies only to DateTime
             // properties, so no configured kind is involved.
@@ -380,8 +404,14 @@ internal static class NativeDateTimeKindReadBack
             _ => false
         };
 
+    // A captured value has no type of its own (`x.When ?? from`), so what it is an alternative to tells.
     private static bool IsDateTimeTyped(MongoExpression value)
-        => value.Type.UnwrapNullableType() == typeof(DateTime);
+        => value switch
+        {
+            MongoConditionalExpression conditional => IsDateTimeTyped(conditional.IfTrue) || IsDateTimeTyped(conditional.IfFalse),
+            MongoCoalesceExpression coalesce => IsDateTimeTyped(coalesce.Left) || IsDateTimeTyped(coalesce.Right),
+            _ => value.Type.UnwrapNullableType() == typeof(DateTime)
+        };
 
     // Resolves a flattening $min/$max/$size/... over an $addToSet accumulator array to that accumulator's element operand.
     private static bool TryResolveArrayReduce(

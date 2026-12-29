@@ -45,6 +45,8 @@ internal static partial class MongoAggregationExpressionRenderer
     public static BsonValue Render(MongoExpression node, PlaceholderTable placeholders, string? elementVariable = null)
         => node switch
         {
+            _ when MongoConstructedDateExpression.IsMisreadBy(node) => throw new NativeTranslationNotSupportedException(
+                "A date that the query constructs from its parts can only be combined or compared with another one, or compared with a value."),
             MongoFieldExpression { NullSafe: true } nullSafeField
                 => IfNull(FieldRef(nullSafeField.ElementName, elementVariable), BsonNull.Value),
             MongoFieldExpression field => FieldRef(field.ElementName, elementVariable),
@@ -134,6 +136,7 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoTimeZoneExpression timeZone => RenderTimeZone(timeZone, placeholders, elementVariable),
             MongoDatePartExpression datePart => RenderDatePart(datePart, placeholders, elementVariable),
             MongoDateAddExpression dateAdd => RenderDateAdd(dateAdd, placeholders, elementVariable),
+            MongoConstructedDateExpression constructed => RenderConstructedDate(constructed, placeholders, elementVariable),
             MongoStringIndexOfExpression indexOf => RenderIndexOf(indexOf, placeholders, elementVariable),
             // Code points, not UTF-16 code units (a surrogate pair counts as 1), same as driver-LINQ; see
             // MongoExpressionTranslator.TryMatchStringLength.
@@ -193,6 +196,7 @@ internal static partial class MongoAggregationExpressionRenderer
     public static bool CanRender(MongoExpression node)
         => node switch
         {
+            _ when MongoConstructedDateExpression.IsMisreadBy(node) => false,
             MongoFieldExpression or MongoElementRefExpression or MongoOuterFieldExpression or MongoLookupNullCheckExpression => true,
             MongoElementNullCheckExpression => true,
             // Only built inside an element predicate (rendered with the scope's variable); see the Render arm.
@@ -231,6 +235,7 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoTimeZoneExpression timeZone => CanRender(timeZone.Operand),
             MongoDatePartExpression datePart => CanRender(datePart.Operand),
             MongoDateAddExpression dateAdd => CanRender(dateAdd.StartDate) && CanRender(dateAdd.Amount),
+            MongoConstructedDateExpression constructed => constructed.Parts.All(CanRender),
             MongoStringIndexOfExpression indexOf => CanRender(indexOf.Haystack) && CanRender(indexOf.Needle)
                 && (indexOf.Start is null || CanRender(indexOf.Start)),
             MongoStringLengthExpression length => CanRender(length.Operand),
@@ -625,6 +630,43 @@ internal static partial class MongoAggregationExpressionRenderer
             => new("$dateToString", new BsonDocument { { "date", operand }, { "format", format }, { "timezone", node.TimeZone, inTimeZone } });
     }
 
+    private static readonly string[] DatePartNames = ["year", "month", "day", "hour", "minute", "second", "millisecond"];
+
+    private static readonly string[] DatePartOperators = ["$year", "$month", "$dayOfMonth", "$hour", "$minute", "$second", "$millisecond"];
+
+    private static BsonValue RenderConstructedDate(MongoConstructedDateExpression node, PlaceholderTable placeholders, string? elementVariable)
+    {
+        var date = new BsonDocument("$dateFromParts", new BsonDocument(node.Parts.Select((_, i) => new BsonElement(DatePartNames[i], Part(i)))));
+        if (!node.MayNotExist)
+            return date;
+
+        // A part that is out of range carries over into the others, so the date has other parts than it was made of. The server fails for a year that is out of
+        // range by itself. There is no operator that fails with a message, so this converts the message to a date. It is null if a part is, as the date is.
+        const string variable = "date";
+        var checks = Enumerable.Range(1, node.Parts.Count - 1).Select(
+            i => new BsonDocument("$eq", new BsonArray { new BsonDocument(DatePartOperators[i], "$$" + variable), Part(i) }));
+        var message = new BsonArray { "There is no such date: " };
+        for (var i = 0; i < node.Parts.Count; i++)
+        {
+            if (i > 0)
+                message.Add(i < 3 ? "-" : i == 3 ? " " : i == 6 ? "." : ":");
+            message.Add(new BsonDocument("$toString", Part(i)));
+        }
+
+        return new BsonDocument("$let", new BsonDocument
+        {
+            { "vars", new BsonDocument(variable, date) },
+            {
+                "in", new BsonDocument("$cond", new BsonArray
+                {
+                    new BsonDocument("$and", new BsonArray(checks)), "$$" + variable, new BsonDocument("$toDate", new BsonDocument("$concat", message))
+                })
+            }
+        });
+
+        BsonValue Part(int i) => Render(node.Parts[i], placeholders, elementVariable);
+    }
+
     private static BsonValue RenderDateAdd(MongoDateAddExpression node, PlaceholderTable placeholders, string? elementVariable)
         => new BsonDocument("$dateAdd", new BsonDocument
         {
@@ -702,7 +744,7 @@ internal static partial class MongoAggregationExpressionRenderer
             // $map over a missing or null array is a server error; [] reduces to 0 ($sum) or null, as LINQ answers.
             { "input", IfNull(FieldRef(node.ArrayPath, elementVariable), new BsonArray()) },
             { "as", variable },
-            { "in", Render(node.ElementExpression, placeholders, variable) }
+            { "in", RenderBranch(node.ElementExpression, placeholders, variable) }
         }));
     }
 
@@ -722,8 +764,8 @@ internal static partial class MongoAggregationExpressionRenderer
             {
                 "in", new BsonDocument
                 {
-                    { "k", Render(node.ElementExpression, placeholders, variable) },
-                    { "m", Render(node.ResultExpression!, placeholders, variable) }
+                    { "k", RenderBranch(node.ElementExpression, placeholders, variable) },
+                    { "m", RenderBranch(node.ResultExpression!, placeholders, variable) }
                 }
             }
         });
@@ -1172,6 +1214,7 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoDatePartExpression datePart => MayReadMissing(datePart.Operand),
             MongoDateTimeOffsetLocalExpression local => MayReadMissing(local.Operand),
             MongoDateAddExpression dateAdd => MayReadMissing(dateAdd.StartDate) || MayReadMissing(dateAdd.Amount),
+            MongoConstructedDateExpression constructed => constructed.Parts.Any(MayReadMissing),
             MongoConditionalExpression conditional => MayReadMissing(conditional.IfTrue) || MayReadMissing(conditional.IfFalse),
             MongoCoalesceExpression coalesce => MayReadMissing(coalesce.Right),
             _ => false
@@ -1222,6 +1265,7 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoConvertExpression convert
                 => IsNullableClrType(convert.Type) || MongoExpressionTranslator.IsStoredNumberRead(convert) || MayBeNull(convert.Operand),
             MongoDatePartExpression datePart => MayBeNull(datePart.Operand),
+            MongoConstructedDateExpression constructed => constructed.Parts.Any(MayBeNull),
             // Structural: these take their CLR type from one operand, but are null whenever the operands that
             // feed them are, e.g. a null complex element's NullSafe leaf. The type check stays as the fallback, so a node
             // over non-NullSafe operands (owned scopes, the root) is judged as before. Operands are judged by
@@ -1318,6 +1362,11 @@ internal static partial class MongoAggregationExpressionRenderer
                        MayBeNullUnlessProven(dateAdd.StartDate, nonNull) || DateAddAmountMayBeNull(dateAdd.Amount, nonNull), false)
                    | WalkNullBehindNonNullableType(dateAdd.StartDate, nonNull, dateParts, missingFields, storedFields)
                    | WalkNullBehindNonNullableType(dateAdd.Amount, nonNull, dateParts, missingFields, storedFields),
+            // $dateFromParts is null if a part is.
+            MongoConstructedDateExpression constructed when dateParts
+                => constructed.Parts.Aggregate(
+                    default(NullBehindNonNullable),
+                    (all, part) => all | WalkNullBehindNonNullableType(part, nonNull, dateParts, missingFields, storedFields)),
             MongoDateTimeOffsetLocalExpression local when dateParts
                 => new NullBehindNonNullable(MayBeNullUnlessProven(local.Operand, nonNull), false)
                    | WalkNullBehindNonNullableType(local.Operand, nonNull, dateParts, missingFields, storedFields),

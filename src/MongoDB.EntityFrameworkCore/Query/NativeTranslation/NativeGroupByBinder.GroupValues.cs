@@ -127,7 +127,7 @@ internal static partial class NativeGroupByBinder
         var part = FindKeyPart(path, scope);
         return new MongoElementRefExpression(
             path, type, valueProperty: part is null ? null : ValuePropertyOf(part.FieldRef, type), throwsOnNull: throwsOnNull && part is { ThrowsOnNull: true },
-            isTimeOfDay: part is not null && MongoDatePartExpression.IsTimeOfDay(part.FieldRef));
+            computedTime: part is null ? MongoComputedTime.None : MongoDatePartExpression.ComputedTimeOf(part.FieldRef));
     }
 
     private static MongoGroupingKeyPart? FindKeyPart(string path, GroupBindingScope scope)
@@ -707,6 +707,10 @@ internal static partial class NativeGroupByBinder
             value = stored;
         }
 
+        // The elements are not there for the client to compare.
+        if (MongoExpressionTranslator.ComparesUnlikeClient(value))
+            return false;
+
         if (ValuePropertyOf(value, body.Type) is { } property)
         {
             // An array is equal to no other in LINQ, which Distinct doesn't know.
@@ -797,7 +801,8 @@ internal static partial class NativeGroupByBinder
         var added = new List<MongoGroupAccumulator>();
         if (!new GroupValueRewriter(scope, added, nextOutputField, readsValue: true, readsWholeElements: entityType is not null)
                 .TryRewrite(value, out var body)
-            || !CreateGroupValueTranslator(mongoQ).TryTranslateGroupList(body, entityType, out result))
+            || !CreateGroupValueTranslator(mongoQ).TryTranslateGroupList(body, entityType, out result)
+            || MongoExpressionTranslator.ComparesUnlikeClient(result))
             return false;
 
         accumulators.AddRange(added);
