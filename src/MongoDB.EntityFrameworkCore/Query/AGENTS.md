@@ -633,7 +633,12 @@ Scope, joins, grouping:
 - **`OfType` is a filter on the rows as they are at that point**: after paging that was deferred past a join it goes behind that paging
   (`AddPredicateAfterDeferredPaging`), and a join after it is placed after both (`MoveDeferredPagingAheadOfNextJoin`). On a joined entity it is refused, under
   `Native` too: what follows would read the row's own document, natively and through the driver.
-- **A join from an entity that was selected out of an earlier join** (`Join(..).OfType<Dog>().Select(d => d.Kennel.Name)`, `HasJoinAfterSelectedEntity`): the
+  - After a join that returns its outer row (`Join(.., (a, c) => a)`), also with a filter or a sort in between, `OfTypeBeforeJoinRewriter` moves it ahead of the join
+    before navigation expansion, so what follows is translated as for `Set<Dog>().Join(..)`. Not past paging, which it would change, and not from
+    `Select(x => x.a)` over the pair of a join (`join .. where .. select a`): that is still closed by the `Select`. It also stays where it is if the source of
+    the join has a join of its own, a written one or one for a reference that an operator or a query filter reads (`JoinFinder`), because hardly anything is
+    translated after an `OfType` between two joins; and if a filter in between casts the row to a type outside `T`'s line.
+- **A join from an entity that was selected out of an earlier join** (`Join(..).Take(3).OfType<Dog>().Select(d => d.Kennel.Name)`, `HasJoinAfterSelectedEntity`): the
   row shows only the later joins, and the scope has a level for every one. A `Select` is rewritten to a row of all joins (`OverRowOfAllJoins`); other
   operators decline. The driver-LINQ bridge loses every row if an `OfType` is between two joins that it can't strip (`GuardAgainstOfTypeBetweenJoins`).
 - **A joined entity that no arm of `Select` could bind declines the query** (`HasUnboundJoinInnerEntityLeaf`). Left alone, a later `Select` confirms the joins and
@@ -1218,13 +1223,20 @@ Shapers and projections:
     ahead of its `Select` after navigation expansion (`OwnedDistinctRewriter`): `DistinctBy(s).Where(p of s).Select(f of s)`. `MongoDistinctOp.By` groups by the values
     that `s` reads and keeps the first document of each group, so whatever follows is an operator over an ordinary entity query and needs no arm of its own.
     - Every operator with a lambda over the rows must be composed with `s` or refused there (`VisitMethodCall`). One left on top of the `Select` finds the members of
-      the rows by name in the entity below it, and answers with other values. `GroupBy`, joins, `SelectMany` and set operations are refused.
+      the rows by name in the entity below it, and answers with other values. `GroupBy`, joins and `SelectMany` are refused.
+    - `A.Select(s).Concat(B.Select(s))` with the same `s` is `A.Concat(B).Select(s)`, and `Union` has a `DistinctBy(s)` in between. Other selectors, `Intersect`
+      and `Except` stay as they are written, and decline: `HoldsAnEntity`, `HasArrayProjectionLeaf`.
+    - The elements of two `SelectMany`s over the same owned list are combined while the rows are still unwound documents, all of one form: a `MongoConcatOp` among
+      the `UnwindOps` (`HaveSameUnwoundRows`), not a `SetOperation`. So what follows reads them as unwound rows. The `$unwind` of each operand has to write
+      the element's position too, if the element is the result (`AppendUnwindStages`, `wholeElementPath`).
     - `s` is bound in a scratch `MongoQueryExpression` to find the values (`TryGetDistinctValues`). One that the client would change afterwards declines.
     - Navigation expansion leaves out the includes of an entity's or owned object's own owned types where it doesn't recognize the object after a `Distinct`; the
       rewriter adds them wherever the result reads a whole one (`IncludeAdder`). Without them the result holds nulls.
     - A filter or sort on a navigation makes the rows a join's. If `s` reads only the entity the query started with, `Select(ti => ti.Outer)` goes in first. Refused: values
       of a joined entity, and paging deferred past the joins.
-    - The fallback would return null for the objects, so such a query never falls back (`HasDistinctOfOwnedValues`).
+    - Composing with `s` leaves operators over lists that would be loaded, with their includes. `ReadSimplifier` turns one whose result is a value (`Lines.Count`,
+      `Lines.First().Sku`) into one over the stored list. One that gives an item, or something that holds one, keeps its includes, which load what the item owns.
+    - The fallback would return null for the objects, so such a query never falls back, nor does one with a `MongoConcatOp` (`HasDistinctOfOwnedValues`).
   - **`Distinct` and the set operators have no order**, so nothing positional composes after them (`MongoArrayExpression.IsOrdered`); a sort restores one.
   - **A set operator compares stored forms**, an embedded object by its mapped members, so both arrays must be stored alike (`AreStoredAlike`). A list from the query is
     serialized with the stored array's item serializer, so translate the stored side first.

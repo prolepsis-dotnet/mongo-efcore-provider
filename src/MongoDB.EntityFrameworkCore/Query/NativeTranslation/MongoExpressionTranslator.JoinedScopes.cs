@@ -115,7 +115,8 @@ internal sealed partial class MongoExpressionTranslator
             case MethodCallExpression { Method.Name: nameof(Equals), Object: { } receiver, Arguments: [var argument] }:
                 (left, right) = (receiver, argument);
                 break;
-            case MethodCallExpression { Method.Name: nameof(Equals), Object: null, Arguments: [var first, var second] }:
+            case MethodCallExpression { Method.Name: nameof(Equals), Object: null, Arguments: [var first, var second] } equals
+                when equals.Method.DeclaringType == typeof(object):
                 (left, right) = (first, second);
                 break;
             case MethodCallExpression call when TryMatchContainsMethod(call, out var collection, out var item):

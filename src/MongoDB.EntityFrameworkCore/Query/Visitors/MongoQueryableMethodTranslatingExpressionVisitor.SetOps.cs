@@ -46,6 +46,14 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         var mongo1 = (MongoQueryExpression)source1.QueryExpression;
         var mongo2 = (MongoQueryExpression)source2.QueryExpression;
 
+        if (kind == MongoSetOperationKind.Concat && HaveSameUnwoundRows(mongo1, mongo2))
+        {
+            mongo1.Select.AppendUnwoundConcat(mongo2);
+            // There is no fallback: the driver's rows don't have the form that the shaper reads, and an object of the owner would be null.
+            mongo1.Select.HasDistinctOfOwnedValues = true;
+            return source1;
+        }
+
         var isDriverLinq = ((MongoQueryCompilationContext)QueryCompilationContext).QueryProvider == Infrastructure.MongoQueryProvider.DriverLinq;
 
         // Whole entities. The combined ones are the rows of a new query, on which operators and joins go as on those of a collection. An operand may be
@@ -153,6 +161,24 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         mongo1.Select.AppendSetOperation(new MongoSetOperation(kind, mongo2, operandsProjected) { RenamedFrom = renamedFrom });
         mongo1.Select.IsSetOp = true;
     }
+
+    // Whether both are a SelectMany over one owned list whose rows nothing has shaped yet, as OwnedDistinctRewriter writes them. The rows are then alike:
+    // documents with an element in the place of the list. AppendUnwindStages emits only the operand's own operators and unwinds, so anything else declines.
+    private static bool HaveSameUnwoundRows(MongoQueryExpression mongo1, MongoQueryExpression mongo2)
+        => IsPlainUnwoundSelect(mongo1)
+           && IsPlainUnwoundSelect(mongo2)
+           && mongo1.CollectionExpression.EntityType == mongo2.CollectionExpression.EntityType
+           && mongo1.Select.UnwoundRootType == mongo2.Select.UnwoundRootType
+           && mongo1.Select.UnwindSources.Select(s => (s.InnerScopePath, s.InnerEntityType))
+               .SequenceEqual(mongo2.Select.UnwindSources.Select(s => (s.InnerScopePath, s.InnerEntityType)));
+
+    private static bool IsPlainUnwoundSelect(MongoQueryExpression mongo)
+        => mongo.Select is { IsUnwindTerminalOnly: true, HasUnsupportedOperator: false, Projection.Count: 0, Cardinality: null, SetOperation: null }
+           && mongo.Select.UnwindSources.All(s => s is { Kind: MongoUnwindSourceKind.Owned, WholeElement: false })
+           && mongo.Select.PostJoinOps.Count == 0
+           && !mongo.IsJoinQuery
+           && mongo.Lookups.Count == 0
+           && !mongo.CapturedExpression.ContainsVectorSearch();
 
     private static bool IsProjectedOperandSelect(MongoQueryExpression mongo)
         => IsPlainProjectedSelect(mongo) || IsPlainDistinctSelect(mongo) || IsPlainGroupBySelect(mongo) || IsProjectedSetOpChainSelect(mongo);

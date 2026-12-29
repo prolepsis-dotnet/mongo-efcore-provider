@@ -1309,6 +1309,9 @@ internal sealed class MongoSelectDefinition
         _unwindOps.Add(new MongoUnwindOp(source));
     }
 
+    /// <summary>Adds the unwound rows of <paramref name="operand"/> to those of this select (<see cref="MongoConcatOp"/>).</summary>
+    internal void AppendUnwoundConcat(MongoQueryExpression operand) => _unwindOps.Add(new MongoConcatOp(operand));
+
     /// <summary>The type of the rows that a <c>SelectMany</c> started from, if <c>OfType</c> narrowed them; otherwise that of the collection.</summary>
     internal IEntityType? UnwoundRootType { get; set; }
 
@@ -1360,8 +1363,8 @@ internal sealed class MongoSelectDefinition
     }
 
     /// <summary>
-    /// A <c>Distinct</c> compares whole owned objects of a projection (#252). The driver would compare the stored documents, and return null for the
-    /// objects, so there is no fallback.
+    /// A <c>Distinct</c> compares whole owned objects of a projection (#252), or a <see cref="MongoConcatOp"/> combines the elements of an owned list. The
+    /// driver would compare the stored documents, and return null for the objects, so there is no fallback.
     /// </summary>
     internal bool HasDistinctOfOwnedValues { get; set; }
 

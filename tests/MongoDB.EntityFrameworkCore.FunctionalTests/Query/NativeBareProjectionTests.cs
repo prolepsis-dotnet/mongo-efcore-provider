@@ -432,18 +432,18 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
                 .Except(db.Entities.AsNoTracking().Where(b => b.Rank >= 3).Select(b => b.Title))));
     }
 
-    // Test 15's safety rests on HasArrayProjectionLeaf declining a bare owned-array operand; the
-    // NativeArrayProjectionTests guards only cover the wrapped spelling, so this pins the bare one.
     [Fact]
-    public void Bare_owned_array_projection_operand_still_declines_under_native_only()
+    public void Bare_owned_array_projection_operands()
     {
-        var collection = SeedSetOps(nameof(Bare_owned_array_projection_operand_still_declines_under_native_only));
+        var collection = SeedSetOps(nameof(Bare_owned_array_projection_operands));
         using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
 
-        // A declined Union throws NativeTranslationNotSupportedException.
-        Assert.Throws<NativeTranslationNotSupportedException>(
-            () => db.Entities.AsNoTracking().Where(b => b.Rank <= 3).Select(b => b.Posts)
-                .Union(db.Entities.AsNoTracking().Where(b => b.Rank >= 3).Select(b => b.Posts)).ToList());
+        // Every list is empty, and so equal to the others.
+        Assert.Empty(Assert.Single(
+            db.Entities.AsNoTracking().Where(b => b.Rank <= 3).Select(b => b.Posts)
+                .Union(db.Entities.AsNoTracking().Where(b => b.Rank >= 3).Select(b => b.Posts)).ToList()));
+        Assert.Equal(6, db.Entities.AsNoTracking().Where(b => b.Rank <= 3).Select(b => b.Posts)
+            .Concat(db.Entities.AsNoTracking().Where(b => b.Rank >= 3).Select(b => b.Posts)).ToList().Count);
 
         // A declined Intersect/Except fails via TryTranslateSetOperation's null return (InvalidOperationException).
         Assert.Throws<InvalidOperationException>(
