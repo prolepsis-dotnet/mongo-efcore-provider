@@ -83,7 +83,7 @@ internal sealed class OwnedDistinctRewriter(MongoQueryCompilationContext compila
 
         if (TryRewrite(node.Arguments[0]) is not var (rows, values))
         {
-            return node.Arguments.Skip(1).Any(argument => TryRewrite(argument) is not null)
+            return node.Arguments.Skip(1).Any(argument => HasDistinct(argument) && TryRewrite(argument) is not null)
                 ? throw Refuse($"'{node.Method.Name}' can't take the result of a 'Distinct' over whole owned objects.")
                 : base.VisitMethodCall(node);
         }
@@ -103,11 +103,18 @@ internal sealed class OwnedDistinctRewriter(MongoQueryCompilationContext compila
         }
 
         // Any other lambda, and the other sequence of a join or a set operation, is about the rows of the Select. The translator would look up their
-        // members in the entity that is below it.
-        return node.Arguments.Skip(1).Any(argument => argument.NodeType == ExpressionType.Quote || typeof(IQueryable).IsAssignableFrom(argument.Type))
-            ? throw Refuse($"'{node.Method.Name}' can't follow a 'Distinct' over whole owned objects.")
-            : base.VisitMethodCall(node);
+        // members in the entity that is below it. Without a Distinct the query stays as it was written.
+        return !node.Arguments.Skip(1).Any(argument => argument.NodeType == ExpressionType.Quote || typeof(IQueryable).IsAssignableFrom(argument.Type))
+            ? base.VisitMethodCall(node)
+            : HasDistinct(node.Arguments[0])
+                ? throw Refuse($"'{node.Method.Name}' can't follow a 'Distinct' over whole owned objects.")
+                : node;
     }
+
+    private static bool HasDistinct(Expression query)
+        => query is MethodCallExpression call
+           && (IsMethod(call, QueryableMethods.Distinct)
+               || call.Arguments.Any(argument => typeof(IQueryable).IsAssignableFrom(argument.Type) && HasDistinct(argument)));
 
     private NativeTranslationNotSupportedException Refuse(string reason)
         => QueryRefusal.Create(compilationContext.OriginalExpression, reason, compilationContext.QueryProvider);
@@ -131,6 +138,11 @@ internal sealed class OwnedDistinctRewriter(MongoQueryCompilationContext compila
         }
 
         var definition = call.Method.GetGenericMethodDefinition();
+        if (definition == QueryableMethods.Concat || definition == QueryableMethods.Union)
+        {
+            return TryRewriteSetOperation(call.Arguments[0], call.Arguments[1], definition);
+        }
+
         if (call.Arguments.Count == 0 || TryRewrite(call.Arguments[0]) is not var (source, selector))
         {
             return definition == QueryableMethods.Distinct ? TryRewriteFirstDistinct(call.Arguments[0]) : null;
@@ -138,7 +150,8 @@ internal sealed class OwnedDistinctRewriter(MongoQueryCompilationContext compila
 
         if (definition == QueryableMethods.Distinct)
         {
-            return (CreateDistinctBy(source, selector), selector);
+            // Over values of unwound rows (`SelectMany(..).Concat(..).Select(l => l.Sku).Distinct()`) it is an ordinary one, after the Select.
+            return HasSelectMany(source) && !HasOwnedValue(selector) ? null : (CreateDistinctBy(source, selector), selector);
         }
 
         if (definition == QueryableMethods.Take || definition == QueryableMethods.Skip)
@@ -161,10 +174,63 @@ internal sealed class OwnedDistinctRewriter(MongoQueryCompilationContext compila
 
     // A Distinct over `rows`, if they are a Select of owned objects.
     private (Expression Source, LambdaExpression Selector)? TryRewriteFirstDistinct(Expression rows)
+        => TryGetOwnedRows(rows) is var (source, values) ? (CreateDistinctBy(source, values), values) : null;
+
+    // `A.Select(s).Concat(B.Select(s))` is `A.Concat(B).Select(s)`, and a Union is a Concat with a Distinct after it. Both sides must be made the same way from
+    // entities of one type. Any other set operation is left as it is.
+    private (Expression Source, LambdaExpression Selector)? TryRewriteSetOperation(Expression first, Expression second, MethodInfo definition)
+    {
+        if ((TryRewrite(first) ?? TryGetOwnedRows(first)) is not var (source1, selector1)
+            || (TryRewrite(second) ?? TryGetOwnedRows(second)) is not var (source2, selector2)
+            // The rows of a join, with values of a joined entity.
+            || selector1.Parameters[0].Type.IsTransparentIdentifierType() && !HasSelectMany(source1)
+            || !HaveSameUnwinds(source1, source2)
+            || selector1.Parameters[0].Type != selector2.Parameters[0].Type
+            || !AreSame(selector1, selector2))
+        {
+            return null;
+        }
+
+        var source = Expression.Call(QueryableMethods.Concat.MakeGenericMethod(selector1.Parameters[0].Type), source1, source2);
+        return (definition == QueryableMethods.Union ? CreateDistinctBy(source, selector1) : source, selector1);
+    }
+
+    private static bool AreSame(LambdaExpression selector1, LambdaExpression selector2)
+    {
+        // The comparer tells parameters of different names apart.
+        var body2 = ReplacingExpressionVisitor.Replace(selector2.Parameters[0], selector1.Parameters[0], selector2.Body);
+        var visitor = new ComparableNodesVisitor();
+        return ExpressionEqualityComparer.Instance.Equals(visitor.Visit(selector1.Body), visitor.Visit(body2));
+    }
+
+    // The comparer takes two of these nodes for equal only if they are the same instance. This gives nodes with the same parts that it can compare; they
+    // are only for comparing.
+    private sealed class ComparableNodesVisitor : ExpressionVisitor
+    {
+        protected override Expression VisitExtension(Expression node)
+            => node switch
+            {
+                MaterializeCollectionNavigationExpression list
+                    => Combine(list.Type, Expression.Constant(list.Navigation), Visit(list.Subquery)),
+                IncludeExpression include
+                    => Combine(
+                        include.Type, Visit(include.EntityExpression), Expression.Constant(include.Navigation), Visit(include.NavigationExpression),
+                        Expression.Constant(include.SetLoaded)),
+                _ => base.VisitExtension(node)
+            };
+
+        private static UnaryExpression Combine(Type type, params Expression[] parts)
+            => Expression.Convert(
+                Expression.Convert(
+                    Expression.NewArrayInit(typeof(object), parts.Select(part => Expression.Convert(part, typeof(object)))), typeof(object)), type);
+    }
+
+    // `rows` as a selector over documents, if they are a Select of owned objects.
+    private (Expression Source, LambdaExpression Selector)? TryGetOwnedRows(Expression rows)
     {
         if (rows is not MethodCallExpression select
             || !IsMethod(select, QueryableMethods.Select)
-            || !Leaves(select.Arguments[1].UnwrapLambdaFromQuote().Body).Any(leaf => TryGetOwnedType(leaf, out _)))
+            || !HasOwnedValue(select.Arguments[1].UnwrapLambdaFromQuote()))
         {
             return null;
         }
@@ -176,7 +242,7 @@ internal sealed class OwnedDistinctRewriter(MongoQueryCompilationContext compila
             (source, values) = (CreateSelect(source, entity), valuesOfEntity);
         }
 
-        return (CreateDistinctBy(source, values), values);
+        return (source, values);
     }
 
     // The rows of a SelectMany repeat the entity it started from, and can't be made that entity again.
@@ -184,21 +250,163 @@ internal sealed class OwnedDistinctRewriter(MongoQueryCompilationContext compila
         => source is MethodCallExpression { Method: var method, Arguments: [var first, ..] }
            && (method.Name == nameof(Queryable.SelectMany) || HasSelectMany(first));
 
+    private bool HasOwnedValue(LambdaExpression selector)
+        => Leaves(selector.Body).Any(leaf => TryGetOwnedType(leaf, out _));
+
+    // Whether both are without a SelectMany, or each has one over the same owned list: the rows are then alike, and can be combined as they are.
+    private static bool HaveSameUnwinds(Expression source1, Expression source2)
+        => (HasSelectMany(source1), HasSelectMany(source2)) switch
+        {
+            (false, false) => true,
+            (true, true) => TryGetUnwoundList(source1) is { } list1 && TryGetUnwoundList(source2) is { } list2 && AreSame(list1, list2),
+            _ => false
+        };
+
+    // The list `o => o.Lines` that the one SelectMany in `source` goes through, or null if it isn't an owned one, or if the rows are also those of a join.
+    private static LambdaExpression? TryGetUnwoundList(Expression source)
+    {
+        LambdaExpression? list = null;
+        while (source is MethodCallExpression { Method: { IsGenericMethod: true } method, Arguments: [var first, ..] arguments } call
+               && method.DeclaringType == typeof(Queryable))
+        {
+            var definition = method.GetGenericMethodDefinition();
+            if (definition == QueryableMethods.SelectManyWithCollectionSelector)
+            {
+                if (list is not null)
+                {
+                    return null;
+                }
+
+                list = arguments[1].UnwrapLambdaFromQuote();
+            }
+            else if (!LambdaOperators.Contains(definition)
+                     && !IsDistinctBy(call)
+                     && definition != QueryableMethods.Distinct
+                     && definition != QueryableMethods.Take
+                     && definition != QueryableMethods.Skip
+                     && definition != QueryableMethods.OfType
+                     && definition != QueryableMethods.Concat)
+            {
+                return null;
+            }
+
+            source = first;
+        }
+
+        if (list is null)
+        {
+            return null;
+        }
+
+        // A filter in the collection selector belongs to one side only. A list that isn't owned is a query of its own.
+        var items = list.Body;
+        while (items is MethodCallExpression { Arguments: [var inner, ..] } call
+               && (IsMethod(call, QueryableMethods.Where) || IsMethod(call, QueryableMethods.AsQueryable)))
+        {
+            items = inner;
+        }
+
+        return RemoveIncludes(items.RemoveConvert()) is { } read && read.TryGetMemberOrEFProperty(out _, out _)
+            ? Expression.Lambda(read, list.Parameters)
+            : null;
+    }
+
     // `outer(inner(x))`, where a member of an object that `inner` constructs is the value it is constructed with.
     private static LambdaExpression Compose(LambdaExpression outer, LambdaExpression inner)
         => Expression.Lambda(
-            new ReadIncludeRemover().Visit(ReplacingExpressionVisitor.Replace(outer.Parameters[0], inner.Body, outer.Body)), inner.Parameters);
+            new ReadSimplifier().Visit(ReplacingExpressionVisitor.Replace(outer.Parameters[0], inner.Body, outer.Body)), inner.Parameters);
 
-    // `Include(o.Home, Geo).City` reads nothing of the include.
-    private sealed class ReadIncludeRemover : ExpressionVisitor
+    // `Include(o.Home, Geo).City` reads nothing of the include, and an operator over a list that would be loaded, such as `Lines.Count` or
+    // `Lines.Any(p)`, is one over the stored list: navigation expansion would have written it so if it had known the list. Only where the result is a
+    // value: an item of the list, such as `Lines.First()`, needs what the includes load.
+    private sealed class ReadSimplifier : ExpressionVisitor
     {
         protected override Expression VisitMember(MemberExpression node)
-            => node.Update(RemoveIncludes(Visit(node.Expression))!);
+            => IsValue(node.Type) && node.Expression is not null && TryReadStoredItem(node.Expression) is { } item
+                ? node.Update(item)
+                : Visit(node.Expression) is var source && source is MaterializeCollectionNavigationExpression list
+                    ? node.Member.Name == nameof(ICollection<object>.Count)
+                        ? Expression.Call(QueryableMethods.CountWithoutPredicate.MakeGenericMethod(GetItemType(list)), StoredItems(list))
+                        : node.Update(source)
+                    : node.Update(RemoveIncludes(source)!);
 
         protected override Expression VisitMethodCall(MethodCallExpression node)
-            => base.VisitMethodCall(node) is var visited && visited is MethodCallExpression call && call.Method.IsEFPropertyMethod()
-                ? call.Update(null, [RemoveIncludes(call.Arguments[0])!, call.Arguments[1]])
-                : visited;
+        {
+            if (node.Method.IsEFPropertyMethod())
+            {
+                return node.Update(
+                    null,
+                    [
+                        IsValue(node.Type) && TryReadStoredItem(node.Arguments[0]) is { } item ? item : RemoveIncludes(Visit(node.Arguments[0]))!,
+                        node.Arguments[1]
+                    ]);
+            }
+
+            // Only for an operator over a list: TryReadStoredItems visits anything else, which would come back here.
+            return IsListOperator(node) && IsValue(node.Type) && TryReadStoredItems(node) is { } values ? values : base.VisitMethodCall(node);
+        }
+
+        private static bool IsListOperator(MethodCallExpression node)
+            => node.Method.IsGenericMethod && node.Method.DeclaringType == typeof(Enumerable);
+
+        // Whether a result, or each item of it, can't be an owned object or hold one.
+        private static bool IsValue(Type type)
+            => (type == typeof(string) ? type : type.TryGetItemType() ?? type) is var value && (value.IsValueType || value == typeof(string));
+
+        // `Lines.First()` or `Lines.First().Geo`, for a member of it to be read, over the stored items.
+        private Expression? TryReadStoredItem(Expression item)
+            => item switch
+            {
+                MemberExpression { Expression: { } owner } member => TryReadStoredItem(owner) is { } read ? member.Update(read) : null,
+                MethodCallExpression call when call.Method.IsEFPropertyMethod()
+                    => TryReadStoredItem(call.Arguments[0]) is { } read ? call.Update(null, [read, call.Arguments[1]]) : null,
+                MethodCallExpression call => TryReadStoredItems(call),
+                _ => null
+            };
+
+        // The Queryable operators for the Enumerable ones over the items of a list, or null if it is something else. ToList() and the like have none.
+        private Expression? TryReadStoredItems(Expression node)
+        {
+            if (node is not MethodCallExpression call || !IsListOperator(call))
+            {
+                return Visit(node) is MaterializeCollectionNavigationExpression list ? StoredItems(list) : null;
+            }
+
+            if (TryReadStoredItems(call.Arguments[0]) is not { } source)
+            {
+                return null;
+            }
+
+            var arguments = call.Arguments.Skip(1).Select(argument => Visit(argument)!).ToList();
+            var enumerable = call.Method;
+            var types = enumerable.GetGenericArguments();
+            var parameters = enumerable.GetParameters().Skip(1).Select(p => p.ParameterType).ToList();
+            var method = typeof(Queryable).GetMethods()
+                .Where(m => m.Name == enumerable.Name && m.IsGenericMethodDefinition && m.GetGenericArguments().Length == types.Length)
+                .Select(m => m.MakeGenericMethod(types))
+                .SingleOrDefault(m => m.GetParameters().Skip(1).Select(p => WithoutQuote(p.ParameterType)).SequenceEqual(parameters));
+
+            return method is not null && method.GetParameters()[0].ParameterType.IsAssignableFrom(source.Type)
+                ? Expression.Call(method, arguments.Select(a => a is LambdaExpression ? Expression.Quote(a) : a).Prepend(source))
+                : enumerable.GetParameters()[0].ParameterType.IsAssignableFrom(source.Type)
+                    ? call.Update(null, arguments.Prepend(source))
+                    : null;
+        }
+
+        private static Type WithoutQuote(Type type)
+            => type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Expression<>) ? type.GetGenericArguments()[0] : type;
+
+        private static Type GetItemType(MaterializeCollectionNavigationExpression list)
+            => list.Navigation.TargetEntityType.ClrType;
+
+        // Without the Select that includes what the items own.
+        private static Expression StoredItems(MaterializeCollectionNavigationExpression list)
+            => list.Subquery is MethodCallExpression select
+               && IsMethod(select, QueryableMethods.Select)
+               && select.Arguments[1].UnwrapLambdaFromQuote() is var selector
+               && RemoveIncludes(selector.Body) == selector.Parameters[0]
+                ? select.Arguments[0]
+                : list.Subquery;
     }
 
     private static Expression? RemoveIncludes(Expression? entity)

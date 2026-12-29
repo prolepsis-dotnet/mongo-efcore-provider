@@ -96,6 +96,8 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
 
     private static readonly Dictionary<string, Func<ISource, string>> Translated = new()
     {
+        ["owned object, filtered"] = s => S(s.Rows.AsNoTracking().Where(x => x.Own != null).Select(x => new { x.Id, N = x.Own })
+            .Concat(s.Rows.Where(x => x.Own != null).Select(x => new { x.Id, N = x.Own })).Where(x => x.N!.Num == 4).AsEnumerable().Select(x => x.Id)),
         ["whole union grouped, then concat"] = s => S(s.Rows.Union(s.Rows).GroupBy(x => x.Value).Select(z => new { z.Key, N = z.Count() })
             .Concat(s.Others.Select(x => new { Key = x.Value, N = x.Id }))),
         ["concat a grouped whole union"] = s => S(s.Others.Select(x => new { Key = x.Value, N = x.Id })
@@ -682,7 +684,6 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
         ["nested second constant"] = s => S(s.Rows.Select(x => new { x.Id, N = new { K = x.Value } }).Concat(s.Others.Select(x => new { x.Id, N = new { K = 7 } })).Where(x => x.N.K == 7)),
         ["nested distinct"] = s => S(s.Rows.Select(x => new { N = new { x.Value } }).Distinct().Concat(s.Others.Select(x => new { N = new { x.Value } })).Where(x => x.N.Value > 2)),
         ["nested second distinct"] = s => S(s.Others.Select(x => new { N = new { x.Value } }).Concat(s.Rows.Select(x => new { N = new { x.Value } }).Distinct()).Where(x => x.N.Value > 2)),
-        ["owned where"] = s => S(s.Rows.Select(x => new { x.Id, N = x.Own }).Concat(s.Rows.Select(x => new { x.Id, N = x.Own })).Where(x => x.N!.Num == 4).AsEnumerable().Select(x => x.Id)),
         ["nested value of a null, then grouped"] = s => S(s.Rows.Select(x => new { x.Id, N = new { V = x.Value } }).Concat(s.Others.Select(x => new { x.Id, N = new { V = x.Opt!.Value } })).Where(x => x.N.V < 5)),
         ["nested value of a null grouped, then grouped"] = s => S(s.Rows.Select(x => new { x.Id, N = new { V = x.Value } }).Concat(s.Others.Select(x => new { x.Id, N = new { V = x.Opt!.Value } })).GroupBy(x => x.N.V).Select(g => g.Count())),
         ["nested whole key"] = s => S(s.Rows.Select(x => new { x.Id, N = new { x.Value } }).Concat(s.Others.Select(x => new { x.Id, N = new { x.Value } })).GroupBy(x => x.N).Select(g => new { g.Key, N = g.Count() })),

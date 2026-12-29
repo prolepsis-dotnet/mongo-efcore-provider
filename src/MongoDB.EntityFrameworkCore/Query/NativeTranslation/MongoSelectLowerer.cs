@@ -210,13 +210,26 @@ internal sealed class MongoSelectLowerer
     }
 
     // A SelectMany, if there is one: each unwind where it was written, among the operators over the unwound rows. The caller appends what shapes the
-    // result.
+    // result. `wholeElementPath` is the element that the result is, if this is the operand of a MongoConcatOp: its rows need the element's position too.
     private static void AppendUnwindStages(
-        MongoQueryExpression query, List<MongoPipelineStage> stages, SyntheticSortFieldAllocator sortFields)
+        MongoQueryExpression query, List<MongoPipelineStage> stages, SyntheticSortFieldAllocator sortFields, string? wholeElementPath = null)
     {
+        wholeElementPath ??= query.Select.WholeElementSource?.InnerScopePath;
         var ops = new List<MongoSelectOp>();
         foreach (var op in query.Select.UnwindOps)
         {
+            if (op is MongoConcatOp { Operand: var operand })
+            {
+                AppendSelectOpStages(ops, stages, sortFields);
+                ops.Clear();
+
+                var operandStages = new List<MongoPipelineStage>();
+                AppendSelectOpStages(operand.Select.PipelineOps, operandStages, sortFields);
+                AppendUnwindStages(operand, operandStages, sortFields, wholeElementPath);
+                stages.Add(new MongoUnionWithStage(operandStages, operand.CollectionExpression.CollectionName, dedup: false));
+                continue;
+            }
+
             if (op is not MongoUnwindOp { Source: var source })
             {
                 ops.Add(op);
@@ -230,7 +243,7 @@ internal sealed class MongoSelectLowerer
             {
                 stages.Add(new MongoUnwindFieldStage(
                     source.InnerScopePath,
-                    includeArrayIndex: source.WholeElement ? MongoReplaceRootStage.OrdinalField : null));
+                    includeArrayIndex: source.InnerScopePath == wholeElementPath ? MongoReplaceRootStage.OrdinalField : null));
             }
             else
             {
