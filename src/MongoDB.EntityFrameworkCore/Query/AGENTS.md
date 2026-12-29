@@ -753,6 +753,12 @@ Rendering (null/missing/dialect semantics):
   is flagged `ThrowsOnNull` and read strictly (`ReducesPossiblyUnmatchedJoinSideToDefault`'s `readsStrictly`). A flagged output cannot be
   a post-group `Where`/`OrderBy` operand (`TryResolveProjectedAlias`; a throwing group KEY stays usable there), a `Having` side, an ordering aggregate or a nested construction
   member, which decline.
+- **`text.Split(separator)` is an array source** (`MongoArrayOperation.Split`, `$split`), so an index, `First`, `Last`, `Length`, `Contains` and the other array operators
+  read it like a stored array (#280). A part that isn't there is null.
+  - Only one constant or captured separator without `StringSplitOptions`. A captured one that is null or empty fails when the query runs, because .NET doesn't split then.
+  - The number of parts of a null text is null, like its `Length`, or `Length < 3` would match it (`MongoArrayAggregateExpression.CountedText`).
+  - A final `Select` is left to the client, which throws as .NET does (`BelongsOnClientInSelect` with the query). The results of a `GroupBy` are the server's.
+  - The array itself isn't projected for an operator that reads the rows: .NET compares two arrays by reference.
 - **`$toLower`/`$toUpper` are never emitted natively** (ASCII-only): `Where` becomes an anchored case-insensitive regex;
   `Select` projects the raw string and re-applies the mapping client-side. After such a leaf
   (`HasClientCaseMappingProjectionLeaf`) value-reading operators decline. A GroupBy query that would run on driver-LINQ

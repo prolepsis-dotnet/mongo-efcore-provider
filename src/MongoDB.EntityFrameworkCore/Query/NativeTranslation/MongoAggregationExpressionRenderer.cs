@@ -82,8 +82,7 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoCurrentElementExpression => "$$" + (elementVariable ?? "CURRENT"),
             MongoArrayExpression array => RenderArray(array, placeholders, elementVariable),
             MongoArrayItemExpression arrayItem => RenderArrayItem(arrayItem, placeholders, elementVariable),
-            MongoArrayAggregateExpression aggregate
-                => new BsonDocument(aggregate.OperatorName, RenderSoleOperand(aggregate.Array, placeholders, elementVariable)),
+            MongoArrayAggregateExpression aggregate => RenderArrayAggregate(aggregate, placeholders, elementVariable),
             MongoArrayAnyExpression any => RenderArrayAny(any, placeholders, elementVariable),
             MongoConstantExpression or MongoParameterExpression => MongoValueRenderer.RenderValue(node, placeholders),
             // $and short-circuits, so a following $toX never sees a non-number.
@@ -1217,6 +1216,7 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoConstructedDateExpression constructed => constructed.Parts.Any(MayReadMissing),
             MongoConditionalExpression conditional => MayReadMissing(conditional.IfTrue) || MayReadMissing(conditional.IfFalse),
             MongoCoalesceExpression coalesce => MayReadMissing(coalesce.Right),
+            MongoArrayAggregateExpression { CountedText: { } text } => MayReadMissing(text),
             _ => false
         };
 
@@ -1290,7 +1290,7 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoConcatExpression => false,
             // An item the array doesn't have is null, whatever its CLR type.
             MongoArrayItemExpression arrayItem => arrayItem.DefaultValue is null,
-            MongoArrayAggregateExpression aggregate => aggregate.IsNullWhenEmpty,
+            MongoArrayAggregateExpression aggregate => aggregate.IsNullWhenEmpty || aggregate.CountedText is { } text && MayBeNull(text),
             // The looked-up array can be empty.
             MongoArrayReduceExpression { OperatorName: not "$sum" } or MongoMappedArrayReduceExpression { OperatorName: not "$sum" } => true,
             // Only its comparison-operand form is ever null (see RenderComparisonOperand).

@@ -79,6 +79,16 @@ internal sealed partial class MongoExpressionTranslator
                 : null;
         }
 
+        // x.Text.Split(' ').Length
+        if (node is UnaryExpression { NodeType: ExpressionType.ArrayLength, Operand: var parts })
+        {
+            return TryTranslateArray(parts, out var split) && split.SplitText is not null
+                   && new MongoArrayAggregateExpression(MongoArrayAggregateExpression.SizeOperator, split, typeof(int)) is var length
+                   && MongoAggregationExpressionRenderer.CanRender(length)
+                ? length
+                : null;
+        }
+
         var value = TranslateArrayItem(node)
                     ?? (node is MethodCallExpression call
                         ? TranslateArrayAggregate(call) ?? TranslateArrayQuantifier(call) ?? TranslateArrayContains(call) ?? TranslateSequenceEqual(call)
@@ -100,6 +110,8 @@ internal sealed partial class MongoExpressionTranslator
             || !TryTranslateArray(leaf, out var translated)
             || !(translated.Element.IsDefaultSerialized || ReferenceEquals(translated.Element.Serializer, CharAsString))
             || translated.Element.ClrType != elementType
+            // A final Select splits on the client. What reads the rows would take two arrays with the same parts for equal, and .NET doesn't.
+            || translated.SplitText is not null
             || NativeDateTimeKindReadBack.ReferencesKindSensitiveProperty(translated)
             || !MongoAggregationExpressionRenderer.CanRender(translated))
         {
@@ -132,6 +144,7 @@ internal sealed partial class MongoExpressionTranslator
            && (list.Element is { Serializer: not null } or { Construction: not null }
                || entityType is not null && list.Element.Construction is null && list.Element.StructuralType == entityType)
            && list.Element.ClrType == leaf.Type.TryGetEnumerableElementType()
+           && list.SplitText is null
            && MongoAggregationExpressionRenderer.CanRender(list);
 
     private MongoExpression? TranslateArrayItem(Expression node)
@@ -560,8 +573,49 @@ internal sealed partial class MongoExpressionTranslator
             return array is not null;
         }
 
-        array = IsList(node) ? TranslateRootList(node, listElement) : TranslateStoredArray(node);
+        array = IsList(node) ? TranslateRootList(node, listElement) : TranslateSplit(node) ?? TranslateStoredArray(node);
         return array is not null;
+    }
+
+    /// <summary>
+    /// <c>text.Split(separator)</c> as <c>$split</c>, which divides at the same places for one separator that isn't empty. Several separators, a count
+    /// and <see cref="StringSplitOptions"/> decline.
+    /// </summary>
+    private MongoArrayExpression? TranslateSplit(Expression node)
+    {
+        if (!IsSplit(node)
+            || node is not MethodCallExpression { Object: { } receiver, Arguments: [var separator, ConstantExpression { Value: StringSplitOptions.None }] }
+            || TranslateSeparator(separator) is not { } translatedSeparator
+            || TranslateOperand(receiver) is not { } text
+            || !AllFieldsDefaultSerialized(text)
+            || IsCharAsString(text))
+        {
+            return null;
+        }
+
+        return MongoArrayExpression.ForSplit(text, translatedSeparator, ForComputed(typeof(string)));
+    }
+
+    private static bool IsSplit(Expression node)
+        => node is MethodCallExpression { Method.Name: nameof(string.Split) } call && call.Method.DeclaringType == typeof(string);
+
+    // .NET doesn't divide at a separator that is null or empty, where $split fails for an empty one and answers null for null.
+    private static MongoExpression? TranslateSeparator(Expression separator)
+    {
+        separator = Unwrap(separator);
+        if (separator.Type != typeof(char) && separator.Type != typeof(string))
+            return null;
+
+        if (separator is ConstantExpression { Value: var constant })
+            return constant?.ToString() is { Length: > 0 } text ? new MongoConstantExpression(text, forSerialization: null) : null;
+
+        return NativeQueryParameter.TryGetQueryParameterName(separator, out var name)
+            ? new MongoParameterExpression(
+                $"{name}__mongo_separator", forSerialization: null, valueType: typeof(string),
+                runtimeEvaluator: values => values[name]?.ToString() is { Length: > 0 } text
+                    ? text
+                    : throw new InvalidOperationException("'string.Split' can't be translated for a separator that is null or empty."))
+            : null;
     }
 
     private static bool IsSetOperator(MethodCallExpression call)

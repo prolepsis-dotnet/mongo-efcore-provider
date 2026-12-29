@@ -1164,13 +1164,25 @@ internal sealed partial class MongoExpressionTranslator
         return finder.Found;
     }
 
-    private sealed class ClientInSelectFinder(bool orConcatenatesOtherText) : System.Linq.Expressions.ExpressionVisitor
+    /// <summary>
+    /// <see cref="BelongsOnClientInSelect(Expression, bool)"/> for a <c>Select</c> of <paramref name="query"/>. If no operator reads its rows, also for a
+    /// text that is split: .NET throws for a part that isn't there and for a null text, where the server answers null.
+    /// </summary>
+    internal static bool BelongsOnClientInSelect(MongoQueryExpression query, Expression expression, bool orConcatenatesOtherText = false)
+    {
+        var finder = new ClientInSelectFinder(orConcatenatesOtherText, orSplits: query.AllowsComputedLeafBesideDocument);
+        finder.Visit(expression);
+        return finder.Found;
+    }
+
+    private sealed class ClientInSelectFinder(bool orConcatenatesOtherText, bool orSplits = false) : System.Linq.Expressions.ExpressionVisitor
     {
         public bool Found { get; private set; }
 
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
             Found |= TryMatchServerTextToString(node, out var receiver) && !IsIntegerType(receiver.Type)
+                     || orSplits && IsSplit(node)
                      || orConcatenatesOtherText
                      && node.Method.DeclaringType == typeof(string)
                      && node.Method.Name == nameof(string.Concat)

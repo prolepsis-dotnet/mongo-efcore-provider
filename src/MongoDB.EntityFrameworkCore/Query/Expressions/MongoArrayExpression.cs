@@ -113,7 +113,10 @@ internal enum MongoArrayOperation
     /// Not stored: a captured list (<see cref="MongoArrayExpression.Argument"/>, a parameter) or one written in the query
     /// (<see cref="MongoArrayExpression.Items"/>).
     /// </summary>
-    Values
+    Values,
+
+    /// <summary>Not stored: <c>text.Split(separator)</c> of <see cref="MongoArrayExpression.Argument"/> at <see cref="MongoArrayExpression.Separator"/>.</summary>
+    Split
 }
 
 /// <summary>One key of a <see cref="MongoArrayOperation.Sort"/>.</summary>
@@ -168,12 +171,19 @@ internal sealed class MongoArrayExpression : MongoExpression
     /// <summary>The elements of a <see cref="MongoArrayOperation.Values"/> list written in the query.</summary>
     public IReadOnlyList<MongoExpression>? Items { get; private init; }
 
+    /// <summary>The constant or captured text at which a <see cref="MongoArrayOperation.Split"/> divides. Never null or empty.</summary>
+    public MongoExpression? Separator { get; private init; }
+
+    /// <summary>The text whose parts these are, or are taken from, if any. Without a text there are no parts, and their number is null.</summary>
+    public MongoExpression? SplitText
+        => Operation == MongoArrayOperation.Split ? Argument : Source?.SplitText;
+
     /// <summary>The keys of a <see cref="MongoArrayOperation.Sort"/>, the most significant first.</summary>
     public IReadOnlyList<MongoArraySortKey>? SortKeys { get; private init; }
 
     /// <inheritdoc />
     public override IEnumerable<MongoExpression> Children
-        => new MongoExpression?[] { Item, Source, Argument, Second }.Concat(Items ?? []).OfType<MongoExpression>();
+        => new MongoExpression?[] { Item, Source, Argument, Separator, Second }.Concat(Items ?? []).OfType<MongoExpression>();
 
     /// <inheritdoc />
     public override Type Type
@@ -234,6 +244,9 @@ internal sealed class MongoArrayExpression : MongoExpression
 
     public static MongoArrayExpression ForItems(IReadOnlyList<MongoExpression> items, MongoArrayElementInfo element)
         => new(MongoArrayOperation.Values, element, isOrdered: true) { Items = items };
+
+    public static MongoArrayExpression ForSplit(MongoExpression text, MongoExpression separator, MongoArrayElementInfo element)
+        => new(MongoArrayOperation.Split, element, isOrdered: true) { Argument = text, Separator = separator };
 
     /// <summary>This step over other operands.</summary>
     public MongoArrayExpression With(MongoArrayExpression source, MongoExpression? argument = null, MongoArrayExpression? second = null)
