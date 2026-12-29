@@ -516,7 +516,8 @@ internal static class NativeCardinalityBinder
                 && !isPostSetOpAggregate
                 && NativeJoinScopeTranslator.TryRewriteJoined(mongoQ, predicate.Parameters[0], predicate.Body, out var joinedPredicate))
             {
-                if (select.HasPaging && !mongoQ.AreAllJoinsRowCountPreserving()
+                // A condition on the root alone is recorded behind the paging, and stays behind it wherever that goes.
+                if (joinedPredicate.ReadsJoined && select.HasPaging && !mongoQ.AreAllJoinsRowCountPreserving()
                     || !joinedPredicate.Translator.TryTranslate(Expression.Not(joinedPredicate.Body), out var negatedJoined))
                 {
                     return false;
