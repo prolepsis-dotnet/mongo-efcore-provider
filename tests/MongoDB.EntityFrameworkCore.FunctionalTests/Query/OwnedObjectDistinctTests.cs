@@ -346,7 +346,8 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
                 foreach (var grouping in Groupings.Keys)
                 {
                     cases.Add(rows, grouping, MongoQueryProvider.NativeOnly);
-                    if (rows == "union")
+                    // Without a Distinct, the driver could answer what isn't translated.
+                    if (rows is "union" or "concat")
                     {
                         cases.Add(rows, grouping, MongoQueryProvider.Native);
                     }
@@ -565,6 +566,15 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
         Refuses(rows.GroupBy(r => r.Title).Where(g => g.Count() > 1));
         Refuses(rows.GroupBy(r => r.Title));
         Refuses(rows.GroupBy(r => r.Home).Select(g => g.Count()));
+
+        // An element is compared with the others of its group, or a list is a result of its own.
+        var concat = orders.Select(o => new { Title = o.Home.City, o.Home, o.Lines }).Concat(orders.Select(o => new { Title = o.Home.City, o.Home, o.Lines }));
+        Refuses(rows.GroupBy(r => r.Title).Select(g => new { g.Key, N = g.Count(r => r.Home.Zip == g.Max(x => x.Home.Zip)) }));
+        Refuses(rows.GroupBy(r => r.Title).Select(g => g.Select(r => r.Lines.Select(l => l.Sku))));
+        Refuses(concat.GroupBy(r => r.Title).Select(g => new { g.Key, N = g.Count(r => r.Home.Zip == g.Max(x => x.Home.Zip)) }));
+        Refuses(concat.GroupBy(r => r.Title).Select(g => new { g.Key, N = g.Select(r => g.Count(x => x.Home.Zip == r.Home.Zip)).Max() }));
+        Refuses(concat.GroupBy(r => r.Title).Select(g => new { g.Key, Zips = g.Where(r => g.Count(x => x.Home.Zip == r.Home.Zip) > 2).Select(r => r.Home.Zip).ToList() }));
+        Refuses(concat.GroupBy(r => r.Title).Select(g => g.Select(r => r.Lines.Select(l => l.Sku))));
 
         Refuses(db.Customers.Join(rows, c => c.Id, r => r.CustomerId, (c, r) => c));
         Refuses(rows.Select(r => new { r.Title }).Union(orders.Select(o => new { o.Title })));

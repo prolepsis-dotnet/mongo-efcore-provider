@@ -1224,6 +1224,7 @@ Shapers and projections:
       the rows by name in the entity below it, and answers with other values. Joins and `SelectMany` are refused.
     - `GroupBy` groups the documents by the key composed with `s`, and `GroupReader` composes the lambdas that read elements of `g` (`g.Max(r => r.City)`) in the operators over
       the groups. An element selector of `s` in its place gives wrong rows: navigation expansion applies those, so `TranslateGroupBy` ignores one that is still there.
+      What it can't compose is refused in every mode. After a `Concat` of `Select`s, what it composes but the binder declines can still fall back.
     - `A.Select(s).Concat(B.Select(s))` with the same `s` is `A.Concat(B).Select(s)`, and `Union` has a `DistinctBy(s)` in between. Other selectors, `Intersect`
       and `Except` stay as they are written, and decline: `HoldsAnEntity`, `HasArrayProjectionLeaf`.
     - The elements of two `SelectMany`s over the same owned list are combined while the rows are still unwound documents, all of one form: a `MongoConcatOp` among

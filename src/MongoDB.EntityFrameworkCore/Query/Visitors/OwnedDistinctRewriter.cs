@@ -83,11 +83,9 @@ internal sealed partial class OwnedDistinctRewriter(MongoQueryCompilationContext
 
         if (TryRewriteGroups(node.Arguments[0]) is var (groups, element))
         {
-            // Groups that are the result, or that are read in another way, stay as they are written.
+            // The driver gives wrong rows for some of what can't be composed.
             return TryApplyToGroups(node, groups, element)
-                   ?? (HasDistinct(node.Arguments[0])
-                       ? throw Refuse($"'{node.Method.Name}' can't be applied to groups of whole owned objects after a 'Distinct'.")
-                       : node);
+                   ?? throw Refuse($"'{node.Method.Name}' can't be applied to these groups of rows with whole owned objects.");
         }
 
         if (TryRewrite(node.Arguments[0]) is not var (rows, values))

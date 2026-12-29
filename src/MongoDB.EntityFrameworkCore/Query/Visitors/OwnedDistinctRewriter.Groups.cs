@@ -125,9 +125,12 @@ internal sealed partial class OwnedDistinctRewriter
     private sealed class GroupReader(OwnedDistinctRewriter rewriter, ParameterExpression rows, ParameterExpression group, LambdaExpression element)
         : ExpressionVisitor
     {
+        private bool _inElementLambda;
+
         public ParameterExpression Group => group;
 
-        // The group is read as a whole.
+        // The group is read as a whole, or for each of its elements (`g.Where(r => g.Count(x => x.City == r.City) > 1)`): both lambdas would get the one
+        // parameter of the selector.
         public bool Failed { get; private set; }
 
         protected override Expression VisitParameter(ParameterExpression node)
@@ -183,6 +186,7 @@ internal sealed partial class OwnedDistinctRewriter
         {
             if (node == rows)
             {
+                Failed |= _inElementLambda;
                 return (group, element);
             }
 
@@ -194,7 +198,7 @@ internal sealed partial class OwnedDistinctRewriter
             var name = call.Method.Name;
             if (name == nameof(Queryable.Select) && Lambda(call) is { Parameters.Count: 1 } select)
             {
-                return (source, Compose((LambdaExpression)Visit(select), selector));
+                return (source, ComposeElement(select, selector));
             }
 
             if (ElementOperators.Contains(name) && call.Arguments.Count == 2 && Lambda(call) is { Parameters.Count: 1 })
@@ -217,8 +221,27 @@ internal sealed partial class OwnedDistinctRewriter
         {
             var types = call.Method.GetGenericArguments();
             types[0] = selector.Parameters[0].Type;
-            var lambda = Compose((LambdaExpression)Visit(Lambda(call)!), selector);
+            var lambda = ComposeElement(Lambda(call)!, selector);
             return Expression.Call(call.Method.GetGenericMethodDefinition().MakeGenericMethod(types), source, Quoted(call, lambda));
+        }
+
+        private LambdaExpression ComposeElement(LambdaExpression lambda, LambdaExpression selector)
+        {
+            var outer = _inElementLambda;
+            _inElementLambda = true;
+            var visited = (LambdaExpression)Visit(lambda);
+            _inElementLambda = outer;
+            if (Failed)
+            {
+                // What is made of it is dropped.
+                return Expression.Lambda(Expression.Default(lambda.ReturnType), selector.Parameters);
+            }
+
+            var composed = Compose(visited, selector);
+
+            // A list that is the whole result becomes a query over the stored one, which the types of the operators around it don't allow.
+            Failed |= composed.ReturnType != lambda.ReturnType;
+            return composed;
         }
 
         private static Expression Quoted(MethodCallExpression call, LambdaExpression lambda)
