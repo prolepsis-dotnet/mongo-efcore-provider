@@ -93,10 +93,13 @@ internal static class NativeAggregateReadBack
     /// <summary>
     /// Whether a non-nullable <c>Min</c>/<c>Max</c> over the computed, possibly null <paramref name="operand"/> can be answered by throwing
     /// when any row is null. Not when an operator may absorb the null into a value, and not for a reference that isn't there, which the
-    /// reduction skips.
+    /// reduction skips. Not for a <see cref="bool"/> either, whose null is read as <see langword="false"/> (<see cref="ReadWrappedValue"/>).
     /// </summary>
     internal static bool CanThrowOnAnyNull(MongoSelectDefinition select, MongoExpression operand, Type resultType)
     {
+        if (resultType == typeof(bool))
+            return false;
+
         if (operand is MongoElementRefExpression { Path: var alias } reference
             && select.Projection.FirstOrDefault(p => p.Alias == alias) is { } projection)
         {

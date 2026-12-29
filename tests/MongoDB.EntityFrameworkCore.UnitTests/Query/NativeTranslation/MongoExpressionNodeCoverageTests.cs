@@ -333,6 +333,7 @@ public class MongoExpressionNodeCoverageTests
     [
         // The shape of the array's elements; the selector that makes them is the array's Argument.
         "MongoArrayExpression.Element", "MongoArrayItemExpression.Value", "MongoCurrentElementExpression.Element",
+        "MongoArrayReduceExpression.Element",
         // The $lookup stage that the array comes from.
         "MongoSizeExpression.CountSource",
         // The LINQ form.
