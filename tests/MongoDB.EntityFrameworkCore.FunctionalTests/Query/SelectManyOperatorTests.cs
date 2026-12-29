@@ -608,7 +608,13 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
     [Theory]
     [MemberData(nameof(UnwoundArrayNames))]
     public void Reads_the_unwound_array_again(string name)
-        => AssertSameRows(UnwoundArrays[name], rows => rows.Order(StringComparer.Ordinal));
+    {
+        Assert.SkipUnless(
+            database.TestServer.SupportsSortArray || name is not ("GroupBy_list" or "GroupBy_list_of_any" or "Array_first_by_order"),
+            "Sorting the elements needs $sortArray (server 5.2+).");
+
+        AssertSameRows(UnwoundArrays[name], rows => rows.Order(StringComparer.Ordinal));
+    }
 
     [Theory]
     [MemberData(nameof(SortedByUnwoundArrayNames))]
