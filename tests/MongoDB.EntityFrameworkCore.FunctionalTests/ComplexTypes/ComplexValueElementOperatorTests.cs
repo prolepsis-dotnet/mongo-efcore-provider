@@ -20,15 +20,13 @@ using static MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes.Compositio
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 
 /// <summary>
-/// <c>ElementAt</c>, <c>ElementAtOrDefault</c> and <c>DefaultIfEmpty</c> read no projected VALUE, but after a projected whole
-/// complex value they stay refused with the whole-value message (documented as not supported): none of them has a
-/// translation even for a scalar projection. Never wrong rows.
+/// <c>ElementAt</c>, <c>ElementAtOrDefault</c> and <c>DefaultIfEmpty</c> read no projected VALUE. After a projected whole complex value the first two
+/// return it, and <c>DefaultIfEmpty</c> stays refused with the whole-value message (documented as not supported): it has no translation even for a
+/// scalar projection. Never wrong rows.
 /// </summary>
 [XUnitCollection("QueryTests")]
 public class ComplexValueElementOperatorTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
-    private const string Refusal = "A projected whole complex value cannot be the operand of '";
-
     private Func<MongoQueryProvider, List<string>> Run(Func<Composition.ShopContext, IEnumerable<string>> query,
         [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
@@ -41,25 +39,36 @@ public class ComplexValueElementOperatorTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void ElementAt_ElementAtOrDefault_and_DefaultIfEmpty_after_a_whole_complex_value_are_refused_in_every_mode()
+    public void ElementAt_and_ElementAtOrDefault_return_a_whole_complex_value()
+        => Native(
+            Run(db =>
+            {
+                var billing = db.Clients.OrderBy(c => c.Name).Select(c => c.Billing);
+                return
+                [
+                    Composition.Fmt(billing.ElementAt(1)),
+                    Composition.Fmt(billing.ElementAtOrDefault(2)!),
+                    billing.ElementAtOrDefault(9) is null ? "<null>" : "a row",
+                    billing.ElementAtOrDefault(-1) is null ? "<null>" : "a row"
+                ];
+            }),
+            "Rome/3/-/2", "Oslo/1/-/3", "<null>", "<null>");
+
+    [Fact]
+    public void DefaultIfEmpty_after_a_whole_complex_value_is_refused_in_every_mode()
     {
-        foreach (var op in new[] { "ElementAt", "ElementAtOrDefault", "DefaultIfEmpty" })
-        {
-            var outcome = Throws<NotSupportedException>(Refusal + op + "'");
 #if EF8 || EF9
-            // EF8/EF9 reject DefaultIfEmpty over this projection before the provider sees it (EF's own message).
-            if (op == "DefaultIfEmpty")
-            {
-                outcome = Throws<InvalidOperationException>("could not be translated");
-            }
+        // EF8/EF9 reject DefaultIfEmpty over this projection before the provider sees it (EF's own message).
+        var outcome = Throws<InvalidOperationException>("could not be translated");
+#else
+        var outcome = Throws<NotSupportedException>("A projected whole complex value cannot be the operand of 'DefaultIfEmpty'");
 #endif
-            var run = Run(db => op switch
-            {
-                "ElementAt" => [Composition.Fmt(db.Clients.OrderBy(c => c.Name).Select(c => c.Billing).ElementAt(1))],
-                "ElementAtOrDefault" => [db.Clients.OrderBy(c => c.Name).Select(c => c.Billing).ElementAtOrDefault(1) is { } a ? Composition.Fmt(a) : "<null>"],
-                _ => [.. db.Clients.Where(c => c.Name == "none").Select(c => c.Billing).DefaultIfEmpty().ToList().Select(a => a is null ? "<null>" : Composition.Fmt(a))]
-            }, "ElementOps" + op);
-            Fails(run, outcome);
-        }
+        Fails(
+            Run(db =>
+            [
+                .. db.Clients.Where(c => c.Name == "none").Select(c => c.Billing).DefaultIfEmpty().ToList()
+                    .Select(a => a is null ? "<null>" : Composition.Fmt(a))
+            ]),
+            outcome);
     }
 }

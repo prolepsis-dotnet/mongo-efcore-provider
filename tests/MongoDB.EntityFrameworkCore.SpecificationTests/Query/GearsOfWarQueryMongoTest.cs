@@ -5414,20 +5414,32 @@ Gears.{ "$sort" : { "_id.Nickname" : 1 } }, { "$limit" : 1 }, { "$project" : { "
 
     public override async Task ElementAt_basic_with_OrderBy(bool async)
     {
-        // Fails: ElementAt/indexer call not translated EF-X520
-        await SpecFails.TranslationFailedAsync(() => base.ElementAt_basic_with_OrderBy(async));
+        await base.ElementAt_basic_with_OrderBy(async);
+
+        AssertMql(
+            """
+Gears.{ "$sort" : { "FullName" : 1 } }, { "$skip" : 0 }, { "$limit" : 1 }
+""");
     }
 
     public override async Task ElementAtOrDefault_basic_with_OrderBy(bool async)
     {
-        // Fails: ElementAt/indexer call not translated EF-X520
-        await SpecFails.TranslationFailedAsync(() => base.ElementAtOrDefault_basic_with_OrderBy(async));
+        await base.ElementAtOrDefault_basic_with_OrderBy(async);
+
+        AssertMql(
+            """
+Gears.{ "$sort" : { "FullName" : 1 } }, { "$skip" : 1 }, { "$limit" : 1 }
+""");
     }
 
     public override async Task ElementAtOrDefault_basic_with_OrderBy_parameter(bool async)
     {
-        // Fails: ElementAt/indexer call not translated EF-X520
-        await SpecFails.TranslationFailedAsync(() => base.ElementAtOrDefault_basic_with_OrderBy_parameter(async));
+        await base.ElementAtOrDefault_basic_with_OrderBy_parameter(async);
+
+        AssertMql(
+            """
+Gears.{ "$sort" : { "FullName" : 1 } }, { "$skip" : 2 }, { "$limit" : 1 }
+""");
     }
 
     public override async Task Where_subquery_with_ElementAtOrDefault_equality_to_null_with_composite_key(bool async)

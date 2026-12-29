@@ -428,7 +428,7 @@ Scope, joins, grouping:
         under `TrackAll` is coherent. The scalars such a selector reads from the element (`new { m, m.Method }`, `m.Method + m.Describe()`) are read from that same
         instance, where a relational, Cosmos or InMemory provider reads each one as a stored value and only the entity as the tracked instance (per leaf, not
         per selector): a known divergence, not a rule, so no test pins the value of such a scalar.
-    - **`ElementAtOrDefault` of a negative index selects nothing** where `ElementAt` and `Skip` throw: the `$skip` stage carries a marker
+    - **`ElementAtOrDefault` of a negative index selects nothing**, here and at the end of a query (`MongoSkipOp.NegativeIsEmpty`), where `ElementAt` and `Skip` throw: the `$skip` stage carries a marker
       (`LookupExpression.ElementSkipNegativeIsEmpty`) that `MongoPipelineFactory.NormalizePagingStages` turns into an always-false `$match` and strips; it is part of
       lookup identity, so the two never share an alias.
     - **`let c = <single-result subquery>` plus `c.Member` reads** is rewritten before nav-expansion (`LetSingleResultMemberRewriter`, EF11) to one
@@ -825,10 +825,11 @@ Rendering (null/missing/dialect semantics):
   reads a whole complex value anywhere throws `NotSupportedException` ("... cannot be the operand of '<Op>' ...") in every
   mode (`ThrowIfComplexValueOperand` in `VisitMethodCall`): Distinct (incl. `Distinct().Count()`), Union,
   Concat, Intersect, Except, Contains, Cast, Select/Where/OrderBy written after a paging operator, Min/Max/Sum/Average
-  without a selector, Join, ElementAt, ElementAtOrDefault, DefaultIfEmpty, etc. Only `IsProjectedValueFreeOperator`
-  passes: Take, Skip, predicate-less First/Single/Last(OrDefault), Count, LongCount, Any. ElementAt/ElementAtOrDefault/
-  DefaultIfEmpty read no value but stay refused: none has a native translation even for a scalar projection, and the
-  fallback cannot read a complex value (EF8/EF9 reject DefaultIfEmpty first with EF's own message;
+  without a selector, Join, DefaultIfEmpty, etc. Only `IsProjectedValueFreeOperator`
+  passes: Take, Skip, predicate-less First/Single/Last(OrDefault), Count, LongCount, Any, and so ElementAt(OrDefault), which the
+  preprocessor rewrites to `Skip(index).First(OrDefault)` (`RewriteElementAt`, before navigation expansion). DefaultIfEmpty reads no
+  value but stays refused: it has no native translation even for a scalar projection, and the
+  fallback cannot read a complex value (EF8/EF9 reject it first with EF's own message;
   `ComplexValueElementOperatorTests`). EF folds Where/OrderBy/All/Min/Max(selector) written directly after
   the Select onto the source, so those never see the projection (native, correct). The flag
   (`HasComplexValueShaperLeaf`) is set by ONE predicate (`RecordComplexValueShaperLeaf`) on the result of every

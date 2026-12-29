@@ -573,7 +573,16 @@ internal sealed class MongoPipelineFactory
     private static BsonDocument RenderSkip(
         MongoSkipStage stage,
         PlaceholderTable placeholders)
-        => new BsonDocument("$skip", MongoValueRenderer.RenderValue(stage.Offset, placeholders));
+        => RenderSkip(stage.Offset, stage.NegativeIsEmpty, placeholders);
+
+    private static BsonDocument RenderSkip(MongoExpression count, bool negativeIsEmpty, PlaceholderTable placeholders)
+    {
+        var skip = new BsonDocument("$skip", MongoValueRenderer.RenderValue(count, placeholders));
+        if (negativeIsEmpty)
+            skip.Add(NegativeSkipIsEmptyMarker, true);
+
+        return skip;
+    }
 
     private static BsonDocument RenderLimit(
         MongoLimitStage stage,
@@ -641,13 +650,7 @@ internal sealed class MongoPipelineFactory
         }
 
         if (lookup.ElementSkip is { } skip)
-        {
-            var skipStage = new BsonDocument("$skip", MongoValueRenderer.RenderValue(skip, placeholders));
-            if (lookup.ElementSkipNegativeIsEmpty)
-                skipStage.Add(NegativeSkipIsEmptyMarker, true);
-
-            stages.Add(skipStage);
-        }
+            stages.Add(RenderSkip(skip, lookup.ElementSkipNegativeIsEmpty, placeholders));
 
         if (lookup.ElementLimit is { } limit)
             stages.Add(new BsonDocument("$limit", MongoValueRenderer.RenderValue(limit, placeholders)));

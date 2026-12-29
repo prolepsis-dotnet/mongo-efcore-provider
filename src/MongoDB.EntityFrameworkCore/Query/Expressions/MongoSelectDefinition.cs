@@ -244,6 +244,22 @@ internal sealed class MongoSelectDefinition
 
     public void AppendSkip(MongoExpression count) => ActiveOps.Add(new MongoSkipOp(count));
 
+    /// <summary>
+    /// Makes the skip that was recorded last select nothing for a negative count, as an <c>ElementAtOrDefault</c> index does. Does nothing if the last
+    /// operator isn't a skip: its count was refused.
+    /// </summary>
+    internal void MarkLastSkipNegativeIsEmpty()
+    {
+        if (PendingGroupOps is [.., PendingGroupPaging { Op: MongoSkipOp pending }])
+        {
+            PendingGroupOps[^1] = new PendingGroupPaging(pending with { NegativeIsEmpty = true });
+        }
+        else if (ActiveOps is [.., MongoSkipOp skip] ops)
+        {
+            ops[^1] = skip with { NegativeIsEmpty = true };
+        }
+    }
+
     public void AppendLimit(MongoExpression count) => ActiveOps.Add(new MongoLimitOp(count));
 
     /// <summary>

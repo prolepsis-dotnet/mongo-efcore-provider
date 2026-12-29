@@ -29,8 +29,11 @@ internal sealed record MongoMatchOp(MongoExpression Predicate) : MongoSelectOp;
 /// <summary>A <c>$sort</c> over one or more orderings.</summary>
 internal sealed record MongoSortOp(IReadOnlyList<MongoOrdering> Orderings) : MongoSelectOp;
 
-/// <summary>A <c>$skip</c> offset.</summary>
-internal sealed record MongoSkipOp(MongoExpression Count) : MongoSelectOp;
+/// <summary>
+/// A <c>$skip</c> offset. A negative one throws, unless <paramref name="NegativeIsEmpty"/>: then it selects nothing, as an
+/// <c>ElementAtOrDefault</c> index does.
+/// </summary>
+internal sealed record MongoSkipOp(MongoExpression Count, bool NegativeIsEmpty = false) : MongoSelectOp;
 
 /// <summary>A <c>$limit</c> cap.</summary>
 internal sealed record MongoLimitOp(MongoExpression Count) : MongoSelectOp;
