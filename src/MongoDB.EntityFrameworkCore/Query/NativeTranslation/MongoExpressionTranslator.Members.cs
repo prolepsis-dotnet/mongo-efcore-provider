@@ -72,7 +72,7 @@ internal sealed partial class MongoExpressionTranslator
         // A bare-scalar Distinct's parameter (`Select(o => o.Country).Distinct().OrderBy(x => x.IndexOf(term))`)
         // resolves by identity to the sole field-backed key part; a computed sole key declines.
         if (SelfParam is not null && ReferenceEquals(node, SelfParam)
-            && DistinctAliasScope is { Accumulators.Count: 0, Key: [{ FieldRef: MongoFieldExpression soleField } soleKeyPart] }
+            && DistinctAliasScope is { Accumulators.Count: 0, HasConstructedRows: false, Key: [{ FieldRef: MongoFieldExpression soleField } soleKeyPart] }
             && IsBareScalarKeyParameter(soleField, node))
         {
             property = soleField.Property;
@@ -144,6 +144,9 @@ internal sealed partial class MongoExpressionTranslator
         // decline, not fall through to a same-named entity property.
         if (!isOuter && DistinctAliasScope is { } distinctScope)
         {
+            if (distinctScope.HasConstructedRows)
+                return false;
+
             memberName = KeyPartName(distinctScope, param.Type, memberName);
             foreach (var part in distinctScope.Key)
             {
@@ -482,7 +485,7 @@ internal sealed partial class MongoExpressionTranslator
         // is that key's alias. With accumulators in scope it would be ambiguous between key and aggregate, so it
         // declines; the type check keeps a one-member wrapper projection from binding to the scalar alias.
         if (SelfParam is not null && ReferenceEquals(node, SelfParam)
-            && DistinctAliasScope is { Accumulators.Count: 0, Key: [{ FieldRef: not MongoFieldExpression } computedKeyPart] }
+            && DistinctAliasScope is { Accumulators.Count: 0, HasConstructedRows: false, Key: [{ FieldRef: not MongoFieldExpression } computedKeyPart] }
             && IsBareScalarKeyParameter(computedKeyPart.FieldRef, node))
         {
             // Carry ThrowsOnNull so a null-propagated non-nullable key (`e.Label.Length`) keeps its null guard and the
@@ -493,7 +496,7 @@ internal sealed partial class MongoExpressionTranslator
             return true;
         }
 
-        if (DistinctAliasScope is not { } scope || node is not MemberExpression { Expression: ParameterExpression } me)
+        if (DistinctAliasScope is not { HasConstructedRows: false } scope || node is not MemberExpression { Expression: ParameterExpression } me)
             return false;
 
         var keyPartName = KeyPartName(scope, me.Expression!.Type, me.Member.Name);

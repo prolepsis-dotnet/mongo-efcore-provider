@@ -1211,7 +1211,7 @@ internal static partial class NativeGroupByBinder
     /// <c>Distinct(projection)</c>: converts the terminal <c>Select</c>'s projection into a key-only grouping plus a flatten reading each value back from <c>_id</c>.
     /// <see langword="false"/> without a native projection.
     /// </summary>
-    internal static bool TryBindDistinctFromProjection(MongoQueryExpression mongoQ)
+    internal static bool TryBindDistinctFromProjection(MongoQueryExpression mongoQ, Expression shaper)
     {
         var select = mongoQ.Select;
         if (select is { IsKeyedGroupOutput: true, Cardinality: null })
@@ -1283,7 +1283,11 @@ internal static partial class NativeGroupByBinder
         }
 
         select.ClearProjections();
-        select.Grouping = new MongoGrouping(keyParts, []);
+        select.Grouping = new MongoGrouping(keyParts, [])
+        {
+            HasConstructedRows = shaper.RemoveConvert() is NewExpression { Members: null, Arguments.Count: > 0 } construction
+                                 && !typeof(System.Runtime.CompilerServices.ITuple).IsAssignableFrom(construction.Type)
+        };
         // IsDistinct (not IsGroupBy) so the post-group guards keyed on IsGroupBy || IsDistinct apply, while Distinct+Join stays a graceful fallback (GroupBy+Join
         // hard-declines: driver-LINQ returns empty joins). See MongoSelectDefinition.IsDistinct and TranslateJoinCore.
         select.IsDistinct = true;
@@ -1362,6 +1366,8 @@ internal static partial class NativeGroupByBinder
         [NotNullWhen(true)] out MongoExpression? result)
     {
         result = null;
+        if (grouping.HasConstructedRows)
+            return false;
 
         // A bare-scalar Distinct's OrderBy selector is the identity (OrderBy(c => c)), matching its sole key part.
         if (ReferenceEquals(keySelectorBody, selfParam) && grouping.Key is [var soleKeyPart])
@@ -1401,7 +1407,7 @@ internal static partial class NativeGroupByBinder
         MongoQueryExpression mongoQ, MongoAggregateOperator op, LambdaExpression? selector, Type resultType)
     {
         var select = mongoQ.Select;
-        if (select.Grouping is not { Accumulators.Count: 0, Key.Count: 1 } grouping || select.Cardinality != null)
+        if (select.Grouping is not { Accumulators.Count: 0, Key.Count: 1, HasConstructedRows: false } grouping || select.Cardinality != null)
             return false;
 
         if (op is not (MongoAggregateOperator.Sum or MongoAggregateOperator.Min or MongoAggregateOperator.Max
