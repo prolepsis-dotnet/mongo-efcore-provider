@@ -139,6 +139,17 @@ public class MongoRelationshipDiscoveryConvention : RelationshipDiscoveryConvent
         bool? shouldBeOwned = null,
         bool shouldCreate = true)
     {
+        // HasOne to a type that is embedded in more than one place takes the ownership away but leaves the type owned (#427). Discovering
+        // that navigation again would crash in EF Core. Leave it as it is: registering the type as an entity type later repairs the
+        // model, and MongoModelValidator says to do that if nothing does.
+        if (entityTypeBuilder.Metadata.FindNavigation(navigationMemberInfo)?.TargetEntityType is { } existingTarget
+            && existingTarget.IsOwned()
+            && existingTarget.HasSharedClrType
+            && existingTarget.FindOwnership() == null)
+        {
+            return null;
+        }
+
         // A type that holds a collection of its would-be owner cannot be embedded in it: the collection makes the type the
         // principal of a one-to-many relationship, so the two are related documents, not parent and embedded child (#65). A navigation
         // between types of one hierarchy is not that: the target is the owner's base or derived type.

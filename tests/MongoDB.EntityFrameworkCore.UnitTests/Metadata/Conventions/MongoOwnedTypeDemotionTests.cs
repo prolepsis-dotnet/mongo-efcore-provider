@@ -481,6 +481,176 @@ public static class MongoOwnedTypeDemotionTests
         public OrderFeaturedBlog Featured { get; set; }
     }
 
+    // ---- A relationship to a type that was already embedded in more than one place (#427) ----
+
+    public static TheoryData<string, string> Relationships_to_a_type_embedded_twice => new()
+    {
+        { "HasOne", "TwiceHolder.Main" },
+        { "HasOne, then another entity type", "TwiceHolder.Main" },
+        { "HasOne after another entity type", "TwiceHolder.Main" },
+        { "HasOne with a one-to-one foreign key", "TwiceHolder.Main" },
+        { "HasOne and OwnsMany", "TwiceHolder.Main" },
+        { "HasOne for one of two references", "TwoReferences.First" },
+        { "HasOne to a type embedded in another entity type", "OneReference.Main" },
+        { "HasMany with WithMany", "TwiceHolder.Items" },
+        { "ForeignKey attribute", "AttributeReference.Main" }
+    };
+
+    [Theory]
+    [MemberData(nameof(Relationships_to_a_type_embedded_twice))]
+    public static void Relationship_to_a_type_embedded_twice_says_to_register_the_type_first(string shape, string navigation)
+    {
+        // EF Core names a type that is embedded twice after its owner and navigation (TwiceHolder.Main#TwiceItem), and HasOne finds that
+        // named type instead of making TwiceItem an entity type.
+        using var db = new ModelDbContext(mb =>
+        {
+            switch (shape)
+            {
+                case "HasOne":
+                    mb.Entity<TwiceHolder>().HasOne(h => h.Main).WithMany();
+                    break;
+                case "HasOne, then another entity type":
+                    // This was a NullReferenceException.
+                    mb.Entity<TwiceHolder>().HasOne(h => h.Main).WithMany();
+                    mb.Entity<TwiceNote>();
+                    break;
+                case "HasOne after another entity type":
+                    mb.Entity<TwiceNote>();
+                    mb.Entity<TwiceHolder>().HasOne(h => h.Main).WithMany();
+                    break;
+                case "HasOne with a one-to-one foreign key":
+                    mb.Entity<TwiceHolder>().HasOne(h => h.Main).WithOne().HasForeignKey<TwiceHolder>("MainKey");
+                    break;
+                case "HasOne and OwnsMany":
+                    mb.Entity<TwiceHolder>().OwnsMany(h => h.Items);
+                    mb.Entity<TwiceHolder>().HasOne(h => h.Main).WithMany();
+                    break;
+                case "HasOne for one of two references":
+                    mb.Entity<TwoReferences>().HasOne(h => h.First).WithMany();
+                    break;
+                case "HasOne to a type embedded in another entity type":
+                    mb.Entity<TwiceHolder>();
+                    mb.Entity<OneReference>().HasOne(h => h.Main).WithMany();
+                    break;
+                case "HasMany with WithMany":
+                    mb.Entity<TwiceHolder>().HasMany(h => h.Items).WithMany();
+                    break;
+                case "ForeignKey attribute":
+                    mb.Entity<AttributeReference>();
+                    mb.Entity<TwiceNote>();
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(shape));
+            }
+        });
+
+        var message = Assert.Throws<InvalidOperationException>(() => db.Model).Message;
+        Assert.Contains($"'{navigation}'", message);
+        Assert.Contains("call 'modelBuilder.Entity<TwiceItem>()' before", message);
+    }
+
+    [Fact]
+    public static void Type_embedded_twice_can_still_be_registered_after_the_relationship_and_another_entity_type()
+    {
+        using var db = new ModelDbContext(mb =>
+        {
+            mb.Entity<TwiceHolder>().HasOne(h => h.Main).WithMany();
+            mb.Entity<TwiceNote>();
+            mb.Entity<TwiceItem>();
+        });
+
+        var item = db.Model.FindEntityType(typeof(TwiceItem))!;
+        Assert.True(item.IsDocumentRoot());
+        var holder = db.Model.FindEntityType(typeof(TwiceHolder))!;
+        Assert.Same(item, holder.FindNavigation(nameof(TwiceHolder.Main))!.TargetEntityType);
+        Assert.Same(item, holder.FindNavigation(nameof(TwiceHolder.Items))!.TargetEntityType);
+        Assert.True(db.Model.FindEntityType(typeof(TwiceNote))!.IsDocumentRoot());
+    }
+
+    [Fact]
+    public static void Type_registered_before_the_relationship_keeps_the_configuration_of_the_relationship()
+    {
+        // What the message of the refusal says to do.
+        using var db = new ModelDbContext(mb =>
+        {
+            mb.Entity<TwiceItem>();
+            mb.Entity<TwiceHolder>().HasOne(h => h.Main).WithMany().HasForeignKey("MainKey").OnDelete(DeleteBehavior.Restrict);
+            mb.Entity<TwiceNote>();
+        });
+
+        var foreignKey = db.Model.FindEntityType(typeof(TwiceHolder))!.FindNavigation(nameof(TwiceHolder.Main))!.ForeignKey;
+        Assert.True(foreignKey.PrincipalEntityType.IsDocumentRoot());
+        Assert.Equal("MainKey", Assert.Single(foreignKey.Properties).Name);
+        Assert.Equal(DeleteBehavior.Restrict, foreignKey.DeleteBehavior);
+    }
+
+    [Fact]
+    public static void Type_with_a_DbSet_keeps_the_configuration_of_the_relationship()
+    {
+        using var db = new TwiceSetsDbContext();
+
+        var foreignKey = db.Model.FindEntityType(typeof(TwiceHolder))!.FindNavigation(nameof(TwiceHolder.Main))!.ForeignKey;
+        Assert.True(foreignKey.PrincipalEntityType.IsDocumentRoot());
+        Assert.Equal("MainKey", Assert.Single(foreignKey.Properties).Name);
+    }
+
+    class TwiceSetsDbContext : DbContext
+    {
+        public DbSet<TwiceHolder> Holders { get; set; }
+        public DbSet<TwiceItem> Items { get; set; }
+
+        protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+            => optionsBuilder
+                .UseMongoDB("mongodb://localhost:27017", "UnitTests")
+                .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+            => modelBuilder.Entity<TwiceHolder>().HasOne(h => h.Main).WithMany().HasForeignKey("MainKey");
+    }
+
+    class AttributeReference
+    {
+        public string Id { get; set; }
+        public string MainId { get; set; }
+
+        [ForeignKey(nameof(MainId))]
+        public TwiceItem Main { get; set; }
+
+        public List<TwiceItem> Items { get; set; }
+        public List<TwiceNote> Notes { get; set; }
+    }
+
+    class TwiceHolder
+    {
+        public string Id { get; set; }
+        public List<TwiceItem> Items { get; set; }
+        public List<TwiceNote> Notes { get; set; }
+        public TwiceItem Main { get; set; }
+    }
+
+    class TwiceItem
+    {
+        public string Id { get; set; }
+    }
+
+    class TwiceNote
+    {
+        public string Id { get; set; }
+    }
+
+    class TwoReferences
+    {
+        public string Id { get; set; }
+        public TwiceItem First { get; set; }
+        public TwiceItem Second { get; set; }
+    }
+
+    class OneReference
+    {
+        public string Id { get; set; }
+        public TwiceItem Main { get; set; }
+    }
+
     sealed class ModelDbContext(Action<ModelBuilder> configure) : DbContext
     {
         protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
