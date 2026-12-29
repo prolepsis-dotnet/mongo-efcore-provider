@@ -143,8 +143,25 @@ internal sealed partial class MongoQueryLanguageRenderer
                 $"Unsupported comparison operator '{binary.Operator}'.")
         };
 
+        // A parameter that is null in one execution is dealt with there (MongoPipelineFactory).
+        if (binary.Right is MongoConstantExpression { Value: null })
+            op = StrictOperator(op) ?? op;
+
         return new BsonDocument(elementName, new BsonDocument(op, value));
     }
+
+    /// <summary>
+    /// The operator to compare with null instead of <paramref name="name"/>, or <see langword="null"/> if that is right as it is.
+    /// <c>{ N: { $lte: null } }</c> matches null and missing values, but in C# no value is less than, or equal to, null in an ordering
+    /// comparison (#299). <c>{ N: { $lt: null } }</c> matches nothing, and its negation everything.
+    /// </summary>
+    internal static string? StrictOperator(string name)
+        => name switch
+        {
+            "$lte" => "$lt",
+            "$gte" => "$gt",
+            _ => null
+        };
 
     /// <summary>
     /// <c>{ path: { $eq: value } }</c>. Every query-dialect equality uses this form, never the bare

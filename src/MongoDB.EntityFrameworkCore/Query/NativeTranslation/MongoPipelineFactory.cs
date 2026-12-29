@@ -999,12 +999,47 @@ internal sealed class MongoPipelineFactory
         {
             var element = doc.GetElement(i);
             var newValue = SubstituteValue(element.Value, parameterValues);
-            if (!ReferenceEquals(newValue, element.Value))
+            if (ReferenceEquals(newValue, element.Value))
+                continue;
+
+            if (MongoQueryLanguageRenderer.StrictOperator(element.Name) is { } strict && IsNullParameter(element.Value, parameterValues))
+            {
+                doc.RemoveAt(i--);
+                doc[strict] = newValue;
+            }
+            else
+            {
                 doc[i] = newValue;
+            }
         }
 
         return doc;
     }
+
+    /// <summary>Whether <paramref name="sentinel"/> stands for a parameter whose value is null in this execution.</summary>
+    /// <remarks>
+    /// The .NET value, and not what it is stored as. A range that is to match null has <see cref="BsonNull"/> as its ends
+    /// (<c>x.Sent == sent</c> over a <see cref="DateTimeOffset"/>), and a converter can store a value as null.
+    /// </remarks>
+    private bool IsNullParameter(BsonValue sentinel, IReadOnlyDictionary<string, object?> parameterValues)
+    {
+        if (!PlaceholderTable.TryGetPlaceholderIndex(sentinel, out var index))
+            return false;
+
+        var entry = _placeholders.Entries[index];
+        var value = parameterValues[entry.Name];
+        return (entry.ArrayElementIndex is { } elementIndex ? ElementOf(value, elementIndex, entry.Name, index) : value) is null;
+    }
+
+    private static object? ElementOf(object? value, int elementIndex, string name, int index)
+        => value switch
+        {
+            System.Collections.IList list => list[elementIndex],
+            System.Runtime.CompilerServices.ITuple tuple => tuple[elementIndex],
+            _ => throw new InvalidOperationException(
+                $"MongoPipelineFactory.Build: parameter '{name}' (placeholder index {index}) "
+                + $"was expected to be an array/list or tuple but was '{value?.GetType().Name ?? "null"}'.")
+        };
 
     private BsonValue SubstituteValue(
         BsonValue value,
@@ -1105,16 +1140,7 @@ internal sealed class MongoPipelineFactory
         // or an element of a funcletized Tuple (MongoExpressionTranslator.TryDecomposeTupleOperand): the value is
         // the whole list/tuple, so extract the element per execution.
         if (arrayElementIndex is int elementIndex)
-        {
-            rawValue = rawValue switch
-            {
-                System.Collections.IList list => list[elementIndex],
-                System.Runtime.CompilerServices.ITuple tuple => tuple[elementIndex],
-                _ => throw new InvalidOperationException(
-                    $"MongoPipelineFactory.Build: parameter '{name}' (placeholder index {index}) "
-                    + $"was expected to be an array/list or tuple but was '{rawValue?.GetType().Name ?? "null"}'.")
-            };
-        }
+            rawValue = ElementOf(rawValue, elementIndex, name, index);
 
         // Parameterized string.Compare/CompareTo: the operators depend on whether the value is null.
         if (stringComparison is { } relation)
