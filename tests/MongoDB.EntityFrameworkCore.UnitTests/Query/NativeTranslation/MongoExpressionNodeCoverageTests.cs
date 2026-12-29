@@ -1063,10 +1063,11 @@ public class MongoExpressionNodeCoverageTests
         ["MongoReplaceExpression|QL.Render"] = "rendered",
 
         // $cmp over raw BSON; no query-dialect form (QL.Render wraps in $expr), no negator arm.
+        // Safe over converted operands by construction: it answers a number, and that its operands are stored alike is checked when it is built.
         ["MongoStringCompareExpression|Agg.CanRender"] = "true",
         ["MongoStringCompareExpression|Agg.Render"] = "rendered",
         ["MongoStringCompareExpression|AllFieldsDefaultSerialized"] = "true",
-        ["MongoStringCompareExpression|AllFieldsDefaultSerialized(converted)"] = "false",
+        ["MongoStringCompareExpression|AllFieldsDefaultSerialized(converted)"] = "true",
         ["MongoStringCompareExpression|Negator.TryNegate"] = "false",
         ["MongoStringCompareExpression|PrefixRewriter.Rewrite"] = "rendered",
         ["MongoStringCompareExpression|QL.IsQueryDialectRenderable"] = "false",
