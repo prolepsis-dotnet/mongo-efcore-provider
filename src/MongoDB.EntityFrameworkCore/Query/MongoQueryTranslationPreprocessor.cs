@@ -80,6 +80,9 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
         }
 
         query = base.Process(query);
+        // Again, for a member of a captured object that a Select put in the row: only now is it read from the object itself.
+        query = ParameterExpressionEvaluatingVisitor.Evaluate(
+            query, QueryCompilationContext, Dependencies.EvaluatableExpressionFilter, onlyMembersOfValues: true);
         // Again, for the query filters that nav-expansion added.
         query = new InterfaceMemberRewriter().Visit(query);
         // After the base implementation, which turns `x.Bytes.Length > 0` into `x.Bytes.Any()`.
