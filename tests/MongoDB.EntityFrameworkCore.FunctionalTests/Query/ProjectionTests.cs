@@ -728,10 +728,10 @@ public class ProjectionTests(ReadOnlySampleGuidesFixture database)
     }
 
     [Fact]
-    public void Sum_with_value_converter_and_arithmetic_throws()
+    public void Sum_with_value_converter_and_arithmetic()
     {
         using var db = CreateLongOrderContext();
-        Assert.ThrowsAny<Exception>(() => db.Entities.Sum(p => p.orderFromSun * 2));
+        Assert.Equal(72L, db.Entities.Sum(p => p.orderFromSun * 2));
     }
 
     [Fact]
