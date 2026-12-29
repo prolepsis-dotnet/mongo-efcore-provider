@@ -1648,11 +1648,13 @@ A type that is embedded by convention becomes an independent entity type, stored
 - another entity type that is not its owner navigates to it, and it navigates back (an inverse pair, by reference or by collection);
 - it holds a collection of its would-be owner, so the two are related documents rather than parent and embedded child;
 - it holds a collection of an entity type that you registered or configured explicitly (`DbSet<T>`, `Entity<T>()`), so the documents of that type hold a foreign key to it;
-- it is the join entity type of a skip navigation (`UsingEntity<T>()`), which both sides of the relationship depend on.
+- it is the join entity type of a skip navigation (`UsingEntity<T>()`), which both sides of the relationship depend on, unless exactly one of the two sides holds a collection of it (see below).
 
 Only navigations that EF Core maps count: a collection that is marked `[NotMapped]` or is ignored in the model does not make a type independent.
 
 A type that is only reached by one-way navigations from one or more owners is still embedded in each of them, as a separate owned entity type per owner. A reference back to the owner is part of the embedding and does not change that. A type configured with `OwnsOne`, `OwnsMany`, `[Owned]` or `Owned<T>()` is never changed, and neither is a type that is embedded from more than one place and that other types also reference (EF Core cannot make such a type independent, so the model is rejected as before).
+
+The join entity type of a many-to-many relationship is still embedded when only one of the two sides holds a collection of it. If `Category` has a `List<ProductCategory>` and `Product` does not, the links are stored in the category's document. They are saved and loaded with the category, but `Set<ProductCategory>()` throws. If both sides hold a collection of it, or neither does, it is stored in its own collection.
 
 A type that stops being embedded is a document of its own and needs a key like any other independent entity type: a property named `_id` or `Id`. It no longer keeps the shadow key it had as an embedded type. If it has none, building the model fails with "The entity type '...' requires a primary key to be defined".
 
@@ -1669,6 +1671,16 @@ A model that built before and embedded such a type will store it in its own coll
 If a type that stopped being embedded needs a key, add an `Id` or `_id` property.
 
 If you call `Set<T>()` for a type that is embedded, register it with `modelBuilder.Entity<T>()` so that it is an independent entity type.
+
+For the join entity type of a many-to-many relationship, add a `DbSet<T>` or call `modelBuilder.Entity<T>()` before you configure the relationship. Calling it afterwards throws if the type is already embedded:
+
+```c#
+modelBuilder.Entity<ProductCategory>();
+modelBuilder.Entity<Product>().HasMany(p => p.Categories).WithMany(c => c.Products)
+    .UsingEntity<ProductCategory>(j => j.HasKey(x => new { x.ProductId, x.CategoryId }));
+```
+
+Links that are already stored in the documents of one side are not read from the new collection, so migrate them.
 
 ### The connection string is no longer written to logs
 
