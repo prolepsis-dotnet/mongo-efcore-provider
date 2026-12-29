@@ -437,7 +437,7 @@ Orders.{ "$group" : { "_id" : { "Name" : { "$literal" : "CustomerID" }, "Value" 
 
         AssertMql(
             """
-Orders.{ "$group" : { "_id" : "$OrderDate", "_nestedAgg0" : { "$sum" : 1 }, "_nestedAgg1" : { "$sum" : { "$cond" : { "if" : { "$eq" : [{ "$mod" : ["$_id", 2] }, 0] }, "then" : { "$literal" : 1 }, "else" : { "$literal" : 0 } } } }, "_nestedAgg2" : { "$sum" : 1 } } }, { "$project" : { "Key" : "$_id", "SomeValue" : { "$cond" : { "if" : { "$eq" : ["$_nestedAgg0", 0] }, "then" : { "$literal" : 1 }, "else" : { "$trunc" : { "$divide" : ["$_nestedAgg1", "$_nestedAgg2"] } } } }, "_id" : 0 } }
+Orders.{ "$group" : { "_id" : "$OrderDate", "_nestedAgg0" : { "$sum" : 1 }, "_nestedAgg1" : { "$sum" : { "$cond" : { "if" : { "$eq" : [{ "$mod" : ["$_id", 2] }, 0] }, "then" : { "$literal" : 1 }, "else" : { "$literal" : 0 } } } }, "_nestedAgg2" : { "$sum" : 1 } } }, { "$project" : { "Key" : "$_id", "SomeValue" : { "$cond" : { "if" : { "$eq" : ["$_nestedAgg0", 0] }, "then" : { "$literal" : 1 }, "else" : { "$toLong" : { "$divide" : ["$_nestedAgg1", "$_nestedAgg2"] } } } }, "_id" : 0 } }
 """);
     }
 

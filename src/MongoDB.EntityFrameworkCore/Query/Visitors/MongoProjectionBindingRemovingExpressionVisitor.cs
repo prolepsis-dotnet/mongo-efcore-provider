@@ -243,7 +243,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                         ? throwingComputedRead
                         : TryCreateThrowOnMalformedNullAliasRead(computedProjection.Alias!, computedLeaf.Type, out var strictComputedRead)
                             ? strictComputedRead
-                            : BsonBinding.CreateGetElementValue(DocParameter, computedProjection.Alias!, computedLeaf.Type);
+                            : CreateAliasRead(computedProjection.Alias!, computedLeaf.Type);
                 }
 
             case ProjectionBindingExpression projectionBindingExpression:
@@ -1538,8 +1538,8 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     /// reads back with that kind (<see cref="NativeDateTimeKindReadBack"/>).
     /// </summary>
     private Expression CreateAliasRead(string alias, Type type)
-        => type.UnwrapNullableType() == typeof(float)
-            ? BsonBinding.CreateGetElementValue(DocParameter, alias, type, BsonBinding.CreateNarrowingFloatSerializer(type))
+        => type.UnwrapNullableType() is var number && (number == typeof(float) || number == typeof(double))
+            ? BsonBinding.CreateGetElementValue(DocParameter, alias, type, BsonBinding.CreateRoundingSerializer(type))
             : BsonBinding.CreateGetElementValue(
                 DocParameter,
                 alias,

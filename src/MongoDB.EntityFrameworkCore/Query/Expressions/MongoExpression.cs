@@ -70,14 +70,21 @@ internal enum MongoBinaryOperator
     Divide,
 
     /// <summary>
-    /// C# integer division: <c>$divide</c> wrapped in <c>$trunc</c>. MongoDB's <c>$divide</c> always yields a
-    /// <c>double</c>, which would compare wrongly and fail to deserialize into an integral member.
+    /// C# division of integers of at most 32 bits: <c>$divide</c> wrapped in <c>$toLong</c>, which truncates. MongoDB's <c>$divide</c> always yields
+    /// a <c>double</c>, which would compare wrongly, fail to deserialize into an integral member, and turn the <c>long</c> arithmetic it is
+    /// part of into that of doubles.
     /// </summary>
     /// <remarks>
     /// Chosen at translate time from the node's CLR type: by render time widening <c>Convert</c>s
     /// (<c>(double)a / b</c>) are unwrapped, so the operands would look integral.
     /// </remarks>
     IntegerDivide,
+
+    /// <summary>
+    /// C# division with a <c>long</c> or <c>ulong</c> result: <see cref="IntegerDivide"/>, calculated as Decimal128, because a <c>double</c> is
+    /// exact only up to 2^53 (#278). The 34 digits of a Decimal128 are enough for the quotient of any two longs to truncate correctly.
+    /// </summary>
+    LongDivide,
 
     Modulo,
 

@@ -1087,6 +1087,12 @@ Shapers and projections:
 - **A widening cast is dropped, so a decimal calculation can reach the server as one of whole numbers** (#271): `$divide` and `$avg` then answer a
   double, and so does a sum or product that overflows a long. Pass the operand of decimal arithmetic, and of a `$sum` or `$avg` with a decimal
   result, through `ExactDecimal`. Don't convert a cast that is only projected, compared or sorted by.
+- **An integer quotient has to be a whole number on the server** (#278): `$divide` answers a double, exact only up to 2^53, and one double turns the
+  long arithmetic it is part of into that of doubles (and `$bitAnd` refuses it). So `IntegerDivide` ends in `$toLong`, which truncates, and `LongDivide`
+  (a `long` or `ulong` result) also divides as Decimal128, of operands made long first: `$toDecimal` keeps 15 digits of a double, which is how another
+  client can have stored a long. A quotient cast to `double` keeps its `$toDouble` (`HoldsIntegerQuotient`): longs that differ can be the same double,
+  which `Distinct` and `GroupBy` must see, and `ExecuteUpdate` must store a double. Other widening casts are dropped, so an alias read as a `double` may
+  hold a long and is rounded (`BsonBinding.CreateRoundingSerializer`). An intermediate that overflows a long fails the query.
 - **Primitive collections, dictionaries and composite-key `Contains` are query-dialect only**, except `arrayField.Contains(item)`
   (`MongoArrayContainsExpression`), which also has an aggregation form `{$in: [item, {$ifNull: [<array>, []]}]}` (negation wraps `$not`).
   The `$ifNull` matters: `$in` over a missing array is a server error, and a NULL complex element reads every member as missing (#40).
