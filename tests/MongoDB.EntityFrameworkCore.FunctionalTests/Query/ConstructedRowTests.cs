@@ -171,6 +171,9 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
 
         ["a member of a row in another"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Where(r => r.Year > 2020).Select(r => new { R = r }).Where(x => x.R.Country == "UK").ToList(),
         ["row in another at the end"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Distinct().Where(r => r.Year > 2020).Select(r => new { r, r.Country }).ToList(),
+        ["Distinct twice, Where"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Distinct().Distinct().Where(r => r.Year > 2020).ToList(),
+        ["Distinct, Where, member, Distinct"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Distinct().Where(r => r.Year > 2020).Select(r => r.Country.Length).Distinct().ToList(),
+        ["Distinct, Where, member, Max"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Distinct().Where(r => r.Year > 2020).Select(r => r.Country.Length).Max(),
         ["filtered groups"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).GroupBy(r => r.Country).Where(g => g.Count() > 1).Select(g => new { g.Key, Y = g.Max(r => r.Year) }).ToList(),
         ["distinct rows of a group"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).GroupBy(r => r.Country).Select(g => new { g.Key, C = g.Distinct().Count() }).ToList(),
         ["greatest member of a group"] = q => q.Select(o => new SortablePlace(o.Country, o.City)).GroupBy(r => r.Country).Select(g => new { g.Key, M = g.Max(r => r.City) }).ToList(),

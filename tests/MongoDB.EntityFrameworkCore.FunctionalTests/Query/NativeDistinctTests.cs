@@ -412,14 +412,12 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
 
     // The client's values are not in the database, so an operator that reads them is refused.
     [Theory]
-    [InlineData("Distinct")]
     [InlineData("Take then Distinct")]
     [InlineData("Count of a value")]
     public void Operator_reading_a_Select_after_Distinct_is_refused(string shape)
     {
         Func<IQueryable<Order>, object> query = shape switch
         {
-            "Distinct" => q => q.Select(o => o.Country).Distinct().Select(x => x.Length).Distinct().ToList(),
             "Take then Distinct" => q => q.Select(o => o.Country).Distinct().OrderBy(x => x).Select(x => x.Length).Take(2).Distinct().ToList(),
             _ => q => q.Select(o => o.Country).Distinct().Select(x => x.Length).Contains(2)
         };
@@ -453,7 +451,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
         await using var db = CreateContext(SeedOrders(), mode, nameof(Row_Contains_that_cannot_run_natively_is_refused) + mode);
 
         var exception = Assert.ThrowsAny<NotSupportedException>(
-            () => db.Entities.Select(o => new { o.Country }).Distinct().Distinct().Contains(new { Country = "US" }));
+            () => db.Entities.Select(o => new { o.Country }).Distinct().OrderBy(x => x.Country).Take(9).Distinct().Contains(new { Country = "US" }));
         Assert.Contains("'Contains' can't be translated", exception.Message);
     }
 
