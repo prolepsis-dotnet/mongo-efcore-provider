@@ -999,12 +999,35 @@ internal sealed class MongoPipelineFactory
         {
             var element = doc.GetElement(i);
             var newValue = SubstituteValue(element.Value, parameterValues);
-            if (!ReferenceEquals(newValue, element.Value))
+            if (ReferenceEquals(newValue, element.Value))
+                continue;
+
+            if (newValue.IsBsonNull && StrictOperator(element.Name) is { } strict)
+            {
+                doc.RemoveAt(i--);
+                doc[strict] = newValue;
+            }
+            else
+            {
                 doc[i] = newValue;
+            }
         }
 
         return doc;
     }
+
+    /// <summary>
+    /// The query operator to compare with null instead of <paramref name="name"/>. <c>{ N: { $lte: null } }</c> matches null and missing values, but
+    /// in C# no comparison with null is true (#299). <c>{ N: { $lt: null } }</c> matches nothing, and its negation everything.
+    /// </summary>
+    /// <remarks>Whether a parameter is null is only known per execution, so this isn't in the template.</remarks>
+    private static string? StrictOperator(string name)
+        => name switch
+        {
+            "$lte" => "$lt",
+            "$gte" => "$gt",
+            _ => null
+        };
 
     private BsonValue SubstituteValue(
         BsonValue value,

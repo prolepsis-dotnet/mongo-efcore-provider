@@ -327,6 +327,27 @@ orders whose `Limit` is `null` too.
 
 To treat a missing limit as no limit, say so: `Where(o => limit == null || o.Lines.Count > limit)`.
 
+### `<=` or `>=` with a variable that is null matches nothing
+
+#### Old behavior
+
+`<=` and `>=` with a variable that is `null` matched the documents that have `null`, or don't have the element:
+
+```csharp
+int? max = null;
+db.Orders.Where(o => o.Discount <= max);                    // the orders without a discount
+db.Orders.Where(o => o.Discount <= max).ExecuteDelete();    // deleted them
+```
+
+#### New behavior
+
+A comparison with `null` is false, and true under `!`, as in C#: both queries match nothing. `<` and `>` already did that.
+
+#### Mitigations
+
+To select the documents without a value, say so: `Where(o => o.Discount == null)`. To treat a missing limit as no limit:
+`Where(o => max == null || o.Discount <= max)`.
+
 ### A `bool` of a missing reference is neither true nor false
 
 This applies to the native query provider, which is the default.

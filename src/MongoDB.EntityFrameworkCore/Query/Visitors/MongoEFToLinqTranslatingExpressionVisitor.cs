@@ -1619,6 +1619,17 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
 
         var visited = base.VisitBinary(node);
 
+        // No value is less or greater than null, or equal to it in an ordering comparison, but `$lte: null` matches null and missing values, and
+        // the aggregation dialect orders null below every value (#299, #371).
+        if (visited is BinaryExpression
+            {
+                NodeType: ExpressionType.LessThan or ExpressionType.LessThanOrEqual or ExpressionType.GreaterThan or ExpressionType.GreaterThanOrEqual
+            } ordering
+            && (IsNullConstant(ordering.Left) || IsNullConstant(ordering.Right)))
+        {
+            return Expression.Constant(false);
+        }
+
         // A relational comparison of a nullable aggregate over a referenced collection (`c.Orders.Max(o => (int?)o.Total) < 650`): the
         // aggregation dialect orders null below every number, so the empty group would match where C# answers false.
         if (node.NodeType is ExpressionType.LessThan or ExpressionType.LessThanOrEqual or ExpressionType.GreaterThan
@@ -1640,6 +1651,9 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
 
         return visited;
     }
+
+    private static bool IsNullConstant(Expression expression)
+        => expression.RemoveConvert() is ConstantExpression { Value: null };
 
     // DateTimeOffset.DateTime/.Date are rewritten to a UTC-labelled wall-clock value (UTC field + stored offset).
     private static bool IsDateTimeOffsetWallClockMember(Expression expression)
