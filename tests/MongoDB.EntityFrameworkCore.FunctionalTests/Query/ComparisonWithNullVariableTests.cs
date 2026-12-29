@@ -13,9 +13,11 @@
  * limitations under the License.
  */
 
+using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
@@ -70,6 +72,13 @@ public class ComparisonWithNullVariableTests(TemporaryDatabaseFixture database) 
             Check("date", q => q.Where(x => x.Day >= day));
             Check("not date", q => q.Where(x => !(x.Day <= day)));
             Check("date with offset", q => q.Where(x => x.Sent <= sent));
+            // An equality is a range, which null is to be in.
+            Check("equal date with offset", q => q.Where(x => x.Sent == sent));
+            Check("not equal date with offset", q => q.Where(x => !(x.Sent == sent)));
+            Check("clock time", q => q.Where(x => x.At.DateTime >= day));
+            Check("not clock time", q => q.Where(x => !(x.At.DateTime <= day)));
+            Check("sort key", q => q.OrderBy(x => x.N >= n).ThenBy(x => x.Id).Take(3));
+            Assert.Equal(isNull ? 1 : 2, db.Items.GroupBy(x => new { A = x.N >= n }).Select(g => new { g.Key.A }).ToList().Count);
             Check("enum", q => q.Where(x => x.Level <= level));
             Check("owned", q => q.Where(x => x.Part!.N <= n));
             Check("element", q => q.Where(x => x.Parts.Any(p => p.N <= n)));
@@ -84,6 +93,17 @@ public class ComparisonWithNullVariableTests(TemporaryDatabaseFixture database) 
             Check("text", q => q.Where(x => x.Code <= n));
             Check("element of a dictionary", q => q.Where(x => x.Limits["a"] <= n));
             Check("first of a list", q => q.Where(x => x.Numbers[0] <= n));
+            Check("any of a list", q => q.Where(x => x.Numbers.Any(v => v <= n)));
+            // The driver has no form for this one that is right: it fails.
+            if (mode != MongoQueryProvider.DriverLinq)
+            {
+                Check("all of a list", q => q.Where(x => x.Numbers.All(v => v >= n)));
+                Check("not all of a list", q => q.Where(x => !x.Numbers.All(v => v > n)));
+            }
+
+            // The compiler warns about a null literal, but an expression that is built in code can have one.
+            Check("null itself", q => q.Where(Compare(ExpressionType.LessThanOrEqual, isNull ? null : 2)));
+            Check("not null itself", q => q.Where(Compare(ExpressionType.GreaterThanOrEqual, isNull ? null : 2, negate: true)));
 
             void Check(string name, Func<IQueryable<Item>, IQueryable<Item>> query)
             {
@@ -114,6 +134,21 @@ public class ComparisonWithNullVariableTests(TemporaryDatabaseFixture database) 
         Assert.True(failures.Count == 0, string.Join("\n", failures));
     }
 
+    private static Expression<Func<Item, bool>> Compare(ExpressionType comparison, int? value, bool negate = false)
+    {
+        var item = Expression.Parameter(typeof(Item), "x");
+        Expression body = Expression.MakeBinary(comparison, Expression.Property(item, nameof(Item.N)), Expression.Constant(value, typeof(int?)));
+        return Expression.Lambda<Func<Item, bool>>(negate ? Expression.Not(body) : body, item);
+    }
+
+    [Fact]
+    public void A_value_that_is_stored_as_null_is_not_null()
+    {
+        using var db = CreateContext(MongoQueryProvider.NativeOnly, "nullVariableItems");
+        var zero = 0;
+        Assert.Equal([1], db.Items.Where(x => x.ZeroIsNull <= zero).Select(x => x.Id).ToList());
+    }
+
 #if !EF8
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
@@ -124,7 +159,12 @@ public class ComparisonWithNullVariableTests(TemporaryDatabaseFixture database) 
         int? n = null;
         Assert.Equal(0, db.Items.Where(x => x.N <= n).ExecuteDelete());
         Assert.Equal(0, db.Items.Where(x => x.N >= n).ExecuteDelete());
+        Assert.Equal(0, db.Items.Where(Compare(ExpressionType.LessThanOrEqual, null)).ExecuteDelete());
+        DateTime? day = null;
+        Assert.Equal(0, db.Items.Where(x => x.At.DateTime >= day).ExecuteDelete());
         Assert.Equal(4, db.Items.Count());
+        DateTimeOffset? sent = null;
+        Assert.Equal(2, db.Items.Where(x => x.Id != 1 && x.Sent == sent).ExecuteDelete());
         n = 1;
         Assert.Equal(1, db.Items.Where(x => x.N <= n).ExecuteDelete());
     }
@@ -153,7 +193,7 @@ public class ComparisonWithNullVariableTests(TemporaryDatabaseFixture database) 
     private static Item Create(int id, int? n)
         => new()
         {
-            Id = id, N = n, Code = n, Limits = new() { ["a"] = n }, Numbers = [n], Price = n, Day = n is { } day ? Day(day) : null, Sent = n is { } sent ? new DateTimeOffset(Day(sent)) : null,
+            Id = id, N = n, Code = n, Limits = new() { ["a"] = n }, Numbers = [n], At = new DateTimeOffset(Day(id)), ZeroIsNull = id - 1, Price = n, Day = n is { } day ? Day(day) : null, Sent = n is { } sent ? new DateTimeOffset(Day(sent)) : null,
             Level = n is { } level ? (Level)(level - 1) : null, Part = new Part { N = n }, Parts = [new Part { N = n }, new Part { N = id + 5 }]
         };
 
@@ -184,6 +224,8 @@ public class ComparisonWithNullVariableTests(TemporaryDatabaseFixture database) 
         public int Id { get; set; }
         public int? N { get; set; }
         public int? Code { get; set; }
+        public int ZeroIsNull { get; set; }
+        public DateTimeOffset At { get; set; }
         public Dictionary<string, int?> Limits { get; set; } = new();
         public List<int?> Numbers { get; set; } = [];
         public decimal? Price { get; set; }
@@ -209,6 +251,7 @@ public class ComparisonWithNullVariableTests(TemporaryDatabaseFixture database) 
                 b.ToCollection(collection);
                 b.Property(x => x.Id).ValueGeneratedNever();
                 b.Property(x => x.Code).HasConversion<string>();
+                b.Property(x => x.ZeroIsNull).HasConversion(new ValueConverter<int, int?>(v => v == 0 ? null : v, v => v ?? 0)).HasOrderPreservingStorage();
                 b.OwnsOne(x => x.Part);
                 b.OwnsMany(x => x.Parts);
             });

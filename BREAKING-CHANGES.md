@@ -339,9 +339,12 @@ db.Orders.Where(o => o.Discount <= max);                    // the orders withou
 db.Orders.Where(o => o.Discount <= max).ExecuteDelete();    // deleted them
 ```
 
+Where the server computes the value that is compared, every document could match, also with `<` or `>`: `Where(o => o.Placed.Year > year)` with a
+`year` that is `null` returned all orders.
+
 #### New behavior
 
-A comparison with `null` is false, and true under `!`, as in C#: both queries match nothing. `<` and `>` already did that.
+A comparison with `null` is false, and true under `!`, as in C#: both queries match nothing.
 
 #### Mitigations
 

@@ -1610,25 +1610,18 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
             {
                 var left = Visit(node.Left)!;
                 var right = Visit(node.Right)!;
-                return node.Update(
+                var wallClocks = node.Update(
                     leftIsWallClock ? left : AsUtcWallClockConstant(left),
                     node.Conversion,
                     rightIsWallClock ? right : AsUtcWallClockConstant(right));
+                return NeverTrueForNull(wallClocks) ?? wallClocks;
             }
         }
 
         var visited = base.VisitBinary(node);
 
-        // No value is less or greater than null, or equal to it in an ordering comparison, but `$lte: null` matches null and missing values, and
-        // the aggregation dialect orders null below every value (#299, #371).
-        if (visited is BinaryExpression
-            {
-                NodeType: ExpressionType.LessThan or ExpressionType.LessThanOrEqual or ExpressionType.GreaterThan or ExpressionType.GreaterThanOrEqual
-            } ordering
-            && (IsNullConstant(ordering.Left) || IsNullConstant(ordering.Right)))
-        {
-            return Expression.Constant(false);
-        }
+        if (NeverTrueForNull(visited) is { } neverTrue)
+            return neverTrue;
 
         // A relational comparison of a nullable aggregate over a referenced collection (`c.Orders.Max(o => (int?)o.Total) < 650`): the
         // aggregation dialect orders null below every number, so the empty group would match where C# answers false.
@@ -1652,8 +1645,31 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
         return visited;
     }
 
-    private static bool IsNullConstant(Expression expression)
-        => expression.RemoveConvert() is ConstantExpression { Value: null };
+    // An ordering comparison with null, which is never true in C#. But `$lte: null` matches null and missing values, and the aggregation dialect
+    // orders null below every value (#299, #371). Not the constant false: the driver writes that as an exclusion in a sort or group key, and
+    // gives every document for `All(v => false)`. Null if `expression` isn't one.
+    private static Expression? NeverTrueForNull(Expression expression)
+    {
+        if (expression is not BinaryExpression
+            {
+                NodeType: ExpressionType.LessThan or ExpressionType.LessThanOrEqual or ExpressionType.GreaterThan or ExpressionType.GreaterThanOrEqual
+            } ordering)
+        {
+            return null;
+        }
+
+        var (value, isNull) = IsNullConstant(ordering.Right) ? (ordering.Left, true) : (ordering.Right, IsNullConstant(ordering.Left));
+        if (!isNull)
+            return null;
+
+        var nullValue = Expression.Constant(null, value.Type);
+        return value.RemoveConvert() is ConstantExpression
+            ? Expression.Constant(false)
+            : Expression.AndAlso(Expression.Equal(value, nullValue), Expression.NotEqual(value, nullValue));
+
+        static bool IsNullConstant(Expression operand)
+            => operand.RemoveConvert() is ConstantExpression { Value: null };
+    }
 
     // DateTimeOffset.DateTime/.Date are rewritten to a UTC-labelled wall-clock value (UTC field + stored offset).
     private static bool IsDateTimeOffsetWallClockMember(Expression expression)
