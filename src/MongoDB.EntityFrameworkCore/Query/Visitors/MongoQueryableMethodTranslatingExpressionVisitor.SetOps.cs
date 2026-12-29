@@ -77,24 +77,25 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         // both sides. Either side may also be such a set operation itself: source1's gets another link, source2's keeps its own
         // chain inside the operand's pipeline.
         //
-        // source1's own pending lookups are admitted because the lowerer emits them ahead of source1's $project; source2's
-        // operand select carries no lookup plumbing, so it must have none.
+        // The lowerer emits the lookups of each operand ahead of its $group or $project.
         //
         // source1's shaper is reused for every combined row, so a constant/parameter leaf baked into it would show source1's
         // value on source2's rows. The server projects the value anyway, so the shaper is made to read it from the document
         // (TryFindBakedInLeaves), after every check has passed.
         //
         // Bare scalar operands may differ in alias (a column by document path e.g. `_id`; a computed value, constant or grouped
-        // aggregate by `_v`). CanAlignBareScalarAliases admits those; only then is mongo2's single projection re-aliased to
-        // mongo1's, after every check has passed.
+        // aggregate by `_v`). CanAlignBareScalarAliases admits those; only then is mongo2's single value given mongo1's alias,
+        // after every check has passed.
         var alignBareScalarAliases = false;
         ProjectJoinedConstants(source1.ShaperExpression, mongo1.Select);
-        if ((IsPlainProjectedSelect(mongo1, allowPreCombineLookups: true) || IsPlainDistinctSelect(mongo1, allowPreCombineLookups: true)
-                || IsPlainGroupBySelect(mongo1, allowPreCombineLookups: true) || IsProjectedSetOpChainSelect(mongo1))
+        ProjectJoinedConstants(source2.ShaperExpression, mongo2.Select);
+        if (IsProjectedOperandSelect(mongo1)
             && TryFindBakedInLeaves(source1, mongo1, out var bakedInLeaves)
-            && (IsPlainProjectedSelect(mongo2) || IsPlainDistinctSelect(mongo2) || IsPlainGroupBySelect(mongo2)
-                || IsProjectedSetOpChainSelect(mongo2) && !mongo2.IsJoinQuery && mongo2.Lookups.Count == 0)
+            && IsProjectedOperandSelect(mongo2)
             && (kind == MongoSetOperationKind.Concat || !HoldsAGroupedList(mongo1.Select) && !HoldsAGroupedList(mongo2.Select))
+            // A row of the second operand that C# can't read, because the reference isn't there, would not be in the result, and so not throw.
+            && (kind is not (MongoSetOperationKind.Intersect or MongoSetOperationKind.Except)
+                || !mongo2.Select.Projection.Any(p => mongo2.Select.ThrowsWhenUnmatched(p.Alias)))
             && ((ProjectionShapesMatch(mongo1.Select.Projection, mongo2.Select.Projection)
                  && OperandSerializationsMatch(mongo1.Select, mongo2.Select))
                 // Aligned bare scalars already require default serialization on both sides (ReadsOnlyDefaultSerializedFields).
@@ -106,15 +107,19 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
                 source1 = source1.UpdateShaperExpression(ReadLeavesFromDocument(source1.ShaperExpression, mongo1, bakedInLeaves));
             }
 
+            (string, string)? renamedFrom = null;
             if (alignBareScalarAliases)
             {
                 // Admitted through CanAlignBareScalarAliases. Combined rows are read through source1's shaper (source1's alias); the
                 // kind-shape check (NativeDateTimeKindReadBack.HasKindMismatch, at compile time) pairs operand leaves by alias, so it
                 // now sees this pair too.
-                mongo2.Select.ReplaceSingleProjectionAlias(mongo1.Select.Projection[0].Alias);
+                var alias = mongo1.Select.Projection[0].Alias;
+                var operandAlias = mongo2.Select.Projection[0].Alias;
+                if (mongo2.Select.ReplaceSingleProjectionAlias(alias))
+                    renamedFrom = (operandAlias, alias);
             }
 
-            AppendSetOperationLink(mongo1, mongo2, kind, operandsProjected: true);
+            AppendSetOperationLink(mongo1, mongo2, kind, operandsProjected: true, renamedFrom);
             return source1;
         }
 
@@ -133,13 +138,15 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
 
     // Appends mongo2 as the next set-op link of mongo1's select and marks mongo1 a set op.
     private static void AppendSetOperationLink(
-        MongoQueryExpression mongo1, MongoQueryExpression mongo2, MongoSetOperationKind kind, bool operandsProjected = false)
+        MongoQueryExpression mongo1, MongoQueryExpression mongo2, MongoSetOperationKind kind, bool operandsProjected = false,
+        (string, string)? renamedFrom = null)
     {
-        mongo1.Select.AppendSetOperation(new MongoSetOperation(
-            kind, mongo2.Select, mongo2.CollectionExpression.CollectionName, mongo2.CollectionExpression.EntityType,
-            operandsProjected));
+        mongo1.Select.AppendSetOperation(new MongoSetOperation(kind, mongo2, operandsProjected) { RenamedFrom = renamedFrom });
         mongo1.Select.IsSetOp = true;
     }
+
+    private static bool IsProjectedOperandSelect(MongoQueryExpression mongo)
+        => IsPlainProjectedSelect(mongo) || IsPlainDistinctSelect(mongo) || IsPlainGroupBySelect(mongo) || IsProjectedSetOpChainSelect(mongo);
 
     // Whether the select is already a set operation over projected operands, so it can take another link (on the left) or serve as an operand (on the
     // right). Its first operand passed the checks for a plain projected, Distinct or GroupBy select when that operation was added.
@@ -201,10 +208,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
     // the whole document, so that key would turn value dedup into identity dedup (pinned by
     // Projected_operand_union_dedups_over_projected_values_not_whole_entities). Declining lets Union/Concat fall back;
     // Intersect/Except (no oracle) hard-fail. Bare projected operands are admitted (pinned by NativeBareProjectionTests).
-    //
-    // allowPreCombineLookups is passed only for source1, whose InjectAfterRoot projected-Count lookups (and a confirmed
-    // single-level join's $lookup, IsPreCombineJoinScope) the lowerer emits ahead of its $project. Other lookups decline.
-    private static bool IsPlainProjectedSelect(MongoQueryExpression mongo, bool allowPreCombineLookups = false)
+    private static bool IsPlainProjectedSelect(MongoQueryExpression mongo)
         => mongo.Select.Route == NativeRoute.Projection
            && mongo.Select.Projection.Count > 0
            && !mongo.Select.HasArrayProjectionLeaf
@@ -222,52 +226,47 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
            && mongo.Select.Grouping == null
            && mongo.Select.Cardinality == null
            && mongo.Select.UnwindSource == null
-           && (allowPreCombineLookups
-               ? (!mongo.IsJoinQuery || IsPreCombineJoinScope(mongo))
-                 && mongo.Lookups.All(l => l.InjectAfterRoot || mongo.Joins.Any(j => ReferenceEquals(j.Lookup, l)))
-               : !mongo.IsJoinQuery && mongo.Lookups.Count == 0)
+           && HasOnlyPreCombineLookups(mongo)
            && !mongo.CapturedExpression.ContainsVectorSearch();
 
-    // A projected source1 over a single-level join scope whose confirming Select registered the join's $lookup.
-    // HasConfirmedJoinLookup is set on a projected, ungrouped, unreduced select only by TranslateSelect's join-scope arms, each
-    // gated by TryAdmitSingleEligibleNativeJoinScope, so this reuses that decision rather than re-running it (it may defer
-    // PipelineOps). MongoSelectLowerer's OperandsProjected branch emits the join like the non-set-op path: $lookup/$unwind,
-    // then PostJoinOps and PostLookupPagingOps, all ahead of source1's $project. The gate and that emission must move
-    // together, else the inner-side $match is silently dropped.
-    // Single-level only: a join chain is unvalidated here. The HasConfirmedJoinLookup conjunct is defence in depth (an
-    // unconfirmed candidate already makes Route Fallback). Serves every set-op kind, Intersect/Except included
-    // (NativeGroupByOverJoinTests.Intersect_/Except_of_a_join_scope_operand_...).
-    private static bool IsPreCombineJoinScope(MongoQueryExpression mongo)
-        => mongo.Select.HasConfirmedJoinLookup
-           && mongo.Select.JoinScope is { Levels.Count: 1 };
+    // The lookups that the lowerer emits ahead of an operand's $group or $project, with what follows them (PostJoinOps, PostLookupPagingOps):
+    // those of its joins, and the ones that a collection's Count, Any or aggregate reads (InjectAfterRoot).
+    // HasConfirmedJoinLookup is set on a projected or grouped select only behind NativeJoinScopeGate, so this reuses that decision rather than
+    // re-running it (it may defer PipelineOps). It is defence in depth: an unconfirmed candidate already makes Route Fallback.
+    private static bool HasOnlyPreCombineLookups(MongoQueryExpression mongo)
+        => (!mongo.IsJoinQuery || mongo.Select is { HasConfirmedJoinLookup: true, JoinScope: { } scope } && scope.Levels.Count == mongo.Joins.Count)
+           && mongo.Lookups.All(l => l.InjectAfterRoot || mongo.Joins.Any(j => ReferenceEquals(j.Lookup, l)))
+           && !(mongo.Lookups.Count > 0 && HoldsAnEntity(mongo));
+
+    // Whether an operand projects an entity beside other values. The root has the joined documents in it, which would be compared too, and a joined
+    // entity is projected under its join's alias, not its member's, so another operand's entity there may belong to another member.
+    private static bool HoldsAnEntity(MongoQueryExpression mongo)
+        => mongo.Select.Projection.Any(
+            p => KeyValue(mongo.Select, p.Expression).AnyNode(
+                node => MongoElementRefExpression.IsWholeRootDocument(node)
+                        || node is MongoElementRefExpression { Path: var path } && mongo.Lookups.Any(l => l.As == path)));
 
     // A projected Distinct (Select(new {...}).Distinct(), Route == GroupBy) as a set-op operand; its $group + flattening
     // $project become its pre-combine pipeline. IsDistinct and IsGroupBy are mutually exclusive (a real GroupBy is
     // IsPlainGroupBySelect); PriorStage excludes a GroupBy nested on the Distinct.
-    private static bool IsPlainDistinctSelect(MongoQueryExpression mongo, bool allowPreCombineLookups = false)
-        => IsPlainGroupedOperandSelect(mongo, allowPreCombineLookups)
+    private static bool IsPlainDistinctSelect(MongoQueryExpression mongo)
+        => IsPlainGroupedOperandSelect(mongo)
            && mongo.Select.IsDistinct
            && !mongo.Select.IsGroupBy
            // Same reason as IsPlainProjectedSelect: the Distinct keeps the flag of the Select it deduplicates.
            && !mongo.Select.HasClientEvaluatedProjectionLeaf;
 
-    // A real GroupBy(key).Select(aggregate) as a set-op operand. The join wrong-data hazard of grouped sources doesn't apply
-    // to Union/Concat, and the lowerer emits a Grouping-bearing operand's $group + $project the same way for Distinct and
-    // GroupBy (AppendSetOpChainStages).
-    private static bool IsPlainGroupBySelect(MongoQueryExpression mongo, bool allowPreCombineLookups = false)
-        => IsPlainGroupedOperandSelect(mongo, allowPreCombineLookups)
+    // A real GroupBy(key).Select(aggregate) as a set-op operand.
+    private static bool IsPlainGroupBySelect(MongoQueryExpression mongo)
+        => IsPlainGroupedOperandSelect(mongo)
            && mongo.Select.IsGroupBy
            // Every combined row is read through source1's shaper, which evaluates its own conditional or case mapping over source2's rows.
            && !mongo.Select.HasClientEvaluatedProjectionLeaf
-           && !mongo.Select.HasClientCaseMappingProjectionLeaf
-           // Operand lowering emits only the operand's $group + flattening $project, so post-group Skip/Take, HAVING, or OrderBy
-           // would be silently dropped; such operands fall through to the out-of-scope decline.
-           && mongo.Select.GroupOps.Count == 0;
+           && !mongo.Select.HasClientCaseMappingProjectionLeaf;
 
     // The conjuncts IsPlainDistinctSelect and IsPlainGroupBySelect share: a Grouping-bearing GroupBy-route select with no
-    // prior grouping, scalar cardinality, SelectMany unwind, join or VectorSearch, and no lookups beyond (source1 only)
-    // InjectAfterRoot ones.
-    private static bool IsPlainGroupedOperandSelect(MongoQueryExpression mongo, bool allowPreCombineLookups)
+    // prior grouping, scalar cardinality, SelectMany unwind or VectorSearch, and no lookups that the lowerer would leave out.
+    private static bool IsPlainGroupedOperandSelect(MongoQueryExpression mongo)
         => mongo.Select.Route == NativeRoute.GroupBy
            && mongo.Select.Grouping != null
            && mongo.Select.PriorStage == null
@@ -276,8 +275,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
            && mongo.Select.SetOperation is not { OperandsProjected: false }
            && mongo.Select.Cardinality == null
            && mongo.Select.UnwindSource == null
-           && !mongo.IsJoinQuery
-           && (allowPreCombineLookups ? mongo.Lookups.All(l => l.InjectAfterRoot) : mongo.Lookups.Count == 0)
+           && HasOnlyPreCombineLookups(mongo)
            && !mongo.CapturedExpression.ContainsVectorSearch();
 
     // A joined Select leaves its constants and captured values to the shaper. The rows of the other operands need them in the documents.
@@ -401,17 +399,12 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
     // source1's. The gate and the rewrite in TryTranslateSetOperation both use this (internal for
     // NativeSetOperationAliasAlignmentTests).
     // - Only a bare scalar: a construction's members are read by name, so its aliases must match (ProjectionShapesMatch).
-    // - No post-group ops on source2: they read its own flattened alias, which the re-alias would orphan (a Where would
-    //   silently match nothing, dropping every source2 row).
     // - Default serialization on both sides: every combined row is read through source1's shaper, so a converted or
     //   non-default-representation column on either side would be read with the other side's serializer.
     internal static bool CanAlignBareScalarAliases(
         ShapedQueryExpression source1, MongoQueryExpression mongo1, ShapedQueryExpression source2, MongoQueryExpression mongo2)
         => IsBareScalarOperand(source1, mongo1)
            && IsBareScalarOperand(source2, mongo2)
-           // The new alias would not reach mongo2's own operands.
-           && mongo2.Select.SetOperation == null
-           && mongo2.Select.PostGroupOps.Count == 0
            && ReadsOnlyDefaultSerializedFields(mongo1.Select)
            && ReadsOnlyDefaultSerializedFields(mongo2.Select);
 

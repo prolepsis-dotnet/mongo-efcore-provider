@@ -194,7 +194,7 @@ internal sealed class MongoPipelineFactory
     }
 
     // Renders an operand sub-pipeline. A right-nested set op (A.Concat(B.Union(C))) puts a set-op stage inside
-    // an operand; it expands to several documents, so it's handled here rather than by single-document
+    // an operand; it expands to several documents, as the unwind of a single match may, so they're handled here rather than by single-document
     // RenderStage. Anything else, including a deferred stage, goes to RenderStage and fails closed there.
     private static IEnumerable<BsonDocument> RenderOperandStages(
         IEnumerable<MongoPipelineStage> stages,
@@ -211,6 +211,11 @@ internal sealed class MongoPipelineFactory
             else if (stage is MongoSetDifferenceStage nestedSetDiff)
             {
                 foreach (var rendered in RenderSetDifference(nestedSetDiff, renderer, placeholders))
+                    yield return rendered;
+            }
+            else if (stage is MongoUnwindStage { AtMostOneMatch: true } singleMatch)
+            {
+                foreach (var rendered in RenderSingleMatchUnwind(singleMatch))
                     yield return rendered;
             }
             else

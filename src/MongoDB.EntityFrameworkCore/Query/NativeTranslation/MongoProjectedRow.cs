@@ -111,8 +111,13 @@ internal static class MongoProjectedRowReads
     }
 
     /// <summary><see cref="BsonBinding.GetPropertyValueAtElement{T}"/>: a missing or null element of a required property throws.</summary>
-    public static T? PropertyAtElement<T, TValue>(int state, TValue? value, string alias, IReadOnlyProperty property)
+    public static T? PropertyAtElement<T, TValue>(int state, TValue? value, string alias, IReadOnlyProperty property, bool nullReadsAsDefault)
     {
+        if (nullReadsAsDefault && state != MongoProjectedRowState.Present)
+        {
+            return default;
+        }
+
         T? result;
         if (state == MongoProjectedRowState.Present)
         {
@@ -145,10 +150,10 @@ internal static class MongoProjectedRowReads
     /// <see cref="BsonBinding.GetPropertyValueAtPath{T}"/>: <see cref="PropertyAtElement"/> at a dotted alias, where a sub-document along the path
     /// that is absent (or not a document) reads <see langword="default"/> when <typeparamref name="T"/> can hold it.
     /// </summary>
-    public static T? PropertyAtPath<T, TValue>(int state, TValue? value, string alias, IReadOnlyProperty property)
+    public static T? PropertyAtPath<T, TValue>(int state, TValue? value, string alias, IReadOnlyProperty property, bool nullReadsAsDefault)
         => state == MongoProjectedRowState.Missing && typeof(T).IsNullableType()
             ? default
-            : PropertyAtElement<T, TValue>(state, value, alias, property);
+            : PropertyAtElement<T, TValue>(state, value, alias, property, nullReadsAsDefault);
 
     /// <summary>
     /// Replays the tracking a row deferred, as EF would have done it entity by entity while materializing, and returns what to substitute for

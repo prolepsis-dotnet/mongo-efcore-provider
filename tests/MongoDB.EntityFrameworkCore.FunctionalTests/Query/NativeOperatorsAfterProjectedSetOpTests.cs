@@ -143,6 +143,9 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
         ["missing and null union itself"] = s => S(s.Others.Where(x => x.Id > 2).Select(x => new { x.Name, K = 1 }).Union(s.Others.Where(x => x.Id > 2).Select(x => new { x.Name, K = 1 }))),
         ["missing and null intersect"] = s => S(s.Others.Where(x => x.Id == 4).Select(x => new { x.Name }).Intersect(s.Rows.Select(x => new { x.Name }))),
         ["missing and null except"] = s => S(s.Rows.Select(x => new { x.Name }).Except(s.Others.Where(x => x.Id == 4).Select(x => new { x.Name }))),
+        ["chain bare right computed"] = s => S(s.Rows.Select(x => x.Value)
+            .Concat(s.Others.Select(x => x.Value * 2)
+            .Union(s.Rows.Select(x => x.Id * 3)))),
         ["record plain"] = s => S(s.Rows.Select(x => new Rec(x.Id, x.Name!)).Concat(s.Others.Select(x => new Rec(x.Id, x.Name!)))),
         ["record union"] = s => S(s.Rows.Select(x => new Rec(x.Value, "a")).Union(s.Others.Select(x => new Rec(x.Value, "a")))),
         ["record distinct"] = s => S(s.Rows.Select(x => new Rec(x.Value, "a")).Distinct().Union(s.Others.Select(x => new Rec(x.Value, "b")))),
@@ -641,9 +644,6 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
             .Concat(s.Others.Select(x => new { x.Id, x.Text })).OrderBy(x => x.Text).ThenBy(x => x.Id), false),
         ["max text"] = s => "" + s.Rows.Select(x => new { x.Id, x.Text })
             .Concat(s.Others.Select(x => new { x.Id, x.Text })).Max(x => x.Text),
-        ["chain bare right computed"] = s => S(s.Rows.Select(x => x.Value)
-            .Concat(s.Others.Select(x => x.Value * 2)
-            .Union(s.Rows.Select(x => x.Id * 3)))),
         ["join src num lt"] = s => S(s.Rows.Where(x => x.Ref != null).Select(x => new { x.Id, N = x.Ref!.Num })
             .Concat(s.Others.Select(x => new { x.Id, N = x.Value })).Where(x => x.N < 11)),
         ["client leaf"] = s => S(s.Rows.Select(x => new { Value = AddHundred(x.Value) })

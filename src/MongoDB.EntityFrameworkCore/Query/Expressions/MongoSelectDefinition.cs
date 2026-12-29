@@ -140,9 +140,9 @@ internal sealed class MongoSelectDefinition
     /// like <see cref="JoinInnerAccessConfirmed"/> but separate so <see cref="Route"/> can decline this shape alone.
     /// </summary>
     /// <remarks>
-    /// The <c>$lookup</c> is registered before it is known whether a set op or projected <c>Distinct</c>/keyed
-    /// <c>GroupBy</c> will attach, and those lowerer branches don't flush <see cref="PostJoinOps"/>
-    /// where this <c>$match</c> needs it, so <see cref="Route"/> declines the whole combination. A join is no obstacle: its <c>$lookup</c> is
+    /// The <c>$lookup</c> is registered before it is known whether a set operation of whole entities or a <c>SelectMany</c> will attach, and those
+    /// lowerer branches don't flush <see cref="PostJoinOps"/> where this <c>$match</c> needs it, so <see cref="Route"/> declines the whole
+    /// combination. A join is no obstacle: its <c>$lookup</c> is
     /// ahead of <see cref="PostJoinOps"/> too, or has a place among them (<see cref="AppendJoin"/>). A join onto the counted collection itself
     /// is declined when it is recorded, since both would have one alias.
     /// </remarks>
@@ -390,8 +390,12 @@ internal sealed class MongoSelectDefinition
     internal void ReplaceProjectionExpression(int index, MongoExpression expression)
         => _projections[index] = _projections[index] with { Expression = expression };
 
-    /// <summary>Renames the single projection so a bare scalar set-op operand emits the first operand's alias (<c>CanAlignBareScalarAliases</c>).</summary>
-    internal void ReplaceSingleProjectionAlias(string alias)
+    /// <summary>
+    /// Renames the single projection of a bare scalar set-op operand to the first operand's alias (<c>CanAlignBareScalarAliases</c>). An operand
+    /// with operators or a set operation of its own on that value goes on emitting it under <see cref="EmittedAlias"/>, which those read, and
+    /// this returns <see langword="true"/>: the value is then to be renamed after them (<see cref="MongoSetOperation.RenamedFrom"/>).
+    /// </summary>
+    internal bool ReplaceSingleProjectionAlias(string alias)
     {
         if (_projections.Count != 1)
         {
@@ -399,8 +403,27 @@ internal sealed class MongoSelectDefinition
                 $"Expected exactly one projection to re-alias, found {_projections.Count}.");
         }
 
+        var isRead = _setOperations.Count > 0 || _postGroupOps.Count > 0;
+        if (isRead)
+        {
+            EmittedAlias ??= _projections[0].Alias;
+            foreach (var link in _setOperations)
+            {
+                link.OperandSelect.EmittedAlias ??= link.OperandSelect._projections[0].Alias;
+                link.OperandSelect.ReplaceSingleProjectionAlias(alias);
+            }
+        }
+
         _projections[0] = _projections[0] with { Alias = alias };
+        return isRead;
     }
+
+    /// <summary>The alias that the operand's own pipeline gives its single value, when that isn't the alias in <see cref="Projection"/>.</summary>
+    internal string? EmittedAlias { get; private set; }
+
+    /// <summary><see cref="Projection"/> as the operand's own pipeline emits it.</summary>
+    internal IReadOnlyList<MongoProjection> EmittedProjection
+        => EmittedAlias is { } alias ? [_projections[0] with { Alias = alias }] : _projections;
 
     // Projection-alias overrides: the single source for every site that would otherwise derive a $project alias
     // (and the name the shaper reads by) from ProjectionMember.Last?.Name. A map so a member can decouple alias from
@@ -550,6 +573,14 @@ internal sealed class MongoSelectDefinition
         owner = this;
         return null;
     }
+
+    /// <summary>
+    /// Whether the output under <paramref name="alias"/> has <see cref="MongoProjection.ThrowsWhenUnmatched"/> set, in <see cref="Projection"/> or, as
+    /// for <see cref="FindThrowOnNullProjection"/>, in a projected set-op operand.
+    /// </summary>
+    internal bool ThrowsWhenUnmatched(string alias)
+        => _projections.Any(p => p.Alias == alias && p.ThrowsWhenUnmatched)
+           || !GroupsSetOperation && _setOperations.Any(link => link.OperandsProjected && link.OperandSelect.ThrowsWhenUnmatched(alias));
 
     /// <summary><see langword="true"/> when a bare selector body populated <see cref="Projection"/>.</summary>
     internal bool IsBareProjection
@@ -1258,7 +1289,7 @@ internal sealed class MongoSelectDefinition
     internal string? DeclineReason
         => _declineReason
            ?? (HasUnconfirmedCandidateJoin ? "A join in the query can't be translated."
-               : _referenceCollectionCountPredicateConfirmed && (SetOperation != null || Grouping != null || _unwindSources.Count > 0)
+               : _referenceCollectionCountPredicateConfirmed && (SetOperation is { OperandsProjected: false } || Grouping != null || _unwindSources.Count > 0)
                    ? "A filter on a collection navigation can't be combined with a set operation, GroupBy or SelectMany."
                    : PendingGroupKey != null && Grouping == null
                        ? "A 'GroupBy' needs a projection of its key and aggregates that the server can compute."
@@ -1371,7 +1402,7 @@ internal sealed class MongoSelectDefinition
     internal NativeRoute Route
         => _hasUnsupportedOperator || HasUnconfirmedCandidateJoin
             || (_referenceCollectionCountPredicateConfirmed
-                && (SetOperation != null || _unwindSources.Count > 0))
+                && (SetOperation is { OperandsProjected: false } || _unwindSources.Count > 0))
             ? NativeRoute.Fallback
             // A GroupBy key was bound but no aggregate Select finalized it: fall back rather than emit an ungrouped scan.
             : PendingGroupKey != null && Grouping == null ? NativeRoute.Fallback

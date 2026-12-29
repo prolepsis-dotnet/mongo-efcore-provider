@@ -1103,52 +1103,54 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     // only emits $group + $project, so admitting it would silently drop the paging/HAVING/ordering.
 
     [Fact]
-    public void GroupBy_operand_with_skip_before_terminal_select_is_refused()
+    public void GroupBy_operand_with_skip_before_terminal_select()
     {
-        // GroupPagingOps on the first operand.
-        var collection = SeedCollection(nameof(GroupBy_operand_with_skip_before_terminal_select_is_refused));
+        var collection = SeedCollection(nameof(GroupBy_operand_with_skip_before_terminal_select));
         using var db = Make(collection, MongoQueryProvider.NativeOnly);
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() =>
+        var result =
             db.Entities.Where(i => i.Value <= 3).GroupBy(i => i.Value)
                     .OrderBy(g => g.Key).Skip(1)
                     .Select(g => new { g.Key, Count = g.Count() })
                 .Concat(db.Entities.Where(i => i.Value >= 3).GroupBy(i => i.Value)
                     .Select(g => new { g.Key, Count = g.Count() }))
-                .ToList());
+                .ToList();
+
+        Assert.Equal([(2, 1), (3, 1), (3, 1), (4, 1), (5, 1)], result.Select(x => (x.Key, x.Count)).Order());
     }
 
     [Fact]
-    public void GroupBy_operand_with_having_predicate_before_terminal_select_is_refused()
+    public void GroupBy_operand_with_having_predicate_before_terminal_select()
     {
-        // GroupHavingPredicate on the first operand.
-        var collection = SeedCollection(nameof(GroupBy_operand_with_having_predicate_before_terminal_select_is_refused));
+        var collection = SeedCollection(nameof(GroupBy_operand_with_having_predicate_before_terminal_select));
         using var db = Make(collection, MongoQueryProvider.NativeOnly);
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() =>
+        var result =
             db.Entities.Where(i => i.Value <= 3).GroupBy(i => i.Value <= 2)
                     .Where(g => g.Count() >= 2)
                     .Select(g => new { g.Key, Count = g.Count() })
                 .Concat(db.Entities.Where(i => i.Value >= 3).GroupBy(i => i.Value <= 2)
                     .Select(g => new { g.Key, Count = g.Count() }))
-                .ToList());
+                .ToList();
+
+        Assert.Equal([(false, 3), (true, 2)], result.Select(x => (x.Key, x.Count)).Order());
     }
 
     [Fact]
-    public void GroupBy_operand_with_order_only_before_terminal_select_is_refused()
+    public void GroupBy_operand_with_order_only_before_terminal_select()
     {
-        // GroupOrderOp without paging: NativeGroupByBinder sets it whenever orderings resolve, so it's reachable
-        // independently.
-        var collection = SeedCollection(nameof(GroupBy_operand_with_order_only_before_terminal_select_is_refused));
+        var collection = SeedCollection(nameof(GroupBy_operand_with_order_only_before_terminal_select));
         using var db = Make(collection, MongoQueryProvider.NativeOnly);
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() =>
+        var result =
             db.Entities.Where(i => i.Value <= 3).GroupBy(i => i.Value)
                     .OrderBy(g => g.Key)
                     .Select(g => new { g.Key, Count = g.Count() })
                 .Concat(db.Entities.Where(i => i.Value >= 3).GroupBy(i => i.Value)
                     .Select(g => new { g.Key, Count = g.Count() }))
-                .ToList());
+                .ToList();
+
+        Assert.Equal([(1, 1), (2, 1), (3, 1), (3, 1), (4, 1), (5, 1)], result.Select(x => (x.Key, x.Count)).Order());
     }
 
     [Fact]
