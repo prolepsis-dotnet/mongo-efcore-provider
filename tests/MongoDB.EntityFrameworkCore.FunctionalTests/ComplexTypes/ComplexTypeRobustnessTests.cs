@@ -1325,7 +1325,9 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
         var collection = SeedTyped(nameof(Every_leaf_type_filters_against_the_hand_written_answer_like_the_same_root_scalar) + name.Replace("-", ""));
         var (predicate, expected) = LeafPredicates[name];
         var refused = RefusedLeafPredicates.Contains(name);
-        MongoQueryProvider[] modes = refused ? [MongoQueryProvider.NativeOnly] : [.. AllModes];
+        MongoQueryProvider[] modes = refused ? [MongoQueryProvider.NativeOnly]
+            : NativeLeafPredicates.Contains(name) ? [MongoQueryProvider.NativeOnly, MongoQueryProvider.Native]
+            : [.. AllModes];
 
         var complexOutcomes = modes.Select(m => $"{m}={Outcome(() => Query(collection, ConfigureTyped, m,
             q => q.Where(predicate).OrderBy(r => r.Name).Select(r => r.Name)))}").ToList();
@@ -1412,7 +1414,10 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
     }
 
     // Refused, identically for the same root scalar.
-    private static readonly string[] RefusedLeafPredicates = ["bytes-length", "dictionary-count"];
+    private static readonly string[] RefusedLeafPredicates = ["dictionary-count"];
+
+    // The driver takes a byte[] for an array, so an explicit DriverLinq refuses its length (#297).
+    private static readonly string[] NativeLeafPredicates = ["bytes-length"];
 
     [Fact]
     public void Every_scalar_leaf_type_takes_part_in_member_wise_equality()
