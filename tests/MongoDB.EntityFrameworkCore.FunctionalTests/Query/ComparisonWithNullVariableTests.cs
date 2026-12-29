@@ -114,12 +114,12 @@ public class ComparisonWithNullVariableTests(TemporaryDatabaseFixture database) 
         Assert.True(failures.Count == 0, string.Join("\n", failures));
     }
 
+#if !EF8
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.DriverLinq)]
     public void ExecuteDelete_deletes_nothing(MongoQueryProvider mode)
     {
-#if !EF8
         using var db = CreateContext(mode, "nullVariableBulk" + mode);
         int? n = null;
         Assert.Equal(0, db.Items.Where(x => x.N <= n).ExecuteDelete());
@@ -127,10 +127,8 @@ public class ComparisonWithNullVariableTests(TemporaryDatabaseFixture database) 
         Assert.Equal(4, db.Items.Count());
         n = 1;
         Assert.Equal(1, db.Items.Where(x => x.N <= n).ExecuteDelete());
-#endif
     }
 
-#if !EF8
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.DriverLinq)]
