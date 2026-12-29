@@ -2308,8 +2308,12 @@ LevelOne.{ "$project" : { "_id" : "$_id" } }, { "$group" : { "_id" : null, "v" :
 
     public override async Task Sum_with_filter_with_include_selector_cast_using_as(bool async)
     {
-        // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.TranslationFailedAsync(() => base.Sum_with_filter_with_include_selector_cast_using_as(async));
+        await base.Sum_with_filter_with_include_selector_cast_using_as(async);
+
+        AssertMql(
+            """
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "OneToMany_Optional_Inverse2Id", "as" : "_lookup_OneToMany_Optional1" } }, { "$match" : { "$expr" : { "$and" : [{ "$gt" : [{ "$sum" : "$_lookup_OneToMany_Optional1._id" }, null] }, { "$gt" : ["$_id", { "$sum" : "$_lookup_OneToMany_Optional1._id" }] }] } } }
+""");
     }
 
 #if (EF10 || EF11)

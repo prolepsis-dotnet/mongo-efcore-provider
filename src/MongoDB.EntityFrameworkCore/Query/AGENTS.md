@@ -346,6 +346,12 @@ Scope, joins, grouping:
   like LINQ). The read side binds the whole call only once the native binder accepted the projection
   (`Route == Projection`). Owned collections keep their existing behavior (no `Sum/Min/Max/Average`, no value-position
   `Any/All`). Element leaves and the driver-LINQ bridge are below.
+  - **`Min`/`Max` of a property that isn't a number** (a date, text, an enum) returns one of the stored values, so `MongoArrayReduceExpression.Element`
+    names the property: a value beside it is serialized like the property (`TryTranslateArrayItemComparison`), and a Local-kind date is read back with its kind
+    and refused in a date part. Only default storage, in an order that the server has, and not a `DateTimeOffset` (#324).
+  - **`Min`/`Max`/`Average` of an empty group is null also where the CLR type is not nullable** (`MayBeNull`), so `<` leaves the row out, where
+    driver LINQ keeps it. For the same reason `Math.Max`, `Math.Min` and `Math.Sign` over one decline without a `??`.
+  - `c.Orders.Select(o => o.Total).Sum()` is `c.Orders.Sum(o => o.Total)` (`TryMatchElementAggregateMethod`).
   - **A computed selector** (`Sum(o => o.Price * o.Qty)`) is `MongoMappedArrayReduceExpression`: the reduction of a per-element `$map`
     (`TranslateReferencedComputedAggregate`), where `MongoArrayReduceExpression` reduces the path through the array to one property.
     Only arithmetic over the element's own default-stored numeric properties, constants and query parameters, and numeric casts of them
