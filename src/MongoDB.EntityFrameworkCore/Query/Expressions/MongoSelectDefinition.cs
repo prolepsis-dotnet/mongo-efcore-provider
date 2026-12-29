@@ -816,6 +816,14 @@ internal sealed class MongoSelectDefinition
         => IsSetOp && !IsGroupBy && !IsDistinct && Grouping == null && UnwindSources.Count == 0 && Projection.Count == 0;
 
     /// <summary>
+    /// <see langword="true"/> when nothing but a <c>Select</c> follows a set operation of whole entities. The combined rows are documents until the final
+    /// <c>$project</c>, so a <c>$limit</c> in <see cref="TrailingOps"/> limits the rows of that <c>Select</c>.
+    /// </summary>
+    internal bool IsProjectionOfSetOpOutput
+        => SetOperation is { OperandsProjected: false } && !IsGroupBy && !IsDistinct && Grouping == null && Cardinality == null
+           && UnwindSources.Count == 0;
+
+    /// <summary>
     /// <see langword="true"/> when a set operation over projected operands is the last thing done. Later operators run over the combined rows
     /// (<see cref="TrailingOps"/>), whose fields are the aliases of <see cref="Projection"/>
     /// (<see cref="NativeTranslation.MongoProjectedAliasScope"/>), not the entity's.
