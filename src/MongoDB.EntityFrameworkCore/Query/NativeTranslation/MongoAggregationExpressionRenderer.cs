@@ -465,7 +465,7 @@ internal static partial class MongoAggregationExpressionRenderer
     private static BsonValue RenderLength(MongoStringLengthExpression node, PlaceholderTable placeholders, string? elementVariable)
     {
         var operand = RenderOperand(node.Operand, placeholders, elementVariable);
-        return node.Operand.Type == typeof(byte[])
+        return node.IsBinary
             ? new BsonDocument("$binarySize", operand)
             : NullPropagating(new BsonDocument("$strLenCP", operand), (node.Operand, operand));
     }

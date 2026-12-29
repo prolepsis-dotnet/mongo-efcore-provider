@@ -33,9 +33,15 @@ public class ByteArrayTranslationsMongoTest : ByteArrayTranslationsTestBase<Mong
         => TestHelpers.AssertAllMethodsOverridden(GetType());
 
 #if EF11
-    // Fails: byte[] is not supported as an array in LINQ EF-X322
-    public override Task Any()
-        => SpecFails.TranslationFailedAsync(() => base.Any());
+    public override async Task Any()
+    {
+        await base.Any();
+
+        AssertMql(
+            """
+BasicTypesEntities.{ "$match" : { "$expr" : { "$gt" : [{ "$binarySize" : "$ByteArray" }, 0] } } }
+""");
+    }
 #endif
 
     // <generated>

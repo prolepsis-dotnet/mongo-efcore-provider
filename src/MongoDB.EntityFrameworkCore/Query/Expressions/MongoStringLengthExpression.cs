@@ -23,11 +23,15 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 /// </summary>
 /// <remarks>
 /// Produces an integer value, not a predicate, so it has no query-dialect form and must never be admitted by
-/// <c>MongoQueryLanguageRenderer.IsQueryDialectRenderable</c>.
+/// <c>MongoQueryLanguageRenderer.IsQueryDialectRenderable</c>. <paramref name="isBinary"/> comes from the type in the query, because the
+/// type of <paramref name="operand"/> isn't always known: a parameter without a property is an <see cref="object"/>.
 /// </remarks>
-internal sealed class MongoStringLengthExpression(MongoExpression operand) : MongoExpression
+internal sealed class MongoStringLengthExpression(MongoExpression operand, bool isBinary = false) : MongoExpression
 {
     public MongoExpression Operand { get; } = operand;
+
+    /// <summary>Whether the operand is a <c>byte[]</c>.</summary>
+    public bool IsBinary { get; } = isBinary;
 
     /// <inheritdoc />
     public override IEnumerable<MongoExpression> Children

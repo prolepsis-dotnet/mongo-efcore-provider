@@ -1204,7 +1204,9 @@ Shapers and projections:
   - **`TakeWhile` and `SkipWhile` cut the array at the first element the predicate isn't true for** (`RenderWhile`: `$indexOfArray` over a `$map` of
     `$not`, then `$slice`), so they need an order. `DefaultIfEmpty` holds its item as `Second`; an array of documents has no default to put there.
   - **A `HasBsonRepresentation` on a collection has no effect on its items**, so `StoredSerialization.HasDefaultKeySerialization` ignores it. A `byte[]` is binary
-    data, not an array: its items can't be read, and the refusal says so (`QueryLimitations.ByteArrayItems`). Its `Length` is `$binarySize` (`MongoStringLengthExpression`, #297); `ByteArrayLengthRewriter` makes `Count()` and `Any()` a `Length`, also the `Any()` that EF Core makes of `Length > 0`.
+    data, not an array: its items can't be read, and the refusal says so (`QueryLimitations.ByteArrayItems`). Its `Length` is `$binarySize` (`MongoStringLengthExpression`, #297); `ByteArrayLengthRewriter` makes `Count()`, `LongCount()` and `Any()` a `Length`, also the `Any()` that EF Core makes of `Length > 0`, but not in the pre-filter of a vector search, which is taken out before.
+    The bridge refuses the length in every query that falls back (`QueryLimitations.ByteArrayLength`): the driver's `$size` matches no binary value. A `byte[]` that is stored
+    as a binary vector declines (`ReadsBinaryVector`), because its bytes have a header.
   - **Values are serialized by the array's ITEM serializer** (`TranslateElementValue`), and relational operators, `Max` and `Min` need
     `IsServerOrdered`: a `Guid`, `TimeSpan` or `DateTimeOffset` does not sort as in .NET.
   - **Owned types are value objects wherever they can be, like complex types** (owner's rule, #407): `Distinct` and the set operators compare contents, also

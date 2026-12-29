@@ -16,6 +16,9 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using MongoDB.Bson;
+using MongoDB.Driver.Linq;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 using MongoDB.EntityFrameworkCore.Infrastructure;
@@ -100,9 +103,89 @@ public class ByteArrayLengthTests(TemporaryDatabaseFixture database) : IClassFix
         Assert.Equal([1, 3], db.Items.Where(x => x.Optional!.Length != none).OrderBy(x => x.Id).Select(x => x.Id).ToList());
         Assert.Equal([1, 3], db.Items.Where(x => x.Optional!.Length > 0).OrderBy(x => x.Id).Select(x => x.Id).ToList());
         Assert.Empty(db.Items.Where(x => x.Optional!.Length == 0).ToList());
+        // EF Core makes this Any(), so null isn't included, as it is for another number.
+        Assert.Equal([1, 3], db.Items.Where(x => x.Optional!.Length != 0).OrderBy(x => x.Id).Select(x => x.Id).ToList());
+        Assert.Equal([1, 2, 3, 4], db.Items.Where(x => x.Optional!.Length != 1).OrderBy(x => x.Id).Select(x => x.Id).ToList());
         Assert.Equal([2, null, 3, null], db.Items.OrderBy(x => x.Id).Select(x => (int?)x.Optional!.Length).ToList());
         Assert.Throws<InvalidOperationException>(() => db.Items.OrderBy(x => x.Optional!.Length).Select(x => new { V = x.Optional!.Length + 1 }).ToList());
     }
+
+    [Fact]
+    public void The_length_of_a_captured_value()
+        => Run(check =>
+        {
+            byte[] captured = [1, 2, 3, 4];
+            check("coalesce", q => q.Select(x => new { x.Id, V = (x.Optional ?? captured).Length }));
+            check("coalesce in a filter", q => q.Where(x => (x.Optional ?? captured).Length == 4).Select(x => new { x.Id }));
+            check("conditional", q => q.Select(x => new { x.Id, V = (x.Id > 2 ? captured : x.Bytes).Length, W = (x.Id > 2 ? x.Bytes : captured).Length }));
+            check("sum", q => new object[] { q.Sum(x => (x.Optional ?? captured).Length) }.AsQueryable());
+        });
+
+    // The stored value begins with a header.
+    [Theory]
+    [InlineData(MongoQueryProvider.NativeOnly)]
+    [InlineData(MongoQueryProvider.Native)]
+    public void The_length_of_a_binary_vector_is_only_read_on_the_client(MongoQueryProvider mode)
+    {
+        using var db = CreateContext(mode);
+        Assert.Equal([2, 1, 3, 0], db.Items.OrderBy(x => x.Id).Select(x => x.Vector.Length).ToList());
+        Assert.Equal([2, 1, 3, 0], db.Items.OrderBy(x => x.Id).Select(x => new { x.Id, V = x.Vector.Count() }).ToList().Select(r => r.V).ToList());
+        Refused(() => db.Items.Where(x => x.Vector.Length == 2).ToList());
+        Refused(() => db.Items.Where(x => x.Vector.Length > 0).ToList());
+        Refused(() => db.Items.Sum(x => x.Vector.Length));
+        Refused(() => db.Items.GroupBy(x => x.Vector.Length).Select(g => new { g.Key }).ToList());
+    }
+
+    // The driver's $size matches no binary value, and its negation matches every one. Only the driver translates Truncate.
+    [Fact]
+    public void The_length_is_refused_in_a_query_that_only_the_driver_translates()
+    {
+        using var db = CreateContext(MongoQueryProvider.Native);
+        var hour = new DateTime(2024, 1, 1, 5, 0, 0, DateTimeKind.Utc);
+        var rows = db.Items.Where(x => x.When.Truncate(DateTimeUnit.Hour) == hour);
+        Assert.Equal(4, rows.Count());
+        Check(() => rows.Where(x => x.Bytes.Length == 2).ToList());
+        Check(() => rows.Where(x => x.Bytes.Length != 2).ToList());
+        Check(() => rows.Where(x => x.Bytes.Length > 0).ToList());
+        Check(() => rows.Where(x => !x.Bytes.Any()).ToList());
+        Check(() => rows.Where(x => x.Bytes.Count() == 2).ToList());
+        Check(() => db.Items.Where(x => x.Bytes.Length == 2).OrderBy(x => x.When.Truncate(DateTimeUnit.Hour)).ToList());
+        Assert.Equal([0, 1, 2, 3], rows.Select(x => new { x, V = x.Bytes.Length }).ToList().Select(r => r.V).Order());
+
+        static void Check(Action query)
+            => Assert.Contains("The length of a byte[] can't be used in this query", Refused(query));
+    }
+
+#if !EF8
+    [Fact]
+    public void Bulk_operations()
+    {
+        const int First = 100;
+        using var db = CreateContext(MongoQueryProvider.NativeOnly, "bulkByteItems");
+        using var driver = CreateContext(MongoQueryProvider.DriverLinq, "bulkByteItems");
+        foreach (var item in Data())
+        {
+            item.Id += First;
+            db.Add(item);
+        }
+
+        db.SaveChanges();
+        db.ChangeTracker.Clear();
+
+        // With `$size`, or as an array with a first element, the filter would match every document.
+        Refused(() => driver.Items.Where(x => !x.Bytes.Any()).ExecuteDelete());
+        Refused(() => driver.Items.Where(x => x.Bytes.Length != 2).ExecuteDelete());
+        Refused(() => db.Items.ExecuteUpdate(s => s.SetProperty(x => x.Size, x => x.Vector.Length)));
+        Refused(() => db.Items.ExecuteUpdate(s => s.SetProperty(x => x.Size, x => x.Text.Length)));
+        Assert.Equal(8, db.Items.Count());
+
+        Assert.Equal(4, db.Items.Where(x => x.Id > First).ExecuteUpdate(s => s.SetProperty(x => x.Size, x => x.Bytes.Length)));
+        Assert.Equal([2, 1, 3, 0], db.Items.Where(x => x.Id > First).OrderBy(x => x.Id).Select(x => x.Size).ToList());
+        Assert.Equal(1, db.Items.Where(x => x.Id > First && !x.Bytes.Any()).ExecuteDelete());
+        Assert.Equal(2, db.Items.Where(x => x.Id > First && x.Bytes.Length > 1).ExecuteDelete());
+        Assert.Equal([First + 2], db.Items.Where(x => x.Id > First).Select(x => x.Id).ToList());
+    }
+#endif
 
     // The driver would answer a filter with no rows, or with all of them.
     [Theory]
@@ -117,13 +200,13 @@ public class ByteArrayLengthTests(TemporaryDatabaseFixture database) : IClassFix
         Refused(() => db.Items.OrderBy(x => x.Text.Length).ToList());
         Refused(() => db.Items.GroupBy(x => x.Text.Length).Select(g => new { g.Key }).ToList());
         Assert.Equal([2, 1, 3, 0], db.Items.OrderBy(x => x.Id).Select(x => x.Text.Length).ToList());
+    }
 
-        static string Refused(Action query)
-        {
-            var exception = Record.Exception(query);
-            Assert.True(exception is InvalidOperationException or NotSupportedException, $"{exception}");
-            return exception.Message;
-        }
+    private static string Refused(Action query)
+    {
+        var exception = Record.Exception(query);
+        Assert.True(exception is InvalidOperationException or NotSupportedException, $"{exception}");
+        return exception.Message;
     }
 
     private void Run(Action<Action<string, Func<IQueryable<Item>, IQueryable<object>>>> checks)
@@ -158,14 +241,16 @@ public class ByteArrayLengthTests(TemporaryDatabaseFixture database) : IClassFix
             => string.Join(" ", rows.ToList().Select(r => JsonSerializer.Serialize(r)).Order(StringComparer.Ordinal));
     }
 
-    private Db CreateContext(MongoQueryProvider mode)
+    private Db CreateContext(MongoQueryProvider mode, string collection = "byteItems")
     {
         var options = new DbContextOptionsBuilder<Db>()
             .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
+            // The model depends on the name of the collection.
+            .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
         new MongoDbContextOptionsBuilder(options).UseQueryProvider(mode);
 
-        var db = new Db(options.Options);
+        var db = new Db(options.Options, collection);
         lock (SeedLock)
         {
             if (!db.Items.Any())
@@ -173,7 +258,7 @@ public class ByteArrayLengthTests(TemporaryDatabaseFixture database) : IClassFix
                 db.AddRange(Data());
                 db.SaveChanges();
                 db.ChangeTracker.Clear();
-                database.MongoDatabase.GetCollection<Bson.BsonDocument>("byteItems").UpdateOne("{ _id: 4 }", "{ $unset: { Optional: 1 } }");
+                database.MongoDatabase.GetCollection<BsonDocument>(collection).UpdateOne("{ _id: 4 }", "{ $unset: { Optional: 1 } }");
             }
         }
 
@@ -191,7 +276,8 @@ public class ByteArrayLengthTests(TemporaryDatabaseFixture database) : IClassFix
     private static Item Create(int id, byte[] bytes, byte[]? optional)
         => new()
         {
-            Id = id, Bytes = bytes, Optional = optional, Text = bytes, Numbers = bytes.Select(b => (int)b).ToArray(), Chunks = [bytes, [1]], Part = new Part { Data = bytes },
+            Id = id, Bytes = bytes, Optional = optional, Text = bytes, Numbers = bytes.Select(b => (int)b).ToArray(), Chunks = [bytes, [1]], Vector = bytes,
+            When = new DateTime(2024, 1, 1, 5, id, 0, DateTimeKind.Utc), Part = new Part { Data = bytes },
             Parts = bytes.Select(b => new Part { Data = new byte[b] }).ToList()
         };
 
@@ -203,6 +289,9 @@ public class ByteArrayLengthTests(TemporaryDatabaseFixture database) : IClassFix
         public byte[] Text { get; set; } = [];
         public int[] Numbers { get; set; } = [];
         public byte[][] Chunks { get; set; } = [];
+        public byte[] Vector { get; set; } = [];
+        public DateTime When { get; set; }
+        public int Size { get; set; }
         public Part Part { get; set; } = new();
         public List<Part> Parts { get; set; } = [];
     }
@@ -212,16 +301,17 @@ public class ByteArrayLengthTests(TemporaryDatabaseFixture database) : IClassFix
         public byte[] Data { get; set; } = [];
     }
 
-    private sealed class Db(DbContextOptions<Db> options) : DbContext(options)
+    private sealed class Db(DbContextOptions<Db> options, string collection) : DbContext(options)
     {
         public DbSet<Item> Items { get; set; } = null!;
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
             => modelBuilder.Entity<Item>(b =>
             {
-                b.ToCollection("byteItems");
+                b.ToCollection(collection);
                 b.Property(x => x.Id).ValueGeneratedNever();
                 b.Property(x => x.Text).HasConversion<string>();
+                b.Property(x => x.Vector).HasBinaryVectorDataType(BinaryVectorDataType.PackedBit);
                 b.OwnsOne(x => x.Part);
                 b.OwnsMany(x => x.Parts);
             });

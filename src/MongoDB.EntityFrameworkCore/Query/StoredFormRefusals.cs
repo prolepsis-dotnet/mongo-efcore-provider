@@ -367,6 +367,10 @@ internal sealed class StoredFormRefusals(IModel model, bool readStoredForm)
 
             case UnaryExpression { NodeType: ExpressionType.ArrayLength, Operand: var array } when array.Type == typeof(byte[]):
                 ThrowIfReadsStoredOrdering(array, StoredOrderingUse.Computation, nameof(Array.Length));
+                // The driver takes it for an array: its $size matches no binary value, and the negation of that matches every one (#297).
+                if (!_explainsNativeRefusal)
+                    throw new NotSupportedException(QueryLimitations.ByteArrayLength);
+
                 break;
 
             // A bool tested by truthiness: a converted one (stored "1"/"0", both truthy) takes the wrong branch (EF-466).
