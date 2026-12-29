@@ -125,13 +125,12 @@ public class NativeGroupByKeyCaseMappingTests(TemporaryDatabaseFixture database)
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.T),
             ["<null>:4", "ABC:1", "ÉCOLE:1"], Everywhere);
 
-    // Not native: TranslateGroupBy declines a result selector.
     [Theory]
-    [InlineData(nameof(MongoQueryProvider.NativeOnly))]
+    [MemberData(nameof(AllModes))]
     public void Result_selector_overload(string mode)
         => AssertGroups(mode, q => q.GroupBy(x => x.S, (k, g) => new { K = k!.ToUpper(), C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.C),
-            UpperKeyCounts, Loud);
+            UpperKeyCounts, Everywhere);
 
     [Theory]
     [MemberData(nameof(AllModes))]

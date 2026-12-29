@@ -167,7 +167,7 @@ internal sealed partial class MongoExpressionTranslator
     }
 
     // Numeric value expression (projection/computed leaf). Declines operands that aren't default-serialized (a converted
-    // stored form would diverge from CLR arithmetic). Integer division truncates like C# (MongoBinaryOperator.IntegerDivide).
+    // stored form would diverge from CLR arithmetic). Integer division truncates like C# (MongoBinaryOperator.IntegerDivide, LongDivide).
     public bool TryTranslateValue(Expression valueBody, [NotNullWhen(true)] out MongoExpression? result)
     {
         result = null;
@@ -752,12 +752,30 @@ internal sealed partial class MongoExpressionTranslator
         => node.NodeType == ExpressionType.OrElse
            || (node.NodeType == ExpressionType.Or && IsNonNullableBoolLogical(node));
 
+    // x.Flag.Value, for a Flag that is a bool?, with any number of negations. A bare x.Flag is not one: it is what !x.Flag negates, which is null for a null.
+    private static bool TryGetNullableBoolRead(Expression node, [NotNullWhen(true)] out Expression? nullableBool, out bool isTrue)
+    {
+        isTrue = true;
+        while (node is UnaryExpression { NodeType: ExpressionType.Not, Method: null } not && not.Type == typeof(bool))
+        {
+            isTrue = !isTrue;
+            node = not.Operand;
+        }
+
+        nullableBool = node is MemberExpression { Member.Name: nameof(Nullable<bool>.Value), Expression: { } receiver } ? receiver : null;
+        return nullableBool?.Type == typeof(bool?);
+    }
+
     // Returns null for any unsupported node (the caller propagates null → false return).
     private MongoExpression? TranslateNode(Expression node)
     {
         // A joined document against null, another document or a value of its type. See MongoExpressionTranslator.JoinedScopes.cs.
         if (_joinedScopes is not null && TryTranslateJoinedEntityComparison(node, out var joinedComparison))
             return joinedComparison;
+
+        // `x.Flag.Value` is `x.Flag == true` and `!x.Flag.Value` is `x.Flag == false`. C# throws for a null, which here satisfies neither.
+        if (TryGetNullableBoolRead(node, out var nullableBool, out var isTrue))
+            return TranslateNode(Expression.Equal(nullableBool, Expression.Constant(isTrue, typeof(bool?))));
 
         switch (node)
         {
@@ -2157,7 +2175,7 @@ internal sealed partial class MongoExpressionTranslator
             _ => null
         };
 
-    // Takes the whole node because division depends on the result type (integral maps to IntegerDivide). The renderer
+    // Takes the whole node because division depends on the result type (integral maps to IntegerDivide or LongDivide). The renderer
     // can't decide this: widening converts on operands ((double)a / b) have already been unwrapped.
     internal static MongoBinaryOperator? MapArithmeticOperator(BinaryExpression node)
         => node.NodeType switch
@@ -2165,11 +2183,27 @@ internal sealed partial class MongoExpressionTranslator
             ExpressionType.Add or ExpressionType.AddChecked => MongoBinaryOperator.Add,
             ExpressionType.Subtract or ExpressionType.SubtractChecked => MongoBinaryOperator.Subtract,
             ExpressionType.Multiply or ExpressionType.MultiplyChecked => MongoBinaryOperator.Multiply,
-            ExpressionType.Divide => IsIntegerType(node.Type)
-                ? MongoBinaryOperator.IntegerDivide
-                : MongoBinaryOperator.Divide,
+            ExpressionType.Divide => !IsIntegerType(node.Type)
+                ? MongoBinaryOperator.Divide
+                : node.Type.UnwrapNullableType() == typeof(long) || node.Type.UnwrapNullableType() == typeof(ulong)
+                    ? MongoBinaryOperator.LongDivide
+                    : MongoBinaryOperator.IntegerDivide,
             ExpressionType.Modulo => MongoBinaryOperator.Modulo,
             _ => null
+        };
+
+    // Whether the number is calculated from a quotient of integers, which is a long on the server.
+    private static bool HoldsIntegerQuotient(MongoExpression value)
+        => value switch
+        {
+            MongoBinaryExpression { Operator: MongoBinaryOperator.IntegerDivide or MongoBinaryOperator.LongDivide } => true,
+            MongoBinaryExpression { IsArithmetic: true } arithmetic
+                => HoldsIntegerQuotient(arithmetic.Left) || HoldsIntegerQuotient(arithmetic.Right),
+            MongoCoalesceExpression coalesce => HoldsIntegerQuotient(coalesce.Left) || HoldsIntegerQuotient(coalesce.Right),
+            MongoConditionalExpression conditional
+                => HoldsIntegerQuotient(conditional.IfTrue) || HoldsIntegerQuotient(conditional.IfFalse),
+            MongoMathExpression math => math.Operands.Any(HoldsIntegerQuotient),
+            _ => false
         };
 
     // One operand of a field-to-field/arithmetic comparison ($expr) or a computed value. By default a numeric cast
@@ -2234,6 +2268,12 @@ internal sealed partial class MongoExpressionTranslator
             }
 
             var uncast = TranslateOperand(unary.Operand, allowNumericWidening);
+
+            // Longs that differ can be the same double, and then they are one value to Distinct and GroupBy. Arithmetic with a double is
+            // that of doubles, and ExecuteUpdate has to store a double.
+            if (uncast is not null && HoldsIntegerQuotient(uncast) && (toType == typeof(double) || toType == typeof(float)))
+                return new MongoConvertExpression(uncast, typeof(double));
+
             return unary.Type == typeof(char?) && uncast is MongoStringFirstOrLastExpression { IsNullable: false } character
                 ? new MongoStringFirstOrLastExpression(character.Source, character.Kind, isNullable: true)
                 : uncast;

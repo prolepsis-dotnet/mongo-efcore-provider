@@ -232,7 +232,8 @@ Scope, joins, grouping:
     owned collection it compares contents (`OwnedDistinctRewriter`, below).
   - A `GroupBy` of the rows is one over a join scope (below), with the scope of the rows as `GroupByJoinScope`. The joins among the sources are not confirmed.
   - A `Select` in the collection selector (`SelectMany(o => o.Items.Select(i => ..))`) is moved to the result selector before navigation expansion
-    (`InnerSelectHoistingVisitor`), with a `Where` after it, so there is one form to translate.
+    (`InnerSelectHoistingVisitor`), with a `Where` after it, so there is one form to translate. In the same way `GroupBy(key, (k, g) => ..)` becomes
+    `GroupBy(key).Select(g => ..)` (`GroupByResultSelectorRewriter`): no translator sees the overload with a result selector.
   - In the final `Select` the shaper evaluates a method or an operator that the server can't (`i.Grade.ToString()`), over the values that it reads, each
     projected as `_cr<N>` (`TryStageClientMember`, `TryGetClientOperands`). The rows are not whole documents, so the mixed reader can't do it.
     What the server would write as other text than .NET (an enum, a bool, a date) is read as it is, not concatenated there. A method of the driver
@@ -428,7 +429,7 @@ Scope, joins, grouping:
         under `TrackAll` is coherent. The scalars such a selector reads from the element (`new { m, m.Method }`, `m.Method + m.Describe()`) are read from that same
         instance, where a relational, Cosmos or InMemory provider reads each one as a stored value and only the entity as the tracked instance (per leaf, not
         per selector): a known divergence, not a rule, so no test pins the value of such a scalar.
-    - **`ElementAtOrDefault` of a negative index selects nothing** where `ElementAt` and `Skip` throw: the `$skip` stage carries a marker
+    - **`ElementAtOrDefault` of a negative index selects nothing**, here and at the end of a query (`MongoSkipOp.NegativeIsEmpty`), where `ElementAt` and `Skip` throw: the `$skip` stage carries a marker
       (`LookupExpression.ElementSkipNegativeIsEmpty`) that `MongoPipelineFactory.NormalizePagingStages` turns into an always-false `$match` and strips; it is part of
       lookup identity, so the two never share an alias.
     - **`let c = <single-result subquery>` plus `c.Member` reads** is rewritten before nav-expansion (`LetSingleResultMemberRewriter`, EF11) to one
@@ -833,10 +834,11 @@ Rendering (null/missing/dialect semantics):
   reads a whole complex value anywhere throws `NotSupportedException` ("... cannot be the operand of '<Op>' ...") in every
   mode (`ThrowIfComplexValueOperand` in `VisitMethodCall`): Distinct (incl. `Distinct().Count()`), Union,
   Concat, Intersect, Except, Contains, Cast, Select/Where/OrderBy written after a paging operator, Min/Max/Sum/Average
-  without a selector, Join, ElementAt, ElementAtOrDefault, DefaultIfEmpty, etc. Only `IsProjectedValueFreeOperator`
-  passes: Take, Skip, predicate-less First/Single/Last(OrDefault), Count, LongCount, Any. ElementAt/ElementAtOrDefault/
-  DefaultIfEmpty read no value but stay refused: none has a native translation even for a scalar projection, and the
-  fallback cannot read a complex value (EF8/EF9 reject DefaultIfEmpty first with EF's own message;
+  without a selector, Join, DefaultIfEmpty, etc. Only `IsProjectedValueFreeOperator`
+  passes: Take, Skip, predicate-less First/Single/Last(OrDefault), Count, LongCount, Any, and so ElementAt(OrDefault), which the
+  preprocessor rewrites to `Skip(index).First(OrDefault)` (`RewriteElementAt`, before navigation expansion). DefaultIfEmpty reads no
+  value but stays refused: it has no native translation even for a scalar projection, and the
+  fallback cannot read a complex value (EF8/EF9 reject it first with EF's own message;
   `ComplexValueElementOperatorTests`). EF folds Where/OrderBy/All/Min/Max(selector) written directly after
   the Select onto the source, so those never see the projection (native, correct). The flag
   (`HasComplexValueShaperLeaf`) is set by ONE predicate (`RecordComplexValueShaperLeaf`) on the result of every
@@ -852,8 +854,8 @@ Rendering (null/missing/dialect semantics):
   the last argument's, so `new P(x.Home, x.Work)` read `W|W` (fixed).
   GroupBy in which a whole complex value takes part (key, key part, read off the grouped elements in a post-group Select:
   `ThrowIfGroupByOverComplexValue`) is refused with the same message naming GroupBy. Where EF erases the value
-  (`Select(c => c.Address).GroupBy(a => a.City).Select(g => g.Key)` becomes a leaf-key grouping over the entity; the
-  `GroupBy(key, resultSelector)` overload) the outcome is the pre-existing one of its scalar analogue. Complex types are new
+  (`Select(c => c.Address).GroupBy(a => a.City).Select(g => g.Key)` becomes a leaf-key grouping over the entity) the outcome is
+  the pre-existing one of its scalar analogue. Complex types are new
   in this slice, so none of this changes released behaviour.
   The wording of every complex-type refusal (model validation, bulk setters, materialization, the whole-value operand and GroupBy
   refusals, the null-element scanner and bulk allow-list, the serializers) lives in `ComplexTypeRefusals`; call sites pick the
@@ -1085,6 +1087,12 @@ Shapers and projections:
 - **A widening cast is dropped, so a decimal calculation can reach the server as one of whole numbers** (#271): `$divide` and `$avg` then answer a
   double, and so does a sum or product that overflows a long. Pass the operand of decimal arithmetic, and of a `$sum` or `$avg` with a decimal
   result, through `ExactDecimal`. Don't convert a cast that is only projected, compared or sorted by.
+- **An integer quotient has to be a whole number on the server** (#278): `$divide` answers a double, exact only up to 2^53, and one double turns the
+  long arithmetic it is part of into that of doubles (and `$bitAnd` refuses it). So `IntegerDivide` ends in `$toLong`, which truncates, and `LongDivide`
+  (a `long` or `ulong` result) also divides as Decimal128, of operands made long first: `$toDecimal` keeps 15 digits of a double, which is how another
+  client can have stored a long. A quotient cast to `double` keeps its `$toDouble` (`HoldsIntegerQuotient`): longs that differ can be the same double,
+  which `Distinct` and `GroupBy` must see, and `ExecuteUpdate` must store a double. Other widening casts are dropped, so an alias read as a `double` may
+  hold a long and is rounded (`BsonBinding.CreateRoundingSerializer`). An intermediate that overflows a long fails the query.
 - **Primitive collections, dictionaries and composite-key `Contains` are query-dialect only**, except `arrayField.Contains(item)`
   (`MongoArrayContainsExpression`), which also has an aggregation form `{$in: [item, {$ifNull: [<array>, []]}]}` (negation wraps `$not`).
   The `$ifNull` matters: `$in` over a missing array is a server error, and a NULL complex element reads every member as missing (#40).
@@ -1166,6 +1174,8 @@ Shapers and projections:
 - **A member read through an interface** (`((ISoftDelete)e).IsDeleted`, #283) becomes a read of the member that implements it (`InterfaceMemberRewriter`), before
   nav-expansion and again after it, which adds the query filters. An explicit implementation is left as it is, and declines.
 - **Spec scalar functions.**
+  - `x.Flag.Value` of a `bool?` as a condition is `x.Flag == true`, and its negation `x.Flag == false` (`TryGetNullableBoolRead`): a null, for which C# throws,
+    satisfies neither. A negation of more than that (`!(x.Flag.Value && y)`) is an ordinary one, so it holds for a null.
   - `|`, `&` and `^` over `bool?` have three values (`TranslateLiftedBoolLogical`): `$or`/`$and` would read a null as false, and answer false where .NET answers null.
   - `captured.Contains(x.Name)`, `StartsWith` and `EndsWith` take the text from the query and the term from the row. `EndsWith` with a term from the row
     compares the end of the text (`$substrCP`), because `$indexOfCP` doesn't find an empty term there.

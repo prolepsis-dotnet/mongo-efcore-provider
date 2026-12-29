@@ -275,6 +275,7 @@ internal static partial class MongoAggregationExpressionRenderer
             or MongoBinaryOperator.Multiply
             or MongoBinaryOperator.Divide
             or MongoBinaryOperator.IntegerDivide
+            or MongoBinaryOperator.LongDivide
             or MongoBinaryOperator.Modulo
             or MongoBinaryOperator.BitAnd
             or MongoBinaryOperator.BitOr
@@ -993,6 +994,24 @@ internal static partial class MongoAggregationExpressionRenderer
         return new BsonDocument("$not", new BsonArray { Render(unary.Operand, placeholders, elementVariable) });
     }
 
+    // The server keeps only 15 digits of a double that it converts to a Decimal128, and another client can have stored a long as a double. Not needed
+    // for a value that can't be a double, or that is small enough for 15 digits.
+    private static BsonValue ToLong(MongoExpression operand, BsonValue rendered)
+        => operand is MongoConstantExpression or MongoParameterExpression or MongoDatePartExpression or MongoSizeExpression
+               or MongoBinaryExpression { Operator: MongoBinaryOperator.IntegerDivide or MongoBinaryOperator.LongDivide }
+           || operand is MongoConvertExpression convert && IsLongOrSmaller(convert.Type)
+           || operand is MongoFieldExpression field && IsLongOrSmaller(field.Property.ClrType) && !IsLong(field.Property.ClrType)
+            ? rendered
+            : new BsonDocument("$toLong", rendered);
+
+    private static bool IsLong(Type type)
+        => type.UnwrapNullableType() is var number && (number == typeof(long) || number == typeof(ulong));
+
+    private static bool IsLongOrSmaller(Type type)
+        => IsLong(type) || type.UnwrapNullableType() is var number
+            && (number == typeof(int) || number == typeof(uint) || number == typeof(short) || number == typeof(ushort)
+                || number == typeof(byte) || number == typeof(sbyte));
+
     private static BsonValue RenderBinary(MongoBinaryExpression binary, PlaceholderTable placeholders, string? elementVariable)
     {
         if (binary.Operator is MongoBinaryOperator.AndAlso or MongoBinaryOperator.OrElse)
@@ -1003,16 +1022,19 @@ internal static partial class MongoAggregationExpressionRenderer
             });
         }
 
-        // C# integer division truncates; $divide yields a double. Without $trunc an integral member fails to
-        // deserialize and integral comparisons are off by one. See MongoBinaryOperator.IntegerDivide.
-        if (binary.Operator == MongoBinaryOperator.IntegerDivide)
+        // C# integer division truncates, as $toLong does; $divide yields a double. See MongoBinaryOperator.IntegerDivide and LongDivide.
+        if (binary.Operator is MongoBinaryOperator.IntegerDivide or MongoBinaryOperator.LongDivide)
         {
-            return new BsonDocument("$trunc",
-                new BsonDocument("$divide", new BsonArray
-                {
-                    Render(binary.Left, placeholders, elementVariable),
-                    Render(binary.Right, placeholders, elementVariable)
-                }));
+            var dividend = Render(binary.Left, placeholders, elementVariable);
+            var divisor = Render(binary.Right, placeholders, elementVariable);
+            if (binary.Operator == MongoBinaryOperator.LongDivide)
+            {
+                // One Decimal128 operand makes $divide calculate in decimal.
+                dividend = new BsonDocument("$toDecimal", ToLong(binary.Left, dividend));
+                divisor = ToLong(binary.Right, divisor);
+            }
+
+            return new BsonDocument("$toLong", new BsonDocument("$divide", new BsonArray { dividend, divisor }));
         }
 
         var op = binary.Operator switch

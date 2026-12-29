@@ -164,7 +164,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     // Modulo emits raw $mod.
     //
     // Division: MongoDB has no integer division ($divide always yields a double), so an integral-result division
-    // renders as $trunc-of-$divide (MongoBinaryOperator.IntegerDivide) to match C#. Otherwise an int projection
+    // renders as $toLong-of-$divide (MongoBinaryOperator.IntegerDivide) to match C#. Otherwise an int projection
     // fails to deserialize and an int comparison sees a fraction.
 
     [Fact]
@@ -180,7 +180,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
         Assert.Equal(["Alice"], results.Select(c => c.Name).ToArray());
 
         var mql = Mql(logs);
-        Assert.Contains("\"$trunc\" : { \"$divide\" : [\"$Age\", \"$Score\"] }", mql);
+        Assert.Contains("\"$toLong\" : { \"$divide\" : [\"$Age\", \"$Score\"] }", mql);
     }
 
     // Rows are the discriminator: each expected value is one only C#'s truncate-toward-zero division produces.
@@ -215,7 +215,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
 
         var mql = Mql(logs);
         Assert.Contains("$divide", mql);
-        Assert.DoesNotContain("$trunc", mql);
+        Assert.DoesNotContain("$toLong", mql);
     }
 
     // Integral division read back into an int member (as in
@@ -233,7 +233,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
         Assert.Equal([("Alice", 3), ("Bob", 1), ("Carol", -3)], rows.Select(r => (r.Name, r.Div)).ToArray());
 
         var mql = Mql(logs);
-        Assert.Contains("\"$trunc\" : { \"$divide\" : [\"$Age\", \"$Score\"] }", mql);
+        Assert.Contains("\"$toLong\" : { \"$divide\" : [\"$Age\", \"$Score\"] }", mql);
     }
 
     [Fact]

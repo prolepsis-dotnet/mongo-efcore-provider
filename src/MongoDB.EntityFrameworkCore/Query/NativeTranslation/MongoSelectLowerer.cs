@@ -555,7 +555,7 @@ internal sealed class MongoSelectLowerer
             stages.Add(op switch
             {
                 MongoMatchOp m => new MongoMatchStage(m.Predicate),
-                MongoSkipOp k => new MongoSkipStage(k.Count),
+                MongoSkipOp k => new MongoSkipStage(k.Count, k.NegativeIsEmpty),
                 MongoLimitOp l => new MongoLimitStage(l.Count),
                 _ => throw new NativeTranslationNotSupportedException(
                     $"Unknown select op '{op.GetType().Name}'.")

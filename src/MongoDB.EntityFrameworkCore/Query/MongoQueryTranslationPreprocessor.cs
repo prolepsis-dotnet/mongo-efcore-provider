@@ -43,13 +43,15 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
     /// <inheritdoc />
     public override Expression Process(Expression query)
     {
+        query = RewriteElementAt(query);
         query = FinalPredicateHoistingVisitor.Hoist(query);
         query = new EntityFrameworkDetourExpressionVisitor(QueryCompilationContext).Visit(query);
         query = new LocalCollectionFilterFoldingVisitor(QueryCompilationContext).Visit(query);
-        query = new NullableTypeAsRewriter().Visit(query);
+        query = new NullableConversionRewriter().Visit(query);
         query = new InterfaceMemberRewriter().Visit(query);
         query = ParameterExpressionEvaluatingVisitor.Evaluate(query, QueryCompilationContext, Dependencies.EvaluatableExpressionFilter);
         query = InnerSelectHoistingVisitor.Hoist(query);
+        query = GroupByResultSelectorRewriter.Rewrite(query);
 #if EF11
         query = DefaultIfEmptyBeforeFirstRewriter.Rewrite(query);
         query = LetSingleResultMemberRewriter.Rewrite(query);
@@ -90,6 +92,28 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
         return query;
     }
 
+    /// <summary>
+    /// Rewrites a query that ends with <c>ElementAt(index)</c> to <c>Skip(index).First()</c>, and <c>ElementAtOrDefault(index)</c> to
+    /// <c>Skip(index).FirstOrDefault()</c>, with a mark that a negative index selects nothing.
+    /// </summary>
+    /// <remarks>Before navigation expansion, which keeps a join or projection behind a <c>Skip</c>, but not behind an <c>ElementAt</c>.</remarks>
+    private Expression RewriteElementAt(Expression query)
+    {
+        if (query is not MethodCallExpression { Method.IsGenericMethod: true } call)
+            return query;
+
+        var definition = call.Method.GetGenericMethodDefinition();
+        var orDefault = definition == QueryableMethods.ElementAtOrDefault;
+        if (!orDefault && definition != QueryableMethods.ElementAt)
+            return query;
+
+        ((MongoQueryCompilationContext)QueryCompilationContext).EndsWithElementAtOrDefault = orDefault;
+        var rowType = call.Method.GetGenericArguments()[0];
+        var first = orDefault ? QueryableMethods.FirstOrDefaultWithoutPredicate : QueryableMethods.FirstWithoutPredicate;
+        return Expression.Call(
+            first.MakeGenericMethod(rowType), Expression.Call(QueryableMethods.Skip.MakeGenericMethod(rowType), call.Arguments));
+    }
+
 #if !EF8
 
     /// <inheritdoc />
@@ -109,14 +133,21 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
 
 #endif
 
-    /// <summary>Rewrites <c>x.Rank as int?</c> to the conversion it is when <c>Rank</c> is an <c>int</c>, which every translator handles.</summary>
-    private sealed class NullableTypeAsRewriter : ExpressionVisitor
+    /// <summary>
+    /// Rewrites <c>x.Rank as int?</c> to the conversion it is when <c>Rank</c> is an <c>int</c>, which every translator handles, and <c>(bool)x.Flag</c> to
+    /// <c>x.Flag.Value</c> when <c>Flag</c> is a <c>bool?</c>: the translators remove conversions, and a condition must know that this one was there.
+    /// </summary>
+    private sealed class NullableConversionRewriter : ExpressionVisitor
     {
         protected override Expression VisitUnary(UnaryExpression node)
-            => base.VisitUnary(node) is UnaryExpression { NodeType: ExpressionType.TypeAs } typeAs
-               && Nullable.GetUnderlyingType(typeAs.Type) == typeAs.Operand.Type
-                ? Expression.Convert(typeAs.Operand, typeAs.Type)
-                : base.VisitUnary(node);
+            => base.VisitUnary(node) switch
+            {
+                UnaryExpression { NodeType: ExpressionType.TypeAs } typeAs when Nullable.GetUnderlyingType(typeAs.Type) == typeAs.Operand.Type
+                    => Expression.Convert(typeAs.Operand, typeAs.Type),
+                UnaryExpression { NodeType: ExpressionType.Convert, Method: null } cast when cast.Type == typeof(bool) && cast.Operand.Type == typeof(bool?)
+                    => Expression.Property(cast.Operand, nameof(Nullable<bool>.Value)),
+                var visited => visited
+            };
     }
 
 #if EF8 || EF9

@@ -70,6 +70,9 @@ public class MongoModelValidator : ModelValidator
     /// <param name="logger">A logger to receive validation diagnostic information.</param>
     public override void Validate(IModel model, IDiagnosticsLogger<DbLoggerCategory.Model.Validation> logger)
     {
+        // Before the base validation, which rejects the same models with a message that doesn't point at the cause.
+        ValidateNoRelationshipsToTypesEmbeddedElsewhere(model);
+
         base.Validate(model, logger);
 
         ValidateNoTablePerType(model);
@@ -87,6 +90,37 @@ public class MongoModelValidator : ModelValidator
         ValidateQueryableEncryption(model, logger);
         ValidateIndexes(model, logger);
         ValidateSearchIndexes(model);
+    }
+
+    /// <summary>
+    /// Validate that no relationship was configured to a type that was already embedded in more than one place. EF Core gives each
+    /// embedding an entity type of its own, and <c>HasOne</c> or <c>HasMany</c> then finds that one instead of making the type an
+    /// entity type. What is left is an owned type without an owner.
+    /// </summary>
+    /// <param name="model">The <see cref="IModel"/> to validate.</param>
+    /// <exception cref="InvalidOperationException">if there is a relationship to an embedded type that has no owner.</exception>
+    private static void ValidateNoRelationshipsToTypesEmbeddedElsewhere(IModel model)
+    {
+        foreach (var entityType in model.GetEntityTypes())
+        {
+            foreach (var navigation in entityType.GetDeclaredNavigations()
+                         .Concat<INavigationBase>(entityType.GetDeclaredSkipNavigations()))
+            {
+                var target = navigation.TargetEntityType;
+                if (!target.IsOwned() || !target.HasSharedClrType || target.FindOwnership() != null)
+                {
+                    continue;
+                }
+
+                var targetName = target.ClrType.ShortDisplayName();
+                throw new InvalidOperationException(
+                    $"The navigation '{entityType.DisplayName()}.{navigation.Name}' was configured as a relationship, but '{targetName
+                    }' is already embedded, because more than one navigation refers to it or because it is configured as owned. If '{targetName
+                    }' should have a collection of its own, add a 'DbSet<{targetName}>' to the context or call 'modelBuilder.Entity<{targetName
+                    }>()' before configuring the relationship, and don't configure it as owned. If it should be embedded, use 'OwnsOne' or "
+                    + "'OwnsMany' instead of a relationship. A type can't be embedded in one place and have a collection of its own in another.");
+            }
+        }
     }
 
     /// <summary>

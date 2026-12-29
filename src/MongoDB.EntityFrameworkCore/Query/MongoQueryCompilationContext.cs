@@ -46,6 +46,12 @@ public class MongoQueryCompilationContext(QueryCompilationContextDependencies de
     /// </summary>
     public MongoQueryProvider QueryProvider { get; internal set; } = queryProvider;
 
+    /// <summary>
+    /// Whether the query ends with an <c>ElementAtOrDefault</c>, which the preprocessor rewrote to <c>Skip(index).FirstOrDefault()</c>. A negative count of
+    /// that <c>Skip</c> selects nothing.
+    /// </summary>
+    internal bool EndsWithElementAtOrDefault { get; set; }
+
     /// <inheritdoc/>
     public override Func<QueryContext, TResult> CreateQueryExecutor<TResult>(Expression query)
     {

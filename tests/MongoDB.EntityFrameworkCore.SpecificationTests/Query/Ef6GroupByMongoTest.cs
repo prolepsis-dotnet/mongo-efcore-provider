@@ -279,8 +279,12 @@ ArubaOwner.{ "$match" : { "_id" : { "$lt" : 4 } } }, { "$group" : { "_id" : { "F
 
     public override async Task Grouping_by_all_columns_with_aggregate_function_works_1(bool async)
     {
-        // Fails: GroupBy over all columns not translated EF-X532
-        await SpecFails.TranslationFailedAsync(() => base.Grouping_by_all_columns_with_aggregate_function_works_1(async));
+        await base.Grouping_by_all_columns_with_aggregate_function_works_1(async);
+
+        AssertMql(
+            """
+ArubaOwner.{ "$group" : { "_id" : { "Id" : "$_id", "FirstName" : { "$ifNull" : ["$FirstName", null] }, "LastName" : { "$ifNull" : ["$LastName", null] }, "Alias" : { "$ifNull" : ["$Alias", null] } }, "_v" : { "$sum" : 1 } } }, { "$project" : { "_v" : "$_v", "_id" : 0 } }
+""");
     }
 
     public override async Task Grouping_by_all_columns_with_aggregate_function_works_2(bool async)

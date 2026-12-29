@@ -1412,7 +1412,7 @@ public class MongoExpressionTranslatorTests
     }
 
     // Modulo maps straight to $mod (as driver-LINQ does). Integer division uses C#'s truncating semantics
-    // (IntegerDivide → $trunc of $divide), deliberately differing from driver-LINQ.
+    // (IntegerDivide → $toLong of $divide), deliberately differing from driver-LINQ.
 
     [Fact]
     public void Translates_integral_divide_operand_as_IntegerDivide()

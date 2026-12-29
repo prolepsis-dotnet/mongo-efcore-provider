@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 
+using System.Linq.Expressions;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -229,15 +230,52 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
         }
     }
 
-    [Fact]
-    public void Nullable_bool_Value_as_a_predicate_is_refused()
+    // r1 is true, r4 is false, r2 is null and r3 has no Flag. C# throws for the last two, which here satisfy neither the condition nor its negation.
+    public static readonly TheoryData<string, Expression<Func<Item, bool>>, string[]> NullableBoolConditions = new()
     {
-        var collection = SeedRagged(nameof(Nullable_bool_Value_as_a_predicate_is_refused));
+        { "value", x => x.Flag!.Value, ["r1_ten"] },
+        { "not", x => !x.Flag!.Value, ["r4_three"] },
+        { "not not", x => !!x.Flag!.Value, ["r1_ten"] },
+        { "cast", x => (bool)x.Flag!, ["r1_ten"] },
+        { "not cast", x => !(bool)x.Flag!, ["r4_three"] },
+        { "guarded", x => x.Flag.HasValue && x.Flag.Value, ["r1_ten"] },
+        { "guarded not", x => x.Flag.HasValue && !x.Flag.Value, ["r4_three"] },
+        { "missing or not", x => !x.Flag.HasValue || !x.Flag.Value, ["r2_null", "r3_missing", "r4_three"] },
+        { "and", x => x.Flag!.Value && x.Rank > 1, [] },
+        { "or", x => x.Flag!.Value || x.Rank == 4, ["r1_ten", "r3_missing"] },
+        { "compared with true", x => x.Flag!.Value == true, ["r1_ten"] },
+        { "conditional test", x => (x.Flag!.Value ? x.Rank : 100) == 1, ["r1_ten"] },
+        { "conditional branch", x => x.Rank > 1 ? x.Rank == 4 : x.Flag!.Value, ["r1_ten", "r3_missing"] },
+    };
 
-        // The bare-boolean-member arm declines Nullable bool .Value.
+    [Theory, MemberData(nameof(NullableBoolConditions))]
+    public void Nullable_bool_Value_as_a_condition(string name, Expression<Func<Item, bool>> condition, string[] expected)
+    {
+        var collection = SeedRagged(nameof(Nullable_bool_Value_as_a_condition) + name.Replace(" ", ""));
         using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
-        Assert.Throws<NativeTranslationNotSupportedException>(() => db.Entities.AsNoTracking()
-            .Where(x => x.Flag!.Value).OrderBy(x => x.Title).Select(x => x.Title).ToList());
+
+        Assert.Equal(expected, db.Entities.AsNoTracking().Where(condition).OrderBy(x => x.Title).Select(x => x.Title).ToList());
+        Assert.Equal(expected.Length, db.Entities.Count(condition));
+        Assert.Equal(expected.Length > 0, db.Entities.Any(condition));
+        Assert.Equal(expected.Length == 4, db.Entities.All(condition));
+    }
+
+    [Fact]
+    public void Nullable_bool_Value_as_a_condition_elsewhere()
+    {
+        var collection = SeedRagged(nameof(Nullable_bool_Value_as_a_condition_elsewhere));
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        var items = db.Entities.AsNoTracking();
+
+        Assert.Equal([1, 0, 0, 0], items.OrderBy(x => x.Title).Select(x => x.Flag!.Value ? 1 : 0).ToList());
+
+        // The flag itself has three values, and so does its negation.
+        Assert.Equal([true, null, null, false], items.OrderBy(x => x.Title).Select(x => new { V = x.Flag }).ToList().Select(x => x.V));
+        Assert.Equal([false, null, null, true], items.OrderBy(x => x.Title).Select(x => new { V = !x.Flag }).ToList().Select(x => x.V));
+        Assert.Equal([false, null, null, true], items.OrderBy(x => x.Title).Select(x => !x.Flag).ToList());
+        Assert.Equal(["r1_ten", "r2_null", "r3_missing", "r4_three"], items.OrderBy(x => x.Flag!.Value ? 0 : 1).ThenBy(x => x.Title).Select(x => x.Title).ToList());
+        Assert.Equal([(1, 1)], items.GroupBy(x => 1).Select(g => new { T = g.Count(x => x.Flag!.Value), F = g.Count(x => !x.Flag!.Value) })
+            .ToList().Select(x => (x.T, x.F)));
     }
 
     [Fact]
