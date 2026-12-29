@@ -159,6 +159,19 @@ internal static class StoredOrdering
     }
 
     /// <summary>
+    /// Whether <paramref name="property"/> is a number that a converter or a <c>BsonRepresentation</c> stores as a number of another type, which holds
+    /// it exactly (an <c>int</c> stored as a <c>Double</c>). Comparing and sorting can use the stored number, but a computed value can't: <c>9.0 / 2</c>
+    /// is <c>4.5</c>, and a sum has the stored type. The server can convert it to one of these four types only.
+    /// </summary>
+    internal static bool IsStoredAsOtherNumber(IProperty property)
+    {
+        var type = property.ClrType.UnwrapNullableType();
+        return (type == typeof(int) || type == typeof(long) || type == typeof(double) || type == typeof(decimal))
+               && !StoredSerialization.HasDefaultKeySerialization(property)
+               && PreservesClrValueForComputation(property);
+    }
+
+    /// <summary>
     /// Whether the stored value equals the CLR value: <see cref="PreservesClrValueForComputation"/>, or an integer or enum stored as
     /// another type of number. A <c>double</c> stored as a decimal, or a <c>decimal</c> as a double, doesn't: the server holds 0.1 of
     /// one and 0.1 of the other as different numbers.
@@ -272,7 +285,8 @@ internal static class StoredOrdering
         return representation.BsonType switch
         {
             BsonType.Int32 => FitsInt32(clrType),
-            BsonType.Int64 => FitsInt64(clrType),
+            // A TimeSpan is stored as its ticks.
+            BsonType.Int64 => FitsInt64(clrType) || clrType == typeof(TimeSpan),
             BsonType.Double => FitsInt32(clrType) || clrType == typeof(uint) || clrType == typeof(float)
                                || clrType == typeof(double),
             BsonType.Decimal128 => FitsInt64(clrType) || clrType == typeof(ulong) || clrType == typeof(decimal),

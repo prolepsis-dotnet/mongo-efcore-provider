@@ -171,13 +171,13 @@ internal static class NativeAggregateReadBack
 
     /// <summary>
     /// Whether the server's <c>$min</c>/<c>$max</c> over <paramref name="property"/> orders like the CLR value. A default
-    /// <c>TimeSpan</c> is stored as an invariant string the server orders lexicographically; a numeric representation is fine.
+    /// <c>TimeSpan</c> is stored as an invariant string the server orders lexicographically; one stored as its ticks is fine.
     /// </summary>
     internal static bool HasFaithfulServerOrdering(IReadOnlyProperty property)
     {
         if (property.ClrType.UnwrapNullableType() != typeof(TimeSpan))
             return true;
 
-        return property.GetBsonRepresentation() is { BsonType: not BsonType.String };
+        return property is IProperty stored && StoredOrdering.PreservesClrOrderingForAggregateAndSort(stored);
     }
 }

@@ -192,6 +192,10 @@ internal sealed partial class MongoExpressionTranslator
         if (!AllFieldsDefaultSerialized(translated))
             return false;
 
+        // By itself such a field is grouped, sorted and read back as it is stored, which can use an index: see TryTranslateField.
+        if (IsOtherNumberRead(translated))
+            return false;
+
         result = translated;
         return true;
     }
@@ -199,14 +203,23 @@ internal sealed partial class MongoExpressionTranslator
     // A bare stored field Sum/Min/Max/Average can reduce server-side even if value-converted or non-default-represented
     // (where TryTranslateValue declines). The reduction reads the STORED value, so the property must preserve the CLR
     // answer (StoredOrdering); Min/Max results are read back through the property's serializer (NativeAggregateReadBack).
+    // A sum or average has the type of what it adds up, so a number that a representation stores as another one is converted first.
     public bool TryTranslateStoredAggregateField(
-        Expression body, MongoAggregateOperator op, [NotNullWhen(true)] out MongoFieldExpression? field)
+        Expression body, MongoAggregateOperator op, [NotNullWhen(true)] out MongoExpression? field)
     {
         field = null;
         if (!TryResolveInnerField(UnwrapOrderPreserving(body), out var candidate))
             return false;
 
         var property = candidate.Property;
+        if (op is MongoAggregateOperator.Sum or MongoAggregateOperator.Average
+            && !StoredOrdering.PreservesClrValueForNumericReduction(property)
+            && StoredOrdering.IsStoredAsOtherNumber(property))
+        {
+            field = new MongoConvertExpression(candidate, property.ClrType);
+            return true;
+        }
+
         var admitted = op is MongoAggregateOperator.Sum or MongoAggregateOperator.Average
             ? IsNumericType(property.ClrType) && StoredOrdering.PreservesClrValueForNumericReduction(property)
             : StoredOrdering.PreservesClrOrderingForAggregateAndSort(property);
@@ -588,18 +601,29 @@ internal sealed partial class MongoExpressionTranslator
         }
     }
 
-    /// <summary>Whether <paramref name="node"/> is a bare field that holds a number stored as a string.</summary>
+    /// <summary>Whether <paramref name="node"/> is a bare field that holds a number stored as a string or as another type of number.</summary>
     internal static bool IsStoredNumberField(MongoExpression node)
-        => TryGetBareFieldProperty(node, out var property) && StoredValueConversion.RequiresConversion(property);
+        => TryGetBareFieldProperty(node, out var property) && IsConvertedToCompute(property);
 
-    // Whether this translator has converted a number that is stored as a string, which only the aggregation dialect can do.
+    // Whether the server must convert the stored value before it computes with it.
+    private static bool IsConvertedToCompute(IProperty property)
+        => StoredValueConversion.RequiresConversion(property) || StoredOrdering.IsStoredAsOtherNumber(property);
+
+    // Whether this translator has converted a stored number, which only the aggregation dialect can do.
     private bool _convertsStoredNumber;
 
-    // `$toInt: "$Price"` for an int property that is stored as a string: the conversion yields the CLR value.
+    // `$toInt: "$Price"` for an int property that is stored as a string or as another number: the conversion yields the CLR value.
     internal static bool IsStoredNumberRead(MongoConvertExpression convert)
         => TryGetBareFieldProperty(convert.Operand, out var property)
-           && StoredValueConversion.RequiresConversion(property)
+           && IsConvertedToCompute(property)
            && convert.Type.UnwrapNullableType() == property.ClrType.UnwrapNullableType();
+
+    // The conversion of a field that already holds the number, only as another type.
+    private static bool IsOtherNumberRead(MongoExpression node)
+        => node is MongoConvertExpression convert
+           && IsStoredNumberRead(convert)
+           && TryGetBareFieldProperty(convert.Operand, out var property)
+           && StoredOrdering.IsStoredAsOtherNumber(property);
 
     // An integer or enum that a converter or a representation stores as another number, which is its value: a cast can read it raw.
     private static bool IsStoredAsItsNumber(MongoExpression node)
@@ -1854,6 +1878,16 @@ internal sealed partial class MongoExpressionTranslator
             leftOperand = new MongoConstantExpression(CharCodeAsFirstOrLastValue(leftCharCode), forSerialization: null);
         }
 
+        // Two numbers that are stored alike compare as they are stored.
+        if (IsOtherNumberRead(leftOperand) && IsOtherNumberRead(rightOperand)
+            && ((MongoConvertExpression)leftOperand).Operand is var leftStored
+            && ((MongoConvertExpression)rightOperand).Operand is var rightStored
+            && AreFieldsStoredAlike(leftStored, rightStored, nodeType))
+        {
+            leftOperand = leftStored;
+            rightOperand = rightStored;
+        }
+
         // $expr field refs read the raw stored value with no serializer, so a converted or non-default-represented
         // operand would compare in stored form (silently wrong rows, or cross-BSON-type ordering). Both operands
         // must be default-serialized, or be two fields that store equal values alike; TranslateOperand's Convert guard only covers casts.
@@ -2246,6 +2280,11 @@ internal sealed partial class MongoExpressionTranslator
                 if (converted is null)
                     return null;
 
+                // One conversion is enough for a stored integer.
+                if (IsNumericType(toType) && IsOtherNumberRead(converted)
+                    && ((MongoConvertExpression)converted).Operand is var storedNumber && IsStoredAsItsNumber(storedNumber))
+                    converted = storedNumber;
+
                 // $toX applies to the raw stored value, so a converted field underneath would convert the wrong
                 // value, unless what is stored is the same number.
                 if (!AllFieldsDefaultSerialized(converted) && !(IsNumericType(toType) && IsStoredAsItsNumber(converted)))
@@ -2411,8 +2450,8 @@ internal sealed partial class MongoExpressionTranslator
                 ? OuterField(property, fieldPath!, node)
                 : ScopeValue(ValueScopeField(property, fieldPath!, node));
 
-            // A number that is stored as a string is read as the number.
-            if (!StoredValueConversion.RequiresConversion(property))
+            // A number that is stored as a string or as another type of number is read as the number it is.
+            if (!IsConvertedToCompute(property))
                 return stored;
 
             _convertsStoredNumber = true;
