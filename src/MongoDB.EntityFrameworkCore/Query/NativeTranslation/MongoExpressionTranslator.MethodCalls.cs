@@ -468,8 +468,8 @@ internal sealed partial class MongoExpressionTranslator
     /// <summary>
     /// Builds the translator for an embedded-collection element predicate over <paramref name="elementType"/> (an owned
     /// element's entity type or a complex collection's complex type): single-scope when uncorrelated, two-scope
-    /// (<paramref name="isCorrelated"/>) when its sole free parameter is this translator's own <see cref="SelfParam"/>
-    /// or, on a two-scope translator, its outer parameter. Any other correlation declines.
+    /// (<paramref name="isCorrelated"/>) when its free parameters are documents that <see cref="TryGetEnclosingScopes"/> knows. Any other
+    /// correlation declines.
     /// </summary>
     /// <remarks>
     /// The identity guard is load-bearing: single-scope <see cref="TryResolveMember"/> resolves by name, so an enclosing
@@ -480,32 +480,40 @@ internal sealed partial class MongoExpressionTranslator
         [NotNullWhen(true)] out MongoExpressionTranslator? translator, out bool isCorrelated, bool readsMissingAsNull = false)
     {
         translator = null;
-        isCorrelated = ReferencesEnclosingScope(predicate.Body, predicate.Parameters[0], out var freeParam);
+        isCorrelated = ReferencesEnclosingScope(predicate.Body, predicate.Parameters[0], out var freeParams);
         if (!isCorrelated)
         {
             translator = new MongoExpressionTranslator(elementType) { ReadsMissingAsNull = readsMissingAsNull };
             return true;
         }
 
-        // EF-446: on a two-scope translator the root is the established outer parameter (MongoOuterFieldExpression
-        // resolves at document root at any depth); a correlation to an intermediate scope still declines. A single-scope
-        // root must be this translator's own ENTITY scope: a correlation from inside a complex element scope has no outer
-        // entity to resolve against (and its SelfParam is null there anyway); declines.
-        var rootParam = SelfParam ?? _outerParam;
-        var rootEntityType = SelfParam is not null ? _scopeType as IEntityType : _outerEntityType;
-        if (IsElementScope || rootParam is null || rootEntityType is null || freeParam is null || !ReferenceEquals(freeParam, rootParam))
+        if (!TryGetEnclosingScopes(freeParams, out var outerScopes))
             return false;
 
-        // innerPrefix null, not "": the renderer prepends the element scope's variable itself.
-        translator = new MongoExpressionTranslator(
-            elementType, outerParam: rootParam, outerEntityType: rootEntityType, innerPrefix: null) { ReadsMissingAsNull = readsMissingAsNull };
+        translator = new MongoExpressionTranslator(elementType, outerScopes) { ReadsMissingAsNull = readsMissingAsNull };
         return true;
     }
 
     /// <summary>
+    /// The documents that a lambda over the elements of an array may read besides its element, if <paramref name="read"/>, its free parameters, are
+    /// among them. Each is read from the root of the row, at any depth (<see cref="MongoOuterFieldExpression"/>, EF-446).
+    /// </summary>
+    /// <remarks>
+    /// Those are the documents of a joined row, or the one that <see cref="SelfParam"/> stands for, or on a translator for an element the ones that it
+    /// has itself; an element in between declines. The document must be an ENTITY: a correlation from inside a complex element scope has none to resolve
+    /// against. One that a left join can leave out declines, because its members would be missing and not null.
+    /// </remarks>
+    private bool TryGetEnclosingScopes(IReadOnlyList<ParameterExpression> read, [NotNullWhen(true)] out IReadOnlyList<JoinedScope>? scopes)
+    {
+        scopes = IsElementScope ? null
+            : SelfParam is null ? _outerScopes
+            : _joinedScopes ?? (_scopeType is IEntityType entityType ? [new JoinedScope(SelfParam, entityType, Path: null, MayBeMissing: false)] : null);
+        return scopes is { } known && read.All(parameter => known.Any(s => !s.MayBeMissing && ReferenceEquals(s.Parameter, parameter)));
+    }
+
+    /// <summary>
     /// True when <paramref name="body"/> references a free parameter other than <paramref name="elementParameter"/>
-    /// (is correlated with an enclosing scope); <paramref name="found"/> is the sole free parameter, or
-    /// <see langword="null"/> if none or more than one.
+    /// (is correlated with an enclosing scope); <paramref name="found"/> are the free parameters.
     /// </summary>
     /// <remarks>
     /// Scope is decided by identity, not name: an outer-rooted <c>o.Name</c> would otherwise silently bind to the
@@ -514,11 +522,11 @@ internal sealed partial class MongoExpressionTranslator
     /// <see cref="NativeQueryParameter.TryGetQueryParameterName"/>), are not free.
     /// </remarks>
     private static bool ReferencesEnclosingScope(
-        Expression body, ParameterExpression elementParameter, out ParameterExpression? found)
+        Expression body, ParameterExpression elementParameter, out IReadOnlyList<ParameterExpression> found)
     {
         var visitor = new FreeParameterVisitor(elementParameter);
         visitor.Visit(body);
-        found = visitor.FoundParameter;
+        found = visitor.FoundParameters;
         return visitor.FoundFreeParameter;
     }
 
@@ -531,9 +539,8 @@ internal sealed partial class MongoExpressionTranslator
 
         public bool FoundFreeParameter { get; private set; }
 
-        // Null for two or more: a multi-parameter body must not pass a caller's ReferenceEquals check, or the second
-        // parameter's members would resolve by name against the element scope (wrong rows).
-        public ParameterExpression? FoundParameter => _distinctFree.Count == 1 ? _distinctFree[0] : null;
+        // A caller must know every one: the members of another would resolve by name against the element scope (wrong rows).
+        public IReadOnlyList<ParameterExpression> FoundParameters => _distinctFree;
 
         protected override Expression VisitLambda<T>(Expression<T> node)
         {
