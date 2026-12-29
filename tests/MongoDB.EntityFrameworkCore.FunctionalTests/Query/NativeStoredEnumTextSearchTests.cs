@@ -137,15 +137,34 @@ public class NativeStoredEnumTextSearchTests(TemporaryDatabaseFixture database) 
     }
 
     // The text of the number, or of another enum, isn't what is stored.
-    [Fact]
-    public void A_cast_is_not_ignored()
+    [Theory]
+    [InlineData(MongoQueryProvider.NativeOnly)]
+    [InlineData(MongoQueryProvider.Native)]
+    public void A_cast_is_not_ignored(MongoQueryProvider provider)
     {
         var collection = Seed();
 
-        AssertRefused(collection, r => ((Marks)r.Level).ToString().Contains("Red"));
-        AssertSameRows(collection, r => ((Marks)r.Level).ToString() == "Red", mayBeRefused: true);
-        AssertSameRows(collection, r => ((int)r.Level).ToString() == "1", mayBeRefused: true);
-        AssertSameRows(collection, r => ((int)r.Level).ToString().Contains("1"), mayBeRefused: true);
+        AssertRefused(r => ((Marks)r.Level).ToString().Contains("Red"));
+        AssertRefused(r => ((Marks)r.Level).ToString() == "Red");
+        AssertRefused(r => ((int)r.Level).ToString() == "1");
+        AssertRefused(r => ((int)r.Level).ToString() != "1");
+        AssertRefused(r => ((int)r.Level).ToString().Contains("1"));
+
+        void AssertRefused(Expression<Func<Row, bool>> predicate)
+        {
+            using var db = Create(collection, provider);
+            Assert.ThrowsAny<Exception>(() => db.Entities.Where(predicate).Select(r => r.Id).ToList());
+        }
+    }
+
+    // Neither of these changes the text.
+    [Fact]
+    public void A_cast_to_object_is_ignored()
+    {
+        var collection = Seed();
+
+        AssertSameRows(collection, r => ((object)r.Level).ToString() == "Medium");
+        AssertSameRows(collection, r => EF.Property<object>(r, "Level").ToString() == "Medium", r => r.Level == Level.Medium);
     }
 
     // A filter that needs more than the text as it is stored.
@@ -153,15 +172,12 @@ public class NativeStoredEnumTextSearchTests(TemporaryDatabaseFixture database) 
     public void A_format_is_refused()
         => AssertRefused(Seed(), r => r.Level.ToString("D").Contains("1"));
 
-    private static void AssertSameRows(TestCollection<Row> collection, Expression<Func<Row, bool>> predicate, bool mayBeRefused = false)
+    private static void AssertSameRows(TestCollection<Row> collection, Expression<Func<Row, bool>> predicate, Func<Row, bool>? expected = null)
     {
-        try
-        {
-            AssertSame(collection, q => q.Where(predicate).OrderBy(r => r.Id).Select(r => r.Id).ToList());
-        }
-        catch (NativeTranslationNotSupportedException) when (mayBeRefused)
-        {
-        }
+        using var db = Create(collection);
+        Assert.Equal(
+            Rows().Where(expected ?? predicate.Compile()).Select(r => r.Id).ToList(),
+            db.Entities.Where(predicate).OrderBy(r => r.Id).Select(r => r.Id).ToList());
     }
 
     private static void AssertRefused(TestCollection<Row> collection, Expression<Func<Row, bool>> predicate)
@@ -176,7 +192,7 @@ public class NativeStoredEnumTextSearchTests(TemporaryDatabaseFixture database) 
         Assert.Equal(query(Rows().AsQueryable()), query(db.Entities.AsNoTracking()));
     }
 
-    private static SingleEntityDbContext<Row> Create(TestCollection<Row> collection)
+    private static SingleEntityDbContext<Row> Create(TestCollection<Row> collection, MongoQueryProvider provider = MongoQueryProvider.NativeOnly)
         => SingleEntityDbContext.Create(
             collection,
             mb => mb.Entity<Row>(b =>
@@ -192,7 +208,7 @@ public class NativeStoredEnumTextSearchTests(TemporaryDatabaseFixture database) 
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
+                new MongoDbContextOptionsBuilder(b).UseQueryProvider(provider);
             });
 
     private TestCollection<Row> Seed()

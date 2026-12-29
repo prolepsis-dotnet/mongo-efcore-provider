@@ -16,6 +16,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
@@ -210,7 +211,22 @@ internal static class StoredOrdering
                    && (definition == typeof(NumberToStringConverter<>) || definition == typeof(EnumToStringConverter<>)));
     }
 
-    /// <summary>Whether <paramref name="property"/> is an enum whose <c>ToString()</c> is the stored text (<see cref="IsStoredAsToString"/>).</summary>
+    /// <summary>
+    /// <see cref="IsStoredAsToString(IProperty)"/> for a <c>ToString()</c> of <paramref name="receiver"/>, which reads <paramref name="property"/>. A cast
+    /// to another type, as in <c>((int)x.Level).ToString()</c>, gives another text.
+    /// </summary>
+    internal static bool IsStoredAsToString(IProperty property, Expression receiver)
+    {
+        while (receiver is UnaryExpression { NodeType: ExpressionType.Convert } boxing
+               && (boxing.Type == typeof(object) || boxing.Type == typeof(ValueType) || boxing.Type == typeof(Enum)))
+        {
+            receiver = boxing.Operand;
+        }
+
+        return (receiver.Type == property.ClrType || receiver.Type == typeof(object)) && IsStoredAsToString(property);
+    }
+
+    /// <summary>Whether <paramref name="property"/> is an enum whose <c>ToString()</c> is the stored text (<see cref="IsStoredAsToString(IProperty)"/>).</summary>
     internal static bool IsEnumStoredAsToString(IReadOnlyProperty property)
         => property.ClrType.IsEnum && property is IProperty stored && IsStoredAsToString(stored);
 

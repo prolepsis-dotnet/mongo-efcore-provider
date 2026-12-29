@@ -249,7 +249,8 @@ internal sealed partial class MongoExpressionTranslator
         storedEnum = node is MethodCallExpression { Method.Name: nameof(ToString), Object: { } receiver, Arguments.Count: 0 } ? receiver : null;
         return storedEnum is not null
                && TryResolveMember(storedEnum, out var property, out _, out _)
-               && StoredOrdering.IsEnumStoredAsToString(property);
+               && StoredOrdering.IsEnumStoredAsToString(property)
+               && StoredOrdering.IsStoredAsToString(property, storedEnum);
     }
 
     private static bool IsStoredEnumText(MongoExpression node)
@@ -2099,8 +2100,7 @@ internal sealed partial class MongoExpressionTranslator
             || !IsSimpleValue(value)
             || !TryResolveMember(Unwrap(receiver), out var property, out var path, out var isOuter)
             || isOuter
-            || receiver.RemoveObjectConvert().Type != property.ClrType // `((int)x.Level).ToString()` is the text of the number.
-            || !StoredOrdering.IsStoredAsToString(property))
+            || !StoredOrdering.IsStoredAsToString(property, receiver))
         {
             return null;
         }

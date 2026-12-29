@@ -519,7 +519,7 @@ internal sealed class StoredFormRefusals(IModel model, bool readStoredForm)
     // A bare property read (x.P / EF.Property) whose stored value is exactly its ToString().
     private bool IsStoredAsToStringRead(Expression receiver)
         => TryFindDirectProperties(StripConverts(receiver)) is { Count: > 0 } properties
-           && properties.All(StoredOrdering.IsStoredAsToString);
+           && properties.All(p => StoredOrdering.IsStoredAsToString(p, receiver));
 
     // The mapped properties a bare `x.P` / EF.Property(x, "P") reads, or null for anything else.
     private List<IProperty>? TryFindDirectProperties(Expression expression)
