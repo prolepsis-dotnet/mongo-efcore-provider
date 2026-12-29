@@ -671,7 +671,8 @@ Scope, joins, grouping:
   sorting, paging, `First`/`Single`/`Last`, scalar aggregates, `Contains`, `Distinct` and further set ops. An alias's rows come from every
   operand, so check all of them (`Operands`): each must be a property stored alike, which then serializes the other side of a comparison, or a
   default-serialized value of a type `BsonValue.Create` maps. A value that some operand can store as null behind a non-nullable type declines,
-  because a filter would silently drop or keep the row that reading must throw for (`HasValueInEveryRow`). A member of an object that an
+  because a filter would silently drop or keep the row that reading must throw for (`HasValueInEveryRow`). A value of a reference has one on the
+  branch where a test of that reference proves it is there (`x.Ref == null ? 0 : x.Ref.Num`), not where its key is tested. A member of an object that an
   operand constructs, or of its whole key (`x.N.Value`), is looked up by its path (`ProjectionOf`). EF rejects a second `Select`.
 - **After a `Select` on a set op of whole entities** (`a.Concat(b).Select(x => x.Rank)`, `IsProjectionOfSetOpOutput`) the rows are documents until the final
   `$project`, as without a set op: the `$limit` of `First`/`Single` and the `$match` of `Contains` go to `TrailingOps`, and `Sum`/`Max` reduce the projected value.

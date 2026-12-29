@@ -1493,7 +1493,9 @@ internal static partial class MongoAggregationExpressionRenderer
         {
             MongoBinaryExpression { Operator: MongoBinaryOperator.Equal or MongoBinaryOperator.NotEqual } comparison
                 when (comparison.Operator == MongoBinaryOperator.NotEqual) == outcome
+                     // That a null check has an answer says nothing about what it checks.
                      && NullComparedOperand(comparison) is { } operand
+                         and not (MongoLookupNullCheckExpression or MongoElementNullCheckExpression)
                 => [operand],
             MongoBinaryExpression { Operator: MongoBinaryOperator.OrElse } orElse when !outcome
                 => ProvenNonNullWhen(orElse.Left, false).Concat(ProvenNonNullWhen(orElse.Right, false)),
@@ -1502,6 +1504,8 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoUnaryExpression { Operator: MongoUnaryOperator.Not } negation => ProvenNonNullWhen(negation.Operand, !outcome),
             // `c.Address != null` over a complex element: present on the true branch of a not-null test, on the false branch of a null test.
             MongoElementNullCheckExpression check when check.IsNotNull == outcome => [check],
+            // `o.Customer != null`: the joined document is there.
+            MongoLookupNullCheckExpression { HasKey: true } check when check.IsNotNull == outcome => [check],
             _ => []
         };
 
