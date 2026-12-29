@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
@@ -104,7 +105,8 @@ internal sealed class ConstructedRowMembers : ExpressionVisitor
                 constructors.TryAdd(constructor, MatchMembers(constructor));
             }
 
-            if (node.Method.DeclaringType == typeof(Queryable) && node.Method.IsGenericMethod)
+            // Of a query, or of the rows of a group: `g.Max()`.
+            if ((node.Method.DeclaringType == typeof(Queryable) || node.Method.DeclaringType == typeof(Enumerable)) && node.Method.IsGenericMethod)
                 FindReads(node);
 
             return base.VisitMethodCall(node);
@@ -125,22 +127,31 @@ internal sealed class ConstructedRowMembers : ExpressionVisitor
             }
             else if (!PassingOperators.Contains(call.Method.Name))
             {
-                var lambdas = call.Arguments.Skip(1).Where(a => a.NodeType == ExpressionType.Quote).Select(a => a.UnwrapLambdaFromQuote()).ToList();
+                var lambdas = call.Arguments.Skip(1).Select(a => a.NodeType == ExpressionType.Quote ? a.UnwrapLambdaFromQuote() : a as LambdaExpression)
+                    .OfType<LambdaExpression>().ToList();
                 foreach (var lambda in lambdas)
-                {
-                    if (lambda.Parameters[0].Type == rowType)
-                        new RowReader(lambda.Parameters[0], this).Visit(lambda.Body);
-                }
+                    new RowReader(this).Visit(lambda.Body);
 
                 // `Max()` and `Contains(row)`, and not `Count()` or `First()`.
                 if (lambdas.Count == 0
                     && call.Method.Name is nameof(Queryable.Max) or nameof(Queryable.Min) or nameof(Queryable.Contains) or "Order" or "OrderDescending")
-                    _takenWhole.Add(rowType);
+                    TakeWhole(rowType);
+            }
+        }
+
+        // Also a row inside the value: the type arguments of an anonymous type and a tuple are the types of their members. Not the rows of a group, which an
+        // operator of its own reads (`g.Count() > 1`).
+        private void TakeWhole(Type type)
+        {
+            if (_takenWhole.Add(type) && type.IsGenericType && !typeof(IEnumerable).IsAssignableFrom(type))
+            {
+                foreach (var argument in type.GetGenericArguments())
+                    TakeWhole(argument);
             }
         }
 
         private static bool FollowsSetOperation(Expression source)
-            => source is MethodCallExpression call && call.Method.DeclaringType == typeof(Queryable)
+            => source is MethodCallExpression { Arguments.Count: > 0 } call && typeof(IQueryable).IsAssignableFrom(call.Arguments[0].Type)
                && (SetOperations.Contains(call.Method.Name)
                    || !RowOperators.Contains(call.Method.Name) && call.Method.Name != nameof(Queryable.GroupBy) && FollowsSetOperation(call.Arguments[0]));
 
@@ -165,22 +176,26 @@ internal sealed class ConstructedRowMembers : ExpressionVisitor
             return matches.Count == 1 ? matches[0] : null;
         }
 
-        private sealed class RowReader(ParameterExpression row, RowTypeFinder finder) : ExpressionVisitor
+        // Finds the types of the values that an operator uses: of which it reads a member, and which it takes whole. Not only the row of the operator, which
+        // can have a constructed row in it (`Select(r => new { R = r }).OrderBy(x => x.R)`). It doesn't matter that most are the types of other values.
+        private sealed class RowReader(RowTypeFinder finder) : ExpressionVisitor
         {
-            protected override Expression VisitMember(MemberExpression node)
+            public override Expression? Visit(Expression? node)
             {
-                if (node.Expression != row)
-                    return base.VisitMember(node);
+                if (node is not null and not LambdaExpression && node.NodeType != ExpressionType.Quote)
+                    finder.TakeWhole(node.Type);
 
-                finder._read.Add(row.Type);
-                return node;
+                return base.Visit(node);
             }
 
-            protected override Expression VisitParameter(ParameterExpression node)
+            protected override Expression VisitMember(MemberExpression node)
             {
-                if (node == row)
-                    finder._takenWhole.Add(row.Type);
+                if (node.Expression is null)
+                    return node;
 
+                finder._read.Add(node.Expression.Type);
+                // The value that the member is read from isn't used itself, but one that it is read from in turn can be computed.
+                base.Visit(node.Expression);
                 return node;
             }
         }

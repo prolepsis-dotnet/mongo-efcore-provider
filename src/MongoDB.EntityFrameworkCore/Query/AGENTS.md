@@ -1041,7 +1041,7 @@ Shapers and projections:
   runs natively (`allowSizes`).
   By convention, a member that matches a constructor parameter by name holds its argument: `ConstructedRowMembers` gives the `new Row(o.Name)` its members before
   navigation expansion, and it is then translated as an anonymous type is. Only for a type that a set operation takes, or of which an operator reads a member,
-  and whose every constructor in the query matches. Rows that are taken whole (`OrderBy(r => r)`, `r == other`) aren't marked, because the type decides how they
+  and whose every constructor in the query matches. Rows that are taken whole (`OrderBy(r => r)`, `r == other`, `GroupBy(x => x.R)`, `g.Max()`) aren't marked, because the type decides how they
   compare, nor are those before a `Select` after a set operation, which only the driver translates.
   A member of any other row that a constructor makes (`Select(o => new Row(o.Name)).Distinct()`) isn't known to be the argument, whatever its name, so an operator
   that reads one is refused (`MongoGrouping.HasConstructedRows`, #400), as it is over a join. A tuple or an anonymous type is known to hold its values.

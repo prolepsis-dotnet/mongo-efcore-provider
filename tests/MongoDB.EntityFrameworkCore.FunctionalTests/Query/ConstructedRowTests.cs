@@ -101,6 +101,11 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
         public int CompareTo(Sortable? other) => Name.Length.CompareTo(other?.Name.Length);
     }
 
+    public sealed record SortablePlace(string Country, string City) : IComparable<SortablePlace>
+    {
+        public int CompareTo(SortablePlace? other) => City.Length.CompareTo(other?.City.Length);
+    }
+
     // Two of them are never equal.
     public sealed class ByReference(string name)
     {
@@ -164,6 +169,12 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
         ["entity, Where"] = q => q.Select(o => new EntityRow(o.Id, o.Owner!)).Where(r => r.Id > 3).ToList().Select(r => r.Id + r.Owner.Name),
         ["Where, whole row"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Where(r => r.Year > 2020).Select(r => r.ToString()).ToList(),
 
+        ["a member of a row in another"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Where(r => r.Year > 2020).Select(r => new { R = r }).Where(x => x.R.Country == "UK").ToList(),
+        ["row in another at the end"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Distinct().Where(r => r.Year > 2020).Select(r => new { r, r.Country }).ToList(),
+        ["filtered groups"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).GroupBy(r => r.Country).Where(g => g.Count() > 1).Select(g => new { g.Key, Y = g.Max(r => r.Year) }).ToList(),
+        ["distinct rows of a group"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).GroupBy(r => r.Country).Select(g => new { g.Key, C = g.Distinct().Count() }).ToList(),
+        ["greatest member of a group"] = q => q.Select(o => new SortablePlace(o.Country, o.City)).GroupBy(r => r.Country).Select(g => new { g.Key, M = g.Max(r => r.City) }).ToList(),
+
         // These worked without the rule.
         ["rows"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).ToList(),
         ["Distinct"] = q => q.Select(o => new Renamed(o.Country)).Distinct().ToList(),
@@ -183,6 +194,14 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
         ["greatest row after a Union"] = q => q.Select(o => new Sortable(o.City)).Union(q.Select(o => new Sortable(o.Country))).Max(),
         ["compared by reference"] = q => q.Select(o => new ByReference(o.City)).Distinct().Where(r => r.Name != "" && r == new ByReference("NYC")).ToList(),
         ["compared with a row"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Distinct().Where(r => r == new PlaceRow("UK", 2021)).ToList(),
+        ["member after a tag"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Concat(q.Select(o => new PlaceRow(o.City, o.Year))).TagWith("x").Select(r => r.Country).ToList(),
+        ["grouped by a row in another"] = q => q.Select(o => new ByReference(o.City)).Where(r => r.Name != "").Select(r => new { R = r }).GroupBy(x => x.R).Select(g => g.Count()).ToList(),
+        ["grouped by another with a row"] = q => q.Select(o => new ByReference(o.City)).Where(r => r.Name != "").Select(r => new { R = r }).GroupBy(x => x).Select(g => g.Count()).ToList(),
+        ["sorted by a row in another"] = q => q.Select(o => new Sortable(o.City)).Where(r => r.Name != "").Select(r => new { R = r }).OrderBy(x => x.R).ToList(),
+        ["greatest row in another"] = q => q.Select(o => new Sortable(o.City)).Where(r => r.Name != "").Select(r => new { R = r }).Max(x => x.R),
+        ["greatest row of a group"] = q => q.Select(o => new SortablePlace(o.Country, o.City)).GroupBy(r => r.Country).Select(g => new { g.Key, M = g.Max() }).ToList(),
+        ["row in a group"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).GroupBy(r => r.Country).Select(g => new { g.Key, C = g.Contains(new PlaceRow("UK", 2021)) }).ToList(),
+        ["sorted rows of a group"] = q => q.Select(o => new SortablePlace(o.Country, o.City)).GroupBy(r => r.Country).Select(g => g.OrderBy(r => r).First()).ToList(),
         ["row in another"] = q => q.Select(o => new { R = new NameRow(o.Country), o.Id }).Where(x => x.R.Name == "UK").ToList(),
         ["one row or another"] = q => q.Select(o => o.Year > 2020 ? new NameRow(o.Country) : new NameRow(o.City)).Distinct().Where(r => r.Name == "UK").ToList()
     };
