@@ -1037,10 +1037,14 @@ Shapers and projections:
     condition, on which the server can't use the index on the key. The constant null works.
   - A value compared with the key becomes a runtime parameter of the key's own type, because EF compares a `Guid` or `ObjectId` key as `object`.
   - `SelectMany(o => o.Lines).Where([owner key and position])` becomes a read of `o.Lines.ElementAt(position - 1)`. Positions start at 1, and saving renumbers them.
-    The collection may be below an owned reference (`o.Shipping.Lines`).
+    The collection may be below an owned reference (`o.Shipping.Lines`) or inside an element, `SelectMany(..).SelectMany(l => l.Parts)`: every list needs its
+    own position (#446).
+  - The key of an entity below an element (`l.Product.LineId`) is a copy of the element's, so it is a position too. Whether a reference below an element is
+    there is tested with `o.Lines.Skip(position - 1).Take(1).Any(l => l.Product != null)`, because the translator can't compare an owned object of an item with null.
   - A converted member of an array item is a leaf only in a `new object[] { .. }`, which is what `GetDatabaseValues` projects, and is read through its
     property. `Distinct` and set operations decline it (`MongoArrayItemExpression.IsReadThroughProperty`), because their output loses the property.
-  - Anything else, such as an owned entity inside an element of a collection, is still refused (`UnstoredOwnedKeyRefusal`).
+  - Anything else, such as an element without its position, is still refused (`UnstoredOwnedKeyRefusal`). The key of a type that is owned in several places
+    has another name for each owner, so the refusal looks only at the mappings that have a property with the name that is read.
 - **A constant or captured value beside no property** (a branch of `?:` or `??`) is sent as its type is stored by default
   (`MongoValueRenderer.SerializeByType`), so a converted property beside it must decline (`AllFieldsDefaultSerialized`). A `char` is a number there, but the
   operand of a string operator is text (`CharAsString`). Beside a character of a string, a constant or captured one is

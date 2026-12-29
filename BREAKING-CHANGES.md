@@ -594,9 +594,9 @@ The previous results were missing entities that are in the database, or had valu
 
 For a query that now throws, include the navigations without the `Select`, and take the entity from the result: `Include(o => o.Customer.Region).ToList().Select(o => o.Customer)`.
 
-### A query that reads the generated key of an owned entity throws, and so does reloading an owned entity
+### A query that reads the generated key of an owned entity throws, and reloading an owned entity works
 
-This applies to `MongoQueryProvider.Native`, the default. `UseQueryProvider(MongoQueryProvider.DriverLinq)` keeps the old behavior.
+That a query throws applies to `MongoQueryProvider.Native`, the default. `UseQueryProvider(MongoQueryProvider.DriverLinq)` keeps the old behavior for queries.
 
 #### Old behavior
 
@@ -606,7 +606,7 @@ EF Core uses the same key to look up an owned entity, so it took the entity for 
 
 #### New behavior
 
-The query throws `InvalidOperationException`, because the server can't read the value. `Reload` and `GetDatabaseValues` of an owned entity with such a key throw it too, and the entity is not changed.
+The query throws `InvalidOperationException`, because the server can't read the value, unless the provider can replace the key with the key of the owner or with the position in the collection. It can for `Reload` and `GetDatabaseValues`, which now read an owned entity again, also inside an element of an owned collection. They throw for an element of an owned collection that is configured with a key of its own, and for an element inside such an element; the entity is not changed then.
 
 #### Why
 
@@ -614,7 +614,7 @@ The previous results were wrong.
 
 #### Mitigations
 
-Filter by a property that is stored in the document, or load the entities and read the key on the client. For the current values of an owned entity, query for its owner with `AsNoTracking()`.
+Filter by a property that is stored in the document, or load the entities and read the key on the client. If an owned entity can't be reloaded, query for its owner with `AsNoTracking()` for the current values.
 
 ### An array element that does not exist is `null` in a query
 
