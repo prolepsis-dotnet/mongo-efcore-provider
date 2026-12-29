@@ -47,7 +47,7 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
         query = FinalPredicateHoistingVisitor.Hoist(query);
         query = new EntityFrameworkDetourExpressionVisitor(QueryCompilationContext).Visit(query);
         query = new LocalCollectionFilterFoldingVisitor(QueryCompilationContext).Visit(query);
-        query = new NullableTypeAsRewriter().Visit(query);
+        query = new NullableConversionRewriter().Visit(query);
         query = new InterfaceMemberRewriter().Visit(query);
         query = ParameterExpressionEvaluatingVisitor.Evaluate(query, QueryCompilationContext, Dependencies.EvaluatableExpressionFilter);
         query = InnerSelectHoistingVisitor.Hoist(query);
@@ -133,14 +133,21 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
 
 #endif
 
-    /// <summary>Rewrites <c>x.Rank as int?</c> to the conversion it is when <c>Rank</c> is an <c>int</c>, which every translator handles.</summary>
-    private sealed class NullableTypeAsRewriter : ExpressionVisitor
+    /// <summary>
+    /// Rewrites <c>x.Rank as int?</c> to the conversion it is when <c>Rank</c> is an <c>int</c>, which every translator handles, and <c>(bool)x.Flag</c> to
+    /// <c>x.Flag.Value</c> when <c>Flag</c> is a <c>bool?</c>: the translators remove conversions, and a condition must know that this one was there.
+    /// </summary>
+    private sealed class NullableConversionRewriter : ExpressionVisitor
     {
         protected override Expression VisitUnary(UnaryExpression node)
-            => base.VisitUnary(node) is UnaryExpression { NodeType: ExpressionType.TypeAs } typeAs
-               && Nullable.GetUnderlyingType(typeAs.Type) == typeAs.Operand.Type
-                ? Expression.Convert(typeAs.Operand, typeAs.Type)
-                : base.VisitUnary(node);
+            => base.VisitUnary(node) switch
+            {
+                UnaryExpression { NodeType: ExpressionType.TypeAs } typeAs when Nullable.GetUnderlyingType(typeAs.Type) == typeAs.Operand.Type
+                    => Expression.Convert(typeAs.Operand, typeAs.Type),
+                UnaryExpression { NodeType: ExpressionType.Convert, Method: null } cast when cast.Type == typeof(bool) && cast.Operand.Type == typeof(bool?)
+                    => Expression.Property(cast.Operand, nameof(Nullable<bool>.Value)),
+                var visited => visited
+            };
     }
 
 #if EF8 || EF9

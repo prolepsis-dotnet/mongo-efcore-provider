@@ -752,12 +752,30 @@ internal sealed partial class MongoExpressionTranslator
         => node.NodeType == ExpressionType.OrElse
            || (node.NodeType == ExpressionType.Or && IsNonNullableBoolLogical(node));
 
+    // x.Flag.Value, for a Flag that is a bool?, with any number of negations. A bare x.Flag is not one: it is what !x.Flag negates, which is null for a null.
+    private static bool TryGetNullableBoolRead(Expression node, [NotNullWhen(true)] out Expression? nullableBool, out bool isTrue)
+    {
+        isTrue = true;
+        while (node is UnaryExpression { NodeType: ExpressionType.Not, Method: null } not && not.Type == typeof(bool))
+        {
+            isTrue = !isTrue;
+            node = not.Operand;
+        }
+
+        nullableBool = node is MemberExpression { Member.Name: nameof(Nullable<bool>.Value), Expression: { } receiver } ? receiver : null;
+        return nullableBool?.Type == typeof(bool?);
+    }
+
     // Returns null for any unsupported node (the caller propagates null → false return).
     private MongoExpression? TranslateNode(Expression node)
     {
         // A joined document against null, another document or a value of its type. See MongoExpressionTranslator.JoinedScopes.cs.
         if (_joinedScopes is not null && TryTranslateJoinedEntityComparison(node, out var joinedComparison))
             return joinedComparison;
+
+        // `x.Flag.Value` is `x.Flag == true` and `!x.Flag.Value` is `x.Flag == false`. C# throws for a null, which here satisfies neither.
+        if (TryGetNullableBoolRead(node, out var nullableBool, out var isTrue))
+            return TranslateNode(Expression.Equal(nullableBool, Expression.Constant(isTrue, typeof(bool?))));
 
         switch (node)
         {
