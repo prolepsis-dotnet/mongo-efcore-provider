@@ -368,6 +368,7 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
         ["negated own flag"] = s => S(s.Rows.Select(x => new { x.Id, V = !x.Flag }).Concat(s.Others.Select(x => new { x.Id, V = x.Value > 5 })).Where(x => x.V)),
         ["test of a reference"] = s => S(s.Rows.Select(x => new { x.Id, V = x.Ref != null }).Concat(s.Others.Select(x => new { x.Id, V = x.Value > 5 })).Where(x => x.V)),
         ["test of a reference, grouped"] = s => S(s.Rows.Select(x => new { x.Id, V = x.Ref == null }).Concat(s.Others.Select(x => new { x.Id, V = x.Value > 5 })).GroupBy(x => x.V).Select(g => new { g.Key, N = g.Count() })),
+        ["tested reference and its flag"] = s => S(s.Rows.Select(x => new { x.Id, V = x.Ref != null && x.Ref.Active ? x.Ref.Num : 0 }).Concat(s.Others.Select(x => new { x.Id, V = x.Value })).Where(x => x.V < 6)),
         ["tested reference, computed with"] = s => S(s.Rows.Select(x => new { x.Id, V = (x.Ref == null ? 0 : x.Ref.Num) + 1 }).Concat(s.Others.Select(x => new { x.Id, V = x.Value })).Where(x => x.V < 6)),
         ["tested reference, in the second operand"] = s => S(s.Others.Select(x => new { x.Id, V = x.Value }).Concat(s.Rows.Select(x => new { x.Id, V = x.Ref == null ? 0 : x.Ref.Num })).Where(x => x.V < 6)),
         ["tested reference, in both operands"] = s => S(s.Rows.Select(x => new { x.Id, V = x.Ref == null ? 0 : x.Ref.Num }).Concat(s.Rows.Select(x => new { x.Id, V = x.Ref == null ? 0 : x.Ref.Num })).Where(x => x.V < 6)),
@@ -697,6 +698,7 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
 #pragma warning restore CS0472
         // Its value has a branch for null (MissingBoolNegation), which is not known never to be taken. `x.Ref == null ? false : !x.Ref.Active` is translated.
         ["tested reference and its negated flag"] = s => S(s.Rows.Select(x => new { x.Id, V = x.Ref != null && !x.Ref.Active }).Concat(s.Others.Select(x => new { x.Id, V = x.Value > 5 })).Where(x => !x.V)),
+        ["reference whose flag is tested"] = s => S(s.Rows.Select(x => new { x.Id, V = x.Ref!.Active ? x.Ref.Num : 0 }).Concat(s.Others.Select(x => new { x.Id, V = x.Value })).Where(x => x.V < 6)),
         ["reference of a tested reference"] = s => S(s.Rows.Select(x => new { x.Id, V = x.Ref == null ? 0 : x.Ref.Parent!.Num }).Concat(s.Others.Select(x => new { x.Id, V = x.Value })).Where(x => x.V < 6)),
         ["computed value of a missing reference"] = s => S(s.Rows.Select(x => new { V = x.Ref!.Num * 2 })
             .Concat(s.Others.Select(x => new { V = x.Value })).Where(x => x.V > 5)),
