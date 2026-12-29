@@ -476,7 +476,7 @@ public class NativeEntitySetOperationTests(NativeSetOperationOperandTests.Fixtur
 
             var message = AssertNotTranslated(
                 () => db.Orders.Where(o => o.Owner!.Name == "Alice").Concat(db.Orders.Where(o => o.Id == 3))
-                    .OrderBy(o => o.Id).Take(3).GroupBy(o => o.Owner!.Name).Select(g => new { g.Key, N = g.Count() }).ToList());
+                    .GroupBy(o => o.Tag).Select(g => new { g.Key, N = g.Max(o => o.Owner!.Id) }).ToList());
 
             Assert.Contains("an operand that joins another collection", message);
             Assert.DoesNotContain("owned objects", message);
