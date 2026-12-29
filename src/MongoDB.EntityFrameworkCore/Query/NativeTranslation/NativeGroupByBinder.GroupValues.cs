@@ -126,20 +126,59 @@ internal static partial class NativeGroupByBinder
 
     // Whether `path` reads a value that can't be null of an object of the key that may be missing: there is no value then, which isn't a 0.
     private static bool ReadsValueOfOptionalKeyObject(string path, Type type, GroupBindingScope scope)
-        => IsNonNullableValueType(type)
-           && path.LastIndexOf('.') is > 0 and var end
-           && TryGetKeyObject(path[..end], scope) is { } keyObject
-           && (IsOptional(keyObject)
-               || scope.KeyParts.Any(p => p.ThrowsOnNull && IsKeyObject(p, out _) && (path[..end] + ".").StartsWith(PathOf(p) + ".", StringComparison.Ordinal)));
+    {
+        if (!IsNonNullableValueType(type) || path.LastIndexOf('.') is not (> 0 and var end) || TryGetKeyObject(path[..end], scope) is null)
+            return false;
+
+        var part = scope.KeyParts.First(p => IsKeyObject(p, out _) && path.StartsWith(PathOf(p) + ".", StringComparison.Ordinal));
+        for (var objectPath = path[..end]; ; objectPath = objectPath[..objectPath.LastIndexOf('.')])
+        {
+            // An object is there if one inside it is.
+            if (scope.PresentObjects.Any(p => p == objectPath || p.StartsWith(objectPath + ".", StringComparison.Ordinal)))
+                return false;
+
+            var keyObject = TryGetKeyObject(objectPath, scope)!;
+            if (objectPath == PathOf(part))
+                return part.ThrowsOnNull || IsOptional(keyObject);
+
+            if (IsOptionalInItsOwner(keyObject))
+                return true;
+        }
+    }
 
     // Whether an object, or one that it is stored in, may be missing.
     private static bool IsOptional(ITypeBase type)
+        => IsOptionalInItsOwner(type)
+           || type switch
+           {
+               IComplexType { ComplexProperty: var property } => IsOptional(property.DeclaringType),
+               IEntityType entityType when entityType.FindOwnership() is { IsUnique: true } ownership => IsOptional(ownership.PrincipalEntityType),
+               _ => false
+           };
+
+    private static bool IsOptionalInItsOwner(ITypeBase type)
         => type switch
         {
-            IComplexType { ComplexProperty: var property } => property.IsNullable || IsOptional(property.DeclaringType),
-            IEntityType entityType when entityType.FindOwnership() is { IsUnique: true } ownership
-                => !ownership.IsRequiredDependent || IsOptional(ownership.PrincipalEntityType),
+            IComplexType { ComplexProperty: var property } => property.IsNullable,
+            IEntityType entityType => entityType.FindOwnership() is { IsUnique: true, IsRequiredDependent: false },
             _ => false
+        };
+
+    // The objects of the key that aren't null if `test` is `value`.
+    private static IEnumerable<string> FindPresentObjects(Expression test, bool value, GroupBindingScope scope)
+        => MongoExpressionTranslator.Unwrap(test) switch
+        {
+            UnaryExpression { NodeType: ExpressionType.Not } negation => FindPresentObjects(negation.Operand, !value, scope),
+            BinaryExpression { NodeType: ExpressionType.AndAlso } both when value
+                => FindPresentObjects(both.Left, true, scope).Concat(FindPresentObjects(both.Right, true, scope)),
+            BinaryExpression { NodeType: ExpressionType.OrElse } either when !value
+                => FindPresentObjects(either.Left, false, scope).Concat(FindPresentObjects(either.Right, false, scope)),
+            BinaryExpression check when check.NodeType == (value ? ExpressionType.NotEqual : ExpressionType.Equal)
+                                        && TryGetNullCheckOperand(check, out var operand)
+                                        && TryResolveKeyAccess(MongoExpressionTranslator.Unwrap(operand), scope, out var path, out _)
+                                        && TryGetKeyObject(path, scope) is not null
+                => [path],
+            _ => []
         };
 
     // The property of an object of the key whose value is at `path`.
@@ -289,6 +328,8 @@ internal static partial class NativeGroupByBinder
         GroupBindingScope scope, List<MongoGroupAccumulator> accumulators, Func<string> nextOutputField, bool readsValue,
         bool readsWholeElements = false) : ExpressionVisitor
     {
+        // Changes on the way into what a null check guards.
+        private GroupBindingScope _scope = scope;
         private bool _failed;
         private GroupElementList? _elements;
         // The reads that have to throw for a group, where the value of the result is read.
@@ -298,7 +339,7 @@ internal static partial class NativeGroupByBinder
         internal bool TryRewrite(Expression body, [NotNullWhen(true)] out Expression? result)
         {
             result = Visit(body);
-            if (!_failed && !result.ReferencesParameter(scope.GroupingParameter) && !SwallowsNullFinder.Finds(result, _throwingReads))
+            if (!_failed && !result.ReferencesParameter(_scope.GroupingParameter) && !SwallowsNullFinder.Finds(result, _throwingReads))
             {
                 _elements?.Complete(accumulators);
                 return true;
@@ -310,18 +351,18 @@ internal static partial class NativeGroupByBinder
 
         protected override Expression VisitMember(MemberExpression node)
         {
-            if (!TryResolveKeyAccess(node, scope, out var path, out var source) || IsKeyConstruction(source, out _) || source is NewExpression { Arguments.Count: 0 })
+            if (!TryResolveKeyAccess(node, _scope, out var path, out var source) || IsKeyConstruction(source, out _) || source is NewExpression { Arguments.Count: 0 })
                 return base.VisitMember(node);
 
             // Only a comparison with null reads a whole object (VisitBinary).
-            _failed |= HoldsKeyObject(path, scope);
+            _failed |= HoldsKeyObject(path, _scope);
             return ReadKey(path, node.Type);
         }
 
         // The rows with a null key are still read when the key is, which throws for them.
         private MongoGroupValueExpression ReadKey(string path, Type type)
         {
-            var read = ReadKeyPart(path, type, scope, throwsOnNull: readsValue);
+            var read = ReadKeyPart(path, type, _scope, throwsOnNull: readsValue);
             var value = new MongoGroupValueExpression(read, type);
             if (read.ThrowsOnNull)
                 _throwingReads.Add(value);
@@ -340,14 +381,30 @@ internal static partial class NativeGroupByBinder
         }
 
         protected override Expression VisitBinary(BinaryExpression node)
-            => TryFoldKeyNullCheck(node, scope) ?? TryReadKeyObjectNullCheck(node) ?? base.VisitBinary(node);
+            => TryFoldKeyNullCheck(node, _scope) ?? TryReadKeyObjectNullCheck(node)
+                ?? (node.NodeType is ExpressionType.AndAlso or ExpressionType.OrElse
+                    ? node.Update(Visit(node.Left), node.Conversion, VisitGuarded(node.Right, node.Left, node.NodeType == ExpressionType.AndAlso))
+                    : base.VisitBinary(node));
+
+        protected override Expression VisitConditional(ConditionalExpression node)
+            => node.Update(Visit(node.Test), VisitGuarded(node.IfTrue, node.Test, true), VisitGuarded(node.IfFalse, node.Test, false));
+
+        // Visits what is only evaluated if `test` is `value`.
+        private Expression VisitGuarded(Expression node, Expression test, bool value)
+        {
+            var outer = _scope;
+            _scope = outer.WithPresentObjects(test, value, outer.GroupingParameter);
+            var result = Visit(node);
+            _scope = outer;
+            return result;
+        }
 
         // `g.Key == null`, or an object inside the key.
         private BinaryExpression? TryReadKeyObjectNullCheck(BinaryExpression node)
         {
             if (!TryGetNullCheckOperand(node, out var operand)
-                || !TryResolveKeyAccess(MongoExpressionTranslator.Unwrap(operand), scope, out var path, out _)
-                || TryGetKeyObject(path, scope) is null)
+                || !TryResolveKeyAccess(MongoExpressionTranslator.Unwrap(operand), _scope, out var path, out _)
+                || TryGetKeyObject(path, _scope) is null)
                 return null;
 
             // Whether there is a value doesn't depend on its type, and the translator knows no value of this one.
@@ -358,18 +415,18 @@ internal static partial class NativeGroupByBinder
 
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
-            if (!node.ReferencesParameter(scope.GroupingParameter))
+            if (!node.ReferencesParameter(_scope.GroupingParameter))
                 return node;
 
             if (TryBindQuantifier(node, out var quantifier))
                 return quantifier;
 
             var outputField = nextOutputField();
-            if (!TryBindAccumulator(node, outputField, scope, out var accumulator, out var read)
+            if (!TryBindAccumulator(node, outputField, _scope, out var accumulator, out var read)
                 // A whole document can only be read as the entity that it is; for anything else it is an item of the elements.
                 || accumulator.Operand is MongoElementRefExpression { Path: MongoElementRefExpression.WholeRootDocumentPath })
             {
-                if (!TryBindSelectedValues(node, scope, outputField, out accumulator, out var values))
+                if (!TryBindSelectedValues(node, _scope, outputField, out accumulator, out var values))
                     return VisitElementOperator(node);
 
                 accumulators.Add(accumulator);
@@ -420,15 +477,15 @@ internal static partial class NativeGroupByBinder
 
             var lambda = argument.UnwrapLambdaFromQuote();
 
-            var replaced = ReplaceKeyInElementLambda(lambda, scope);
-            _failed |= replaced.ReferencesParameter(scope.GroupingParameter) || !_elements!.TryRead(ref replaced);
+            var replaced = ReplaceKeyInElementLambda(lambda, _scope);
+            _failed |= replaced.ReferencesParameter(_scope.GroupingParameter) || !_elements!.TryRead(ref replaced);
             return argument is UnaryExpression { NodeType: ExpressionType.Quote } ? Expression.Quote(replaced) : replaced;
         }
 
         // Whether `source` is the group, possibly filtered, sorted or paged.
         private bool ReadsElements(Expression source)
         {
-            while (!IsGroupingSource(source, scope.GroupingParameter))
+            while (!IsGroupingSource(source, _scope.GroupingParameter))
             {
                 if (MongoExpressionTranslator.Unwrap(source) is not MethodCallExpression { Method: { Name: var name, IsStatic: true }, Arguments: [var inner, ..] }
                     || name is not (nameof(Queryable.Where) or nameof(Queryable.OrderBy) or nameof(Queryable.OrderByDescending) or nameof(Queryable.ThenBy)
@@ -453,18 +510,18 @@ internal static partial class NativeGroupByBinder
         // A lambda over anything else: what the group's keys and aggregates stand for would be taken for members of its parameter.
         protected override Expression VisitLambda<T>(Expression<T> node)
         {
-            _failed |= node.ReferencesParameter(scope.GroupingParameter);
+            _failed |= node.ReferencesParameter(_scope.GroupingParameter);
             return node;
         }
 
         protected override Expression VisitParameter(ParameterExpression node)
         {
-            if (!ReferenceEquals(node, scope.GroupingParameter))
+            if (!ReferenceEquals(node, _scope.GroupingParameter))
                 return node;
 
             if (_elements is null)
             {
-                if (!GroupElementList.TryCreate(scope, accumulators, nextOutputField, out _elements))
+                if (!GroupElementList.TryCreate(_scope, accumulators, nextOutputField, out _elements))
                 {
                     _failed = true;
                     return node;
@@ -495,7 +552,7 @@ internal static partial class NativeGroupByBinder
                 predicate = where.Arguments[1].UnwrapLambdaFromQuote();
             }
 
-            if (!IsGroupingSource(source, scope.GroupingParameter))
+            if (!IsGroupingSource(source, _scope.GroupingParameter))
                 return false;
 
             // A group has at least one element.
@@ -505,7 +562,7 @@ internal static partial class NativeGroupByBinder
                 return true;
             }
 
-            if (!TryTranslateAccumulatorCondition(predicate, scope, out var condition))
+            if (!TryTranslateAccumulatorCondition(predicate, _scope, out var condition))
                 return false;
 
             var isAny = node.Method.Name == nameof(Queryable.Any);

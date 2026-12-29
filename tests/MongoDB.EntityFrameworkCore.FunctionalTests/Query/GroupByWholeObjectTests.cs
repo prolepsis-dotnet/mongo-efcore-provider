@@ -63,6 +63,16 @@ public class GroupByWholeObjectTests(TemporaryDatabaseFixture database) : IClass
         ["list member"] = q => q.GroupBy(o => o.Own).Select(g => new { g.Key.W, g.Key.Tags, N = g.Count() }).AsEnumerable().Select(r => r.W + ":" + string.Join(",", r.Tags!) + r.N),
         ["count of a list member"] = q => q.GroupBy(o => o.Own).Select(g => new { g.Key.W, T = g.Key.Tags!.Count, C = g.Key.Tags.Contains("a") }),
         ["computed from an optional object"] = q => q.GroupBy(o => o.Opt).Select(g => new { X = g.Key == null ? -1 : g.Key.W * 10 + g.Count() }),
+        ["string from an optional object"] = q => q.GroupBy(o => o.Opt).Select(g => new { S = g.Key == null ? "-" : "w" + g.Key.W, N = g.Count() }),
+        ["string from an optional object, tested the other way"] = q => q.GroupBy(o => o.Opt).Select(g => new { S = g.Key != null ? g.Key.W.ToString() : "-" }),
+        ["string from an optional object, two tests"] = q => q.GroupBy(o => o.Opt).Select(g => new { S = g.Key != null && g.Key.W > 1 ? "w" + g.Key.W : "-" }),
+        ["string from an optional object, either test"] = q => q.GroupBy(o => o.Opt).Select(g => new { S = g.Key == null || g.Key.W > 1 ? "-" : "w" + g.Key.W }),
+        ["string from an optional object, negated test"] = q => q.GroupBy(o => o.Opt).Select(g => new { S = !(g.Key == null) ? "w" + g.Key.W : "-" }),
+        ["string from an optional object, filtered"] = q => q.GroupBy(o => o.Opt).Where(g => g.Key != null && g.Count() > 0).Select(g => new { S = "w" + g.Key!.W }),
+        ["string from an optional object in the key"] = q => q.GroupBy(o => new { o.Opt, o.Kind }).Select(g => new { S = g.Key.Opt == null ? "-" : "w" + g.Key.Opt.W, g.Key.Kind }),
+        ["string from a nested optional object"] = q => q.GroupBy(o => o.Opt).Select(g => new { S = g.Key == null ? "-" : g.Key.Geo == null ? "." : "l" + g.Key.Geo.Lat + g.Key.W }),
+        ["string from a nested optional object, one test"] = q => q.GroupBy(o => o.Own).Select(g => new { S = g.Key.Geo != null ? "l" + g.Key.Geo.Lat + g.Key.W : "-" }),
+        ["comparison with a member of an optional object"] = q => q.GroupBy(o => o.Opt).Select(g => new { S = g.Key == null ? 0 : g.Key.W > 1 ? 1 : 2 }),
         ["aggregates"] = q => q.GroupBy(o => o.Own).Select(g => new { g.Key.W, M = g.Max(o => o.W), S = g.Sum(o => o.Own.W), L = g.Min(o => o.Id) }),
         ["key in an element"] = q => q.GroupBy(o => o.Own).Select(g => new { g.Key.W, N = g.Count(o => o.Id > g.Key.W), S = g.Sum(o => o.W + g.Key.W) }),
         ["list of the group"] = q => q.GroupBy(o => o.Own).Select(g => new { g.Key.W, L = g.OrderBy(o => o.Id).Select(o => o.W).ToList() }).AsEnumerable().Select(r => r.W + ":" + string.Join(",", r.L)),
@@ -147,8 +157,13 @@ public class GroupByWholeObjectTests(TemporaryDatabaseFixture database) : IClass
         Refuses(orders.GroupBy(o => new { o.Own, o.W }).Select(g => new { g.Key, N = g.Count() }));
         Refuses(orders.GroupBy(o => o.Cmp).Select(g => new { g.Key, N = g.Count() }));
 
-        // A string would be made from the value that a missing object doesn't have.
-        Refuses(orders.GroupBy(o => o.Opt).Select(g => new { S = g.Key == null ? "-" : "w" + g.Key.W }));
+        // A string would be made from the value that a missing object doesn't have. A test of another object, or the wrong way around, doesn't help.
+        Refuses(orders.GroupBy(o => o.Opt).Select(g => new { S = "w" + g.Key!.W }));
+        Refuses(orders.GroupBy(o => o.Opt).Select(g => new { S = g.Key == null ? "w" + g.Key!.W : "-" }));
+        Refuses(orders.GroupBy(o => o.Opt).Select(g => new { S = g.Key != null || g.Count() > 1 ? "w" + g.Key!.W : "-" }));
+        Refuses(orders.GroupBy(o => o.Opt).Select(g => new { S = g.Key != null ? "l" + g.Key.Geo!.Lat : "-" }));
+        Refuses(orders.GroupBy(o => new { o.Own, o.Opt }).Select(g => new { S = g.Key.Own != null ? "w" + g.Key.Opt!.W : "-" }));
+        Refuses(orders.GroupBy(o => o.Opt).Where(g => g.Key != null || g.Count() > 1).Select(g => new { S = "w" + g.Key!.W }));
         Refuses(orders.GroupBy(o => o.Cmp).Select(g => new { g.Key.Spot, N = g.Count() }));
 
         static void Refuses<T>(IQueryable<T> query)

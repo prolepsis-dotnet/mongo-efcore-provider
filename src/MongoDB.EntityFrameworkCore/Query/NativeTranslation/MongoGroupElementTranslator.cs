@@ -18,6 +18,7 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Linq.Expressions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Query;
 using MongoDB.EntityFrameworkCore.Extensions;
@@ -308,7 +309,8 @@ internal sealed class MongoGroupElementTranslator
 
             if (type is not IComplexType
                 && !(type is IEntityType entityType && entityType.IsOwned() && !entityType.IsDocumentRoot()
-                     && entityType.FindPrimaryKey()?.Properties.All(p => p.IsShadowProperty()) != false))
+                     && entityType.FindPrimaryKey()?.Properties.All(p => p.IsShadowProperty()) != false
+                     && !HoldsKeyOfItsOwn(entityType)))
                 return false;
 
             var value = new MongoOwnedValue(type, IsCollection: false);
@@ -321,6 +323,11 @@ internal sealed class MongoGroupElementTranslator
 
         return false;
     }
+
+    // Whether an owned type, or one inside it, has another key than the one it gets from its owner.
+    private static bool HoldsKeyOfItsOwn(IEntityType entityType)
+        => entityType.FindPrimaryKey()?.Properties.All(p => p.IsOwnedTypeKey()) == false
+           || entityType.GetNavigations().Any(n => n.IsEmbedded() && HoldsKeyOfItsOwn(n.TargetEntityType));
 
     /// <summary>A <c>TimeOfDay</c> of a grouped row, which only a group key may hold (<see cref="MongoDatePartExpression.IsTimeOfDay"/>).</summary>
     internal bool TryTranslateTimeOfDay(Expression body, [NotNullWhen(true)] out MongoExpression? result)

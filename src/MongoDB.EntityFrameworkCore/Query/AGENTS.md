@@ -678,8 +678,9 @@ Scope, joins, grouping:
   `$project`, as without a set op: the `$limit` of `First`/`Single` and the `$match` of `Contains` go to `TrailingOps`, and `Sum`/`Max` reduce the projected value.
 - **A whole owned object or complex value as a key, or in one** (`GroupBy(o => o.Address)`) is grouped by its contents (`TryTranslateObject`): one key part, rendered by
   `TryRenderOwnedContents` as for a `Distinct`, null if there is no object. `g.Key.City` is the element of that member in it (`TryGetKeyObject`), and `g.Key == null` whether there is one.
-  A value that can't be null, of an object that may be missing, throws. Refused: the whole object in the result, and an owned type with a key of its own. It never falls
-  back (`HasDistinctOfOwnedValues`): the driver would compare what is stored.
+  A value that can't be null, of an object that may be missing, throws, and nothing can be computed from it, unless a null check guards it (`PresentObjects`). Refused:
+  the whole object in the result, and an owned type with a key of its own, also inside the object. Once bound it never falls back (`HasDistinctOfOwnedValues`): the driver
+  would compare what is stored.
 - **A `GroupBy` after a set op** groups the combined rows (`GroupsSetOperation`). `MoveRowsToPriorStage` moves source1's projection, and its own
   `$group` if it has one, to `PriorStage`, which the lowerer emits ahead of the combine. The key and aggregates read the rows of every operand
   (`PriorRows`), not source1's alone. Numbers of different widths can be grouped and aggregated (`IsGrouped`). `g.First()` is an entity only where the rows
