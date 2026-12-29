@@ -92,6 +92,12 @@ internal sealed partial class MongoExpressionTranslator
     internal bool ReadsMissingAsNull { get; init; }
 
     /// <summary>
+    /// Whether what is translated is rendered for each element of an array, although its lambda is the one that <see cref="SelfParam"/> belongs to.
+    /// A lambda inside it can't read that element: a <see cref="MongoOuterFieldExpression"/> is always read from the root of the document.
+    /// </summary>
+    internal bool IsElementScope { get; init; }
+
+    /// <summary>
     /// Whether the predicate is the <c>filter</c> of a <c>$vectorSearch</c>, which has only the implicit element match of <c>{ field: value }</c>
     /// for <c>array.Contains(value)</c>, also where <c>value</c> can be null.
     /// </summary>
@@ -1546,12 +1552,12 @@ internal sealed partial class MongoExpressionTranslator
     /// A field of the OUTER (root) row read inside an element scope. Inside a COMPLEX collection's element scope it is
     /// <see cref="MongoOuterFieldExpression.NullSafe"/> when it may be absent (a nullable property, or one under an optional
     /// owned/complex ancestor): the element's leaves read a null element's members as null, so the outer value must
-    /// read MISSING as null too, or <c>a.Street == p.Opt!.Text</c> compares null with MISSING. Owned element scopes
-    /// and required outer values are unchanged.
+    /// read MISSING as null too, or <c>a.Street == p.Opt!.Text</c> compares null with MISSING. The same goes for a scope that
+    /// <see cref="ReadsMissingAsNull"/>. Other owned element scopes and required outer values are unchanged.
     /// </summary>
     private MongoOuterFieldExpression OuterField(IProperty property, string path, Expression member)
         => new(property, path,
-            StructuralPath.IsComplexElementScope(_scopeType) && (property.IsNullable || CrossesOptionalHop(member, includeOwned: true)));
+            (ReadsMissingAsNull || StructuralPath.IsComplexElementScope(_scopeType)) && (property.IsNullable || CrossesOptionalHop(member, includeOwned: true)));
 
     // A bare stored field (not already null-normalized) as a null-normalized one; any other operand unchanged.
     private static MongoExpression NullSafeFieldOperand(MongoExpression operand)

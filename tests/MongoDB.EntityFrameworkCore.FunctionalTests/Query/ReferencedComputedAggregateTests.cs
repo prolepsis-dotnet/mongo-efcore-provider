@@ -93,8 +93,22 @@ public class ReferencedComputedAggregateTests(TemporaryDatabaseFixture database)
 
     [Fact]
     public void A_function_that_would_take_a_null_for_a_number_is_refused()
-        => Assert.ThrowsAny<InvalidOperationException>(
+    {
+        Assert.ThrowsAny<InvalidOperationException>(
             () => Values(MongoQueryProvider.NativeOnly, c => c.Orders.Sum(o => Math.Max(o.Rating!.Value, 1))));
+        Assert.ThrowsAny<InvalidOperationException>(
+            () => Values(MongoQueryProvider.NativeOnly, c => c.Orders.Sum(o => Math.Max(c.Base!.Zone, 1))));
+    }
+
+    [Fact]
+    public void A_missing_value_of_the_customer_is_not_less_than_another()
+        // Bob and Dee have no base, for which LINQ to objects throws.
+        => Assert.Equal(["1:16.50", "2:0", "3:0", "4:0"], Values(MongoQueryProvider.NativeOnly, c => c.Orders.Sum(o => c.Base!.Zone < 3 ? o.Total : 0)));
+
+    [Fact]
+    public void An_inner_lambda_that_reads_the_order_is_refused()
+        => Assert.ThrowsAny<InvalidOperationException>(
+            () => Values(MongoQueryProvider.NativeOnly, c => c.Orders.Sum(o => o.Lines.Sum(l => l.Pieces * o.Quantity))));
 
     [Fact]
     public void Parts_of_a_date_and_computed_dates()
@@ -118,6 +132,9 @@ public class ReferencedComputedAggregateTests(TemporaryDatabaseFixture database)
     public void Text_and_an_enum()
     {
         AssertValues(c => c.Orders.Max(o => o.Note ?? "none"));
+        var label = "$Level";
+        AssertValues(c => c.Orders.Max(o => label));
+        AssertValues(c => c.Orders.Max(o => "$Level"));
         AssertValues(c => c.Orders.Min(o => o.Paid ? o.Note : "zz"));
         AssertValues(c => c.Orders.Max(o => (Status?)(o.Paid ? o.Status : Status.Open)));
     }
@@ -284,9 +301,9 @@ public class ReferencedComputedAggregateTests(TemporaryDatabaseFixture database)
         var since = new DateTime(2024, 4, 1, 0, 0, 0, DateTimeKind.Utc);
         List<Customer> customers =
         [
-            new() { Id = 1, Level = 2, Since = since },
+            new() { Id = 1, Level = 2, Since = since, Base = new Place { Zone = 2 } },
             new() { Id = 2, Level = 3, Since = since },
-            new() { Id = 3, Level = 1, Since = since },
+            new() { Id = 3, Level = 1, Since = since, Base = new Place { Zone = 5 } },
             new() { Id = 4, Level = 1, Since = since }
         ];
 
@@ -336,6 +353,7 @@ public class ReferencedComputedAggregateTests(TemporaryDatabaseFixture database)
         public int Id { get; set; }
         public int Level { get; set; }
         public DateTime Since { get; set; }
+        public Place? Base { get; set; }
         public List<Order> Orders { get; set; } = [];
     }
 
@@ -377,6 +395,7 @@ public class ReferencedComputedAggregateTests(TemporaryDatabaseFixture database)
             {
                 b.ToCollection("computedAggregateCustomers");
                 b.Property(c => c.Id).ValueGeneratedNever();
+                b.OwnsOne(c => c.Base);
                 b.HasMany(c => c.Orders).WithOne().HasForeignKey(o => o.CustomerId);
             });
             modelBuilder.Entity<Order>(b =>

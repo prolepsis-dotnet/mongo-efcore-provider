@@ -326,7 +326,7 @@ internal sealed partial class MongoExpressionTranslator
     private static MongoExpressionTranslator CreateElementScopeTranslator(
         IEntityType elementType, ParameterExpression parameter, List<LookupExpression> collector)
     {
-        var translator = new MongoExpressionTranslator(elementType, parameter);
+        var translator = new MongoExpressionTranslator(elementType, parameter) { IsElementScope = true };
         translator.ReferencedCollectionWithNestedResolver
             = (source, subLookups) => ResolveElementScopeCollection(elementType, parameter, source, subLookups, collector);
         translator.ReferencedCollectionResolver = source => ResolveElementScopeCollection(elementType, parameter, source, [], collector);
@@ -488,7 +488,7 @@ internal sealed partial class MongoExpressionTranslator
         // entity to resolve against (and its SelfParam is null there anyway); declines.
         var rootParam = SelfParam ?? _outerParam;
         var rootEntityType = SelfParam is not null ? _scopeType as IEntityType : _outerEntityType;
-        if (rootParam is null || rootEntityType is null || freeParam is null || !ReferenceEquals(freeParam, rootParam))
+        if (IsElementScope || rootParam is null || rootEntityType is null || freeParam is null || !ReferenceEquals(freeParam, rootParam))
             return false;
 
         // innerPrefix null, not "": the renderer prepends the element scope's variable itself.

@@ -357,6 +357,7 @@ Scope, joins, grouping:
     Whatever the element's translator accepts, values of the enclosing entity included, for a number, and for `Min`/`Max` also text, a date, a bool
     or an enum. The reduction skips a null element, as SQL does and as LINQ to objects doesn't, and a `Max` of nothing else is null, which is read strictly.
     A selector that could take a null for something else on the way (`Math.Max(o.Rating.Value, 1)`) declines (`ClassifyNonNullableValueRead`).
+    Any property of the element counts as one that can be missing there, so `Math.Max(o.Quantity, 1)` declines too.
     A cast is only left out where it keeps the number (`UnwrapValuePreservingCasts`): `Sum(o => (int)o.Total)` is computed. Integer division follows the result type, so it truncates per element as C# does; the
     driver-LINQ bridge cannot answer that one (the driver turns `int / int` into a fractional `$divide` and fails on truncation), so it
     fails loudly there.
