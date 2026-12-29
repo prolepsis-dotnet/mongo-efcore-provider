@@ -153,6 +153,10 @@ internal static partial class NativeGroupByBinder
             throwsOnNull = true;
         }
 
+        // `GroupBy(o => o.Customer.Home.Zone)`: a customer without a Home has no value either.
+        if (IsNonNullableValueType(keyType) && translated is MongoFieldExpression && translator.ReadsThroughOptionalObject(body))
+            throwsOnNull = true;
+
         // An unmatched outer row of a left join has no value for the inner side, so its _id part is missing/null, read back as default(T) for a non-nullable key
         // (an order-less owner silently becomes a 0 group, or merges with a real one). Decline; a nullable spelling ((decimal?)o.Total) groups it under null and stays
         // native. A key containing a condition over that side declines too: the value is missing but its CLR type non-nullable, so the renderer's null guard

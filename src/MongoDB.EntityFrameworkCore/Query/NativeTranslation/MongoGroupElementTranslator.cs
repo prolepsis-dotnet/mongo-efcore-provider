@@ -28,8 +28,8 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// Translates a GroupBy key part, accumulator operand, or element predicate for <see cref="NativeGroupByBinder"/>.
 /// Over a plain collection this is the root-entity <see cref="MongoExpressionTranslator"/>; over a native join
 /// scope (<see cref="MongoSelectDefinition.GroupByJoinScope"/>) each <c>TransparentIdentifier</c> hop chain resolves to one scope via
-/// <see cref="NativeJoinScopeTranslator.TryTranslateSingleScope"/>. A body that reads several documents of the row, and any body over the rows of a
-/// <c>SelectMany</c>, is resolved by <see cref="NativeJoinScopeTranslator.TryRewriteJoined"/>.
+/// <see cref="NativeJoinScopeTranslator.TryTranslateSingleScope"/>. A body that this can't resolve, because it reads several documents of the row or an
+/// object that a joined entity owns, and any body over the rows of a <c>SelectMany</c>, is resolved by <see cref="NativeJoinScopeTranslator.TryRewriteJoined"/>.
 /// </summary>
 /// <remarks>
 /// In join mode a body may reference only the transparent-identifier element parameter; any other parameter declines
@@ -129,6 +129,13 @@ internal sealed class MongoGroupElementTranslator
     }
 
     /// <summary>
+    /// In join mode, whether <paramref name="body"/> is a member of an object that its owner may not have
+    /// (<c>o.Customer.Home.Zone</c>), or of a derived type.
+    /// </summary>
+    internal bool ReadsThroughOptionalObject(Expression body)
+        => TryRewriteRow(body, out var row) && row.Translator.CrossesOptionalHop(row.Body, includeOwned: true);
+
+    /// <summary>
     /// In join mode, whether <paramref name="translated"/> may read an unmatched join side (see <see cref="MayReadAnUnmatchedJoinSide"/>)
     /// through an operator that doesn't yield EF's null. EF null-propagates over the DefaultIfEmpty null, but on the server the
     /// side is missing: <c>$max</c> ignores it and <c>Math.Sign</c>'s <c>$switch</c> orders it below 0. Such a value must decline.
@@ -215,10 +222,9 @@ internal sealed class MongoGroupElementTranslator
     internal bool TryTranslateField(Expression body, [NotNullWhen(true)] out MongoFieldExpression? result)
     {
         result = null;
-        if (ReadsUnwoundRows && TryRewriteRow(body, out var row))
+        if (TryRewriteRow(body, out var row))
             return row.Translator.TryTranslateField(row.Body, out result);
 
-        // NativeJoinScopeTranslator has no field mode, so a distinct accumulator over the join element declines.
         if (_joinScope != null && FreeParameters.Of(body).Count > 0 || !TryEnterPriorRows(body))
             return false;
 
@@ -256,7 +262,6 @@ internal sealed class MongoGroupElementTranslator
 
         result = null;
         return TryRewriteRow(body, out var row)
-               && (ReadsUnwoundRows || row.ReadsAcross)
                && (valueMode ? row.TryTranslateValue(out result) : row.Translator.TryTranslate(row.Body, out result));
     }
 

@@ -846,7 +846,7 @@ internal sealed partial class MongoExpressionTranslator
     /// Whether the member chain <paramref name="node"/> (rooted on a scope parameter) crosses an optional complex property,
     /// or with <paramref name="includeOwned"/> an optional owned reference, before its leaf.
     /// </summary>
-    private bool CrossesOptionalHop(Expression node, bool includeOwned)
+    internal bool CrossesOptionalHop(Expression node, bool includeOwned)
     {
         node = Unwrap(node);
         while (node is MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: { } nullableReceiver }
