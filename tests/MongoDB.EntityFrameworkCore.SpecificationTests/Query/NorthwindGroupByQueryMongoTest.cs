@@ -14,6 +14,7 @@
  */
 
 using Microsoft.EntityFrameworkCore.Query;
+using Microsoft.EntityFrameworkCore.TestModels.Northwind;
 using Microsoft.EntityFrameworkCore.TestUtilities;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -96,8 +97,7 @@ Orders.{ "$sort" : { "_id" : 1 } }, { "$group" : { "_id" : "$CustomerID", "_v" :
     public override async Task GroupBy_ValueTuple_projection_joined_on_tuple_member(bool async)
     {
         // Fails: GroupBy with entire-entity/grouping-element projections is not supported. https://github.com/prolepsis-dotnet/mongo-efcore-provider/issues/16
-        // It throws while the join is built, instead of refusing the query.
-        await SpecFails.ThrowsAsync<ArgumentException>(() => base.GroupBy_ValueTuple_projection_joined_on_tuple_member(async));
+        await SpecFails.TranslationFailedAsync(() => base.GroupBy_ValueTuple_projection_joined_on_tuple_member(async));
     }
 
     public override async Task GroupBy_Select_Entire_Entity_Where(bool async)
@@ -158,8 +158,18 @@ Orders.{ "$sort" : { "OrderDate" : -1 } }, { "$group" : { "_id" : "$CustomerID",
 
     public override async Task GroupBy_ResultSelector_Entire_Entity_Where(bool async)
     {
-        // Fails: GroupBy with entire-entity/grouping-element projections is not supported https://github.com/prolepsis-dotnet/mongo-efcore-provider/issues/16
-        await AssertTranslationFailed(() => base.GroupBy_ResultSelector_Entire_Entity_Where(async));
+        // Not the base query, which is ambiguous: the last two orders of LACOR have the same date, and only one of them matches the filter. The server
+        // doesn't keep equal rows in order, so this one sorts by OrderID too.
+        await AssertQuery(
+            async,
+            ss => ss.Set<Order>()
+                .GroupBy(o => o.CustomerID, (k, es) => es.OrderByDescending(o => o.OrderDate).ThenBy(o => o.OrderID).First())
+                .Where(r => r.EmployeeID == 6u));
+
+        AssertMql(
+            """
+Orders.{ "$sort" : { "OrderDate" : -1, "_id" : 1 } }, { "$group" : { "_id" : "$CustomerID", "_v" : { "$first" : "$$ROOT" } } }, { "$replaceRoot" : { "newRoot" : "$_v" } }, { "$match" : { "EmployeeID" : { "$eq" : 6 } } }
+""");
     }
 
     public override async Task GroupBy_Select_Entire_Entity_GroupBy(bool async)
@@ -237,7 +247,7 @@ Orders.{ "$group" : { "_id" : "$CustomerID", "_v" : { "$avg" : "$_id" } } }, { "
 
     public override async Task GroupBy_Property_Select_Average_with_group_enumerable_projected(bool async)
     {
-        await SpecFails.ThrowsAsync<Exception>(() => base.GroupBy_Property_Select_Average_with_group_enumerable_projected(async));
+        await base.GroupBy_Property_Select_Average_with_group_enumerable_projected(async);
 
         AssertMql(
         );
@@ -1043,12 +1053,12 @@ Orders.{ "$group" : { "_id" : { "OrderID" : "$_id" }, "Aggregate" : { "$sum" : {
 
     public override async Task GroupBy_conditional_properties(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
-            () => base.GroupBy_conditional_properties(async));
+        await base.GroupBy_conditional_properties(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$group" : { "_id" : { "OrderMonth" : { "$literal" : null }, "Customer" : { "$ifNull" : ["$CustomerID", null] } }, "Count" : { "$sum" : 1 } } }, { "$project" : { "OrderMonth" : "$_id.OrderMonth", "Customer" : "$_id.Customer", "Count" : "$Count", "_id" : 0 } }
+""");
     }
 
     public override async Task GroupBy_empty_key_Aggregate(bool async)
@@ -1542,12 +1552,12 @@ Orders.{ "$group" : { "_id" : "$CustomerID", "_orderAgg0" : { "$sum" : 1 }, "__a
 
     public override async Task GroupBy_with_result_selector(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
-            () => base.GroupBy_with_result_selector(async));
+        await base.GroupBy_with_result_selector(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$group" : { "_id" : "$CustomerID", "Sum" : { "$sum" : "$_id" }, "Min" : { "$min" : "$_id" }, "Max" : { "$max" : "$_id" }, "Avg" : { "$avg" : "$_id" } } }, { "$project" : { "Sum" : "$Sum", "Min" : "$Min", "Max" : "$Max", "Avg" : "$Avg", "_id" : 0 } }
+""");
     }
 
     public override async Task GroupBy_Sum_constant(bool async)

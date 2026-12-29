@@ -212,8 +212,8 @@ public class AdHocMiscellaneousQueryMongoTest : AdHocMiscellaneousQueryTestBase
 
     public override async Task GroupBy_aggregate_on_right_side_of_join(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.GroupBy_aggregate_on_right_side_of_join(async), "ArgumentException");
+        // Fails: a join with a grouped query isn't translated EF-X533
+        await SpecFails.TranslationFailedAsync(() => base.GroupBy_aggregate_on_right_side_of_join(async));
     }
 
     public override async Task Enum_with_value_converter_matching_take_value(bool async)
