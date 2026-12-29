@@ -362,7 +362,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
                 var readProperty = minMaxOperand == null
                     ? null
                     : NativeAggregateReadBack.FindOperandProperty(mongoQueryExpression.Select, minMaxOperand);
-                var dateTimeKindSource = readProperty == null && minMaxOperand != null
+                var dateTimeKind = readProperty == null && minMaxOperand != null
                     ? NativeDateTimeKindReadBack.FindForAggregateOperand(mongoQueryExpression.Select, minMaxOperand)
                     : null;
                 // The greatest or least of local clock values has no property to read through, and is a local time.
@@ -373,8 +373,8 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
                         : (IBsonSerializer)MongoDB.Bson.Serialization.Serializers.DateTimeSerializer.LocalInstance
                     : readProperty != null
                     ? BsonSerializerFactory.CreateTypeSerializer(readProperty)
-                    : dateTimeKindSource != null
-                        ? BsonSerializerFactory.CreateTypeSerializer(cardinality.ResultType, dateTimeKindSource)
+                    : dateTimeKind != null
+                        ? BsonSerializerFactory.CreateDateTimeSerializer(cardinality.ResultType, dateTimeKind.Value)
                         // A TimeOfDay is a number of ticks, which the default TimeSpan serializer reads.
                         : minMaxOperand != null && MongoDatePartExpression.IsTimeOfDay(minMaxOperand)
                             ? BsonSerializerFactory.CreateTypeSerializer(cardinality.ResultType)

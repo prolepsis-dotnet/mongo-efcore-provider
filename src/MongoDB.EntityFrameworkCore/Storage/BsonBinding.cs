@@ -320,22 +320,22 @@ internal static class BsonBinding
     }
 
     /// <summary>
-    /// As <see cref="CreateGetElementValue(Expression, string, Type)"/>, but when <paramref name="dateTimeKindSource"/>
-    /// is non-null a <see cref="DateTime"/> reads back with that property's configured <see cref="DateTimeKind"/>.
+    /// As <see cref="CreateGetElementValue(Expression, string, Type)"/>, but when <paramref name="dateTimeKind"/>
+    /// is non-null a <see cref="DateTime"/> reads back with that kind.
     /// </summary>
     /// <remarks>
-    /// For an element holding the unchanged stored value of <paramref name="dateTimeKindSource"/> whose alias has no
-    /// backing property of its own (a <c>$group</c> key or <c>$min</c>/<c>$max</c> output, a cast leaf). Only the
-    /// kind is taken from the property; the serializer is still the one for <paramref name="type"/>, so nullability
+    /// For an element holding the unchanged stored value of a property whose alias has no
+    /// backing property of its own (a <c>$group</c> key or <c>$min</c>/<c>$max</c> output, a cast leaf), or a date
+    /// constructed in the query. The serializer is still the one for <paramref name="type"/>, so nullability
     /// follows <paramref name="type"/> rather than the property. The serializer is built once here, at shaper
     /// compile time, not per row.
     /// </remarks>
     internal static MethodCallExpression CreateGetElementValue(
-        Expression bsonDocExpression, string name, Type type, IReadOnlyProperty? dateTimeKindSource) =>
-        dateTimeKindSource == null
+        Expression bsonDocExpression, string name, Type type, DateTimeKind? dateTimeKind) =>
+        dateTimeKind == null
             ? CreateGetElementValue(bsonDocExpression, name, type)
             : CreateGetElementValue(
-                bsonDocExpression, name, type, BsonSerializerFactory.CreateTypeSerializer(type, dateTimeKindSource));
+                bsonDocExpression, name, type, BsonSerializerFactory.CreateDateTimeSerializer(type, dateTimeKind.Value));
 
     /// <summary>
     /// As <see cref="CreateGetElementValue(Expression, string, Type)"/>, reading the element through
@@ -361,16 +361,16 @@ internal static class BsonBinding
 
     /// <summary>
     /// As <see cref="CreateGetElementValueAtPath(Expression, string[], Type)"/>, honouring
-    /// <paramref name="dateTimeKindSource"/>'s configured <see cref="DateTimeKind"/> as
-    /// <see cref="CreateGetElementValue(Expression, string, Type, IReadOnlyProperty?)"/> does.
+    /// <paramref name="dateTimeKind"/> as
+    /// <see cref="CreateGetElementValue(Expression, string, Type, DateTimeKind?)"/> does.
     /// </summary>
     internal static MethodCallExpression CreateGetElementValueAtPath(
-        Expression bsonDocExpression, string[] path, Type type, IReadOnlyProperty? dateTimeKindSource) =>
-        dateTimeKindSource == null
+        Expression bsonDocExpression, string[] path, Type type, DateTimeKind? dateTimeKind) =>
+        dateTimeKind == null
             ? CreateGetElementValueAtPath(bsonDocExpression, path, type)
             : Expression.Call(null, GetKindAwareElementValueAtPathMethodInfo.MakeGenericMethod(type), bsonDocExpression,
                 Expression.Constant(path),
-                Expression.Constant(BsonSerializerFactory.CreateTypeSerializer(type, dateTimeKindSource), typeof(IBsonSerializer)));
+                Expression.Constant(BsonSerializerFactory.CreateDateTimeSerializer(type, dateTimeKind.Value), typeof(IBsonSerializer)));
 
     /// <summary>
     /// Create the expression which reads a value nested under one or more parent documents, walking
@@ -684,7 +684,7 @@ internal static class BsonBinding
     internal static T? GetElementValueAtPath<T>(BsonDocument document, string[] path)
         => ReadElementValueAtPath<T>(document, path, TypeSerializer<T>.Instance);
 
-    // `serializer` is BsonSerializerFactory.CreateTypeSerializer(typeof(T), dateTimeKindSource), built at compile time.
+    // `serializer` is BsonSerializerFactory.CreateDateTimeSerializer(typeof(T), dateTimeKind), built at compile time.
     internal static T? GetKindAwareElementValueAtPath<T>(BsonDocument document, string[] path, IBsonSerializer serializer)
         => ReadElementValueAtPath<T>(document, path, serializer);
 
@@ -748,7 +748,7 @@ internal static class BsonBinding
     internal static T? GetElementValue<T>(BsonDocument document, string elementName)
         => ReadElementValue<T>(document, elementName, TypeSerializer<T>.Instance);
 
-    // `serializer` is built at compile time: BsonSerializerFactory.CreateTypeSerializer(typeof(T), dateTimeKindSource).
+    // `serializer` is built at compile time: BsonSerializerFactory.CreateDateTimeSerializer(typeof(T), dateTimeKind).
     internal static T? GetKindAwareElementValue<T>(BsonDocument document, string elementName, IBsonSerializer serializer)
         => ReadElementValue<T>(document, elementName, serializer);
 

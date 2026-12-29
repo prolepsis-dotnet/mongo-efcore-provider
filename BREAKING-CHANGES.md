@@ -143,6 +143,32 @@ The previous result was wrong on every machine whose local time is not UTC.
 
 To compare with a local time, give the value a kind: `DateTime.SpecifyKind(value, DateTimeKind.Local)`.
 
+### A group key constructed from the parts of a date is of unspecified kind
+
+#### Old behavior
+
+The keys came back with the kind `Utc`, and a value of kind `Unspecified` or `Local` that they were compared with was converted from local time to UTC:
+
+```csharp
+db.Orders
+    .GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1))
+    .Where(g => g.Key >= new DateTime(2024, 2, 1)) // 5:00 UTC on a machine at UTC-5, which left February out
+    .Select(g => new { g.Key, Count = g.Count() });
+```
+
+#### New behavior
+
+The keys are of kind `Unspecified`, and are compared with the date and time that the value shows, whatever its kind, as in .NET. This applies to the native query provider,
+which is the default.
+
+#### Why
+
+The previous results were not those of the same query in .NET, and depended on the time zone of the machine.
+
+#### Mitigations
+
+For keys of kind `Utc`, call `DateTime.SpecifyKind(row.Key, DateTimeKind.Utc)` on the results.
+
 ### `EndsWith` with an empty value from the document matches
 
 #### Old behavior

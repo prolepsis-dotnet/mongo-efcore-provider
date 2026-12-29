@@ -44,6 +44,21 @@ internal enum MongoDatePart
     CalendarDate
 }
 
+/// <summary>A time that the server computed and that a later stage must not take for a stored one of its type.</summary>
+internal enum MongoComputedTime
+{
+    None,
+
+    /// <summary>A <see cref="TimeSpan"/> that is a number of ticks (<see cref="MongoDatePartExpression.IsTimeOfDay"/>), not text.</summary>
+    TimeOfDay,
+
+    /// <summary>
+    /// A date constructed from its parts (<see cref="MongoConstructedDateExpression"/>), or computed from one. It has no time zone, so it is read back
+    /// with <see cref="DateTimeKind.Unspecified"/>, and a value is compared with it as the clock time that it shows, whatever its kind.
+    /// </summary>
+    ConstructedDate
+}
+
 /// <summary>
 /// Extracts one <see cref="MongoDatePart"/> from a datetime-valued <see cref="Operand"/> (which may wrap a
 /// <see cref="MongoDateTimeOffsetLocalExpression"/>) via the matching MQL date operator. Aggregation dialect only;
@@ -62,6 +77,32 @@ internal sealed class MongoDatePartExpression(MongoExpression operand, MongoDate
     internal static bool IsTimeOfDay(MongoExpression node)
         => node is MongoDatePartExpression { Part: MongoDatePart.TimeOfDay or MongoDatePart.TimeOfDayTicks }
             or MongoElementRefExpression { IsTimeOfDay: true };
+
+    /// <summary>
+    /// What a reference to <paramref name="node"/> from a later stage has to be marked as. Everything that creates one has to call this.
+    /// </summary>
+    internal static MongoComputedTime ComputedTimeOf(MongoExpression node)
+        => node switch
+        {
+            _ when IsTimeOfDay(node) => MongoComputedTime.TimeOfDay,
+            MongoConstructedDateExpression => MongoComputedTime.ConstructedDate,
+            MongoElementRefExpression element => element.ComputedTime,
+            MongoDateAddExpression moved when ComputedTimeOf(moved.StartDate) == MongoComputedTime.ConstructedDate => MongoComputedTime.ConstructedDate,
+            MongoDatePartExpression { Part: MongoDatePart.Date } date when ComputedTimeOf(date.Operand) == MongoComputedTime.ConstructedDate
+                => MongoComputedTime.ConstructedDate,
+            // Where only one of the values is a constructed date the query is declined (NativeDateTimeKindReadBack).
+            MongoConditionalExpression conditional
+                when ComputedTimeOf(conditional.IfTrue) == MongoComputedTime.ConstructedDate
+                     || ComputedTimeOf(conditional.IfFalse) == MongoComputedTime.ConstructedDate => MongoComputedTime.ConstructedDate,
+            MongoCoalesceExpression coalesce
+                when ComputedTimeOf(coalesce.Left) == MongoComputedTime.ConstructedDate
+                     || ComputedTimeOf(coalesce.Right) == MongoComputedTime.ConstructedDate => MongoComputedTime.ConstructedDate,
+            _ => MongoComputedTime.None
+        };
+
+    /// <summary>Whether <paramref name="node"/> is a <see cref="MongoComputedTime.ConstructedDate"/>.</summary>
+    internal static bool IsConstructedDate(MongoExpression node)
+        => ComputedTimeOf(node) == MongoComputedTime.ConstructedDate;
 
     /// <inheritdoc />
     public override IEnumerable<MongoExpression> Children

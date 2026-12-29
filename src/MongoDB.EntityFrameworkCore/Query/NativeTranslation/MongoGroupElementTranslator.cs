@@ -160,6 +160,7 @@ internal sealed class MongoGroupElementTranslator
             MongoConvertExpression convert => PropagatesMissingAsNull(convert.Operand),
             MongoMathExpression math => IsNullPropagatingMathFunction(math.Function) && math.Operands.All(PropagatesMissingAsNull),
             MongoDatePartExpression datePart => PropagatesMissingAsNull(datePart.Operand),
+            MongoConstructedDateExpression constructed => constructed.Parts.All(PropagatesMissingAsNull),
             MongoTimeZoneExpression timeZone => PropagatesMissingAsNull(timeZone.Operand),
             MongoCoalesceExpression coalesce => PropagatesMissingAsNull(coalesce.Left) && PropagatesMissingAsNull(coalesce.Right),
             MongoTrimExpression trim => PropagatesMissingAsNull(trim.Source) && (trim.Chars is null || PropagatesMissingAsNull(trim.Chars)),
@@ -194,8 +195,47 @@ internal sealed class MongoGroupElementTranslator
             or MongoMathFunction.Sin or MongoMathFunction.Sinh or MongoMathFunction.Tan or MongoMathFunction.Tanh
             or MongoMathFunction.Pow or MongoMathFunction.Atan2;
 
+    /// <summary>
+    /// Translates a value of a grouped row. Not one that is a <see cref="MongoComputedTime.ConstructedDate"/> of an earlier stage: the result of an
+    /// accumulator over it isn't marked as one. A key is (<see cref="TryTranslateKeyValue"/>).
+    /// </summary>
     internal bool TryTranslateValue(Expression body, [NotNullWhen(true)] out MongoExpression? result)
+        => TryTranslateKeyValue(body, out result) && !MongoDatePartExpression.IsConstructedDate(result);
+
+    internal bool TryTranslateKeyValue(Expression body, [NotNullWhen(true)] out MongoExpression? result)
         => TryTranslateCore(body, valueMode: true, out result);
+
+    /// <summary>
+    /// <c>new DateTime(x.When.Year, x.When.Month, 1)</c>, which only a group key may hold: a final <c>Select</c> constructs it on the client, and a
+    /// <c>Distinct</c> compares its parts.
+    /// </summary>
+    internal bool TryTranslateConstructedDate(Expression body, [NotNullWhen(true)] out MongoExpression? result)
+    {
+        result = null;
+        if (body is UnaryExpression { NodeType: ExpressionType.Convert } relabel && relabel.Type == typeof(DateTime?))
+            body = relabel.Operand;
+
+        // Not the constructors that take a DateTimeKind, a calendar or ticks.
+        if (body is not NewExpression { Constructor: { } constructor, Arguments: { Count: > 0 } arguments }
+            || constructor.DeclaringType != typeof(DateTime)
+            || arguments.Any(a => a.Type != typeof(int)))
+            return false;
+
+        var parts = new List<MongoExpression>();
+        foreach (var argument in arguments)
+        {
+            if (!TryTranslateValue(argument, out var part))
+                return false;
+
+            parts.Add(part);
+        }
+
+        if (!MongoConstructedDateExpression.TryCreate(parts, out var constructed))
+            return false;
+
+        result = constructed;
+        return true;
+    }
 
     /// <summary>A <c>TimeOfDay</c> of a grouped row, which only a group key may hold (<see cref="MongoDatePartExpression.IsTimeOfDay"/>).</summary>
     internal bool TryTranslateTimeOfDay(Expression body, [NotNullWhen(true)] out MongoExpression? result)

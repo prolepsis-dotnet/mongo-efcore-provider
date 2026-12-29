@@ -1191,15 +1191,15 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     /// <summary>
     /// Reads a member with no single backing <see cref="IProperty"/> (accumulator output, g.Key reference, computed or
     /// constant value) by element path, at <paramref name="readType"/> (the value's own translated type, not the possibly
-    /// widened declared type). A Local-kind DateTime property's unchanged value reads with that kind
+    /// widened declared type). A Local-kind DateTime property's unchanged value, or a constructed date, reads with its kind
     /// (<see cref="NativeDateTimeKindReadBack"/>).
     /// </summary>
     protected virtual Expression ReadDocumentConstructionMemberGeneric(
         MongoDocumentConstructionExpression construction, string[] path, string memberName, Type readType)
         => BsonBinding.CreateGetElementValueAtPath(_elementDocument ?? DocParameter, [..path, memberName], readType,
-            FindDateTimeKindSource(construction, memberName, readType));
+            FindDateTimeKind(construction, memberName, readType));
 
-    private IReadOnlyProperty? FindDateTimeKindSource(
+    private DateTimeKind? FindDateTimeKind(
         MongoDocumentConstructionExpression construction, string memberName, Type readType)
     {
         if (readType.UnwrapNullableType() != typeof(DateTime))
@@ -1538,15 +1538,20 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     /// reads back with that kind (<see cref="NativeDateTimeKindReadBack"/>).
     /// </summary>
     private Expression CreateAliasRead(string alias, Type type)
-        => type.UnwrapNullableType() is var number && (number == typeof(float) || number == typeof(double))
-            ? BsonBinding.CreateGetElementValue(DocParameter, alias, type, BsonBinding.CreateRoundingSerializer(type))
-            : BsonBinding.CreateGetElementValue(
-                DocParameter,
-                alias,
-                type,
-                type.UnwrapNullableType() == typeof(DateTime)
-                    ? NativeDateTimeKindReadBack.FindForProjectionAlias(_queryExpression.Select, alias)
-                    : null);
+    {
+        var valueType = type.UnwrapNullableType();
+        if (valueType == typeof(float) || valueType == typeof(double))
+            return BsonBinding.CreateGetElementValue(DocParameter, alias, type, BsonBinding.CreateRoundingSerializer(type));
+
+        var dateTimeKind = valueType == typeof(DateTime) || type == typeof(object)
+            ? NativeDateTimeKindReadBack.FindForProjectionAlias(_queryExpression.Select, alias)
+            : null;
+
+        // `(object)g.Key`: read as what it is, and boxed.
+        return type == typeof(object) && dateTimeKind != null
+            ? Expression.Convert(BsonBinding.CreateGetElementValue(DocParameter, alias, typeof(DateTime?), dateTimeKind), type)
+            : BsonBinding.CreateGetElementValue(DocParameter, alias, type, dateTimeKind);
+    }
 
     /// <summary>
     /// Reads one member of a <see cref="MongoDocumentConstructionExpression"/> leaf: natively <c>"{alias}.{memberName}"</c>,

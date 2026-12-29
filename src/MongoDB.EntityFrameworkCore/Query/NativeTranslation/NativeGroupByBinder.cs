@@ -114,7 +114,9 @@ internal static partial class NativeGroupByBinder
         result = null;
         throwsOnNull = false;
 
-        if (!translator.TryTranslateValue(body, out var translated) && !translator.TryTranslateTimeOfDay(body, out translated))
+        if (!translator.TryTranslateKeyValue(body, out var translated)
+            && !translator.TryTranslateTimeOfDay(body, out translated)
+            && !translator.TryTranslateConstructedDate(body, out translated))
         {
             // A converted property groups by its stored values, and the key is read back through the property.
             if (!translator.TryTranslateField(body, out var stored) || ValuePropertyOf(stored, body.Type) is null)
@@ -1267,7 +1269,7 @@ internal static partial class NativeGroupByBinder
             if (isTimeOfDay && marksMissing)
                 return false;
 
-            var keyRef = new MongoElementRefExpression("_id." + projection.Alias, projection.Expression.Type, isTimeOfDay: isTimeOfDay);
+            var keyRef = new MongoElementRefExpression("_id." + projection.Alias, projection.Expression.Type, computedTime: MongoDatePartExpression.ComputedTimeOf(projection.Expression));
             flatten.Add(new MongoProjection(projection.Alias,
                 marksMissing
                     ? new MongoConditionalExpression(
@@ -1320,11 +1322,16 @@ internal static partial class NativeGroupByBinder
                     projection.Alias,
                     property is not null
                         ? new MongoFieldExpression(property, projection.Alias)
-                        : new MongoElementRefExpression(projection.Alias, projection.Expression.Type, throwsOnNull: projection.ThrowsOnNull),
+                        : new MongoElementRefExpression(
+                            projection.Alias, projection.Expression.Type, throwsOnNull: projection.ThrowsOnNull,
+                            computedTime: MongoDatePartExpression.ComputedTimeOf(projection.Expression)),
                     projection.ThrowsOnNull));
             select.AddProjection(
                 new MongoProjection(
-                    projection.Alias, new MongoElementRefExpression("_id." + projection.Alias, projection.Expression.Type, valueProperty: property),
+                    projection.Alias,
+                    new MongoElementRefExpression(
+                        "_id." + projection.Alias, projection.Expression.Type, valueProperty: property,
+                        computedTime: MongoDatePartExpression.ComputedTimeOf(projection.Expression)),
                     ThrowsOnNull: projection.ThrowsOnNull));
         }
 
@@ -1396,7 +1403,7 @@ internal static partial class NativeGroupByBinder
             => part.FieldRef is MongoFieldExpression field
                 ? new MongoFieldExpression(field.Property, part.Name!)
                 : new MongoElementRefExpression(
-                    part.Name!, part.FieldRef.Type, isTimeOfDay: MongoDatePartExpression.IsTimeOfDay(part.FieldRef));
+                    part.Name!, part.FieldRef.Type, computedTime: MongoDatePartExpression.ComputedTimeOf(part.FieldRef));
     }
 
     /// <summary>
@@ -1437,7 +1444,7 @@ internal static partial class NativeGroupByBinder
         // Min/Max answer one of the key's stored values, read back through its property's serializer (an enum is stored as a number).
         MongoExpression operand = new MongoElementRefExpression(
             keyPart.Name, keyPart.FieldRef.Type, valueProperty: ValuePropertyOf(keyPart.FieldRef, keyPart.FieldRef.Type),
-            throwsOnNull: keyPart.ThrowsOnNull, isTimeOfDay: MongoDatePartExpression.IsTimeOfDay(keyPart.FieldRef));
+            throwsOnNull: keyPart.ThrowsOnNull, computedTime: MongoDatePartExpression.ComputedTimeOf(keyPart.FieldRef));
         if (convertsStoredNumber)
             operand = new MongoConvertExpression(operand, keyPart.FieldRef.Type);
 

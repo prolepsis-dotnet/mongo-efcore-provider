@@ -270,6 +270,12 @@ internal sealed partial class MongoExpressionTranslator
             // g.Key.Year. The property tells a Local-kind key, which is declined below; a computed key has none.
             receiverExpr = groupKey;
         }
+        else if (receiverType == typeof(DateTime)
+                 && TryResolveFlattenedAlias(UnwrapNullableValue(receiver), out var constructedDate)
+                 && constructedDate is { ThrowsOnNull: false, ComputedTime: MongoComputedTime.ConstructedDate })
+        {
+            receiverExpr = constructedDate;
+        }
         else if (TryTranslateDateTimeMember(receiver, out var nestedDateTimeExpr))
         {
             receiverExpr = nestedDateTimeExpr;
@@ -672,6 +678,7 @@ internal sealed partial class MongoExpressionTranslator
             // (projection/sort key), which renders as $regexMatch/$indexOfCP.
             MongoUnaryExpression or MongoConditionalExpression or MongoCoalesceExpression or MongoMathExpression or MongoTupleExpression
                 or MongoDatePartExpression or MongoDateTimeOffsetLocalExpression or MongoDateAddExpression or MongoTimeZoneExpression
+                or MongoConstructedDateExpression
                 or MongoClockOffsetExpression or MongoConcatExpression or MongoStringIndexOfExpression or MongoStringLengthExpression
                 or MongoTrimExpression or MongoSubstringExpression or MongoReplaceExpression or MongoStringCompareExpression
                 or MongoStringFirstOrLastExpression or MongoRegexExpression or MongoMappedArrayReduceExpression
@@ -1659,6 +1666,9 @@ internal sealed partial class MongoExpressionTranslator
         var leftUnwrapped = Unwrap(left);
         var rightUnwrapped = Unwrap(right);
 
+        if (TryTranslateConstructedDateComparison(left, right, nodeType, out var constructedDateComparison))
+            return constructedDateComparison;
+
         if (TryTranslateClockTimeComparison(left, right, nodeType, out var clockTimeComparison))
             return clockTimeComparison;
 
@@ -1856,6 +1866,12 @@ internal sealed partial class MongoExpressionTranslator
 
         var rightOperand = TranslateComparand(right, comparedWith: left);
         if (rightOperand is null)
+            return null;
+
+        // TryTranslateConstructedDateComparison didn't take it; anything but null would be sent as an instant.
+        if ((MongoDatePartExpression.IsConstructedDate(leftOperand) || MongoDatePartExpression.IsConstructedDate(rightOperand))
+            && leftOperand is not MongoConstantExpression { Value: null }
+            && rightOperand is not MongoConstantExpression { Value: null })
             return null;
 
         // Char comparison (`x.FirstOrDefault() == 'S'`): C# widens both sides to int, so our side arrives as

@@ -26,7 +26,7 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 /// </summary>
 internal sealed class MongoElementRefExpression(
     string path, Type clrType, bool nullSafe = false, IProperty? valueProperty = null, bool throwsOnNull = false,
-    IComplexProperty? complexValue = null, bool isTimeOfDay = false, MongoOwnedValue? ownedValue = null)
+    IComplexProperty? complexValue = null, MongoComputedTime computedTime = MongoComputedTime.None, MongoOwnedValue? ownedValue = null)
     : MongoExpression
 {
     /// <summary>
@@ -93,10 +93,16 @@ internal sealed class MongoElementRefExpression(
     public MongoOwnedValue? OwnedValue { get; } = ownedValue;
 
     /// <summary>
+    /// What the element holds if it is a time computed by an earlier stage (<see cref="MongoDatePartExpression.ComputedTimeOf"/>).
+    /// </summary>
+    public MongoComputedTime ComputedTime { get; } = computedTime;
+
+    /// <summary>
     /// The element holds a <c>TimeOfDay</c> computed by an earlier stage, so it is a number of ticks, unlike a stored
     /// <see cref="TimeSpan"/> (<see cref="MongoDatePartExpression.IsTimeOfDay"/>).
     /// </summary>
-    public bool IsTimeOfDay { get; } = isTimeOfDay;
+    public bool IsTimeOfDay
+        => ComputedTime == MongoComputedTime.TimeOfDay;
 
     /// <inheritdoc />
     public override IEnumerable<MongoExpression> Children
