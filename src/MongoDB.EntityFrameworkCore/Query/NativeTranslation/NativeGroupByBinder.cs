@@ -606,7 +606,7 @@ internal static partial class NativeGroupByBinder
         if (call.Arguments[1].UnwrapLambdaFromQuote() is not { } selector)
             return false;
 
-        if (!TryTranslateAccumulatorOperand(ref selector, scope, out var operand))
+        if (!TryTranslateAccumulatorOperand(op, ref selector, scope, out var operand))
             return false; // untranslatable selector shape (e.g. a correlated method call) — fall back
 
         if (ReducesPossiblyUnmatchedJoinSideToDefault(op, call.Method.ReturnType, selector.Body, operand, scope.Translator, out var readsStrictly)
@@ -625,11 +625,37 @@ internal static partial class NativeGroupByBinder
     // What an accumulator reads of an element. The key in it (`g.Max(e => g.Key)`, `g.Sum(e => g.Key == "US" ? e.Amount : 0)`) is the key selector's value for that
     // element, never "_id": the accumulators run in the same $group that produces it.
     private static bool TryTranslateAccumulatorOperand(
-        ref LambdaExpression selector, GroupBindingScope scope, [NotNullWhen(true)] out MongoExpression? operand)
+        string op, ref LambdaExpression selector, GroupBindingScope scope, [NotNullWhen(true)] out MongoExpression? operand)
     {
         selector = ReplaceKeyInElementLambda(selector, scope);
         operand = null;
-        return !selector.Body.ReferencesParameter(scope.GroupingParameter) && scope.Translator.TryTranslateValue(selector.Body, out operand);
+        if (selector.Body.ReferencesParameter(scope.GroupingParameter))
+            return false;
+
+        if (scope.Translator.TryTranslateValue(selector.Body, out operand))
+            return true;
+
+        // A property that isn't stored as its CLR value.
+        if (!scope.Translator.TryTranslateField(selector.Body, out var stored))
+            return false;
+
+        // $min and $max pass on a stored value, which is read back through the property (`g.Max(e => e.Duration)` over ticks).
+        if (op is "$min" or "$max"
+            && StoredOrdering.PreservesClrOrderingForAggregateAndSort(stored.Property)
+            && ValuePropertyOf(stored, selector.Body.Type) is not null)
+        {
+            operand = stored;
+            return true;
+        }
+
+        // A sum has the type of what it adds up.
+        if (MongoExpressionTranslator.IsStoredNumberField(stored) && stored.Type.UnwrapNullableType() == selector.Body.Type.UnwrapNullableType())
+        {
+            operand = new MongoConvertExpression(stored, stored.Type);
+            return true;
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -680,7 +706,7 @@ internal static partial class NativeGroupByBinder
         if (!IsPushableScalarElementType(elementType))
             return false;
 
-        if (!TryTranslateAccumulatorOperand(ref selector, scope, out var operand))
+        if (!TryTranslateAccumulatorOperand("$push", ref selector, scope, out var operand))
             return false;
 
         // The list's generic DateTime readback is the serializer of a property with no configured DateTimeKind; a HasDateTimeKind property reads back differently (Local
@@ -1001,7 +1027,7 @@ internal static partial class NativeGroupByBinder
         }
 
         if (selector is null
-            || !TryTranslateAccumulatorOperand(ref selector, scope, out var operand)
+            || !TryTranslateAccumulatorOperand(reduceOp, ref selector, scope, out var operand)
             // Reading that value throws, which a $sum would hide.
             || operand is MongoElementRefExpression { ThrowsOnNull: true })
             return false;
@@ -1011,7 +1037,10 @@ internal static partial class NativeGroupByBinder
             return false;
 
         accumulator = new MongoGroupAccumulator(outputField, reduceOp, ExactDecimal.EnsureReduced(reduceOp, operand, call.Method.ReturnType));
-        flattenRead = new MongoElementRefExpression(outputField, call.Method.ReturnType, throwsOnNull: readsStrictly);
+        flattenRead = new MongoElementRefExpression(
+            outputField, call.Method.ReturnType,
+            valueProperty: reduceOp is "$min" or "$max" ? ValuePropertyOf(operand, call.Method.ReturnType) : null,
+            throwsOnNull: readsStrictly);
         return true;
     }
 
@@ -1067,7 +1096,7 @@ internal static partial class NativeGroupByBinder
             return false;
 
         if (call.Arguments[1].UnwrapLambdaFromQuote() is not { } selector
-            || !TryTranslateAccumulatorOperand(ref selector, scope, out var operand))
+            || !TryTranslateAccumulatorOperand(op, ref selector, scope, out var operand))
             return false;
 
         if (ReducesPossiblyUnmatchedJoinSideToDefault(op, call.Method.ReturnType, selector.Body, operand, scope.Translator, out var readsStrictly)
@@ -1080,7 +1109,10 @@ internal static partial class NativeGroupByBinder
 
         // A group without a matching element has no $min/$max/$avg, for which LINQ throws; $sum's 0 is correct.
         readsStrictly |= op is "$min" or "$max" or "$avg" && IsNonNullableValueType(call.Method.ReturnType);
-        flattenRead = new MongoElementRefExpression(outputField, call.Method.ReturnType, throwsOnNull: readsStrictly);
+        flattenRead = new MongoElementRefExpression(
+            outputField, call.Method.ReturnType,
+            valueProperty: op is "$min" or "$max" ? ValuePropertyOf(operand, call.Method.ReturnType) : null,
+            throwsOnNull: readsStrictly);
         return true;
     }
 
@@ -1179,7 +1211,7 @@ internal static partial class NativeGroupByBinder
     /// <c>Distinct(projection)</c>: converts the terminal <c>Select</c>'s projection into a key-only grouping plus a flatten reading each value back from <c>_id</c>.
     /// <see langword="false"/> without a native projection.
     /// </summary>
-    internal static bool TryBindDistinctFromProjection(MongoQueryExpression mongoQ)
+    internal static bool TryBindDistinctFromProjection(MongoQueryExpression mongoQ, Expression shaper)
     {
         var select = mongoQ.Select;
         if (select is { IsKeyedGroupOutput: true, Cardinality: null })
@@ -1251,7 +1283,11 @@ internal static partial class NativeGroupByBinder
         }
 
         select.ClearProjections();
-        select.Grouping = new MongoGrouping(keyParts, []);
+        select.Grouping = new MongoGrouping(keyParts, [])
+        {
+            HasConstructedRows = shaper.RemoveConvert() is NewExpression { Members: null, Arguments.Count: > 0 } construction
+                                 && !typeof(System.Runtime.CompilerServices.ITuple).IsAssignableFrom(construction.Type)
+        };
         // Of a set operation of whole entities it is the combined rows that are projected and grouped.
         select.GroupsSetOperation = select.SetOperation != null;
         // IsDistinct (not IsGroupBy) so the post-group guards keyed on IsGroupBy || IsDistinct apply, while Distinct+Join stays a graceful fallback (GroupBy+Join
@@ -1332,6 +1368,8 @@ internal static partial class NativeGroupByBinder
         [NotNullWhen(true)] out MongoExpression? result)
     {
         result = null;
+        if (grouping.HasConstructedRows)
+            return false;
 
         // A bare-scalar Distinct's OrderBy selector is the identity (OrderBy(c => c)), matching its sole key part.
         if (ReferenceEquals(keySelectorBody, selfParam) && grouping.Key is [var soleKeyPart])
@@ -1371,7 +1409,7 @@ internal static partial class NativeGroupByBinder
         MongoQueryExpression mongoQ, MongoAggregateOperator op, LambdaExpression? selector, Type resultType)
     {
         var select = mongoQ.Select;
-        if (select.Grouping is not { Accumulators.Count: 0, Key.Count: 1 } grouping || select.Cardinality != null)
+        if (select.Grouping is not { Accumulators.Count: 0, Key.Count: 1, HasConstructedRows: false } grouping || select.Cardinality != null)
             return false;
 
         if (op is not (MongoAggregateOperator.Sum or MongoAggregateOperator.Min or MongoAggregateOperator.Max
@@ -1387,9 +1425,12 @@ internal static partial class NativeGroupByBinder
 
         // A value-converted key would reduce the stored values and read the result back through a generic CLR serializer: Max over an
         // enum stored as a string throws, Average over an int stored as a string answers 0. The ungrouped Select(o => o.X).Max() declines the same operand.
-        // A number stored as a string is converted.
+        // A number stored as a string or as another type of number is converted, and Min/Max of values that are stored in their order need no conversion.
         var convertsStoredNumber = MongoExpressionTranslator.IsStoredNumberField(keyPart.FieldRef);
-        if (keyPart.FieldRef is MongoFieldExpression keyField && !convertsStoredNumber && !StoredSerialization.HasDefaultKeySerialization(keyField.Property))
+        if (keyPart.FieldRef is MongoFieldExpression keyField && !convertsStoredNumber && !StoredSerialization.HasDefaultKeySerialization(keyField.Property)
+            && !(op is MongoAggregateOperator.Min or MongoAggregateOperator.Max
+                 && StoredOrdering.PreservesClrOrderingForAggregateAndSort(keyField.Property)
+                 && ValuePropertyOf(keyField, resultType) is not null))
             return false;
 
         if (op is MongoAggregateOperator.Min or MongoAggregateOperator.Max && StoredOrdering.IsTimeSpanText(keyPart.FieldRef))

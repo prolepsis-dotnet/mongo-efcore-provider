@@ -186,12 +186,13 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
         if (!TryGetProjection(node, out var projection) || !HasValueInEveryRow(projection.Alias, node.Type))
             return false;
 
-        foreach (var value in Values(projection.Alias))
+        foreach (var operand in Operands)
         {
             // A required property of a document that may not be there would be compared as if it always had a value.
-            if (value is not MongoFieldExpression { Property: var candidate, ElementName: var path }
+            if (ValueOf(operand, ProjectionOf(operand, projection.Alias).Expression)
+                    is not MongoFieldExpression { Property: var candidate, ElementName: var path }
                 || candidate.ClrType.UnwrapNullableType() != node.Type.UnwrapNullableType()
-                || !candidate.IsNullable && !IsRootField(candidate, path))
+                || !candidate.IsNullable && !IsFieldOfEveryRow(operand, candidate, path))
             {
                 return false;
             }
@@ -313,7 +314,7 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
             MongoConstantExpression constant => constant.Value is not null,
             MongoParameterExpression => !MongoAggregationExpressionRenderer.MayBeNullOperand(node),
             _ when IsStoredField(node, out var property, out var path)
-                => !property.IsNullable && IsRootField(property, path)
+                => !property.IsNullable && IsFieldOfEveryRow(operand, property, path)
                    || nonNull.Any(proven => MongoAggregationExpressionRenderer.IsSameStoredValue(proven, node)),
             MongoElementRefExpression when ValueOf(operand, node) is var key && !ReferenceEquals(key, node) => Recurse(key),
             // A group is never empty, and $sum skips a null.
@@ -361,9 +362,11 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
         return property is not null && path is not null;
     }
 
-    // A property of the operand's own documents, which every one of them has: not of a joined or an owned document, nor of a derived type.
-    private static bool IsRootField(IProperty property, string path)
+    // A property of the operand's own documents or of those that its SelectMany unwinds, which every row has: not of a joined or an owned document,
+    // nor of a derived type.
+    private static bool IsFieldOfEveryRow(MongoSelectDefinition operand, IProperty property, string path)
         => property.DeclaringType is IEntityType { BaseType: null } entityType
            && entityType.IsDocumentRoot()
-           && path == MongoExpressionTranslator.GetPropertyFieldPath(property);
+           && path == MongoExpressionTranslator.GetPropertyFieldPath(property)
+           || operand.IsPropertyOfUnwoundDocument(property, path);
 }

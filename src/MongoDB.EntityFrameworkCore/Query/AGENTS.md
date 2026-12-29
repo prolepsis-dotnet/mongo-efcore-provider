@@ -238,7 +238,12 @@ Scope, joins, grouping:
     projected as `_cr<N>` (`TryStageClientMember`, `TryGetClientOperands`). The rows are not whole documents, so the mixed reader can't do it.
     What the server would write as other text than .NET (an enum, a bool, a date) is read as it is, not concatenated there. A method of the driver
     (`Truncate`) is left to the driver, and a change of case is null for a null, as in any other `Select`.
-  - Refused: another `SelectMany` and set operations after it, a whole entity beside other values, and a `GroupBy` on a whole owned object.
+  - As an operand of a set operation it needs a projection of values, or a `Distinct` or `GroupBy` of its own. `AppendUnwindStages` runs in the operand's
+    pipeline, ahead of its `$group` and `$project`, on either side. After the combine the rows are no longer the unwound ones: ask `IsUnwindTerminalOnly`
+    or `IsProjectedSetOpOutput`, not whether there are `UnwindSources`.
+  - An unwound document that is in every row is like the root (`PresentUnwoundDocuments`): a required property is only missing from a malformed one,
+    and reads as its default then, except one of a derived type. One of an owned reference or a left join can be absent, so its members are null in a set operation.
+  - Refused: another `SelectMany` after it, a set operation over whole elements, a whole entity beside other values, and a `GroupBy` on a whole owned object.
 - **A construction or conditional over a join that can't be read back whole is built by the shaper**
   (`NativeJoinScopeProjectionBinder.TryStageClientMember`): one whose class map names a member differently (`Id` is `_id`), or any over a
   chain. Each value it reads, and a conditional's test, is projected as `_cr<N>`; `MongoSelectDefinition.AddJoinedClientMember` keeps the
@@ -294,7 +299,8 @@ Scope, joins, grouping:
   values, never the constructed elements; #121).
 - **A collection Include on a join's inner entity** is the array inside the joined document and streams with it; a REFERENCE Include on it is a `$lookup`
   of its own at the root, which a single-document reader cannot see, so it keeps the DOM. A whole-element `SelectMany` over an owned collection streams: its
-  documents are the elements, with no owner document to take keys from.
+  documents are the elements, with no owner document to take keys from. Not with `AsNoTrackingWithIdentityResolution`, where EF Core looks up each row by its
+  key: only the DOM shaper reads the owner's key and the position that the pipeline adds to a row (`MongoReplaceRootStage.ShadowField`, #410).
 - **A reference or collection Include on an entity that is a slot of its own** (a join's inner entity, the root beside other values) is done by the row reader
   once both slots are read (`MongoStreamedIncludeExpression`, `MongoIncludeFixups` while the row's tracking is deferred): the including entity's tracking is replayed
   AFTER the entities it includes (`MongoQueryContext.TrackAfterIncluded`), which is what makes the state manager wire the graph. A root's own included
@@ -601,7 +607,7 @@ Scope, joins, grouping:
   - Not an operand: a joined entity (`Select(o => o.Customer)`), which is not the row's document.
   - The driver-LINQ bridge sees only the lookups of the outermost query, so operands with joins have no fallback (`HasUnreadableSetOperands`).
 - **A projected set-op operand runs whole in its own pipeline, on either side**: its joins and what reads them (`MongoSetOperation.OperandQuery`,
-  `AppendLookupAndPostJoinStages`), its `$group` with the filter, sort and paging on the groups, its `$project`, and the operators on that. A new
+  `AppendLookupAndPostJoinStages`), its `SelectMany` (`AppendUnwindStages`), its `$group` with the filter, sort and paging on the groups, its `$project`, and the operators on that. A new
   kind of stage has to be emitted there, or `IsProjectedOperandSelect` has to decline it: one that is left out is silently wrong.
 - **Projected set-op operands are read through source1's shaper.** Bare scalars with different aliases re-alias source2
   (`CanAlignBareScalarAliases`); one with operators or a set operation of its own keeps its alias for them (`EmittedAlias`) and is renamed at the
@@ -609,7 +615,8 @@ Scope, joins, grouping:
   (`TryFindBakedInLeaves`, `ReadLeavesFromDocument`); a type that doesn't read back as the same C# value declines (`IsReadBackUnchanged`). A joined
   `Select` leaves such values to the shaper altogether, and a set operation projects them after all (`ProjectJoinedConstants`).
   Operands must store each alias the same way
-  (`OperandSerializationsMatch`), also in the members of a constructed object. A missing member is read as null like the others, except where C# reads a non-nullable type:
+  (`OperandSerializationsMatch`), also in the members of a constructed object. The server also compares the order of the fields, so the lowerer writes each
+  operand in the first one's order (`InOrderOf`); an object in a key can't be reordered and declines (`NewObjectsHaveOneMemberOrder`). A missing member is read as null like the others, except where C# reads a non-nullable type:
   that has to throw. A null of source2 behind one declines. A `Distinct` keeps a missing required member apart from a null one, but not under a joined
   or owned document, which is missing in ordinary data (`WithNullUnderMissingParent`).
   An operand with lookups that projects a whole entity declines (`HoldsAnEntity`): the root holds the joined documents, and a joined entity is under its
@@ -621,6 +628,8 @@ Scope, joins, grouping:
   default-serialized value of a type `BsonValue.Create` maps. A value that some operand can store as null behind a non-nullable type declines,
   because a filter would silently drop or keep the row that reading must throw for (`HasValueInEveryRow`). A member of an object that an
   operand constructs, or of its whole key (`x.N.Value`), is looked up by its path (`ProjectionOf`). EF rejects a second `Select`.
+- **After a `Select` on a set op of whole entities** (`a.Concat(b).Select(x => x.Rank)`, `IsProjectionOfSetOpOutput`) the rows are documents until the final
+  `$project`, as without a set op: the `$limit` of `First`/`Single` and the `$match` of `Contains` go to `TrailingOps`, and `Sum`/`Max` reduce the projected value.
 - **A `GroupBy` after a set op** groups the combined rows (`GroupsSetOperation`). `MoveRowsToPriorStage` moves source1's projection, and its own
   `$group` if it has one, to `PriorStage`, which the lowerer emits ahead of the combine. The key and aggregates read the rows of every operand
   (`PriorRows`), not source1's alone. Numbers of different widths can be grouped and aggregated (`IsGrouped`). `g.First()` is an entity only where the rows
@@ -660,6 +669,10 @@ Rendering (null/missing/dialect semantics):
   refused if the query reads such a property.
   A numeric property stored as a string is the exception (`StoredValueConversion`, #292): the server converts it. The bridge does so for root properties only.
   Native reads it as `MongoConvertExpression` over the field (`TranslateOperand`), and `AllFieldsDefaultSerialized` accepts exactly that form.
+  - An `int`, `long`, `double` or `decimal` stored exactly as another type of number (`StoredOrdering.IsStoredAsOtherNumber`, #280) is read the same way
+    where the server computes with it or adds it up: `9.0 / 2` is `4.5`, and a sum has the stored type. By itself the field stays as it is stored in a filter, a sort
+    key, a group key and `Min`/`Max` (read back through the property), so that an index can serve it: `TryTranslateValue` declines it, and each caller takes
+    `TryTranslateField`. A smaller, unsigned or `enum` type has no `$to..` operator, so computing with one is still refused.
   - Equality with a value still compares the stored string, which an index can serve. The other comparisons go to `$expr`.
   - `$elemMatch` can't convert, so such a predicate over an owned collection is a `MongoQuantifierExpression`, like a correlated one.
   - The conversion of a missing element is null, so `MayBeNull` is true for it and `<` gets its null guard.
@@ -959,6 +972,8 @@ Shapers and projections:
   member, two branches of a conditional read the last value bound. The reader is strict (`refusesUnresolvedLeaves`), so a value it can't find in a document
   goes to the driver (`Native`) or is refused (`NativeOnly`). A count of a list inside a bare computed value is computed by the server, so only if the query
   runs natively (`allowSizes`).
+  A member of a row that a constructor makes (`Select(o => new Row(o.Name)).Distinct()`) isn't known to be the argument, whatever its name, so an operator
+  that reads one is refused (`MongoGrouping.HasConstructedRows`, #400), as it is over a join. A tuple or an anonymous type is known to hold its values.
   Over the rows of a projected `Distinct` or a `GroupBy` with a `Select`, the shaper builds each row and evaluates the selector over it
   (`TryEvaluateSelectOverGroupedRows`), only if the rows hold nothing but values.
 - **The mixed reader reads a computed scalar leaf whole** (`IsClientComputedLeaf`, `TryBindClientComputedLeaf`);

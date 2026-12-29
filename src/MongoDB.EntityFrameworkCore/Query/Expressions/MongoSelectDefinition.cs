@@ -710,6 +710,7 @@ internal sealed class MongoSelectDefinition
         prior._projections.AddRange(_projections);
         prior._groupOps.AddRange(_groupOps);
         prior._postGroupOps.AddRange(_postGroupOps);
+        prior._unwindSources.AddRange(_unwindSources);
         PriorStage = prior;
         PriorRows = [prior, .. otherOperands];
 
@@ -826,13 +827,21 @@ internal sealed class MongoSelectDefinition
         => IsSetOp && !IsGroupBy && !IsDistinct && Grouping == null && UnwindSources.Count == 0 && Projection.Count == 0;
 
     /// <summary>
+    /// <see langword="true"/> when nothing but a <c>Select</c> follows a set operation of whole entities. The combined rows are documents until the final
+    /// <c>$project</c>, so a <c>$limit</c> in <see cref="TrailingOps"/> limits the rows of that <c>Select</c>.
+    /// </summary>
+    internal bool IsProjectionOfSetOpOutput
+        => SetOperation is { OperandsProjected: false } && !IsGroupBy && !IsDistinct && Grouping == null && Cardinality == null
+           && UnwindSources.Count == 0;
+
+    /// <summary>
     /// <see langword="true"/> when a set operation over projected operands is the last thing done. Later operators run over the combined rows
     /// (<see cref="TrailingOps"/>), whose fields are the aliases of <see cref="Projection"/>
     /// (<see cref="NativeTranslation.MongoProjectedAliasScope"/>), not the entity's.
     /// </summary>
     internal bool IsProjectedSetOpOutput
         => SetOperation is { OperandsProjected: true } && !GroupsSetOperation && PriorGrouping == null && Cardinality == null
-           && (PendingGroupKey == null || Grouping != null) && UnwindSources.Count == 0;
+           && (PendingGroupKey == null || Grouping != null);
 
     /// <summary>
     /// The Atlas <c>$vectorSearch</c> anchoring this query, if any. A dedicated slot rather than a
@@ -999,6 +1008,8 @@ internal sealed class MongoSelectDefinition
     {
         _joinedClientMembers!.Remove(memberName);
         HasClientEvaluatedProjectionLeaf = _joinedClientMembers.Count > 0;
+        // Only there while the rows held nothing else.
+        _projections.RemoveAll(p => p.Alias == NativeTranslation.NativeProjectionBinder.ClientEvaluatedSentinelAlias);
         AddProjection(new MongoProjection(memberName, value));
     }
 
@@ -1248,6 +1259,19 @@ internal sealed class MongoSelectDefinition
 
     /// <summary>The source whose element is the result (<see cref="MongoUnwindSource.WholeElement"/>): the last one, or an earlier one if joins follow it.</summary>
     internal MongoUnwindSource? WholeElementSource => _unwindSources.Find(source => source.WholeElement);
+
+    /// <summary>
+    /// The paths of the documents that a <c>SelectMany</c> puts in every row: an element of an array, or a referenced or joined document that a row
+    /// can't be without. A required property is only missing from a malformed one, as from the root.
+    /// </summary>
+    internal IEnumerable<string> PresentUnwoundDocuments
+        => UnwindSources.Where(source => !source.MayBeMissing).Select(source => source.InnerScopePath);
+
+    /// <summary>Whether <paramref name="path"/> is <paramref name="property"/> of one of <see cref="PresentUnwoundDocuments"/>, and not of a derived type.</summary>
+    internal bool IsPropertyOfUnwoundDocument(IProperty property, string path)
+        => property.DeclaringType is IEntityType { BaseType: null }
+           && PresentUnwoundDocuments.Any(
+               document => path == document + "." + NativeTranslation.MongoExpressionTranslator.GetPropertyFieldPath(property));
 
     /// <summary>Exactly one reference unwind is the only terminal: the carve-out <c>TranslateSelectMany</c> checks before its <see cref="HasTerminalOperator"/> guard, letting a second SelectMany try nested-reference recognition.</summary>
     internal bool IsSingleReferenceUnwindTerminalOnly

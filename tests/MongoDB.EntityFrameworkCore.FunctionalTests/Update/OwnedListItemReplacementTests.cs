@@ -14,6 +14,8 @@
  */
 
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using MongoDB.Bson;
 using MongoDB.Driver;
 
@@ -29,6 +31,7 @@ public class OwnedListItemReplacementTests(TemporaryDatabaseFixture database) : 
     public class Root
     {
         public int Id { get; set; }
+        public int Version { get; set; }
         public List<Line> Lines { get; set; } = [];
     }
 
@@ -152,6 +155,48 @@ public class OwnedListItemReplacementTests(TemporaryDatabaseFixture database) : 
     }
 
     [Theory]
+    [MemberData(nameof(Changes))]
+    public async Task Changes_can_be_saved_after_a_save_that_failed(string move, string replacement, bool async)
+    {
+        var collection = Seed("a", "b");
+        collection.Raw.InsertOne(new BsonDocument("_id", 2));
+        using var db = CreateContext(collection);
+        var root = db.Entities.Single(r => r.Id == 1);
+        var last = root.Lines[1];
+        var before = Describe(root);
+        Move(root.Lines, move);
+        Replace(last, replacement);
+        var expected = Describe(root);
+
+        // The key exists already.
+        var duplicate = new Root { Id = 2 };
+        db.Add(duplicate);
+        db.ChangeTracker.DetectChanges();
+        var tracked = Tracked(db);
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            await Assert.ThrowsAnyAsync<Exception>(async () => _ = async ? await db.SaveChangesAsync() : db.SaveChanges());
+            Assert.Equal(tracked, Tracked(db));
+            Assert.Equal(expected, Describe(root));
+            Assert.Equal(before, Stored(collection));
+        }
+
+        db.Entry(duplicate).State = EntityState.Detached;
+        Assert.Equal(1, async ? await db.SaveChangesAsync() : db.SaveChanges());
+
+        Assert.All(db.ChangeTracker.Entries(), e => Assert.Equal(EntityState.Unchanged, e.State));
+        Assert.Equal(expected, Describe(root));
+        Assert.Equal(expected, Stored(collection));
+        Assert.Equal(0, async ? await db.SaveChangesAsync() : db.SaveChanges());
+
+        Replace(last, "object");
+        root.Lines[0].Text = "mine";
+        expected = Describe(root);
+        Assert.Equal(1, async ? await db.SaveChangesAsync() : db.SaveChanges());
+        Assert.Equal(expected, Stored(collection));
+    }
+
+    [Theory]
     [InlineData("remove first", false)]
     [InlineData("remove first", true)]
     [InlineData("insert first", false)]
@@ -188,6 +233,259 @@ public class OwnedListItemReplacementTests(TemporaryDatabaseFixture database) : 
         Assert.NotEqual("other", root.Lines[0].Text);
     }
 
+    [Theory]
+    [InlineData("conflict", false)]
+    [InlineData("conflict", true)]
+    [InlineData("no transaction", false)]
+    [InlineData("no transaction", true)]
+    [InlineData("own transaction", false)]
+    [InlineData("own transaction", true)]
+    public async Task Changes_can_be_saved_after_other_failures(string failure, bool async)
+    {
+        var collection = Seed("a", "b");
+        collection.Raw.InsertOne(new BsonDocument("_id", 2));
+        using var db = CreateContext(collection, b => b.Property(r => r.Version).IsConcurrencyToken());
+        var root = db.Entities.Single(r => r.Id == 1);
+        root.Lines.RemoveAt(0);
+        root.Lines[0].Parts.RemoveAt(0);
+        root.Lines[0].Info = NewInfo("replaced");
+        var expected = Describe(root);
+
+        if (failure == "conflict")
+        {
+            collection.Raw.UpdateOne("{ _id: 1 }", "{ $set: { Version: 7 } }");
+            await Assert.ThrowsAsync<DbUpdateConcurrencyException>(async () => _ = async ? await db.SaveChangesAsync() : db.SaveChanges());
+            db.Entry(root).Property(r => r.Version).OriginalValue = 7;
+        }
+        else
+        {
+            if (failure == "no transaction")
+            {
+                // The insert fails after the update of the other root was stored.
+                db.Database.AutoTransactionBehavior = AutoTransactionBehavior.Never;
+            }
+
+            var transaction = failure == "own transaction" ? db.Database.BeginTransaction() : null;
+            var duplicate = new Root { Id = 2 };
+            db.Add(duplicate);
+            await Assert.ThrowsAnyAsync<Exception>(async () => _ = async ? await db.SaveChangesAsync() : db.SaveChanges());
+            transaction?.Dispose();
+            db.Entry(duplicate).State = EntityState.Detached;
+        }
+
+        Assert.Equal(expected, Describe(root));
+        using (var transaction = failure == "own transaction" ? db.Database.BeginTransaction() : null)
+        {
+            Assert.Equal(1, async ? await db.SaveChangesAsync() : db.SaveChanges());
+            transaction?.Commit();
+        }
+
+        Assert.All(db.ChangeTracker.Entries(), e => Assert.Equal(EntityState.Unchanged, e.State));
+        Assert.Equal(expected, Describe(root));
+        Assert.Equal(expected, Stored(collection));
+        Assert.Equal(0, db.SaveChanges());
+    }
+
+    public class Shelf
+    {
+        public int Id { get; set; }
+        public List<Box> Boxes { get; set; } = [];
+    }
+
+    public class Box
+    {
+        public string Name { get; set; } = "";
+        public List<Item> Items { get; set; } = [];
+    }
+
+    public class Item
+    {
+        public string Code { get; set; } = "";
+        public Tag? Tag { get; set; }
+    }
+
+    public class Tag
+    {
+        public string Name { get; set; } = "";
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Stored_copy_of_a_position_is_that_of_the_item_in_the_document(bool failFirst)
+    {
+        // An item with a key of its own stores the key of its box, which has the position of the box in it.
+        var collection = database.NewCollection<Shelf>(Guid.NewGuid().ToString("N"));
+        using var db = SingleEntityDbContext.Create(collection, mb => mb.Entity<Shelf>(b =>
+        {
+            b.Property(s => s.Id).ValueGeneratedNever();
+            b.OwnsMany(s => s.Boxes, x => x.OwnsMany(y => y.Items, i =>
+            {
+                i.WithOwner().HasForeignKey("ShelfId", "BoxNumber");
+                i.HasKey("Code");
+                i.OwnsOne(z => z.Tag);
+            }));
+        }));
+        var shelf = new Shelf { Id = 1, Boxes = [NewBox("a"), NewBox("b"), NewBox("c")] };
+        db.Add(shelf);
+        db.SaveChanges();
+        Assert.Equal("a 1; b 2; c 3", Positions());
+
+        shelf.Boxes.RemoveAt(0);
+        shelf.Boxes.Add(NewBox("d"));
+        shelf.Boxes[1].Items.Add(new Item { Code = "c2" });
+        if (failFirst)
+        {
+            collection.Raw.InsertOne(new BsonDocument("_id", 2));
+            var duplicate = new Shelf { Id = 2 };
+            db.Add(duplicate);
+            Assert.ThrowsAny<Exception>(() => db.SaveChanges());
+            db.Entry(duplicate).State = EntityState.Detached;
+        }
+
+        db.SaveChanges();
+
+        Assert.Equal("b 1; c 2,2; d 3", Positions());
+        Assert.Equal(
+            [1, 2, 2, 3], shelf.Boxes.SelectMany(b => b.Items).Select(i => (int)db.Entry(i).Property("BoxNumber").CurrentValue!));
+        Assert.Equal(0, db.SaveChanges());
+
+        static Box NewBox(string name) => new() { Name = name, Items = [new Item { Code = name, Tag = new Tag { Name = name } }] };
+
+        string Positions()
+            => string.Join("; ", collection.Raw.Find("{ _id: 1 }").Single()["Boxes"].AsBsonArray.Select(
+                b => b["Name"] + " " + string.Join(",", b["Items"].AsBsonArray.Select(i => i["BoxNumber"]))));
+    }
+
+    private class ConflictInterceptor(Action<DbContext> onConflict) : SaveChangesInterceptor
+    {
+        public override InterceptionResult ThrowingConcurrencyException(ConcurrencyExceptionEventData eventData, InterceptionResult result)
+        {
+            onConflict(eventData.Context!);
+            return result;
+        }
+    }
+
+    [Theory]
+    [InlineData("remove item")]
+    [InlineData("detach root")]
+    [InlineData("clear")]
+    [InlineData("clear and query")]
+    public void Conflict_is_reported_when_an_interceptor_changes_what_is_tracked(string change)
+    {
+        var collection = Seed("a", "b", "c");
+        using var db = CreateContext(collection, b => b.Property(r => r.Version).IsConcurrencyToken(), new ConflictInterceptor(context =>
+        {
+            var tracked = context.ChangeTracker.Entries<Root>().Single().Entity;
+            switch (change)
+            {
+                case "remove item": tracked.Lines.RemoveAt(0); context.ChangeTracker.DetectChanges(); break;
+                case "detach root": context.Entry(tracked).State = EntityState.Detached; break;
+                case "clear": context.ChangeTracker.Clear(); break;
+                case "clear and query": context.ChangeTracker.Clear(); _ = context.Set<Root>().Single(); break;
+            }
+        }));
+        var root = db.Entities.Single();
+        root.Lines.RemoveAt(0);
+        collection.Raw.UpdateOne("{ _id: 1 }", "{ $set: { Version: 7 } }");
+
+        Assert.Throws<DbUpdateConcurrencyException>(() => db.SaveChanges());
+
+        if (change == "remove item")
+        {
+            db.Entry(root).Property(r => r.Version).OriginalValue = 7;
+            Assert.Equal(1, db.SaveChanges());
+            Assert.Equal(["c"], root.Lines.Select(l => l.Text));
+            Assert.Equal(Describe(root), Stored(collection));
+            return;
+        }
+
+        // The context starts again. A change must be seen and stored.
+        if (change == "detach root")
+        {
+            // EF Core keeps the entries of the item that was removed before.
+            Assert.All(db.ChangeTracker.Entries(), e => Assert.Equal(EntityState.Deleted, e.State));
+            db.ChangeTracker.Clear();
+        }
+
+        db.ChangeTracker.DetectChanges();
+        Assert.False(db.ChangeTracker.HasChanges());
+        Assert.Equal(change == "clear and query", db.ChangeTracker.Entries().Any());
+
+        var fresh = db.Entities.Single();
+        Assert.NotSame(root, fresh);
+        fresh.Lines[2].Text = "changed";
+        Assert.Equal(1, db.SaveChanges());
+        Assert.Equal(Describe(fresh), Stored(collection));
+        Assert.Equal(0, db.SaveChanges());
+    }
+
+    [Fact]
+    public void Item_that_was_removed_from_the_context_only_does_not_break_the_others()
+    {
+        // The list still has the removed item, so renumbering stops there.
+        var collection = Seed("a", "b", "c");
+        using var db = CreateContext(collection);
+        var root = db.Entities.Single();
+        var removed = root.Lines[1];
+        root.Lines.Insert(0, NewLine("new"));
+        db.ChangeTracker.DetectChanges();
+        db.ChangeTracker.AutoDetectChangesEnabled = false;
+        db.Entry(removed).State = EntityState.Deleted;
+        if (!root.Lines.Contains(removed))
+        {
+            root.Lines.Insert(2, removed);
+        }
+
+        var tracked = Tracked(db);
+        var exception = Record.Exception(() => db.SaveChanges());
+        if (exception != null)
+        {
+            Assert.Equal(tracked, Tracked(db));
+        }
+
+        root.Lines.Remove(removed);
+        db.ChangeTracker.AutoDetectChangesEnabled = true;
+        db.SaveChanges();
+        Assert.Equal(["new", "a", "c"], root.Lines.Select(l => l.Text));
+        Assert.Equal(Describe(root), Stored(collection));
+    }
+
+    // The state and keys of every owned entity.
+    private static List<string> Tracked(DbContext db)
+    {
+        db.ChangeTracker.AutoDetectChangesEnabled = false;
+        var tracked = db.ChangeTracker.Entries().Where(e => e.Metadata.IsOwned())
+            .Select(e => $"{e.Metadata.DisplayName()} {e.State} " + string.Join(
+                ", ", e.Properties.Select(p => $"{p.Metadata.Name}={p.CurrentValue} was {p.OriginalValue} {p.IsTemporary} {p.IsModified}")))
+            .Order().ToList();
+        db.ChangeTracker.AutoDetectChangesEnabled = true;
+        return tracked;
+    }
+
+    [Fact]
+    public void Items_whose_new_positions_give_them_the_same_key_are_not_saved()
+    {
+        // The key of an item is the number of its box and its code, which is not unique among shelves.
+        var collection = database.NewCollection<Shelf>(Guid.NewGuid().ToString("N"));
+        using var db = SingleEntityDbContext.Create(collection, mb => mb.Entity<Shelf>(b =>
+        {
+            b.Property(s => s.Id).ValueGeneratedNever();
+            b.OwnsMany(s => s.Boxes, x => x.OwnsMany(y => y.Items, i =>
+            {
+                i.WithOwner().HasForeignKey("ShelfId", "BoxNumber");
+                i.HasKey("BoxNumber", "Code");
+                i.Ignore(z => z.Tag);
+            }));
+        }));
+        db.Add(new Shelf { Id = 1, Boxes = [new Box { Items = [new Item { Code = "x" }] }] });
+        db.Add(new Shelf { Id = 2, Boxes = [new Box { Items = [new Item { Code = "x" }] }] });
+
+        Assert.Throws<InvalidOperationException>(() => db.SaveChanges());
+
+        Assert.Equal(0, collection.Raw.CountDocuments("{}"));
+    }
+
     private TestCollection<Root> Seed(params string[] lines)
     {
         var collection = database.NewCollection<Root>(Guid.NewGuid().ToString("N"));
@@ -209,7 +507,8 @@ public class OwnedListItemReplacementTests(TemporaryDatabaseFixture database) : 
     private static string Describe(Info? info)
         => info == null ? "-" : $"({info.Value} {info.Detail?.Value ?? "-"})";
 
-    private static SingleEntityDbContext<Root> CreateContext(TestCollection<Root> collection)
+    private static SingleEntityDbContext<Root> CreateContext(
+        TestCollection<Root> collection, Action<EntityTypeBuilder<Root>>? configure = null, params IInterceptor[] interceptors)
         => SingleEntityDbContext.Create(collection, modelBuilder => modelBuilder.Entity<Root>(b =>
         {
             b.Property(r => r.Id).ValueGeneratedNever();
@@ -218,5 +517,6 @@ public class OwnedListItemReplacementTests(TemporaryDatabaseFixture database) : 
                 l.OwnsOne(x => x.Info, i => i.OwnsOne(x => x.Detail));
                 l.OwnsMany(x => x.Parts, p => p.OwnsOne(x => x.Info, i => i.OwnsOne(x => x.Detail)));
             });
-        }));
+            configure?.Invoke(b);
+        }), optionsBuilderAction: o => o.AddInterceptors(interceptors));
 }

@@ -99,7 +99,8 @@ internal sealed class MongoSelectLowerer
             AppendSetOperationStages(query, setOp, stages, sortFields);
         }
 
-        if (select.UnwindSources.Count > 0)
+        // Those of a set operation over projected operands are the first operand's, and have run ahead of the combine.
+        if (select.UnwindSources.Count > 0 && select.SetOperation is not { OperandsProjected: true })
         {
             AppendUnwindStages(query, stages, sortFields);
         }
@@ -162,6 +163,7 @@ internal sealed class MongoSelectLowerer
             // What reads a joined document or a looked up collection, and paging deferred past a join, run here too;
             // dropping them would silently return source1's unfiltered rows.
             AppendLookupAndPostJoinStages(query, stages, sortFields);
+            AppendUnwindStages(query, stages, sortFields);
 
             // source1's own $group/$project. Ops composed on source1's projected Distinct/GroupBy output
             // before the set op (Distinct().Where(..).Union(..)) belong to source1, ahead of the combine.
@@ -170,7 +172,7 @@ internal sealed class MongoSelectLowerer
             AppendProjectedOperandStages(select.PriorStage ?? select, stages, sortFields);
         }
 
-        AppendSetOpChainStages(select, stages, sortFields);
+        AppendSetOpChainStages(select, (select.PriorStage ?? select).Projection, stages, sortFields);
 
         // Post-set-op ops act on the combined result.
         AppendSelectOpStages(select.TrailingOps, stages, sortFields);
@@ -195,7 +197,7 @@ internal sealed class MongoSelectLowerer
         }
 
         AppendSelectOpStages(select.PipelineOps, stages, sortFields);
-        AppendSetOpChainStages(select, stages, sortFields);
+        AppendSetOpChainStages(select, firstOperand: [], stages, sortFields);
         AppendSelectOpStages(select.TrailingOps, stages, sortFields);
         AppendLookupAndPostJoinStages(operand, stages, sortFields);
 
@@ -207,7 +209,8 @@ internal sealed class MongoSelectLowerer
         }
     }
 
-    // A SelectMany: each unwind where it was written, among the operators over the unwound rows. The caller appends what shapes the result.
+    // A SelectMany, if there is one: each unwind where it was written, among the operators over the unwound rows. The caller appends what shapes the
+    // result.
     private static void AppendUnwindStages(
         MongoQueryExpression query, List<MongoPipelineStage> stages, SyntheticSortFieldAllocator sortFields)
     {
@@ -462,10 +465,13 @@ internal sealed class MongoSelectLowerer
 
     // A projected set-op operand's pre-combine stages (source1 or a link's operand), which follow its joins: its own $group with the ops on
     // the groups, its $project, then the ops composed on that output.
+    // Fields are written in the order of firstOperand, the projection that the combined rows are read by: the server compares documents with the order
+    // of their fields.
     private static void AppendProjectedOperandStages(
         MongoSelectDefinition operand,
         List<MongoPipelineStage> stages,
-        SyntheticSortFieldAllocator sortFields)
+        SyntheticSortFieldAllocator sortFields,
+        IReadOnlyList<MongoProjection>? firstOperand = null)
     {
         if (operand.Grouping is { } grouping)
         {
@@ -473,17 +479,46 @@ internal sealed class MongoSelectLowerer
             AppendSelectOpStages(operand.GroupOps, stages, sortFields);
         }
 
-        stages.Add(new MongoProjectStage([.. operand.EmittedProjection.Select(p => WithNullUnderMissingParent(operand, p))], missingAsNull: true));
+        stages.Add(new MongoProjectStage(
+            [.. InOrderOf(firstOperand, operand.EmittedProjection).Select(p => WithNullUnderMissingParent(operand, p))], missingAsNull: true,
+            [.. operand.PresentUnwoundDocuments]));
         AppendSelectOpStages(operand.PostGroupOps, stages, sortFields);
     }
 
+    private static IEnumerable<MongoProjection> InOrderOf(IReadOnlyList<MongoProjection>? firstOperand, IReadOnlyList<MongoProjection> projections)
+    {
+        return firstOperand is null
+            ? projections
+            : projections
+                .Select(p => (Projection: p, Index: firstOperand.ToList().FindIndex(first => first.Alias == p.Alias)))
+                .OrderBy(p => p.Index)
+                .Select(p => p.Index < 0
+                    ? p.Projection
+                    : p.Projection with { Expression = MembersInOrderOf(firstOperand[p.Index].Expression, p.Projection.Expression) });
+
+        // Only a construction can have its members in another order than one of the same type (NewObjectsHaveOneMemberOrder).
+        static MongoExpression MembersInOrderOf(MongoExpression first, MongoExpression value)
+            => first is MongoDocumentConstructionExpression { Members: var firstMembers }
+               && value is MongoDocumentConstructionExpression { Members: var members } made
+                ? new MongoDocumentConstructionExpression(
+                    made.OriginalExpression,
+                    [
+                        .. members
+                            .Select(m => (Member: m, Index: firstMembers.ToList().FindIndex(f => f.MemberName == m.MemberName)))
+                            .OrderBy(m => m.Index)
+                            .Select(m => m.Index < 0 ? m.Member : (m.Member.MemberName, MembersInOrderOf(firstMembers[m.Index].Value, m.Member.Value)))
+                    ])
+                : value;
+    }
+
     // A Distinct tells a missing required member from a null one (MongoGroupingKeyPart.MarksMissing). Under a parent it is missing whenever the parent
-    // isn't there, a joined document or an owned object, and other operands have null for that.
+    // isn't there, a joined document or an owned object, and other operands have null for that. An unwound document is always there.
     private static MongoProjection WithNullUnderMissingParent(MongoSelectDefinition operand, MongoProjection projection)
         => operand is { IsDistinct: true, Grouping: { } grouping }
            && projection.Expression is MongoConditionalExpression { IfFalse: MongoElementRefExpression key }
            && grouping.Key.FirstOrDefault(k => k.Name != null && key.Path == "_id." + k.Name) is { MarksMissing: true, FieldRef: MongoFieldExpression field }
            && field.ElementName.Contains('.')
+           && !operand.IsPropertyOfUnwoundDocument(field.Property, field.ElementName)
             ? projection with { Expression = new MongoElementRefExpression(key.Path, key.Type.MakeNullable()), RenderedAs = null }
             : projection;
 
@@ -493,6 +528,7 @@ internal sealed class MongoSelectLowerer
     // nests a right-nested operand's $unionWith inside the outer one's pipeline.
     private static void AppendSetOpChainStages(
         MongoSelectDefinition select,
+        IReadOnlyList<MongoProjection> firstOperand,
         List<MongoPipelineStage> stages,
         SyntheticSortFieldAllocator sortFields)
     {
@@ -501,7 +537,7 @@ internal sealed class MongoSelectLowerer
             // Ops recorded between the previous link and this one act on the result combined so far.
             AppendSelectOpStages(link.PrecedingOps, stages, sortFields);
 
-            var operandStages = AppendSetOpOperandStages(link, sortFields);
+            var operandStages = AppendSetOpOperandStages(link, firstOperand, sortFields);
 
             if (link.Kind is MongoSetOperationKind.Intersect or MongoSetOperationKind.Except)
             {
@@ -515,10 +551,11 @@ internal sealed class MongoSelectLowerer
         }
     }
 
-    // The operand's sub-pipeline: its ops, its joins and its pre-combine $group/$project (projected operand), then its own set-op chain
+    // The operand's sub-pipeline: its ops, its joins or its SelectMany, and its pre-combine $group/$project (projected operand), then its own set-op chain
     // (right-nested operand, A.Concat(B.Union(C))) and what follows that.
     private static List<MongoPipelineStage> AppendSetOpOperandStages(
         MongoSetOperation link,
+        IReadOnlyList<MongoProjection> firstOperand,
         SyntheticSortFieldAllocator sortFields)
     {
         var operandStages = new List<MongoPipelineStage>();
@@ -535,12 +572,13 @@ internal sealed class MongoSelectLowerer
             if (link.OperandQuery is { } operandQuery)
             {
                 AppendLookupAndPostJoinStages(operandQuery, operandStages, sortFields);
+                AppendUnwindStages(operandQuery, operandStages, sortFields);
             }
 
-            AppendProjectedOperandStages(link.OperandSelect, operandStages, sortFields);
+            AppendProjectedOperandStages(link.OperandSelect, operandStages, sortFields, firstOperand);
         }
 
-        AppendSetOpChainStages(link.OperandSelect, operandStages, sortFields);
+        AppendSetOpChainStages(link.OperandSelect, firstOperand, operandStages, sortFields);
         AppendSelectOpStages(link.OperandSelect.TrailingOps, operandStages, sortFields);
 
         if (link.RenamedFrom is var (from, to))

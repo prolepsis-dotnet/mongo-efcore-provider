@@ -1731,7 +1731,7 @@ Unchanged:
 * A property the model declares order-preserving (see Mitigations), and EF Core's stateless `DateTimeToTicksConverter`, `TimeSpanToTicksConverter` and `BoolToZeroOneConverter`, whose stored order is the .NET order.
 * Properties whose stored value is exactly the .NET value in a BSON type the server orders the same way:
     * a `BsonRepresentation` equal to the type's default (for example `[BsonRepresentation(BsonType.String)]` on a `string`);
-    * a numeric (or enum) property stored as a numeric `BsonRepresentation` that holds every value exactly (for example `int` as `Int64`, `Double` or `Decimal128`; `decimal` as `Decimal128`);
+    * a numeric (or enum) property stored as a numeric `BsonRepresentation` that holds every value exactly (for example `int` as `Int64`, `Double` or `Decimal128`; `decimal` as `Decimal128`), and a `TimeSpan` stored as its ticks (`Int64`);
     * a `string` stored as `ObjectId`, and an `ObjectId` stored as `String`;
     * EF Core's built-in numeric casting converter and enum-to-number converter to a type that holds every value exactly (for example `HasConversion<long>()` or `HasConversion<double>()` on an `int`, `HasConversion<long>()` on an enum), for comparisons, sorting and aggregates;
     * the integral narrowing converters above (`HasConversion<int>()` on a `long`), for sorting and aggregates only.
@@ -1779,7 +1779,7 @@ Unchanged:
 * A string stored as `ObjectId` and an `ObjectId` stored as `String` still compare, sort and test for equality, but a string function over them now throws.
 * `ToString()` of a property stored as that very string (EF Core's built-in enum, Guid or number to-string converters on a non-nullable property), and string functions of it (`x.Color.ToString().StartsWith("R")`). A nullable such property, or an enum with `BsonRepresentation(String)`, is not exempt and now throws.
 * An `int`, `long`, `double` or `decimal` property stored as a string: the server converts the stored string to the number, so arithmetic and member access over it return numerically correct results (see the entry on numeric properties stored as strings).
-* Arithmetic over EF Core's numeric casting converters, including integral narrowing (`long` stored as `int`).
+* Arithmetic over EF Core's numeric casting converters, including integral narrowing (`long` stored as `int`). The server converts an `int`, `long`, `double` or `decimal` that is stored as another type of number before it computes with it. One result differs from earlier versions, which computed with the stored value: dividing an integer that is stored as `Double` or `Decimal128` now drops the remainder as .NET does (`x.Count / 2` is `4` for a stored `9.0`, where it was `4.5`).
 * A string function applied to a top-level projected value (`Select(x => x.Name.ToUpper())`), which is evaluated on the client after the value is read.
 
 #### Mitigations
