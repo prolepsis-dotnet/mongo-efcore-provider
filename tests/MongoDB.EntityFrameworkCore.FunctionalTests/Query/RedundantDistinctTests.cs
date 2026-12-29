@@ -37,6 +37,7 @@ public class RedundantDistinctTests(TemporaryDatabaseFixture database) : IClassF
         public string? Label { get; set; }
         public int Year { get; set; }
         public int? Rank { get; set; }
+        public char Grade { get; set; }
         public decimal Price { get; set; }
         public double Weight { get; set; }
         public DateTimeOffset Sent { get; set; }
@@ -59,11 +60,11 @@ public class RedundantDistinctTests(TemporaryDatabaseFixture database) : IClassF
 
     private static Item[] Items() =>
     [
-        new() { Id = 1, Country = "US", Label = "a", Year = 2020, Rank = 7, Price = 1.0m, Weight = 0.0, Sent = Noon, OwnerId = 1 },
-        new() { Id = 2, Country = "US", Label = "a", Year = 2020, Price = 1.00m, Weight = -0.0, Sent = Noon.ToOffset(TimeSpan.FromHours(2)), OwnerId = 2 },
-        new() { Id = 3, Country = "France", Label = "bcd", Year = 2021, Rank = 3, Price = 2.5m, Weight = 1.5, Sent = Noon.AddDays(1), OwnerId = 3 },
-        new() { Id = 4, Country = "Norway", Year = 2022, Rank = 7, Price = 2.5m, Weight = 2.5, Sent = Noon.AddDays(1), OwnerId = 3 },
-        new() { Id = 5, Country = "UK", Label = "a", Year = 2021, Price = 4m, Weight = 2.5, Sent = Noon.AddDays(2), OwnerId = 1 }
+        new() { Id = 1, Grade = 'b', Country = "US", Label = "a", Year = 2020, Rank = 7, Price = 1.0m, Weight = 0.0, Sent = Noon, OwnerId = 1 },
+        new() { Id = 2, Grade = 'z', Country = "US", Label = "a", Year = 2020, Price = 1.00m, Weight = -0.0, Sent = Noon.ToOffset(TimeSpan.FromHours(2)), OwnerId = 2 },
+        new() { Id = 3, Grade = 'c', Country = "France", Label = "bcd", Year = 2021, Rank = 3, Price = 2.5m, Weight = 1.5, Sent = Noon.AddDays(1), OwnerId = 3 },
+        new() { Id = 4, Grade = 'y', Country = "Norway", Year = 2022, Rank = 7, Price = 2.5m, Weight = 2.5, Sent = Noon.AddDays(1), OwnerId = 3 },
+        new() { Id = 5, Grade = 'a', Country = "UK", Label = "a", Year = 2021, Price = 4m, Weight = 2.5, Sent = Noon.AddDays(2), OwnerId = 1 }
     ];
 
     private class Context(DbContextOptions options, string suffix) : DbContext(options)
@@ -120,7 +121,25 @@ public class RedundantDistinctTests(TemporaryDatabaseFixture database) : IClassF
         ["decimal arithmetic"] = q => q.Select(i => i.Price).Distinct().Select(p => p * 2 > 3).Distinct().ToList(),
         ["decimal arithmetic, Max"] = q => q.Select(i => i.Price).Distinct().Select(p => p * 2).Max(),
         ["reference member"] = q => q.Select(i => i.Owner!.Name).Distinct().Select(n => n.Length).Distinct().ToList(),
-        ["entities"] = q => q.Distinct().Select(i => i.Country.Length).Distinct().ToList()
+        ["entities"] = q => q.Distinct().Select(i => i.Country.Length).Distinct().ToList(),
+        ["scalar Max itself"] = q => q.Select(i => i.Year).Distinct().Max(v => v),
+        ["tuple Max member"] = q => q.Select(i => new ValueTuple<string, int>(i.Country, i.Year)).Distinct().Max(v => v.Item2),
+        ["tuple Max computed"] = q => q.Select(i => new ValueTuple<string, int>(i.Country, i.Year)).Distinct().Max(v => v.Item2 + 1),
+        ["Tuple Max computed"] = q => q.Select(i => new Tuple<string, int>(i.Country, i.Year)).Distinct().Max(v => v.Item2 + 1),
+        ["tuple Where Max member"] = q => q.Select(i => new ValueTuple<string, int>(i.Country, i.Year)).Distinct().Where(v => v.Item1 == "US").Max(v => v.Item2),
+        ["tuple Distinct twice"] = q => q.Select(i => new ValueTuple<string, int>(i.Country, i.Year)).Distinct().Distinct().Max(v => v.Item2),
+        ["row equality Max member"] = q => q.Select(i => new { i.Country }).Distinct().Where(v => v.Equals(new { Country = "US" })).Max(v => v.Country),
+        ["row equality Max computed"] = q => q.Select(i => new { i.Country }).Distinct().Where(v => v.Equals(new { Country = "US" })).Max(v => v.Country.Length),
+        ["row equality Distinct"] = q => q.Select(i => new { i.Country }).Distinct().Where(v => v.Equals(new { Country = "US" })).Distinct().ToList(),
+        ["row equality Select Distinct"] = q => q.Select(i => new { i.Country }).Distinct().Where(v => v.Equals(new { Country = "US" })).Select(v => v.Country.Length).Distinct().ToList(),
+        ["anonymous Max member"] = q => q.Select(i => new { i.Country, i.Year }).Distinct().Max(v => v.Year),
+        ["anonymous Max computed"] = q => q.Select(i => new { i.Country, i.Year }).Distinct().Max(v => v.Year + 1),
+        ["Where, Max member"] = q => q.Select(i => new { i.Country, i.Year }).Distinct().Where(v => v.Country != "UK").Max(v => v.Year),
+        ["Where, Distinct"] = q => q.Select(i => new { i.Country, i.Year }).Distinct().Where(v => v.Country != "UK").Distinct().ToList(),
+        ["entity Max computed"] = q => q.Distinct().Max(i => i.Year + 1),
+        ["reference Distinct Select Distinct"] = q => q.Select(i => i.Owner).Distinct().Select(o => o!.Name).Distinct().ToList(),
+        ["group Distinct Distinct"] = q => q.GroupBy(i => i.Country).Select(g => g.Count()).Distinct().Distinct().ToList(),
+        ["group Distinct Max computed"] = q => q.GroupBy(i => i.Country).Select(g => new { g.Key, N = g.Count() }).Distinct().Max(x => x.N + 1)
     };
 
     // Without the first Distinct these could give another answer.
@@ -143,7 +162,13 @@ public class RedundantDistinctTests(TemporaryDatabaseFixture database) : IClassF
 
         // Here the Distinct can go, but a Distinct can't read values that are computed after a GroupBy or a Concat either.
         ["group counts"] = q => q.GroupBy(i => i.Country).Select(g => g.Count()).Distinct().Select(n => n % 2).Distinct().ToList(),
-        ["after a Concat"] = q => q.Select(i => i.Country).Concat(q.Select(i => i.Country)).Distinct().Select(c => c.Length).Distinct().ToList()
+        ["after a Concat"] = q => q.Select(i => i.Country).Concat(q.Select(i => i.Country)).Distinct().Select(c => c.Length).Distinct().ToList(),
+
+        // Text in one row and a number in another, which the server can't compare.
+        ["chars Max"] = q => q.Select(i => i.Year > 2020 ? i.Country.FirstOrDefault() : i.Grade).Max(),
+        ["chars Max selector"] = q => q.Max(i => i.Year > 2020 ? i.Country.FirstOrDefault() : i.Grade),
+        ["chars Distinct Max"] = q => q.Select(i => i.Year > 2020 ? i.Country.FirstOrDefault() : i.Grade).Distinct().Max(),
+        ["chars Distinct Select Max"] = q => q.Select(i => i.Year > 2020 ? i.Country.FirstOrDefault() : i.Grade).Distinct().Select(c => c).Max()
     };
 
     public static TheoryData<string> TranslatedNames => new(Translated.Keys);

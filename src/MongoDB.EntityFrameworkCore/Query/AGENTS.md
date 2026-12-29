@@ -1033,7 +1033,8 @@ Shapers and projections:
   A member of a row that a constructor makes (`Select(o => new Row(o.Name)).Distinct()`) isn't known to be the argument, whatever its name, so an operator
   that reads one is refused (`MongoGrouping.HasConstructedRows`, #400), as it is over a join. A tuple or an anonymous type is known to hold its values.
   A `Distinct` that a later `Distinct`, `Max` or `Min` makes redundant is left out before navigation expansion (`RedundantDistinctRemover`), with only `Select` and
-  `Where` in between, unless one of their lambdas can tell equal rows apart (a `decimal` or `double` as text, a member of a `DateTimeOffset`).
+  `Where` in between, unless one of their lambdas can tell equal rows apart (a `decimal` or `double` as text, a member of a `DateTimeOffset`). Only where the
+  query would be refused with it: the members of a tuple row, for one, are translated over a `Distinct` but not over a projection.
   Over the rows of a projected `Distinct` or a `GroupBy` with a `Select`, the shaper builds each row and evaluates the selector over it
   (`TryEvaluateSelectOverGroupedRows`), only if the rows hold nothing but values.
 - **The mixed reader reads a computed scalar leaf whole** (`IsClientComputedLeaf`, `TryBindClientComputedLeaf`);

@@ -16,7 +16,9 @@
 using System;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore.Query;
+using MongoDB.EntityFrameworkCore.Extensions;
 
 namespace MongoDB.EntityFrameworkCore.Query.Visitors;
 
@@ -41,29 +43,42 @@ internal sealed class RedundantDistinctRemover : ExpressionVisitor
             return visited;
 
         var definition = visited.Method.GetGenericMethodDefinition();
-        var ignoresRepeatedRows = definition == QueryableMethods.Distinct
-                                  || definition == QueryableMethods.MaxWithoutSelector || definition == QueryableMethods.MinWithoutSelector
-                                  || (definition == QueryableMethods.MaxWithSelector || definition == QueryableMethods.MinWithSelector)
-                                  && !EqualRowsDiffer.In(visited.Arguments[1]);
+        Expression? source = null;
+        if (definition == QueryableMethods.Distinct)
+        {
+            source = WithoutDistinct(visited.Arguments[0], isRefusedWithIt: true);
+        }
+        else if (definition == QueryableMethods.MaxWithoutSelector || definition == QueryableMethods.MinWithoutSelector)
+        {
+            source = WithoutDistinct(visited.Arguments[0], isRefusedWithIt: false);
+        }
+        else if ((definition == QueryableMethods.MaxWithSelector || definition == QueryableMethods.MinWithSelector)
+                 && !EqualRowsDiffer.In(visited.Arguments[1]))
+        {
+            source = WithoutDistinct(visited.Arguments[0], IsScalar(visited.Arguments[1].UnwrapLambdaFromQuote().Parameters[0].Type));
+        }
 
-        return ignoresRepeatedRows && WithoutDistinct(visited.Arguments[0]) is { } source
-            ? visited.Update(null, [source, .. visited.Arguments.Skip(1)])
-            : visited;
+        return source is null ? visited : visited.Update(null, [source, .. visited.Arguments.Skip(1)]);
     }
 
-    // `source` without the last Distinct in it, or null if there is none that can go.
-    private static Expression? WithoutDistinct(Expression source)
+    // A selector over the members of a row is translated after a Distinct, but not one over a row that is a single value.
+    private static bool IsScalar(Type row)
+        => row == typeof(string) || row.IsValueType && !typeof(ITuple).IsAssignableFrom(row);
+
+    // `source` without the last Distinct in it, or null if there is none that can go. It goes only if the query is refused with it, because some of
+    // what follows is translated over the rows of a Distinct and not over a projection (the members of a tuple, a row compared with another).
+    private static Expression? WithoutDistinct(Expression source, bool isRefusedWithIt)
     {
         if (source is not MethodCallExpression { Method.IsGenericMethod: true } call || call.Method.DeclaringType != typeof(Queryable))
             return null;
 
         var definition = call.Method.GetGenericMethodDefinition();
         if (definition == QueryableMethods.Distinct)
-            return call.Arguments[0];
+            return isRefusedWithIt ? call.Arguments[0] : null;
 
         return (definition == QueryableMethods.Select || definition == QueryableMethods.Where)
                && !EqualRowsDiffer.In(call.Arguments[1])
-               && WithoutDistinct(call.Arguments[0]) is { } inner
+               && WithoutDistinct(call.Arguments[0], isRefusedWithIt || definition == QueryableMethods.Select) is { } inner
             ? call.Update(null, [inner, call.Arguments[1]])
             : null;
     }
