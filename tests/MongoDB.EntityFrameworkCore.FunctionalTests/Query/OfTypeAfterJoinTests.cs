@@ -58,7 +58,15 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
             .OfType<Dog>().Where(d => d.Id > 0).ToList().Select(d => d.Id).Order(),
         ["filter casts"] = s => s.Animals.Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a).Where(a => a is Dog && ((Dog)a).Bark == "wau")
             .OfType<Dog>().Where(d => d.Id > 0).ToList().Select(d => d.Id).Order(),
-        ["filter compares entities"] = s => s.Animals.Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a).Where(a => a != null)
+        ["filter casts to another type"] = s => s.Animals.Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a).Where(a => !(a is Cat) || ((Cat)a).Lives > 3)
+            .OfType<Dog>().ToList().Select(d => d.Id).Order(),
+        ["filter casts to another type with as"] = s => s.Animals.Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a)
+            .Where(a => (a as Cat) == null || (a as Cat)!.Lives > 3).OfType<Dog>().ToList().Select(d => d.Id).Order(),
+        ["filter casts to another type through object"] = s => s.Animals.Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a)
+            .Where(a => !(a is Cat) || ((Cat)(object)a).Lives > 3).OfType<Dog>().ToList().Select(d => d.Id).Order(),
+        ["sort casts to another type"] = s => s.Animals.Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a).OrderBy(a => a is Cat ? ((Cat)a).Lives : a.Id)
+            .OfType<Dog>().ToList().Select(d => d.Id).Order(),
+        ["filter compares with null"] = s => s.Animals.Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a).Where(a => a != null)
             .OfType<Dog>().Where(d => d.Id > 0).ToList().Select(d => d.Id).Order(),
         ["derived type"] = s => s.Animals.Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a).OfType<Puppy>().Where(d => d.Weeks > 0).ToList().Select(d => d.Id),
         ["same type"] = s => s.Animals.Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a).OfType<Animal>().Where(d => d.Id > 2).ToList().Select(d => d.Id).Order(),
@@ -266,6 +274,32 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
         }
 
         Assert.Equal(Text(Shapes[shape](objects)), Text(Shapes[shape](source)));
+    }
+
+    [Theory]
+    [InlineData(MongoQueryProvider.NativeOnly)]
+    [InlineData(MongoQueryProvider.Native)]
+    public void Compares_the_row_with_an_entity_before_OfType(MongoQueryProvider mode)
+    {
+        using var db = fixture.CreateContext(mode);
+        Animal dog = new Dog { Id = 4 }, cat = new Cat { Id = 1 };
+        List<Animal> some = [dog, cat, new Dog { Id = 2 }];
+        var animals = db.Animals.Join(db.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a);
+
+        Assert.Equal([4], Ids(animals.Where(a => a == dog)));
+        Assert.Equal([2, 5, 7], Ids(animals.Where(a => a != dog)));
+        Assert.Equal([2, 4, 5, 7], Ids(animals.Where(a => a != cat)));
+        Assert.Equal([4], Ids(animals.Where(a => a.Equals(dog))));
+        Assert.Equal([4], Ids(animals.Where(a => object.Equals(a, dog))));
+        Assert.Equal([2, 4], Ids(animals.Where(a => some.Contains(a))));
+        Assert.Equal([5, 7], Ids(animals.Where(a => !some.Contains(a))));
+
+        // As for a query that starts with the derived type.
+        Assert.Equal([2, 5, 6, 7], db.Set<Dog>().Where(d => d != dog).Select(d => d.Id).ToList().Order());
+        Assert.Equal([2, 4], db.Set<Dog>().Where(d => some.Contains(d)).Select(d => d.Id).ToList().Order());
+
+        static IEnumerable<int> Ids(IQueryable<Animal> rows)
+            => rows.OfType<Dog>().ToList().Select(d => d.Id).Order();
     }
 
     [Theory]

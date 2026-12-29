@@ -73,6 +73,19 @@ public class JoinFromSelectedEntityTests(JoinFromSelectedEntityTests.Fixture fix
         ["sorted ref"] = (Translated, s => Joined(s).OfType<Dog>().OrderBy(d => d.Name).Select(d => d.Kennel.Name).ToList()),
         ["sorted whole ref"] = (Translated, s => Joined(s).OfType<Dog>().OrderBy(d => d.Name).Select(d => d.Kennel).ToList().Select(k => k.Name)),
         ["sorted own and ref"] = (Translated, s => Joined(s).OfType<Dog>().OrderBy(d => d.Name).Select(d => new { d, d.Kennel }).ToList().Select(x => WithKennel(x.d))),
+        // The OfType stays after a join whose source has a join of its own: between the two it would be refused.
+        ["filter on a ref, Count"] = (Translated, s => ByHome(s).OfType<Dog>().Count()),
+        ["filter on a ref, All"] = (Translated, s => ByHome(s).OfType<Dog>().All(d => d.Id > 2)),
+        ["filter on a ref, Include"] = (Translated, s => ByHome(s).OfType<Dog>().Include(d => d.Kennel).ToList().Select(WithKennel)),
+        ["filter on a ref by EF.Property, Count"] = (Translated, s => s.Animals.Where(a => (s.InMemory ? a.Home.Name : EF.Property<Kennel>(a, "Home").Name) != "k2")
+            .Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a).OfType<Dog>().Count()),
+        ["sort by a ref and paged, Count"] = (Translated, s => s.Animals.OrderBy(a => a.Home.Name).ThenBy(a => a.Id).Take(3)
+            .Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a).OfType<Dog>().Count()),
+        ["paged between joins, Count"] = (Translated, s => Joined(s).OrderBy(a => a.Id).Take(3)
+            .Join(s.Animals, a => a.Id, b => b.MotherId, (a, b) => a).OfType<Dog>().Count()),
+        ["pair of a join, Count"] = (Translated, s => (from a in s.Animals join c in s.Clinics on a.ClinicId equals c.Id where c.Name == "c5" select a)
+            .Join(s.Animals, a => a.Id, b => b.MotherId, (a, b) => a).OfType<Dog>().Count()),
+        ["filter on a ref after the join"] = (Translated, s => Joined(s).Where(a => a.Home.Name != "k2").OfType<Dog>().OrderBy(d => d.Name).ToList().Select(d => d.Name)),
         ["Union refs"] = (Translated, s => s.Clinics.Select(a => a.Name).Union(Joined(s).OfType<Dog>().Select(d => d.Kennel.Name)).ToList()),
     };
 
@@ -87,7 +100,7 @@ public class JoinFromSelectedEntityTests(JoinFromSelectedEntityTests.Fixture fix
     {
         var (outcome, query) = Queries[name];
         using var db = fixture.Create(mode);
-        Source source = new(db.Set<Animal>(), db.Set<Clinic>());
+        Source source = new(db.Set<Animal>(), db.Set<Clinic>(), InMemory: false);
         if (outcome == Refused || outcome == FallsBack && mode == MongoQueryProvider.NativeOnly)
         {
             var message = Assert.ThrowsAny<InvalidOperationException>(() => Text(query(source))).Message;
@@ -99,8 +112,21 @@ public class JoinFromSelectedEntityTests(JoinFromSelectedEntityTests.Fixture fix
         }
     }
 
+    [Theory]
+    [InlineData(MongoQueryProvider.Native)]
+    [InlineData(MongoQueryProvider.NativeOnly)]
+    public void Reads_the_type_after_a_join_from_an_entity_whose_filter_reads_a_reference(MongoQueryProvider mode)
+    {
+        using var db = fixture.Create<FilteredDb>(mode, options => new FilteredDb(options));
+
+        Assert.Equal(2, db.Set<Animal>().Join(db.Set<Clinic>(), a => a.ClinicId, c => c.Id, (a, c) => a).OfType<Dog>().Count());
+    }
+
     private static IQueryable<Animal> Joined(Source s)
         => s.Animals.Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a);
+
+    private static IQueryable<Animal> ByHome(Source s)
+        => s.Animals.Where(a => a.Home.Name != "k2").Join(s.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a);
 
     private static IQueryable<Animal> Mothers(Source s)
         => Joined(s).Join(s.Animals, a => a.MotherId, m => m.Id, (a, m) => m);
@@ -119,7 +145,7 @@ public class JoinFromSelectedEntityTests(JoinFromSelectedEntityTests.Fixture fix
             ? string.Join(",", rows.Cast<object?>().Select(x => x?.ToString() ?? "null").Order())
             : value?.ToString() ?? "null";
 
-    public record Source(IQueryable<Animal> Animals, IQueryable<Clinic> Clinics);
+    public record Source(IQueryable<Animal> Animals, IQueryable<Clinic> Clinics, bool InMemory = true);
 
     public class Clinic
     {
@@ -166,6 +192,19 @@ public class JoinFromSelectedEntityTests(JoinFromSelectedEntityTests.Fixture fix
         }
     }
 
+    public class FilteredDb(DbContextOptions options) : Db(options)
+    {
+        protected override void OnModelCreating(ModelBuilder b)
+        {
+            base.OnModelCreating(b);
+#if EF10 || EF11
+            b.Entity<Animal>().HasQueryFilter("home", a => a.Home.Name != "k2");
+#else
+            b.Entity<Animal>().HasQueryFilter(a => a.Home.Name != "k2");
+#endif
+        }
+    }
+
     public class Fixture : TemporaryDatabaseFixture
     {
         public static Source Objects
@@ -204,7 +243,10 @@ public class JoinFromSelectedEntityTests(JoinFromSelectedEntityTests.Fixture fix
         }
 
         public Db Create(MongoQueryProvider mode)
-            => new(new DbContextOptionsBuilder().UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+            => Create<Db>(mode, options => new Db(options));
+
+        public TContext Create<TContext>(MongoQueryProvider mode, Func<DbContextOptions<TContext>, TContext> create) where TContext : DbContext
+            => create(new DbContextOptionsBuilder<TContext>().UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
                 .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning)).Options);
     }
 }
