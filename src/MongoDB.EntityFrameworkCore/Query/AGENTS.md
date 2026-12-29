@@ -230,6 +230,11 @@ Scope, joins, grouping:
     that a left join can leave out (`TryGetEnclosingScopes`). Each has a path of its own (`MongoOuterFieldExpression`), so whatever resolves a member must prefix it
     with that of `FindJoinedScope` or `FindOuterScope`: without it the root's field of that name is read, without an error. Refused in the list of a group, whose
     rows are not the root of the document.
+  - Such a condition can also read an object that the element or the row owns (`x.Size.Width > o.Rank`). The server compares the two values, and a missing one is
+    less than any other, so a member behind an optional object is read as null there (`ReadsThroughMissingObject`, `OuterField`). In the aggregates and the key of a
+    group the row is `RowParam`, not `SelfParam`, which would turn on the whole-entity arms. In a sorted list of a group it is unknown, and refused (#470).
+  - A `Select` over the elements that reads through such an object gives nulls, whatever the type of the value (`x.Items.Select(i => i.Size.Width).Distinct().Any(w => w < 3)`).
+    `MongoArrayElementInfo.MayBeNull` says so to the operators after it, through a `Distinct` or set operator: without it the null is less than any value.
   - A join from the rows (`join p in products on i.ProductId equals p.Id`, or a navigation of a referenced element) is one more source
     (`MongoUnwindSource.Join`, `TryTranslateJoinFromUnwoundRows`), not a `JoinInfo`: its `$lookup` reads its key from inside the unwound element, so the
     lowerer emits it in its place among `UnwindOps` and leaves it out of the `$lookup`s before them. The fallback must not see that `$lookup`: the
@@ -1044,6 +1049,9 @@ Shapers and projections:
   runs natively (`allowSizes`).
   A member of a row that a constructor makes (`Select(o => new Row(o.Name)).Distinct()`) isn't known to be the argument, whatever its name, so an operator
   that reads one is refused (`MongoGrouping.HasConstructedRows`, #400), as it is over a join. A tuple or an anonymous type is known to hold its values.
+  A `Distinct` that a later `Distinct`, `Max` or `Min` makes redundant is left out before navigation expansion (`RedundantDistinctRemover`), with only `Select` and
+  `Where` in between, unless one of their lambdas can tell equal rows apart (a `decimal` or `double` as text, a member of a `DateTimeOffset`). Only where the
+  query would be refused with it: the members of a tuple row, for one, are translated over a `Distinct` but not over a projection.
   Over the rows of a projected `Distinct` or a `GroupBy` with a `Select`, the shaper builds each row and evaluates the selector over it
   (`TryEvaluateSelectOverGroupedRows`), only if the rows hold nothing but values.
 - **The mixed reader reads a computed scalar leaf whole** (`IsClientComputedLeaf`, `TryBindClientComputedLeaf`);
@@ -1224,6 +1232,11 @@ Shapers and projections:
     data, not an array: its items can't be read, and the refusal says so (`QueryLimitations.ByteArrayItems`). Its `Length` is `$binarySize` (`MongoStringLengthExpression`, #297); `ByteArrayLengthRewriter` makes `Count()`, `LongCount()` and `Any()` a `Length`, also the `Any()` that EF Core makes of `Length > 0`, but not in the pre-filter of a vector search, which is taken out before.
     The bridge refuses the length in every query that falls back (`QueryLimitations.ByteArrayLength`): the driver's `$size` matches no binary value. A `byte[]` that is stored
     as a binary vector declines (`ReadsBinaryVector`), because its bytes have a header.
+  - **`{ Tags: null }` also matches an array that has a null item** (#302), so a null check of an array whose items can be null gets `$type: "array"` beside it
+    (`ArrayEqualityOperators`), for a parameter in each execution (`TryMakeArrayEquality`). Don't use `$expr` for it: no index, no dictionary entries, and
+    `$elemMatch` can't have it. The filter of a vector search has neither `$type` nor `$expr`, so it keeps the plain form. The bridge compares a computed
+    value, but only for a stored member (`WholeArrayIsNull`): `Mql.IsMissing` takes nothing else. `list.Contains(x.Tags)` with a null in the
+    list still has the defect.
   - **Values are serialized by the array's ITEM serializer** (`TranslateElementValue`), and relational operators, `Max` and `Min` need
     `IsServerOrdered`: a `Guid`, `TimeSpan` or `DateTimeOffset` does not sort as in .NET.
   - **Owned types are value objects wherever they can be, like complex types** (owner's rule, #407): `Distinct` and the set operators compare contents, also

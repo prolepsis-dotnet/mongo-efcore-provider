@@ -407,13 +407,13 @@ internal sealed partial class MongoExpressionTranslator
 
     /// The structural type a member of <paramref name="param"/> resolves against. After <c>OfType&lt;TDerived&gt;()</c> the
     /// lambda parameter is the derived type while this translator stays bound to the root type, so a derived-only member
-    /// is invisible to the root's <c>FindProperty</c>. Only for <see cref="SelfParam"/>, by identity (sibling subtypes can
+    /// is invisible to the root's <c>FindProperty</c>. Only for <see cref="SelfParam"/> or <see cref="RowParam"/>, by identity (sibling subtypes can
     /// share a CLR name with different element names). Sound because a derived parameter type only reaches here after
     /// OfType records the discriminator conjunct; <c>Cast&lt;TDerived&gt;</c> declines at the gate. A cast in the body,
     /// <c>((Derived)e).Member</c>, is <see cref="TryGetDowncastRow"/>'s.
     private ITypeBase ResolveScopeEntityType(ParameterExpression param)
         => _outerScopes is null
-           && ReferenceEquals(param, SelfParam)
+           && ReferenceEquals(param, SelfParam ?? RowParam)
            && param.Type != _scopeType.ClrType
            && _scopeType is IEntityType entityScope
            && entityScope.GetDerivedTypes().FirstOrDefault(t => t.ClrType == param.Type) is { } derived
@@ -616,7 +616,6 @@ internal sealed partial class MongoExpressionTranslator
     /// </summary>
     /// <param name="node">The member chain to walk.</param>
     /// <param name="minimumHops">2 for a scalar leaf under a navigation (one hop is the fast path); 1 when the leaf is the navigation.</param>
-    /// <param name="scopeRootFallback">In two-scope mode, a chain rooted on neither known parameter declines unless set (then it uses this translator's entity type).</param>
     /// <param name="names">The element names of each hop.</param>
     /// <param name="scopeType">The structural type of the scope the chain is rooted on: an entity type, or a complex collection's element type inside its element scope.</param>
     /// <param name="isOuter">Whether the chain is rooted on the outer parameter; callers that can't render that must decline.</param>
@@ -626,13 +625,12 @@ internal sealed partial class MongoExpressionTranslator
     /// Callers resolve the names with <see cref="StructuralPath.TryResolve"/>, which joins each hop's own element name
     /// relative to <paramref name="scopeType"/>, never the root-relative <see cref="MongoEntityTypeExtensions.GetDocumentPath"/>
     /// (double-prefix in a nested element scope), hence no <c>IsDocumentRoot</c> guard in this family. Any parameter root
-    /// is accepted in single-scope mode because an enclosing-parameter chain is declined or routed earlier
-    /// (<see cref="ReferencesEnclosingScope"/>, <see cref="NativeSelectManyBinder"/>).
+    /// that isn't a known outer document is this translator's own, because every other enclosing parameter is declined or routed earlier
+    /// (<see cref="ReferencesEnclosingScope"/>, <see cref="TryGetEnclosingScopes"/>, <see cref="NativeSelectManyBinder"/>).
     /// </remarks>
     private bool TryBeginOwnedHopWalk(
         Expression node,
         int minimumHops,
-        bool scopeRootFallback,
         [NotNullWhen(true)] out List<string>? names,
         [NotNullWhen(true)] out ITypeBase? scopeType,
         out bool isOuter,
@@ -669,8 +667,6 @@ internal sealed partial class MongoExpressionTranslator
 
         var outerScope = FindOuterScope(rootParam);
         isOuter = outerScope is not null;
-        if (_outerScopes is not null && !isOuter && !scopeRootFallback)
-            return false;
 
         // A scalar array element has no members.
         if (!isOuter && ElementValue is not null)
@@ -711,7 +707,7 @@ internal sealed partial class MongoExpressionTranslator
         property = null;
         fieldPath = null;
 
-        if (!TryBeginOwnedHopWalk(node, minimumHops: 2, scopeRootFallback: false, out var names, out var scopeType, out isOuter, out var scopePath))
+        if (!TryBeginOwnedHopWalk(node, minimumHops: 2, out var names, out var scopeType, out isOuter, out var scopePath))
             return false;
 
         // A composite-PK leaf keeps the "_id.<name>" local to its declaring type after the hop prefix (e.g.
@@ -745,7 +741,7 @@ internal sealed partial class MongoExpressionTranslator
         path = null;
         complexProperty = null;
 
-        if (!TryBeginOwnedHopWalk(node.RemoveConvert(), minimumHops: 1, scopeRootFallback: false, out var names, out var scopeType, out var isOuter, out var scopePath)
+        if (!TryBeginOwnedHopWalk(node.RemoveConvert(), minimumHops: 1, out var names, out var scopeType, out var isOuter, out var scopePath)
             || isOuter
             || !StructuralPath.TryResolve(scopeType, names, names.Count - 1, out var resolved)
             || resolved.Leaf is not IComplexProperty leaf
@@ -805,7 +801,7 @@ internal sealed partial class MongoExpressionTranslator
         if (root is not ParameterExpression rootParameter
             || DistinctAliasScope is not null
             || !_scopeType.ClrType.IsAssignableFrom(rootParameter.Type)
-            || !TryBeginOwnedHopWalk(node, minimumHops: 1, scopeRootFallback: false, out var names, out var scopeType, out var isOuter, out var scopePath)
+            || !TryBeginOwnedHopWalk(node, minimumHops: 1, out var names, out var scopeType, out var isOuter, out var scopePath)
             || isOuter
             || !StructuralPath.TryResolve(scopeType, names, names.Count - 1, out var resolved)
             || resolved.Leaf is not IComplexProperty { IsCollection: false } leaf
@@ -869,7 +865,7 @@ internal sealed partial class MongoExpressionTranslator
         if (ReadsThroughDowncast(node))
             return true;
 
-        if (!TryBeginOwnedHopWalk(node, minimumHops: 2, scopeRootFallback: false, out var names, out var scopeType, out _, out _))
+        if (!TryBeginOwnedHopWalk(node, minimumHops: 2, out var names, out var scopeType, out _, out _))
             return false;
 
         for (var count = 1; count < names.Count; count++)
@@ -957,7 +953,7 @@ internal sealed partial class MongoExpressionTranslator
         path = null;
         targetType = null;
 
-        if (!TryBeginOwnedHopWalk(node, minimumHops: 1, scopeRootFallback: false, out var names, out var scopeType, out isOuter, out var scopePath))
+        if (!TryBeginOwnedHopWalk(node, minimumHops: 1, out var names, out var scopeType, out isOuter, out var scopePath))
             return false;
 
         // The leaf must itself be an embedded single-reference navigation; StructuralPath has already required it to be
@@ -1031,7 +1027,7 @@ internal sealed partial class MongoExpressionTranslator
         // (`b.Posts.Any(p => p.Comments.Any(c => c.Title == b.Title))`). The FINAL name must be an embedded (owned) or
         // complex COLLECTION (StructuralPath.TryResolveCollection): the structural protection against a scalar property
         // sharing a navigation's name.
-        if (!TryBeginOwnedHopWalk(source, minimumHops: 1, scopeRootFallback: true, out var names, out var scopeType, out isOuter, out var scopePath)
+        if (!TryBeginOwnedHopWalk(source, minimumHops: 1, out var names, out var scopeType, out isOuter, out var scopePath)
             || !StructuralPath.TryResolveCollection(scopeType, names, out var collection))
         {
             return false;

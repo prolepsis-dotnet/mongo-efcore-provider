@@ -319,6 +319,8 @@ internal sealed class MongoGroupElementTranslator
 
         if (_joinScope == null)
         {
+            // `g.Sum(r => r.Items.Count(x => x.Price > r.Rank))`: the accumulators and the key are computed for each document, so the row is its root.
+            _rootTranslator.RowParam = ElementEntityType is null ? null : FindRowParameter(body);
             return (valueMode
                        ? _rootTranslator.TryTranslateValue(body, out result)
                        : _rootTranslator.TryTranslate(body, out result))
@@ -345,11 +347,15 @@ internal sealed class MongoGroupElementTranslator
                && (valueMode ? row.TryTranslateValue(out result) : row.Translator.TryTranslate(row.Body, out result));
     }
 
+    // On EF8 and EF9 a query parameter is a ParameterExpression too.
+    private static ParameterExpression? FindRowParameter(Expression body)
+        => FreeParameters.Of(body).Where(p => !NativeQueryParameter.TryGetQueryParameterName(p, out _)).ToList() is [var row] ? row : null;
+
     private bool TryTranslateOverReferencedCollections(Expression body, bool valueMode, [NotNullWhen(true)] out MongoExpression? result)
     {
         result = null;
         return _referencedRows is { Select.PendingGroupLookups: { } lookups }
-               && FreeParameters.Of(body).Where(p => !NativeQueryParameter.TryGetQueryParameterName(p, out _)).ToList() is [var element]
+               && FindRowParameter(body) is { } element
                && element.Type == RootClrType
                && NativeReferencedCollectionBinder.TryTranslateGrouped(_referencedRows, element, body, valueMode, lookups, out result);
     }
