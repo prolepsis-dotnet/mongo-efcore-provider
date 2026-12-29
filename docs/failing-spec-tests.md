@@ -193,7 +193,7 @@ These entries appear in `// Fails:` comments without an `EF-` or `CSHARP-` refer
 | EF-X321 | `DateOnly`/`TimeOnly`/`TimeSpan`/`DateTimeOffset` members and methods are not translated |
 | EF-X322 | `byte[]` is not supported as an array in LINQ |
 | EF-X323 | `byte[]` `Contains` with a column and `SequenceEqual` not translated. In the default mode the server rejects the driver's pipeline |
-| EF-X324 | `byte[].Length` not translated. In the default mode a filter on it returns wrong results (no rows match) |
+| EF-X324 | **Resolved** (#297). Formerly: `byte[].Length` not translated. In the default mode a filter on it returned wrong results (no rows matched) |
 | EF-X200 | `Find`/derived-type `Set<T>` over a type hierarchy does not filter by discriminator (a base-type document is materialized as the derived type) (no test is tagged) |
 | EF-X201 | Single-property primary key set by explicit `HasKey`/constructor binding is not mapped to element `_id` (model validation fails); ported fixtures work around it with a test convention (no test is tagged) |
 | EF-X202 | ~~Explicit transaction cannot be shared by a second context (session disposed with the first context)~~ — resolved by `UseTransaction`, no remaining tags |
@@ -656,7 +656,7 @@ data rows (or depends on the machine time zone) the override uses `SpecFails.*So
   `FromDateTime`/`FromTimeSpan`/`ToDateTime` are not translated (`ExpressionNotSupportedException`; "serializer for System.X does not represent members as fields").
 
 - **EF-X322/X323/X324**: `byte[]` queries: `Contains`/`First` need `IBsonArraySerializer` (`InvalidOperationException`), `Contains` over a column and `SequenceEqual`
-  produce pipelines the server rejects (`$in requires an array`), and `byte[].Length` returns no rows (wrong result, 1 test).
+  produce pipelines the server rejects (`$in requires an array`). `byte[].Length` is translated since #297.
 
 - **Existing tickets reused**: EF-216 (cross-collection access, 13), EF-149 (`GroupBy`, 1), EF-X006 (the 5 `DateTimeTranslations` tests whose `Unspecified`-kind constants/parameters are
   shifted by the local UTC offset; they use `SomeRows` because the result depends on the machine time zone).

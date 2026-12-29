@@ -465,7 +465,9 @@ internal static partial class MongoAggregationExpressionRenderer
     private static BsonValue RenderLength(MongoStringLengthExpression node, PlaceholderTable placeholders, string? elementVariable)
     {
         var operand = RenderOperand(node.Operand, placeholders, elementVariable);
-        return NullPropagating(new BsonDocument("$strLenCP", operand), (node.Operand, operand));
+        return node.IsBinary
+            ? new BsonDocument("$binarySize", operand)
+            : NullPropagating(new BsonDocument("$strLenCP", operand), (node.Operand, operand));
     }
 
     // $indexOfCP already answers null for a null/missing haystack, but a null/missing needle is a server error.
@@ -490,7 +492,7 @@ internal static partial class MongoAggregationExpressionRenderer
 
     // C#/EF null propagation for a member-style string call (s.Substring(0, 1) is null for a null s) whose server
     // operator doesn't propagate null/missing: $substrCP answers "", $strLenCP and a $indexOfCP needle are server
-    // errors. Wraps in a lazy $cond answering null when any operand that MayBeNull is null or missing. Operands'
+    // errors ($binarySize does propagate). Wraps in a lazy $cond answering null when any operand that MayBeNull is null or missing. Operands'
     // rendered values are cloned, not re-rendered, so a parameter keeps a single placeholder-table entry. $trim,
     // $replaceAll, $toString and a $indexOfCP haystack already propagate and aren't wrapped.
     private static BsonValue NullPropagating(BsonValue rendered, params (MongoExpression Node, BsonValue Rendered)[] operands)

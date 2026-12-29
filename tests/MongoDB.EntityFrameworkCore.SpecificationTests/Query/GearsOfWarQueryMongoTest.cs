@@ -4586,8 +4586,12 @@ Gears.{ "$match" : { "_t" : { "$eq" : "Officer" } } }, { "$project" : { "FullNam
 
     public override async Task Byte_array_filter_by_length_literal_does_not_cast_on_varbinary_n(bool async)
     {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.TranslationFailedAsync(() => base.Byte_array_filter_by_length_literal_does_not_cast_on_varbinary_n(async));
+        await base.Byte_array_filter_by_length_literal_does_not_cast_on_varbinary_n(async);
+
+        AssertMql(
+            """
+Squads.{ "$match" : { "$expr" : { "$eq" : [{ "$binarySize" : "$Banner5" }, 5] } } }
+""");
     }
 
 #if (EF10 || EF11)
@@ -7431,16 +7435,24 @@ Factions.{ "$lookup" : { "from" : "Cities", "localField" : "CapitalName", "forei
 #if EF8 || EF9
     public override async Task Byte_array_filter_by_length_literal(bool async)
     {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.TranslationFailedAsync(() => base.Byte_array_filter_by_length_literal(async));
+        await base.Byte_array_filter_by_length_literal(async);
+
+        AssertMql(
+            """
+Squads.{ "$match" : { "$expr" : { "$eq" : [{ "$binarySize" : "$Banner" }, 2] } } }
+""");
     }
 #endif
 
 #if EF8 || EF9
     public override async Task Byte_array_filter_by_length_parameter(bool async)
     {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.TranslationFailedAsync(() => base.Byte_array_filter_by_length_parameter(async));
+        await base.Byte_array_filter_by_length_parameter(async);
+
+        AssertMql(
+            """
+Squads.{ "$match" : { "$expr" : { "$eq" : [{ "$binarySize" : "$Banner" }, { "$literal" : 2 }] } } }
+""");
     }
 #endif
 
@@ -7459,8 +7471,12 @@ Weapons.{ "$lookup" : { "from" : "Weapons", "localField" : "SynergyWithId", "for
 #if EF8 || EF9
     public override void Byte_array_filter_by_length_parameter_compiled()
     {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        SpecFails.TranslationFailed(() => base.Byte_array_filter_by_length_parameter_compiled());
+        base.Byte_array_filter_by_length_parameter_compiled();
+
+        AssertMql(
+            """
+Squads.{ "$match" : { "$expr" : { "$eq" : [{ "$binarySize" : "$Banner" }, { "$literal" : 2 }] } } }, { "$count" : "v" }
+""");
     }
 #endif
 
