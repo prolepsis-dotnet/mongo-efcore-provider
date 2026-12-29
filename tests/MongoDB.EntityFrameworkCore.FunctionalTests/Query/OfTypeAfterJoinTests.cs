@@ -75,6 +75,29 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
         ["Include"] = q => q.Include(d => d.Kennel).ToList().Select(d => d.Id + d.Kennel!.Name).Order(),
         ["reference"] = q => q.Where(d => d.Kennel!.Name == "North").ToList().Select(d => d.Id).Order(),
         ["reference projected"] = q => q.Select(d => d.Kennel!.Name).ToList().Order(),
+        ["reference and its own"] = q => q.Select(d => new { d.Id, d.Bark, d.Kennel!.Name }).ToList().OrderBy(d => d.Id),
+        ["reference and itself"] = q => q.Select(d => new { d, d.Kennel }).ToList().Select(x => x.d.Bark + x.d.Id + x.Kennel!.Name).Order(),
+        ["reference and itself twice"] = q => q.Select(d => new { A = d, d.Kennel, B = d }).ToList().Select(x => x.A.Bark + x.B.Id + x.Kennel!.Name).Order(),
+        ["whole reference"] = q => q.Select(d => d.Kennel).ToList().Select(k => k!.Name).Order(),
+        ["optional reference"] = q => q.Select(d => d.Summer == null ? null : d.Summer.Name).ToList().Order(),
+        ["whole optional reference"] = q => q.Select(d => d.Summer).ToList().Select(k => k?.Name).Order(),
+        ["two references"] = q => q.Select(d => new { d.Id, d.Kennel!.Name, Summer = d.Summer == null ? null : d.Summer.Name }).ToList().OrderBy(d => d.Id),
+        ["two references together"] = q => q.Select(d => d.Kennel!.Name + d.Id + (d.Summer == null ? "-" : d.Summer.Name)).ToList().Order(),
+        ["references, distinct"] = q => q.Select(d => d.Kennel!.Name).Distinct().ToList().Order(),
+        ["references, paged"] = q => q.OrderBy(d => d.Id).Select(d => d.Kennel!.Name).Take(2).ToList(),
+        ["references, Count"] = q => q.Select(d => d.Kennel!.Name).Count(),
+        ["references, First"] = q => q.OrderByDescending(d => d.Id).Select(d => d.Kennel!.Name).First(),
+        ["reference sorted"] = q => q.OrderBy(d => d.Kennel!.Name).ThenBy(d => d.Id).ToList().Select(d => d.Id),
+        ["reference grouped"] = q => q.GroupBy(d => d.Kennel!.Name).Select(g => new { g.Key, N = g.Count() }).ToList().OrderBy(g => g.Key),
+        ["reference Max"] = q => q.Max(d => d.Kennel!.Name),
+        ["reference Count"] = q => q.Count(d => d.Kennel!.Name == "South"),
+        ["reference joined"] = q => q.Where(d => d.Summer != null && d.Summer.Name == "South").Select(d => new { d.Id, d.Kennel!.Name }).ToList().OrderBy(d => d.Id),
+        ["names, distinct"] = q => q.Select(d => d.Name).Distinct().ToList().Order(),
+        ["names, distinct in an object"] = q => q.Select(d => new { d.Name, d.Bark }).Distinct().ToList().OrderBy(d => d.Name).ThenBy(d => d.Bark),
+        ["names, distinct and sorted"] = q => q.Select(d => d.Name).Distinct().OrderByDescending(n => n).ToList(),
+        ["names, distinct Count"] = q => q.Select(d => d.Name).Distinct().Count(),
+        ["computed, distinct"] = q => q.Select(d => d.Id % 2).Distinct().ToList().Order(),
+        ["optional, distinct"] = q => q.Select(d => d.SummerId).Distinct().ToList().Order(),
         ["Contains"] = q => q.Select(d => d.Name).Contains("Rex")
     };
 
@@ -90,12 +113,6 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
         List<string> wrong = [], refused = [];
         foreach (var (name, tail) in Tails)
         {
-            // Not translated after a join, and the driver, to which Native falls back, reads nulls.
-            if (name == "reference projected" && mode == MongoQueryProvider.Native && rows.StartsWith("outer", StringComparison.Ordinal))
-            {
-                continue;
-            }
-
             using var db = fixture.CreateContext(mode);
             var expected = Text(tail(Rows[rows](Fixture.Objects).OfType<Dog>()));
             try
@@ -122,7 +139,12 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
         {
             Assert.DoesNotContain("rows", refused);
             Assert.DoesNotContain("Count", refused);
+            Assert.DoesNotContain("reference projected", refused);
+            Assert.DoesNotContain("reference and its own", refused);
+            Assert.DoesNotContain("names, distinct", refused);
         }
+
+        TestContext.Current.TestOutputHelper?.WriteLine($"ZZ {mode} {rows}: refused {string.Join(", ", refused)}");
     }
 
     [Theory]
@@ -183,6 +205,8 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
         public string Bark { get; set; } = "";
         public int KennelId { get; set; }
         public Kennel? Kennel { get; set; }
+        public int? SummerId { get; set; }
+        public Kennel? Summer { get; set; }
     }
 
     public class Cat : Animal
@@ -207,8 +231,9 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
         {
             modelBuilder.Entity<Animal>().HasDiscriminator<string>("_t").HasValue<Dog>("Dog").HasValue<Cat>("Cat");
             modelBuilder.Entity<Dog>().HasOne(d => d.Kennel).WithMany().HasForeignKey(d => d.KennelId).IsRequired();
+            modelBuilder.Entity<Dog>().HasOne(d => d.Summer).WithMany().HasForeignKey(d => d.SummerId);
             modelBuilder.Entity<Visit>().HasOne(v => v.Animal).WithMany().HasForeignKey(v => v.AnimalId).IsRequired();
-            foreach (var entity in modelBuilder.Model.GetEntityTypes().Where(e => e.BaseType is null))
+            foreach (var entity in modelBuilder.Model.GetEntityTypes().Where(e => e.BaseType is null).ToList())
             {
                 modelBuilder.Entity(entity.ClrType).Property("Id").ValueGeneratedNever();
             }
@@ -226,10 +251,10 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
                 Animal[] animals =
                 [
                     new Cat { Id = 1, Name = "Tom", ClinicId = 5 },
-                    new Dog { Id = 2, Name = "Rex", ClinicId = 5, Bark = "wuff", KennelId = 1, Kennel = north },
+                    new Dog { Id = 2, Name = "Rex", ClinicId = 5, Bark = "wuff", KennelId = 1, Kennel = north, SummerId = 2, Summer = south },
                     new Cat { Id = 3, Name = "Rex", ClinicId = 6 },
                     new Dog { Id = 4, Name = "Bo", ClinicId = 6, Bark = "wau", KennelId = 2, Kennel = south },
-                    new Dog { Id = 5, Name = "Rex", ClinicId = 5, Bark = "wuff", KennelId = 2, Kennel = south }
+                    new Dog { Id = 5, Name = "Rex", ClinicId = 5, Bark = "wuff", KennelId = 2, Kennel = south, SummerId = 1, Summer = north }
                 ];
                 return new(
                     animals.AsQueryable(),

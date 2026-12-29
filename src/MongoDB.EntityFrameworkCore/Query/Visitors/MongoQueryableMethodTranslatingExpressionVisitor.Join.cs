@@ -191,6 +191,12 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         // subquery (EF-344).
         outerQueryExpression.Select.PropagateFallbackWrongDataFrom(innerQueryExpression.Select);
 
+        // The rows of a join are a TransparentIdentifier until a Select takes an entity out of them.
+        var selectedEntity = outerQueryExpression.Joins.Count > 0
+            ? outer.ShaperExpression.UnwrapIncludes() as StructuralTypeShaperExpression
+            : null;
+        outerQueryExpression.Select.HasJoinAfterSelectedEntity |= selectedEntity is not null;
+
         var innerEntityType = innerQueryExpression.CollectionExpression.EntityType;
         outerQueryExpression.AddInnerCollection(innerEntityType);
 
@@ -274,9 +280,12 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         // JoinScope covers only an unbroken run of eligible joins; one ineligible join stops it.
         if (outerQueryExpression.Joins.All(j => j.IsNativelyEligible))
         {
-            // `OfType<Dog>()` ahead of the first join narrows the outer side; a later join's outer is that join's result.
+            // `OfType<Dog>()` ahead of the first join narrows the outer side; a later join's outer is that join's result, or the entity that the
+            // query started with, selected from it and perhaps narrowed since.
             var outerScopeType = outerQueryExpression.Joins.Count > 1
-                ? outerQueryExpression.Select.JoinScope?.OuterEntityType
+                ? selectedEntity is not null && !outerQueryExpression.Select.HasBareJoinInnerEntityLeaf
+                    ? selectedEntity.StructuralType as IEntityType
+                    : outerQueryExpression.Select.JoinScope?.OuterEntityType
                 : (outer.ShaperExpression as StructuralTypeShaperExpression)?.StructuralType as IEntityType;
             outerQueryExpression.Select.JoinScope = CreateJoinScope(outerQueryExpression, outerScopeType);
         }

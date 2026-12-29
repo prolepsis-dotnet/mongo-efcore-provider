@@ -1336,8 +1336,14 @@ internal sealed class MongoSelectDefinition
     /// </summary>
     internal bool HasUnreadableSetOperands { get; set; }
 
+    /// <summary>
+    /// A join starts from an entity that a <c>Select</c> took out of an earlier join (<c>Join(..).OfType&lt;Dog&gt;().Select(d =&gt; d.Kennel.Name)</c>).
+    /// The driver-LINQ bridge reads the key of the second join from the wrong place and loses every row (#467), so there is no fallback.
+    /// </summary>
+    internal bool HasJoinAfterSelectedEntity { get; set; }
+
     /// <summary>Whether the driver-LINQ fallback can't answer this query, so what the native pipeline can't do is refused.</summary>
-    internal bool HasNoFallback => HasDistinctOfOwnedValues || HasUnreadableSetOperands;
+    internal bool HasNoFallback => HasDistinctOfOwnedValues || HasUnreadableSetOperands || HasJoinAfterSelectedEntity;
 
     /// <summary>The driver-LINQ fallback is known to return wrong rows; the gate hard-declines.</summary>
     internal bool IsFallbackWrongData
