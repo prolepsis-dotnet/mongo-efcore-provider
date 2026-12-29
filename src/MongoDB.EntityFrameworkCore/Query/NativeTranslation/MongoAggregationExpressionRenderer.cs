@@ -702,7 +702,7 @@ internal static partial class MongoAggregationExpressionRenderer
             // $map over a missing or null array is a server error; [] reduces to 0 ($sum) or null, as LINQ answers.
             { "input", IfNull(FieldRef(node.ArrayPath, elementVariable), new BsonArray()) },
             { "as", variable },
-            { "in", Render(node.ElementExpression, placeholders, variable) }
+            { "in", RenderBranch(node.ElementExpression, placeholders, variable) }
         }));
     }
 
@@ -722,8 +722,8 @@ internal static partial class MongoAggregationExpressionRenderer
             {
                 "in", new BsonDocument
                 {
-                    { "k", Render(node.ElementExpression, placeholders, variable) },
-                    { "m", Render(node.ResultExpression!, placeholders, variable) }
+                    { "k", RenderBranch(node.ElementExpression, placeholders, variable) },
+                    { "m", RenderBranch(node.ResultExpression!, placeholders, variable) }
                 }
             }
         });

@@ -145,6 +145,8 @@ public class StoredValueConversionJoinTests(TemporaryDatabaseFixture database)
         Check(db, failures, "nav list", (_, c) => c.Select(y => new { y.Id, L = y.Orders.OrderBy(x => x.Id).Select(x => x.Price).ToList() }));
         Check(db, failures, "nav first", (_, c) => c.Select(y => new { y.Id, L = y.Orders.OrderBy(x => x.Id).Select(x => x.Price).FirstOrDefault() }));
         Check(db, failures, "nav count", (_, c) => c.Select(y => new { y.Id, L = y.Orders.Count(x => x.Price > 9) }));
+        Check(db, failures, "nav max", (_, c) => c.Where(y => y.Orders.Any()).Select(y => new { y.Id, L = y.Orders.Max(x => x.Price) }));
+        Check(db, failures, "nav sum", (_, c) => c.Select(y => new { y.Id, L = y.Orders.Sum(x => x.Price) }));
         Check(db, failures, "GroupBy first", (o, _) => o.GroupBy(x => x.CustomerId).Select(g => new { g.Key, M = g.OrderBy(x => x.Id).Select(x => x.Price).First() }));
 
         Assert.True(failures.Count == 0, string.Join("\n", failures));
@@ -185,8 +187,6 @@ public class StoredValueConversionJoinTests(TemporaryDatabaseFixture database)
         CheckRefused(db, failures, "owned SelectMany OrderBy", (o, _) => o.SelectMany(x => x.Lines).OrderByDescending(l => l.Quantity).Take(1).Select(l => l.Quantity));
         CheckRefused(db, failures, "owned max", (o, _) => o.Where(x => x.Lines.Any()).Select(x => new { x.Id, L = x.Lines.Max(l => l.Quantity) }));
         CheckRefused(db, failures, "owned sum", (o, _) => o.Select(x => new { x.Id, L = x.Lines.Sum(l => l.Quantity) }));
-        CheckRefused(db, failures, "nav sum", (_, c) => c.Select(y => new { y.Id, L = y.Orders.Sum(x => x.Price) }));
-        CheckRefused(db, failures, "nav max", (_, c) => c.Where(y => y.Orders.Any()).Select(y => new { y.Id, L = y.Orders.Max(x => x.Price) }));
 
         Assert.True(failures.Count == 0, string.Join("\n", failures));
     }
