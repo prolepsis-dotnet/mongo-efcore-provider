@@ -2402,6 +2402,14 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
 
             select.GroupByJoinScope = groupByJoinScope;
 
+            // The members that a derived type declares aren't those of the collection's type. The rows of a join have their own types.
+            select.GroupedRootType = groupByJoinScope is null
+                                     && !select.HasPostJoinDistinct
+                                     && source.ShaperExpression is StructuralTypeShaperExpression { StructuralType: IEntityType groupedType }
+                                     && mongoQueryExpression.CollectionExpression.EntityType.IsAssignableFrom(groupedType)
+                ? groupedType
+                : null;
+
             if (resultSelector != null
                 // The key would be read from the root.
                 || groupByJoinScope is null && NativeJoinScopeGate.IsDistinctOverInnerEntity(mongoQueryExpression)

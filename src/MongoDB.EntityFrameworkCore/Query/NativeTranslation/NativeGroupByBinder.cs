@@ -38,7 +38,7 @@ internal static partial class NativeGroupByBinder
     // Join mode (GroupByJoinScope) and PriorRows are mutually exclusive: TranslateGroupBy sets the scope only when no operator before it gave rows of its own.
     private static MongoGroupElementTranslator CreateElementTranslator(MongoQueryExpression mongoQ)
         => new(
-            mongoQ.CollectionExpression.EntityType, mongoQ.Select.GroupByJoinScope, mongoQ.Select.PriorRows,
+            mongoQ.Select.GroupedRootType ?? mongoQ.CollectionExpression.EntityType, mongoQ.Select.GroupByJoinScope, mongoQ.Select.PriorRows,
             elementIsInnerEntity: mongoQ.Select.HasPostJoinDistinct,
             joinedRows: mongoQ,
             referencedRows: mongoQ);
