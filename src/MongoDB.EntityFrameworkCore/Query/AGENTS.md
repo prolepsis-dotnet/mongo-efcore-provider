@@ -352,11 +352,13 @@ Scope, joins, grouping:
   - **`Min`/`Max`/`Average` of an empty group is null also where the CLR type is not nullable** (`MayBeNull`), so `<` leaves the row out, where
     driver LINQ keeps it. For the same reason `Math.Max`, `Math.Min` and `Math.Sign` over one decline without a `??`.
   - `c.Orders.Select(o => o.Total).Sum()` is `c.Orders.Sum(o => o.Total)` (`TryMatchElementAggregateMethod`).
-  - **A computed selector** (`Sum(o => o.Price * o.Qty)`) is `MongoMappedArrayReduceExpression`: the reduction of a per-element `$map`
+  - **A computed selector** (`Sum(o => o.Paid ? o.Total : 0)`) is `MongoMappedArrayReduceExpression`: the reduction of a per-element `$map`
     (`TranslateReferencedComputedAggregate`), where `MongoArrayReduceExpression` reduces the path through the array to one property.
-    Only arithmetic over the element's own default-stored numeric properties, constants and query parameters, and numeric casts of them
-    (`IsNumericArithmeticOverElement`); anything else (a string `Length`, a conditional, a date part) declines, because a null or missing
-    operand would be read as 0 where LINQ throws. Integer division follows the result type, so it truncates per element as C# does; the
+    Whatever the element's translator accepts, values of the enclosing entity included, for a number, and for `Min`/`Max` also text, a date, a bool
+    or an enum. The reduction skips a null element, as SQL does and as LINQ to objects doesn't, and a `Max` of nothing else is null, which is read strictly.
+    A selector that could take a null for something else on the way (`Math.Max(o.Rating.Value, 1)`) declines (`ClassifyNonNullableValueRead`).
+    Any property of the element counts as one that can be missing there, so `Math.Max(o.Quantity, 1)` declines too.
+    A cast is only left out where it keeps the number (`UnwrapValuePreservingCasts`): `Sum(o => (int)o.Total)` is computed. Integer division follows the result type, so it truncates per element as C# does; the
     driver-LINQ bridge cannot answer that one (the driver turns `int / int` into a fractional `$divide` and fails on truncation), so it
     fails loudly there.
   - **A correlation with no collection navigation** (`o => c.Key != null && c.Key == o.Fk`) is a keyed array lookup
@@ -751,6 +753,17 @@ Rendering (null/missing/dialect semantics):
   this into `HasDefaultKeySerialization`.
   The server would extract a date part of a Local-kind property in UTC (EF-459), so both paths refuse it wherever the server needs it: filters, sorts,
   groups, aggregates, set operations and bulk operations. In a final `Select` the client evaluates it, in the time zone of the computer.
+- **A date constructed from parts (`new DateTime(x.When.Year, x.When.Month, 1)`) is translated only as a group key** (`MongoConstructedDateExpression`, `$dateFromParts`).
+  A final `Select` constructs it on the client, and a `Distinct` compares its parts.
+  - .NET throws for a date that doesn't exist, where the server carries it over into the next month, so every part must be known to be in range (`TryCreate`): a captured or
+    stored number is refused.
+  - It is a clock time of kind `Unspecified`. Every reference to it from a later stage is marked (`MongoDatePartExpression.ComputedTimeOf`): it is read back with that kind
+    (`NativeDateTimeKindReadBack`), and compared with what a value shows, not with its instant (`TryTranslateConstructedDateComparison`). An unmarked reference
+    would compare in local time, which no test shows on a computer in UTC.
+  - The renderer refuses whatever else an expression does with it (`MongoConstructedDateExpression.IsMisreadBy`): beside another date it would be read back with the wrong kind.
+  - The driver compares such a key in local time. A query that returns one bare value for each group (`Select(g => g.Key)`) and can't be translated is refused in the default mode too
+    (`MongoSelectDefinition.BareConstructedDateGroupRows`, `ThrowIfDriverLinqMisreads`): it threw before these keys were translated. One that returns objects, or an aggregate over
+    the groups, was always answered by the driver, and still is.
 - **The current date and time (`DateTime.Now/UtcNow/Today`, `DateTimeOffset.Now/UtcNow`) is the server's, `$$NOW`, never the client's** (#281,
   `MongoExpressionTranslator.Clock.cs`). `TryEvaluateClosedSubtree` declines any clock; what the server can't compute from it is refused, not evaluated by the client.
   - `$$NOW` exists only in the aggregation dialect: in the query dialect it is an ordinary string that matches nothing, without an error. So `MongoClockExpression` is not an

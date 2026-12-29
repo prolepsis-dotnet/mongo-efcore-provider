@@ -202,11 +202,12 @@ Orders.{ "$lookup" : { "from" : "Customers", "localField" : "CustomerID", "forei
 
     public override async Task Select_count_plus_sum(bool async)
     {
-        // Fails: Cross-document navigation access issue EF-216
-        await AssertTranslationFailed(() => base.Select_count_plus_sum(async));
+        await base.Select_count_plus_sum(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "as" : "_lookup_OrderDetails" } }, { "$project" : { "Total" : { "$add" : [{ "$sum" : { "$map" : { "input" : { "$ifNull" : ["$_lookup_OrderDetails", []] }, "as" : "e", "in" : { "$ifNull" : ["$$e.Quantity", null] } } } }, { "$size" : { "$ifNull" : ["$_lookup_OrderDetails", []] } }] }, "_id" : 0 } }
+""");
     }
 
     public override async Task Singleton_Navigation_With_Member_Access(bool async)

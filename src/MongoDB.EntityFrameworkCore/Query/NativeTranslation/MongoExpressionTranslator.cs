@@ -92,6 +92,12 @@ internal sealed partial class MongoExpressionTranslator
     internal bool ReadsMissingAsNull { get; init; }
 
     /// <summary>
+    /// Whether what is translated is rendered for each element of an array, although its lambda is the one that <see cref="SelfParam"/> belongs to.
+    /// A lambda inside it can't read that element: a <see cref="MongoOuterFieldExpression"/> is always read from the root of the document.
+    /// </summary>
+    internal bool IsElementScope { get; init; }
+
+    /// <summary>
     /// Whether the predicate is the <c>filter</c> of a <c>$vectorSearch</c>, which has only the implicit element match of <c>{ field: value }</c>
     /// for <c>array.Contains(value)</c>, also where <c>value</c> can be null.
     /// </summary>
@@ -269,6 +275,12 @@ internal sealed partial class MongoExpressionTranslator
         {
             // g.Key.Year. The property tells a Local-kind key, which is declined below; a computed key has none.
             receiverExpr = groupKey;
+        }
+        else if (receiverType == typeof(DateTime)
+                 && TryResolveFlattenedAlias(UnwrapNullableValue(receiver), out var constructedDate)
+                 && constructedDate is { ThrowsOnNull: false, ComputedTime: MongoComputedTime.ConstructedDate })
+        {
+            receiverExpr = constructedDate;
         }
         else if (TryTranslateDateTimeMember(receiver, out var nestedDateTimeExpr))
         {
@@ -674,6 +686,7 @@ internal sealed partial class MongoExpressionTranslator
             // (projection/sort key), which renders as $regexMatch/$indexOfCP.
             MongoUnaryExpression or MongoConditionalExpression or MongoCoalesceExpression or MongoMathExpression or MongoTupleExpression
                 or MongoDatePartExpression or MongoDateTimeOffsetLocalExpression or MongoDateAddExpression or MongoTimeZoneExpression
+                or MongoConstructedDateExpression
                 or MongoClockOffsetExpression or MongoConcatExpression or MongoStringIndexOfExpression or MongoStringLengthExpression
                 or MongoTrimExpression or MongoSubstringExpression or MongoReplaceExpression or MongoStringCompareExpression
                 or MongoStringFirstOrLastExpression or MongoRegexExpression or MongoMappedArrayReduceExpression
@@ -1546,12 +1559,12 @@ internal sealed partial class MongoExpressionTranslator
     /// A field of the OUTER (root) row read inside an element scope. Inside a COMPLEX collection's element scope it is
     /// <see cref="MongoOuterFieldExpression.NullSafe"/> when it may be absent (a nullable property, or one under an optional
     /// owned/complex ancestor): the element's leaves read a null element's members as null, so the outer value must
-    /// read MISSING as null too, or <c>a.Street == p.Opt!.Text</c> compares null with MISSING. Owned element scopes
-    /// and required outer values are unchanged.
+    /// read MISSING as null too, or <c>a.Street == p.Opt!.Text</c> compares null with MISSING. The same goes for a scope that
+    /// <see cref="ReadsMissingAsNull"/>. Other owned element scopes and required outer values are unchanged.
     /// </summary>
     private MongoOuterFieldExpression OuterField(IProperty property, string path, Expression member)
         => new(property, path,
-            StructuralPath.IsComplexElementScope(_scopeType) && (property.IsNullable || CrossesOptionalHop(member, includeOwned: true)));
+            (ReadsMissingAsNull || StructuralPath.IsComplexElementScope(_scopeType)) && (property.IsNullable || CrossesOptionalHop(member, includeOwned: true)));
 
     // A bare stored field (not already null-normalized) as a null-normalized one; any other operand unchanged.
     private static MongoExpression NullSafeFieldOperand(MongoExpression operand)
@@ -1662,6 +1675,9 @@ internal sealed partial class MongoExpressionTranslator
     {
         var leftUnwrapped = Unwrap(left);
         var rightUnwrapped = Unwrap(right);
+
+        if (TryTranslateConstructedDateComparison(left, right, nodeType, out var constructedDateComparison))
+            return constructedDateComparison;
 
         if (TryTranslateClockTimeComparison(left, right, nodeType, out var clockTimeComparison))
             return clockTimeComparison;
@@ -1860,6 +1876,12 @@ internal sealed partial class MongoExpressionTranslator
 
         var rightOperand = TranslateComparand(right, comparedWith: left);
         if (rightOperand is null)
+            return null;
+
+        // TryTranslateConstructedDateComparison didn't take it; anything but null would be sent as an instant.
+        if ((MongoDatePartExpression.IsConstructedDate(leftOperand) || MongoDatePartExpression.IsConstructedDate(rightOperand))
+            && leftOperand is not MongoConstantExpression { Value: null }
+            && rightOperand is not MongoConstantExpression { Value: null })
             return null;
 
         // Char comparison (`x.FirstOrDefault() == 'S'`): C# widens both sides to int, so our side arrives as

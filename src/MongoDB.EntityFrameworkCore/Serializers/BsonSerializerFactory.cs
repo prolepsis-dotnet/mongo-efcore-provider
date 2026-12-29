@@ -526,6 +526,33 @@ public sealed class BsonSerializerFactory
             _ => DateTimeSerializer.Instance
         };
 
+    /// <summary>
+    /// The serializer for a <see cref="DateTime"/> or nullable <see cref="DateTime"/> that is read back with <paramref name="kind"/>, where there is no property to take it
+    /// from. <see cref="DateTimeKind.Unspecified"/> gives the clock time that is stored; the driver's own serializer for it converts to local time first.
+    /// </summary>
+    internal static IBsonSerializer CreateDateTimeSerializer(Type type, DateTimeKind kind)
+    {
+        IBsonSerializer<DateTime> serializer = kind switch
+        {
+            DateTimeKind.Local => DateTimeSerializer.LocalInstance,
+            DateTimeKind.Utc => DateTimeSerializer.UtcInstance,
+            _ => ClockTimeSerializer.Instance
+        };
+
+        return type == typeof(DateTime?) ? new NullableSerializer<DateTime>(serializer) : serializer;
+    }
+
+    private sealed class ClockTimeSerializer : StructSerializerBase<DateTime>
+    {
+        public static readonly ClockTimeSerializer Instance = new();
+
+        public override DateTime Deserialize(BsonDeserializationContext context, BsonDeserializationArgs args)
+            => DateTime.SpecifyKind(DateTimeSerializer.UtcInstance.Deserialize(context, args), DateTimeKind.Unspecified);
+
+        public override void Serialize(BsonSerializationContext context, BsonSerializationArgs args, DateTime value)
+            => DateTimeSerializer.UtcInstance.Serialize(context, args, DateTime.SpecifyKind(value, DateTimeKind.Utc));
+    }
+
     private static IBsonSerializer GetNullableSerializer(Type elementType, IReadOnlyProperty? property)
         => CreateGenericSerializer(typeof(NullableSerializer<>), [elementType], CreateTypeSerializer(elementType, property));
 

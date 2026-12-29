@@ -1348,6 +1348,24 @@ internal sealed class MongoSelectDefinition
     /// </summary>
     internal bool HasJoinAfterSelectedEntity { get; set; }
 
+    /// <summary>
+    /// The shaper of a <c>Select</c> of one bare value (<c>g.Key</c>, <c>g.Count()</c>) over groups by a <see cref="MongoConstructedDateExpression"/>, if there is one.
+    /// The driver compares such a key in local time, so a query that still returns these rows is refused where it can't be translated
+    /// (<see cref="IsConstructedDateGroupMisreadBy"/>).
+    /// </summary>
+    internal Expression? BareConstructedDateGroupRows { get; set; }
+
+    /// <summary>Whether the <see cref="BareConstructedDateGroupRows"/> were grouped again.</summary>
+    internal bool GroupsBareConstructedDateGroupRows { get; set; }
+
+    /// <summary>
+    /// Whether the driver-LINQ fallback would misread the groups that a query with <paramref name="shaper"/> returns. An aggregate over them (<c>Count()</c>) has another
+    /// shaper, and so has a <c>Select</c> of an object. The fallback has always answered those, so they are left to it.
+    /// </summary>
+    internal bool IsConstructedDateGroupMisreadBy(Expression shaper)
+        => GroupsBareConstructedDateGroupRows
+           || BareConstructedDateGroupRows is { } rows && ExpressionSearch.Contains(shaper, node => ReferenceEquals(node, rows));
+
     /// <summary>Whether the driver-LINQ fallback can't answer this query, so what the native pipeline can't do is refused.</summary>
     internal bool HasNoFallback => HasDistinctOfOwnedValues || HasUnreadableSetOperands;
 
