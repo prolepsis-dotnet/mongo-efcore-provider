@@ -572,7 +572,8 @@ Scope, joins, grouping:
   paging past a non-1:1 join in a GroupBy silently changes group counts, so that declines.
 - **GroupBy over a join scope** or over the rows of a `SelectMany` needs a `TransparentIdentifier` key parameter. A body that reads one joined document is
   translated over it (`TryTranslateSingleScope`), one that reads several, or an object that a joined entity owns, with `TryRewriteJoined`.
-  A non-nullable key in an owned object that isn't there throws (`ReadsThroughOptionalObject`). A join is confirmed only at the binder's
+  A non-nullable value in an owned object that a joined entity doesn't have is null (`ReadsThroughOptionalObject`): a key or a `Min`/`Max`/`Average` throws for it, and
+  what could absorb it (`Math.Max`) or leave it out (a list) declines. A join is confirmed only at the binder's
   commit point. Key parts/accumulators/conditions that may read an unmatched left-outer side decline unless every
   operator propagates missing as null (`MongoGroupElementTranslator.PropagatesMissingAsNull`).
 - **A lambda over a group** (`g => ..` in a `Select`, or in an operator directly on the `GroupBy`) is rewritten first: each key and aggregate becomes a

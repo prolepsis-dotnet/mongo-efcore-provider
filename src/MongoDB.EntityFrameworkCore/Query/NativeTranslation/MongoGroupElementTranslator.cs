@@ -129,11 +129,44 @@ internal sealed class MongoGroupElementTranslator
     }
 
     /// <summary>
-    /// In join mode, whether <paramref name="body"/> is a member of an object that its owner may not have
-    /// (<c>o.Customer.Home.Zone</c>), or of a derived type.
+    /// In join mode, whether <paramref name="body"/> reads, anywhere in it, a member of an object that a joined entity may not have
+    /// (<c>o.Customer.Home.Zone + 1</c>), or of a derived type of that entity. The value is null then, whatever its type.
     /// </summary>
+    /// <remarks>
+    /// Not of the root entity, nor in the rows of a <c>SelectMany</c>: a missing number there is read as its default, as without a join.
+    /// </remarks>
     internal bool ReadsThroughOptionalObject(Expression body)
-        => TryRewriteRow(body, out var row) && row.Translator.CrossesOptionalHop(row.Body, includeOwned: true);
+    {
+        if (_joinScope is null || ReadsUnwoundRows || !TryRewriteRow(body, out var row))
+            return false;
+
+        var finder = new OptionalObjectFinder(row);
+        finder.Visit(row.Body);
+        return finder.Found;
+    }
+
+    private sealed class OptionalObjectFinder(NativeJoinScopeTranslator.JoinedBody row) : ExpressionVisitor
+    {
+        public bool Found { get; private set; }
+
+        public override Expression? Visit(Expression? node)
+        {
+            if (Found || node is null)
+                return node;
+
+            if (node.TryGetMemberOrEFProperty(out var receiver, out _))
+            {
+                while (receiver.RemoveConvert().TryGetMemberOrEFProperty(out var outer, out _))
+                    receiver = outer;
+
+                var root = receiver.RemoveConvert();
+                Found = row.Read.Any(scope => scope.Path is not null && ReferenceEquals(scope.Parameter, root))
+                        && row.Translator.CrossesOptionalHop(node, includeOwned: true);
+            }
+
+            return Found ? node : base.Visit(node);
+        }
+    }
 
     /// <summary>
     /// In join mode, whether <paramref name="translated"/> may read an unmatched join side (see <see cref="MayReadAnUnmatchedJoinSide"/>)
