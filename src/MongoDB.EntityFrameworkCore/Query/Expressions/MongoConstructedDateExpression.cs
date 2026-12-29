@@ -83,7 +83,7 @@ internal sealed class MongoConstructedDateExpression : MongoExpression
         => (part as MongoFieldExpression)?.Property is { } property
            && Type.GetTypeCode(property.ClrType.UnwrapNullableType()) is TypeCode.Int32 or TypeCode.Int16 or TypeCode.UInt16 or TypeCode.Byte or TypeCode.SByte
            && !property.ClrType.UnwrapNullableType().IsEnum
-           && StoredOrdering.PreservesClrValueForComputation(property);
+           && StoredSerialization.HasDefaultKeySerialization(property);
 
     /// <summary>
     /// Whether <paramref name="node"/> does something with a <see cref="MongoComputedTime.ConstructedDate"/> that isn't known to give what .NET does. The date is

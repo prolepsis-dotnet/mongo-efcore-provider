@@ -58,7 +58,8 @@ public class NativeGroupByDateFromStoredNumbersTests(TemporaryDatabaseFixture da
             { "enum", false, q => q.GroupBy(p => new DateTime(p.Year, (int)p.EnumMonth, 1)).Select(g => new { g.Key, N = g.Count() }) },
             { "computed", false, q => q.GroupBy(p => new DateTime(p.Year, p.Month + 1, 1)).Select(g => new { g.Key, N = g.Count() }) },
             { "double", false, q => q.GroupBy(p => new DateTime(p.Year, (int)p.Double, 1)).Select(g => new { g.Key, N = g.Count() }) },
-            { "left joined", false, q => q.GroupJoin(q.Where(i => i.Id > 2), o => o.Id, i => i.Id, (o, l) => new { o, l }).SelectMany(x => x.l.DefaultIfEmpty(), (x, i) => new { x.o, i }).GroupBy(p => new DateTime(p.i!.Year, p.i.Month, 1)).Select(g => new { g.Key, N = g.Count() }) }
+            { "left joined", false, q => q.GroupJoin(q.Where(i => i.Id > 2), o => o.Id, i => i.Id, (o, l) => new { o, l }).SelectMany(x => x.l.DefaultIfEmpty(), (x, i) => new { x.o, i }).GroupBy(p => new DateTime(p.i!.Year, p.i.Month, 1)).Select(g => new { g.Key, N = g.Count() }) },
+            { "left joined, nullable", false, q => q.GroupJoin(q.Where(i => i.Id > 2), o => o.Id, i => i.Id, (o, l) => new { o, l }).SelectMany(x => x.l.DefaultIfEmpty(), (x, i) => new { x.o, i }).GroupBy(p => (DateTime?)new DateTime(p.i!.Year, p.i.Month, 1)).Select(g => new { g.Key, N = g.Count() }) }
         };
     }
 
@@ -86,7 +87,11 @@ public class NativeGroupByDateFromStoredNumbersTests(TemporaryDatabaseFixture da
             { "year 0", q => q.GroupBy(p => new DateTime(p.Year, 1, 1)).Select(g => new { g.Key, N = g.Count() }), p => p.Year = 0 },
             { "negative month", q => q.GroupBy(p => new DateTime(p.Year, p.Month, 1)).Select(g => new { g.Key, N = g.Count() }), p => p.Month = -1 },
             { "too large for the server", q => q.GroupBy(p => new DateTime(p.Year, p.Month, 1)).Select(g => new { g.Key, N = g.Count() }), p => p.Month = int.MaxValue },
-            { "null", q => q.GroupBy(p => new DateTime(p.Year, p.Optional!.Value, 1)).Select(g => new { g.Key, N = g.Count() }), p => p.Optional = null }
+            { "null", q => q.GroupBy(p => new DateTime(p.Year, p.Optional!.Value, 1)).Select(g => new { g.Key, N = g.Count() }), p => p.Optional = null },
+            { "null month and day", q => q.GroupBy(p => new DateTime(p.Year, p.Optional!.Value, p.OptionalDay!.Value)).Select(g => new { g.Key, N = g.Count() }), p => p.Optional = p.OptionalDay = null },
+            { "null month and day, counted", q => q.GroupBy(p => new DateTime(p.Year, p.Optional!.Value, p.OptionalDay!.Value)).Select(g => g.Count()), p => p.Optional = p.OptionalDay = null },
+            { "all null", q => q.GroupBy(p => new DateTime(p.OptionalYear!.Value, p.Optional!.Value, p.OptionalDay!.Value)).Select(g => g.Key), p => p.OptionalYear = p.Optional = p.OptionalDay = null },
+            { "null with a time", q => q.GroupBy(p => new DateTime(p.Year, p.Optional!.Value, p.OptionalDay!.Value, p.Optional!.Value, p.Optional!.Value, p.Optional!.Value)).Select(g => g.Key), p => p.Optional = p.OptionalDay = null }
         };
 
     [Theory]
@@ -94,7 +99,7 @@ public class NativeGroupByDateFromStoredNumbersTests(TemporaryDatabaseFixture da
     public void Fails_for_a_row_that_makes_no_date(string name, Func<IQueryable<Period>, IEnumerable> query, Action<Period> change)
     {
         var periods = Periods();
-        periods[3].Optional = 12;
+        (periods[3].Optional, periods[3].OptionalDay) = (12, 1);
         change(periods[2]);
         var collection = NewCollection(name, periods);
         Assert.ThrowsAny<Exception>(() => Rows(query(periods.AsQueryable())));
@@ -122,7 +127,7 @@ public class NativeGroupByDateFromStoredNumbersTests(TemporaryDatabaseFixture da
     }
 
     private static List<string> Rows(IEnumerable rows)
-        => rows.Cast<object>().Select(row => row is DateTime key ? $"{key:O} {key.Kind}" : Describe(row)).OrderBy(row => row, StringComparer.Ordinal).ToList();
+        => rows.Cast<object>().Select(row => row switch { DateTime key => $"{key:O} {key.Kind}", int count => count.ToString(), _ => Describe(row) }).OrderBy(row => row, StringComparer.Ordinal).ToList();
 
     private static string Describe(object row)
         => string.Join(", ", row.GetType().GetProperties().Select(
@@ -161,7 +166,7 @@ public class NativeGroupByDateFromStoredNumbersTests(TemporaryDatabaseFixture da
         => new()
         {
             Id = id, Year = year, Month = month, Day = day, At = new DateTime(year, month, day, 12, 0, 0, DateTimeKind.Utc), ShortMonth = (short)month, ByteDay = (byte)day,
-            LongMonth = month, Optional = id == 4 ? null : month, TextMonth = month, ConvertedMonth = month, Large = month, EnumMonth = (MonthName)month, Double = month,
+            LongMonth = month, Optional = id == 4 ? null : month, OptionalYear = year, OptionalDay = id == 4 ? null : day, TextMonth = month, ConvertedMonth = month, Large = month, EnumMonth = (MonthName)month, Double = month,
             Part = new YearMonth { Year = year, Month = month }
         };
 
@@ -178,7 +183,9 @@ public class NativeGroupByDateFromStoredNumbersTests(TemporaryDatabaseFixture da
         [BsonRepresentation(BsonType.Int64)]
         public int LongMonth { get; set; }
 
+        public int? OptionalYear { get; set; }
         public int? Optional { get; set; }
+        public int? OptionalDay { get; set; }
 
         [BsonRepresentation(BsonType.String)]
         public int TextMonth { get; set; }

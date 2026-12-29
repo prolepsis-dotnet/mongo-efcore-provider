@@ -164,6 +164,9 @@ which is the default.
 In a query that the native provider translates, a date that doesn't exist, such as `new DateTime(o.PlacedAt.Year, month, 1)` with month 13 or
 `new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 31)` with an order placed in April, now fails the query with a `MongoCommandException`. It used to be carried over into the next month or year without an error.
 
+The same applies to a key constructed from stored numbers, such as `new DateTime(p.Year, p.Month, 1)`. A number that is null or missing in a document also fails
+the query, where the key used to be null.
+
 #### Why
 
 The previous results were not those of the same query in .NET, and depended on the time zone of the machine.
