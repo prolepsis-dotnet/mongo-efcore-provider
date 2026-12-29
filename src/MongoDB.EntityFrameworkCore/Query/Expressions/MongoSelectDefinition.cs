@@ -1224,6 +1224,9 @@ internal sealed class MongoSelectDefinition
         _unwindOps.Add(new MongoUnwindOp(source));
     }
 
+    /// <summary>Adds the unwound rows of <paramref name="operand"/> to those of this select (<see cref="MongoConcatOp"/>).</summary>
+    internal void AppendUnwoundConcat(MongoQueryExpression operand) => _unwindOps.Add(new MongoConcatOp(operand));
+
     /// <summary>The type of the rows that a <c>SelectMany</c> started from, if <c>OfType</c> narrowed them; otherwise that of the collection.</summary>
     internal IEntityType? UnwoundRootType { get; set; }
 

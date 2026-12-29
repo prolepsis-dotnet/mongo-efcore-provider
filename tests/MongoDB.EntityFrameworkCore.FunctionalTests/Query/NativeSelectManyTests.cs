@@ -3747,26 +3747,24 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
         Assert.Contains("Projecting a whole entity other than an owned or reference collection element", ex.Message);
     }
 
-    // A whole-element owned SelectMany has Route == WholeEntity, but as a set-op operand the lowerer emits no
-    // $unwind for source2 and runs source1's $unwind (and inner-element filter) after the $unionWith, over both
-    // sides. Without IsPlainWholeEntitySelect's UnwindSource check, left-filtered Concat returned 4 rows (filter
-    // leaked onto the right side) and right-filtered Concat 10 (right filter dropped); the correct answer is 7.
-    // The guard turns silent wrong rows into a throw.
+    // Each side has its own $unwind and element filter, ahead of the $unionWith (MongoConcatOp). As ordinary whole-entity operands, a filter on
+    // the left would leak onto the right side (4 rows), and one on the right would be dropped (10); the correct answer is 7.
     [Fact]
-    public void Whole_owned_element_SelectMany_as_set_op_operand_does_not_go_native()
+    public void Whole_owned_elements_of_two_SelectManys_keep_their_own_filters_in_a_Concat()
     {
         var seed = SeedOwners();
 
         // Price > 5m keeps Widget and Gadget; the unfiltered side is all five items. 2 + 5 = 7 either way round.
-        Assert.Equal(7, seed.SelectMany(o => o.Items.Where(i => i.Price > 5m)).Concat(seed.SelectMany(o => o.Items)).Count());
+        var expected = seed.SelectMany(o => o.Items.Where(i => i.Price > 5m)).Concat(seed.SelectMany(o => o.Items)).Select(i => i.Price).Order().ToList();
+        Assert.Equal(7, expected.Count);
 
         using var db = CreateContext(
-            seed, MongoQueryProvider.NativeOnly, nameof(Whole_owned_element_SelectMany_as_set_op_operand_does_not_go_native));
+            seed, MongoQueryProvider.NativeOnly, nameof(Whole_owned_elements_of_two_SelectManys_keep_their_own_filters_in_a_Concat));
         var owners = db.Entities.AsNoTracking();
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() => owners.SelectMany(o => o.Items.Where(i => i.Price > 5m))
-            .Concat(owners.SelectMany(o => o.Items)).ToList());
-        Assert.Throws<NativeTranslationNotSupportedException>(() => owners.SelectMany(o => o.Items)
-            .Concat(owners.SelectMany(o => o.Items.Where(i => i.Price > 5m))).ToList());
+        Assert.Equal(expected, owners.SelectMany(o => o.Items.Where(i => i.Price > 5m))
+            .Concat(owners.SelectMany(o => o.Items)).AsEnumerable().Select(i => i.Price).Order());
+        Assert.Equal(expected, owners.SelectMany(o => o.Items)
+            .Concat(owners.SelectMany(o => o.Items.Where(i => i.Price > 5m))).AsEnumerable().Select(i => i.Price).Order());
     }
 }

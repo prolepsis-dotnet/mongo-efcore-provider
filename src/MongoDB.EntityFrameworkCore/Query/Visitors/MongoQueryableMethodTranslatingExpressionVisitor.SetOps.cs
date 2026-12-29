@@ -47,6 +47,12 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         var mongo1 = (MongoQueryExpression)source1.QueryExpression;
         var mongo2 = (MongoQueryExpression)source2.QueryExpression;
 
+        if (kind == MongoSetOperationKind.Concat && HaveSameUnwoundRows(mongo1, mongo2))
+        {
+            mongo1.Select.AppendUnwoundConcat(mongo2);
+            return source1;
+        }
+
         if (IsPlainWholeEntitySelect(mongo1) && IsPlainWholeEntitySelect(mongo2)
             && mongo1.CollectionExpression.EntityType == mongo2.CollectionExpression.EntityType)
         {
@@ -146,6 +152,24 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         mongo1.Select.IsSetOp = true;
     }
 
+    // Whether both are a SelectMany over one owned list whose rows nothing has shaped yet, as OwnedDistinctRewriter writes them. The rows are then alike:
+    // documents with an element in the place of the list. AppendUnwindStages emits only the operand's own operators and unwinds, so anything else declines.
+    private static bool HaveSameUnwoundRows(MongoQueryExpression mongo1, MongoQueryExpression mongo2)
+        => IsPlainUnwoundSelect(mongo1)
+           && IsPlainUnwoundSelect(mongo2)
+           && mongo1.CollectionExpression.EntityType == mongo2.CollectionExpression.EntityType
+           && mongo1.Select.UnwoundRootType == mongo2.Select.UnwoundRootType
+           && mongo1.Select.UnwindSources.Select(s => (s.InnerScopePath, s.InnerEntityType))
+               .SequenceEqual(mongo2.Select.UnwindSources.Select(s => (s.InnerScopePath, s.InnerEntityType)));
+
+    private static bool IsPlainUnwoundSelect(MongoQueryExpression mongo)
+        => mongo.Select is { IsUnwindTerminalOnly: true, HasUnsupportedOperator: false, Projection.Count: 0, Cardinality: null, SetOperation: null }
+           && mongo.Select.UnwindSources.All(s => s is { Kind: MongoUnwindSourceKind.Owned, WholeElement: false })
+           && mongo.Select.PostJoinOps.Count == 0
+           && !mongo.IsJoinQuery
+           && mongo.Lookups.Count == 0
+           && !mongo.CapturedExpression.ContainsVectorSearch();
+
     private static bool IsProjectedOperandSelect(MongoQueryExpression mongo)
         => IsPlainProjectedSelect(mongo) || IsPlainDistinctSelect(mongo) || IsPlainGroupBySelect(mongo) || IsProjectedSetOpChainSelect(mongo);
 
@@ -187,7 +211,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
     // VectorSearch. UnwindSource: a whole-element owned SelectMany has Route == WholeEntity and no lookups, but operand
     // lowering emits no $unwind for mongo2 and source1's $unwind (plus its inner-element filter) would run after the
     // $unionWith over both sides, silently returning wrong rows. Pinned by
-    // NativeSelectManyTests.Whole_owned_element_SelectMany_as_set_op_operand_does_not_go_native.
+    // NativeSelectManyTests.Whole_owned_elements_of_two_SelectManys_keep_their_own_filters_in_a_Concat.
     private static bool IsPlainWholeEntitySelect(MongoQueryExpression mongo)
         => mongo.Select.Route == NativeRoute.WholeEntity
            && mongo.Select.SetOperation == null

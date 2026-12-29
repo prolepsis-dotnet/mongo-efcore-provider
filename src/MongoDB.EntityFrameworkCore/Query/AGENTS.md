@@ -1156,7 +1156,12 @@ Shapers and projections:
     ahead of its `Select` after navigation expansion (`OwnedDistinctRewriter`): `DistinctBy(s).Where(p of s).Select(f of s)`. `MongoDistinctOp.By` groups by the values
     that `s` reads and keeps the first document of each group, so whatever follows is an operator over an ordinary entity query and needs no arm of its own.
     - Every operator with a lambda over the rows must be composed with `s` or refused there (`VisitMethodCall`). One left on top of the `Select` finds the members of
-      the rows by name in the entity below it, and answers with other values. `GroupBy`, joins, `SelectMany` and set operations are refused.
+      the rows by name in the entity below it, and answers with other values. `GroupBy`, joins and `SelectMany` are refused.
+    - `A.Select(s).Concat(B.Select(s))` with the same `s` is `A.Concat(B).Select(s)`, and `Union` has a `DistinctBy(s)` in between. Other selectors, `Intersect`
+      and `Except` stay as they are written, and decline: `HoldsAnEntity`, `HasArrayProjectionLeaf`.
+    - The elements of two `SelectMany`s over the same owned list are combined while the rows are still unwound documents, all of one form: a `MongoConcatOp` among
+      the `UnwindOps` (`HaveSameUnwoundRows`), not a `SetOperation`. So what follows reads them as unwound rows. The `$unwind` of each operand has to write
+      the element's position too, if the element is the result (`AppendUnwindStages`, `wholeElementPath`).
     - `s` is bound in a scratch `MongoQueryExpression` to find the values (`TryGetDistinctValues`). One that the client would change afterwards declines.
     - Navigation expansion leaves out the includes of an entity's or owned object's own owned types where it doesn't recognize the object after a `Distinct`; the
       rewriter adds them wherever the result reads a whole one (`IncludeAdder`). Without them the result holds nulls.

@@ -150,7 +150,8 @@ internal sealed class OwnedDistinctRewriter(MongoQueryCompilationContext compila
 
         if (definition == QueryableMethods.Distinct)
         {
-            return (CreateDistinctBy(source, selector), selector);
+            // Over values of unwound rows (`SelectMany(..).Concat(..).Select(l => l.Sku).Distinct()`) it is an ordinary one, after the Select.
+            return HasSelectMany(source) && !HasOwnedValue(selector) ? null : (CreateDistinctBy(source, selector), selector);
         }
 
         if (definition == QueryableMethods.Take || definition == QueryableMethods.Skip)
@@ -181,8 +182,7 @@ internal sealed class OwnedDistinctRewriter(MongoQueryCompilationContext compila
     {
         if ((TryRewrite(first) ?? TryGetOwnedRows(first)) is not var (source1, selector1)
             || (TryRewrite(second) ?? TryGetOwnedRows(second)) is not var (source2, selector2)
-            || HasSelectMany(source1)
-            || HasSelectMany(source2)
+            || !HaveSameUnwinds(source1, source2)
             || selector1.Parameters[0].Type != selector2.Parameters[0].Type
             || !AreSame(selector1, selector2))
         {
@@ -228,7 +228,7 @@ internal sealed class OwnedDistinctRewriter(MongoQueryCompilationContext compila
     {
         if (rows is not MethodCallExpression select
             || !IsMethod(select, QueryableMethods.Select)
-            || !Leaves(select.Arguments[1].UnwrapLambdaFromQuote().Body).Any(leaf => TryGetOwnedType(leaf, out _)))
+            || !HasOwnedValue(select.Arguments[1].UnwrapLambdaFromQuote()))
         {
             return null;
         }
@@ -247,6 +247,67 @@ internal sealed class OwnedDistinctRewriter(MongoQueryCompilationContext compila
     private static bool HasSelectMany(Expression source)
         => source is MethodCallExpression { Method: var method, Arguments: [var first, ..] }
            && (method.Name == nameof(Queryable.SelectMany) || HasSelectMany(first));
+
+    private bool HasOwnedValue(LambdaExpression selector)
+        => Leaves(selector.Body).Any(leaf => TryGetOwnedType(leaf, out _));
+
+    // Whether both are without a SelectMany, or each has one over the same owned list: the rows are then alike, and can be combined as they are.
+    private static bool HaveSameUnwinds(Expression source1, Expression source2)
+        => (HasSelectMany(source1), HasSelectMany(source2)) switch
+        {
+            (false, false) => true,
+            (true, true) => TryGetUnwoundList(source1) is { } list1 && TryGetUnwoundList(source2) is { } list2 && AreSame(list1, list2),
+            _ => false
+        };
+
+    // The list `o => o.Lines` that the one SelectMany in `source` goes through, or null if it isn't an owned one, or if the rows are also those of a join.
+    private static LambdaExpression? TryGetUnwoundList(Expression source)
+    {
+        LambdaExpression? list = null;
+        while (source is MethodCallExpression { Method: { IsGenericMethod: true } method, Arguments: [var first, ..] arguments } call
+               && method.DeclaringType == typeof(Queryable))
+        {
+            var definition = method.GetGenericMethodDefinition();
+            if (definition == QueryableMethods.SelectManyWithCollectionSelector)
+            {
+                if (list is not null)
+                {
+                    return null;
+                }
+
+                list = arguments[1].UnwrapLambdaFromQuote();
+            }
+            else if (!LambdaOperators.Contains(definition)
+                     && !IsDistinctBy(call)
+                     && definition != QueryableMethods.Distinct
+                     && definition != QueryableMethods.Take
+                     && definition != QueryableMethods.Skip
+                     && definition != QueryableMethods.OfType
+                     && definition != QueryableMethods.Concat)
+            {
+                return null;
+            }
+
+            source = first;
+        }
+
+        if (list is null)
+        {
+            return null;
+        }
+
+        // A filter in the collection selector belongs to one side only. A list that isn't owned is a query of its own.
+        var items = list.Body;
+        while (items is MethodCallExpression { Arguments: [var inner, ..] } call
+               && (IsMethod(call, QueryableMethods.Where) || IsMethod(call, QueryableMethods.AsQueryable)))
+        {
+            items = inner;
+        }
+
+        return RemoveIncludes(items.RemoveConvert()) is { } read && read.TryGetMemberOrEFProperty(out _, out _)
+            ? Expression.Lambda(read, list.Parameters)
+            : null;
+    }
 
     // `outer(inner(x))`, where a member of an object that `inner` constructs is the value it is constructed with.
     private static LambdaExpression Compose(LambdaExpression outer, LambdaExpression inner)

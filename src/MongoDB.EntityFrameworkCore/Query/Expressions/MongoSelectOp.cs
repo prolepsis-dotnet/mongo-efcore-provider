@@ -69,3 +69,9 @@ internal sealed record MongoJoinOp(JoinInfo Join) : MongoSelectOp;
 /// <see cref="MongoSelectDefinition.UnwindOps"/>, where the operators after it follow it.
 /// </summary>
 internal sealed record MongoUnwindOp(MongoUnwindSource Source) : MongoSelectOp;
+
+/// <summary>
+/// The rows of another <c>SelectMany</c> over the same owned list, added to those of this one while both are still whole unwound documents (#252). Only in
+/// <see cref="MongoSelectDefinition.UnwindOps"/>, after the unwinds, so what follows reads the rows of both as it would read those of one.
+/// </summary>
+internal sealed record MongoConcatOp(MongoQueryExpression Operand) : MongoSelectOp;

@@ -200,7 +200,27 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
         ["union, member first"] = (q, s) => s.Union(q.Select(o => o.Home), q.Select(o => o.Home), Text).OrderBy(h => h.City).ThenBy(h => h.Zip).Select(h => h.City + h.Zip).First(),
         ["union, nested sum"] = (q, s) => s.Union(q.Select(o => o.Home), q.Select(o => o.Home), Text).Where(h => h.Geo != null).Select(h => h.Geo!.Lat).Sum(),
         ["union, member last"] = (q, s) => s.Union(q.Select(o => o.Home), q.Select(o => o.Home), Text).OrderBy(h => h.City).ThenBy(h => h.Zip).Select(h => h.City).Last(),
-        ["union, member distinct count"] = (q, s) => s.Union(q.Select(o => o.Home), q.Select(o => o.Home), Text).Select(h => h.City).Distinct().Count()
+        ["union, member distinct count"] = (q, s) => s.Union(q.Select(o => o.Home), q.Select(o => o.Home), Text).Select(h => h.City).Distinct().Count(),
+        ["elements, filters"] = (q, s) => q.Where(o => o.Id < 3).SelectMany(o => o.Lines).Concat(q.Where(o => o.Id > 4).SelectMany(o => o.Lines)).AsEnumerable().Select(Text),
+        ["elements, filtered inside"] = (q, s) => q.SelectMany(o => o.Lines.Where(l => l.Sku == "s")).Concat(q.SelectMany(o => o.Lines.Where(l => l.Sku == "t"))).AsEnumerable().Select(Text),
+        ["elements, one side filtered inside"] = (q, s) => q.SelectMany(o => o.Lines).Concat(q.SelectMany(o => o.Lines.Where(l => l.Sku == "t"))).AsEnumerable().Select(Text),
+        ["elements, union, filtered afterwards"] = (q, s) => s.Union(q.SelectMany(o => o.Lines).Where(l => l.Sku == "s"), q.SelectMany(o => o.Lines), Text).AsEnumerable().Select(Text),
+        ["elements, paged side"] = (q, s) => q.Where(o => o.Id < 5).OrderBy(o => o.Id).Take(2).SelectMany(o => o.Lines).Concat(q.SelectMany(o => o.Lines).OrderBy(l => l.Sku).Take(3)).AsEnumerable().Select(l => l.Sku),
+        ["elements, paged before, other side"] = (q, s) => q.SelectMany(o => o.Lines).Concat(q.OrderByDescending(o => o.Id).Take(3).SelectMany(o => o.Lines)).AsEnumerable().Select(Text),
+        ["elements, three"] = (q, s) => q.SelectMany(o => o.Lines).Concat(q.Where(o => o.Id == 5).SelectMany(o => o.Lines)).Concat(q.Where(o => o.Id < 2).SelectMany(o => o.Lines)).AsEnumerable().Select(Text),
+        ["elements, nested"] = (q, s) => q.Where(o => o.Id == 5).SelectMany(o => o.Lines).Concat(s.Union(q.SelectMany(o => o.Lines), q.Where(o => o.Id < 2).SelectMany(o => o.Lines), Text)).AsEnumerable().Select(Text),
+        ["elements, union then concat"] = (q, s) => s.Union(q.SelectMany(o => o.Lines), q.SelectMany(o => o.Lines), Text).Concat(q.SelectMany(o => o.Lines)).AsEnumerable().Select(Text),
+        ["elements, distinct side"] = (q, s) => s.Distinct(q.SelectMany(o => o.Lines), Text).Concat(q.SelectMany(o => o.Lines)).AsEnumerable().Select(Text),
+        ["elements, count"] = (q, s) => q.SelectMany(o => o.Lines).Concat(q.SelectMany(o => o.Lines)).Count(),
+        ["elements, union, count"] = (q, s) => s.Union(q.SelectMany(o => o.Lines), q.SelectMany(o => o.Lines), Text).Count(),
+        ["elements, where, sort, page"] = (q, s) => string.Join(";", s.Union(q.SelectMany(o => o.Lines), q.SelectMany(o => o.Lines), Text).Where(l => l.Sku != "q").OrderByDescending(l => l.Sku).ThenBy(l => l.Note).Skip(1).Take(2).AsEnumerable().Select(l => l.Sku)),
+        ["elements, first"] = (q, s) => Text(q.Where(o => o.Id == 5).SelectMany(o => o.Lines).Concat(q.Where(o => o.Id == 5).SelectMany(o => o.Lines)).First(l => l.Sku == "s")),
+        ["elements, member"] = (q, s) => q.SelectMany(o => o.Lines).Concat(q.SelectMany(o => o.Lines)).Select(l => l.Sku),
+        ["elements, member, max"] = (q, s) => q.SelectMany(o => o.Lines).Concat(q.SelectMany(o => o.Lines)).Select(l => l.Sku).Max()!,
+        ["elements, member, distinct"] = (q, s) => q.SelectMany(o => o.Lines).Concat(q.SelectMany(o => o.Lines)).Select(l => l.Sku).Distinct(),
+        ["elements, all"] = (q, s) => q.SelectMany(o => o.Lines).Concat(q.SelectMany(o => o.Lines)).All(l => l.Sku != "q"),
+        ["elements, captured filter"] = (q, s) => { var sku = Suffix; return q.SelectMany(o => o.Lines).Where(l => l.Sku == sku).Concat(q.SelectMany(o => o.Lines).Where(l => l.Sku != sku)).AsEnumerable().Select(Text); },
+        ["elements, contains whole"] = (q, s) => q.SelectMany(o => o.Lines).Concat(q.SelectMany(o => o.Lines)).Any(l => l.Note == null && l.Geo == null)
     };
 
     public static TheoryData<string, MongoQueryProvider> CombinationCases
