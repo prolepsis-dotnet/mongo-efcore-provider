@@ -3749,7 +3749,7 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
 
     // A whole-element owned SelectMany has Route == WholeEntity, but as a set-op operand the lowerer emits no
     // $unwind for source2 and runs source1's $unwind (and inner-element filter) after the $unionWith, over both
-    // sides. Without IsPlainWholeEntitySelect's UnwindSource check, left-filtered Concat returned 4 rows (filter
+    // sides. Without IsEntityOperand's UnwindSource check, left-filtered Concat returned 4 rows (filter
     // leaked onto the right side) and right-filtered Concat 10 (right filter dropped); the correct answer is 7.
     // The guard turns silent wrong rows into a throw.
     [Fact]

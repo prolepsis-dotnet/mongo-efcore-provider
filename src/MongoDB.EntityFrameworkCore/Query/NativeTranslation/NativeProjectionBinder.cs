@@ -235,7 +235,7 @@ internal static class NativeProjectionBinder
             // precede sub-case 2: the whole-root-entity arm yields a "$ROOT" element ref which TryDeriveDocumentPathAlias would accept as an alias (invalid field name).
             if (IsWholeRootEntityLeaf(_mongoQ, ctorArgument, _selector.Parameters[0]))
             {
-                // To TranslateUnion/Concat's IsPlainWholeEntitySelect this looks like a plain entity fetch, but the per-row result is the DTO, so a native $unionWith would dedupe the wrong thing (HasClientWrappedWholeEntityShaper).
+                // To a set operation (IsEntityOperand) this looks like a plain entity fetch, but the per-row result is the DTO, so a native $unionWith would dedupe the wrong thing (HasClientWrappedWholeEntityShaper).
                 _mongoQ.Select.HasClientWrappedWholeEntityShaper = true;
                 return true;
             }

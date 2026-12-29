@@ -245,7 +245,8 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
 
     /// <summary>
     /// Whether <paramref name="call"/> is a quantifier or aggregate (<c>Any</c>/<c>All</c>/<c>Count</c>/<c>LongCount</c>/
-    /// <c>Sum</c>/<c>Min</c>/<c>Max</c>/<c>Average</c>) over <c>Where(DbSet&lt;Target&gt;(), predicate)</c>. Structural
+    /// <c>Sum</c>/<c>Min</c>/<c>Max</c>/<c>Average</c>) over <c>Where(DbSet&lt;Target&gt;(), predicate)</c>, which can have a further
+    /// <c>Where</c> and a <c>Select</c> after it (<c>c.Orders.Where(..).Select(o =&gt; o.Total).Sum()</c>). Structural
     /// only: whether the correlation is the navigation's foreign key is decided by the native binder
     /// (<c>ResolveReferencedCollection</c>), which must have accepted the projection before this is consulted.
     /// </summary>
@@ -254,12 +255,16 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
            && call.Method.Name is nameof(Queryable.Any) or nameof(Queryable.All) or nameof(Queryable.Count)
                or nameof(Queryable.LongCount) or nameof(Queryable.Sum) or nameof(Queryable.Min) or nameof(Queryable.Max)
                or nameof(Queryable.Average)
-           && call.Arguments is [MethodCallExpression
-           {
-               Method: { Name: nameof(Queryable.Where), DeclaringType: var whereDeclaring },
-               Arguments: [EntityQueryRootExpression, _]
-           }, ..]
-           && whereDeclaring == typeof(Queryable);
+           && IsFilteredRoot(
+               call.Arguments is [MethodCallExpression { Method.Name: nameof(Queryable.Select), Arguments: [var selected, _] } select]
+               && select.Method.DeclaringType == typeof(Queryable)
+                   ? selected
+                   : call.Arguments[0]);
+
+    private static bool IsFilteredRoot(Expression source)
+        => source is MethodCallExpression { Method.Name: nameof(Queryable.Where), Arguments: [var filtered, _] } where
+           && where.Method.DeclaringType == typeof(Queryable)
+           && (filtered is EntityQueryRootExpression || IsFilteredRoot(filtered));
 
     /// <summary>
     /// Unwrap a (possibly quoted) lambda selector, returning its body and single parameter.

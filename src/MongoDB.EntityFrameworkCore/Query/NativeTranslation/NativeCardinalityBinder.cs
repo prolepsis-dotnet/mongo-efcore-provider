@@ -40,9 +40,8 @@ internal static class NativeCardinalityBinder
 
         var isPostSetOpReducer = select.IsProjectedSetOpOutput;
 
-        // The lookups of the projected values follow the $limit, so none of them may drop or repeat a row.
-        var isPostSetOpProjectionReducer = select.IsProjectionOfSetOpOutput
-                                           && (!select.HasConfirmedJoinLookup || mongoQ.AreAllJoinsRowCountPreserving());
+        // The $limit follows joins that can drop or repeat a row (isAfterJoins below).
+        var isPostSetOpProjectionReducer = select.IsProjectionOfSetOpOutput;
 
         if (select.HasTerminalOperator && !select.IsSetOpTerminalOnly && !isPostGroupReducer && !isPostSetOpReducer
             && !isPostSetOpProjectionReducer && !select.IsUnwindTerminalOnly)
@@ -55,7 +54,7 @@ internal static class NativeCardinalityBinder
         // (MongoSelectDefinition.PostJoinOps).
         var isAfterJoins = (select.HasConfirmedJoinLookup || select.ConfirmedReferenceIncludeCount > 0)
                            && !select.RecordsPastLookups
-                           && select.SetOperation is null && !isPostGroupReducer
+                           && (select.SetOperation is null || select.CombinesEntities) && !isPostGroupReducer
                            && !mongoQ.AreAllJoinsRowCountPreserving();
 
         // Whether Last can flip the sort ahead of the joins of the Includes: only if none of them can repeat a row. A lookup by `_id` can't; one by an
@@ -230,7 +229,7 @@ internal static class NativeCardinalityBinder
         // Deferred paging is lowered after every PostJoinOps entry, so the match would run ahead of it.
         if (select.PostLookupPagingOps.Count > 0
             || select.Grouping != null
-            || select.HasTerminalOperator
+            || select.HasTerminalOperatorOverEntities
             || NativeJoinScopeTranslator.TryGetJoinedScopes(mongoQ) is not { } scopes)
         {
             return false;
@@ -543,7 +542,7 @@ internal static class NativeCardinalityBinder
                     && !MongoExpressionNegator.TryNegateInMatch(predicateNode, out negatedNode))
                     return false; // no exact complement — decline, so the query falls back to driver-LINQ
 
-                select.AddPredicateConjunct(negatedNode);
+                select.AddPredicateAfterDeferredPaging(negatedNode);
             }
         }
         else if (predicate != null)

@@ -89,6 +89,7 @@ internal static class NativeDateTimeKindReadBack
             MongoElementRefExpression { ValueProperty: { } valueProperty } => IsKindSensitive(valueProperty),
             MongoMappedArrayReduceExpression reduce => ReferencesKindSensitiveProperty(reduce.ResultExpression ?? reduce.ElementExpression),
             MongoArrayExpression or MongoArrayItemExpression or MongoArrayAggregateExpression or MongoCurrentElementExpression
+                or MongoArrayReduceExpression { Element: not null }
                 => ReadsKindSensitiveArrayElement(value),
             // A clock time, which the server computes with as .NET does.
             MongoConstructedDateExpression => false,
@@ -317,6 +318,10 @@ internal static class NativeDateTimeKindReadBack
             case MongoArrayItemExpression { IsReadThroughProperty: true } item:
                 return item.Value.Property is { } itemProperty ? KindOf(itemProperty) : null;
 
+            // c.Orders.Max(o => o.D)
+            case MongoArrayReduceExpression { Element: not null } reduce:
+                return reduce.Element.Property is { } reducedProperty ? KindOf(reducedProperty) : null;
+
             // g.Select(x => x.D).Distinct().Max(): $max/$min over an $addToSet array returns one of the set's elements.
             case MongoArrayReduceExpression { OperatorName: "$min" or "$max" } reduce:
                 return TryResolveArrayReduce(reduce, select, level, out var setOperand, out var setLevel)
@@ -371,7 +376,7 @@ internal static class NativeDateTimeKindReadBack
                 => TryResolve(elementRef, select, level, valuePreservingOnly: false, out var target, out var targetLevel)
                     ? ReferencesKindSensitiveDate(target, select, targetLevel)
                     : IsDateTimeTyped(elementRef),
-            MongoArrayReduceExpression reduce
+            MongoArrayReduceExpression { Element: null } reduce
                 => TryResolveArrayReduce(reduce, select, level, out var setOperand, out var setLevel)
                     ? ReferencesKindSensitiveDate(setOperand, select, setLevel)
                     : IsDateTimeTyped(reduce),
@@ -379,7 +384,8 @@ internal static class NativeDateTimeKindReadBack
             // DateTimeOffset.DateTime/LocalDateTime over a DateTimeOffset field: HasDateTimeKind applies only to DateTime
             // properties, so no configured kind is involved.
             MongoDateTimeOffsetLocalExpression => false,
-            MongoArrayItemExpression or MongoArrayAggregateExpression or MongoCurrentElementExpression => ReadsKindSensitiveArrayElement(value),
+            MongoArrayItemExpression or MongoArrayAggregateExpression or MongoCurrentElementExpression or MongoArrayReduceExpression
+                => ReadsKindSensitiveArrayElement(value),
             _ => IsDateTimeTyped(value)
         };
 
@@ -392,6 +398,7 @@ internal static class NativeDateTimeKindReadBack
             MongoArrayAggregateExpression { ReturnsElement: true } aggregate
                 => aggregate.Array.Element.Property is { } property && IsKindSensitive(property),
             MongoCurrentElementExpression current => current.Element.Property is { } property && IsKindSensitive(property),
+            MongoArrayReduceExpression reduce => reduce.Element?.Property is { } property && IsKindSensitive(property),
             _ => false
         };
 

@@ -727,6 +727,7 @@ internal static partial class NativeGroupByBinder
         // As for a pushed list (TryBindPushAccumulator): a value that is null where C# has none.
         var isNonNullable = IsNonNullableValueType(body.Type);
         if ((isNonNullable || ConditionFinder.Contains(body)) && scope.Translator.MayReadAnUnmatchedJoinSide(body)
+            || isNonNullable && scope.Translator.ReadsThroughOptionalObject(body)
             || MongoAggregationExpressionRenderer.ReadsNullAsDefault(body.Type, value)
             || scope.Translator.MayMiscomputeAnUnmatchedJoinSide(body, value))
             return false;

@@ -731,7 +731,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
     {
         var select = ((MongoQueryExpression)source.QueryExpression).Select;
         if (!NativeJoinScopeGate.IsDistinctOverInnerEntity((MongoQueryExpression)source.QueryExpression)
-            || select.HasTerminalOperator
+            || select.HasTerminalOperatorOverEntities
             || selector.Body.UnwrapIncludes().RemoveConvert() == selector.Parameters[0])
         {
             return (source, selector);
@@ -882,8 +882,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
                  && !mongoQueryExpression.Select.IsSetOpTerminalOnly)
         {
         // Collection Include after a terminal operator: EF hoists a matching Include on both set-op operands to after the
-        // combinator (Union(A, B).Select(x => Include(x))). A set-op-only terminal is exempt because MongoSelectLowerer defers
-        // the lookup block until after the set-op stage and TrailingOps; this gate and that emission must move together.
+        // combinator (Union(A, B).Select(x => Include(x))). A set-op-only terminal is exempt because MongoSelectLowerer emits the lookups
+        // of the query after the set-op stage and TrailingOps; this gate and that emission must move together.
         // Includes over a join are handled above.
             mongoQueryExpression.Select.MarkNotNativelyRepresentable(
                     "A collection Include can't follow a GroupBy, Distinct or aggregate.");
@@ -926,6 +926,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
                  && NativeJoinScopeGate.TryAdmitSingleEligibleNativeJoinScope(mongoQueryExpression, out _))
         {
             NativeJoinScopeProjectionBinder.ConfirmEntireChain(mongoQueryExpression, chainedLeafScope);
+            mongoQueryExpression.Select.MarkBareJoinEntityLeaf(mongoQueryExpression.Joins[^1].Lookup!, isInner: false);
         }
         // A bare entity of a chain that is not the root (`Select(o => o.Customer.Region)`): projected and read like one that is a member of a
         // construction. At depth 1 the bare-leaf arm above reads it from the whole row.
@@ -1297,7 +1298,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
            && !RuntimeClock.ContainsClock(selector.Body)
            && mongoQueryExpression.Select is
            {
-               JoinScope: not null, UnwindSource: null, Projection.Count: 0, HasTerminalOperator: false, HasComputedLeafBesideDocument: false,
+               JoinScope: not null, UnwindSource: null, Projection.Count: 0, HasTerminalOperatorOverEntities: false, HasComputedLeafBesideDocument: false,
                EvaluatesProjectionOnClient: false
            };
 
@@ -1821,9 +1822,21 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
                     return source.UpdateShaperExpression(entityShaperExpression.WithType(resultEntityType));
                 }
 
+
+                // `Join(..).Select(x => x.Inner).OfType<Dog>()`: the type is that of the joined document, and what follows would read the row's own one, as it
+                // does through the driver. So there is no fallback either.
+                if (mongoQueryExpression.Select.HasBareJoinInnerEntityLeaf
+                    && ((MongoQueryCompilationContext)QueryCompilationContext).QueryProvider != Infrastructure.MongoQueryProvider.DriverLinq)
+                {
+                    AddTranslationErrorDetails(
+                        $"'OfType<{resultType.Name}>' can't be applied to an entity that is reached through a join or a reference. "
+                        + "Apply it after 'AsEnumerable()' instead.");
+                    return null;
+                }
+
                 if (MongoDiscriminatorPredicate.TryBuild(resultEntityType, includeDerived: true, negated: false, out var predicate))
                 {
-                    mongoQueryExpression.Select.AddPredicateConjunct(predicate);
+                    mongoQueryExpression.Select.AddPredicateAfterDeferredPaging(predicate);
                 }
                 else
                 {
@@ -1994,8 +2007,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
     /// </summary>
     /// <remarks>
     /// Over a bare join leaf (<see cref="MongoSelectDefinition.BareJoinEntityLeaf"/>) the op must run after the
-    /// <c>$lookup</c>/<c>$unwind</c> and dedup the selected side only. Declines if any other <c>$lookup</c> is registered (its
-    /// field would be dropped for Inner, compared for Outer), or if paging was deferred past the join (it lowers after
+    /// <c>$lookup</c>/<c>$unwind</c> and dedup the selected side only. Declines if a <c>$lookup</c> is registered whose
+    /// field would be dropped (Inner) or make rows of one entity differ (Outer), or if paging was deferred past the join (it lowers after
     /// <see cref="MongoSelectDefinition.PostJoinOps"/>, so it would wrongly run after this Distinct).
     /// </remarks>
     private static bool TryBindWholeEntityDistinct(MongoQueryExpression mongoQ)
@@ -2019,18 +2032,29 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
 
         if (select.BareJoinEntityLeaf is var (lookup, isInner))
         {
-            if (mongoQ.GetPendingLookups() is not [var only] || only.As != lookup.As
-                || select.PostLookupPagingOps.Count > 0)
+            var pending = mongoQ.GetPendingLookups();
+            if (select.PostLookupPagingOps.Count > 0
+                || mongoQ.Joins.Any(j => j.Lookup is null)
+                || (isInner ? pending is not [var only] || only.As != lookup.As : !pending.All(l => IsOfJoin(l) || IsOfRootAlone(l))))
                 return false;
 
             select.AppendPostJoinDistinct(isInner
                 ? new MongoDistinctOp(KeepOnlyField: lookup.As)
-                : new MongoDistinctOp(ExcludeField: lookup.As));
+                // A document inside another joined one (`_lookup_Owner._lookup_Region`) goes with it.
+                : new MongoDistinctOp(ExcludeFields: [.. mongoQ.Joins.Select(j => j.Lookup!.As).Where(alias => !alias.Contains('.'))]));
             return true;
         }
 
         select.AppendDistinct();
         return true;
+
+        bool IsOfJoin(LookupExpression pending) => mongoQ.Joins.Any(j => j.Lookup == pending);
+
+        // The array that `Where(o => o.Items.Any())` reads: the same for each row of one root document, so it can stay for the comparison.
+        bool IsOfRootAlone(LookupExpression pending)
+            => !pending.ForceUnwind
+               && !pending.As.Contains('.')
+               && !mongoQ.Joins.Any(j => pending.LocalField.StartsWith(j.Lookup!.As + ".", StringComparison.Ordinal));
     }
 
     #region Methods that just require shaper reshaping
@@ -2251,7 +2275,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         // Decided before IsGroupBy is set (which makes HasTerminalOperator true). A nested GroupBy over a finalized
         // grouping resolves against the prior stage's alias, never a join scope.
         var isUnwindTerminalOnly = mongoQueryExpression.Select.IsUnwindTerminalOnly;
-        var groupByJoinScope = hadTerminalGrouping && !isUnwindTerminalOnly || hasPriorRows
+        var groupByJoinScope = mongoQueryExpression.Select.HasTerminalOperatorOverEntities && !isUnwindTerminalOnly || hasPriorRows
             ? null
             : NativeJoinScopeGate.TryGetGroupByJoinScope(mongoQueryExpression, keySelector);
 

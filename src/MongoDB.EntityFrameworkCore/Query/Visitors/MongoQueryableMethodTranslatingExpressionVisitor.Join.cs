@@ -219,6 +219,12 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             outerQueryExpression.Select.MovePagingPastRecordedJoins();
         }
 
+        // `Join(..).Take(2).OfType<Dog>().Include(d => d.Kennel)`: the paging was deferred already.
+        if (outerQueryExpression.Select.PostLookupPagingOps.Count > 0 && !joinInfo.IsRowCountPreserving)
+        {
+            outerQueryExpression.Select.MoveDeferredPagingAheadOfNextJoin();
+        }
+
         if (outerQueryExpression.Select.HasPlacedJoin
             || outerQueryExpression.Select.HasNonCommutingPostJoinOp
             && !joinInfo.IsRowCountPreserving)

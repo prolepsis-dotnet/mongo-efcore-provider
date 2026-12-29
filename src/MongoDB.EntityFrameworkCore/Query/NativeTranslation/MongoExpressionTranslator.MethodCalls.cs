@@ -113,33 +113,52 @@ internal sealed partial class MongoExpressionTranslator
         };
 
         if (mqlOperator is null
-            || (call.Method.DeclaringType != typeof(Enumerable) && call.Method.DeclaringType != typeof(Queryable))
-            || call.Arguments.Count != 2)
+            || (call.Method.DeclaringType != typeof(Enumerable) && call.Method.DeclaringType != typeof(Queryable)))
         {
             return false;
         }
 
-        var argument = call.Arguments[1];
+        // c.Orders.Select(o => o.Total).Sum()
+        var selecting = call.Arguments.Count == 1
+            && UnwrapAsQueryable(call.Arguments[0]) is MethodCallExpression { Method.Name: nameof(Enumerable.Select), Arguments.Count: 2 } select
+            && (select.Method.DeclaringType == typeof(Enumerable) || select.Method.DeclaringType == typeof(Queryable))
+                ? select
+                : call;
+        if (selecting.Arguments.Count != 2)
+            return false;
+
+        var argument = selecting.Arguments[1];
         if (argument is UnaryExpression { NodeType: ExpressionType.Quote } quote)
             argument = quote.Operand;
 
         if (argument is not LambdaExpression { Parameters.Count: 1 } lambda)
             return false;
 
-        source = UnwrapAsQueryable(call.Arguments[0]);
+        source = UnwrapAsQueryable(selecting.Arguments[0]);
         selector = lambda;
         return true;
     }
 
+    // `c.Orders.Max(o => o.PlacedAt)`: a Min or Max that returns a stored value of the referenced elements, which a constant beside it is
+    // serialized like.
+    private MongoExpression? TranslateReferencedElementReduction(Expression node)
+        => ReferencedCollectionResolver is not null
+           && UnwrapNullableValue(node) is MethodCallExpression { Method.Name: nameof(Enumerable.Min) or nameof(Enumerable.Max) } call
+           && TryMatchElementAggregateMethod(call, out var mqlOperator, out var source, out var selector)
+           && TranslateReferencedArrayAggregate(call, mqlOperator, source, selector) is MongoArrayReduceExpression { Element: not null } reduction
+            ? reduction
+            : null;
+
     /// <summary>
-    /// <c>Sum</c>/<c>Min</c>/<c>Max</c>/<c>Average</c> of one numeric element property over a referenced collection, as the
+    /// <c>Sum</c>/<c>Min</c>/<c>Max</c>/<c>Average</c> of one element property over a referenced collection, as the
     /// array operator over the looked-up array path (<c>{ $sum: "$_lookup_Orders.Total" }</c>). An empty array gives
     /// <c>0</c> for <c>$sum</c> and <c>null</c> for the others (LINQ's answer for a nullable result; a non-nullable
     /// result reads that <c>null</c> strictly and throws, as LINQ does).
     /// </summary>
     /// <remarks>
     /// Only the referenced-collection resolver feeds this; owned collections stay declined. The selector must be one
-    /// numeric property stored as itself, so the server's reduction is the CLR one (<see cref="StoredOrdering"/>).
+    /// property stored as itself, so the server's reduction is the CLR one (<see cref="StoredOrdering"/>): a number, or for <c>Min</c> and
+    /// <c>Max</c> anything else that has an order (a date, text, an enum), because the result is one of the stored values.
     /// </remarks>
     private MongoExpression? TranslateReferencedArrayAggregate(
         MethodCallExpression call, string mqlOperator, Expression source, LambdaExpression selector)
@@ -162,9 +181,13 @@ internal sealed partial class MongoExpressionTranslator
             return TranslateReferencedComputedAggregate(call, mqlOperator, referenced, selector);
         }
 
-        var underlying = Nullable.GetUnderlyingType(property.ClrType) ?? property.ClrType;
+        var underlying = property.ClrType.UnwrapNullableType();
+        var returnsElement = mqlOperator is "$min" or "$max"
+            && StoredSerialization.HasDefaultKeySerialization(property) && call.Type.UnwrapNullableType() == underlying;
         if (underlying != typeof(int) && underlying != typeof(long) && underlying != typeof(double)
-            && underlying != typeof(decimal) && underlying != typeof(float))
+            && underlying != typeof(decimal) && underlying != typeof(float)
+            // The server would compare the documents that DateTimeOffsets are stored as, not the instants (#324).
+            && !(returnsElement && typeof(IComparable).IsAssignableFrom(underlying) && underlying != typeof(DateTimeOffset)))
         {
             return null;
         }
@@ -178,7 +201,9 @@ internal sealed partial class MongoExpressionTranslator
         var field = new MongoFieldExpression(property, LookupExpression.GetFieldPath(property));
         var reduced = ExactDecimal.EnsureReduced(mqlOperator, field, call.Type);
         return ReferenceEquals(reduced, field)
-            ? new MongoArrayReduceExpression(mqlOperator, $"{referenced.ArrayPath}.{field.ElementName}", call.Type)
+            ? new MongoArrayReduceExpression(
+                mqlOperator, $"{referenced.ArrayPath}.{field.ElementName}", call.Type,
+                returnsElement ? ForProperty(property, property.ClrType) : null)
             : new MongoMappedArrayReduceExpression(mqlOperator, referenced.ArrayPath, reduced, call.Type);
     }
 

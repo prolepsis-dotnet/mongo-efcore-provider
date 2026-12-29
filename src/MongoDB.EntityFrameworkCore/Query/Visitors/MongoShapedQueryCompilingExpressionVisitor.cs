@@ -229,8 +229,11 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
             {
                 throw QueryRefusal.Explicit(
                     ((MongoQueryCompilationContext)QueryCompilationContext).OriginalExpression,
-                    $"{mongoQueryExpression.Select.DeclineReason} The query has a 'Distinct' over whole owned objects, for which there is no "
-                    + "driver-LINQ fallback.");
+                    $"{mongoQueryExpression.Select.DeclineReason} "
+                    + (mongoQueryExpression.Select.HasUnreadableSetOperands
+                        ? "The query has a set operation with an operand that joins another collection or reads one of a reference"
+                        : "The query has a 'Distinct' over whole owned objects")
+                    + ", for which there is no driver-LINQ fallback.");
             }
 
             // Wrong-data provenances are independent and can co-occur; list every cause that applies.
@@ -438,7 +441,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
                     allowStreaming: false);
             }
             catch (NativeTranslationNotSupportedException)
-                when (queryProvider != MongoQueryProvider.NativeOnly && !mongoQueryExpression.Select.HasDistinctOfOwnedValues)
+                when (queryProvider != MongoQueryProvider.NativeOnly && !mongoQueryExpression.Select.HasNoFallback)
             {
                 // The driver may translate the value that the reader can't find in a document.
             }
@@ -1204,7 +1207,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
             return MongoPipelineFactory.Create(stages, new MongoQueryLanguageRenderer());
         }
         catch (NativeTranslationNotSupportedException)
-            when (mode != MongoQueryProvider.NativeOnly && !mongoQueryExpression.Select.HasDistinctOfOwnedValues)
+            when (mode != MongoQueryProvider.NativeOnly && !mongoQueryExpression.Select.HasNoFallback)
         {
             return null;
         }

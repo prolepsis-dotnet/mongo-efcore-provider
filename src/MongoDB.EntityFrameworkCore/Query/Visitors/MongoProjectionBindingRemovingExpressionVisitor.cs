@@ -1462,7 +1462,9 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                 && projection.Expression is MongoElementRefExpression { ValueProperty: { } property }
                 && !StoredSerialization.HasDefaultKeySerialization(property))
             {
-                read = BsonBinding.CreateGetScalarProjectionValueExpression(DocParameter, alias, property, type, ReadsNullOfAnOperand(alias, type))
+                // A group has null for the rows without the document that the property is in, also if the property is required there.
+                read = BsonBinding.CreateGetScalarProjectionValueExpression(
+                        DocParameter, alias, property, type, type.IsNullableType() || ReadsNullOfAnOperand(alias, type))
                     .ConvertIfRequired(type);
                 return true;
             }

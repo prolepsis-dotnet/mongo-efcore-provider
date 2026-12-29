@@ -35,9 +35,8 @@ namespace MongoDB.EntityFrameworkCore.Query.Visitors;
 // Union, Concat, Intersect and Except translation and the operand-shape gates.
 internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
 {
-    // Native whole-entity or projected Union/Concat/Intersect/Except, appended to source1's select. Union/Concat always
-    // return source1: native when admissible, otherwise marked non-native for a graceful fallback. Intersect/Except return
-    // null when inadmissible (see below).
+    // Native Union/Concat/Intersect/Except, over whole entities a query of its own, over projected values appended to source1's select. When
+    // inadmissible, Union/Concat return source1, marked non-native for a graceful fallback, and Intersect/Except return null (see below).
     private ShapedQueryExpression? TryTranslateSetOperation(
         ShapedQueryExpression source1, ShapedQueryExpression source2, MongoSetOperationKind kind)
     {
@@ -47,28 +46,27 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         var mongo1 = (MongoQueryExpression)source1.QueryExpression;
         var mongo2 = (MongoQueryExpression)source2.QueryExpression;
 
-        if (IsPlainWholeEntitySelect(mongo1) && IsPlainWholeEntitySelect(mongo2)
-            && mongo1.CollectionExpression.EntityType == mongo2.CollectionExpression.EntityType)
-        {
-            AppendSetOperationLink(mongo1, mongo2, kind);
-            return source1;
-        }
+        var isDriverLinq = ((MongoQueryCompilationContext)QueryCompilationContext).QueryProvider == Infrastructure.MongoQueryProvider.DriverLinq;
 
-        // Nested whole-entity Concat/Union, on either side:
-        //   Left-nested (A.Concat(B).Concat(C)): append another link to source1's chain. Each Union link's dedup is emitted right
-        //     after its own $unionWith, which makes Concat(Union(A,B),C) correct.
-        //   Right-nested (A.Concat(B.Union(C))): can't be flattened, since A.Concat(B).Union(C) would also dedup A. The operand
-        //     keeps its own chain, emitted inside the outer $unionWith's pipeline.
-        // These compose to any depth (IsWholeEntitySetOpOperandSelect recurses). Intersect/Except are excluded: they lower to
-        // MongoSetDifferenceStage and have no driver-LINQ oracle, so they keep hard-failing below.
-        if (kind is MongoSetOperationKind.Concat or MongoSetOperationKind.Union
-            && (IsPlainWholeEntitySelect(mongo1) || IsWholeEntitySetOpChainSelect(mongo1))
-            && (IsPlainWholeEntitySelect(mongo2) || IsWholeEntitySetOpChainSelect(mongo2))
-            && mongo1.CollectionExpression.EntityType == mongo2.CollectionExpression.EntityType)
+        // Whole entities. The combined ones are the rows of a new query, on which operators and joins go as on those of a collection. An operand may be
+        // such a query itself, so they nest on either side and to any depth.
+        if (IsEntityOperand(source1, out var entityType1)
+            && IsEntityOperand(source2, out var entityType2)
+            && mongo1.CollectionExpression.EntityType == mongo2.CollectionExpression.EntityType
+            && (!isDriverLinq || IsOperandForDriver(mongo1, kind) && IsOperandForDriver(mongo2, kind)))
         {
-            // IsSetOp is already true when mongo1 is itself a chain; setting it is needed when it is plain.
-            AppendSetOperationLink(mongo1, mongo2, kind);
-            return source1;
+            if (isDriverLinq)
+            {
+                AppendSetOperationLink(mongo1, mongo2, kind, renamedFrom: null, operandsProjected: false);
+                return source1;
+            }
+
+            // `dogs.Union<Animal>(cats)`: the rows are those of the type that both derive from.
+            var entityType = entityType1;
+            while (!entityType.IsAssignableFrom(entityType2))
+                entityType = entityType.BaseType!;
+
+            return CombineEntities(mongo1, mongo2, entityType, kind);
         }
 
         // Projected operands: each side may be a plain projected Select, a projected Distinct, or a GroupBy(key).Select(aggregate);
@@ -120,7 +118,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
                     renamedFrom = (operandAlias, alias);
             }
 
-            AppendSetOperationLink(mongo1, mongo2, kind, operandsProjected: true, renamedFrom);
+            AppendSetOperationLink(mongo1, mongo2, kind, renamedFrom);
             return source1;
         }
 
@@ -131,16 +129,19 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             return null;
         }
 
+        // The driver's rows would be the joined entities themselves, where the shaper looks for them under their joins.
+        mongo1.Select.HasUnreadableSetOperands |=
+            mongo1.Select.HasBareJoinInnerEntityLeaf || mongo2.Select.HasBareJoinInnerEntityLeaf || mongo2.Select.HasUnreadableSetOperands;
         mongo1.Select.InheritDeclineReasonFrom(mongo2.Select);
         mongo1.Select.MarkNotNativelyRepresentable(
                     $"'{kind}' of these two queries can't be translated.");
         return source1;
     }
 
-    // Appends mongo2 as the next set-op link of mongo1's select and marks mongo1 a set op.
+    // Appends mongo2 as the next set-op link of mongo1's select, which projects values, and marks mongo1 a set op.
     private static void AppendSetOperationLink(
-        MongoQueryExpression mongo1, MongoQueryExpression mongo2, MongoSetOperationKind kind, bool operandsProjected = false,
-        (string, string)? renamedFrom = null)
+        MongoQueryExpression mongo1, MongoQueryExpression mongo2, MongoSetOperationKind kind, (string, string)? renamedFrom,
+        bool operandsProjected = true)
     {
         mongo1.Select.AppendSetOperation(new MongoSetOperation(kind, mongo2, operandsProjected) { RenamedFrom = renamedFrom });
         mongo1.Select.IsSetOp = true;
@@ -155,54 +156,59 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         => mongo.Select.IsProjectedSetOpOutput
            && mongo.Select.Route is NativeRoute.Projection or NativeRoute.GroupBy;
 
-    // Whether the select is already a whole-entity Concat/Union nesting, so it can take another link or serve as an operand.
-    // IsWholeEntitySetOpOperandSelect adds the recursive structural checks; the rest mirrors IsPlainWholeEntitySelect.
-    private static bool IsWholeEntitySetOpChainSelect(MongoQueryExpression mongo)
-        => mongo.Select.IsSetOpTerminalOnly
-           && mongo.Select.SetOperations.Count > 0
-           && IsWholeEntitySetOpOperandSelect(mongo.Select)
-           && !mongo.IsJoinQuery
+    // An operand of whole entities, which the lowerer emits with all that decides which documents it gives (AppendEntityOperandStages): filters, sorting,
+    // paging and Distinct, the joins and collections that those read, and set operations of its own.
+    private static bool IsEntityOperand(ShapedQueryExpression source, [NotNullWhen(true)] out IEntityType? entityType)
+    {
+        var mongo = (MongoQueryExpression)source.QueryExpression;
+        // Not the entity under a cast or beside others, and after OfType the type that it gives.
+        entityType = (source.ShaperExpression as StructuralTypeShaperExpression)?.StructuralType as IEntityType;
+        return entityType is not null
+               && mongo.CollectionExpression.EntityType.IsAssignableFrom(entityType)
+               && mongo.Select is
+               {
+                   Route: NativeRoute.WholeEntity, Grouping: null, Cardinality: null, Projection.Count: 0,
+                   // The elements of a SelectMany, and a joined entity, aren't the documents of the rows.
+                   UnwindSource: null, HasBareJoinInnerEntityLeaf: false,
+                   HasClientWrappedWholeEntityShaper: false, EvaluatesProjectionOnClient: false
+               }
+               && HasOnlyPreCombineLookups(mongo)
+               && !mongo.CapturedExpression.ContainsVectorSearch();
+    }
+
+    // Under DriverLinq a set operation is only noted on its first operand (MongoSelectDefinition.CombinesEntities). The driver has no Intersect or Except
+    // of its own with another set operation in it, and it translates the operands' joins from the query as written.
+    private static bool IsOperandForDriver(MongoQueryExpression mongo, MongoSetOperationKind kind)
+        => !mongo.IsJoinQuery
            && mongo.Lookups.Count == 0
-           && !mongo.Select.HasClientWrappedWholeEntityShaper
-           && !mongo.Select.EvaluatesProjectionOnClient
-           && !mongo.CapturedExpression.ContainsVectorSearch();
+           && (mongo.Select.SetOperation is null
+               || kind is MongoSetOperationKind.Concat or MongoSetOperationKind.Union
+               && mongo.Select.SetOperations.All(link => link.Kind is MongoSetOperationKind.Concat or MongoSetOperationKind.Union));
 
-    // Recursive: a whole-entity Concat/Union tree the lowerer can emit as a self-contained sub-pipeline; a plain whole-entity
-    // select is the base case. Each conjunct rejects something operand lowering doesn't emit, which would be silently dropped:
-    // no $project/$group/$unwind for a whole-entity operand (a whole-entity Distinct is a MongoDistinctOp in PipelineOps, so
-    // fine), and projected or Intersect/Except links lower differently.
-    // TrailingOps may be non-empty: ops between two links (A.Union(B).OrderBy(..).Take(1).Union(C)) become the next link's
-    // PrecedingOps (MongoSelectDefinition.AppendSetOperation) and are emitted before its stage.
-    private static bool IsWholeEntitySetOpOperandSelect(MongoSelectDefinition select)
-        => select.Projection.Count == 0
-           && select.Grouping == null
-           && select.Cardinality == null
-           && select.UnwindSources.Count == 0
-           && select.SetOperations.All(
-               link => !link.OperandsProjected
-                       && link.Kind is MongoSetOperationKind.Concat or MongoSetOperationKind.Union
-                       && IsWholeEntitySetOpOperandSelect(link.OperandSelect));
+    private static ShapedQueryExpression CombineEntities(
+        MongoQueryExpression mongo1, MongoQueryExpression mongo2, IEntityType entityType, MongoSetOperationKind kind)
+    {
+        var select = new MongoSelectDefinition
+        {
+            FirstOperand = mongo1,
+            IsSetOp = true,
+            HasUnreadableSetOperands = HasLookups(mongo1) || HasLookups(mongo2)
+        };
+        select.AppendSetOperation(new MongoSetOperation(kind, mongo2, operandsProjected: false));
+        select.PropagateFallbackWrongDataFrom(mongo1.Select);
+        select.PropagateFallbackWrongDataFrom(mongo2.Select);
 
-    // Filter/sort/paging only: no projection, grouping, scalar cardinality, own set op, SelectMany unwind, lookups, or
-    // VectorSearch. UnwindSource: a whole-element owned SelectMany has Route == WholeEntity and no lookups, but operand
-    // lowering emits no $unwind for mongo2 and source1's $unwind (plus its inner-element filter) would run after the
-    // $unionWith over both sides, silently returning wrong rows. Pinned by
-    // NativeSelectManyTests.Whole_owned_element_SelectMany_as_set_op_operand_does_not_go_native.
-    private static bool IsPlainWholeEntitySelect(MongoQueryExpression mongo)
-        => mongo.Select.Route == NativeRoute.WholeEntity
-           && mongo.Select.SetOperation == null
-           && !mongo.Select.IsSetOp
-           && mongo.Select.Grouping == null
-           && mongo.Select.Cardinality == null
-           && mongo.Select.Projection.Count == 0
-           && mongo.Select.UnwindSource == null
-           && !mongo.IsJoinQuery
-           && mongo.Lookups.Count == 0
-           && !mongo.Select.HasClientWrappedWholeEntityShaper
-           && !mongo.Select.EvaluatesProjectionOnClient
-           && !mongo.CapturedExpression.ContainsVectorSearch();
+        var combined = new MongoQueryExpression(mongo1.CollectionExpression.EntityType, select);
+        return new ShapedQueryExpression(
+            combined,
+            new StructuralTypeShaperExpression(
+                entityType, new ProjectionBindingExpression(combined, new ProjectionMember(), typeof(ValueBuffer)), nullable: false));
 
-    // The projected analogue of IsPlainWholeEntitySelect: a terminal anonymous/DTO Select is the only thing done.
+        static bool HasLookups(MongoQueryExpression operand)
+            => operand.Lookups.Count > 0 || operand.Select.HasUnreadableSetOperands;
+    }
+
+    // The projected analogue of IsEntityOperand: a terminal anonymous/DTO Select is the only thing done.
     //
     // HasArrayProjectionLeaf: an owned-collection array leaf (Select(b => new { b.Title, b.Posts })) makes NativeProjectionBinder
     // emit the owner key into the projected document. Projected-operand dedup ($group{_id:"$$ROOT"}) and source-tagging compare

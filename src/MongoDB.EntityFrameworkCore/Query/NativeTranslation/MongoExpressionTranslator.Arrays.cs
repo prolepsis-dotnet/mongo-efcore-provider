@@ -1079,7 +1079,7 @@ internal sealed partial class MongoExpressionTranslator
         var mirrored = IsSimpleValue(Unwrap(left));
         var (itemSide, valueSide) = mirrored ? (right, Unwrap(left)) : (left, Unwrap(right));
         if (!IsSimpleValue(valueSide)
-            || TranslateArrayValue(Unwrap(itemSide)) is not { } item
+            || (TranslateArrayValue(Unwrap(itemSide)) ?? TranslateReferencedElementReduction(Unwrap(itemSide))) is not { } item
             || StoredElement(item) is not { } element
             || HasNumericConvert(itemSide, element.ClrType, out var wideningTarget, out _))
         {
@@ -1109,6 +1109,7 @@ internal sealed partial class MongoExpressionTranslator
             MongoCurrentElementExpression current => current.Element,
             MongoArrayItemExpression item => item.Value,
             MongoArrayAggregateExpression { ReturnsElement: true } aggregate => aggregate.Array.Element,
+            MongoArrayReduceExpression reduce => reduce.Element,
             _ => null
         };
 
@@ -1119,7 +1120,8 @@ internal sealed partial class MongoExpressionTranslator
            || (operand is MongoArrayAggregateExpression { OperatorName: "$sum" or "$avg" } && operand.Type.UnwrapNullableType() == typeof(float));
 
     private static bool IsArrayValue(MongoExpression operand)
-        => operand is MongoArrayItemExpression or MongoCurrentElementExpression or MongoArrayAggregateExpression;
+        => operand is MongoArrayItemExpression or MongoCurrentElementExpression or MongoArrayAggregateExpression
+            or MongoArrayReduceExpression { Element: not null };
 
     // A constant or parameter in the stored form of an array's element.
     private MongoExpression? TranslateElementValue(Expression value, MongoArrayElementInfo element)
