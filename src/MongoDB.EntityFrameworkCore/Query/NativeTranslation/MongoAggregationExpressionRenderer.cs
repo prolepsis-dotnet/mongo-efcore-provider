@@ -641,7 +641,8 @@ internal static partial class MongoAggregationExpressionRenderer
             return date;
 
         // A part that is out of range carries over into the others, so the date has other parts than it was made of. The server fails for a year that is out of
-        // range by itself. There is no operator that fails with a message, so this converts the message to a date. It is null if a part is, as the date is.
+        // range by itself. There is no operator that fails with a message, so this converts the message to a date. It is null if a date that a part is taken from is
+        // null, as the key is then, which fails when it is read. A stored number that is missing or null fails here.
         const string variable = "date";
         var checks = Enumerable.Range(1, node.Parts.Count - 1).Select(
             i => new BsonDocument("$eq", new BsonArray { new BsonDocument(DatePartOperators[i], "$$" + variable), Part(i) }));
@@ -650,7 +651,8 @@ internal static partial class MongoAggregationExpressionRenderer
         {
             if (i > 0)
                 message.Add(i < 3 ? "-" : i == 3 ? " " : i == 6 ? "." : ":");
-            message.Add(new BsonDocument("$toString", Part(i)));
+            var text = new BsonDocument("$toString", Part(i));
+            message.Add(MongoConstructedDateExpression.IsStoredNumber(node.Parts[i]) ? IfNull(text, "null") : text);
         }
 
         return new BsonDocument("$let", new BsonDocument
