@@ -612,7 +612,8 @@ Scope, joins, grouping:
 - **A `Distinct` over the root of a join or a chain compares the root alone**: it `$unset`s the documents of every join before it (`MongoDistinctOp.ExcludeFields`),
   and runs after all of them, also when no operator read them. A join that can drop rows is refused after it.
 - **`OfType` is a filter on the rows as they are at that point**: after paging that was deferred past a join it goes behind that paging
-  (`AddPredicateAfterDeferredPaging`), and on a joined entity it reads that document's discriminator.
+  (`AddPredicateAfterDeferredPaging`), and a join after it is placed after both (`MoveDeferredPagingAheadOfNextJoin`). On a joined entity it is refused, under
+  `Native` too: what follows would read the row's own document, natively and through the driver.
 - **A projected set-op operand runs whole in its own pipeline, on either side**: its joins and what reads them (`MongoSetOperation.OperandQuery`,
   `AppendLookupAndPostJoinStages`), its `SelectMany` (`AppendUnwindStages`), its `$group` with the filter, sort and paging on the groups, its `$project`, and the operators on that. A new
   kind of stage has to be emitted there, or `IsProjectedOperandSelect` has to decline it: one that is left out is silently wrong.

@@ -542,7 +542,7 @@ internal static class NativeCardinalityBinder
                     && !MongoExpressionNegator.TryNegateInMatch(predicateNode, out negatedNode))
                     return false; // no exact complement — decline, so the query falls back to driver-LINQ
 
-                select.AddPredicateConjunct(negatedNode);
+                select.AddPredicateAfterDeferredPaging(negatedNode);
             }
         }
         else if (predicate != null)

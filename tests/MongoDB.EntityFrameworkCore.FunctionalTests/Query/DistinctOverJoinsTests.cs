@@ -49,6 +49,8 @@ public class DistinctOverJoinsTests(NativeSetOperationOperandTests.Fixture fixtu
             => w.Where(x => x.Region!.Name == "West").Join(o, x => x.Id, y => y.OwnerId, (x, y) => x).Distinct().Concat(w.Where(x => x.Id == 2)),
         ["paged before"] = (w, o)
             => w.OrderBy(x => x.Id).Take(3).Where(x => x.Region!.Name == "West").Join(o, x => x.Id, y => y.OwnerId, (x, y) => x).Distinct(),
+        ["collection and two references"] = (w, o)
+            => w.Where(x => x.Orders.Any()).Where(x => x.Region!.Name == "West").Join(o, x => x.Id, y => y.OwnerId, (x, y) => x).Distinct(),
         ["twice"] = (w, o)
             => w.Where(x => x.Region!.Name == "West").Join(o, x => x.Id, y => y.OwnerId, (x, y) => x).Distinct().OrderBy(x => x.Id).Take(1).Distinct()
     };
@@ -108,6 +110,28 @@ public class DistinctOverJoinsTests(NativeSetOperationOperandTests.Fixture fixtu
             => value is System.Collections.IEnumerable rows ? string.Join(" ", rows.Cast<object>()) : value!.ToString()!;
     }
 
+    // The array that Any reads is of the entity itself, like its fields.
+    [Fact]
+    public void After_a_collection_and_two_references()
+    {
+        using var db = fixture.CreateContext();
+        var owners = db.Owners.Where(w => w.Orders.Any());
+
+        Assert.Equal(
+            [1, 4],
+            owners.Where(w => w.Region!.Name == "West").Join(db.Regions, w => w.RegionId, r => r.Id, (w, r) => w).Distinct().ToList()
+                .Select(w => w.Id).Order());
+    }
+
+    [Fact]
+    public void After_a_join_that_has_no_lookup_it_is_refused()
+    {
+        using var db = fixture.CreateContext();
+
+        Assert.Throws<NativeTranslationNotSupportedException>(
+            () => db.Orders.Where(o => o.Owner!.Name == "Alice").Distinct().Join(db.Orders, o => o.Id + 1, x => x.Id, (o, x) => o).Distinct().ToList());
+    }
+
     [Fact]
     public void A_join_that_can_drop_rows_is_refused_after_it()
     {
@@ -128,6 +152,8 @@ public class DistinctOverJoinsTests(NativeSetOperationOperandTests.Fixture fixtu
             owner.Region ??= new() { Name = "" };
         }
 
-        return (owners, db.Orders.AsNoTracking().ToList());
+        var orders = db.Orders.AsNoTracking().ToList();
+        owners.ForEach(owner => owner.Orders = orders.Where(o => o.OwnerId == owner.Id).ToList());
+        return (owners, orders);
     }
 }

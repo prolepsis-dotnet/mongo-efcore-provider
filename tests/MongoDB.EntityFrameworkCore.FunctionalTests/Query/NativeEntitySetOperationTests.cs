@@ -314,13 +314,6 @@ public class NativeEntitySetOperationTests(NativeSetOperationOperandTests.Fixtur
         AssertPage([2, 3], page.OfType<Dog>().Concat(db.Animals.OfType<Dog>().Where(d => d.Id == 3)));
         AssertPage([2], db.Animals.Where(a => a.Kennel!.Name == "North").OrderBy(a => a.Id).Take(2).OfType<Dog>());
 
-        // The type of the joined animals, not of the rows' own documents.
-        var joined = db.Set<Kennel>().Join(db.Animals, k => k.Id, a => a.KennelId, (k, a) => a);
-        AssertPage([2, 3], joined.OfType<Dog>());
-        AssertPage([2], joined.OrderBy(a => a.Id).Take(2).OfType<Dog>());
-        AssertPage([2, 3], joined.Distinct().OfType<Dog>());
-        Assert.Equal(2, joined.OfType<Dog>().Count());
-
         static void AssertPage(int[] expected, IQueryable<Dog> dogs)
             => Assert.Equal(expected, dogs.ToList().Select(d => d.Id).Order());
     }

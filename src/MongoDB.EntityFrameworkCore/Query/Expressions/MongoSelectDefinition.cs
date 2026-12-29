@@ -275,11 +275,11 @@ internal sealed class MongoSelectDefinition
 
     /// <summary>
     /// Filters the rows after paging that was deferred past the joins (<see cref="PostLookupPagingOps"/>), or like <see cref="AddPredicateConjunct"/>
-    /// if there is none.
+    /// if there is none or if a grouping or a set operation of projections follows it.
     /// </summary>
     internal void AddPredicateAfterDeferredPaging(MongoExpression predicate)
     {
-        if (_postLookupPagingOps.Count > 0)
+        if (_postLookupPagingOps.Count > 0 && Grouping is null && (SetOperation is null || CombinesEntities))
             _postLookupPagingOps.Add(new MongoMatchOp(predicate));
         else
             AddPredicateConjunct(predicate);
@@ -323,6 +323,17 @@ internal sealed class MongoSelectDefinition
     internal void MovePagingPastRecordedJoins()
     {
         _postJoinOps.InsertRange(0, TakePagingAndWhatFollows(_pagingBeforeJoinsEnd));
+        MarkJoinInnerAccessConfirmed();
+    }
+
+    /// <summary>
+    /// Moves paging that was deferred past the joins so far, with what follows it, so that a join recorded next is placed after it
+    /// (<see cref="AppendJoin"/>).
+    /// </summary>
+    internal void MoveDeferredPagingAheadOfNextJoin()
+    {
+        _postJoinOps.AddRange(_postLookupPagingOps);
+        _postLookupPagingOps.Clear();
         MarkJoinInnerAccessConfirmed();
     }
 
