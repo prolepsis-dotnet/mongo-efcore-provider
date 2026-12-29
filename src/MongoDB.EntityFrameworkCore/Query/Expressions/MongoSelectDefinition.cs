@@ -882,15 +882,20 @@ internal sealed class MongoSelectDefinition
     /// <summary>
     /// The first operand of <see cref="SetOperations"/>, when they combine whole entities. The combined entities are then the rows that this select
     /// starts from, as those of a collection would be: <see cref="PipelineOps"/> is empty, and the joins of this query follow the combine. Null for
-    /// projected operands, where the first one is this select itself.
+    /// projected operands, where the first one is this select itself, unless its rows are entities that an earlier set operation combined: then this is the
+    /// query of that one (<see cref="MakeCombinedEntitiesTheSource"/>).
     /// </summary>
-    internal MongoQueryExpression? FirstOperand { get; init; }
+    internal MongoQueryExpression? FirstOperand { get; private set; }
+
+    /// <summary>Creates a select, over the entities that the set operations added to it combine with <paramref name="firstOperand"/>, if there is one.</summary>
+    internal MongoSelectDefinition(MongoQueryExpression? firstOperand = null)
+        => FirstOperand = firstOperand;
 
     /// <summary>
     /// Whether the rows are the entities that <see cref="SetOperations"/> combine. Not under <c>DriverLinq</c>, where a set operation of whole entities
     /// is only noted on the first operand: the driver makes the pipeline from the query as it was written, and needs the joins as written too.
     /// </summary>
-    internal bool CombinesEntities => FirstOperand is not null;
+    internal bool CombinesEntities => FirstOperand is not null && SetOperation is { OperandsProjected: false };
 
     // A set operation of whole entities under DriverLinq (see CombinesEntities): this select is its first operand, with no place for later lookups.
     private bool IsUncombinedSetOp => SetOperation is { OperandsProjected: false } && !CombinesEntities;
@@ -912,6 +917,23 @@ internal sealed class MongoSelectDefinition
         }
 
         _setOperations.Add(setOperation);
+    }
+
+    /// <summary>
+    /// Moves the set operation of whole entities that gives the rows, and the operators on them, to a query of its own, which <see cref="FirstOperand"/>
+    /// becomes. What is left is a projection, <c>Distinct</c> or grouping of those rows, as it would be over a collection, so it can be an operand:
+    /// <c>a.Concat(b).Select(o =&gt; o.Title).Union(..)</c>.
+    /// </summary>
+    internal void MakeCombinedEntitiesTheSource(IEntityType entityType)
+    {
+        var entities = new MongoSelectDefinition(FirstOperand) { IsSetOp = true };
+        entities._setOperations.AddRange(_setOperations);
+        entities._trailingOps.AddRange(_trailingOps);
+        _setOperations.Clear();
+        _trailingOps.Clear();
+        FirstOperand = new MongoQueryExpression(entityType, entities);
+        IsSetOp = false;
+        GroupsSetOperation = false;
     }
 
     /// <summary>A terminal set operation is attached; part of <see cref="HasTerminalOperator"/>.</summary>

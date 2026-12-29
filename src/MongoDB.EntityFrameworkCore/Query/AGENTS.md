@@ -611,6 +611,9 @@ Scope, joins, grouping:
     `HasTerminalOperatorOverEntities` where only a set operation of entities is allowed. A `SelectMany` after one is still refused.
   - An operand is lowered whole (`AppendEntityOperandStages`), and then what it joined is `$unset`: the combine compares whole documents.
   - Not an operand: a joined entity (`Select(o => o.Customer)`), which is not the row's document.
+  - A projection, projected `Distinct` or grouping of the combined entities can be a projected operand (`a.Concat(b).Select(..).Union(..)`):
+    `MakeCombinedEntitiesTheSource` moves the set operation of entities to a query of its own, in `FirstOperand`, and what is left is lowered like any other
+    projected operand, on either side. It runs only after every check has passed.
   - The driver-LINQ bridge sees only the lookups of the outermost query, so operands with joins have no fallback (`HasUnreadableSetOperands`; `HasNoFallback`
     in the `catch` filters).
   - Under explicit `DriverLinq` there is no new query (`CombinesEntities` is false): the set operation is only noted on source1, and the joins after it stay
