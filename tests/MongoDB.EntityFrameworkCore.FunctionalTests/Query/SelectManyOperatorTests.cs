@@ -696,7 +696,8 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
     public void Set_operation_reads_a_member_of_a_derived_element_as_null_where_it_is_not_there()
     {
         var options = new DbContextOptionsBuilder<HierarchyDb>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName);
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
+            .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
         new MongoDbContextOptionsBuilder(options).UseQueryProvider(MongoQueryProvider.NativeOnly);
         using var db = new HierarchyDb(options.Options, Guid.NewGuid().ToString("N")[..8]);
         db.AddRange(
