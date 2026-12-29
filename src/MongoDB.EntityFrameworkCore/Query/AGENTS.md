@@ -764,12 +764,12 @@ Rendering (null/missing/dialect semantics):
   groups, aggregates, set operations and bulk operations. In a final `Select` the client evaluates it, in the time zone of the computer.
 - **A date constructed from parts (`new DateTime(x.When.Year, x.When.Month, 1)`) is translated only as a group key** (`MongoConstructedDateExpression`, `$dateFromParts`).
   A final `Select` constructs it on the client, and a `Distinct` compares its parts.
-  - .NET throws for a date that doesn't exist, where the server carries it over into the next month, so every part must be known to be in range (`TryCreate`): a stored
-    number is refused.
-  - With a variable as a part (`new DateTime(year, x.When.Month, 1)`, `MayNotExist`) the server checks each date: if one of its parts isn't what it was made of, it was carried
-    over, and a `$toDate` of a message fails the query. A check on the client would also throw where .NET doesn't: if no row is grouped, or for day 31 where all rows are in January.
+  - .NET throws for a date that doesn't exist, where the server carries it over into the next month, so a date that isn't known to exist (`MayNotExist`) is
+    checked by the server: one with a variable (`new DateTime(year, x.When.Month, 1)`) or a stored number as a part, or with a day that some months don't have. If one of its parts
+    isn't what it was made of, it was carried over, and a `$toDate` of a message fails the query. A computation with a variable or a stored number is refused: it can overflow. A check on the client would also throw where .NET doesn't: if no row is grouped, or for day 31 where all rows are in January.
     - Refused if no part reads the row (`new DateTime(DateTime.UtcNow.Year, month, 1)`): the server evaluates such an expression, with the message, before it reads a row.
-    - Refused if the variable may be null (`(int)year` in a compiled query): the key would be null, which is read as `0001-01-01`.
+    - Refused if the variable may be null (`(int)year` in a compiled query): the key would be null, which is read as `0001-01-01`. A stored number that is null or missing fails the
+      query. One that is stored in another form (not `HasDefaultKeySerialization`) is refused.
   - It is a clock time of kind `Unspecified`. Every reference to it from a later stage is marked (`MongoDatePartExpression.ComputedTimeOf`): it is read back with that kind
     (`NativeDateTimeKindReadBack`), and compared with what a value shows, not with its instant (`TryTranslateConstructedDateComparison`). An unmarked reference
     would compare in local time, which no test shows on a computer in UTC.
