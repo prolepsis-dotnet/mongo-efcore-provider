@@ -71,6 +71,29 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
             => S(s.Others.Select(x => new { x.Id, N = new { V = x.Opt!.Value } }).Concat(s.Rows.Select(x => new { x.Id, N = new { V = x.Value } })));
     }
 
+    // A test that reads a member of a missing reference reads null, after a set operation as without one. In memory it throws, so the reference is tested there.
+    [Fact]
+    public void A_condition_reads_null_from_a_missing_reference()
+    {
+        using var db = fixture.CreateContext();
+        var others = db.Others.Select(x => new { x.Id, V = x.Value });
+        var expected = fixture.InMemory.Others.Select(x => new { x.Id, V = x.Value });
+        var rows = fixture.InMemory.Rows;
+
+        Assert.Equal(
+            S(rows.Select(x => new { x.Id, V = 0 }).Concat(expected).Where(x => x.V < 6)),
+            S(db.Rows.Select(x => new { x.Id, V = x.Ref!.Parent == null ? 0 : x.Ref.Parent.Num }).Concat(others).Where(x => x.V < 6)));
+        Assert.Equal(
+            S(rows.Select(x => new { x.Id, V = x.Ref != null && x.Ref.Opt != null ? x.Ref.Opt.Value : 0 }).Concat(expected).Where(x => x.V < 6)),
+            S(db.Rows.Select(x => new { x.Id, V = x.Ref!.Opt != null ? x.Ref.Opt.Value : 0 }).Concat(others).Where(x => x.V < 6)));
+        Assert.Equal(
+            S(rows.Select(x => new { x.Id, V = x.Ref != null && !x.Ref.Active ? x.Ref.Num : 0 }).Concat(expected).Where(x => x.V < 6)),
+            S(db.Rows.Select(x => new { x.Id, V = !x.Ref!.Active ? x.Ref.Num : 0 }).Concat(others).Where(x => x.V < 6)));
+        Assert.Equal(
+            S(rows.Select(x => new { x.Id, V = x.Ref == null ? 0 : x.Ref.Label!.Length }).Concat(expected).Where(x => x.V < 6)),
+            S(db.Rows.Select(x => new { x.Id, V = (x.Ref!.Label ?? "").Length }).Concat(others).Where(x => x.V < 6)));
+    }
+
     [Fact]
     public void A_filter_is_applied_after_the_combine_and_reads_the_alias()
     {
@@ -341,6 +364,10 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
         ["tested reference and its member"] = s => S(s.Rows.Select(x => new { x.Id, V = x.Ref != null && x.Ref.Num > 1 ? x.Ref.Num : 0 }).Concat(s.Others.Select(x => new { x.Id, V = x.Value })).Where(x => x.V < 6)),
         ["tested reference, computed, grouped"] = s => S(s.Rows.Select(x => new { x.Id, V = x.Ref == null ? x.Value : x.Ref.Num * 2 + x.Value }).Concat(s.Others.Select(x => new { x.Id, V = x.Value })).GroupBy(x => x.V).Select(g => new { g.Key, N = g.Count(), M = g.Max(x => x.V) })),
         ["tested reference, computed, summed"] = s => "" + s.Rows.Select(x => new { x.Id, V = x.Ref == null ? x.Value : x.Ref.Num * 2 + x.Value }).Concat(s.Others.Select(x => new { x.Id, V = x.Value })).Sum(x => x.V),
+        ["tested reference, its negated flag on a branch"] = s => S(s.Rows.Select(x => new { x.Id, V = x.Ref == null ? true : !x.Ref.Active }).Concat(s.Others.Select(x => new { x.Id, V = x.Value > 5 })).Where(x => x.V)),
+        ["negated own flag"] = s => S(s.Rows.Select(x => new { x.Id, V = !x.Flag }).Concat(s.Others.Select(x => new { x.Id, V = x.Value > 5 })).Where(x => x.V)),
+        ["test of a reference"] = s => S(s.Rows.Select(x => new { x.Id, V = x.Ref != null }).Concat(s.Others.Select(x => new { x.Id, V = x.Value > 5 })).Where(x => x.V)),
+        ["test of a reference, grouped"] = s => S(s.Rows.Select(x => new { x.Id, V = x.Ref == null }).Concat(s.Others.Select(x => new { x.Id, V = x.Value > 5 })).GroupBy(x => x.V).Select(g => new { g.Key, N = g.Count() })),
         ["tested reference, computed with"] = s => S(s.Rows.Select(x => new { x.Id, V = (x.Ref == null ? 0 : x.Ref.Num) + 1 }).Concat(s.Others.Select(x => new { x.Id, V = x.Value })).Where(x => x.V < 6)),
         ["tested reference, in the second operand"] = s => S(s.Others.Select(x => new { x.Id, V = x.Value }).Concat(s.Rows.Select(x => new { x.Id, V = x.Ref == null ? 0 : x.Ref.Num })).Where(x => x.V < 6)),
         ["tested reference, in both operands"] = s => S(s.Rows.Select(x => new { x.Id, V = x.Ref == null ? 0 : x.Ref.Num }).Concat(s.Rows.Select(x => new { x.Id, V = x.Ref == null ? 0 : x.Ref.Num })).Where(x => x.V < 6)),
@@ -660,6 +687,16 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
         // The key can name a document that is not there.
         ["reference whose key is tested"] = s => S(s.Rows.Select(x => new { x.Id, V = x.RefId == null ? 0 : x.Ref!.Num }).Concat(s.Others.Select(x => new { x.Id, V = x.Value })).Where(x => x.V < 6)),
         ["reference read where another one is tested"] = s => S(s.Rows.Select(x => new { x.Id, V = x.Ref == null ? 0 : x.Second!.Num }).Concat(s.Others.Select(x => new { x.Id, V = x.Value })).Where(x => x.V < 6)),
+        ["negated flag of a missing reference"] = s => S(s.Rows.Select(x => new { x.Id, V = !x.Ref!.Active }).Concat(s.Others.Select(x => new { x.Id, V = x.Value > 5 })).Where(x => x.V)),
+        ["negated flag of a missing reference, in the second operand"] = s => S(s.Others.Select(x => new { x.Id, V = x.Value > 5 }).Concat(s.Rows.Select(x => new { x.Id, V = !x.Ref!.Active })).Where(x => x.V)),
+        ["negated flag of a missing reference, counted"] = s => "" + s.Rows.Select(x => new { x.Id, V = !x.Ref!.Active }).Concat(s.Others.Select(x => new { x.Id, V = x.Value > 5 })).Count(x => x.V),
+        ["negated flag of a missing reference, grouped"] = s => S(s.Rows.Select(x => new { x.Id, V = !x.Ref!.Active }).Concat(s.Others.Select(x => new { x.Id, V = x.Value > 5 })).GroupBy(x => x.V).Select(g => new { g.Key, N = g.Count() })),
+        ["negated flag of a missing reference, on one branch"] = s => S(s.Rows.Select(x => new { x.Id, V = x.Id > 1 ? !x.Ref!.Active : false }).Concat(s.Others.Select(x => new { x.Id, V = x.Value > 5 })).Where(x => x.V)),
+#pragma warning disable CS0472 // Always true, which is the point.
+        ["reference whose test is compared with null"] = s => S(s.Rows.Select(x => new { x.Id, V = ((bool?)(x.Ref == null)) != null ? x.Ref!.Num : 0 }).Concat(s.Others.Select(x => new { x.Id, V = x.Value })).Where(x => x.V < 6)),
+#pragma warning restore CS0472
+        // Its value has a branch for null (MissingBoolNegation), which is not known never to be taken. `x.Ref == null ? false : !x.Ref.Active` is translated.
+        ["tested reference and its negated flag"] = s => S(s.Rows.Select(x => new { x.Id, V = x.Ref != null && !x.Ref.Active }).Concat(s.Others.Select(x => new { x.Id, V = x.Value > 5 })).Where(x => !x.V)),
         ["reference of a tested reference"] = s => S(s.Rows.Select(x => new { x.Id, V = x.Ref == null ? 0 : x.Ref.Parent!.Num }).Concat(s.Others.Select(x => new { x.Id, V = x.Value })).Where(x => x.V < 6)),
         ["computed value of a missing reference"] = s => S(s.Rows.Select(x => new { V = x.Ref!.Num * 2 })
             .Concat(s.Others.Select(x => new { V = x.Value })).Where(x => x.V > 5)),
@@ -785,6 +822,8 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
         public int Id { get; set; }
         public int Num { get; set; }
         public string? Label { get; set; }
+        public bool Active { get; set; }
+        public int? Opt { get; set; }
         public Ref? Parent { get; set; }
     }
 
@@ -810,6 +849,8 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
         public Ref? Second { get; set; }
         public Owned? Own { get; set; }
         public string Code { get; set; } = "";
+        public bool Flag { get; set; }
+        public bool? OptFlag { get; set; }
         public UE U { get; set; } = UE.Big;
     }
 
@@ -878,11 +919,11 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
         {
             await base.InitializeAsync();
 
-            var reference = new Ref { Id = 1, Num = 10, Label = "x" };
+            var reference = new Ref { Id = 1, Num = 10, Label = "x", Active = true, Opt = 4 };
             var second = new Ref { Id = 2, Num = 3, Label = "y" };
             List<Row> rows =
             [
-                new() { Id = 1, Name = "a", Value = 1, Opt = 1, Text = Kind.High, Kind = Kind.High, G = Guid1, When = Date, Price = 1.5m, Ref = reference, Second = second, Code = "abc" },
+                new() { Id = 1, Name = "a", Value = 1, Opt = 1, Text = Kind.High, Kind = Kind.High, G = Guid1, When = Date, Price = 1.5m, Ref = reference, Second = second, Code = "abc", Flag = true, OptFlag = true },
                 new() { Id = 2, Value = 2, When = Date.AddDays(1), Price = 2.5m, Own = new() { Num = 4 }, Second = second, Code = "b" },
                 new() { Id = 3, Name = "c", Value = 3, Opt = 7, When = Date, Price = 0.5m, Ref = reference },
                 new() { Id = 4, Name = "a", Value = 1, Opt = 1, When = Date }

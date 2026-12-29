@@ -1491,7 +1491,9 @@ internal static partial class MongoAggregationExpressionRenderer
         {
             MongoBinaryExpression { Operator: MongoBinaryOperator.Equal or MongoBinaryOperator.NotEqual } comparison
                 when (comparison.Operator == MongoBinaryOperator.NotEqual) == outcome
+                     // That a null check has an answer says nothing about what it checks.
                      && NullComparedOperand(comparison) is { } operand
+                         and not (MongoLookupNullCheckExpression or MongoElementNullCheckExpression)
                 => [operand],
             MongoBinaryExpression { Operator: MongoBinaryOperator.OrElse } orElse when !outcome
                 => ProvenNonNullWhen(orElse.Left, false).Concat(ProvenNonNullWhen(orElse.Right, false)),

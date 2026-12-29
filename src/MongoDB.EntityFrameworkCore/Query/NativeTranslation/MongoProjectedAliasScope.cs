@@ -339,8 +339,14 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
                        conditional.IfFalse, operand,
                        [.. nonNull, .. MongoAggregationExpressionRenderer.ProvenNonNullWhen(conditional.Test, false)]),
             MongoSizeExpression or MongoFilteredSizeExpression => true,
+            // `!x.Ref!.Active` is no test: it has the flag's value, if there is one.
+            MongoUnaryExpression
+                {
+                    Operator: MongoUnaryOperator.Not,
+                    Operand: MongoFieldExpression or MongoOuterFieldExpression or MongoElementRefExpression
+                } negatedValue => Recurse(negatedValue.Operand),
             // A test answers true or false.
-            MongoBinaryExpression or MongoUnaryExpression { Operator: MongoUnaryOperator.Not } or MongoRegexExpression or MongoInExpression
+            MongoLookupNullCheckExpression or MongoBinaryExpression or MongoUnaryExpression { Operator: MongoUnaryOperator.Not } or MongoRegexExpression or MongoInExpression
                 or MongoQuantifierExpression or MongoFieldPresenceExpression => true,
             _ => false
         };
