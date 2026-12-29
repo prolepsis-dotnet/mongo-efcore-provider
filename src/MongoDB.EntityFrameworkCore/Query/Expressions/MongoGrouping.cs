@@ -32,6 +32,13 @@ internal sealed class MongoGrouping(
     public IReadOnlyList<MongoGroupAccumulator> Accumulators { get; } = accumulators;
 
     public bool IsCompositeKey => Key.Count != 1 || Key[0].Name != null;
+
+    /// <summary>
+    /// Whether the rows of a <c>Distinct</c> are objects that a constructor makes from the key (<c>Select(o => new Row(o.Name)).Distinct()</c>). What the
+    /// constructor does with its argument isn't known, so an operator can't read a member of the row, or the row itself, as the key: a member
+    /// <c>Name</c> may hold something else than the field <c>Name</c> (#400). A tuple holds its arguments, so it doesn't count.
+    /// </summary>
+    public bool HasConstructedRows { get; init; }
 }
 
 /// <summary>One part of a grouping key. <paramref name="Name"/> is null for a scalar (single-part) key.</summary>
