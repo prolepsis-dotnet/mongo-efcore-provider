@@ -63,7 +63,6 @@ public class MongoConstructedDateExpressionTests
     public void Refuses_the_parts_of_a_date_that_may_not_exist()
     {
         var (year, month, day) = (Part(MongoDatePart.Year), Part(MongoDatePart.Month), Part(MongoDatePart.Day));
-        var captured = new MongoParameterExpression("p", forSerialization: null, valueType: typeof(int));
 
         Assert.False(Exists(year, month, Constant(29)));
         Assert.False(Exists(year, Constant(2), Constant(29)));
@@ -74,8 +73,6 @@ public class MongoConstructedDateExpressionTests
         Assert.False(Exists(year, Constant(2), day));
         Assert.False(Exists(year, Part(MongoDatePart.Month, Other), day));
         Assert.False(Exists(Part(MongoDatePart.Year, Other), month, day));
-        Assert.False(Exists(year, captured, Constant(1)));
-        Assert.False(Exists(captured, month, Constant(1)));
         Assert.False(Exists(year, new MongoElementRefExpression("Rank", typeof(int)), Constant(1)));
         Assert.False(Exists(Compute(MongoBinaryOperator.Add, year, 1), month, Constant(1)));
         Assert.False(Exists(year, Compute(MongoBinaryOperator.Subtract, month, 1), Constant(1)));
@@ -83,6 +80,38 @@ public class MongoConstructedDateExpressionTests
         // Int32 overflow gives another number in .NET.
         Assert.False(
             Exists(Compute(MongoBinaryOperator.IntegerDivide, Compute(MongoBinaryOperator.Multiply, year, 2_000_000), 2_000_000), Constant(1), Constant(1)));
+    }
+
+    [Fact]
+    public void Lets_the_server_check_a_date_with_a_variable()
+    {
+        var (year, month, day) = (Part(MongoDatePart.Year), Part(MongoDatePart.Month), Part(MongoDatePart.Day));
+        var variable = new MongoParameterExpression("p", forSerialization: null, valueType: typeof(int));
+
+        AssertChecked(variable, month, Constant(1));
+        AssertChecked(year, variable, Constant(31));
+        AssertChecked(year, month, variable);
+        AssertChecked(variable, month, day);
+        AssertChecked(year, month, day, variable, Constant(0), Constant(0));
+
+        Assert.False(Exists(variable, month, Constant(0)));
+        Assert.False(Exists(variable, Constant(13), Constant(1)));
+        Assert.False(Exists(variable, new MongoElementRefExpression("Rank", typeof(int)), Constant(1)));
+        Assert.False(Exists(year, Compute(MongoBinaryOperator.Add, variable, 1), Constant(1)));
+        Assert.False(Exists(Constant(2024), variable, Constant(1)));
+        Assert.False(Exists(variable, variable, variable));
+        Assert.False(Exists(new MongoParameterExpression("p", forSerialization: null, valueType: typeof(int?)), month, Constant(1)));
+        Assert.False(Exists(new MongoParameterExpression("p", forSerialization: null), month, Constant(1)));
+
+        Assert.True(MongoConstructedDateExpression.TryCreate([year, month, day], out var known));
+        Assert.False(known.MayNotExist);
+
+        static void AssertChecked(params MongoExpression[] parts)
+        {
+            Assert.True(MongoConstructedDateExpression.TryCreate(parts, out var date));
+            Assert.True(date.MayNotExist);
+            Assert.Contains("There is no such date: ", MongoAggregationExpressionRenderer.Render(date, new PlaceholderTable()).ToString());
+        }
     }
 
     [Fact]

@@ -46,15 +46,21 @@ internal sealed class MongoConstructedDateExpression : MongoExpression
         => typeof(DateTime);
 
     /// <summary>
-    /// Creates the expression if <paramref name="parts"/> always are those of a date that exists. For any others .NET throws, where <c>$dateFromParts</c>
-    /// carries over into the next month or year.
+    /// Whether a part is a value that is only known when the query runs, so that the date may not exist. The server then has to check it for each row, and fail if it doesn't.
+    /// </summary>
+    public bool MayNotExist
+        => Parts.Any(IsVariable);
+
+    /// <summary>
+    /// Creates the expression if <paramref name="parts"/> always are those of a date that exists, or if one of them is a variable (<see cref="MayNotExist"/>).
+    /// For a date that doesn't exist .NET throws, where <c>$dateFromParts</c> carries over into the next month or year.
     /// </summary>
     internal static bool TryCreate(IReadOnlyList<MongoExpression> parts, [NotNullWhen(true)] out MongoConstructedDateExpression? result)
     {
         result = parts.Count is 3 or 6 or 7
                  && IsWithin(parts[0], 1, 9999)
                  && IsWithin(parts[1], 1, 12)
-                 && IsDayOfMonth(parts[2], parts[0], parts[1])
+                 && (parts.Any(IsVariable) ? IsWithin(parts[2], 1, 31) && parts.Any(ReadsRow) : IsDayOfMonth(parts[2], parts[0], parts[1]))
                  && (parts.Count == 3 || IsWithin(parts[3], 0, 23) && IsWithin(parts[4], 0, 59) && IsWithin(parts[5], 0, 59))
                  && (parts.Count < 7 || IsWithin(parts[6], 0, 999))
             ? new MongoConstructedDateExpression(parts)
@@ -121,8 +127,16 @@ internal sealed class MongoConstructedDateExpression : MongoExpression
                _ => MongoAggregationExpressionRenderer.IsSameStoredValue(a, b)
            };
 
+    // Not a computation with one, which can overflow, and not one that may be null: the server would answer null, where .NET throws.
+    private static bool IsVariable(MongoExpression part)
+        => part is MongoParameterExpression { ValueType: { IsValueType: true } type } && Nullable.GetUnderlyingType(type) is null;
+
+    // The server evaluates an expression that doesn't, also one of the clock, before it reads a row, and so would fail whether the date exists or not.
+    private static bool ReadsRow(MongoExpression part)
+        => part is MongoFieldExpression or MongoOuterFieldExpression or MongoElementRefExpression || part.Children.Any(ReadsRow);
+
     private static bool IsWithin(MongoExpression part, long least, long greatest)
-        => RangeOf(part) is var (min, max) && min >= least && max <= greatest;
+        => IsVariable(part) || RangeOf(part) is var (min, max) && min >= least && max <= greatest;
 
     // The values that an integer can have, if that is known: `(x.When.Month - 1) / 3 * 3 + 1` is 1 to 10. Not if it can overflow, which .NET answers with
     // another number.
