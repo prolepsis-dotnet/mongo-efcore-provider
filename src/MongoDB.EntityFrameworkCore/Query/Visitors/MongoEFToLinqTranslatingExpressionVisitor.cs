@@ -1623,6 +1623,9 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
         if (NeverTrueForNull(visited) is { } neverTrue)
             return neverTrue;
 
+        if (visited is BinaryExpression { NodeType: ExpressionType.Equal or ExpressionType.NotEqual } equality)
+            return CompareWholeArrayWithNull(equality);
+
         // A relational comparison of a nullable aggregate over a referenced collection (`c.Orders.Max(o => (int?)o.Total) < 650`): the
         // aggregation dialect orders null below every number, so the empty group would match where C# answers false.
         if (node.NodeType is ExpressionType.LessThan or ExpressionType.LessThanOrEqual or ExpressionType.GreaterThan
@@ -1666,10 +1669,30 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
         return value.RemoveConvert() is ConstantExpression
             ? Expression.Constant(false)
             : Expression.AndAlso(Expression.Equal(value, nullValue), Expression.NotEqual(value, nullValue));
-
-        static bool IsNullConstant(Expression operand)
-            => operand.RemoveConvert() is ConstantExpression { Value: null };
     }
+
+    private static bool IsNullConstant(Expression operand)
+        => operand.RemoveConvert() is ConstantExpression { Value: null };
+
+    // `x.Tags == null`: the driver writes `{ Tags: null }`, which also matches an array that has a null item (#302). The coalesce makes it a computed
+    // value, which is compared in the aggregation dialect. An array is only equal to an array there, but a missing one isn't null.
+    private static Expression CompareWholeArrayWithNull(BinaryExpression equality)
+    {
+        var value = (IsNullConstant(equality.Right) ? equality.Left : IsNullConstant(equality.Left) ? equality.Right : null)?.RemoveConvert();
+        if (value is not (MemberExpression or MethodCallExpression)
+            || !NativeTranslation.MongoQueryLanguageRenderer.HasNullableItems(value.Type))
+        {
+            return equality;
+        }
+
+        var nullValue = Expression.Constant(null, value.Type);
+        var isNull = Expression.OrElse(
+            Expression.Call(IsMissingMethod.MakeGenericMethod(value.Type), value),
+            Expression.Equal(Expression.Coalesce(value, nullValue), nullValue));
+        return equality.NodeType is ExpressionType.Equal ? isNull : Expression.Not(isNull);
+    }
+
+    private static readonly MethodInfo IsMissingMethod = typeof(Mql).GetMethod(nameof(Mql.IsMissing))!;
 
     // DateTimeOffset.DateTime/.Date are rewritten to a UTC-labelled wall-clock value (UTC field + stored offset).
     private static bool IsDateTimeOffsetWallClockMember(Expression expression)

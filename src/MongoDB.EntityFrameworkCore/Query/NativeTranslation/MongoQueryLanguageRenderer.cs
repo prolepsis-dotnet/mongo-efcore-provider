@@ -112,9 +112,25 @@ internal sealed partial class MongoQueryLanguageRenderer
 
     // Bare field on the left, constant/parameter on the right; anything else goes to $expr. Shared with
     // MongoExpressionNegator, which must decline any comparison this rejects.
+    // An array that may hold null has no operator that is right for a parameter, which may be null too: see NullArrayOperators.
     internal static bool IsQueryNativeComparison(MongoBinaryExpression b)
         => b.Left is MongoFieldExpression or MongoDictionaryEntryExpression
-           && b.Right is MongoConstantExpression or MongoParameterExpression;
+           && b.Right is MongoConstantExpression or MongoParameterExpression
+           && !(b.Right is MongoParameterExpression && HasNullableItems(b.Left.Type));
+
+    /// <summary>Whether a value of the type is an array that may have a null item. Neither a string nor a <c>byte[]</c> is one.</summary>
+    internal static bool HasNullableItems(Type type)
+        => type.TryGetEnumerableElementType() is { } itemType && itemType.IsNullableType();
+
+    /// <summary>
+    /// The operators for an array that is, or isn't, null. <c>{ Tags: null }</c> also matches an array that has a null item (#302), but
+    /// <c>$type: "array"</c> only the array itself. The two are exact complements, whatever is stored.
+    /// </summary>
+    private static BsonDocument NullArrayOperators(MongoBinaryOperator comparison)
+    {
+        var isNull = new BsonDocument { { "$eq", BsonNull.Value }, { "$not", new BsonDocument("$type", "array") } };
+        return comparison is MongoBinaryOperator.Equal ? isNull : new BsonDocument("$not", isNull);
+    }
 
     private BsonDocument RenderAsExpr(MongoExpression node, PlaceholderTable placeholders)
         => new BsonDocument("$expr", MongoAggregationExpressionRenderer.Render(node, placeholders));
@@ -130,6 +146,8 @@ internal sealed partial class MongoQueryLanguageRenderer
                 $"Expected MongoFieldExpression on the left side of a comparison; got '{binary.Left.GetType().Name}'.")
         };
         var value = MongoValueRenderer.RenderValue(binary.Right, placeholders);
+        if (value.IsBsonNull && binary.Operator is (MongoBinaryOperator.Equal or MongoBinaryOperator.NotEqual) && HasNullableItems(binary.Left.Type))
+            return new BsonDocument(elementName, NullArrayOperators(binary.Operator));
 
         var op = binary.Operator switch
         {
