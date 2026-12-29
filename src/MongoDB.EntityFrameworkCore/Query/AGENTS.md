@@ -590,6 +590,12 @@ Scope, joins, grouping:
   accumulator can give (`g.Select(..).ToList()`, `g.OrderBy(..).Take(2)`, `g.OrderBy(..).Select(..).First()`) reads the pushed elements as an array.
   Of a joined row the documents that the lambdas read are pushed, and each lambda reads them by their scopes (`MongoArrayElementInfo.RowScopes`). A
   document that a left join can leave out declines, and so does a whole row.
+- **A key, an aggregate or a condition can read a related collection** (`GroupBy(c => c.Orders.Count())`, `g.Sum(c => c.Orders.Sum(..))`). The ordinary translator
+  has the first try; then `NativeReferencedCollectionBinder.TryTranslateGrouped` resolves the collection to its `$lookup`, which runs ahead of the `$group`. The lookups wait in
+  `MongoSelectDefinition.PendingGroupLookups` until the grouping is bound (`ConfirmGroupByJoinScope`), and those of a value that declines are taken back.
+  - Only where the elements are documents of the root: not over a join, a `SelectMany` or an earlier stage. A list that reads the pushed elements (`g.OrderBy(..).Select(c => c.Orders.Count())`) declines.
+  - The largest value of no related documents is null. As a key it is read strictly; an aggregate over the elements skips it, and throws if the group has nothing else.
+- **`Any(pred)` over a related collection inside a computed value is a count** (`MongoExpressionTranslator.ComputesValue`), also below `!` and `&&`: `$elemMatch` exists only in a filter.
 - **A list of the group's whole elements** (`g.ToList()`, `g.OrderBy(..).Skip(1).Take(2)`) is shaped as entities (`TryBindGroupEntityList`), tracked
   as the query tracks. Only as a member of the result (a nested construction is read by its class map), and only over rows that are the collection's
   own documents (no join, set operation, unwind or earlier stage): that is what lets a `Distinct` over them be left out. An `Include` of another

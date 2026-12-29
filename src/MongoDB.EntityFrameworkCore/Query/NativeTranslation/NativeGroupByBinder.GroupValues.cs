@@ -141,6 +141,8 @@ internal static partial class NativeGroupByBinder
             MongoFieldExpression field => field.Property,
             MongoOuterFieldExpression outer => outer.Property,
             MongoElementRefExpression element => element.ValueProperty,
+            // The largest or smallest value of a related collection.
+            MongoArrayReduceExpression reduction => reduction.Element?.Property,
             _ => null
         };
 

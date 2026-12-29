@@ -118,7 +118,7 @@ internal static class NativeProjectionBinder
         {
             _mongoQ = mongoQ;
             _selector = selector;
-            _translator = new MongoExpressionTranslator(mongoQ.CollectionExpression.EntityType, selector.Parameters[0]);
+            _translator = new MongoExpressionTranslator(mongoQ.CollectionExpression.EntityType, selector.Parameters[0]) { ComputesValue = true };
             // A correlated subquery over another collection (`c.Orders.Any(...)`) resolves to its staged `$lookup` array, so the arms serving owned collections serve it too.
             _translator.ReferencedCollectionResolver = source => ResolveReferencedCollection(
                 mongoQ, selector.Parameters[0], source, _staged);

@@ -48,15 +48,19 @@ internal sealed class MongoGroupElementTranslator
     // The query, if the elements are the rows of a join or a SelectMany.
     private readonly MongoQueryExpression? _joinedRows;
 
+    // The query, if the elements are documents of its root, whose related collections can be read (`g.Sum(c => c.Orders.Count())`).
+    private readonly MongoQueryExpression? _referencedRows;
+
     internal MongoGroupElementTranslator(
         IEntityType rootEntityType, MongoJoinScope? joinScope, IReadOnlyList<MongoSelectDefinition> priorRows, bool elementIsInnerEntity = false,
-        MongoQueryExpression? joinedRows = null)
+        MongoQueryExpression? joinedRows = null, MongoQueryExpression? referencedRows = null)
     {
         _elementIsInnerEntity = elementIsInnerEntity;
         _joinedRows = joinScope is null || priorRows.Count > 0 || elementIsInnerEntity ? null : joinedRows;
         _rootTranslator = new MongoExpressionTranslator(rootEntityType);
         RootClrType = priorRows is [] or [{ GroupsToWholeDocument: true }] ? rootEntityType.ClrType : null;
         ElementEntityType = joinScope == null && priorRows.Count == 0 ? rootEntityType : null;
+        _referencedRows = ElementEntityType is not null && referencedRows is { Select.PendingGroupLookups: not null } ? referencedRows : null;
 
         // A GroupBy over a prior finalized grouping reads the rows that stage gives, not the entity: the key parts of a projected Distinct, or the members of a
         // grouped Select or of a set operation, which can come from any operand (TryTranslateCore sets that scope for each lambda). A group of whole documents gives
@@ -313,9 +317,10 @@ internal sealed class MongoGroupElementTranslator
 
         if (_joinScope == null)
         {
-            return valueMode
-                ? _rootTranslator.TryTranslateValue(body, out result)
-                : _rootTranslator.TryTranslate(body, out result);
+            return (valueMode
+                       ? _rootTranslator.TryTranslateValue(body, out result)
+                       : _rootTranslator.TryTranslate(body, out result))
+                   || TryTranslateOverReferencedCollections(body, valueMode, out result);
         }
 
         body = OverJoinedRow(body);
@@ -336,6 +341,15 @@ internal sealed class MongoGroupElementTranslator
         result = null;
         return TryRewriteRow(body, out var row)
                && (valueMode ? row.TryTranslateValue(out result) : row.Translator.TryTranslate(row.Body, out result));
+    }
+
+    private bool TryTranslateOverReferencedCollections(Expression body, bool valueMode, [NotNullWhen(true)] out MongoExpression? result)
+    {
+        result = null;
+        return _referencedRows is { Select.PendingGroupLookups: { } lookups }
+               && FreeParameters.Of(body).Where(p => !NativeQueryParameter.TryGetQueryParameterName(p, out _)).ToList() is [var element]
+               && element.Type == RootClrType
+               && NativeReferencedCollectionBinder.TryTranslateGrouped(_referencedRows, element, body, valueMode, lookups, out result);
     }
 
     /// <summary>The documents of a grouped row of a join or a <c>SelectMany</c>, for <see cref="TryRewriteRow"/>.</summary>
