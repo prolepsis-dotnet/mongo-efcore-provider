@@ -840,11 +840,11 @@ internal sealed class MongoSelectDefinition
     /// </summary>
     internal MongoVectorSearch? VectorSearch { get; set; }
 
-    // In LINQ source order. More than one entry for a left-nested chain (A.Concat(B).Concat(C)); the lowerer emits one
-    // $unionWith per entry.
+    // In LINQ source order. More than one entry for a left-nested chain of projected operands (A.Concat(B).Concat(C)); the lowerer emits one
+    // $unionWith per entry. Over whole entities each link has a query of its own (FirstOperand).
     private readonly List<MongoSetOperation> _setOperations = [];
 
-    /// <summary>The terminal set operations, in LINQ source order; see <c>IsChainableSetOpSelect</c> for what may chain.</summary>
+    /// <summary>The terminal set operations, in LINQ source order; see <c>IsProjectedOperandSelect</c> and <c>IsEntityOperand</c> for what may chain.</summary>
     internal IReadOnlyList<MongoSetOperation> SetOperations => _setOperations;
 
     /// <summary>

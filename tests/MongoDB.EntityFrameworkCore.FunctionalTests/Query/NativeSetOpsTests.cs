@@ -1815,7 +1815,7 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
         var logs = new List<string>();
         using var db = MakeWithLogs(collection, MongoQueryProvider.NativeOnly, logs);
 
-        // Three levels: the recursion has no depth limit (IsWholeEntitySetOpOperandSelect / AppendSetOpOperandStages).
+        // Three levels: the recursion has no depth limit (IsEntityOperand / AppendSetOpOperandStages).
         var result = db.Entities.Where(i => i.Value == 1)
             .Concat(db.Entities.Where(i => i.Value == 2)
                 .Concat(db.Entities.Where(i => i.Value == 3)
