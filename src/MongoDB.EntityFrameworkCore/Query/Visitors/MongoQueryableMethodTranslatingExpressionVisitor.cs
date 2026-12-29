@@ -1108,6 +1108,15 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
 
             return BindBareJoinScopeLeaf();
         }
+        // `Join(..).Join(.., (a, m) => m).Take(3)`: the joined entity, which no arm above could bind.
+        else if (mongoQueryExpression.Joins.Count > 0
+                 && mongoQueryExpression.Select.UnwindSources.Count == 0
+                 && IsTransparentIdentifierMemberAccessSelector(selector)
+                 && IsInnerLeaf(selector))
+        {
+            mongoQueryExpression.Select.HasUnboundJoinInnerEntityLeaf = true;
+            mongoQueryExpression.Select.MarkNotNativelyRepresentable(QueryRefusal.Selector("Select", selector));
+        }
         else if (!IsTransparentIdentifierSelector(selector) && !IsSingleLevelCollectionIncludeSelector(selector)
                  && !IsTransparentIdentifierMemberAccessSelector(selector)
                  && !IsUnwoundDocumentSelector(mongoQueryExpression.Select, selector)
@@ -1906,7 +1915,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
 
                 // `Join(..).Select(x => x.Inner).OfType<Dog>()`: the type is that of the joined document, and what follows would read the row's own one, as it
                 // does through the driver. So there is no fallback either.
-                if (mongoQueryExpression.Select.HasBareJoinInnerEntityLeaf
+                if (mongoQueryExpression.Select is { HasBareJoinInnerEntityLeaf: true } or { HasUnboundJoinInnerEntityLeaf: true }
                     && ((MongoQueryCompilationContext)QueryCompilationContext).QueryProvider != Infrastructure.MongoQueryProvider.DriverLinq)
                 {
                     AddTranslationErrorDetails(

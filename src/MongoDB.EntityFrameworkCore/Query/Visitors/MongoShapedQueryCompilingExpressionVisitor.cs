@@ -232,8 +232,6 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
                     $"{mongoQueryExpression.Select.DeclineReason} "
                     + (mongoQueryExpression.Select.HasUnreadableSetOperands
                         ? "The query has a set operation with an operand that joins another collection or reads one of a reference"
-                        : mongoQueryExpression.Select.HasJoinAfterSelectedEntity
-                        ? "The query joins from, or reads a reference of, an entity that was selected from an earlier join"
                         : "The query has a 'Distinct' over whole owned objects")
                     + ", for which there is no driver-LINQ fallback.");
             }

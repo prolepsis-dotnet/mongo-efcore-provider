@@ -1215,6 +1215,12 @@ internal sealed class MongoSelectDefinition
     internal void MarkBareJoinInnerEntityLeaf() => _hasBareJoinInnerEntityLeaf = true;
 
     /// <summary>
+    /// A bare <c>Select(ti =&gt; ti.Inner)</c> that no arm could bind. Nothing in the native query says that the rows are the joined entity, so
+    /// what follows would read the root.
+    /// </summary>
+    internal bool HasUnboundJoinInnerEntityLeaf { get; set; }
+
+    /// <summary>
     /// The join <c>$lookup</c> and side selected by a bare whole-entity leaf (<c>Select(ti =&gt; ti.Outer)</c>/<c>.Inner</c>), the last join's for the
     /// root of a chain.
     /// The row is still the flattened join document, so a following <c>Distinct()</c> must compare only the selected
@@ -1338,12 +1344,12 @@ internal sealed class MongoSelectDefinition
 
     /// <summary>
     /// A join starts from an entity that a <c>Select</c> took out of an earlier join (<c>Join(..).OfType&lt;Dog&gt;().Select(d =&gt; d.Kennel.Name)</c>).
-    /// The driver-LINQ bridge reads the key of the second join from the wrong place and loses every row (#467), so there is no fallback.
+    /// Its rows show that entity and the later joins only.
     /// </summary>
     internal bool HasJoinAfterSelectedEntity { get; set; }
 
     /// <summary>Whether the driver-LINQ fallback can't answer this query, so what the native pipeline can't do is refused.</summary>
-    internal bool HasNoFallback => HasDistinctOfOwnedValues || HasUnreadableSetOperands || HasJoinAfterSelectedEntity;
+    internal bool HasNoFallback => HasDistinctOfOwnedValues || HasUnreadableSetOperands;
 
     /// <summary>The driver-LINQ fallback is known to return wrong rows; the gate hard-declines.</summary>
     internal bool IsFallbackWrongData

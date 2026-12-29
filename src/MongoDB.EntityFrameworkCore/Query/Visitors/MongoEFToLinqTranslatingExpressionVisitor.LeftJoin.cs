@@ -569,6 +569,31 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
         }
     }
 
+    // `Join(..).OfType<Dog>().Select(d => d.Kennel.Name)`, where the driver renders the joins itself: after the OfType it no longer knows that it
+    // wrapped the entity in `_v`, reads the key of the next join beside it, and finds no rows (#467).
+    private static void GuardAgainstOfTypeBetweenJoins(Expression query)
+    {
+        var joinSeen = false;
+        var ofTypeSeen = false;
+        for (var node = query; node is MethodCallExpression { Arguments.Count: > 0 } call; node = call.Arguments[0])
+        {
+            if (IsJoinMethod(call))
+            {
+                if (ofTypeSeen)
+                {
+                    throw QueryRefusal.Explicit(
+                        query, "The query reads a reference of, or joins from, an entity that 'OfType' narrowed after an earlier join.");
+                }
+
+                joinSeen = true;
+            }
+            else if (joinSeen && call.Method.DeclaringType == typeof(Queryable) && call.Method.Name == nameof(Queryable.OfType))
+            {
+                ofTypeSeen = true;
+            }
+        }
+    }
+
     private static Exception DiscardsInnerFilter(string innerType)
         => new NativeTranslation.NativeTranslationNotSupportedException(
             $"The join onto '{innerType}' filters its inner side, which the "
