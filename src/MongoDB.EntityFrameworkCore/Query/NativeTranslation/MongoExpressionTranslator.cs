@@ -44,8 +44,8 @@ internal sealed partial class MongoExpressionTranslator
     // complex collection's element scope) the element's complex type. Arms that need an entity (primary key, hierarchy,
     // `$$ROOT`) read it through IsSelfParamTheEntity / ScopeEntityType, which a complex element scope never satisfies.
     private readonly ITypeBase _scopeType;
-    private readonly ParameterExpression? _outerParam;
-    private readonly IEntityType? _outerEntityType;
+    // The documents that enclose what is translated, which are read from the root of the row: one, or those of a joined row.
+    private readonly IReadOnlyList<JoinedScope>? _outerScopes;
     private readonly string? _innerPrefix;
 
     /// <summary>
@@ -73,12 +73,20 @@ internal sealed partial class MongoExpressionTranslator
     // leading-dot path ("$$e..x") that MongoDB rejects.
     public MongoExpressionTranslator(
         ITypeBase innerEntityType, ParameterExpression outerParam, IEntityType outerEntityType, string? innerPrefix)
+        : this(innerEntityType, [new JoinedScope(outerParam, outerEntityType, Path: null, MayBeMissing: false)])
     {
-        _scopeType = innerEntityType;
-        _outerParam = outerParam;
-        _outerEntityType = outerEntityType;
         _innerPrefix = innerPrefix;
     }
+
+    // The same for an element of an array, which can also be of a joined row.
+    private MongoExpressionTranslator(ITypeBase elementType, IReadOnlyList<JoinedScope> outerScopes)
+    {
+        _scopeType = elementType;
+        _outerScopes = outerScopes;
+    }
+
+    private JoinedScope? FindOuterScope(ParameterExpression parameter)
+        => _outerScopes?.Where(scope => ReferenceEquals(scope.Parameter, parameter)).Select(scope => (JoinedScope?)scope).FirstOrDefault();
 
     // Settable because NativeSlotPopulator.PopulateNativeSlots builds the translator before the lambda is known.
     // Always null on a two-scope translator, so correlation two or more scopes deep keeps declining.
@@ -195,7 +203,7 @@ internal sealed partial class MongoExpressionTranslator
         // (ValueScopeField) that TranslateOperand added for the optional-parent case.
         if (translated is MongoFieldExpression { NullSafe: true } bareField
             && !StructuralPath.IsComplexElementScope(_scopeType)
-            && _outerParam is null && _innerPrefix is null
+            && _outerScopes is null && _innerPrefix is null
             && (_joinedScopes is not null || CrossesOptionalComplexHop(valueBody)))
         {
             translated = new MongoFieldExpression(bareField.Property, bareField.ElementName, nullSafe: false);
@@ -1566,7 +1574,7 @@ internal sealed partial class MongoExpressionTranslator
     /// is rendered in the query dialect, where MISSING never matches, and is unaffected.
     /// </summary>
     private MongoFieldExpression ValueScopeField(IProperty property, string path, Expression member)
-        => ScopeField(property, path, _outerParam is null && _innerPrefix is null && CrossesOptionalComplexHop(member));
+        => ScopeField(property, path, _outerScopes is null && _innerPrefix is null && CrossesOptionalComplexHop(member));
 
     /// <summary>
     /// A field of the OUTER (root) row read inside an element scope. Inside a COMPLEX collection's element scope it is
@@ -1961,7 +1969,7 @@ internal sealed partial class MongoExpressionTranslator
         // A value read from an array is null where the array is too short, so it needs the same.
         if (ReadsMissingAsNull
             || IsArrayValue(leftOperand) || IsArrayValue(rightOperand)
-            || _outerParam is null && _innerPrefix is null
+            || _outerScopes is null && _innerPrefix is null
             && (CrossesOptionalComplexHop(left) || CrossesOptionalComplexHop(right)))
         {
             leftOperand = NullSafeFieldOperand(leftOperand);
@@ -2128,7 +2136,7 @@ internal sealed partial class MongoExpressionTranslator
         var type = node.Type.UnwrapNullableType();
         return node is UnaryExpression { NodeType: ExpressionType.Convert }
                && (IsNumericType(type) || type == typeof(string) || type == typeof(bool))
-               && _innerPrefix is null && _outerParam is null && ElementParam is null && ElementValue is null
+               && _innerPrefix is null && _outerScopes is null && ElementParam is null && ElementValue is null
                && TryResolveMember(Unwrap(node), out property, out path, out var isOuter)
                && !isOuter
                && property.GetBsonRepresentation() is null

@@ -338,20 +338,25 @@ internal static class NativeJoinScopeTranslator
             return false;
         }
 
+        // The copies of the unwound arrays aren't a document of the row (TryGetGroupedRowScopes).
+        MongoExpressionTranslator.JoinedScope? keptArrays = scopes[^1].Path == MongoUnwindSource.KeptArraysField ? scopes[^1] : null;
+        if (keptArrays is not null)
+            scopes = scopes[..^1];
+
         var visitor = new JoinedScopeVisitor(rootParam, scopes);
         var rewritten = visitor.Visit(body);
         if (visitor.Read.Count == 0 && !allowRowIndependent
             || rewritten.ReferencesParameter(rootParam)
-            || ReadsUnwoundCollection(mongoQ, rewritten, scopes[0].Parameter))
+            || !TryReadKeptArrays(mongoQ.Select.UnwindSources, scopes[0], ref rewritten, ref keptArrays))
         {
             return false;
         }
 
         joined = new JoinedBody(
-            new MongoExpressionTranslator(scopes), rewritten, visitor.Read.Any(i => i > 0), visitor.Read.Count > 1)
+            new MongoExpressionTranslator(keptArrays is { } kept ? [.. scopes, kept] : scopes), rewritten, visitor.Read.Any(i => i > 0), visitor.Read.Count > 1)
         {
             MayReadMissing = scopes.Take(visitor.Read.DefaultIfEmpty().Max() + 1).Any(s => s.MayBeMissing),
-            Read = visitor.Read.Select(i => scopes[i]).ToList()
+            Read = [.. visitor.Read.Select(i => scopes[i]), .. keptArrays is { } copies ? [copies] : Array.Empty<MongoExpressionTranslator.JoinedScope>()]
         };
         return true;
     }
@@ -414,37 +419,82 @@ internal static class NativeJoinScopeTranslator
 
     /// <summary>
     /// Whether <paramref name="expression"/> reads the array that the <c>$unwind</c> of a <c>SelectMany</c> has replaced with one of its elements:
-    /// <c>o.Items.Count</c> after <c>SelectMany(o =&gt; o.Items)</c>. The stage would find a document there, not the array.
+    /// <c>o.Items.Count</c> after <c>SelectMany(o =&gt; o.Items)</c>. In the array's own place is a document (<see cref="TryReadKeptArrays"/>).
     /// </summary>
     public static bool ReadsUnwoundCollection(MongoQueryExpression mongoQ, Expression expression, ParameterExpression root)
     {
-        var names = mongoQ.Select.UnwindSources.Select(s => s.UnwoundNavigationName).OfType<string>().ToHashSet(StringComparer.Ordinal);
-        if (names.Count == 0)
+        var rewriter = new UnwoundArrayRewriter(mongoQ.Select.UnwindSources, root, root);
+        rewriter.Visit(expression);
+        return rewriter.Read.Count > 0;
+    }
+
+    /// <summary>
+    /// Makes <paramref name="expression"/> read an unwound array from the copy of it that the row keeps (<see cref="MongoUnwindSource.KeepsArray"/>).
+    /// <paramref name="keptArrays"/> is the document with the copies, which stands for the owner <paramref name="root"/> there: the one given, or a new
+    /// one. It is <see langword="null"/> if there is no such read. <see langword="false"/> if the array is read through a cast of the owner.
+    /// </summary>
+    internal static bool TryReadKeptArrays(
+        IReadOnlyList<MongoUnwindSource> sources, MongoExpressionTranslator.JoinedScope root, ref Expression expression,
+        ref MongoExpressionTranslator.JoinedScope? keptArrays)
+    {
+        var kept = keptArrays ?? CreateKeptArraysScope(root);
+        keptArrays = null;
+        var rewriter = new UnwoundArrayRewriter(sources, root.Parameter, kept.Parameter);
+        var rewritten = rewriter.Visit(expression);
+        if (rewriter.Read.Count == 0)
+        {
+            return true;
+        }
+
+        if (rewriter.ReadsThroughCast)
         {
             return false;
         }
 
-        var finder = new NavigationReadFinder(root, names);
-        finder.Visit(expression);
-        return finder.Found;
+        foreach (var source in rewriter.Read)
+        {
+            source.KeepsArray = true;
+        }
+
+        expression = rewritten;
+        keptArrays = kept;
+        return true;
     }
 
-    private sealed class NavigationReadFinder(ParameterExpression root, HashSet<string> names) : ExpressionVisitor
-    {
-        public bool Found { get; private set; }
+    private static MongoExpressionTranslator.JoinedScope CreateKeptArraysScope(MongoExpressionTranslator.JoinedScope root)
+        => root with { Parameter = Expression.Parameter(root.Parameter.Type, "keptArrays"), Path = MongoUnwindSource.KeptArraysField };
 
+    /// <summary>
+    /// As <see cref="TryGetJoinedScopes"/>, for lambdas that are translated one by one over rows that a group has collected: the copies of the unwound
+    /// arrays then have to be known from the start.
+    /// </summary>
+    public static MongoExpressionTranslator.JoinedScope[]? TryGetGroupedRowScopes(MongoQueryExpression mongoQ)
+        => TryGetJoinedScopes(mongoQ) is not { } scopes ? null
+            : mongoQ.Select.UnwindSources.Any(s => s.UnwoundNavigationName is not null) ? [.. scopes, CreateKeptArraysScope(scopes[0])]
+            : scopes;
+
+    private sealed class UnwoundArrayRewriter(IReadOnlyList<MongoUnwindSource> sources, ParameterExpression root, ParameterExpression replacement)
+        : ExpressionVisitor
+    {
+        public HashSet<MongoUnwindSource> Read { get; } = [];
+
+        // The copies don't have what tells a type from another.
+        public bool ReadsThroughCast { get; private set; }
+
+        [return: NotNullIfNotNull(nameof(node))]
         public override Expression? Visit(Expression? node)
         {
-            if (!Found
-                && node is not null
+            if (node is not null
                 && node.TryGetMemberOrEFProperty(out var receiver, out var name)
-                && names.Contains(name)
-                && MemberOwnerType.StripCasts(receiver) == root)
+                && MemberOwnerType.StripCasts(receiver) == root
+                && sources.FirstOrDefault(s => s.UnwoundNavigationName == name) is { } source)
             {
-                Found = true;
+                Read.Add(source);
+                ReadsThroughCast |= receiver != root;
+                return ReplacingExpressionVisitor.Replace(root, replacement, node);
             }
 
-            return Found ? node : base.Visit(node);
+            return base.Visit(node);
         }
     }
 
