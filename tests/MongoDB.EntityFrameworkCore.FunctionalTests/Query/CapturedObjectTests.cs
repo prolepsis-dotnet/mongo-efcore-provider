@@ -44,6 +44,15 @@ public class CapturedObjectTests(TemporaryDatabaseFixture database) : IClassFixt
         ["owned, null check"] = (q, c) => { var f = c == "q" ? null : new Address { City = c }; return q.Select(x => new { f, x.Id, x.Title }).Where(p => p.f == null || p.Title == p.f.City).Select(p => new { p.Id }); },
         ["owned, guarded by another variable"] = (q, c) => { var n = c.Length; var f = n > 1 ? new Address { City = c } : null; return q.Select(x => new { f, n, x.Id, x.Title }).Where(p => p.n > 1 && p.Title == p.f!.City).Select(p => new { p.Id }); },
         ["owned, null check in a conditional"] = (q, c) => { var f = c == "q" ? null : new Address { City = c }; return q.Select(x => new { f, x.Id, x.Title }).Where(p => p.Title == (p.f != null ? p.f.City : "s")).Select(p => new { p.Id }); },
+        // EF Core takes `x == null ? null : x.Member` for `x.Member`.
+        ["owned, null or a member"] = (q, c) => { var f = c == "q" ? null : new Address { City = c }; return q.Select(x => new { f, x.Id, x.Title }).Where(p => p.Title == (p.f == null ? null : p.f.City)).Select(p => new { p.Id }); },
+        ["owned, a member or null"] = (q, c) => { var f = c == "q" ? null : new Address { City = c }; return q.Select(x => new { f, x.Id, x.Title }).Where(p => p.Title != (p.f != null ? p.f.City : null)).Select(p => new { p.Id }); },
+        ["owned, null or a member, compared with null"] = (q, c) => { var f = c == "q" ? null : new Address { City = c }; return q.Select(x => new { f, x.Id }).Where(p => (p.f == null ? null : p.f.City) == null).Select(p => new { p.Id }); },
+        ["owned, null or a member, in the result"] = (q, c) => { var f = c == "q" ? null : new Address { City = c }; return q.Select(x => new { f, x.Id }).Where(p => p.Id > 1).Select(p => new { p.Id, C = p.f == null ? null : p.f.City }); },
+        ["owned, null or a number"] = (q, c) => { var f = c == "q" ? null : new Address { Zone = 2 }; return q.Select(x => new { f, x.Id }).Where(p => p.Id == (p.f == null ? (int?)null : p.f.Zone)).Select(p => new { p.Id }); },
+        ["owned, null or a nested member"] = (q, c) => { var f = new Address { Geo = c == "q" ? null : new() { Lat = 2 } }; return q.Select(x => new { f, x.Id }).Where(p => p.Id == (p.f.Geo == null ? (int?)null : p.f.Geo.Lat)).Select(p => new { p.Id }); },
+        ["owned, null or a member with the row"] = (q, c) => { var f = c == "q" ? null : new Address { City = "" }; return q.Select(x => new { f, x.Id, x.Title }).Where(p => (p.f == null ? null : p.f.City + p.Title) == "rr").Select(p => new { p.Id }); },
+        ["owned, null or a member of the row"] = (q, c) => { var f = new Address { City = c }; return q.Select(x => new { f, x.Id, x.Home }).Where(p => (p.Home == null ? null : p.Home.City) == p.f.City).Select(p => new { p.Id }); },
         ["owned, null check of a nested object"] = (q, c) => { var f = new Address { Geo = c == "q" ? null : new() { Lat = 1 } }; return q.Select(x => new { f, x.Id }).Where(p => p.f.Geo != null && p.Id > p.f.Geo.Lat).Select(p => new { p.Id }); },
         ["owned, list member"] = (q, c) => { var f = new Address { Names = [c, "s"] }; return q.Select(x => new { f, x.Id, x.Title }).Where(p => p.f.Names.Contains(p.Title)).Select(p => new { p.Id }); },
         ["owned, after paging"] = (q, c) => { var f = new Address { City = c }; return q.OrderBy(x => x.Id).Take(2).Select(x => new { f, x.Id, x.Title }).Where(p => p.Title == p.f.City).Select(p => new { p.Id }); },
@@ -92,6 +101,18 @@ public class CapturedObjectTests(TemporaryDatabaseFixture database) : IClassFixt
         Assert.Equal([2], query(db, new Address { City = "rr" }));
     }
 
+    // One value is computed from the argument before the member is known to be one, and the other after that.
+    [Fact]
+    public void Keeps_the_values_of_a_compiled_query_apart()
+    {
+        var query = EF.CompileQuery(
+            (Db db, Address f, Address other) => db.Orders.Where(x => x.Home.City == other.City).Select(x => new { f, x.Id, x.Title }).Where(p => p.Title == p.f.City).Select(p => p.Id));
+        using var db = Create();
+        Assert.Equal([1], query(db, new Address { City = "q" }, new Address { City = "rr" }));
+        Assert.Equal([2], query(db, new Address { City = "rr" }, new Address { City = "q" }));
+        Assert.Empty(query(db, new Address { City = "q" }, new Address { City = "q" }));
+    }
+
     // Which object it is counts, not only what it contains: the user's decision in #280. The object itself can be used directly.
     [Fact]
     public void Refuses_a_member_of_an_object_with_an_identity()
@@ -108,6 +129,17 @@ public class CapturedObjectTests(TemporaryDatabaseFixture database) : IClassFixt
         Refuses(orders.Select(x => new { f = holder, x.Id, x.Title }).Where(p => p.Title == p.f.Shop.City));
         Refuses(orders.Select(x => new { f = tag, x.Id, x.Title }).Where(p => p.Title == p.f.City));
 
+        // Whatever the variable is declared as, and also where a method reads it.
+        ICity city = shop;
+        ShopBase shopBase = shop;
+        var special = new SpecialShop { City = "q" };
+        Refuses(orders.Select(x => new { f = city, x.Id, x.Title }).Where(p => p.Title == p.f.City));
+        Refuses(orders.Select(x => new { f = shopBase, x.Id, x.Title }).Where(p => p.Title == p.f.Label));
+        Refuses(orders.Select(x => new { f = shop, x.Id, x.Title }).Where(p => p.Title == ((ShopBase)p.f).Label));
+        Refuses(orders.Select(x => new { f = special, x.Id, x.Title }).Where(p => p.Title == p.f.City));
+        Refuses(orders.Select(x => new { f = shop, x.Id }).Where(p => p.f.Read().Length == p.Id));
+        Refuses(orders.Select(x => new { f = shop, x.Id }).Where(p => ReadCity(p.f).Length == p.Id));
+
         // Each side of a set operation has an object of its own, which the rows don't tell apart.
         Address first = new() { City = "q" }, second = new() { City = "rr" };
         Refuses(orders.Select(x => new { f = first, x.Id }).Concat(orders.Select(x => new { f = second, x.Id })).Where(p => p.f.City == "q"));
@@ -117,6 +149,18 @@ public class CapturedObjectTests(TemporaryDatabaseFixture database) : IClassFixt
 
         static void Refuses<T>(IQueryable<T> query)
             => Assert.Throws<NativeTranslationNotSupportedException>(() => query.ToList());
+    }
+
+    private static string ReadCity(Shop shop) => shop.City;
+
+    // An argument that is an object, and one that has an object in it, whose member is a value already when the row is built.
+    [Fact]
+    public void Reads_a_member_of_an_object_in_the_argument_of_a_compiled_query()
+    {
+        var query = EF.CompileQuery((Db db, Holder h) => db.Orders.Select(x => new { f = h.Address, x.Id, x.Title }).Where(p => p.Title == p.f.City).Select(p => p.Id));
+        using var db = Create();
+        Assert.Equal([1], query(db, new Holder { Address = new() { City = "q" } }));
+        Assert.Equal([2], query(db, new Holder { Address = new() { City = "rr" } }));
     }
 
     private static List<Order> Orders()
@@ -170,11 +214,31 @@ public class CapturedObjectTests(TemporaryDatabaseFixture database) : IClassFixt
         public string City { get; set; } = "";
     }
 
-    public class Shop
+    public interface ICity
+    {
+        string City { get; }
+    }
+
+    public abstract class ShopBase
+    {
+        public string Label { get; set; } = "";
+    }
+
+    public class Shop : ShopBase, ICity
     {
         public int Id { get; set; }
         public string City { get; set; } = "";
         public Spot Place { get; set; } = null!;
+
+        public string Read() => City;
+    }
+
+    // Not in the model
+    public class SpecialShop : Shop;
+
+    public class Holder
+    {
+        public Address Address { get; set; } = null!;
     }
 
     public class Filter

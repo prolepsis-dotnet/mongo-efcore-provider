@@ -38,7 +38,8 @@ namespace MongoDB.EntityFrameworkCore.Query.Visitors;
 /// <para>
 /// A value behind a check of a parameter is only evaluated if the check allows it, as in C#: <c>c.Address == null || x.City == c.Address.City</c>
 /// does not throw for a customer without an address. Without such a check it throws, as the ordinary query does. A check of the row
-/// (<c>x.IsActive &amp;&amp; x.City == c.Address.City</c>) can't prevent that, because the value is evaluated before there are rows.
+/// (<c>x.IsActive &amp;&amp; x.City == c.Address.City</c>) can't prevent that, because the value is evaluated before there are rows. Nor can a check in an
+/// earlier <c>Where</c>.
 /// </para>
 /// </remarks>
 internal sealed class ParameterExpressionEvaluatingVisitor : ExpressionVisitor
@@ -48,6 +49,9 @@ internal sealed class ParameterExpressionEvaluatingVisitor : ExpressionVisitor
 
     // Those of _evaluatable to evaluate. The others can still say whether C# would evaluate one of these.
     private readonly HashSet<Expression> _evaluated;
+
+    // Tells the parameters of one run over a query from those of another, which would replace them.
+    private readonly string _parameterKind;
     private readonly Dictionary<Expression, Expression> _parameters = new(ExpressionEqualityComparer.Instance);
 
     // Whether C# would evaluate the node being visited, in terms of query parameters only; null when it always would.
@@ -60,11 +64,12 @@ internal sealed class ParameterExpressionEvaluatingVisitor : ExpressionVisitor
     private bool _isOperand;
 
     private ParameterExpressionEvaluatingVisitor(
-        QueryCompilationContext queryCompilationContext, HashSet<Expression> evaluatable, HashSet<Expression> evaluated)
+        QueryCompilationContext queryCompilationContext, HashSet<Expression> evaluatable, HashSet<Expression> evaluated, string parameterKind)
     {
         _queryCompilationContext = queryCompilationContext;
         _evaluatable = evaluatable;
         _evaluated = evaluated;
+        _parameterKind = parameterKind;
     }
 
     /// <param name="query">The query.</param>
@@ -84,7 +89,8 @@ internal sealed class ParameterExpressionEvaluatingVisitor : ExpressionVisitor
 
         return evaluated.Count == 0
             ? query
-            : new ParameterExpressionEvaluatingVisitor(queryCompilationContext, evaluatable, evaluated).Visit(query);
+            : new ParameterExpressionEvaluatingVisitor(
+                queryCompilationContext, evaluatable, evaluated, onlyMembersOfValues ? "captured" : "evaluated").Visit(query);
     }
 
     /// <inheritdoc />
@@ -195,10 +201,13 @@ internal sealed class ParameterExpressionEvaluatingVisitor : ExpressionVisitor
            && (convert.Type == typeof(object) || convert.Type == typeof(Enum) || convert.Type == typeof(ValueType)
                || (_isOperand && convert.Operand.Type.UnwrapNullableType().IsEnum));
 
-    // Whether objects of the type are told apart by a key, and not by what they contain.
+    // Whether objects of the type are told apart by a key, and not by what they contain. A variable can be declared as a base class or an interface of the entity,
+    // and an object can be of a class that derives from it.
     private static bool HasIdentity(IModel model, Type type)
-        => model.FindEntityTypes(type).Any(
-            t => !t.IsOwned() || t.FindPrimaryKey()?.Properties.All(p => p.IsOwnedTypeKey()) == false);
+        => !type.IsValueType
+           && model.GetEntityTypes().Any(
+               t => (t.ClrType == type || type.Assembly != typeof(object).Assembly && (t.ClrType.IsAssignableFrom(type) || type.IsAssignableFrom(t.ClrType)))
+                    && (!t.IsOwned() || t.FindPrimaryKey()?.Properties.All(p => p.IsOwnedTypeKey()) == false));
 
     // A bare query parameter is not in the set, because there is nothing to evaluate.
     private bool DependsOnParametersOnly(Expression node)
@@ -215,7 +224,7 @@ internal sealed class ParameterExpressionEvaluatingVisitor : ExpressionVisitor
         {
             // CreateSyntheticName can't collide with a name EF derives from a variable.
             parameter = _queryCompilationContext.RegisterRuntimeParameter(
-                NativeQueryParameter.CreateSyntheticName("evaluated", _parameters.Count),
+                NativeQueryParameter.CreateSyntheticName(_parameterKind, _parameters.Count),
                 Expression.Lambda(
                     QueryParameterLocalizer.Localize(value, QueryCompilationContext.QueryContextParameter),
                     QueryCompilationContext.QueryContextParameter));
@@ -323,6 +332,7 @@ internal sealed class ParameterExpressionEvaluatingVisitor : ExpressionVisitor
         private bool _readsQueryParameter;
         private bool _computes;
         private bool _readsObject;
+        private bool _readsIdentity;
         private HashSet<ParameterExpression> _freeVariables = [];
 
         public static (HashSet<Expression> Evaluatable, HashSet<Expression> Evaluated) Find(Expression query, IModel model, IEvaluatableExpressionFilter filter, bool onlyMembersOfValues)
@@ -338,9 +348,9 @@ internal sealed class ParameterExpressionEvaluatingVisitor : ExpressionVisitor
             if (node is null)
                 return null;
 
-            var (canEvaluate, readsQueryParameter, computes, readsObject, freeVariables)
-                = (_canEvaluate, _readsQueryParameter, _computes, _readsObject, _freeVariables);
-            (_canEvaluate, _readsQueryParameter, _computes, _readsObject, _freeVariables) = (true, false, false, false, []);
+            var (canEvaluate, readsQueryParameter, computes, readsObject, readsIdentity, freeVariables)
+                = (_canEvaluate, _readsQueryParameter, _computes, _readsObject, _readsIdentity, _freeVariables);
+            (_canEvaluate, _readsQueryParameter, _computes, _readsObject, _readsIdentity, _freeVariables) = (true, false, false, false, false, []);
 
             if (NativeQueryParameter.TryGetQueryParameterName(node, out _))
             {
@@ -370,10 +380,13 @@ internal sealed class ParameterExpressionEvaluatingVisitor : ExpressionVisitor
                 if (_canEvaluate && _readsQueryParameter && _computes && _freeVariables.Count == 0)
                 {
                     _found.Add(node);
-                    if (_readsObject || !onlyMembersOfValues)
+                    if (!onlyMembersOfValues || _readsObject && !_readsIdentity)
                         _evaluated.Add(node);
                 }
             }
+
+            // An expression that reads it can be evaluated, but not on its behalf.
+            _readsIdentity |= readsIdentity || onlyMembersOfValues && _readsQueryParameter && HasIdentity(model, node.Type);
 
             _canEvaluate &= canEvaluate;
             _readsQueryParameter |= readsQueryParameter;
@@ -389,8 +402,7 @@ internal sealed class ParameterExpressionEvaluatingVisitor : ExpressionVisitor
             => node is BinaryExpression { NodeType: ExpressionType.Equal or ExpressionType.NotEqual } check
                && (check.Right is ConstantExpression { Value: null } ? check.Left : check.Left is ConstantExpression { Value: null } ? check.Right : null)
                    is { Type: { IsValueType: false } type }
-               && type != typeof(string)
-               && !HasIdentity(model, type);
+               && type != typeof(string);
 
         // A lambda that is not passed to a method belongs to the query, such as the property in a setter of ExecuteUpdate, which EF Core
         // writes as `new Tuple<Delegate, object>(x => x.Name, value)`.
@@ -403,7 +415,6 @@ internal sealed class ParameterExpressionEvaluatingVisitor : ExpressionVisitor
                && node.Type != typeof(void)
                && !node.Type.IsByRefLike
                && !typeof(IQueryable).IsAssignableFrom(node.Type)
-               && !(node is MethodCallExpression { Method.DeclaringType: { } type } && (type == typeof(EF) || type.Assembly == typeof(Mql).Assembly))
-               && (!onlyMembersOfValues || node is not MemberExpression { Expression.Type: var objectType } || !HasIdentity(model, objectType));
+               && !(node is MethodCallExpression { Method.DeclaringType: { } type } && (type == typeof(EF) || type.Assembly == typeof(Mql).Assembly));
     }
 }

@@ -82,10 +82,14 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
             ThrowIfDerivedVectorSearchRoot(removed);
         }
 
-        query = base.Process(query);
+        var withoutNullChecks = CapturedObjectNullCheck.Hide(query);
+        var hidesNullChecks = !ReferenceEquals(withoutNullChecks, query);
+        query = base.Process(withoutNullChecks);
         // Again, for a member of a captured object that a Select put in the row: only now is it read from the object itself.
         query = ParameterExpressionEvaluatingVisitor.Evaluate(
             query, QueryCompilationContext, Dependencies.EvaluatableExpressionFilter, onlyMembersOfValues: true);
+        if (hidesNullChecks)
+            query = CapturedObjectNullCheck.Restore(query);
         // Again, for the query filters that nav-expansion added.
         query = new InterfaceMemberRewriter().Visit(query);
         // After the base implementation, which turns `x.Bytes.Length > 0` into `x.Bytes.Any()`.
