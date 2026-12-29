@@ -248,10 +248,12 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         }
 
         var rootEntityType = mongoQueryExpression.CollectionExpression.EntityType;
+        // The model doesn't find a shared-type entity by its CLR type, but the shaper of a whole entity knows it (`db.Set<Bag>("B")`).
         var projectedEntityType = QueryCompilationContext.Model.FindEntityType(
-            shapedQueryExpression.ResultCardinality == ResultCardinality.Enumerable
-                ? shapedQueryExpression.Type.TryGetItemType()!
-                : shapedQueryExpression.Type);
+                                      shapedQueryExpression.ResultCardinality == ResultCardinality.Enumerable
+                                          ? shapedQueryExpression.Type.TryGetItemType()!
+                                          : shapedQueryExpression.Type)
+                                  ?? (shapedQueryExpression.ShaperExpression.UnwrapIncludes() as StructuralTypeShaperExpression)?.StructuralType as IEntityType;
 
         // Whole-element owned SelectMany: the lowerer emits $unwind + $replaceRoot, so root the shaper at the owned type; each document is one element.
         // Must precede the projectedEntityType == null fallback: FindEntityType returns null for a shared-type owned element, but
@@ -270,11 +272,8 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         // An owned entity (`Select(x => x.Address)`) is only ever a part of the root document; the lookup by CLR type finds it when the model uses the
         // type once (#224).
         // So is whatever the client evaluates, whatever the shape of its body (`Select(o => Make(o.Code))`): its values are not the document's.
-        // A whole joined entity whose type is only mapped as a shared-type entity isn't found by its CLR type, but is an entity result all the same.
-        if ((projectedEntityType == null
-                && !(mongoQueryExpression.Select.HasBareJoinInnerEntityLeaf
-                    && shapedQueryExpression.ShaperExpression.UnwrapIncludes() is StructuralTypeShaperExpression))
-            || projectedEntityType?.IsOwned() == true
+        if (projectedEntityType == null
+            || projectedEntityType.IsOwned()
             || mongoQueryExpression.Select.EvaluatesProjectionOnClient
             || (mongoQueryExpression.Select.Route == NativeRoute.Projection
                 && shapedQueryExpression.ShaperExpression is MemberInitExpression or NewExpression or BinaryExpression or ConditionalExpression)
