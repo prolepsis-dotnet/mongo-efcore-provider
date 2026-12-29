@@ -93,6 +93,13 @@ internal sealed partial class MongoExpressionTranslator
     internal ParameterExpression? SelfParam { get; set; }
 
     /// <summary>
+    /// The lambda parameter that stands for this translator's document if <see cref="SelfParam"/> isn't set: the grouped row in <c>g.Sum(r => ..)</c>.
+    /// Only a condition on the elements of an array reads it, to compare them with the row; it doesn't make the row a whole entity in the other arms.
+    /// Like <see cref="SelfParam"/>, it can be of a derived type (<see cref="ResolveScopeEntityType"/>).
+    /// </summary>
+    internal ParameterExpression? RowParam { get; set; }
+
+    /// <summary>
     /// Whether every field that can be missing, because it is read through a reference that matched nothing or an owned type that isn't there,
     /// is read as null, as EF Core's null propagation does. Only matters to the aggregation dialect, which orders missing below every value: in
     /// the query dialect a missing field already is null.
@@ -1581,23 +1588,30 @@ internal sealed partial class MongoExpressionTranslator
     /// against a value). A leaf under an OPTIONAL complex property is MISSING whenever that ancestor is null or absent, and the
     /// aggregation dialect orders MISSING below every value, so a bare <c>$lt</c>/<c>$lte</c> over it is true where C# (null
     /// propagation) answers false. Marking the field <see cref="MongoFieldExpression.NullSafe"/> makes <c>MayBeNull</c> true
-    /// (structurally, through arithmetic, math and date parts), so the renderer adds its null guard. Single-scope (root)
-    /// translators only; element scopes are already null-safe and owned hops are unchanged. A plain <c>Where(Opt.I &lt; 5)</c>
+    /// (structurally, through arithmetic, math and date parts), so the renderer adds its null guard. An optional OWNED object counts
+    /// too where an element is compared with the row (<see cref="ReadsThroughMissingObject"/>); without the row owned hops are unchanged. A plain <c>Where(Opt.I &lt; 5)</c>
     /// is rendered in the query dialect, where MISSING never matches, and is unaffected.
     /// </summary>
     private MongoFieldExpression ValueScopeField(IProperty property, string path, Expression member)
-        => ScopeField(property, path, _outerScopes is null && _innerPrefix is null && CrossesOptionalComplexHop(member));
+        => ScopeField(property, path, _innerPrefix is null && ReadsThroughMissingObject(member));
+
+    // An owned object that isn't there counts only where an element is compared with the row: the server compares the two values, and a missing one is less
+    // than any other. Without the row, that is left to the query dialect or to ReadsMissingAsNull.
+    private bool ReadsThroughMissingObject(Expression member)
+        => CrossesOptionalHop(member, includeOwned: _outerScopes is not null);
 
     /// <summary>
     /// A field of the OUTER (root) row read inside an element scope. Inside a COMPLEX collection's element scope it is
     /// <see cref="MongoOuterFieldExpression.NullSafe"/> when it may be absent (a nullable property, or one under an optional
     /// owned/complex ancestor): the element's leaves read a null element's members as null, so the outer value must
     /// read MISSING as null too, or <c>a.Street == p.Opt!.Text</c> compares null with MISSING. The same goes for a scope that
-    /// <see cref="ReadsMissingAsNull"/>. Other owned element scopes and required outer values are unchanged.
+    /// <see cref="ReadsMissingAsNull"/>. In any other element scope only a value under an optional ancestor is, or <c>x.Price &gt; o.Opt!.Rank</c>
+    /// is true where there is no <c>Opt</c>.
     /// </summary>
     private MongoOuterFieldExpression OuterField(IProperty property, string path, Expression member)
         => new(property, path,
-            (ReadsMissingAsNull || StructuralPath.IsComplexElementScope(_scopeType)) && (property.IsNullable || CrossesOptionalHop(member, includeOwned: true)));
+            CrossesOptionalHop(member, includeOwned: true)
+            || (ReadsMissingAsNull || StructuralPath.IsComplexElementScope(_scopeType)) && property.IsNullable);
 
     // A bare stored field (not already null-normalized) as a null-normalized one; any other operand unchanged.
     private static MongoExpression NullSafeFieldOperand(MongoExpression operand)
@@ -1975,14 +1989,12 @@ internal sealed partial class MongoExpressionTranslator
         // and $expr's $eq/$ne and relational operators don't equate MISSING with null: `p.Opt!.Text ==
         // p.Main.Text` missed the both-null row. When either side crosses an optional complex hop, both bare field
         // operands read null-normalized (so the other side's MISSING compares as null too), and MayBeNull gives a
-        // relational comparison its null guard. Single-scope (root) translators only: element scopes have their own rules
-        // (null-safe element leaves, OuterField for the correlated row; owned element scopes byte-identical). Owned ancestors are
-        // unchanged (pre-existing in every mode). A no-op for any comparison with no optional complex hop on either side.
+        // relational comparison its null guard. Optional owned ancestors count only where an element is compared with the row
+        // (ReadsThroughMissingObject). A no-op for any comparison with no such hop on either side.
         // A value read from an array is null where the array is too short, so it needs the same.
         if (ReadsMissingAsNull
             || IsArrayValue(leftOperand) || IsArrayValue(rightOperand)
-            || _outerScopes is null && _innerPrefix is null
-            && (CrossesOptionalComplexHop(left) || CrossesOptionalComplexHop(right)))
+            || _innerPrefix is null && (ReadsThroughMissingObject(left) || ReadsThroughMissingObject(right)))
         {
             leftOperand = NullSafeFieldOperand(leftOperand);
             rightOperand = NullSafeFieldOperand(rightOperand);
