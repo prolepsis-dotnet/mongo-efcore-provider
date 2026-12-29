@@ -433,7 +433,10 @@ internal sealed partial class MongoExpressionTranslator
         return new MongoParameterExpression(
             NativeQueryParameter.CreateSyntheticName("runtime", Interlocked.Increment(ref _runtimeParameterSeed)),
             forSerialization: null, rawElementType: rawElementType, valueType: valueType,
-            runtimeEvaluator: RuntimeClock.CompileEvaluator(bound));
+            runtimeEvaluator: RuntimeClock.CompileEvaluator(bound))
+        {
+            IsClockTime = kind is DateTimeOffsetBoundKind.ClockTime or DateTimeOffsetBoundKind.ClockTimeList
+        };
     }
 
     // Computed for each execution from the value, or the list of values, that is compared with the field. A null value is in the range of null

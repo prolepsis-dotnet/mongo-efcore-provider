@@ -66,6 +66,40 @@ internal sealed class MongoConstructedDateExpression : MongoExpression
     internal MongoConstructedDateExpression With(Func<MongoExpression, MongoExpression> rewrite)
         => new(Parts.Select(rewrite).ToList());
 
+    /// <summary>
+    /// Whether <paramref name="node"/> does something with a <see cref="MongoComputedTime.ConstructedDate"/> that isn't known to give what .NET does. The date is
+    /// a clock time, but any other date beside it is an instant that is read back with another kind, and a value is sent as one unless
+    /// <see cref="MongoParameterExpression.IsClockTime"/>. So this lists what is right, and the renderer, which every node passes, refuses the rest.
+    /// </summary>
+    internal static bool IsMisreadBy(MongoExpression node)
+    {
+        return node switch
+        {
+            // An object holds one, but the server would compare or combine it as a whole.
+            MongoDocumentConstructionExpression => false,
+            _ when !node.Children.Any(Holds) => false,
+            MongoDateAddExpression or MongoDatePartExpression => false,
+            MongoConditionalExpression conditional => !IsOneOrNull(conditional.IfTrue) || !IsOneOrNull(conditional.IfFalse),
+            MongoCoalesceExpression coalesce => !IsOneOrNull(coalesce.Left) || !IsOneOrNull(coalesce.Right),
+            MongoBinaryExpression { IsComparison: true } comparison => !IsComparable(comparison.Left) || !IsComparable(comparison.Right),
+            MongoComputedInExpression computedIn => !IsComparable(computedIn.Needle) || !IsComparable(computedIn.Values),
+            _ => true
+        };
+
+        static bool Holds(MongoExpression child)
+            => child is MongoDocumentConstructionExpression or MongoArrayExpression
+                ? child.Children.Any(Holds)
+                : MongoDatePartExpression.IsConstructedDate(child);
+
+        // Also $$REMOVE, which gives no value.
+        static bool IsOneOrNull(MongoExpression value)
+            => MongoDatePartExpression.IsConstructedDate(value)
+               || value is MongoConstantExpression { Value: null } or MongoElementRefExpression { Path: MongoElementRefExpression.RemoveSentinelPath };
+
+        static bool IsComparable(MongoExpression value)
+            => IsOneOrNull(value) || value is MongoParameterExpression { IsClockTime: true };
+    }
+
     private static bool IsDayOfMonth(MongoExpression day, MongoExpression year, MongoExpression month)
         => IsWithin(day, 1, 28)
            // The day of the date that the year and the month are of.
@@ -90,8 +124,12 @@ internal sealed class MongoConstructedDateExpression : MongoExpression
     private static bool IsWithin(MongoExpression part, long least, long greatest)
         => RangeOf(part) is var (min, max) && min >= least && max <= greatest;
 
-    // The values that an integer can have, if that is known: `(x.When.Month - 1) / 3 * 3 + 1` is 1 to 10.
+    // The values that an integer can have, if that is known: `(x.When.Month - 1) / 3 * 3 + 1` is 1 to 10. Not if it can overflow, which .NET answers with
+    // another number.
     private static (long Min, long Max)? RangeOf(MongoExpression node)
+        => ComputeRange(node) is var (min, max) && min >= int.MinValue && max <= int.MaxValue ? (min, max) : null;
+
+    private static (long Min, long Max)? ComputeRange(MongoExpression node)
     {
         switch (node)
         {

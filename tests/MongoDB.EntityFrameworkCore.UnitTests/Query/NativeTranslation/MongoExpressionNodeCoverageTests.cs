@@ -180,6 +180,7 @@ public class MongoExpressionNodeCoverageTests
             new MongoDatePartExpression(new MongoFieldExpression(when, "When", nullSafeOperands), MongoDatePart.Year),
             new MongoDateAddExpression(
                 new MongoFieldExpression(when, "When", nullSafeOperands), MongoDateAddUnit.Minute, new MongoConstantExpression(5, null)),
+            ConstructedDate(new MongoFieldExpression(when, "When", nullSafeOperands)),
             new MongoDateTimeOffsetLocalExpression(new MongoFieldExpression(stamp, "Stamp", nullSafeOperands)),
             new MongoClockExpression(),
             new MongoClockOffsetExpression(new MongoClockExpression(), new MongoConstantExpression(60, null)),
@@ -200,6 +201,19 @@ public class MongoExpressionNodeCoverageTests
         };
 
         return samples.ToDictionary(s => s.GetType());
+
+        // `new DateTime(p.When.Year, p.When.Month, 1)`
+        static MongoExpression ConstructedDate(MongoExpression date)
+        {
+            Assert.True(
+                MongoConstructedDateExpression.TryCreate(
+                    [
+                        new MongoDatePartExpression(date, MongoDatePart.Year), new MongoDatePartExpression(date, MongoDatePart.Month),
+                        new MongoConstantExpression(1, null)
+                    ],
+                    out var constructed));
+            return constructed;
+        }
     }
 
     // Dispatcher probes
@@ -759,6 +773,16 @@ public class MongoExpressionNodeCoverageTests
         ["MongoDateAddExpression|PrefixRewriter.Rewrite"] = "rendered",
         ["MongoDateAddExpression|QL.IsQueryDialectRenderable"] = "false",
         ["MongoDateAddExpression|QL.Render"] = "rendered",
+
+        // Like MongoDatePartExpression, whose values are its parts.
+        ["MongoConstructedDateExpression|Agg.CanRender"] = "true",
+        ["MongoConstructedDateExpression|Agg.Render"] = "rendered",
+        ["MongoConstructedDateExpression|AllFieldsDefaultSerialized"] = "true",
+        ["MongoConstructedDateExpression|AllFieldsDefaultSerialized(converted)"] = "false",
+        ["MongoConstructedDateExpression|Negator.TryNegate"] = "false",
+        ["MongoConstructedDateExpression|PrefixRewriter.Rewrite"] = "rendered",
+        ["MongoConstructedDateExpression|QL.IsQueryDialectRenderable"] = "false",
+        ["MongoConstructedDateExpression|QL.Render"] = "rendered",
 
         ["MongoDatePartExpression|Agg.CanRender"] = "true",
         ["MongoDatePartExpression|Agg.Render"] = "rendered",

@@ -45,6 +45,8 @@ internal static partial class MongoAggregationExpressionRenderer
     public static BsonValue Render(MongoExpression node, PlaceholderTable placeholders, string? elementVariable = null)
         => node switch
         {
+            _ when MongoConstructedDateExpression.IsMisreadBy(node) => throw new NativeTranslationNotSupportedException(
+                "A date that the query constructs from its parts can only be combined or compared with another one, or compared with a value."),
             MongoFieldExpression { NullSafe: true } nullSafeField
                 => IfNull(FieldRef(nullSafeField.ElementName, elementVariable), BsonNull.Value),
             MongoFieldExpression field => FieldRef(field.ElementName, elementVariable),
@@ -194,6 +196,7 @@ internal static partial class MongoAggregationExpressionRenderer
     public static bool CanRender(MongoExpression node)
         => node switch
         {
+            _ when MongoConstructedDateExpression.IsMisreadBy(node) => false,
             MongoFieldExpression or MongoElementRefExpression or MongoOuterFieldExpression or MongoLookupNullCheckExpression => true,
             MongoElementNullCheckExpression => true,
             // Only built inside an element predicate (rendered with the scope's variable); see the Render arm.

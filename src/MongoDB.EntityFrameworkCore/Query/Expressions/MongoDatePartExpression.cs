@@ -90,7 +90,7 @@ internal sealed class MongoDatePartExpression(MongoExpression operand, MongoDate
             MongoDateAddExpression moved when ComputedTimeOf(moved.StartDate) == MongoComputedTime.ConstructedDate => MongoComputedTime.ConstructedDate,
             MongoDatePartExpression { Part: MongoDatePart.Date } date when ComputedTimeOf(date.Operand) == MongoComputedTime.ConstructedDate
                 => MongoComputedTime.ConstructedDate,
-            // Where only one of the values is a constructed date the query is declined (NativeDateTimeKindReadBack).
+            // The renderer refuses it where only one of the values is a constructed date (MongoConstructedDateExpression.IsMisreadBy).
             MongoConditionalExpression conditional
                 when ComputedTimeOf(conditional.IfTrue) == MongoComputedTime.ConstructedDate
                      || ComputedTimeOf(conditional.IfFalse) == MongoComputedTime.ConstructedDate => MongoComputedTime.ConstructedDate,

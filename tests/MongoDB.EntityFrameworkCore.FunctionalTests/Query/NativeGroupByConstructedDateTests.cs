@@ -94,6 +94,9 @@ public class NativeGroupByConstructedDateTests(TemporaryDatabaseFixture database
         get
         {
             var from = February;
+            var july = new DateTime(2024, 7, 1);
+            var months = new List<DateTime> { February, july };
+            var rows = new[] { new { Key = from, N = 2 } };
             var day = 31;
             return new TheoryData<string, Func<IQueryable<Order>, IEnumerable>>
             {
@@ -109,6 +112,27 @@ public class NativeGroupByConstructedDateTests(TemporaryDatabaseFixture database
                 { "coalesced", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Select(g => new { K = (g.Count() > 1 ? g.Key : (DateTime?)null) ?? from }) },
                 { "conditional over the key and a value", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Select(g => new { K = g.Count() > 1 ? g.Key : from }) },
                 { "conditional over a value and the key", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Select(g => new { K = g.Count() > 1 ? from : g.Key }) },
+                { "two kinds, distinct", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Select(g => new { K = (g.Count() > 1 ? g.Key : g.Max(o => o.PlacedAt)) }).Distinct() },
+                { "two kinds, grouped again", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Select(g => new { K = (g.Count() > 1 ? g.Key : g.Max(o => o.PlacedAt)), N = g.Count() }).GroupBy(r => r.K).Select(g => new { g.Key, N = g.Count() }) },
+                { "two kinds, moved", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Select(g => new { K = (g.Count() > 1 ? g.Key : g.Max(o => o.PlacedAt)).AddMonths(1) }) },
+                { "two kinds, date", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Select(g => new { K = (g.Count() > 1 ? g.Key : g.Max(o => o.PlacedAt)).Date }) },
+                { "two kinds, greatest", q => new[] { q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Select(g => (g.Count() > 1 ? g.Key : g.Max(o => o.PlacedAt))).Max() } },
+                { "key or value, distinct", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Select(g => new { K = g.Count() > 1 ? g.Key : from }).Distinct() },
+                { "key or value, listed", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Where(g => months.Contains(g.Count() > 1 ? g.Key : from)).Select(g => new { g.Key, N = g.Count() }) },
+                { "key or value, sorted", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).OrderBy(g => g.Count() > 1 ? g.Key : july).Select(g => g.Key).Take(2) },
+                { "key or value, compared", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Where(g => (g.Count() > 1 ? g.Key : from) == from).Select(g => new { g.Key, N = g.Count() }) },
+                { "array of keys", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Select(g => new { D = new[] { g.Key, g.Key.AddMonths(1) } }) },
+                { "greatest of an array of keys", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Select(g => new { M = new[] { g.Key, g.Key.AddMonths(1) }.Max() }) },
+                { "filtered by the greatest of an array", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Where(g => new[] { g.Key, from }.Max() > from).Select(g => g.Key) },
+                { "filtered by an array", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Where(g => new[] { g.Key, july }.Contains(from)).Select(g => g.Key) },
+                { "filtered by an array of values", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Where(g => new[] { from, july }.Contains(g.Key)).Select(g => g.Key) },
+                { "object in a list of objects", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Where(g => rows.Contains(new { g.Key, N = g.Count() })).Select(g => g.Key) },
+                { "objects compared", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Where(g => new { g.Key, N = g.Count() }.Equals(new { Key = from, N = 2 })).Select(g => g.Key) },
+                { "row compared", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Select(g => new { g.Key, N = g.Count() }).Where(r => r.Equals(new { Key = from, N = 2 })) },
+                { "row in a list", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Select(g => new { g.Key, N = g.Count() }).Where(r => rows.Contains(r)) },
+                { "conditional over objects", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Select(g => new { K = g.Count() > 1 ? new { g.Key } : new { Key = from } }) },
+                { "ticks of the key", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Select(g => new { g.Key.Ticks, N = g.Count() }) },
+                { "time since the key", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Select(g => new { g.Key, D = g.Max(o => o.PlacedAt) - g.Key }) },
                 { "grouped again, greatest", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Select(g => new { g.Key, N = g.Count() }).GroupBy(r => r.N).Select(g => new { g.Key, Last = g.Max(r => r.Key) }) },
                 { "grouped again, having", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Select(g => new { g.Key, N = g.Count() }).GroupBy(r => r.N).Where(g => g.Max(r => r.Key) > from).Select(g => new { g.Key, N = g.Count() }) },
                 { "grouped again, list", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Select(g => new { g.Key, N = g.Count() }).GroupBy(r => r.N).Select(g => new { g.Key, L = g.OrderBy(r => r.Key).Select(r => r.Key).ToList() }) },
@@ -175,6 +199,7 @@ public class NativeGroupByConstructedDateTests(TemporaryDatabaseFixture database
                 { "stored month", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.Rank, 1)).Select(g => new { g.Key, N = g.Count() }) },
                 { "day of another month", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, 2, o.PlacedAt.Day)).Select(g => new { g.Key, N = g.Count() }) },
                 { "31st of every month", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 31)).Select(g => new { g.Key, N = g.Count() }) },
+                { "part that overflows", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year * 2000000 / 2000000, 1, 1)).Select(g => new { g.Key, N = g.Count() }) },
                 { "29 February of every year", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, 2, 29)).Select(g => new { g.Key, N = g.Count() }) },
                 { "captured month", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, month, 1)).Select(g => new { g.Key, N = g.Count() }) },
                 { "null date", q => q.GroupBy(o => new DateTime(o.ShippedAt!.Value.Year, o.ShippedAt.Value.Month, 1)).Select(g => new { g.Key, N = g.Count() }) }
