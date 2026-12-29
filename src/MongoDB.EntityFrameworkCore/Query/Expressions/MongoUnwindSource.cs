@@ -73,7 +73,7 @@ internal sealed class MongoUnwindSource
     public bool MayBeMissing => Lookup is { PreserveNullAndEmptyArrays: true };
 
     /// <summary>The field of a row that holds the arrays that are read again after their <c>$unwind</c>, each under its own name (<see cref="KeepsArray"/>).</summary>
-    internal const string KeptArraysField = "_unwound";
+    internal const string KeptArraysField = "__mongoef_unwound";
 
     /// <summary>
     /// Whether something reads the whole array of an owned collection after its <c>$unwind</c> (<c>o.Items.Count</c>). The lowerer then copies it to

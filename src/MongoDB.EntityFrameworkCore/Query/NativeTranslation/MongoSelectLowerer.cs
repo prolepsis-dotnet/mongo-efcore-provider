@@ -842,7 +842,7 @@ internal sealed class MongoSelectLowerer
     //
     // Walks GetDerivedTypesInclusive(): TPH derived types share the top-level namespace, but a base type's
     // Get*() methods omit derived members, so a derived element could be clobbered by $set and removed by $unset.
-    private static void AddTopLevelElementNames(IEntityType entityType, HashSet<string> names)
+    internal static void AddTopLevelElementNames(IEntityType entityType, HashSet<string> names)
     {
         foreach (var type in entityType.GetDerivedTypesInclusive())
         {

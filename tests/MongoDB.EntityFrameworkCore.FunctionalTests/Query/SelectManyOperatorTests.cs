@@ -633,12 +633,12 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
                    from i in o.Items
                    join p in db.Products on i.ProductId equals p.Id into ps
                    from p in ps.DefaultIfEmpty()
-                   where o.Items.Any(x => p == null || x.Price > p.Rank)
+                   where o.Items.Any(x => x.Price > p!.Rank)
                    select i.Name).ToList());
     }
 
     [Fact]
-    public void Reads_the_unwound_array_of_a_derived_owner_again()
+    public void Reads_the_arrays_of_a_hierarchy_beside_other_documents()
     {
         var prefix = Guid.NewGuid().ToString("N")[..8];
         var options = new DbContextOptionsBuilder<BoxDb>()
@@ -648,13 +648,14 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
         new MongoDbContextOptionsBuilder(options).UseQueryProvider(MongoQueryProvider.NativeOnly);
         Box[] boxes =
         [
-            new Box { Id = 1, Things = [new() { Size = 1 }, new() { Size = 2 }] },
-            new Crate { Id = 2, Things = [new() { Size = 3 }, new() { Size = 4 }, new() { Size = 5 }], Labels = [new() { Size = 7 }, new() { Size = 9 }] },
-            new Crate { Id = 3, Things = [new() { Size = 6 }], Labels = [new() { Size = 8 }] }
+            new Box { Id = 1, OtherId = 2, Things = [new() { Size = 1 }, new() { Size = 2 }] },
+            new Crate { Id = 2, OtherId = 3, Weight = 1, Codes = [2, 4], Things = [new() { Size = 3 }, new() { Size = 4 }, new() { Size = 5 }], Labels = [new() { Size = 7 }, new() { Size = 9 }] },
+            new Crate { Id = 3, OtherId = 2, Weight = 5, Codes = [3], Things = [new() { Size = 6 }], Labels = [new() { Size = 8 }] }
         ];
         using (var db = new BoxDb(options.Options, prefix))
         {
             db.AddRange(boxes);
+            db.Add(new Odd { Id = 1, Note = "n", Things = [new() { Size = 1 }] });
             db.SaveChanges();
         }
 
@@ -668,8 +669,31 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
                 q => q.OfType<Crate>().SelectMany(b => b.Things, (b, t) => new { b, t }).Where(r => r.b.Labels.Any(x => x.Size > r.t.Size + r.b.Things.Count))
                     .Select(r => r.t.Size));
 
+            // A member of a joined document that is read through a cast, inside a condition on the elements.
+            AssertSame(q => q.Join(q, b => b.OtherId, c => c.Id, (b, c) => new { b, c }).Where(r => r.b.Things.Any(x => x.Size > ((Crate)r.c).Weight)).Select(r => r.b.Id));
+            AssertSame(q => q.Join(q, b => b.OtherId, c => c.Id, (b, c) => new { b, c }).Where(r => !r.b.Things.Any(x => x.Size > (r.c as Crate)!.Weight)).Select(r => r.b.Id));
+            AssertSame(q => q.Join(q, b => b.OtherId, c => c.Id, (b, c) => new { b, c }).Where(r => r.b.Things.Count(x => x.Size > ((Crate)r.c).Weight) == 1).Select(r => r.b.Id));
+            AssertSame(q => q.Join(q, b => b.OtherId, c => c.Id, (b, c) => new { b, c }).Where(r => r.b.Things.Where(x => x.Size > ((Crate)r.c).Weight).Sum(x => x.Size) > 2).Select(r => r.b.Id));
+            AssertSame(q => q.Join(q, b => b.OtherId, c => c.Id, (b, c) => new { b, c }).Where(r => r.b.Things.Any(x => ((Crate)r.c).Codes.Contains(x.Size))).Select(r => r.b.Id));
+            AssertSame(
+                q => from b in q
+                     from t in b.Things
+                     join c in q on b.OtherId equals c.Id
+                     where b.Things.Any(x => x.Size > ((Crate)c).Weight && x.Size != t.Size)
+                     select t.Size);
+
+            // The copies of the arrays have nothing that tells the type of the owner, and their field can't also be one of the model.
+            Assert.Contains(
+                "could not be translated",
+                Assert.ThrowsAny<InvalidOperationException>(
+                    () => db.Boxes.SelectMany(b => b.Things, (b, t) => new { b, t }).Where(r => ((Crate)r.b).Things.Count > 1).Select(r => r.t.Size).ToList()).Message);
+            Assert.Contains(
+                "could not be translated",
+                Assert.ThrowsAny<InvalidOperationException>(
+                    () => db.Odds.SelectMany(b => b.Things, (b, t) => new { b, t }).Where(r => r.b.Things.Count > 0).Select(r => r.b.Note).ToList()).Message);
+
             void AssertSame(Func<IQueryable<Box>, IQueryable<int>> query)
-                => Assert.Equal(query(boxes.AsQueryable()).Order().ToList(), query(db.Boxes).ToList().Order());
+                => Assert.Equal(query(boxes.AsQueryable()).Order().ToList(), query(db.Boxes).ToList().Order().ToList());
         }
     }
 
@@ -1250,12 +1274,22 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
     public class Box
     {
         public int Id { get; set; }
+        public int OtherId { get; set; }
         public List<Thing> Things { get; set; } = [];
     }
 
     public class Crate : Box
     {
+        public int Weight { get; set; }
+        public List<int> Codes { get; set; } = [];
         public List<Thing> Labels { get; set; } = [];
+    }
+
+    public class Odd
+    {
+        public int Id { get; set; }
+        public string Note { get; set; } = "";
+        public List<Thing> Things { get; set; } = [];
     }
 
     public class Thing
@@ -1267,6 +1301,7 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
     private sealed class BoxDb(DbContextOptions<BoxDb> options, string prefix) : DbContext(options)
     {
         public DbSet<Box> Boxes { get; set; } = null!;
+        public DbSet<Odd> Odds { get; set; } = null!;
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -1274,6 +1309,17 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
             {
                 b.ToCollection(prefix + "Boxes");
                 b.Property(x => x.Id).ValueGeneratedNever();
+                b.OwnsMany(x => x.Things, t =>
+                {
+                    t.HasElementName("ts");
+                    t.Property(x => x.Size).HasElementName("sz");
+                });
+            });
+            modelBuilder.Entity<Odd>(b =>
+            {
+                b.ToCollection(prefix + "Odds");
+                b.Property(x => x.Id).ValueGeneratedNever();
+                b.Property(x => x.Note).HasElementName("__mongoef_unwound");
                 b.OwnsMany(x => x.Things, t =>
                 {
                     t.HasElementName("ts");

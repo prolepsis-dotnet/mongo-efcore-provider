@@ -221,11 +221,15 @@ Scope, joins, grouping:
   operators after it, in the order written, and `ActiveOps` records there while `IsUnwindTerminalOnly`. The rows are resolved like a joined row
   (`NativeJoinScopeTranslator.TryGetRowScope`, `TryRewriteJoined`): the owner, then one scope for each source.
   - After `{ $unwind: "$Items" }` the owner's `Items` is ONE element. A read of the collection off the owner (`o.Items.Count`) reads a copy of the array,
-    which a `$set` before the `$unwind` puts in `_unwound` (`TryReadKeptArrays`, `MongoUnwindSource.KeepsArray`): one more scope of the row, so it is translated like
+    which a `$set` before the `$unwind` puts in `__mongoef_unwound` (`TryReadKeptArrays`, `MongoUnwindSource.KeepsArray`): one more scope of the row, so it is translated like
     any other document. The array's own place would fail on the server, or read null, so a new arm that translates an owner-scope expression must use
     `TryRewriteJoined` or ask `ReadsUnwoundCollection`. Not for a referenced collection, nor through a cast of the owner.
     - The copy is made only if something reads it: every row holds the whole array.
     - The operand of a `MongoConcatOp` makes the copies that are read after it (`AppendUnwindStages`).
+  - A condition on the elements of an array can read every document of a joined row (`o.Items.Any(x => x.Price > i.Price)`, also over a plain join), but not one
+    that a left join can leave out (`TryGetEnclosingScopes`). Each has a path of its own (`MongoOuterFieldExpression`), so whatever resolves a member must prefix it
+    with that of `FindJoinedScope` or `FindOuterScope`: without it the root's field of that name is read, without an error. Refused in the list of a group, whose
+    rows are not the root of the document.
   - A join from the rows (`join p in products on i.ProductId equals p.Id`, or a navigation of a referenced element) is one more source
     (`MongoUnwindSource.Join`, `TryTranslateJoinFromUnwoundRows`), not a `JoinInfo`: its `$lookup` reads its key from inside the unwound element, so the
     lowerer emits it in its place among `UnwindOps` and leaves it out of the `$lookup`s before them. The fallback must not see that `$lookup`: the

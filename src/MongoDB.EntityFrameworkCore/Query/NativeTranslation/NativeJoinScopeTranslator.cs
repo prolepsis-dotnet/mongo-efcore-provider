@@ -431,7 +431,8 @@ internal static class NativeJoinScopeTranslator
     /// <summary>
     /// Makes <paramref name="expression"/> read an unwound array from the copy of it that the row keeps (<see cref="MongoUnwindSource.KeepsArray"/>).
     /// <paramref name="keptArrays"/> is the document with the copies, which stands for the owner <paramref name="root"/> there: the one given, or a new
-    /// one. It is <see langword="null"/> if there is no such read. <see langword="false"/> if the array is read through a cast of the owner.
+    /// one. It is <see langword="null"/> if there is no such read. <see langword="false"/> if the array is read through a cast of the owner, or if the
+    /// model has an element with the name of the copies.
     /// </summary>
     internal static bool TryReadKeptArrays(
         IReadOnlyList<MongoUnwindSource> sources, MongoExpressionTranslator.JoinedScope root, ref Expression expression,
@@ -446,7 +447,9 @@ internal static class NativeJoinScopeTranslator
             return true;
         }
 
-        if (rewriter.ReadsThroughCast)
+        var elementNames = new HashSet<string>(StringComparer.Ordinal);
+        MongoSelectLowerer.AddTopLevelElementNames(root.EntityType, elementNames);
+        if (rewriter.ReadsThroughCast || elementNames.Contains(MongoUnwindSource.KeptArraysField))
         {
             return false;
         }

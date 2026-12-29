@@ -1397,10 +1397,10 @@ internal sealed partial class MongoExpressionTranslator
                     return null;
                 }
 
-                // A correlated element predicate (references the enclosing entity). $elemMatch can't reference the
-                // enclosing document, so a correlation on SelfParam gets a two-scope child and emits a
-                // MongoQuantifierExpression ($anyElementTrue/$allElementsTrue over $map). Correlation reaching further
-                // out has already declined. A complex collection takes the same form even uncorrelated (see
+                // A correlated element predicate (references an enclosing entity). $elemMatch can't reference the
+                // enclosing document, so a correlation gets a child that knows it (TryGetEnclosingScopes) and emits a
+                // MongoQuantifierExpression ($anyElementTrue/$allElementsTrue over $map). One with anything else
+                // has already declined. A complex collection takes the same form even uncorrelated (see
                 // RequiresAggregationElementScope): its null elements are invisible to $elemMatch.
                 var inAggregationScope = isCorrelated || RequiresAggregationElementScope(elementType);
                 MongoExpression? translated = null;

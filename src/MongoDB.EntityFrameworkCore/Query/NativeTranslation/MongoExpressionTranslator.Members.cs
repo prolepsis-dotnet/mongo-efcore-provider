@@ -93,7 +93,7 @@ internal sealed partial class MongoExpressionTranslator
 
             // A member of a derived type through a cast: ((Dog)a).Bark, (a as Dog)!.Bark. Ahead of the next arm, which drops the cast.
             case var cast when TryGetDowncastMember(cast, out var castScope, out var castName, out var joinedRow, out isOuter):
-                return TryResolveDowncastMember(castScope, castName, joinedRow, isOuter, out property, out fieldPath);
+                return TryResolveDowncastMember(castScope, castName, joinedRow, out property, out fieldPath);
 
             // Single-hop EF.Property; Unwrap strips the Convert-to-object the compiler may add.
             case MethodCallExpression call
@@ -197,7 +197,8 @@ internal sealed partial class MongoExpressionTranslator
             return false;
         }
 
-        joinedRow = FindJoinedScope(MemberOwnerType.StripCasts(receiver));
+        var row = MemberOwnerType.StripCasts(receiver);
+        joinedRow = FindJoinedScope(row) ?? (row is ParameterExpression parameter ? FindOuterScope(parameter) : null);
         return true;
     }
 
@@ -300,14 +301,14 @@ internal sealed partial class MongoExpressionTranslator
     }
 
     private bool TryResolveDowncastMember(
-        IEntityType derivedType, string memberName, JoinedScope? joinedRow, bool isOuter,
+        IEntityType derivedType, string memberName, JoinedScope? joinedRow,
         [NotNullWhen(true)] out IProperty? property, [NotNullWhen(true)] out string? fieldPath)
     {
         property = MayReadSiblingElement(derivedType, memberName) ? null : derivedType.FindProperty(memberName);
         fieldPath = property is null ? null : GetPropertyFieldPath(property);
         if (fieldPath is not null && joinedRow is { } scope)
             fieldPath = scope.Prefix(fieldPath);
-        else if (fieldPath is not null && !isOuter && _innerPrefix is not null)
+        else if (fieldPath is not null && _innerPrefix is not null)
             fieldPath = _innerPrefix + "." + fieldPath;
 
         return property is not null;
