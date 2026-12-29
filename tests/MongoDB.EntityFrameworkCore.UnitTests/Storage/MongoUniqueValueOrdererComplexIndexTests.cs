@@ -82,7 +82,7 @@ public class MongoUniqueValueOrdererComplexIndexTests : IDisposable
         place.Name = to;
         place.Address.Code = code;
         _db.ChangeTracker.DetectChanges();
-        return Assert.Single(MongoUpdate.CreateAll([EntryFor(place)]));
+        return Assert.Single(MongoUpdate.CreateAll([EntryFor(place)], new OwnedItemRenumbering()));
     }
 
     private MongoUpdate ChangeCode(string from, string to)
@@ -91,7 +91,7 @@ public class MongoUniqueValueOrdererComplexIndexTests : IDisposable
         _db.Attach(place);
         place.Address.Code = to;
         _db.ChangeTracker.DetectChanges();
-        return Assert.Single(MongoUpdate.CreateAll([EntryFor(place)]));
+        return Assert.Single(MongoUpdate.CreateAll([EntryFor(place)], new OwnedItemRenumbering()));
     }
 
     [Fact]
@@ -128,7 +128,7 @@ public class MongoUniqueValueOrdererComplexIndexTests : IDisposable
         _db.Remove(stored);
         var replacement = new Place { Id = stored.Id, Name = "b", Address = { Code = "4" } };
         _db.Add(replacement);
-        var frees = Assert.Single(MongoUpdate.CreateAll([EntryFor(replacement)]));
+        var frees = Assert.Single(MongoUpdate.CreateAll([EntryFor(replacement)], new OwnedItemRenumbering()));
 
         Assert.Equal([frees, takes], MongoUniqueValueOrderer.Order([takes, frees]));
     }

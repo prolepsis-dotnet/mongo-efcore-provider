@@ -85,11 +85,25 @@ public class MongoDatabaseWrapper : Database
     /// <returns>Number of documents affected during saving changes.</returns>
     public override int SaveChanges(IList<IUpdateEntry> entries)
     {
+        var renumbering = new OwnedItemRenumbering();
+        try
+        {
+            return SaveChanges(entries, renumbering);
+        }
+        catch
+        {
+            renumbering.Undo();
+            throw;
+        }
+    }
+
+    private int SaveChanges(IList<IUpdateEntry> entries, OwnedItemRenumbering renumbering)
+    {
         MongoTransactionEnlistmentManager.EnsureNoAmbientTransaction();
         _callersTransactions.RemoveWhere(t => t.SettleSavedRowVersions());
 
         var rootEntries = GetAllChangedRootEntries(entries);
-        var updates = MongoUpdate.CreateAll(rootEntries).ToList();
+        var updates = MongoUpdate.CreateAll(rootEntries, renumbering).ToList();
         AddEntriesPromotedDuringSave(entries);
 
         // Explicit transaction mode
@@ -135,11 +149,26 @@ public class MongoDatabaseWrapper : Database
     /// <returns>Task that when resolved contains the number of documents affected during saving changes.</returns>
     public override async Task<int> SaveChangesAsync(IList<IUpdateEntry> entries, CancellationToken cancellationToken = default)
     {
+        var renumbering = new OwnedItemRenumbering();
+        try
+        {
+            return await SaveChangesAsync(entries, renumbering, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            renumbering.Undo();
+            throw;
+        }
+    }
+
+    private async Task<int> SaveChangesAsync(
+        IList<IUpdateEntry> entries, OwnedItemRenumbering renumbering, CancellationToken cancellationToken)
+    {
         MongoTransactionEnlistmentManager.EnsureNoAmbientTransaction();
         _callersTransactions.RemoveWhere(t => t.SettleSavedRowVersions());
 
         var rootEntries = GetAllChangedRootEntries(entries);
-        var updates = MongoUpdate.CreateAll(rootEntries).ToList();
+        var updates = MongoUpdate.CreateAll(rootEntries, renumbering).ToList();
         AddEntriesPromotedDuringSave(entries);
 
         // Explicit transaction mode

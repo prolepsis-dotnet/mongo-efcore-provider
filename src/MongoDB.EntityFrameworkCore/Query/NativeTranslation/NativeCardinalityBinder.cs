@@ -40,8 +40,12 @@ internal static class NativeCardinalityBinder
 
         var isPostSetOpReducer = select.IsProjectedSetOpOutput;
 
+        // The lookups of the projected values follow the $limit, so none of them may drop or repeat a row.
+        var isPostSetOpProjectionReducer = select.IsProjectionOfSetOpOutput
+                                           && (!select.HasConfirmedJoinLookup || mongoQ.AreAllJoinsRowCountPreserving());
+
         if (select.HasTerminalOperator && !select.IsSetOpTerminalOnly && !isPostGroupReducer && !isPostSetOpReducer
-            && !select.IsUnwindTerminalOnly)
+            && !isPostSetOpProjectionReducer && !select.IsUnwindTerminalOnly)
             return false;
 
         // The $limit of a reducer after a join goes after the join: one in PipelineOps would be ahead of the $lookup/$unwind, so First() would limit to
@@ -109,7 +113,8 @@ internal static class NativeCardinalityBinder
     internal static MongoProjection? TryGetBareServerValueProjection(MongoQueryExpression mongoQ, Expression sourceShaper)
     {
         var select = mongoQ.Select;
-        if ((select.Grouping != null || select.HasTerminalOperator) && !select.IsProjectedSetOpOutput && !select.IsUnwindTerminalOnly
+        if ((select.Grouping != null || select.HasTerminalOperator) && !select.IsProjectedSetOpOutput && !select.IsProjectionOfSetOpOutput
+            && !select.IsUnwindTerminalOnly
             || select.HasStringSequenceProjectionLeaf
             || select.Projection is not [var projection])
         {
@@ -159,7 +164,7 @@ internal static class NativeCardinalityBinder
                     return false;
             }
             // `Select(r => r.Name + "!").Contains("b!")`: the value is computed again in the $match, ahead of the $project.
-            else if (select.Grouping != null || select.HasTerminalOperator
+            else if (select.Grouping != null || select.HasTerminalOperator && !select.IsProjectionOfSetOpOutput
                      || !MongoExpressionTranslator.IsComputedElement(source, sourceShaper.Type)
                      || ReadsDateTimeOffset(source)
                      || MongoExpressionTranslator.TranslateComputedItem(item, sourceShaper.Type) is not { } computedItem)
@@ -323,8 +328,11 @@ internal static class NativeCardinalityBinder
         var isUnwoundRowsAggregate = select.IsUnwindTerminalOnly && select.Cardinality == null
             && (predicate ?? selector)?.Parameters[0].Type.IsTransparentIdentifierType() != false;
 
+        // `a.Concat(b).Select(o => o.Rank).Sum()`: the terminal stage reduces what the final $project gives, as it does without a set operation.
+        var isPostSetOpProjectionAggregate = select.IsProjectionOfSetOpOutput && predicate == null && selector == null;
+
         if (select.HasTerminalOperator && !select.IsSetOpTerminalOnly && !isPostGroupTerminalAggregate && !isPostSetOpAggregate
-            && !isUnwoundRowsAggregate)
+            && !isUnwoundRowsAggregate && !isPostSetOpProjectionAggregate)
             return false;
 
         // A predicate after a keyed GroupBy.Select records into ActiveOps, which lower after this grouping's flatten only when
