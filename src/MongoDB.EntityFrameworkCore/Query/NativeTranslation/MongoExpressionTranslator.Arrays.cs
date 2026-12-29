@@ -903,7 +903,7 @@ internal sealed partial class MongoExpressionTranslator
             return ForPrimitiveCollection(property) is { } element ? MongoArrayExpression.ForPath(scalarPath, scalarIsOuter, element) : null;
         }
 
-        if (TryBeginOwnedHopWalk(node, minimumHops: 1, scopeRootFallback: true, out var names, out var scopeType, out var isOuter, out var scopePath)
+        if (TryBeginOwnedHopWalk(node, minimumHops: 1, out var names, out var scopeType, out var isOuter, out var scopePath)
             && StructuralPath.TryResolveCollection(scopeType, names, out var collection))
         {
             return MongoArrayExpression.ForPath(JoinPath(scopePath, [collection.ArrayPath]), isOuter, ForDocument(collection.ElementType));

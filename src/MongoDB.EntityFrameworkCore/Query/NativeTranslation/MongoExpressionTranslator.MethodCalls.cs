@@ -499,15 +499,15 @@ internal sealed partial class MongoExpressionTranslator
     /// among them. Each is read from the root of the row, at any depth (<see cref="MongoOuterFieldExpression"/>, EF-446).
     /// </summary>
     /// <remarks>
-    /// Those are the documents of a joined row, or the one that <see cref="SelfParam"/> stands for, or on a translator for an element the ones that it
+    /// Those are the documents of a joined row, or the one that <see cref="SelfParam"/> or <see cref="RowParam"/> stands for, or on a translator for an element the ones that it
     /// has itself; an element in between declines. The document must be an ENTITY: a correlation from inside a complex element scope has none to resolve
     /// against. One that a left join can leave out declines, because its members would be missing and not null.
     /// </remarks>
     private bool TryGetEnclosingScopes(IReadOnlyList<ParameterExpression> read, [NotNullWhen(true)] out IReadOnlyList<JoinedScope>? scopes)
     {
         scopes = IsElementScope ? null
-            : SelfParam is null ? _outerScopes
-            : _joinedScopes ?? (_scopeType is IEntityType entityType ? [new JoinedScope(SelfParam, entityType, Path: null, MayBeMissing: false)] : null);
+            : (SelfParam ?? RowParam) is not { } row ? _outerScopes
+            : _joinedScopes ?? (ResolveScopeEntityType(row) is IEntityType entityType ? [new JoinedScope(row, entityType, Path: null, MayBeMissing: false)] : null);
         return scopes is { } known && read.All(parameter => known.Any(s => !s.MayBeMissing && ReferenceEquals(s.Parameter, parameter)));
     }
 
