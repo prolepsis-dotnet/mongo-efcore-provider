@@ -795,6 +795,8 @@ Rendering (null/missing/dialect semantics):
   be projected, sorted and grouped by. C# compares enums as numbers; `TryUnwrapEnumRelabel` takes that conversion off again.
 - **A converted property can also be compared with a constant or a parameter inside a computed value** (`g.Sum(o => o.Status == Status.Paid ? o.Total : 0)`),
   for the same reason, if the value is serialized by that property (`ComparesFieldWithItsStoredValue`). Anything else computed from a converted property declines.
+  An aggregate, a key and a sort compare what is stored, like a filter. A projected value is left to the client where that can differ from .NET
+  (`1.0m == 1m` as text, a converter of the user's: `ComparesUnlikeClient`), and a bulk setter is refused there.
 - **Local-collection folding never evaluates the filter at compile time** (`LocalCollectionFilterFoldingVisitor`). Every
   source, constant included, becomes a runtime parameter filtered per execution. A non-deterministic call is not folded
   at all, nor is a filter that reads the clock, which the server applies. The fold runs in the preprocessor for every mode, so a compile-time fold would bake a clock reading, or the answer

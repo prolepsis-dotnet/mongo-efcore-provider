@@ -102,6 +102,34 @@ public class ComputedStoredFormComparisonTests(TemporaryDatabaseFixture database
         });
 
     [Fact]
+    public void A_final_Select_compares_the_values_and_not_what_is_stored()
+        => Run(check =>
+        {
+            // Stored as the texts "1.0" and "1".
+            var one = 1m;
+            var noObjectId = "abc";
+            check("enum", (o, _) => o.Select(x => new { x.Id, V = x.Status == Status.Paid }));
+            check("decimal", (o, _) => o.Select(x => new { x.Id, V = x.Price == one }));
+            check("conditional", (o, _) => o.Select(x => new { x.Id, V = x.Price == 1m ? "one" : "other" }));
+            check("in arithmetic", (o, _) => o.Select(x => new { x.Id, V = (x.Price == 1m ? 1 : 0) + x.Id }));
+            check("nested", (o, _) => o.Select(x => new { x.Id, V = new { W = x.Price == 1m } }));
+            check("text that is no ObjectId", (o, _) => o.Select(x => new { x.Id, V = x.Ref == noObjectId }));
+            check("converter", (o, _) => o.Select(x => new { x.Id, V = x.Code == "b" }));
+            check("null", (o, _) => o.Select(x => new { x.Id, V = x.Optional == null }));
+        });
+
+#if !EF8
+    [Fact]
+    public void A_setter_that_compares_what_is_stored_as_other_text_is_refused()
+    {
+        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        Assert.ThrowsAny<InvalidOperationException>(
+            () => db.Set<Order>().ExecuteUpdate(s => s.SetProperty(x => x.Total, x => x.Price == 1m ? 100 : 200)));
+        Assert.Equal(Data().Orders.Sum(o => o.Total), db.Set<Order>().Sum(o => o.Total));
+    }
+#endif
+
+    [Fact]
     public void A_stored_form_with_another_order_is_refused()
     {
         using var db = CreateContext(MongoQueryProvider.NativeOnly);
@@ -193,7 +221,7 @@ public class ComputedStoredFormComparisonTests(TemporaryDatabaseFixture database
         static Order Create(int id, int customer, Status status, Status? optional, decimal total, string code)
             => new()
             {
-                Id = id, CustomerId = customer, Status = status, Optional = optional, Plain = status, Total = total, Code = code,
+                Id = id, CustomerId = customer, Status = status, Optional = optional, Plain = status, Total = total, Price = id % 2 == 0 ? 1.0m : 2, Code = code,
                 Key = new Guid($"00000000-0000-0000-0000-00000000000{id}"), Ref = "0123456789abcdef0123456" + id, Flag = id % 2 == 0,
                 When = new DateTime(2024, id, 1, 0, 0, 0, DateTimeKind.Utc)
             };
@@ -222,6 +250,7 @@ public class ComputedStoredFormComparisonTests(TemporaryDatabaseFixture database
         public Status? Optional { get; set; }
         public Status Plain { get; set; }
         public decimal Total { get; set; }
+        public decimal Price { get; set; }
         public string Code { get; set; } = "";
         public Guid Key { get; set; }
         public string Ref { get; set; } = "";
@@ -248,6 +277,7 @@ public class ComputedStoredFormComparisonTests(TemporaryDatabaseFixture database
                 b.Property(o => o.Id).ValueGeneratedNever();
                 b.Property(o => o.Status).HasConversion<string>();
                 b.Property(o => o.Optional).HasConversion<string>();
+                b.Property(o => o.Price).HasConversion<string>();
                 b.Property(o => o.Code).HasConversion(v => "_" + v, v => v.Substring(1));
                 b.Property(o => o.Key).HasConversion<string>();
                 b.Property(o => o.Ref).HasBsonRepresentation(BsonType.ObjectId);

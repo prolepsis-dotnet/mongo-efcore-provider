@@ -2175,6 +2175,23 @@ internal sealed partial class MongoExpressionTranslator
            && (FieldProperty(comparison.Left) is { } leftProperty && IsStoredValueOf(comparison.Right, leftProperty)
                || FieldProperty(comparison.Right) is { } rightProperty && IsStoredValueOf(comparison.Left, rightProperty));
 
+    /// <summary>
+    /// Whether <paramref name="value"/> depends on comparing stored values that can differ where .NET's are equal, or the other way round
+    /// (<see cref="StoredSerialization.PreservesClrEquality"/>). A filter, a sort and an aggregate have to compare what is stored, but a <c>Select</c>
+    /// can compare the values themselves on the client. That goes for the row only: the elements of a collection are not there.
+    /// </summary>
+    internal static bool ComparesUnlikeClient(MongoExpression value)
+        => value switch
+        {
+            MongoFilteredSizeExpression or MongoMappedArrayReduceExpression or MongoElemMatchExpression or MongoQuantifierExpression
+                or MongoArrayExpression or MongoArrayItemExpression or MongoArrayAggregateExpression or MongoArrayAnyExpression => false,
+            MongoBinaryExpression comparison when ComparesFieldWithItsStoredValue(comparison)
+                => (FieldProperty(comparison.Left) ?? FieldProperty(comparison.Right)) is { } property
+                   && !StoredSerialization.PreservesClrEquality(property)
+                   && !comparison.Children.Any(side => side is MongoConstantExpression { Value: null }),
+            _ => value.Children.Any(ComparesUnlikeClient)
+        };
+
     private static bool IsStoredValueOf(MongoExpression value, IProperty property)
         => value switch
         {
