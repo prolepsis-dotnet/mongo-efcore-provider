@@ -32,6 +32,13 @@ Only Storage may call the driver client/collection/session types directly.
   unchanged (no wrapping, no swallowing).
 - **Owned-entity root promotion** (`GetAllChangedRootEntries`): an Unchanged root with a modified owned child is
   promoted to Modified; don't filter the entry list before promotion.
+- **A failed save must leave the tracked entities as they were** (`OwnedItemRenumbering`, #433). Writing a document gives the items of its owned lists new
+  positions, which changes the keys of tracked entities. EF Core discards only the final positions after a failure and would take the temporary ones for a
+  change the user made to a key: the next save throws, and lists in memory lose items. So everything that gets a position is remembered first
+  (`Add`), and `Undo` puts it back when `SaveChanges` throws. The renumbering stays before the write: it can throw (two items with one key), and then nothing
+  may have been stored. `Undo` leaves alone what an interceptor has deleted, detached or cleared in the meantime (giving an entry a state after
+  `ChangeTracker.Clear()` would make EF Core miscount the changes to save), and never replaces the exception of the save. Not covered: an interceptor that
+  deletes the root during a conflict (EF Core throws there, because the items have temporary keys at that time), `SaveChanges(false)` followed by another save, and a root that was promoted to Modified stays Modified.
 - **Everything that saving changes must be added to the entry list** (`AddEntriesPromotedDuringSave`), or EF Core never accepts it.
   Renumbering the items of an owned list also touches Unchanged items (their new ordinal stays store-generated) and leaves the Deleted
   entry of a replaced owned object without its pair (it is saved again by the next `SaveChanges`) (#361, #319).
