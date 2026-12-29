@@ -2542,6 +2542,10 @@ internal static class NativeProjectionBinder
             case MongoArrayExpression or MongoArrayItemExpression or MongoArrayAggregateExpression or MongoArrayAnyExpression:
                 break;
 
+            // Gate 1c6: an aggregate over a related collection. Its array is a $lookup output, so it is always there.
+            case MongoArrayReduceExpression or MongoMappedArrayReduceExpression:
+                break;
+
             // Gate 1d: coalesce (`??`, rendered as $ifNull); the subtree check covers the whole right-nested chain.
             case MongoCoalesceExpression when IsSafeSubtree(leaf):
                 break;
@@ -2654,6 +2658,7 @@ internal static class NativeProjectionBinder
             MongoElementNullCheckExpression => true,
             // These do read an array, but none of them can abort on a missing one.
             MongoArrayExpression or MongoArrayItemExpression or MongoArrayAggregateExpression or MongoArrayAnyExpression => true,
+            MongoArrayReduceExpression or MongoMappedArrayReduceExpression => true,
             MongoSizeExpression or MongoFilteredSizeExpression => allowSizes && MongoAggregationExpressionRenderer.CanRender(expression),
             _ => false
         };

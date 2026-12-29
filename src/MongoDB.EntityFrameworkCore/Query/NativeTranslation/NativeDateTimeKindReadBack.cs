@@ -358,6 +358,8 @@ internal static class NativeDateTimeKindReadBack
                 => TryResolveArrayReduce(reduce, select, level, out var setOperand, out var setLevel)
                     ? ReferencesKindSensitiveDate(setOperand, select, setLevel)
                     : IsDateTimeTyped(reduce),
+            // c.Orders.Max(o => o.Paid ? o.D : null): the fields are those of the element, which has no aliases to resolve.
+            MongoMappedArrayReduceExpression reduce => ReferencesKindSensitiveProperty(reduce),
             MongoConstantExpression or MongoParameterExpression or MongoClockExpression => false,
             // DateTimeOffset.DateTime/LocalDateTime over a DateTimeOffset field: HasDateTimeKind applies only to DateTime
             // properties, so no configured kind is involved.

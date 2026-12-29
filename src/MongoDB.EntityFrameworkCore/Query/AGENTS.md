@@ -352,11 +352,12 @@ Scope, joins, grouping:
   - **`Min`/`Max`/`Average` of an empty group is null also where the CLR type is not nullable** (`MayBeNull`), so `<` leaves the row out, where
     driver LINQ keeps it. For the same reason `Math.Max`, `Math.Min` and `Math.Sign` over one decline without a `??`.
   - `c.Orders.Select(o => o.Total).Sum()` is `c.Orders.Sum(o => o.Total)` (`TryMatchElementAggregateMethod`).
-  - **A computed selector** (`Sum(o => o.Price * o.Qty)`) is `MongoMappedArrayReduceExpression`: the reduction of a per-element `$map`
+  - **A computed selector** (`Sum(o => o.Paid ? o.Total : 0)`) is `MongoMappedArrayReduceExpression`: the reduction of a per-element `$map`
     (`TranslateReferencedComputedAggregate`), where `MongoArrayReduceExpression` reduces the path through the array to one property.
-    Only arithmetic over the element's own default-stored numeric properties, constants and query parameters, and numeric casts of them
-    (`IsNumericArithmeticOverElement`); anything else (a string `Length`, a conditional, a date part) declines, because a null or missing
-    operand would be read as 0 where LINQ throws. Integer division follows the result type, so it truncates per element as C# does; the
+    Whatever the element's translator accepts, values of the enclosing entity included, for a number, and for `Min`/`Max` also text, a date, a bool
+    or an enum. The reduction skips a null element, as SQL does and as LINQ to objects doesn't, and a `Max` of nothing else is null, which is read strictly.
+    A selector that could take a null for something else on the way (`Math.Max(o.Rating.Value, 1)`) declines (`ClassifyNonNullableValueRead`).
+    A cast is only left out where it keeps the number (`UnwrapValuePreservingCasts`): `Sum(o => (int)o.Total)` is computed. Integer division follows the result type, so it truncates per element as C# does; the
     driver-LINQ bridge cannot answer that one (the driver turns `int / int` into a fractional `$divide` and fails on truncation), so it
     fails loudly there.
   - **A correlation with no collection navigation** (`o => c.Key != null && c.Key == o.Fk`) is a keyed array lookup

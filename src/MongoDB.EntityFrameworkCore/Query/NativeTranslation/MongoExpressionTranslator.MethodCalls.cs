@@ -169,10 +169,8 @@ internal sealed partial class MongoExpressionTranslator
         // The aggregate reads the elements.
         referenced.RecordUse?.Invoke(ReferencedUse.Array);
 
-        var body = selector.Body;
-        while (body is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } conversion)
-            body = conversion.Operand;
-
+        // A cast that can change the number (`(int)o.Total`) is computed for each element.
+        var body = UnwrapValuePreservingCasts(selector.Body);
         if (!body.TryGetMemberOrEFProperty(out var receiver, out var name)
             || !ReferenceEquals(receiver.RemoveConvert(), selector.Parameters[0])
             || referenced.ElementType.FindProperty(name) is not { } property
@@ -189,14 +187,14 @@ internal sealed partial class MongoExpressionTranslator
             // The server would compare the documents that DateTimeOffsets are stored as, not the instants (#324).
             && !(returnsElement && typeof(IComparable).IsAssignableFrom(underlying) && underlying != typeof(DateTimeOffset)))
         {
-            return null;
+            return TranslateReferencedComputedAggregate(call, mqlOperator, referenced, selector);
         }
 
         var preserved = mqlOperator is "$sum" or "$avg"
             ? StoredOrdering.PreservesClrValueForNumericReduction(property)
             : StoredOrdering.PreservesClrOrderingForAggregateAndSort(property);
         if (!preserved || (property.GetValueConverter() is not null && !StoredSerialization.HasDefaultKeySerialization(property)))
-            return null;
+            return TranslateReferencedComputedAggregate(call, mqlOperator, referenced, selector);
 
         var field = new MongoFieldExpression(property, LookupExpression.GetFieldPath(property));
         var reduced = ExactDecimal.EnsureReduced(mqlOperator, field, call.Type);
@@ -208,29 +206,29 @@ internal sealed partial class MongoExpressionTranslator
     }
 
     /// <summary>
-    /// <c>Sum</c>/<c>Min</c>/<c>Max</c>/<c>Average</c> of ARITHMETIC over the element (<c>c.Orders.Sum(o =&gt; o.Price * o.Qty)</c>), as the
-    /// reduction of a per-element <c>$map</c> over the looked-up array (<see cref="MongoMappedArrayReduceExpression"/>).
+    /// <c>Sum</c>/<c>Min</c>/<c>Max</c>/<c>Average</c> of a value computed from the element (<c>c.Orders.Sum(o =&gt; o.Paid ? o.Total : 0)</c>,
+    /// <c>c.Orders.Max(o =&gt; o.PlacedAt.Month)</c>), as the reduction of a per-element <c>$map</c> over the looked-up array
+    /// (<see cref="MongoMappedArrayReduceExpression"/>).
     /// </summary>
     /// <remarks>
-    /// Only numeric arithmetic over the element's own default-stored numeric properties, constants and query parameters (and numeric casts
-    /// of them): anything else (a string <c>Length</c>, a conditional, a date part, a member of another entity) declines, because the
-    /// native read of a null or missing operand differs from LINQ's and these are exactly the cases where it would be read as 0. Division
-    /// follows the result type (<c>MapArithmeticOperator</c>): integer division truncates per element, as C# does.
+    /// The reduction skips an element whose value is null, as EF Core's aggregates do, and <c>$min</c>, <c>$max</c> and <c>$avg</c> of nothing else are
+    /// null, which a non-nullable result reads strictly. So a null may reach the reduction, but not be taken for something else on the way
+    /// (<c>Math.Max(null, 1)</c>): that declines. <c>Min</c> and <c>Max</c> also take text, dates and bools.
     /// </remarks>
     private MongoExpression? TranslateReferencedComputedAggregate(
         MethodCallExpression call, string mqlOperator, ReferencedCollectionSource referenced, LambdaExpression selector)
     {
-        var underlying = Nullable.GetUnderlyingType(call.Type) ?? call.Type;
-        if (underlying != typeof(int) && underlying != typeof(long) && underlying != typeof(double)
-            && underlying != typeof(decimal) && underlying != typeof(float))
+        var underlying = call.Type.UnwrapNullableType();
+        if (!IsNumericClrType(underlying)
+            && !(mqlOperator is "$min" or "$max" && (underlying == typeof(string) || underlying == typeof(DateTime) || underlying == typeof(bool) || underlying.IsEnum)))
         {
             return null;
         }
 
-        var elementTranslator = new MongoExpressionTranslator(referenced.ElementType, selector.Parameters[0]);
-        if (!elementTranslator.TryTranslateValue(selector.Body, out var element)
-            || element is not (MongoBinaryExpression { IsArithmetic: true } or MongoConvertExpression or MongoUnaryExpression)
-            || !IsNumericArithmeticOverElement(element, mqlOperator is "$sum" or "$avg"))
+        if (!TryCreateElementPredicateTranslator(selector, referenced.ElementType, out var elementTranslator, out _, readsMissingAsNull: true)
+            || !elementTranslator.TryTranslateValue(selector.Body, out var element)
+            || !MongoAggregationExpressionRenderer.CanRender(element)
+            || MongoAggregationExpressionRenderer.ClassifyNonNullableValueRead(selector.ReturnType, element) == NonNullableValueRead.Decline)
         {
             return null;
         }
@@ -369,26 +367,24 @@ internal sealed partial class MongoExpressionTranslator
         return new ReferencedCollectionSource(lookup.As, root.EntityType);
     }
 
-    private static bool IsNumericArithmeticOverElement(MongoExpression expression, bool numericReduction)
-        => expression switch
+    // Leaves out the casts that keep the number: to a nullable or wider type, and between an enum and its number.
+    private static Expression UnwrapValuePreservingCasts(Expression expression)
+    {
+        while (expression is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } cast)
         {
-            MongoFieldExpression field
-                => !field.Property.IsShadowProperty()
-                   && IsNumericClrType(field.Property.ClrType)
-                   && StoredSerialization.HasDefaultKeySerialization(field.Property)
-                   && (numericReduction
-                       ? StoredOrdering.PreservesClrValueForNumericReduction(field.Property)
-                       : StoredOrdering.PreservesClrOrderingForAggregateAndSort(field.Property)),
-            // A parameter carries no static type here (no property supplies its serialization context), but it is an operand of numeric
-            // arithmetic, which the translator builds only from numeric operands.
-            MongoParameterExpression => true,
-            MongoConstantExpression => IsNumericClrType(expression.Type),
-            MongoBinaryExpression { IsArithmetic: true } binary
-                => IsNumericArithmeticOverElement(binary.Left, numericReduction) && IsNumericArithmeticOverElement(binary.Right, numericReduction),
-            MongoConvertExpression convert
-                => IsNumericClrType(convert.Type) && IsNumericArithmeticOverElement(convert.Operand, numericReduction),
-            _ => false
-        };
+            var from = NumberType(cast.Operand.Type);
+            var to = NumberType(cast.Type);
+            if (from != to && !IsWideningNumericConvert(from, to))
+                break;
+
+            expression = cast.Operand;
+        }
+
+        return expression;
+
+        static Type NumberType(Type type)
+            => type.UnwrapNullableType() is { IsEnum: true } enumType ? Enum.GetUnderlyingType(enumType) : type.UnwrapNullableType();
+    }
 
     private static bool IsNumericClrType(Type type)
     {
@@ -476,13 +472,13 @@ internal sealed partial class MongoExpressionTranslator
     /// </remarks>
     private bool TryCreateElementPredicateTranslator(
         LambdaExpression predicate, ITypeBase elementType,
-        [NotNullWhen(true)] out MongoExpressionTranslator? translator, out bool isCorrelated)
+        [NotNullWhen(true)] out MongoExpressionTranslator? translator, out bool isCorrelated, bool readsMissingAsNull = false)
     {
         translator = null;
         isCorrelated = ReferencesEnclosingScope(predicate.Body, predicate.Parameters[0], out var freeParam);
         if (!isCorrelated)
         {
-            translator = new MongoExpressionTranslator(elementType);
+            translator = new MongoExpressionTranslator(elementType) { ReadsMissingAsNull = readsMissingAsNull };
             return true;
         }
 
@@ -497,7 +493,7 @@ internal sealed partial class MongoExpressionTranslator
 
         // innerPrefix null, not "": the renderer prepends the element scope's variable itself.
         translator = new MongoExpressionTranslator(
-            elementType, outerParam: rootParam, outerEntityType: rootEntityType, innerPrefix: null);
+            elementType, outerParam: rootParam, outerEntityType: rootEntityType, innerPrefix: null) { ReadsMissingAsNull = readsMissingAsNull };
         return true;
     }
 
