@@ -298,6 +298,86 @@ public class NativeGroupByConstructedDateTests(TemporaryDatabaseFixture database
         Assert.Equal(5, groups.Select(g => new { g.Key, N = g.Count() }).ToList().Count);
     }
 
+    public static TheoryData<string, Func<IQueryable<Order>, IEnumerable>> QueriesWithAVariable
+    {
+        get
+        {
+            var from = February;
+            var (year, month, day, last, hour) = (2024, 2, 15, 31, 7);
+            return new TheoryData<string, Func<IQueryable<Order>, IEnumerable>>
+            {
+                { "year from a variable", q => q.GroupBy(o => new DateTime(year, o.PlacedAt.Month, 1)).Select(g => new { g.Key, N = g.Count() }) },
+                { "month from a variable", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, month, 1)).Select(g => new { g.Key, N = g.Count() }) },
+                { "day from a variable", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, day)).Select(g => new { g.Key, N = g.Count() }) },
+                { "computed variable", q => q.GroupBy(o => new DateTime(year - 1, o.PlacedAt.Month, 1)).Select(g => new { g.Key, N = g.Count() }) },
+                { "year and month from variables", q => q.Where(o => o.PlacedAt.Day < 30).GroupBy(o => new DateTime(year, month, o.PlacedAt.Day)).Select(g => new { g.Key, N = g.Count() }) },
+                { "same day of another year", q => q.GroupBy(o => new DateTime(year, o.PlacedAt.Month, o.PlacedAt.Day)).Select(g => new { g.Key, N = g.Count() }) },
+                { "last day, only of January", q => q.Where(o => o.PlacedAt.Month == 1).GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, last)).Select(g => new { g.Key, N = g.Count() }) },
+                { "hour from a variable", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, o.PlacedAt.Day, hour, o.PlacedAt.Minute, 0)).Select(g => new { g.Key, N = g.Count() }) },
+                { "millisecond from a variable", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, 1, 1, 0, 0, 0, hour)).Select(g => new { g.Key, N = g.Count() }) },
+                { "variable, bare key", q => q.GroupBy(o => new DateTime(year, o.PlacedAt.Month, 1)).Select(g => g.Key) },
+                { "variable, filtered and sorted", q => q.GroupBy(o => new DateTime(year, o.PlacedAt.Month, 1)).Where(g => g.Key >= from).OrderBy(g => g.Key).Select(g => new { g.Key, N = g.Count() }) },
+                { "variable, in an anonymous key", q => q.GroupBy(o => new { Month = new DateTime(year, o.PlacedAt.Month, 1), o.Rank }).Select(g => new { g.Key, N = g.Count() }) },
+                { "variable, grouped again", q => q.GroupBy(o => new DateTime(year, o.PlacedAt.Month, 1)).Select(g => new { g.Key, N = g.Count() }).GroupBy(r => r.Key.Month).Select(g => new { g.Key, N = g.Sum(r => r.N) }) },
+                { "variable, optional date", q => q.Where(o => o.ShippedAt != null).GroupBy(o => new DateTime(year, o.ShippedAt!.Value.Month, 1)).Select(g => new { g.Key, N = g.Count() }) }
+            };
+        }
+    }
+
+    public static TheoryData<string, Func<IQueryable<Order>, IEnumerable>> QueriesWithAVariableThatMakesNoDate
+    {
+        get
+        {
+            var (year, month, last, hour, zero, large, huge) = (2023, 13, 31, 24, 0, 10_000, int.MaxValue);
+            return new TheoryData<string, Func<IQueryable<Order>, IEnumerable>>
+            {
+                { "month 13 from a variable", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, month, 1)).Select(g => new { g.Key, N = g.Count() }) },
+                { "month 0 from a variable", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, zero, 1)).Select(g => new { g.Key, N = g.Count() }) },
+                { "year 0 from a variable", q => q.GroupBy(o => new DateTime(zero, o.PlacedAt.Month, 1)).Select(g => new { g.Key, N = g.Count() }) },
+                { "year 10000 from a variable", q => q.GroupBy(o => new DateTime(large, o.PlacedAt.Month, 1)).Select(g => new { g.Key, N = g.Count() }) },
+                { "last day from a variable", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, last)).Select(g => new { g.Key, N = g.Count() }) },
+                { "29 February in another year", q => q.GroupBy(o => new DateTime(year, o.PlacedAt.Month, o.PlacedAt.Day)).Select(g => new { g.Key, N = g.Count() }) },
+                { "hour 24 from a variable", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, o.PlacedAt.Day, hour, 0, 0)).Select(g => new { g.Key, N = g.Count() }) },
+                { "month too large for the server", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, huge, 1)).Select(g => new { g.Key, N = g.Count() }) }
+            };
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(QueriesWithAVariable))]
+    public void Groups_by_a_date_with_a_variable_as_over_objects(string name, Func<IQueryable<Order>, IEnumerable> query)
+        => Groups_by_a_constructed_date_as_over_objects(name, query);
+
+    [Theory]
+    [MemberData(nameof(QueriesWithAVariableThatMakesNoDate))]
+    public void Throws_for_a_variable_that_makes_no_date_if_a_row_is_grouped(string name, Func<IQueryable<Order>, IEnumerable> query)
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => Rows(query(Orders.AsQueryable())));
+        Assert.Empty(Rows(query(Orders.Where(o => o.Id > 99).AsQueryable())));
+
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
+        {
+            using var db = CreateContext(mode, name);
+            Assert.Throws<MongoCommandException>(() => Rows(query(db.Entities)));
+            Assert.Empty(Rows(query(db.Entities.Where(o => o.Id > 99))));
+        }
+    }
+
+    [Fact]
+    public void Checks_a_variable_each_time_the_query_runs()
+    {
+        using var db = CreateContext(MongoQueryProvider.NativeOnly, nameof(Checks_a_variable_each_time_the_query_runs));
+
+        Assert.Equal([new(2023, 2, 10), new(2023, 7, 10)], Keys(2023, 10));
+        Assert.Equal([new(2022, 2, 28), new(2022, 7, 28)], Keys(2022, 28));
+        Assert.Contains("There is no such date: 2023-2-29", Assert.Throws<MongoCommandException>(() => Keys(2023, 29)).Message);
+        Assert.Equal([new(2024, 2, 29), new(2024, 7, 29)], Keys(2024, 29));
+
+        List<DateTime> Keys(int year, int day)
+            => db.Entities.Where(o => o.PlacedAt.Month == 2 || o.PlacedAt.Month == 7)
+                .GroupBy(o => new DateTime(year, o.PlacedAt.Month, day)).OrderBy(g => g.Key).Select(g => g.Key).ToList();
+    }
+
     [Fact]
     public void Select_Distinct_and_GroupBy_agree()
     {

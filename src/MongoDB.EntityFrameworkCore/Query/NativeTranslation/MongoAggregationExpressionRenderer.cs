@@ -632,9 +632,40 @@ internal static partial class MongoAggregationExpressionRenderer
 
     private static readonly string[] DatePartNames = ["year", "month", "day", "hour", "minute", "second", "millisecond"];
 
+    private static readonly string[] DatePartOperators = ["$year", "$month", "$dayOfMonth", "$hour", "$minute", "$second", "$millisecond"];
+
     private static BsonValue RenderConstructedDate(MongoConstructedDateExpression node, PlaceholderTable placeholders, string? elementVariable)
-        => new BsonDocument("$dateFromParts", new BsonDocument(
-            node.Parts.Select((part, i) => new BsonElement(DatePartNames[i], Render(part, placeholders, elementVariable)))));
+    {
+        var date = new BsonDocument("$dateFromParts", new BsonDocument(node.Parts.Select((_, i) => new BsonElement(DatePartNames[i], Part(i)))));
+        if (!node.MayNotExist)
+            return date;
+
+        // A part that is out of range carries over into the others, so the date has other parts than it was made of. The server fails for a year that is out of
+        // range by itself. There is no operator that fails with a message, so this converts the message to a date. It is null if a part is, as the date is.
+        const string variable = "date";
+        var checks = Enumerable.Range(1, node.Parts.Count - 1).Select(
+            i => new BsonDocument("$eq", new BsonArray { new BsonDocument(DatePartOperators[i], "$$" + variable), Part(i) }));
+        var message = new BsonArray { "There is no such date: " };
+        for (var i = 0; i < node.Parts.Count; i++)
+        {
+            if (i > 0)
+                message.Add(i < 3 ? "-" : i == 3 ? " " : i == 6 ? "." : ":");
+            message.Add(new BsonDocument("$toString", Part(i)));
+        }
+
+        return new BsonDocument("$let", new BsonDocument
+        {
+            { "vars", new BsonDocument(variable, date) },
+            {
+                "in", new BsonDocument("$cond", new BsonArray
+                {
+                    new BsonDocument("$and", new BsonArray(checks)), "$$" + variable, new BsonDocument("$toDate", new BsonDocument("$concat", message))
+                })
+            }
+        });
+
+        BsonValue Part(int i) => Render(node.Parts[i], placeholders, elementVariable);
+    }
 
     private static BsonValue RenderDateAdd(MongoDateAddExpression node, PlaceholderTable placeholders, string? elementVariable)
         => new BsonDocument("$dateAdd", new BsonDocument

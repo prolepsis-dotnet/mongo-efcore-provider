@@ -161,6 +161,9 @@ db.Orders
 The keys are of kind `Unspecified`, and are compared with the date and time that the value shows, whatever its kind, as in .NET. This applies to the native query provider,
 which is the default.
 
+A year, month, day or time from a variable that makes a date that doesn't exist, such as `new DateTime(o.PlacedAt.Year, month, 1)` with month 13, now fails the query with a
+`MongoCommandException`. It used to be carried over into the next month or year without an error.
+
 #### Why
 
 The previous results were not those of the same query in .NET, and depended on the time zone of the machine.
