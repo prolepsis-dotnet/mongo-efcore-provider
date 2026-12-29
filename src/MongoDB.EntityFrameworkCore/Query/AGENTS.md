@@ -230,6 +230,11 @@ Scope, joins, grouping:
     that a left join can leave out (`TryGetEnclosingScopes`). Each has a path of its own (`MongoOuterFieldExpression`), so whatever resolves a member must prefix it
     with that of `FindJoinedScope` or `FindOuterScope`: without it the root's field of that name is read, without an error. Refused in the list of a group, whose
     rows are not the root of the document.
+  - Such a condition can also read an object that the element or the row owns (`x.Size.Width > o.Rank`). The server compares the two values, and a missing one is
+    less than any other, so a member behind an optional object is read as null there (`ReadsThroughMissingObject`, `OuterField`). In the aggregates and the key of a
+    group the row is `RowParam`, not `SelfParam`, which would turn on the whole-entity arms. In a sorted list of a group it is unknown, and refused (#470).
+  - A `Select` over the elements that reads through such an object gives nulls, whatever the type of the value (`x.Items.Select(i => i.Size.Width).Distinct().Any(w => w < 3)`).
+    `MongoArrayElementInfo.MayBeNull` says so to the operators after it, through a `Distinct` or set operator: without it the null is less than any value.
   - A join from the rows (`join p in products on i.ProductId equals p.Id`, or a navigation of a referenced element) is one more source
     (`MongoUnwindSource.Join`, `TryTranslateJoinFromUnwoundRows`), not a `JoinInfo`: its `$lookup` reads its key from inside the unwound element, so the
     lowerer emits it in its place among `UnwindOps` and leaves it out of the `$lookup`s before them. The fallback must not see that `$lookup`: the
