@@ -181,7 +181,7 @@ internal sealed class MongoPipelineFactory
             else if (stage is MongoSetDifferenceStage setDiff)
                 template.AddRange(RenderSetDifference(setDiff, renderer, placeholders).Select(StageSlot.Rendered));
             else if (stage is MongoVectorSearchStage vectorSearch)
-                template.Add(StageSlot.Deferred(CreateVectorSearchBuilder(vectorSearch.Search, renderer, placeholders)));
+                template.Add(StageSlot.Deferred(CreateVectorSearchBuilder(vectorSearch.Search, placeholders)));
             else if (stage is MongoUnwindStage { ClientFiltered: true })
                 continue;
             else if (stage is MongoUnwindStage { AtMostOneMatch: true } singleMatch)
@@ -294,7 +294,6 @@ internal sealed class MongoPipelineFactory
     /// </remarks>
     private static Func<MongoNativeBuildContext, BsonDocument> CreateVectorSearchBuilder(
         MongoVectorSearch search,
-        MongoQueryLanguageRenderer renderer,
         PlaceholderTable placeholders)
     {
         var preFilterTemplate = search.PreFilter is null
