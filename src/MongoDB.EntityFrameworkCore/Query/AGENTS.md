@@ -238,7 +238,12 @@ Scope, joins, grouping:
     projected as `_cr<N>` (`TryStageClientMember`, `TryGetClientOperands`). The rows are not whole documents, so the mixed reader can't do it.
     What the server would write as other text than .NET (an enum, a bool, a date) is read as it is, not concatenated there. A method of the driver
     (`Truncate`) is left to the driver, and a change of case is null for a null, as in any other `Select`.
-  - Refused: another `SelectMany` and set operations after it, a whole entity beside other values, and a `GroupBy` on a whole owned object.
+  - As an operand of a set operation it needs a projection of values, or a `Distinct` or `GroupBy` of its own. `AppendUnwindStages` runs in the operand's
+    pipeline, ahead of its `$group` and `$project`, on either side. After the combine the rows are no longer the unwound ones: ask `IsUnwindTerminalOnly`
+    or `IsProjectedSetOpOutput`, not whether there are `UnwindSources`.
+  - An unwound document that is in every row is like the root (`PresentUnwoundDocuments`): a required property is only missing from a malformed one,
+    and reads as its default then, except one of a derived type. One of an owned reference or a left join can be absent, so its members are null in a set operation.
+  - Refused: another `SelectMany` after it, a set operation over whole elements, a whole entity beside other values, and a `GroupBy` on a whole owned object.
 - **A construction or conditional over a join that can't be read back whole is built by the shaper**
   (`NativeJoinScopeProjectionBinder.TryStageClientMember`): one whose class map names a member differently (`Id` is `_id`), or any over a
   chain. Each value it reads, and a conditional's test, is projected as `_cr<N>`; `MongoSelectDefinition.AddJoinedClientMember` keeps the
@@ -595,7 +600,7 @@ Scope, joins, grouping:
   link's `PrecedingOps` (`AppendSetOperation`). Whole-entity `Intersect`/`Except` never nest; projected operands nest and chain with all
   four operators (`IsProjectedSetOpChainSelect`).
 - **A projected set-op operand runs whole in its own pipeline, on either side**: its joins and what reads them (`MongoSetOperation.OperandQuery`,
-  `AppendLookupAndPostJoinStages`), its `$group` with the filter, sort and paging on the groups, its `$project`, and the operators on that. A new
+  `AppendLookupAndPostJoinStages`), its `SelectMany` (`AppendUnwindStages`), its `$group` with the filter, sort and paging on the groups, its `$project`, and the operators on that. A new
   kind of stage has to be emitted there, or `IsProjectedOperandSelect` has to decline it: one that is left out is silently wrong.
 - **Projected set-op operands are read through source1's shaper.** Bare scalars with different aliases re-alias source2
   (`CanAlignBareScalarAliases`); one with operators or a set operation of its own keeps its alias for them (`EmittedAlias`) and is renamed at the
@@ -603,7 +608,8 @@ Scope, joins, grouping:
   (`TryFindBakedInLeaves`, `ReadLeavesFromDocument`); a type that doesn't read back as the same C# value declines (`IsReadBackUnchanged`). A joined
   `Select` leaves such values to the shaper altogether, and a set operation projects them after all (`ProjectJoinedConstants`).
   Operands must store each alias the same way
-  (`OperandSerializationsMatch`), also in the members of a constructed object. A missing member is read as null like the others, except where C# reads a non-nullable type:
+  (`OperandSerializationsMatch`), also in the members of a constructed object. The server also compares the order of the fields, so the lowerer writes each
+  operand in the first one's order (`InOrderOf`); an object in a key can't be reordered and declines (`NewObjectsHaveOneMemberOrder`). A missing member is read as null like the others, except where C# reads a non-nullable type:
   that has to throw. A null of source2 behind one declines. A `Distinct` keeps a missing required member apart from a null one, but not under a joined
   or owned document, which is missing in ordinary data (`WithNullUnderMissingParent`).
   An operand with lookups that projects a whole entity declines (`HoldsAnEntity`): the root holds the joined documents, and a joined entity is under its
