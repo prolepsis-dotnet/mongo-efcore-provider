@@ -38,6 +38,15 @@ public class ByteArrayLengthTests(TemporaryDatabaseFixture database) : IClassFix
             check("less", q => q.Where(x => x.Bytes.Length < 2).Select(x => new { x.Id }));
             check("not less", q => q.Where(x => !(x.Bytes.Length < 2)).Select(x => new { x.Id }));
             check("empty", q => q.Where(x => x.Bytes.Length == 0).Select(x => new { x.Id }));
+            // EF Core turns these into Any().
+            check("more than zero", q => q.Where(x => x.Bytes.Length > 0).Select(x => new { x.Id }));
+            check("at least one", q => q.Where(x => 1 <= x.Bytes.Length).Select(x => new { x.Id }));
+            check("not zero", q => q.Where(x => x.Bytes.Length != 0).Select(x => new { x.Id }));
+            check("Any()", q => q.Where(x => x.Bytes.Any()).Select(x => new { x.Id }));
+            check("not Any()", q => q.Where(x => !x.Bytes.Any()).Select(x => new { x.Id }));
+            check("more than zero, with a condition", q => q.Where(x => x.Bytes.Length > 0 && x.Optional != null).Select(x => new { x.Id }));
+            check("element with more than zero", q => q.Where(x => x.Parts.Any(p => p.Data.Length > 0)).Select(x => new { x.Id }));
+            check("All", q => new object[] { q.All(x => x.Bytes.Length > 0), q.Any(x => x.Bytes.Length > 0) }.AsQueryable());
             check("null checked", q => q.Where(x => x.Optional != null && x.Optional.Length <= 2).Select(x => new { x.Id }));
             check("Count()", q => q.Where(x => x.Bytes.Count() == 2).Select(x => new { x.Id }));
             check("LongCount()", q => q.Where(x => x.Bytes.LongCount() == 2L).Select(x => new { x.Id }));
@@ -55,6 +64,8 @@ public class ByteArrayLengthTests(TemporaryDatabaseFixture database) : IClassFix
         {
             check("value", q => q.Select(x => new { x.Id, V = x.Bytes.Length }));
             check("Count()", q => q.Select(x => new { x.Id, V = x.Bytes.Count() }));
+            check("Any()", q => q.Select(x => new { x.Id, V = x.Bytes.Any(), W = x.Bytes.Length > 0 }));
+            check("key with more than zero", q => q.GroupBy(x => x.Bytes.Length > 0).Select(g => new { g.Key, N = g.Count(x => x.Bytes.Length > 0) }));
             check("beside the bytes", q => q.Select(x => new { x.Id, x.Bytes, V = x.Bytes.Length, W = x.Bytes.Length + 1 }));
             check("owned", q => q.Select(x => new { x.Id, V = x.Part.Data.Length }));
             check("beside the entity", q => q.Select(x => new { x, V = x.Bytes.Length }).AsEnumerable().Select(r => new { r.x.Id, r.V }).AsQueryable());
@@ -68,6 +79,18 @@ public class ByteArrayLengthTests(TemporaryDatabaseFixture database) : IClassFix
         });
 
     [Fact]
+    public void The_length_of_another_array()
+        => Run(check =>
+        {
+            check("value", q => q.Select(x => new { x.Id, V = x.Numbers.Length }));
+            check("bare", q => q.Select(x => (object)x.Numbers.Length));
+            check("beside the array", q => q.Select(x => new { x.Id, x.Numbers, V = x.Numbers.Length, W = x.Numbers.Length + 1 }));
+            check("beside the entity", q => q.Select(x => new { x, V = x.Numbers.Length }).AsEnumerable().Select(r => new { r.x.Id, r.V }).AsQueryable());
+            check("bytes", q => q.Select(x => new { x.Id, V = x.Chunks.Length }));
+            check("filtered later", q => q.Select(x => new { x.Id, V = x.Numbers.Length }).Where(r => r.V > 1));
+        });
+
+    [Fact]
     public void The_length_of_null_is_null()
     {
         using var db = CreateContext(MongoQueryProvider.NativeOnly);
@@ -75,18 +98,32 @@ public class ByteArrayLengthTests(TemporaryDatabaseFixture database) : IClassFix
         // Document 2 has null, and 4 doesn't have the field. LINQ to objects throws.
         Assert.Equal([1], db.Items.Where(x => x.Optional!.Length < 3).Select(x => x.Id).ToList());
         Assert.Equal([1, 3], db.Items.Where(x => x.Optional!.Length != none).OrderBy(x => x.Id).Select(x => x.Id).ToList());
+        Assert.Equal([1, 3], db.Items.Where(x => x.Optional!.Length > 0).OrderBy(x => x.Id).Select(x => x.Id).ToList());
+        Assert.Empty(db.Items.Where(x => x.Optional!.Length == 0).ToList());
         Assert.Equal([2, null, 3, null], db.Items.OrderBy(x => x.Id).Select(x => (int?)x.Optional!.Length).ToList());
         Assert.Throws<InvalidOperationException>(() => db.Items.OrderBy(x => x.Optional!.Length).Select(x => new { V = x.Optional!.Length + 1 }).ToList());
     }
 
-    [Fact]
-    public void The_length_of_a_value_that_is_stored_as_text_is_refused()
+    // The driver would answer a filter with no rows, or with all of them.
+    [Theory]
+    [InlineData(MongoQueryProvider.NativeOnly)]
+    [InlineData(MongoQueryProvider.Native)]
+    public void The_length_of_a_value_that_is_stored_as_text_is_refused(MongoQueryProvider mode)
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
-        Assert.ThrowsAny<InvalidOperationException>(() => db.Items.Where(x => x.Text.Length == 2).ToList());
-        Assert.ThrowsAny<InvalidOperationException>(() => db.Items.OrderBy(x => x.Text.Length).ToList());
-        Assert.ThrowsAny<InvalidOperationException>(() => db.Items.GroupBy(x => x.Text.Length).Select(g => new { g.Key }).ToList());
+        using var db = CreateContext(mode);
+        Assert.Contains("over the property 'Item.Text'", Refused(() => db.Items.Where(x => x.Text.Length == 2).ToList()));
+        Assert.Contains("over the property 'Item.Text'", Refused(() => db.Items.Where(x => x.Text.Length > 0).ToList()));
+        Assert.Contains("over the property 'Item.Text'", Refused(() => db.Items.Where(x => x.Text.Count() == 2).ToList()));
+        Refused(() => db.Items.OrderBy(x => x.Text.Length).ToList());
+        Refused(() => db.Items.GroupBy(x => x.Text.Length).Select(g => new { g.Key }).ToList());
         Assert.Equal([2, 1, 3, 0], db.Items.OrderBy(x => x.Id).Select(x => x.Text.Length).ToList());
+
+        static string Refused(Action query)
+        {
+            var exception = Record.Exception(query);
+            Assert.True(exception is InvalidOperationException or NotSupportedException, $"{exception}");
+            return exception.Message;
+        }
     }
 
     private void Run(Action<Action<string, Func<IQueryable<Item>, IQueryable<object>>>> checks)
@@ -154,7 +191,7 @@ public class ByteArrayLengthTests(TemporaryDatabaseFixture database) : IClassFix
     private static Item Create(int id, byte[] bytes, byte[]? optional)
         => new()
         {
-            Id = id, Bytes = bytes, Optional = optional, Text = bytes, Part = new Part { Data = bytes },
+            Id = id, Bytes = bytes, Optional = optional, Text = bytes, Numbers = bytes.Select(b => (int)b).ToArray(), Chunks = [bytes, [1]], Part = new Part { Data = bytes },
             Parts = bytes.Select(b => new Part { Data = new byte[b] }).ToList()
         };
 
@@ -164,6 +201,8 @@ public class ByteArrayLengthTests(TemporaryDatabaseFixture database) : IClassFix
         public byte[] Bytes { get; set; } = [];
         public byte[]? Optional { get; set; }
         public byte[] Text { get; set; } = [];
+        public int[] Numbers { get; set; } = [];
+        public byte[][] Chunks { get; set; } = [];
         public Part Part { get; set; } = new();
         public List<Part> Parts { get; set; } = [];
     }

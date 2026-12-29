@@ -864,11 +864,11 @@ internal sealed partial class MongoExpressionTranslator
         return true;
     }
 
-    // The number of bytes of a byte[], which is stored as binary data and not as an array: `Length` or `Count()`.
+    // The number of bytes of a byte[], which is stored as binary data and not as an array. The preprocessor has made `Count()` and `Any()` of it a `Length`.
     private static bool TryMatchByteLength(Expression node, [NotNullWhen(true)] out Expression? receiver)
     {
-        receiver = TryMatchCountExpression(node, out var source, out var predicate) && predicate is null && source.Type == typeof(byte[])
-            ? source
+        receiver = node is UnaryExpression { NodeType: ExpressionType.ArrayLength, Operand: var array } && array.Type == typeof(byte[])
+            ? array
             : null;
         return receiver is not null;
     }

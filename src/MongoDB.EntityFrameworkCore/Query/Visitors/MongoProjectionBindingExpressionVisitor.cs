@@ -376,7 +376,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
             // Numeric Negate/widening-cast leaves (`-x.A`) join via the emit side's IsNumericComputedLeafShape: the
             // default walk would re-apply Negate over the already-negated server value (+x.A). With Route == Projection a
             // top-level widening Convert is claimed by the numeric-cast case above.
-            // `x.Bytes.Length` is an ArrayLength, where the length of a string is a member.
+            // The length of an array is an ArrayLength, where the length of a string is a member.
             case MethodCallExpression or UnaryExpression { NodeType: ExpressionType.Not or ExpressionType.ArrayLength } or BinaryExpression
                 when IsNativeComputedLeaf(expression):
             case UnaryExpression
@@ -595,7 +595,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
         => QueryExpression.Select.TryGetProjectionLeaf(GetCurrentProjectionMember().Last?.Name, out var projection)
            && projection.Value.Source is { } source
            && ExpressionEqualityComparer.Instance.Equals(source, expression)
-           && projection.Value.Expression is MongoRegexExpression or MongoStringIndexOfExpression or MongoBinaryExpression
+           && (projection.Value.Expression is MongoRegexExpression or MongoStringIndexOfExpression or MongoBinaryExpression
                or MongoUnaryExpression or MongoMathExpression or MongoTrimExpression or MongoSubstringExpression
                or MongoReplaceExpression or MongoStringFirstOrLastExpression or MongoStringLengthExpression
                // `x.S.Substring(0, 1) ?? "none"`: the server computes the whole $ifNull, so the client form must not
@@ -611,7 +611,9 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                // from the alias, which holds the bool.
                or MongoElementNullCheckExpression
                // `a is Dog`, where Dog has derived types.
-               or MongoInExpression;
+               or MongoInExpression
+               // The length of an array. `x.List.Count()` is read in another way.
+               || expression.NodeType == ExpressionType.ArrayLength && projection.Value.Expression is MongoSizeExpression);
 
     private static bool IsTypeTest(Expression expression)
         => expression is TypeBinaryExpression
