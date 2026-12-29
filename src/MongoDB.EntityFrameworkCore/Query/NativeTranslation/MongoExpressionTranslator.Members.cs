@@ -581,7 +581,9 @@ internal sealed partial class MongoExpressionTranslator
         // A property that is not in the document is not in the row either; $group, unlike $project, writes a null for it.
         fieldRef = new MongoElementRefExpression(
             projection.Alias, type, nullSafe: scope.IsSetOperation && type.IsNullableType(),
-            valueProperty: scope.IsSetOperation ? null : (projection.Expression as MongoElementRefExpression)?.ValueProperty);
+            valueProperty: scope.IsSetOperation ? null : (projection.Expression as MongoElementRefExpression)?.ValueProperty,
+            // A second GroupBy reads the value for the first one, so it has to throw for its null.
+            throwsOnNull: scope.IsGrouped && projection.ThrowsOnNull);
         return true;
     }
 
@@ -846,7 +848,7 @@ internal sealed partial class MongoExpressionTranslator
     /// Whether the member chain <paramref name="node"/> (rooted on a scope parameter) crosses an optional complex property,
     /// or with <paramref name="includeOwned"/> an optional owned reference, before its leaf.
     /// </summary>
-    private bool CrossesOptionalHop(Expression node, bool includeOwned)
+    internal bool CrossesOptionalHop(Expression node, bool includeOwned)
     {
         node = Unwrap(node);
         while (node is MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: { } nullableReceiver }

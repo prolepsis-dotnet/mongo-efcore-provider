@@ -122,22 +122,25 @@ public class NativeReferenceCollectionCountPredicateTests(TemporaryDatabaseFixtu
     }
 
     [Fact]
-    public void Union_after_count_predicate_is_refused()
+    public void Count_predicate_after_Union()
     {
         var seed = SeedThreeOwnersAndOrders();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(Union_after_count_predicate_is_refused));
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(Count_predicate_after_Union));
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() => db.Owners.Union(db.Owners).Where(o => o.Orders.Count > 1).ToList());
+        Assert.Equal(
+            InMemoryOracle(seed, o => o.Orders.Count > 1).Select(o => o.Name).Order(),
+            db.Owners.Union(db.Owners).Where(o => o.Orders.Count > 1).ToList().Select(o => o.Name).Order());
     }
 
     [Fact]
-    public void Concat_after_count_predicate_is_refused()
+    public void Concat_after_count_predicate()
     {
         var seed = SeedThreeOwnersAndOrders();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(Concat_after_count_predicate_is_refused));
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(Concat_after_count_predicate));
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() =>
-            db.Owners.Where(o => o.Orders.Count > 1).Concat(db.Owners.Where(o => o.Name == "Bob")).ToList());
+        Assert.Equal(
+            InMemoryOracle(seed, o => o.Orders.Count > 1).Concat(InMemoryOracle(seed, o => o.Name == "Bob")).Select(o => o.Name).Order(),
+            db.Owners.Where(o => o.Orders.Count > 1).Concat(db.Owners.Where(o => o.Name == "Bob")).ToList().Select(o => o.Name).Order());
     }
 
     [Fact]

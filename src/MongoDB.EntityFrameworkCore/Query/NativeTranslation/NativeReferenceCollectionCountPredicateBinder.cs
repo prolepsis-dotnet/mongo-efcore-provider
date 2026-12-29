@@ -90,7 +90,7 @@ internal static class NativeReferenceCollectionCountPredicateBinder
             mongoQ.AddLookup(lookup);
 
         // PipelineOps are lowered before AppendLookupStages, so a $match reading the $lookup array would run before it exists:
-        // this flips ActiveOps to PostJoinOps. A dedicated flag (not JoinInnerAccessConfirmed) so Route declines a later whole-entity set op,
+        // this flips ActiveOps to PostJoinOps. A dedicated flag (not JoinInnerAccessConfirmed) so Route declines a later SelectMany,
         // whose lowering does not flush PostJoinOps, and so a later join's alias doesn't take this $lookup's.
         mongoQ.Select.MarkReferenceCollectionCountPredicateConfirmed();
 

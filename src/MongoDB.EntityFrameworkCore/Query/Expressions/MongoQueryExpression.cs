@@ -43,6 +43,11 @@ internal sealed partial class MongoQueryExpression : Expression
             new EntityProjectionExpression(entityType, new RootReferenceExpression(entityType));
     }
 
+    /// <summary>Creates a query of the entities that <paramref name="select"/> gives: those of a set operation over whole entities.</summary>
+    internal MongoQueryExpression(IEntityType entityType, MongoSelectDefinition select)
+        : this(entityType)
+        => Select = select;
+
     /// <summary>
     /// Represents the Mongo collection this query is bound to.
     /// </summary>

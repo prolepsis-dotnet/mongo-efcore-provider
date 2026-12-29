@@ -31,7 +31,7 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// array must run after the <c>$lookup</c> but <see cref="MongoSelectDefinition.PipelineOps"/> are emitted before it, so the
 /// commit flips to <see cref="MongoSelectDefinition.PostJoinOps"/> exactly as the count-comparison binder does
 /// (<see cref="MongoSelectDefinition.MarkReferenceCollectionCountPredicateConfirmed"/>), which also makes
-/// <see cref="MongoSelectDefinition.Route"/> decline a later set operation of whole entities or unwind.
+/// <see cref="MongoSelectDefinition.Route"/> decline a later unwind.
 /// </remarks>
 internal static class NativeReferencedCollectionBinder
 {
@@ -116,8 +116,9 @@ internal static class NativeReferencedCollectionBinder
         stamps = staging.BareCountStamps;
         uses = staging.LookupUses;
 
-        // Only the plain root scan: after a terminal operator or over a join scope the lowering has no place for the flip.
-        if (mongoQ.Select.HasTerminalOperator || mongoQ.Select.JoinScope is not null)
+        // Only documents of the root, those of a set operation included: after another terminal operator or over a join scope the lowering has no place
+        // for the flip.
+        if (mongoQ.Select.HasTerminalOperatorOverEntities || mongoQ.Select.JoinScope is not null)
             return false;
 
         var resolvedAny = false;

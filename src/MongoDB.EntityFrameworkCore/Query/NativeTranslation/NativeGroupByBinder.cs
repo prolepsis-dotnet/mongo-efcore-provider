@@ -153,6 +153,16 @@ internal static partial class NativeGroupByBinder
             throwsOnNull = true;
         }
 
+        // `GroupBy(o => o.Customer.Home.Zone)`: a customer without a Home has no value either. A bool is one: a comparison with null is false.
+        var readsOptionalObject = translator.ReadsThroughOptionalObject(body);
+        if (readsOptionalObject && IsNonNullableValueType(keyType) && !IsPredicate(translated))
+        {
+            if (AbsorbsNull(translated))
+                return false;
+
+            throwsOnNull = true;
+        }
+
         // An unmatched outer row of a left join has no value for the inner side, so its _id part is missing/null, read back as default(T) for a non-nullable key
         // (an order-less owner silently becomes a 0 group, or merges with a real one). Decline; a nullable spelling ((decimal?)o.Total) groups it under null and stays
         // native. A key containing a condition over that side declines too: the value is missing but its CLR type non-nullable, so the renderer's null guard
@@ -168,7 +178,8 @@ internal static partial class NativeGroupByBinder
         // A nullable key over that side ((decimal?)o.Total) keeps its CLR type only in the LINQ tree: the translated field is the non-nullable Total, which MayBeNull
         // can't see is missing for an unmatched row. Read it null-safe so the $group normalizes missing to null (MongoPipelineFactory.RenderCompositeKeyPart);
         // otherwise "_id.<Name>" is missing and `g.Key.T == null` is false.
-        if (!MongoAggregationExpressionRenderer.MayBeNull(translated) && translator.MayReadAnUnmatchedJoinSide(body))
+        if (!MongoAggregationExpressionRenderer.MayBeNull(translated)
+            && (translator.MayReadAnUnmatchedJoinSide(body) || readsOptionalObject && !IsNonNullableValueType(keyType)))
         {
             translated = translated is MongoFieldExpression field
                 ? new MongoFieldExpression(field.Property, field.ElementName, nullSafe: true)
@@ -716,7 +727,8 @@ internal static partial class NativeGroupByBinder
             return false;
 
         if ((IsNonNullableValueType(elementType) || ConditionFinder.Contains(selector.Body))
-            && scope.Translator.MayReadAnUnmatchedJoinSide(selector.Body))
+            && scope.Translator.MayReadAnUnmatchedJoinSide(selector.Body)
+            || IsNonNullableValueType(elementType) && scope.Translator.ReadsThroughOptionalObject(selector.Body))
             return false;
 
         // A non-nullable Length/IndexOf element over a possibly-null string would push its null, read back as 0.
@@ -776,6 +788,13 @@ internal static partial class NativeGroupByBinder
             return !readsStrictly;
         }
 
+        // `g.Max(x => x.Customer.Home.Zone)`, where no customer of the group has a Home.
+        if (op is "$min" or "$max" or "$avg" && IsNonNullableValueType(resultType) && translator.ReadsThroughOptionalObject(operandBody))
+        {
+            readsStrictly = !AbsorbsNull(operand);
+            return !readsStrictly;
+        }
+
         // Not only over a join: a non-nullable $min/$max/$avg of a Length/IndexOf over a possibly-null string reduces an all-null group to null, read back as 0
         // (MayBeNullBehindNonNullableType). $sum skips a null as EF does.
         if (op is not ("$min" or "$max" or "$avg") || !MongoAggregationExpressionRenderer.ReadsNullAsDefault(resultType, operand))
@@ -785,6 +804,21 @@ internal static partial class NativeGroupByBinder
         readsStrictly = operand is MongoFieldExpression && MongoAggregationExpressionRenderer.ReadsThroughOptionalComplexParent(operand);
         return !readsStrictly;
     }
+
+    // Whether a non-nullable value can be missing because its document or the object it is in is not there.
+    private static bool MayReadAMissingValue(Expression body, MongoGroupElementTranslator translator)
+        => translator.MayReadAnUnmatchedJoinSide(body) || translator.ReadsThroughOptionalObject(body);
+
+    private static bool IsPredicate(MongoExpression value)
+        => value is MongoBinaryExpression { IsArithmetic: false } or MongoUnaryExpression or MongoInExpression or MongoRegexExpression;
+
+    // Whether a value can come from something else where a part of it is null: `Math.Max(null, 1)`.
+    private static bool AbsorbsNull(MongoExpression value)
+        => value switch
+        {
+            MongoConditionalExpression conditional => AbsorbsNull(conditional.IfTrue) || AbsorbsNull(conditional.IfFalse),
+            _ => !MongoGroupElementTranslator.PropagatesMissingAsNull(value)
+        };
 
     // Finds a row cast to a derived type (`((Dog)a).Bark`) anywhere in a key.
     private sealed class DowncastMemberFinder : ExpressionVisitor
@@ -955,8 +989,8 @@ internal static partial class NativeGroupByBinder
             || (!isSize && !StoredSerialization.HasDefaultKeySerialization(selectorField.Property)
                 && !MongoExpressionTranslator.IsStoredNumberField(selectorField))
             || (!isSize && StoredOrdering.IsTimeSpanText(selectorField))
-            // An unmatched row would count as a value.
-            || IsNonNullableValueType(selector.ReturnType) && scope.Translator.MayReadAnUnmatchedJoinSide(selector.Body))
+            // An unmatched row, or a missing owned object, would count as a value.
+            || IsNonNullableValueType(selector.ReturnType) && MayReadAMissingValue(selector.Body, scope.Translator))
             return false;
 
         MongoExpression operand = !isSize && MongoExpressionTranslator.IsStoredNumberField(selectorField)
@@ -1288,6 +1322,8 @@ internal static partial class NativeGroupByBinder
             HasConstructedRows = shaper.RemoveConvert() is NewExpression { Members: null, Arguments.Count: > 0 } construction
                                  && !typeof(System.Runtime.CompilerServices.ITuple).IsAssignableFrom(construction.Type)
         };
+        // Of a set operation of whole entities it is the combined rows that are projected and grouped.
+        select.GroupsSetOperation = select.SetOperation != null;
         // IsDistinct (not IsGroupBy) so the post-group guards keyed on IsGroupBy || IsDistinct apply, while Distinct+Join stays a graceful fallback (GroupBy+Join
         // hard-declines: driver-LINQ returns empty joins). See MongoSelectDefinition.IsDistinct and TranslateJoinCore.
         select.IsDistinct = true;

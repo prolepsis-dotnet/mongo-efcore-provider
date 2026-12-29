@@ -279,7 +279,9 @@ internal sealed partial class MongoExpressionTranslator
             // x.When.AddYears(-1).Year: a part of a computed instant (a DateTimeOffset receiver still needs a field).
             receiverExpr = dateAddExpr;
         }
-        else if (receiverType == typeof(DateTime) && TranslateArrayValue(receiver) is { } arrayDate && AllFieldsDefaultSerialized(arrayDate))
+        else if (receiverType == typeof(DateTime)
+                 && (TranslateArrayValue(receiver) ?? TranslateReferencedElementReduction(receiver)) is { } arrayDate
+                 && AllFieldsDefaultSerialized(arrayDate))
         {
             receiverExpr = arrayDate;
         }
@@ -1419,10 +1421,11 @@ internal sealed partial class MongoExpressionTranslator
                 return complexHasValue;
 
             // HasValue of a computed value (`(c ? x.A : null).HasValue`, `(x.A + 1).HasValue`, which EF moves into a sort key from a
-            // Select) is that value compared with null.
+            // Select) is that value compared with null. So is one of an aggregate over a referenced collection (`c.Orders.Max(o => o.ShippedAt).HasValue`).
             case MemberExpression { Member.Name: nameof(Nullable<int>.HasValue), Expression: { } computed }
                 when Nullable.GetUnderlyingType(computed.Type) is not null
-                     && computed is ConditionalExpression or BinaryExpression:
+                     && (computed is ConditionalExpression or BinaryExpression
+                         || computed is MethodCallExpression && ReferencedCollectionResolver is not null):
                 return TranslateNode(Expression.NotEqual(computed, Expression.Constant(null, computed.Type)));
 
             // Nullable<T>.HasValue is built as `x.A != null` ($ne selects null and missing, matching LINQ). Must precede the
@@ -1476,7 +1479,7 @@ internal sealed partial class MongoExpressionTranslator
                 }
 
                 // A bool read from an array (x.Flags[0], x.Flags.Any(f => f)): compared, so an item the array doesn't have is not true.
-                if (node.Type == typeof(bool) && TranslateArrayValue(node) is { } arrayValue)
+                if (node.Type == typeof(bool) && (TranslateArrayValue(node) ?? TranslateReferencedElementReduction(node)) is { } arrayValue)
                 {
                     return StoredElement(arrayValue) switch
                     {
@@ -1625,7 +1628,8 @@ internal sealed partial class MongoExpressionTranslator
             return false; // the query-native comparison owns this shape
 
         // An item the array doesn't have is neither true nor false, so this isn't the item or its negation.
-        if (TranslateArrayValue(predicateSide) is { } arrayValue && StoredElement(arrayValue) is not null)
+        if ((TranslateArrayValue(predicateSide) ?? TranslateReferencedElementReduction(predicateSide)) is { } arrayValue
+            && StoredElement(arrayValue) is not null)
             return false;
 
         if (!TryTranslate(predicateSide, out var predicate))
@@ -2514,7 +2518,9 @@ internal sealed partial class MongoExpressionTranslator
             && ReferencedCollectionResolver is not null
             && TryMatchElementAggregateMethod(aggregateValueCall, out var aggregateOperator, out var aggregateSource, out var aggregateSelector))
         {
-            return TranslateReferencedArrayAggregate(aggregateValueCall, aggregateOperator, aggregateSource, aggregateSelector);
+            var aggregateValue = TranslateReferencedArrayAggregate(aggregateValueCall, aggregateOperator, aggregateSource, aggregateSelector);
+            if (aggregateValue is not null || aggregateValueCall.Arguments.Count == 2)
+                return aggregateValue;
         }
 
         // MinBy/MaxBy(key).Member over a referenced collection (nav-expansion's `OrderBy(key).Select(member).FirstOrDefault()`).

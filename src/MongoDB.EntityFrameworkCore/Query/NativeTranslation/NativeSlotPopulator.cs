@@ -93,7 +93,7 @@ internal static class NativeSlotPopulator
         }
 
         // The rows of a Distinct over one entity of a join (Join(..).Select(x => x.Inner).Distinct()), which hold that entity alone.
-        if (mongoQ.Select is { HasPostJoinDistinct: true, HasTerminalOperator: false }
+        if (mongoQ.Select is { HasPostJoinDistinct: true, HasTerminalOperatorOverEntities: false }
             && IsSevenSlotOperator(methodDefinition)
             && TryPopulateJoinedEntityRowSlot(mongoQ, methodDefinition, call))
         {
