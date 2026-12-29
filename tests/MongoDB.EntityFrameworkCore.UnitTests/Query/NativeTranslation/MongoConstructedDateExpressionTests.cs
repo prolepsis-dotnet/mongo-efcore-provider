@@ -98,6 +98,10 @@ public class MongoConstructedDateExpressionTests
         Assert.False(Exists(variable, Constant(13), Constant(1)));
         Assert.False(Exists(variable, new MongoElementRefExpression("Rank", typeof(int)), Constant(1)));
         Assert.False(Exists(year, Compute(MongoBinaryOperator.Add, variable, 1), Constant(1)));
+        Assert.False(Exists(Constant(2024), variable, Constant(1)));
+        Assert.False(Exists(variable, variable, variable));
+        Assert.False(Exists(new MongoParameterExpression("p", forSerialization: null, valueType: typeof(int?)), month, Constant(1)));
+        Assert.False(Exists(new MongoParameterExpression("p", forSerialization: null), month, Constant(1)));
 
         Assert.True(MongoConstructedDateExpression.TryCreate([year, month, day], out var known));
         Assert.False(known.MayNotExist);

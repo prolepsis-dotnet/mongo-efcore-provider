@@ -754,6 +754,8 @@ Rendering (null/missing/dialect semantics):
     number is refused.
   - With a variable as a part (`new DateTime(year, x.When.Month, 1)`, `MayNotExist`) the server checks each date: if one of its parts isn't what it was made of, it was carried
     over, and a `$toDate` of a message fails the query. A check on the client would also throw where .NET doesn't: if no row is grouped, or for day 31 where all rows are in January.
+    - Refused if no part reads the row (`new DateTime(DateTime.UtcNow.Year, month, 1)`): the server evaluates such an expression, with the message, before it reads a row.
+    - Refused if the variable may be null (`(int)year` in a compiled query): the key would be null, which is read as `0001-01-01`.
   - It is a clock time of kind `Unspecified`. Every reference to it from a later stage is marked (`MongoDatePartExpression.ComputedTimeOf`): it is read back with that kind
     (`NativeDateTimeKindReadBack`), and compared with what a value shows, not with its instant (`TryTranslateConstructedDateComparison`). An unmarked reference
     would compare in local time, which no test shows on a computer in UTC.

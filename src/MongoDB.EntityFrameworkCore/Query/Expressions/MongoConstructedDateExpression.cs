@@ -60,7 +60,7 @@ internal sealed class MongoConstructedDateExpression : MongoExpression
         result = parts.Count is 3 or 6 or 7
                  && IsWithin(parts[0], 1, 9999)
                  && IsWithin(parts[1], 1, 12)
-                 && (parts.Any(IsVariable) ? IsWithin(parts[2], 1, 31) : IsDayOfMonth(parts[2], parts[0], parts[1]))
+                 && (parts.Any(IsVariable) ? IsWithin(parts[2], 1, 31) && parts.Any(ReadsRow) : IsDayOfMonth(parts[2], parts[0], parts[1]))
                  && (parts.Count == 3 || IsWithin(parts[3], 0, 23) && IsWithin(parts[4], 0, 59) && IsWithin(parts[5], 0, 59))
                  && (parts.Count < 7 || IsWithin(parts[6], 0, 999))
             ? new MongoConstructedDateExpression(parts)
@@ -127,9 +127,13 @@ internal sealed class MongoConstructedDateExpression : MongoExpression
                _ => MongoAggregationExpressionRenderer.IsSameStoredValue(a, b)
            };
 
-    // Not a computation with one, which can overflow.
+    // Not a computation with one, which can overflow, and not one that may be null: the server would answer null, where .NET throws.
     private static bool IsVariable(MongoExpression part)
-        => part is MongoParameterExpression;
+        => part is MongoParameterExpression { ValueType: { IsValueType: true } type } && Nullable.GetUnderlyingType(type) is null;
+
+    // The server evaluates an expression that doesn't, also one of the clock, before it reads a row, and so would fail whether the date exists or not.
+    private static bool ReadsRow(MongoExpression part)
+        => part is MongoFieldExpression or MongoOuterFieldExpression or MongoElementRefExpression || part.Children.Any(ReadsRow);
 
     private static bool IsWithin(MongoExpression part, long least, long greatest)
         => IsVariable(part) || RangeOf(part) is var (min, max) && min >= least && max <= greatest;

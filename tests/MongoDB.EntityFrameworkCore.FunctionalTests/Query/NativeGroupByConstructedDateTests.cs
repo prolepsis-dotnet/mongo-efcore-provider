@@ -222,6 +222,10 @@ public class NativeGroupByConstructedDateTests(TemporaryDatabaseFixture database
     [MemberData(nameof(QueriesThatMayBeRefused))]
     public void Is_right_or_refused(string name, Func<IQueryable<Order>, IEnumerable> query)
     {
+        Assert.SkipUnless(
+            database.TestServer.SupportsSortArray || name is not ("groups of entities" or "first of the group"),
+            "Sorting the elements needs $sortArray (server 5.2+).");
+
         using var db = CreateContext(MongoQueryProvider.NativeOnly, name);
         List<string> actual;
         try
@@ -361,6 +365,39 @@ public class NativeGroupByConstructedDateTests(TemporaryDatabaseFixture database
             Assert.Throws<MongoCommandException>(() => Rows(query(db.Entities)));
             Assert.Empty(Rows(query(db.Entities.Where(o => o.Id > 99))));
         }
+    }
+
+    // The server would evaluate it once, before it reads a row, and fail even for a date that exists.
+    [Fact]
+    public void Does_not_translate_a_date_with_a_variable_and_no_part_of_a_row()
+    {
+        var (year, month) = (2024, 2);
+        AssertFallsBack("clock", q => q.GroupBy(o => new DateTime(DateTime.UtcNow.Year, month, 1)).Select(g => new { g.Key, N = g.Count() }));
+        AssertFallsBack("clock in a composite key", q => q.GroupBy(o => new { P = new DateTime(DateTime.UtcNow.Year, month, 1), o.Rank }).Select(g => new { g.Key.P, N = g.Count() }));
+        AssertFallsBack("projected variable", q => q.Select(o => new { o.Rank, Year = year }).GroupBy(r => new DateTime(r.Year, 1, 1)).Select(g => new { g.Key, N = g.Count() }));
+
+        void AssertFallsBack(string name, Func<IQueryable<Order>, IEnumerable> query)
+        {
+            using (var db = CreateContext(MongoQueryProvider.NativeOnly, name))
+                Assert.Contains("could not be translated", Assert.ThrowsAny<InvalidOperationException>(() => Rows(query(db.Entities))).Message);
+
+            using (var db = CreateContext(MongoQueryProvider.Native, name))
+                Assert.Equal(Rows(query(Orders.AsQueryable())), Rows(query(db.Entities)).Select(row => row.Replace("Z Utc", " Unspecified")));
+        }
+    }
+
+    [Fact]
+    public void Does_not_read_a_null_variable_as_a_date()
+    {
+        var cast = EF.CompileQuery((SingleEntityDbContext<Order> context, int? year) =>
+            context.Entities.GroupBy(o => new DateTime((int)year!, o.PlacedAt.Month, 1)).Select(g => new { g.Key, N = g.Count() }));
+        var value = EF.CompileQuery((SingleEntityDbContext<Order> context, int? year) =>
+            context.Entities.GroupBy(o => new DateTime(year!.Value, o.PlacedAt.Month, 1)).Select(g => new { g.Key, N = g.Count() }));
+        using var db = CreateContext(MongoQueryProvider.NativeOnly, nameof(Does_not_read_a_null_variable_as_a_date));
+
+        Assert.ThrowsAny<InvalidOperationException>(() => cast(db, null).ToList());
+        Assert.ThrowsAny<InvalidOperationException>(() => value(db, null).ToList());
+        Assert.Equal(4, value(db, 2024).ToList().Count);
     }
 
     [Fact]
