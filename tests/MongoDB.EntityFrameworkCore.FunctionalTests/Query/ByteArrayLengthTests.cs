@@ -103,8 +103,13 @@ public class ByteArrayLengthTests(TemporaryDatabaseFixture database) : IClassFix
         Assert.Equal([1, 3], db.Items.Where(x => x.Optional!.Length != none).OrderBy(x => x.Id).Select(x => x.Id).ToList());
         Assert.Equal([1, 3], db.Items.Where(x => x.Optional!.Length > 0).OrderBy(x => x.Id).Select(x => x.Id).ToList());
         Assert.Empty(db.Items.Where(x => x.Optional!.Length == 0).ToList());
+#if EF8
+        int[] notZero = [1, 2, 3, 4];
+#else
         // EF Core makes this Any(), so null isn't included, as it is for another number.
-        Assert.Equal([1, 3], db.Items.Where(x => x.Optional!.Length != 0).OrderBy(x => x.Id).Select(x => x.Id).ToList());
+        int[] notZero = [1, 3];
+#endif
+        Assert.Equal(notZero, db.Items.Where(x => x.Optional!.Length != 0).OrderBy(x => x.Id).Select(x => x.Id).ToList());
         Assert.Equal([1, 2, 3, 4], db.Items.Where(x => x.Optional!.Length != 1).OrderBy(x => x.Id).Select(x => x.Id).ToList());
         Assert.Equal([2, null, 3, null], db.Items.OrderBy(x => x.Id).Select(x => (int?)x.Optional!.Length).ToList());
         Assert.Throws<InvalidOperationException>(() => db.Items.OrderBy(x => x.Optional!.Length).Select(x => new { V = x.Optional!.Length + 1 }).ToList());
