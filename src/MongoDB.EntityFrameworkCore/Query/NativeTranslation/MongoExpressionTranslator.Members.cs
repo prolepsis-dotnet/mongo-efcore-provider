@@ -492,7 +492,7 @@ internal sealed partial class MongoExpressionTranslator
             // GroupBy-key / accumulator declines.
             fieldRef = new MongoElementRefExpression(
                 computedKeyPart.Name!, node.Type, throwsOnNull: computedKeyPart.ThrowsOnNull,
-                isTimeOfDay: MongoDatePartExpression.IsTimeOfDay(computedKeyPart.FieldRef));
+                computedTime: MongoDatePartExpression.ComputedTimeOf(computedKeyPart.FieldRef));
             return true;
         }
 
@@ -506,7 +506,7 @@ internal sealed partial class MongoExpressionTranslator
             {
                 fieldRef = new MongoElementRefExpression(
                     part.Name!, part.FieldRef.Type, throwsOnNull: part.ThrowsOnNull,
-                    isTimeOfDay: MongoDatePartExpression.IsTimeOfDay(part.FieldRef));
+                    computedTime: MongoDatePartExpression.ComputedTimeOf(part.FieldRef));
                 return true;
             }
         }
@@ -583,7 +583,8 @@ internal sealed partial class MongoExpressionTranslator
             projection.Alias, type, nullSafe: scope.IsSetOperation && type.IsNullableType(),
             valueProperty: scope.IsSetOperation ? null : (projection.Expression as MongoElementRefExpression)?.ValueProperty,
             // A second GroupBy reads the value for the first one, so it has to throw for its null.
-            throwsOnNull: scope.IsGrouped && projection.ThrowsOnNull);
+            throwsOnNull: scope.IsGrouped && projection.ThrowsOnNull,
+            computedTime: MongoDatePartExpression.ComputedTimeOf(projection.Expression));
         return true;
     }
 

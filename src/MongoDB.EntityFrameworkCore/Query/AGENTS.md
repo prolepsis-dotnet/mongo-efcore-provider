@@ -748,6 +748,17 @@ Rendering (null/missing/dialect semantics):
   this into `HasDefaultKeySerialization`.
   The server would extract a date part of a Local-kind property in UTC (EF-459), so both paths refuse it wherever the server needs it: filters, sorts,
   groups, aggregates, set operations and bulk operations. In a final `Select` the client evaluates it, in the time zone of the computer.
+- **A date constructed from parts (`new DateTime(x.When.Year, x.When.Month, 1)`) is translated only as a group key** (`MongoConstructedDateExpression`, `$dateFromParts`).
+  A final `Select` constructs it on the client, and a `Distinct` compares its parts.
+  - .NET throws for a date that doesn't exist, where the server carries it over into the next month, so every part must be known to be in range (`TryCreate`): a captured or
+    stored number is refused.
+  - It is a clock time of kind `Unspecified`. Every reference to it from a later stage is marked (`MongoDatePartExpression.ComputedTimeOf`): it is read back with that kind
+    (`NativeDateTimeKindReadBack`), and compared with what a value shows, not with its instant (`TryTranslateConstructedDateComparison`). An unmarked reference
+    would compare in local time, which no test shows on a computer in UTC.
+  - The renderer refuses whatever else an expression does with it (`MongoConstructedDateExpression.IsMisreadBy`): beside another date it would be read back with the wrong kind.
+  - The driver compares such a key in local time. A query that returns one bare value for each group (`Select(g => g.Key)`) and can't be translated is refused in the default mode too
+    (`MongoSelectDefinition.BareConstructedDateGroupRows`, `ThrowIfDriverLinqMisreads`): it threw before these keys were translated. One that returns objects, or an aggregate over
+    the groups, was always answered by the driver, and still is.
 - **The current date and time (`DateTime.Now/UtcNow/Today`, `DateTimeOffset.Now/UtcNow`) is the server's, `$$NOW`, never the client's** (#281,
   `MongoExpressionTranslator.Clock.cs`). `TryEvaluateClosedSubtree` declines any clock; what the server can't compute from it is refused, not evaluated by the client.
   - `$$NOW` exists only in the aggregation dialect: in the query dialect it is an ordinary string that matches nothing, without an error. So `MongoClockExpression` is not an

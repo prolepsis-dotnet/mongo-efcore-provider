@@ -127,7 +127,7 @@ internal static partial class NativeGroupByBinder
         var part = FindKeyPart(path, scope);
         return new MongoElementRefExpression(
             path, type, valueProperty: part is null ? null : ValuePropertyOf(part.FieldRef, type), throwsOnNull: throwsOnNull && part is { ThrowsOnNull: true },
-            isTimeOfDay: part is not null && MongoDatePartExpression.IsTimeOfDay(part.FieldRef));
+            computedTime: part is null ? MongoComputedTime.None : MongoDatePartExpression.ComputedTimeOf(part.FieldRef));
     }
 
     private static MongoGroupingKeyPart? FindKeyPart(string path, GroupBindingScope scope)

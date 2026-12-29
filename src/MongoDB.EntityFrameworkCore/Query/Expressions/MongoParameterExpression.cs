@@ -102,6 +102,12 @@ internal sealed class MongoParameterExpression : MongoExpression
     /// </summary>
     public MongoDB.Bson.Serialization.IBsonSerializer? ExplicitSerializer { get; }
 
+    /// <summary>
+    /// Whether the value, a <see cref="DateTime"/> or a list of them, is sent as the clock time that it shows, to be compared with a
+    /// <see cref="MongoComputedTime.ConstructedDate"/>. Any other is sent as an instant.
+    /// </summary>
+    public bool IsClockTime { get; init; }
+
     /// <inheritdoc />
     public override IEnumerable<MongoExpression> Children
         => [];
