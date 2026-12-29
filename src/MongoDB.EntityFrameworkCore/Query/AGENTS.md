@@ -1224,7 +1224,7 @@ Shapers and projections:
   - **`{ Tags: null }` also matches an array that has a null item** (#302), so a null check of an array whose items can be null gets `$type: "array"` beside it
     (`ArrayEqualityOperators`), for a parameter in each execution (`TryMakeArrayEquality`). Don't use `$expr` for it: no index, no dictionary entries, and
     `$elemMatch` can't have it. The filter of a vector search has neither `$type` nor `$expr`, so it keeps the plain form. The bridge compares a computed
-    value, but only for a stored member (`CompareWholeArrayWithNull`): `Mql.IsMissing` takes nothing else. `list.Contains(x.Tags)` with a null in the
+    value, but only for a stored member (`WholeArrayIsNull`): `Mql.IsMissing` takes nothing else. `list.Contains(x.Tags)` with a null in the
     list still has the defect.
   - **Values are serialized by the array's ITEM serializer** (`TranslateElementValue`), and relational operators, `Max` and `Min` need
     `IsServerOrdered`: a `Guid`, `TimeSpan` or `DateTimeOffset` does not sort as in .NET.

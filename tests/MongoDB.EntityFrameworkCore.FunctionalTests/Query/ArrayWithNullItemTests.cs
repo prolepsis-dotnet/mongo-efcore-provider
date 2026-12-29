@@ -50,6 +50,14 @@ public class ArrayWithNullItemTests(TemporaryDatabaseFixture database) : IClassF
         Filter("variable", x => x.Tags == noTags);
         Filter("not variable", x => x.Tags != noTags);
         Filter("cast", x => (object?)x.Tags == null);
+        Filter("static Equals with a variable", x => object.Equals(x.Tags, noTags));
+        Filter("not static Equals with a variable", x => !object.Equals(noTags, x.Tags));
+        if (mode != MongoQueryProvider.NativeOnly)
+        {
+            // Refused natively.
+            Filter("static Equals", x => Equals(x.Tags, null));
+            Filter("not static Equals", x => !Equals(x.Tags, null));
+        }
         Filter("numbers", x => x.Numbers == null);
         Filter("numbers with a variable", x => x.Numbers != noNumbers);
         Filter("items that can't be null", x => x.Plain == null);
@@ -137,6 +145,34 @@ public class ArrayWithNullItemTests(TemporaryDatabaseFixture database) : IClassF
             => db.Items.Where(x => x.Tags != tags).OrderBy(x => x.Id).Select(x => x.Id).ToList();
     }
 
+    // LINQ to objects throws for a call on null.
+    [Theory]
+    [InlineData(MongoQueryProvider.NativeOnly)]
+    [InlineData(MongoQueryProvider.Native)]
+    [InlineData(MongoQueryProvider.DriverLinq)]
+    public void Equals_called_on_the_array(MongoQueryProvider mode)
+    {
+        using var db = CreateContext(mode, "arraysWithNull");
+        List<string?>? tags = null;
+        Assert.Equal([4, 5], db.Items.Where(x => x.Tags!.Equals(tags)).OrderBy(x => x.Id).Select(x => x.Id).ToList());
+        Assert.Equal([1, 2, 3, 6], db.Items.Where(x => !x.Tags!.Equals(tags)).OrderBy(x => x.Id).Select(x => x.Id).ToList());
+        tags = ["a", "b"];
+        Assert.Equal([2], db.Items.Where(x => x.Tags!.Equals(tags)).OrderBy(x => x.Id).Select(x => x.Id).ToList());
+    }
+
+    [Theory]
+    [InlineData(MongoQueryProvider.NativeOnly)]
+    [InlineData(MongoQueryProvider.Native)]
+    [InlineData(MongoQueryProvider.DriverLinq)]
+    public void A_member_of_a_derived_type(MongoQueryProvider mode)
+    {
+        using var db = CreateContext(mode, "arraysWithNull");
+        Assert.Equal([4], db.Items.Where(x => x is SpecialItem && (x as SpecialItem)!.SpecialTags == null).Select(x => x.Id).ToList());
+        Assert.Equal([2, 6], db.Items
+            .Where(x => x is SpecialItem && (x as SpecialItem)!.SpecialTags != null).OrderBy(x => x.Id).Select(x => x.Id).ToList());
+        Assert.Equal([4], db.Items.Where(x => x is SpecialItem && ((SpecialItem)x).SpecialTags == null).Select(x => x.Id).ToList());
+    }
+
     // $expr would find the same documents, but without an index.
     [Fact]
     public void A_null_check_is_a_plain_filter()
@@ -210,21 +246,27 @@ public class ArrayWithNullItemTests(TemporaryDatabaseFixture database) : IClassF
     }
 #endif
 
-    // 1 and 6 have a null item, 4 has null, and 5 doesn't have the elements.
+    // 1 and 6 have a null item, 4 has null, and 5 doesn't have the elements. The even ones are of the derived type.
     private static List<Item> Data()
         => [Create(1, [null, "a"]), Create(2, ["a", "b"]), Create(3, []), Create(4, null), Create(5, null), Create(6, [null])];
 
     private static Item Create(int id, string?[]? tags)
-        => new()
-        {
-            Id = id, When = new DateTime(2024, 1, 1, 5, id, 0, DateTimeKind.Utc), Tags = tags?.ToList(),
-            Numbers = tags?.Select(t => t is null ? (int?)null : t[0]).ToArray(), Plain = tags is null ? null : [id], Bytes = tags is null ? null : [1],
+    {
+        var item = id % 2 == 0 ? new SpecialItem { SpecialTags = tags?.ToList() } : new Item();
+        item.Id = id;
+        item.When = new DateTime(2024, 1, 1, 5, id, 0, DateTimeKind.Utc);
+        item.Tags = tags?.ToList();
+        item.Numbers = tags?.Select(t => t is null ? (int?)null : t[0]).ToArray();
+        item.Plain = tags is null ? null : [id];
+        item.Bytes = tags is null ? null : [1];
 #if EF10 || EF11
-            Lists = tags is null ? null : new() { ["k"] = id == 3 ? null : tags.ToList() },
+        item.Lists = tags is null ? null : new() { ["k"] = id == 3 ? null : tags.ToList() };
 #endif
-            Joined = tags?.ToList(),
-            Part = new Part { N = id, Tags = tags?.ToList() }, Parts = [new Part { N = id, Tags = tags?.ToList() }, new Part { N = id + 10, Tags = ["z"] }]
-        };
+        item.Joined = tags?.ToList();
+        item.Part = new Part { N = id, Tags = tags?.ToList() };
+        item.Parts = [new Part { N = id, Tags = tags?.ToList() }, new Part { N = id + 10, Tags = ["z"] }];
+        return item;
+    }
 
     private Db CreateContext(MongoQueryProvider mode, string collection, ILoggerFactory? loggerFactory = null)
     {
@@ -270,6 +312,11 @@ public class ArrayWithNullItemTests(TemporaryDatabaseFixture database) : IClassF
         public List<Part> Parts { get; set; } = [];
     }
 
+    public class SpecialItem : Item
+    {
+        public List<string?>? SpecialTags { get; set; }
+    }
+
     public class Part
     {
         public int N { get; set; }
@@ -281,7 +328,9 @@ public class ArrayWithNullItemTests(TemporaryDatabaseFixture database) : IClassF
         public DbSet<Item> Items { get; set; } = null!;
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
-            => modelBuilder.Entity<Item>(b =>
+        {
+            modelBuilder.Entity<SpecialItem>();
+            modelBuilder.Entity<Item>(b =>
             {
                 b.ToCollection(collection);
                 b.Property(x => x.Id).ValueGeneratedNever();
@@ -289,5 +338,6 @@ public class ArrayWithNullItemTests(TemporaryDatabaseFixture database) : IClassF
                 b.OwnsOne(x => x.Part);
                 b.OwnsMany(x => x.Parts);
             });
+        }
     }
 }
