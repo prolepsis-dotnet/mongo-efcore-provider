@@ -1221,7 +1221,9 @@ Shapers and projections:
       rewriter adds them wherever the result reads a whole one (`IncludeAdder`). Without them the result holds nulls.
     - A filter or sort on a navigation makes the rows a join's. If `s` reads only the entity the query started with, `Select(ti => ti.Outer)` goes in first. Refused: values
       of a joined entity, and paging deferred past the joins.
-    - The fallback would return null for the objects, so such a query never falls back (`HasDistinctOfOwnedValues`).
+    - Composing with `s` leaves operators over lists that would be loaded, with their includes. `ReadSimplifier` turns one whose result is a value (`Lines.Count`,
+      `Lines.First().Sku`) into one over the stored list. One that gives an item, or something that holds one, keeps its includes, which load what the item owns.
+    - The fallback would return null for the objects, so such a query never falls back, nor does one with a `MongoConcatOp` (`HasDistinctOfOwnedValues`).
   - **`Distinct` and the set operators have no order**, so nothing positional composes after them (`MongoArrayExpression.IsOrdered`); a sort restores one.
   - **A set operator compares stored forms**, an embedded object by its mapped members, so both arrays must be stored alike (`AreStoredAlike`). A list from the query is
     serialized with the stored array's item serializer, so translate the stored side first.
