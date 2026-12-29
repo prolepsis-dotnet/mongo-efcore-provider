@@ -155,15 +155,22 @@ internal static class NativeCardinalityBinder
             if (IsArrayTyped(sourceShaper.Type))
                 return false;
 
-            var source = bareSource.Expression;
+            // A value of the first entity of a join is an ordinary field: its scope's root is the document itself.
+            var source = bareSource.Expression is MongoOuterFieldExpression root && root.Type == root.Property.ClrType
+                ? new MongoFieldExpression(root.Property, root.ElementName)
+                : bareSource.Expression;
             MongoExpression? itemNode;
-            if (source is MongoFieldExpression field)
+            // `Select(o => (long)o.Rank).Contains(value)`: the value may not fit the member's type, so it is compared as the wider one.
+            if (source is MongoFieldExpression field
+                && !(StoredSerialization.HasDefaultKeySerialization(field.Property)
+                     && MongoExpressionTranslator.IsWideningNumericConvert(
+                         field.Property.ClrType.UnwrapNullableType(), sourceShaper.Type.UnwrapNullableType())))
             {
                 if (IsArrayTyped(field.Property.ClrType) || !TryTranslateContainsItem(item, field.Property, out itemNode))
                     return false;
             }
             // `Select(r => r.Name + "!").Contains("b!")`: the value is computed again in the $match, ahead of the $project.
-            else if (select.Grouping != null || select.HasTerminalOperator && !select.IsProjectionOfSetOpOutput
+            else if (select.Grouping != null || select.HasTerminalOperator && !select.IsProjectionOfSetOpOutput && !select.IsUnwindTerminalOnly
                      || !MongoExpressionTranslator.IsComputedElement(source, sourceShaper.Type)
                      || ReadsDateTimeOffset(source)
                      || MongoExpressionTranslator.TranslateComputedItem(item, sourceShaper.Type) is not { } computedItem)
@@ -180,13 +187,14 @@ internal static class NativeCardinalityBinder
 
             // Committed only after TryBindAggregate succeeded (no mutate-then-decline); appends at the TAIL, so an earlier Take/Skip still runs first.
             var isItem = new MongoBinaryExpression(MongoBinaryOperator.Equal, source, itemNode);
-            if (mongoQ.Joins.Count == 0)
+            if (mongoQ.Joins.Count == 0 && mongoQ.GetPendingLookups().Count == 0)
             {
                 select.AddPredicateConjunct(isItem);
                 return true;
             }
 
             // After every join, also for a value of the root: a join can leave out the row that has it. And after paging that was moved behind the joins.
+            // Without a join there is a $lookup if the value is computed from a related collection (`Select(c => c.Orders.Count)`).
             select.MarkJoinInnerAccessConfirmed();
             select.AddPredicateAfterDeferredPaging(isItem);
             return true;
