@@ -1215,7 +1215,7 @@ internal static partial class MongoAggregationExpressionRenderer
                 => IsNullableClrType(arithmetic.Type) || MayBeNull(arithmetic.Left) || MayBeNull(arithmetic.Right),
             // `$toInt` of a missing element is null, which would be less than any number; the query dialect leaves such a document out.
             MongoConvertExpression convert
-                => IsNullableClrType(convert.Type) || MongoExpressionTranslator.IsStoredNumberField(convert.Operand) || MayBeNull(convert.Operand),
+                => IsNullableClrType(convert.Type) || MongoExpressionTranslator.IsStoredNumberRead(convert) || MayBeNull(convert.Operand),
             MongoDatePartExpression datePart => MayBeNull(datePart.Operand),
             // Structural: these take their CLR type from one operand, but are null whenever the operands that
             // feed them are, e.g. a null complex element's NullSafe leaf. The type check stays as the fallback, so a node

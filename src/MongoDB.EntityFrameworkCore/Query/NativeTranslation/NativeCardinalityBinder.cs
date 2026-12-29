@@ -368,23 +368,39 @@ internal static class NativeCardinalityBinder
             {
                 var flattened = select.Projection[0];
                 var flattenedProperty = (flattened.Expression as MongoElementRefExpression)?.ValueProperty;
-                if (flattenedProperty is not null && !StoredSerialization.HasDefaultKeySerialization(flattenedProperty))
-                    return false;
+                var convertsFlattened = false;
+                if (flattenedProperty is not null && !StoredSerialization.HasDefaultKeySerialization(flattenedProperty)
+                    && !(op is MongoAggregateOperator.Min or MongoAggregateOperator.Max
+                         && StoredOrdering.PreservesClrOrderingForAggregateAndSort(flattenedProperty)))
+                {
+                    if (!StoredOrdering.IsStoredAsOtherNumber(flattenedProperty))
+                        return false;
+
+                    convertsFlattened = true;
+                }
 
                 operand = new MongoElementRefExpression(
                     flattened.Alias, flattened.Expression.Type, valueProperty: flattenedProperty, throwsOnNull: flattened.ThrowsOnNull,
                     isTimeOfDay: MongoDatePartExpression.IsTimeOfDay(flattened.Expression));
+                if (convertsFlattened)
+                    operand = new MongoConvertExpression(operand, flattened.Expression.Type);
             }
             else if (selector is null && bareSourceProjection is { } bareSource)
             {
                 // The $group reduces the STORED value, so a value-converted/non-default-represented leaf must decline ($sum ignores a string-stored int, $max
                 // compares it lexicographically), as TryTranslateValue does for a selector.
-                // A number stored as a string is converted.
+                // A number stored as a string or as another type of number is converted.
                 var convertsStoredNumber = MongoExpressionTranslator.IsStoredNumberField(bareSource.Expression);
+                // The least and greatest of values that are stored in their order are stored values, read back through the property.
+                var reducesStoredValue = !convertsStoredNumber && !isPostSetOpAggregate
+                    && op is MongoAggregateOperator.Min or MongoAggregateOperator.Max
+                    && bareSource.Expression is MongoFieldExpression { Property: var bareProperty }
+                    && StoredOrdering.PreservesClrOrderingForAggregateAndSort(bareProperty)
+                    && NativeGroupByBinder.ValuePropertyOf(bareSource.Expression, resultType) is not null;
                 // A TimeOfDay is a number of ticks: its least and greatest are those of the values.
                 var reducesTimeOfDay = op is MongoAggregateOperator.Min or MongoAggregateOperator.Max
                     && MongoDatePartExpression.IsTimeOfDay(bareSource.Expression);
-                if (!convertsStoredNumber && !reducesTimeOfDay
+                if (!convertsStoredNumber && !reducesTimeOfDay && !reducesStoredValue
                     && !MongoExpressionTranslator.AllFieldsDefaultSerialized(bareSource.Expression))
                     return false;
 

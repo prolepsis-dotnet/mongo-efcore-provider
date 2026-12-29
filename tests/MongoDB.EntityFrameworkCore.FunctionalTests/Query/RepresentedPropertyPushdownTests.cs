@@ -205,10 +205,44 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
         ["Where_divided_gt"] = q => q.Where(e => e.Price / 2.0 > 25).OrderBy(e => e.Seq).Select(e => e.Seq).ToList(),
         ["OrderBy_ToString"] = q => q.OrderBy(e => e.Price.ToString()).ThenBy(e => e.Seq).Select(e => e.Seq).ToList(),
         ["OrderBy_nullable_Value"] = q => q.OrderBy(e => e.NPrice!.Value).Select(e => e.Seq).ToList(),
-        ["Max_GetValueOrDefault"] = q => q.Max(e => e.NPrice.GetValueOrDefault())
+        ["Max_GetValueOrDefault"] = q => q.Max(e => e.NPrice.GetValueOrDefault()),
+
+        // A stored number is converted before the server computes with it: 9 / 2 is 4, and 9.0 / 2 is 4.5.
+        ["Where_integer_division"] = q => q.Where(e => e.Price / 2 == 4).OrderBy(e => e.Seq).Select(e => e.Seq).ToList(),
+        ["Where_remainder"] = q => q.Where(e => e.Price % 2 == 1).OrderBy(e => e.Seq).Select(e => e.Seq).ToList(),
+        ["Where_added_gt"] = q => q.Where(e => e.Price + 1 > 10).OrderBy(e => e.Seq).Select(e => e.Seq).ToList(),
+        ["Where_compared_with_plain_int"] = q => q.Where(e => e.Price > e.Seq * 5).OrderBy(e => e.Seq).Select(e => e.Seq).ToList(),
+        ["Where_greater_than_plain_property"] = q => q.Where(e => e.Price > e.Seq).OrderBy(e => e.Seq).Select(e => e.Seq).ToList(),
+        ["Where_cast_to_long_gt"] = q => q.Where(e => (long)e.Price + 1L > 10L).OrderBy(e => e.Seq).Select(e => e.Seq).ToList(),
+        ["Sum_computed"] = q => q.Sum(e => e.Price * 2),
+        ["Sum_nullable"] = q => q.Sum(e => e.NPrice)!,
+        ["Average_nullable"] = q => q.Average(e => e.NPrice)!,
+        ["Average_selectorless"] = q => q.Select(e => e.Price).Average(),
+        ["Min_selectorless"] = q => q.Select(e => e.Price).Min(),
+        ["Distinct_then_Sum"] = q => q.Select(e => e.Price).Distinct().Sum(),
+        ["GroupBy_Average"] = q => q.GroupBy(e => e.Group).Select(g => g.Average(e => e.Price)).ToList(),
+        ["GroupBy_Sum_division"] = q => q.GroupBy(e => e.Group).Select(g => g.Sum(e => e.Price) / 2).ToList(),
+        ["GroupBy_Min_plus"] = q => q.GroupBy(e => e.Group).Select(g => g.Min(e => e.Price) + 1).ToList(),
+        ["GroupBy_filtered_Max"] = q => q.GroupBy(e => e.Group).Select(g => g.Where(e => e.Seq < 3).Max(e => e.Price)).ToList(),
+        ["GroupBy_filtered_Sum"] = q => q.GroupBy(e => e.Group).Select(g => g.Where(e => e.Seq < 3).Sum(e => e.Price)).ToList(),
+        ["GroupBy_element_selector_Max"] = q => q.GroupBy(e => e.Group, e => e.Price).Select(g => g.Max()).ToList(),
+        ["GroupBy_element_selector_Sum"] = q => q.GroupBy(e => e.Group, e => e.Price).Select(g => g.Sum()).ToList(),
+        ["GroupBy_having_Sum"] = q => q.GroupBy(e => e.Group).Where(g => g.Sum(e => e.Price) > 100).Select(g => g.Key).ToList(),
+        ["GroupBy_having_Max"] = q => q.GroupBy(e => e.Group).Where(g => g.Max(e => e.Price) > 50).Select(g => g.Key).ToList(),
+        // The least is 9, so a value that wasn't converted gives 4.5.
+        ["GroupBy_Min_divided"] = q => q.GroupBy(e => e.Group).Select(g => new { g.Key, V = g.Min(e => e.Price) / 2 }).ToList(),
+        ["GroupBy_Min_divided_bare"] = q => q.GroupBy(e => e.Group).Select(g => g.Min(e => e.Price) / 2).ToList(),
+        ["GroupBy_having_Min_divided"] = q => q.GroupBy(e => e.Group).Where(g => g.Min(e => e.Price) / 2 == 4).Select(g => g.Key).ToList(),
+        ["GroupBy_Min_then_Where_divided"] = q => q.GroupBy(e => e.Group).Select(g => new { g.Key, V = g.Min(e => e.Price) })
+            .Where(a => a.V / 2 == 4).Select(a => a.Key).ToList(),
+        ["GroupBy_key_divided"] = q => q.GroupBy(e => e.Price / 2).Select(g => new { g.Key, N = g.Count() }).OrderBy(a => a.Key).ToList(),
+        ["GroupBy_key_of_the_group_divided"] = q => q.GroupBy(e => e.Price).Select(g => new { V = g.Key / 2 }).OrderBy(a => a.V).ToList(),
+        ["Distinct_then_Where_divided"] = q => q.Select(e => e.Price).Distinct().Where(p => p / 2 == 4).ToList(),
+        ["Select_anonymous_then_Where_divided"] = q => q.Select(e => new { e.Seq, e.Price }).Where(a => a.Price / 2 == 4).Select(a => a.Seq).ToList(),
+        ["GroupBy_Max_then_Sum"] = q => q.GroupBy(e => e.Seq).Select(g => g.Max(e => e.Price)).Sum()
     };
 
-    // Equality only: stored-form comparison is exact, so these must keep working for every storage.
+    // Not about order: equality of the stored form is exact, so these must keep working for every storage.
     private static readonly Dictionary<string, Func<IQueryable<Item>, object>> EqualityQueries = new()
     {
         ["Where_equal"] = q => q.Where(e => e.Price == 10).Select(e => e.Seq).ToList(),
@@ -219,6 +253,11 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
             return q.Where(e => wanted.Contains(e.Price)).OrderBy(e => e.Seq).Select(e => e.Seq).ToList();
         },
         ["Count_equal"] = q => q.Count(e => e.Price == 100),
+        ["Where_equal_to_other_represented"] = q => q.Where(e => e.Price == e.NPrice).OrderBy(e => e.Seq).Select(e => e.Seq).ToList(),
+
+        // Computed or collected from values that are read back through the property, or converted by the server.
+        ["Select_integer_division"] = q => q.OrderBy(e => e.Seq).Select(e => new { V = e.Price / 2 }).ToList().Select(a => a.V).ToList(),
+        ["GroupBy_list"] = q => q.GroupBy(e => e.Group).Select(g => g.Select(e => e.Price).ToList()).ToList().SelectMany(l => l).OrderBy(p => p).ToList(),
 
         // Keys/operands that resolve to a default-serialized member of a projection or grouping key that ALSO reads
         // Price: the walk must resolve them precisely rather than refuse because the query mentions Price.
@@ -274,9 +313,9 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
     {
         var (oracle, run) = Arrange(query, OrderSensitiveQueries[query], storage);
 
-        // Answers, and answers right, or is refused. A string is read through $convert.
+        // Answers, and answers right, or is refused. A string or another type of number is converted.
         var ex = Record.Exception(run);
-        if (IsRefusedOverExactOrConvertedStorage(query, storage))
+        if (IsRefusedOverExactOrConvertedStorage(query))
         {
             Assert.IsType<NativeTranslationNotSupportedException>(ex);
             return;
@@ -286,26 +325,12 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
         Assert.Equal(oracle, Normalize(run()));
     }
 
-    private static bool IsRefusedOverExactOrConvertedStorage(string query, Storage storage)
-        => NotNative.Contains(query)
-           || (storage is not (Storage.StringRepresentation or Storage.StringConverter) && NotNativeOverStoredNumbers.Contains(query))
-           // Refused over a numeric BsonRepresentation, native over a casting converter.
-           || (query is "Average" or "Sum"
-               && storage is Storage.Int64Representation or Storage.DoubleRepresentation or Storage.Decimal128Representation);
+    private static bool IsRefusedOverExactOrConvertedStorage(string query)
+        => NotNative.Contains(query);
 
     // A set operation needs both sides stored alike, and GetValueOrDefault has no native translation.
     private static readonly HashSet<string> NotNative =
         ["Concat_second_source_Max", "Max_GetValueOrDefault"];
-
-    // A computed value, a group aggregate and an aggregate of a projected value need an int stored as an Int32, or as a string,
-    // which is converted first.
-    private static readonly HashSet<string> NotNativeOverStoredNumbers =
-    [
-        "Array_element_Max", "Concat_then_Max", "GroupBy_Max", "GroupBy_Sum", "GroupBy_distinct_Max", "GroupBy_key_Max",
-        "GroupBy_result_selector_Max", "GroupBy_result_selector_group_Max", "Max_coalesce",
-        "Max_selectorless", "OrderBy_ToString", "OrderBy_coalesce", "OrderBy_conditional", "OrderBy_negated", "Select_anon_computed_OrderBy",
-        "Sum_selectorless", "Where_Math_Abs_gt", "Where_coalesce_gt", "Where_conditional_gt"
-    ];
 
     protected void Equality_over_any_storage_keeps_workingCore(string query, Storage storage)
     {

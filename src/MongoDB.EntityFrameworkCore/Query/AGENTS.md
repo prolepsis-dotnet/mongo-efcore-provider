@@ -654,6 +654,10 @@ Rendering (null/missing/dialect semantics):
   refused if the query reads such a property.
   A numeric property stored as a string is the exception (`StoredValueConversion`, #292): the server converts it. The bridge does so for root properties only.
   Native reads it as `MongoConvertExpression` over the field (`TranslateOperand`), and `AllFieldsDefaultSerialized` accepts exactly that form.
+  - An `int`, `long`, `double` or `decimal` stored exactly as another type of number (`StoredOrdering.IsStoredAsOtherNumber`, #280) is read the same way
+    where the server computes with it or adds it up: `9.0 / 2` is `4.5`, and a sum has the stored type. By itself the field stays as it is stored in a filter, a sort
+    key, a group key and `Min`/`Max` (read back through the property), so that an index can serve it: `TryTranslateValue` declines it, and each caller takes
+    `TryTranslateField`. A smaller, unsigned or `enum` type has no `$to..` operator, so computing with one is still refused.
   - Equality with a value still compares the stored string, which an index can serve. The other comparisons go to `$expr`.
   - `$elemMatch` can't convert, so such a predicate over an owned collection is a `MongoQuantifierExpression`, like a correlated one.
   - The conversion of a missing element is null, so `MayBeNull` is true for it and `<` gets its null guard.
