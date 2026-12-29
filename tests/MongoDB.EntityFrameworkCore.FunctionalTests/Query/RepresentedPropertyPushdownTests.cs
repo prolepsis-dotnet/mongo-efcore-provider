@@ -306,7 +306,11 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
             Assert.Equal(oracle, Normalize(run()));
         }
 
-        Assert.IsType<NativeTranslationNotSupportedException>(ex);
+        // Some are refused by EF Core, which has no type for that.
+        if (ex is not InvalidOperationException { Message: var message } || !message.Contains("could not be translated"))
+        {
+            Assert.IsType<NativeTranslationNotSupportedException>(ex);
+        }
     }
 
     protected void Order_sensitive_query_over_exact_or_converted_storage_is_correctCore(string query, Storage storage)
