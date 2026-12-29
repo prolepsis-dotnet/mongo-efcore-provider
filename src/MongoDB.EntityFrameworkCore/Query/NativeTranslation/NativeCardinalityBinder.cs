@@ -150,9 +150,9 @@ internal static class NativeCardinalityBinder
             if (select.IsProjectedSetOpOutput)
                 return TryBindContainsAsAny(mongoQ, sourceShaper, item);
 
-            // Joins.Count == 0: a joined field would be matched in PipelineOps, BEFORE its $lookup. An ARRAY-typed field is excluded too: a {field: value}
-            // match also matches element-wise (`Select(r => r.Tags).Contains(null)` would match a Tags array CONTAINING a null), whereas LINQ compares whole arrays.
-            if (mongoQ.Joins.Count != 0 || IsArrayTyped(sourceShaper.Type))
+            // An ARRAY-typed field is excluded: a {field: value} match also matches element-wise (`Select(r => r.Tags).Contains(null)` would match a Tags
+            // array CONTAINING a null), whereas LINQ compares whole arrays.
+            if (IsArrayTyped(sourceShaper.Type))
                 return false;
 
             var source = bareSource.Expression;
@@ -179,7 +179,16 @@ internal static class NativeCardinalityBinder
                 return false;
 
             // Committed only after TryBindAggregate succeeded (no mutate-then-decline); appends at the TAIL, so an earlier Take/Skip still runs first.
-            select.AddPredicateConjunct(new MongoBinaryExpression(MongoBinaryOperator.Equal, source, itemNode));
+            var isItem = new MongoBinaryExpression(MongoBinaryOperator.Equal, source, itemNode);
+            if (mongoQ.Joins.Count == 0)
+            {
+                select.AddPredicateConjunct(isItem);
+                return true;
+            }
+
+            // After every join, also for a value of the root: a join can leave out the row that has it. And after paging that was moved behind the joins.
+            select.MarkJoinInnerAccessConfirmed();
+            select.AddPredicateAfterDeferredPaging(isItem);
             return true;
         }
 
