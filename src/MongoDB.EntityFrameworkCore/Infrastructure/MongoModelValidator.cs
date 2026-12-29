@@ -72,6 +72,7 @@ public class MongoModelValidator : ModelValidator
     {
         // Before the base validation, which rejects the same models with a message that doesn't point at the cause.
         ValidateNoRelationshipsToTypesEmbeddedElsewhere(model);
+        WarnAboutRelationshipsToEmbeddedTypes(model, logger);
 
         base.Validate(model, logger);
 
@@ -119,6 +120,31 @@ public class MongoModelValidator : ModelValidator
                     }' should have a collection of its own, add a 'DbSet<{targetName}>' to the context or call 'modelBuilder.Entity<{targetName
                     }>()' before configuring the relationship, and don't configure it as owned. If it should be embedded, use 'OwnsOne' or "
                     + "'OwnsMany' instead of a relationship. A type can't be embedded in one place and have a collection of its own in another.");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Log a warning for each navigation that was configured as a relationship while the type it refers to stays embedded. That is not
+    /// refused, because such models were built before and can have embedded data.
+    /// </summary>
+    /// <param name="model">The <see cref="IModel"/> to check.</param>
+    /// <param name="logger">The logger to log the warnings to.</param>
+    private static void WarnAboutRelationshipsToEmbeddedTypes(
+        IModel model,
+        IDiagnosticsLogger<DbLoggerCategory.Model.Validation> logger)
+    {
+        foreach (var entityType in model.GetEntityTypes())
+        {
+            // OwnsOne and OwnsMany make the ownership itself explicit. After HasOne or HasMany only the navigation is, and the ownership is
+            // still the one that a convention made. The join type of a many-to-many relationship is left out: its links are saved and
+            // loaded with the document that they are embedded in.
+            if (entityType.FindOwnership() is IConventionForeignKey { PrincipalToDependent: { } navigation } ownership
+                && navigation.GetConfigurationSource() == ConfigurationSource.Explicit
+                && ownership.GetIsOwnershipConfigurationSource() != ConfigurationSource.Explicit
+                && !ownership.GetReferencingSkipNavigations().Any())
+            {
+                logger.RelationshipToEmbeddedTypeIgnored(navigation);
             }
         }
     }

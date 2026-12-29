@@ -16,7 +16,10 @@
 using System.ComponentModel.DataAnnotations.Schema;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.Extensions.Logging;
 using MongoDB.Bson;
+using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 
 namespace MongoDB.EntityFrameworkCore.UnitTests.Metadata.Conventions;
@@ -651,13 +654,260 @@ public static class MongoOwnedTypeDemotionTests
         public TwiceItem Main { get; set; }
     }
 
-    sealed class ModelDbContext(Action<ModelBuilder> configure) : DbContext
+    // ---- A relationship to a type that is embedded and stays embedded (#461) ----
+
+    public static TheoryData<string, string> Relationships_that_stay_embedded => new()
+    {
+        { "HasMany", "TwiceHolder.Items" },
+        { "HasMany with WithOne", "TwiceHolder.Items" },
+        { "HasMany with WithOne and a foreign key", "TwiceHolder.Items" },
+        { "HasOne", "TwiceHolder.Main" },
+        { "HasOne with WithOne", "TwiceHolder.Main" },
+        { "HasOne with WithOne and a foreign key on the target", "TwiceHolder.Main" },
+        { "HasOne inside an embedded type", "OneReference.Main" },
+        { "HasMany with an inverse", "TwiceParent.Children" },
+        { "HasMany after Owned", "TwiceHolder.Items" }
+    };
+
+    [Theory]
+    [MemberData(nameof(Relationships_that_stay_embedded))]
+    public static void Relationship_that_leaves_its_target_embedded_logs_a_warning(string shape, string navigation)
+    {
+        // These models were built without a word before there was a warning, so there can be embedded data: they are not refused.
+        List<EventData> warnings = [];
+        using var db = new ModelDbContext(mb =>
+        {
+            switch (shape)
+            {
+                case "HasMany":
+                    mb.Entity<TwiceHolder>().HasMany(h => h.Items);
+                    break;
+                case "HasMany with WithOne":
+                    mb.Entity<TwiceHolder>().HasMany(h => h.Items).WithOne();
+                    break;
+                case "HasMany with WithOne and a foreign key":
+                    mb.Entity<TwiceHolder>().HasMany(h => h.Items).WithOne().HasForeignKey("OwnerKey");
+                    break;
+                case "HasOne":
+                    mb.Entity<TwiceHolder>().HasOne(h => h.Main);
+                    break;
+                case "HasOne with WithOne":
+                    mb.Entity<TwiceHolder>().HasOne(h => h.Main).WithOne();
+                    break;
+                case "HasOne with WithOne and a foreign key on the target":
+                    mb.Entity<TwiceHolder>().HasOne(h => h.Main).WithOne().HasForeignKey<TwiceItem>("OwnerKey");
+                    break;
+                case "HasOne inside an embedded type":
+                    mb.Entity<TwiceHolder>();
+                    mb.Entity<ReferenceHolder>().OwnsOne(h => h.Reference, b => b.HasOne(r => r.Main).WithOne());
+                    break;
+                case "HasMany with an inverse":
+                    mb.Entity<TwiceParent>().HasMany(p => p.Children).WithOne(c => c.Parent);
+                    break;
+                case "HasMany after Owned":
+                    mb.Owned<TwiceItem>();
+                    mb.Entity<TwiceHolder>().HasMany(h => h.Items).WithOne();
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(shape));
+            }
+        }, CaptureIgnoredRelationships(warnings));
+
+        _ = db.Model;
+
+        var warning = Assert.IsType<NavigationEventData>(Assert.Single(warnings));
+        var embedded = (INavigation)warning.Navigation;
+        Assert.Equal(navigation, $"{embedded.DeclaringEntityType.ClrType.Name}.{embedded.Name}");
+        Assert.True(embedded.ForeignKey.IsOwnership);
+        Assert.Contains($"'{navigation}'", warning.ToString());
+    }
+
+    public static TheoryData<string> Embedded_types_that_were_not_configured_as_relationships =>
+    [
+        "By convention",
+        "OwnsMany and OwnsOne",
+        "OwnsMany with a foreign key",
+        "HasMany, then OwnsMany",
+        "Owned",
+        "Navigation",
+        "Inverse by convention",
+        "Inverse with a ForeignKey attribute",
+        "Join type of a many-to-many relationship",
+        "Join type of a many-to-many relationship with its relationships configured"
+    ];
+
+    [Theory]
+    [MemberData(nameof(Embedded_types_that_were_not_configured_as_relationships))]
+    public static void Embedded_type_that_was_not_configured_as_a_relationship_logs_no_warning(string shape)
+    {
+        List<EventData> warnings = [];
+        using var db = new ModelDbContext(mb =>
+        {
+            switch (shape)
+            {
+                case "By convention":
+                    mb.Entity<TwiceHolder>();
+                    break;
+                case "OwnsMany and OwnsOne":
+                    mb.Entity<TwiceHolder>().OwnsMany(h => h.Items);
+                    mb.Entity<TwiceHolder>().OwnsOne(h => h.Main);
+                    break;
+                case "OwnsMany with a foreign key":
+                    mb.Entity<TwiceHolder>().OwnsMany(h => h.Items).WithOwner().HasForeignKey("OwnerKey");
+                    break;
+                case "HasMany, then OwnsMany":
+                    // What the warning says to do if the type should be embedded.
+                    mb.Entity<TwiceHolder>().HasMany(h => h.Items).WithOne();
+                    mb.Entity<TwiceHolder>().OwnsMany(h => h.Items);
+                    break;
+                case "Owned":
+                    mb.Owned<TwiceItem>();
+                    mb.Entity<TwiceHolder>();
+                    break;
+                case "Navigation":
+                    mb.Entity<TwiceHolder>().Navigation(h => h.Main).IsRequired();
+                    break;
+                case "Inverse by convention":
+                    mb.Entity<TwiceParent>();
+                    break;
+                case "Inverse with a ForeignKey attribute":
+                    mb.Entity<AttributeParent>();
+                    break;
+                case "Join type of a many-to-many relationship":
+                    // The links are saved and loaded as part of the category's document.
+                    mb.Entity<LinkedProduct>().HasMany(p => p.Categories).WithMany(c => c.Products).UsingEntity<CategoryLink>();
+                    break;
+                case "Join type of a many-to-many relationship with its relationships configured":
+                    mb.Entity<LinkedCategory>().HasMany(c => c.Products).WithMany(p => p.Categories).UsingEntity<CategoryLink>(
+                        l => l.HasOne(x => x.Product).WithMany(),
+                        l => l.HasOne(x => x.Category).WithMany(c => c.Links));
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(shape));
+            }
+        }, CaptureIgnoredRelationships(warnings));
+
+        Assert.Contains(db.Model.GetEntityTypes(), e => e.IsOwned());
+        Assert.Empty(warnings);
+    }
+
+    [Fact]
+    public static void Relationship_to_a_type_that_was_registered_first_is_made_without_a_warning()
+    {
+        // What the warning says to do if the type should have a collection of its own.
+        List<EventData> warnings = [];
+        using var db = new ModelDbContext(mb =>
+        {
+            mb.Entity<TwiceItem>();
+            mb.Entity<TwiceHolder>().HasMany(h => h.Items).WithOne().HasForeignKey("OwnerKey");
+        }, CaptureIgnoredRelationships(warnings));
+
+        var foreignKey = db.Model.FindEntityType(typeof(TwiceHolder))!.FindNavigation(nameof(TwiceHolder.Items))!.ForeignKey;
+        Assert.False(foreignKey.IsOwnership);
+        Assert.Equal("OwnerKey", Assert.Single(foreignKey.Properties).Name);
+        Assert.Empty(warnings);
+    }
+
+    [Fact]
+    public static void Relationship_with_a_delete_behavior_that_leaves_its_target_embedded_logs_a_warning()
+    {
+        // EF11 refuses the delete behavior, with a message about ownership that the user didn't ask for. The warning comes first.
+        List<EventData> warnings = [];
+        using var db = new ModelDbContext(
+            mb => mb.Entity<TwiceHolder>().HasMany(h => h.Items).WithOne().OnDelete(DeleteBehavior.Restrict),
+            CaptureIgnoredRelationships(warnings));
+
+#if EF11
+        Assert.Throws<InvalidOperationException>(() => db.Model);
+#else
+        _ = db.Model;
+#endif
+
+        Assert.Single(warnings);
+    }
+
+    [Fact]
+    public static void Warning_for_a_relationship_that_leaves_its_target_embedded_can_be_made_an_error()
+    {
+        using var db = new ModelDbContext(
+            mb => mb.Entity<TwiceHolder>().HasMany(h => h.Items).WithOne(),
+            o => o.ConfigureWarnings(w => w.Throw(MongoEventId.RelationshipToEmbeddedTypeIgnored)));
+
+        var message = Assert.Throws<InvalidOperationException>(() => db.Model).Message;
+        Assert.Contains("MongoEventId.RelationshipToEmbeddedTypeIgnored", message);
+    }
+
+    static Action<DbContextOptionsBuilder> CaptureIgnoredRelationships(List<EventData> warnings)
+        => o => o.LogTo(
+            (id, level) => id == MongoEventId.RelationshipToEmbeddedTypeIgnored && level == LogLevel.Warning,
+            warnings.Add);
+
+    class ReferenceHolder
+    {
+        public string Id { get; set; }
+        public OneReference Reference { get; set; }
+    }
+
+    class TwiceParent
+    {
+        public string Id { get; set; }
+        public List<TwiceChild> Children { get; set; }
+        public TwiceChild Favorite { get; set; }
+    }
+
+    class TwiceChild
+    {
+        public string Id { get; set; }
+        public TwiceParent Parent { get; set; }
+    }
+
+    class LinkedCategory
+    {
+        public int Id { get; set; }
+        public List<CategoryLink> Links { get; set; }
+        public List<LinkedProduct> Products { get; set; }
+    }
+
+    class LinkedProduct
+    {
+        public int Id { get; set; }
+        public List<LinkedCategory> Categories { get; set; }
+    }
+
+    class CategoryLink
+    {
+        public int? ProductId { get; set; }
+        public int? CategoryId { get; set; }
+        public LinkedProduct Product { get; set; }
+        public LinkedCategory Category { get; set; }
+    }
+
+    class AttributeParent
+    {
+        public string Id { get; set; }
+        public List<AttributeChild> Children { get; set; }
+        public AttributeChild Favorite { get; set; }
+    }
+
+    class AttributeChild
+    {
+        public string Id { get; set; }
+        public string OwnerId { get; set; }
+
+        [ForeignKey(nameof(OwnerId))]
+        public AttributeParent Parent { get; set; }
+    }
+
+    sealed class ModelDbContext(Action<ModelBuilder> configure, Action<DbContextOptionsBuilder>? configureOptions = null) : DbContext
     {
         protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
-            => optionsBuilder
+        {
+            optionsBuilder
                 .UseMongoDB("mongodb://localhost:27017", "UnitTests")
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, NoModelCache>();
+            configureOptions?.Invoke(optionsBuilder);
+        }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
             => configure(modelBuilder);
