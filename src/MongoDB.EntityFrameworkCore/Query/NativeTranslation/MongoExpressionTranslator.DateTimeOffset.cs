@@ -440,7 +440,7 @@ internal sealed partial class MongoExpressionTranslator
     }
 
     // Computed for each execution from the value, or the list of values, that is compared with the field. A null value is in the range of null
-    // and missing fields for equality, and in no range for an ordering.
+    // and missing fields for equality, and in no range for an ordering. It is a BsonNull and not null, which no range matches (MongoPipelineFactory.IsNullParameter).
     private static object BoundValue(object? value, DateTimeOffsetBoundKind kind)
     {
         switch (kind)

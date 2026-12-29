@@ -695,6 +695,8 @@ internal sealed partial class MongoExpressionTranslator
             // TimeOfDay is a number of ticks, not a TimeSpan's default (string) form: a later operator reducing or comparing
             // it (a terminal Max over the bare Select, a set op against a TimeSpan property) would read it wrongly.
             _ when MongoDatePartExpression.IsTimeOfDay(expr) => false,
+            // The stored bytes begin with a header of two.
+            MongoStringLengthExpression { IsBinary: true } length when ReadsBinaryVector(length.Operand) => false,
             // These run against the raw BSON of their operands; a converted field would be a server type error or wrong
             // values. That includes $not, which is truthiness-based (see IsUnsafeTruthinessRoot), and a regex as a value
             // (projection/sort key), which renders as $regexMatch/$indexOfCP.
@@ -725,6 +727,16 @@ internal sealed partial class MongoExpressionTranslator
             // Declines the query, where a wrong yes would give wrong rows.
             _ => false
         };
+
+    private static bool ReadsBinaryVector(MongoExpression expr)
+        => (expr switch
+           {
+               MongoFieldExpression field => field.Property,
+               MongoOuterFieldExpression outerField => outerField.Property,
+               MongoElementRefExpression element => element.ValueProperty,
+               _ => null
+           })?.GetBinaryVectorDataType() is not null
+           || expr.Children.Any(ReadsBinaryVector);
 
     // Strips redundant Convert/ConvertChecked wrappers (EF sometimes adds a nullable-widening convert). Not
     // interchangeable with UnwrapOrderPreserving.
@@ -2500,10 +2512,10 @@ internal sealed partial class MongoExpressionTranslator
         }
 
         // string.Length has no backing IProperty, so TryResolveMember wouldn't match.
-        if (TryMatchStringLength(node, out var lengthReceiver))
+        if (TryMatchStringLength(node, out var lengthReceiver) || TryMatchByteLength(node, out lengthReceiver))
         {
             var lengthOperand = TranslateOperand(lengthReceiver, allowNumericWidening);
-            return lengthOperand is null ? null : new MongoStringLengthExpression(lengthOperand);
+            return lengthOperand is null ? null : new MongoStringLengthExpression(lengthOperand, lengthReceiver.Type == typeof(byte[]));
         }
 
         if (TryTranslateMath(node, out var math))
