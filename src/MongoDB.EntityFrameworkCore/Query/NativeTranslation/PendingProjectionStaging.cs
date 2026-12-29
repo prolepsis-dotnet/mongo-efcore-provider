@@ -76,6 +76,17 @@ internal sealed class PendingProjectionStaging
     /// </summary>
     public List<(LookupExpression Lookup, string Alias)> ElementLeaves { get; } = [];
 
+    /// <summary>Takes back what was staged after <paramref name="mark"/>, for a value that is declined after all.</summary>
+    internal void RollBackTo((int Lookups, int Stamps, int Uses) mark)
+    {
+        Lookups.RemoveRange(mark.Lookups, Lookups.Count - mark.Lookups);
+        BareCountStamps.RemoveRange(mark.Stamps, BareCountStamps.Count - mark.Stamps);
+        LookupUses.RemoveRange(mark.Uses, LookupUses.Count - mark.Uses);
+    }
+
+    /// <summary>What is staged of referenced collections so far, for <see cref="RollBackTo"/>.</summary>
+    internal (int Lookups, int Stamps, int Uses) Mark => (Lookups.Count, BareCountStamps.Count, LookupUses.Count);
+
     /// <summary>Registers everything staged on <paramref name="mongoQ"/>. Call only after every gate has passed.</summary>
     public void CommitTo(MongoQueryExpression mongoQ)
     {

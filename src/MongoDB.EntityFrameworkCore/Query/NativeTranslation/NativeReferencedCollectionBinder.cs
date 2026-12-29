@@ -121,9 +121,42 @@ internal static class NativeReferencedCollectionBinder
         if (mongoQ.Select.HasTerminalOperatorOverEntities || mongoQ.Select.JoinScope is not null)
             return false;
 
+        return TryTranslate(mongoQ, outerParameter, body, valueMode, computesValue: valueMode, staging, out node);
+    }
+
+    /// <summary>
+    /// Translates a value or condition of one of the documents that a <c>GroupBy</c> groups. What it needs is added to <paramref name="staging"/>, which
+    /// the caller commits once the whole grouping is bound, or not at all if it is declined.
+    /// </summary>
+    internal static bool TryTranslateGrouped(
+        MongoQueryExpression mongoQ,
+        ParameterExpression outerParameter,
+        Expression body,
+        bool valueMode,
+        PendingProjectionStaging staging,
+        [NotNullWhen(true)] out MongoExpression? node)
+    {
+        var mark = staging.Mark;
+        if (TryTranslate(mongoQ, outerParameter, body, valueMode, computesValue: true, staging, out node))
+            return true;
+
+        staging.RollBackTo(mark);
+        return false;
+    }
+
+    private static bool TryTranslate(
+        MongoQueryExpression mongoQ,
+        ParameterExpression outerParameter,
+        Expression body,
+        bool valueMode,
+        bool computesValue,
+        PendingProjectionStaging staging,
+        [NotNullWhen(true)] out MongoExpression? node)
+    {
         var resolvedAny = false;
         var translator = new MongoExpressionTranslator(mongoQ.CollectionExpression.EntityType, outerParameter)
         {
+            ComputesValue = computesValue,
             ReferencedCollectionResolver = source =>
             {
                 var resolved = NativeProjectionBinder.ResolveReferencedCollection(
