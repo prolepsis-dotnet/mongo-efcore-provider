@@ -793,6 +793,8 @@ Rendering (null/missing/dialect semantics):
 - **Two converted properties can be compared if they are stored alike** (`AreFieldsStoredAlike`: the same CLR type, representation and converter); `<` and `>`
   also need a stored form that is ordered like the values. `AllFieldsDefaultSerialized` accepts such a comparison, because its result is a bool, so it can
   be projected, sorted and grouped by. C# compares enums as numbers; `TryUnwrapEnumRelabel` takes that conversion off again.
+- **A converted property can also be compared with a constant or a parameter inside a computed value** (`g.Sum(o => o.Status == Status.Paid ? o.Total : 0)`),
+  for the same reason, if the value is serialized by that property (`ComparesFieldWithItsStoredValue`). Anything else computed from a converted property declines.
 - **Local-collection folding never evaluates the filter at compile time** (`LocalCollectionFilterFoldingVisitor`). Every
   source, constant included, becomes a runtime parameter filtered per execution. A non-deterministic call is not folded
   at all, nor is a filter that reads the clock, which the server applies. The fold runs in the preprocessor for every mode, so a compile-time fold would bake a clock reading, or the answer
