@@ -356,7 +356,7 @@ internal sealed class MongoGroupElementTranslator
 
     /// <summary>The documents of a grouped row of a join or a <c>SelectMany</c>, for <see cref="TryRewriteRow"/>.</summary>
     internal MongoExpressionTranslator.JoinedScope[]? TryGetRowScopes()
-        => _joinedRows is null ? null : NativeJoinScopeTranslator.TryGetJoinedScopes(_joinedRows);
+        => _joinedRows is null ? null : NativeJoinScopeTranslator.TryGetGroupedRowScopes(_joinedRows);
 
     private bool ReadsUnwoundRows => _joinedRows is { Select.UnwindSources.Count: > 0 };
 
