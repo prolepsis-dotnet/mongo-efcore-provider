@@ -116,7 +116,64 @@ public class ComputedStoredFormComparisonTests(TemporaryDatabaseFixture database
             check("text that is no ObjectId", (o, _) => o.Select(x => new { x.Id, V = x.Ref == noObjectId }));
             check("converter", (o, _) => o.Select(x => new { x.Id, V = x.Code == "b" }));
             check("null", (o, _) => o.Select(x => new { x.Id, V = x.Optional == null }));
+            // "" is stored, and the converter reads it as null.
+            check("null from a converter", (o, _) => o.Select(x => new { x.Id, V = x.Blank == null }));
+            check("join", (o, c) => o.Join(c, x => x.CustomerId, y => y.Id, (x, y) => new { x.Id, V = x.Price == 1m, W = y.Credit == 1m ? 1 : 0 }));
+            check("navigation", (o, _) => o.Select(x => new { x.Id, V = x.Customer!.Credit == 1m }));
+            check("SelectMany", (_, c) => c.SelectMany(y => y.Orders, (y, x) => new { x.Id, V = x.Price == 1m, W = y.Credit == 1m }));
         });
+
+    [Fact]
+    public void A_final_Select_compares_the_values_that_an_array_operator_reads_of_the_row()
+        => Run(check =>
+        {
+            check("list in the query", (o, _) => o.Select(x => new { x.Id, V = new[] { x.Price == 1m ? 5 : 0, x.Id }.Max() }));
+            check("Contains", (o, _) => o.Select(x => new { x.Id, V = x.Nums.Contains(x.Price == 1m ? 1 : 0) }));
+            check("Skip", (o, _) => o.Select(x => new { x.Id, V = x.Nums.Skip(x.Price == 1m ? 1 : 0).ToList() }));
+            check("Skip count", (o, _) => o.Select(x => new { x.Id, V = x.Nums.Skip(x.Price == 1m ? 1 : 0).Count() }));
+            check("ElementAt", (o, _) => o.Select(x => new { x.Id, V = x.Nums[x.Price == 1m ? 1 : 0] }));
+            check("Skip enum", (o, _) => o.Select(x => new { x.Id, V = x.Nums.Skip(x.Status == Status.Paid ? 1 : 0).ToList() }));
+            check("owned list", (o, _) => o.Select(x => new { x.Id, V = x.Lines.Select(l => l.Cost == 1m).ToList() }));
+            check("owned list of objects", (o, _) => o.Select(x => new { x.Id, V = x.Lines.Select(l => new { l.Qty, W = l.Cost == 1m }).ToList() }));
+            check("related list", (_, c) => c.Select(y => new { y.Id, V = y.Orders.OrderBy(x => x.Id).Select(x => x.Price == 1m).ToList() }));
+            check("related list converter", (_, c) => c.Select(y => new { y.Id, V = y.Orders.OrderBy(x => x.Id).Select(x => x.Code == "b").ToList() }));
+            check("related first", (_, c) => c.Select(y => new { y.Id, V = y.Orders.OrderBy(x => x.Id).Select(x => x.Price == 1m).FirstOrDefault() }));
+        });
+
+    [Fact]
+    public void A_Select_over_a_SelectMany_or_a_join_compares_the_values()
+        => Run(check =>
+        {
+            check("SelectMany converter", (_, c) => c.SelectMany(y => y.Orders, (y, x) => new { x.Id, V = x.Code == "b" }));
+            check("SelectMany conditional", (_, c) => c.SelectMany(y => y.Orders, (y, x) => new { x.Id, V = x.Code == "b" ? y.Id : x.Id }));
+            check("SelectMany null", (_, c) => c.SelectMany(y => y.Orders, (y, x) => new { x.Id, V = x.Blank == null }));
+            check("SelectMany owned", (o, _) => o.SelectMany(x => x.Lines, (x, l) => new { x.Id, l.Qty, V = l.Cost == 1m, W = x.Price == 1m }));
+            check("SelectMany bare", (_, c) => c.SelectMany(y => y.Orders, (y, x) => (object)(x.Price == 1m)));
+            check("join converter", (o, c) => o.Join(c, x => x.CustomerId, y => y.Id, (x, y) => new { x.Id, V = x.Code == "b" ? y.Id : 0 }));
+        });
+
+    [Fact]
+    public void An_aggregate_and_a_list_of_a_group_compare_what_is_stored_if_that_is_the_same()
+        => Run(check =>
+        {
+            check("related sum converter", (_, c) => c.Select(y => new { y.Id, V = y.Orders.Sum(x => x.Code == "b" ? 1 : 0) }));
+            check("related select sum converter", (_, c) => c.Select(y => new { y.Id, V = y.Orders.Select(x => x.Code == "b" ? 1 : 0).Sum() }));
+            check("group select sum converter", (o, _) => o.GroupBy(x => x.CustomerId).Select(g => new { g.Key, V = g.Select(x => x.Code == "b" ? 1 : 0).Sum() }));
+            check("group list enum", (o, _) => o.OrderBy(x => x.Id).GroupBy(x => x.CustomerId).Select(g => new { g.Key, V = g.Select(x => x.Status == Status.Paid).ToList() }));
+            check("group list where", (o, _) => o.GroupBy(x => x.CustomerId).Select(g => new { g.Key, V = g.OrderBy(x => x.Id).Where(x => x.Code == "b").Select(x => x.Id).ToList() }));
+        });
+
+    [Fact]
+    public void A_list_of_a_group_that_would_compare_other_text_is_refused()
+    {
+        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        var groups = db.Set<Order>().GroupBy(x => x.CustomerId);
+        Assert.ThrowsAny<InvalidOperationException>(() => groups.Select(g => new { g.Key, V = g.Select(x => x.Price == 1m).ToList() }).ToList());
+        Assert.ThrowsAny<InvalidOperationException>(() => groups.Select(g => new { g.Key, V = g.Select(x => x.Blank == null).ToList() }).ToList());
+        Assert.ThrowsAny<InvalidOperationException>(() => groups.Select(g => new { g.Key, V = g.Select(x => new { x.Id, W = x.Price == 1m }).ToList() }).ToList());
+        Assert.ThrowsAny<InvalidOperationException>(() => groups.Select(g => new { g.Key, V = g.OrderBy(x => x.Id).Select(x => x.Price == 1m).ToList() }).ToList());
+        Assert.ThrowsAny<InvalidOperationException>(() => groups.Select(g => new { g.Key, V = g.OrderBy(x => x.Id).Select(x => x.Price == 1m).First() }).ToList());
+    }
 
 #if !EF8
     [Fact]
@@ -189,6 +246,7 @@ public class ComputedStoredFormComparisonTests(TemporaryDatabaseFixture database
             {
                 var (orders, customers) = Data();
                 orders.ForEach(o => o.Customer = null);
+                orders.ForEach(o => o.Blank ??= "");
                 customers.ForEach(c => c.Orders = []);
                 db.AddRange(customers);
                 db.AddRange(orders);
@@ -204,7 +262,7 @@ public class ComputedStoredFormComparisonTests(TemporaryDatabaseFixture database
 
     private static (List<Order> Orders, List<Customer> Customers) Data()
     {
-        List<Customer> customers = [new() { Id = 1, Wanted = Status.Paid }, new() { Id = 2, Wanted = Status.Sent }, new() { Id = 3, Wanted = Status.Open }];
+        List<Customer> customers = [new() { Id = 1, Wanted = Status.Paid, Credit = 1.0m }, new() { Id = 2, Wanted = Status.Sent, Credit = 1m }, new() { Id = 3, Wanted = Status.Open }];
         List<Order> orders =
         [
             Create(1, 1, Status.Paid, Status.Paid, 10, "a"), Create(2, 1, Status.Open, null, 4, "b"), Create(3, 1, Status.Paid, Status.Sent, 2.5m, "b"),
@@ -223,7 +281,8 @@ public class ComputedStoredFormComparisonTests(TemporaryDatabaseFixture database
             {
                 Id = id, CustomerId = customer, Status = status, Optional = optional, Plain = status, Total = total, Price = id % 2 == 0 ? 1.0m : 2, Code = code,
                 Key = new Guid($"00000000-0000-0000-0000-00000000000{id}"), Ref = "0123456789abcdef0123456" + id, Flag = id % 2 == 0,
-                When = new DateTime(2024, id, 1, 0, 0, 0, DateTimeKind.Utc)
+                When = new DateTime(2024, id, 1, 0, 0, 0, DateTimeKind.Utc), Nums = [1, id, 7], Blank = id % 2 == 0 ? null : "x",
+                Lines = [new() { Qty = id, Cost = 1.0m }, new() { Qty = 10, Cost = 1m }, new() { Qty = 100, Cost = 2 }]
             };
     }
 
@@ -238,8 +297,15 @@ public class ComputedStoredFormComparisonTests(TemporaryDatabaseFixture database
     {
         public int Id { get; set; }
         public Status Wanted { get; set; }
+        public decimal Credit { get; set; }
         [System.Text.Json.Serialization.JsonIgnore]
         public List<Order> Orders { get; set; } = [];
+    }
+
+    public class Line
+    {
+        public int Qty { get; set; }
+        public decimal Cost { get; set; }
     }
 
     public class Order
@@ -256,6 +322,9 @@ public class ComputedStoredFormComparisonTests(TemporaryDatabaseFixture database
         public string Ref { get; set; } = "";
         public bool Flag { get; set; }
         public DateTime When { get; set; }
+        public string? Blank { get; set; }
+        public List<int> Nums { get; set; } = [];
+        public List<Line> Lines { get; set; } = [];
         [System.Text.Json.Serialization.JsonIgnore]
         public Customer? Customer { get; set; }
     }
@@ -269,6 +338,7 @@ public class ComputedStoredFormComparisonTests(TemporaryDatabaseFixture database
                 b.ToCollection("storedFormCustomers");
                 b.Property(c => c.Id).ValueGeneratedNever();
                 b.Property(c => c.Wanted).HasConversion<string>();
+                b.Property(c => c.Credit).HasConversion<string>();
                 b.HasMany(c => c.Orders).WithOne(o => o.Customer).HasForeignKey(o => o.CustomerId);
             });
             modelBuilder.Entity<Order>(b =>
@@ -283,6 +353,8 @@ public class ComputedStoredFormComparisonTests(TemporaryDatabaseFixture database
                 b.Property(o => o.Ref).HasBsonRepresentation(BsonType.ObjectId);
                 b.Property(o => o.Flag).HasConversion<string>();
                 b.Property(o => o.When).HasConversion<long>();
+                b.Property(o => o.Blank).HasConversion(v => v, v => v == "" ? null : v);
+                b.OwnsMany(o => o.Lines, l => l.Property(x => x.Cost).HasConversion<string>());
             });
         }
     }

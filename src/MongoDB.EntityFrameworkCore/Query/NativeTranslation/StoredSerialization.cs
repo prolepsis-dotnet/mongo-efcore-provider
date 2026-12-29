@@ -65,7 +65,8 @@ internal static class StoredSerialization
 
     /// <summary>
     /// Whether two values of <paramref name="property"/> are equal exactly if what is stored for them is, and every value can be stored. Not so for a
-    /// number as text (<c>1.0m == 1m</c>), text as an <c>ObjectId</c> (which other text can't be) or a converter of the user's.
+    /// number as text (<c>1.0m == 1m</c>), text as an <c>ObjectId</c> (which other text can't be) or a converter of the user's, which can also read what
+    /// is stored as null.
     /// </summary>
     internal static bool PreservesClrEquality(IProperty property)
     {

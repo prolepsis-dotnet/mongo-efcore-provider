@@ -2178,19 +2178,36 @@ internal sealed partial class MongoExpressionTranslator
     /// <summary>
     /// Whether <paramref name="value"/> depends on comparing stored values that can differ where .NET's are equal, or the other way round
     /// (<see cref="StoredSerialization.PreservesClrEquality"/>). A filter, a sort and an aggregate have to compare what is stored, but a <c>Select</c>
-    /// can compare the values themselves on the client. That goes for the row only: the elements of a collection are not there.
+    /// can compare the values themselves on the client. So what filters or reduces the elements of a collection doesn't count, but what is computed
+    /// for the row, or returned for each element, does.
     /// </summary>
     internal static bool ComparesUnlikeClient(MongoExpression value)
         => value switch
         {
-            MongoFilteredSizeExpression or MongoMappedArrayReduceExpression or MongoElemMatchExpression or MongoQuantifierExpression
-                or MongoArrayExpression or MongoArrayItemExpression or MongoArrayAggregateExpression or MongoArrayAnyExpression => false,
+            MongoFilteredSizeExpression or MongoElemMatchExpression or MongoQuantifierExpression => false,
+            MongoMappedArrayReduceExpression reduction => reduction.ResultExpression is { } selected && ComparesUnlikeClient(selected),
+            MongoArrayAggregateExpression aggregate => ArrayComparesUnlikeClient(aggregate.Array, returnsElements: false),
+            MongoArrayAnyExpression any => ArrayComparesUnlikeClient(any.Array, returnsElements: false) || any.Item is { } item && ComparesUnlikeClient(item),
+            MongoArrayExpression array => ArrayComparesUnlikeClient(array, returnsElements: true),
             MongoBinaryExpression comparison when ComparesFieldWithItsStoredValue(comparison)
                 => (FieldProperty(comparison.Left) ?? FieldProperty(comparison.Right)) is { } property
-                   && !StoredSerialization.PreservesClrEquality(property)
-                   && !comparison.Children.Any(side => side is MongoConstantExpression { Value: null }),
+                   && !StoredSerialization.PreservesClrEquality(property),
             _ => value.Children.Any(ComparesUnlikeClient)
         };
+
+    private static bool ArrayComparesUnlikeClient(MongoArrayExpression array, bool returnsElements)
+        => array.Source is { } source && ArrayComparesUnlikeClient(source, returnsElements)
+           || array.Second is { } second && ArrayComparesUnlikeClient(second, returnsElements)
+           || array.Item is { } item && ComparesUnlikeClient(item)
+           || array.Items?.Any(ComparesUnlikeClient) == true
+           || array.Argument is { } argument
+           && array.Operation switch
+           {
+               MongoArrayOperation.Filter or MongoArrayOperation.TakeWhile or MongoArrayOperation.SkipWhile => false,
+               MongoArrayOperation.Map => returnsElements,
+               _ => true
+           }
+           && ComparesUnlikeClient(argument);
 
     private static bool IsStoredValueOf(MongoExpression value, IProperty property)
         => value switch

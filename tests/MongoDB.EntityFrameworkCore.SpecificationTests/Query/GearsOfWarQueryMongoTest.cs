@@ -5302,7 +5302,7 @@ Factions.{ "$match" : { "ServerAddress" : { "$eq" : "127.0.0.1" } } }
 
         AssertMql(
             """
-Missions.
+Missions.{ "$project" : { "_v" : { "$eq" : ["$Difficulty", { "$literal" : "Unknown" }] }, "_id" : 0 } }
 """);
     }
 #endif
