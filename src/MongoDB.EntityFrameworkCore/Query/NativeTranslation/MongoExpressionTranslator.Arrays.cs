@@ -335,8 +335,11 @@ internal sealed partial class MongoExpressionTranslator
 
             // All(p) is "no element that p isn't true for". Not is the exact complement in both dialects: a null element answers false to any
             // comparison with a value, as in C#.
+            if (predicate.AnyNode(n => n is MongoInstantExpression))
+                _comparesStoredInstant = true;
+
             result = kind == MongoQuantifierKind.Any
-                ? MongoArrayAnyExpression.Any(array, predicate)
+                ? NarrowByInstantRange(array, predicate)
                 : MongoArrayAnyExpression.Any(array, new MongoUnaryExpression(MongoUnaryOperator.Not, predicate), negated: true);
         }
 
@@ -383,6 +386,15 @@ internal sealed partial class MongoExpressionTranslator
 
         MongoExpression? value;
         var unwrapped = Unwrap(item);
+        // A null literal is a plain test for a null element.
+        if (IsStoredDateTimeOffset(array.Element) && unwrapped is not ConstantExpression { Value: null })
+        {
+            return TranslateDateTimeOffsetArrayContains(array, UnwrapNullableRelabel(item)) is { } containsInstant
+                   && MongoAggregationExpressionRenderer.CanRender(containsInstant)
+                ? containsInstant
+                : null;
+        }
+
         if (IsSimpleValue(unwrapped))
         {
             value = HasNonIdentityConvert(item, array.Element.ClrType) ? null : TranslateElementValue(unwrapped, array.Element);
@@ -434,6 +446,9 @@ internal sealed partial class MongoExpressionTranslator
     // new[] { 2, 10 }.Contains(n), where n is an element or item of a stored array.
     private MongoExpression? TranslateValuesContainArrayValue(Expression collection, Expression item)
     {
+        if (TryTranslateDateTimeOffsetContains(collection, item, out var containsInstant))
+            return containsInstant;
+
         if (TranslateArrayValue(Unwrap(item)) is not { } needle
             || StoredElement(needle) is not { StructuralType: null } element
             || HasNonIdentityConvert(item, element.ClrType)

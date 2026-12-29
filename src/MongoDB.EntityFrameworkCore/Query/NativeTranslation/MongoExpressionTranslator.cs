@@ -714,6 +714,7 @@ internal sealed partial class MongoExpressionTranslator
             MongoArrayItemExpression item => item.Value.IsDefaultSerialized,
             MongoArrayAggregateExpression aggregate => !aggregate.ReturnsElement || aggregate.Array.Element.IsDefaultSerialized,
             MongoCurrentElementExpression current => current.Element.IsDefaultSerialized,
+            MongoInstantExpression instant => AllFieldsDefaultSerialized(instant.Operand),
             MongoConstantExpression or MongoParameterExpression or MongoClockExpression or MongoElementRefExpression => true,
             // A bool or a count, however the fields it is about are stored. What it compares them with is serialized as they are, and
             // anything computed from them was checked when the node was built.
@@ -1133,7 +1134,9 @@ internal sealed partial class MongoExpressionTranslator
                 // A NullSafe field is a complex element scope, which always renders in the aggregation dialect, where `$in` of a
                 // null item is exactly `list.Contains(null)`; the query dialect's `{ field: null }` is not (it matches a missing field).
                 var arrayFieldExpr = ScopeField(arrayProperty, arrayFieldPath);
-                var itemNode = TranslateArrayContainsItem(Unwrap(containsItem), arrayProperty, allowNull: arrayFieldExpr.NullSafe || IsVectorSearchFilter);
+                var isInstant = arrayProperty.ClrType.TryGetEnumerableElementType()!.UnwrapNullableType() == typeof(DateTimeOffset);
+                var itemNode = isInstant && !IsVectorSearchFilter ? null
+                    : TranslateArrayContainsItem(Unwrap(containsItem), arrayProperty, allowNull: arrayFieldExpr.NullSafe || IsVectorSearchFilter);
                 if (itemNode is null)
                     return TranslateArrayContains(call); // a null item; or e.g. a value-converted array, or a type mismatch — decline.
 
