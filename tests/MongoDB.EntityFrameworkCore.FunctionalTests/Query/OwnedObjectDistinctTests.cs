@@ -20,6 +20,7 @@ using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 using MongoDB.EntityFrameworkCore.Infrastructure;
+using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -201,6 +202,19 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
         ["union, nested sum"] = (q, s) => s.Union(q.Select(o => o.Home), q.Select(o => o.Home), Text).Where(h => h.Geo != null).Select(h => h.Geo!.Lat).Sum(),
         ["union, member last"] = (q, s) => s.Union(q.Select(o => o.Home), q.Select(o => o.Home), Text).OrderBy(h => h.City).ThenBy(h => h.Zip).Select(h => h.City).Last(),
         ["union, member distinct count"] = (q, s) => s.Union(q.Select(o => o.Home), q.Select(o => o.Home), Text).Select(h => h.City).Distinct().Count(),
+        ["distinct, whole first item"] = (q, s) => s.Distinct(q.Where(o => o.Id < 6).Select(o => new { o.Id, o.Lines }), r => r.Id + Text(r.Lines)).Select(r => new { r.Id, L = r.Lines.First() }).AsEnumerable().Select(r => r.Id + Text(r.L)),
+        ["distinct, member of a sorted item"] = (q, s) => s.Distinct(q.Where(o => o.Id < 6).Select(o => new { o.Id, o.Lines }), r => r.Id + Text(r.Lines)).Select(r => new { r.Id, S = r.Lines.OrderBy(l => l.Note).ThenBy(l => l.Sku).First().Sku }).AsEnumerable().Select(r => r.Id + r.S),
+        ["distinct, member of an object of an item"] = (q, s) => s.Distinct(q.Where(o => o.Id < 6).Select(o => new { o.Id, o.Lines }), r => r.Id + Text(r.Lines)).Select(r => new { r.Id, S = r.Lines.Where(l => l.Geo != null).Select(l => l.Geo!.Lat).ToList() }).AsEnumerable().Select(r => r.Id + string.Join(",", r.S)),
+        ["union, whole first item"] = (q, s) => s.Union(q.Where(o => o.Id < 6).Select(o => new { o.Id, o.Lines }), q.Where(o => o.Id < 6).Select(o => new { o.Id, o.Lines }), r => r.Id + Text(r.Lines)).Select(r => new { r.Id, L = r.Lines.First() }).AsEnumerable().Select(r => r.Id + Text(r.L)),
+        ["union, member of a sorted item"] = (q, s) => s.Union(q.Where(o => o.Id < 6).Select(o => new { o.Id, o.Lines }), q.Where(o => o.Id < 6).Select(o => new { o.Id, o.Lines }), r => r.Id + Text(r.Lines)).Select(r => new { r.Id, S = r.Lines.OrderBy(l => l.Note).ThenBy(l => l.Sku).First().Sku }).AsEnumerable().Select(r => r.Id + r.S),
+        ["union, member of an object of an item"] = (q, s) => s.Union(q.Where(o => o.Id < 6).Select(o => new { o.Id, o.Lines }), q.Where(o => o.Id < 6).Select(o => new { o.Id, o.Lines }), r => r.Id + Text(r.Lines)).Select(r => new { r.Id, S = r.Lines.Where(l => l.Geo != null).Select(l => l.Geo!.Lat).ToList() }).AsEnumerable().Select(r => r.Id + string.Join(",", r.S)),
+        ["concat, whole first item"] = (q, s) => q.Where(o => o.Id < 6).Select(o => new { o.Id, o.Lines }).Concat(q.Where(o => o.Id < 6).Select(o => new { o.Id, o.Lines })).Select(r => new { r.Id, L = r.Lines.First() }).AsEnumerable().Select(r => r.Id + Text(r.L)),
+        ["concat, member of a sorted item"] = (q, s) => q.Where(o => o.Id < 6).Select(o => new { o.Id, o.Lines }).Concat(q.Where(o => o.Id < 6).Select(o => new { o.Id, o.Lines })).Select(r => new { r.Id, S = r.Lines.OrderBy(l => l.Note).ThenBy(l => l.Sku).First().Sku }).AsEnumerable().Select(r => r.Id + r.S),
+        ["concat, member of an object of an item"] = (q, s) => q.Where(o => o.Id < 6).Select(o => new { o.Id, o.Lines }).Concat(q.Where(o => o.Id < 6).Select(o => new { o.Id, o.Lines })).Select(r => new { r.Id, S = r.Lines.Where(l => l.Geo != null).Select(l => l.Geo!.Lat).ToList() }).AsEnumerable().Select(r => r.Id + string.Join(",", r.S)),
+        ["distinct, whole last item"] = (q, s) => s.Distinct(q.Where(o => o.Id < 6).Select(o => new { o.Id, o.Lines }), r => r.Id + Text(r.Lines)).Select(r => new { r.Id, L = r.Lines.Last() }).AsEnumerable().Select(r => r.Id + Text(r.L)),
+        ["distinct, whole item by position"] = (q, s) => s.Distinct(q.Where(o => o.Id < 6).Select(o => new { o.Id, o.Lines }), r => r.Id + Text(r.Lines)).Select(r => new { r.Id, L = r.Lines.ElementAt(0) }).AsEnumerable().Select(r => r.Id + Text(r.L)),
+        ["concat, whole first item or none"] = (q, s) => q.Select(o => new { o.Id, o.Lines }).Concat(q.Select(o => new { o.Id, o.Lines })).Select(r => new { r.Id, L = r.Lines.FirstOrDefault() }).AsEnumerable().Select(r => r.Id + (r.L == null ? "-" : Text(r.L))),
+        ["concat of lists, first items"] = (q, s) => q.Where(o => o.Id < 6).Select(o => o.Lines).Concat(q.Where(o => o.Id < 6).Select(o => o.Lines)).Select(l => l.First()).AsEnumerable().Select(Text),
         ["elements, filters"] = (q, s) => q.Where(o => o.Id < 3).SelectMany(o => o.Lines).Concat(q.Where(o => o.Id > 4).SelectMany(o => o.Lines)).AsEnumerable().Select(Text),
         ["elements, filtered inside"] = (q, s) => q.SelectMany(o => o.Lines.Where(l => l.Sku == "s")).Concat(q.SelectMany(o => o.Lines.Where(l => l.Sku == "t"))).AsEnumerable().Select(Text),
         ["elements, one side filtered inside"] = (q, s) => q.SelectMany(o => o.Lines).Concat(q.SelectMany(o => o.Lines.Where(l => l.Sku == "t"))).AsEnumerable().Select(Text),
@@ -252,6 +266,27 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
             => result is System.Collections.IEnumerable rows and not string
                 ? string.Join(" ", rows.Cast<object>().Select(r => r.ToString()).Order())
                 : result.ToString()!;
+    }
+
+    // The driver would give rows whose objects are null, so these are refused, not left to it.
+    [Theory]
+    [InlineData(MongoQueryProvider.Native)]
+    [InlineData(MongoQueryProvider.NativeOnly)]
+    public void An_object_of_the_owner_beside_the_elements_of_its_list_is_refused_in_a_set_operation(MongoQueryProvider provider)
+    {
+        using var db = Create(provider);
+        var orders = db.Orders.AsNoTracking();
+
+        Refused(orders.SelectMany(o => o.Lines, (o, l) => new { o.Address, l.Sku }).Concat(orders.SelectMany(o => o.Lines, (o, l) => new { o.Address, l.Sku })));
+        Refused(orders.SelectMany(o => o.Lines, (o, l) => o.Address).Concat(orders.SelectMany(o => o.Lines, (o, l) => o.Address)));
+        Refused(orders.Where(o => o.Id < 3).SelectMany(o => o.Lines, (o, l) => new { o.Home, l.Sku }).Concat(orders.SelectMany(o => o.Lines, (o, l) => new { o.Home, l.Sku })));
+
+        // An operand's own Distinct has no fallback either.
+        var elements = orders.SelectMany(o => o.Lines);
+        Refused(elements.Concat(elements.Distinct()).Where(l => l.Sku.IsNormalized()));
+
+        static void Refused<T>(IQueryable<T> query)
+            => Assert.Throws<NativeTranslationNotSupportedException>(() => query.ToList());
     }
 
     [Theory, MemberData(nameof(Cases))]

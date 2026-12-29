@@ -49,6 +49,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         if (kind == MongoSetOperationKind.Concat && HaveSameUnwoundRows(mongo1, mongo2))
         {
             mongo1.Select.AppendUnwoundConcat(mongo2);
+            // There is no fallback: the driver's rows don't have the form that the shaper reads, and an object of the owner would be null.
+            mongo1.Select.HasDistinctOfOwnedValues = true;
             return source1;
         }
 

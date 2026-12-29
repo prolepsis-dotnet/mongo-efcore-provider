@@ -1328,8 +1328,8 @@ internal sealed class MongoSelectDefinition
     }
 
     /// <summary>
-    /// A <c>Distinct</c> compares whole owned objects of a projection (#252). The driver would compare the stored documents, and return null for the
-    /// objects, so there is no fallback.
+    /// A <c>Distinct</c> compares whole owned objects of a projection (#252), or a <see cref="MongoConcatOp"/> combines the elements of an owned list. The
+    /// driver would compare the stored documents, and return null for the objects, so there is no fallback.
     /// </summary>
     internal bool HasDistinctOfOwnedValues { get; set; }
 
