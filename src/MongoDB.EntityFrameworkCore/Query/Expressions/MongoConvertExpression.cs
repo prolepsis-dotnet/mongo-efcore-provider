@@ -15,6 +15,7 @@
 
 using System;
 using System.Collections.Generic;
+using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -60,4 +61,12 @@ internal sealed class MongoConvertExpression(MongoExpression operand, Type clrTy
             : target == typeof(string) ? "$toString"
             : null;
     }
+
+    /// <summary>
+    /// The operator that this conversion renders as, or <see langword="null"/>. Unlike a cast, for which the translator asks
+    /// <see cref="ToOperatorFor"/>, the read of a stored number can have the type of a small or an unsigned integer. The number fits that
+    /// type already, so the server only has to hold it as the type that it is computed with (<see cref="StoredOrdering.ComputationTypeOf"/>).
+    /// </summary>
+    public string? RenderedOperator
+        => ToOperatorFor(StoredOrdering.ComputationTypeOf(Type) ?? Type);
 }

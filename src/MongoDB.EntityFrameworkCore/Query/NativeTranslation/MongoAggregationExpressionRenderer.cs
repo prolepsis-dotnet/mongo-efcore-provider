@@ -107,7 +107,7 @@ internal static partial class MongoAggregationExpressionRenderer
             // so a bare "$"-prefixed string would be read as a field path and a document as an expression.
             MongoConvertExpression convert
                 => new BsonDocument(
-                    MongoConvertExpression.ToOperatorFor(convert.Type)
+                    convert.RenderedOperator
                         ?? throw new NativeTranslationNotSupportedException(
                             $"MQL has no conversion operator for '{convert.Type.Name}'. A convert to an "
                             + "unrenderable target should have been declined at translate time."),
@@ -223,7 +223,7 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoUnaryExpression { Operator: MongoUnaryOperator.Not } unary => CanRender(unary.Operand),
             MongoUnaryExpression { Operator: MongoUnaryOperator.BitNot } bitNot => CanRender(bitNot.Operand),
             MongoConvertExpression convert
-                => MongoConvertExpression.ToOperatorFor(convert.Type) is not null && CanRender(convert.Operand),
+                => convert.RenderedOperator is not null && CanRender(convert.Operand),
             MongoConditionalExpression conditional
                 => CanRender(conditional.Test) && !YieldsConvertedBool(conditional.Test) && CanRender(conditional.IfTrue) && CanRender(conditional.IfFalse),
             MongoCoalesceExpression coalesce => CanRender(coalesce.Left) && CanRender(coalesce.Right),

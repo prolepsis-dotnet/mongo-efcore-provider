@@ -704,7 +704,10 @@ Rendering (null/missing/dialect semantics):
   - An `int`, `long`, `double` or `decimal` stored exactly as another type of number (`StoredOrdering.IsStoredAsOtherNumber`, #280) is read the same way
     where the server computes with it or adds it up: `9.0 / 2` is `4.5`, and a sum has the stored type. By itself the field stays as it is stored in a filter, a sort
     key, a group key and `Min`/`Max` (read back through the property), so that an index can serve it: `TryTranslateValue` declines it, and each caller takes
-    `TryTranslateField`. A smaller, unsigned or `enum` type has no `$to..` operator, so computing with one is still refused.
+    `TryTranslateField`.
+    - A `byte`, `sbyte`, `short` or `ushort` is computed with as an `int`, and a `uint` as a `long` (`StoredOrdering.ComputationTypeOf`). The node keeps the
+      property's type, and only `MongoConvertExpression.RenderedOperator` knows the operator. A cast to such a type is still refused, because it can wrap: the
+      translator asks `ToOperatorFor`. A `ulong`, `float` or `enum` that is stored as another number is refused (#482).
   - Equality with a value still compares the stored string, which an index can serve. The other comparisons go to `$expr`.
   - `$elemMatch` can't convert, so such a predicate over an owned collection is a `MongoQuantifierExpression`, like a correlated one.
   - The conversion of a missing element is null, so `MayBeNull` is true for it and `<` gets its null guard.
