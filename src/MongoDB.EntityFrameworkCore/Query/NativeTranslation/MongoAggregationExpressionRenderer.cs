@@ -1500,6 +1500,8 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoUnaryExpression { Operator: MongoUnaryOperator.Not } negation => ProvenNonNullWhen(negation.Operand, !outcome),
             // `c.Address != null` over a complex element: present on the true branch of a not-null test, on the false branch of a null test.
             MongoElementNullCheckExpression check when check.IsNotNull == outcome => [check],
+            // `o.Customer != null`: the joined document is there.
+            MongoLookupNullCheckExpression { HasKey: true } check when check.IsNotNull == outcome => [check],
             _ => []
         };
 

@@ -542,8 +542,8 @@ internal sealed partial class MongoExpressionTranslator
         if (projection.Expression is MongoElementRefExpression { ThrowsOnNull: true })
             return false;
 
-        // Nor a value computed from one.
-        if (projection is { ThrowsOnNull: true, Expression: not MongoElementRefExpression })
+        // Nor a value computed from one. In a set operation HasValueInEveryRow decides, for every operand.
+        if (!scope.IsSetOperation && projection is { ThrowsOnNull: true, Expression: not MongoElementRefExpression })
             return false;
 
         // The lambda's view must agree with the projection's read up to nullability; the nullable side is kept so
@@ -582,8 +582,8 @@ internal sealed partial class MongoExpressionTranslator
         fieldRef = new MongoElementRefExpression(
             projection.Alias, type, nullSafe: scope.IsSetOperation && type.IsNullableType(),
             valueProperty: scope.IsSetOperation ? null : (projection.Expression as MongoElementRefExpression)?.ValueProperty,
-            // A second GroupBy reads the value for the first one, so it has to throw for its null.
-            throwsOnNull: scope.IsGrouped && projection.ThrowsOnNull,
+            // A second GroupBy reads the value for the first one, so it has to throw for its null. After a set operation there is none (HasValueInEveryRow).
+            throwsOnNull: scope is { IsGrouped: true, IsSetOperation: false } && projection.ThrowsOnNull,
             computedTime: MongoDatePartExpression.ComputedTimeOf(projection.Expression));
         return true;
     }

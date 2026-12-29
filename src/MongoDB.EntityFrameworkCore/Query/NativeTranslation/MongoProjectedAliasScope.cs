@@ -214,10 +214,10 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
         => Operands.All(operand =>
         {
             var projection = ProjectionOf(operand, alias);
-            return projection is { Expression: { } expression, ThrowsWhenUnmatched: false }
-                   && (projection.ThrowsOnNull
-                       ? orThrowsOnNull
-                       : readType.IsNullableType() || AlwaysHasValue(ValueOf(operand, expression), operand, []));
+            // The flags say that a null would throw, not that there can be one: they don't look at what a condition proves, as this does.
+            return projection.Expression is { } expression
+                   && (AlwaysHasValue(ValueOf(operand, expression), operand, [])
+                       || !projection.ThrowsWhenUnmatched && (projection.ThrowsOnNull ? orThrowsOnNull : readType.IsNullableType()));
         });
 
     /// <summary>
@@ -314,7 +314,7 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
             MongoConstantExpression constant => constant.Value is not null,
             MongoParameterExpression => !MongoAggregationExpressionRenderer.MayBeNullOperand(node),
             _ when IsStoredField(node, out var property, out var path)
-                => !property.IsNullable && IsFieldOfEveryRow(operand, property, path)
+                => !property.IsNullable && (IsFieldOfEveryRow(operand, property, path) || IsFieldOfProvenDocument(property, path, nonNull))
                    || nonNull.Any(proven => MongoAggregationExpressionRenderer.IsSameStoredValue(proven, node)),
             MongoElementRefExpression when ValueOf(operand, node) is var key && !ReferenceEquals(key, node) => Recurse(key),
             // A group is never empty, and $sum skips a null.
@@ -348,6 +348,13 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
         bool Recurse(MongoExpression inner)
             => AlwaysHasValue(inner, operand, nonNull);
     }
+
+    // A property of a joined document that an enclosing test has found.
+    private static bool IsFieldOfProvenDocument(IProperty property, string path, IReadOnlyList<MongoExpression> nonNull)
+        => property.DeclaringType is IEntityType { BaseType: null } entityType
+           && entityType.IsDocumentRoot()
+           && nonNull.OfType<MongoLookupNullCheckExpression>()
+               .Any(check => path == check.LookupAlias + "." + MongoExpressionTranslator.GetPropertyFieldPath(property));
 
     // Over a join, the operand's own fields are outer ones.
     private static bool IsStoredField(
