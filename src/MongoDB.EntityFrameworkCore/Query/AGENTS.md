@@ -1216,7 +1216,9 @@ Shapers and projections:
     ahead of its `Select` after navigation expansion (`OwnedDistinctRewriter`): `DistinctBy(s).Where(p of s).Select(f of s)`. `MongoDistinctOp.By` groups by the values
     that `s` reads and keeps the first document of each group, so whatever follows is an operator over an ordinary entity query and needs no arm of its own.
     - Every operator with a lambda over the rows must be composed with `s` or refused there (`VisitMethodCall`). One left on top of the `Select` finds the members of
-      the rows by name in the entity below it, and answers with other values. `GroupBy`, joins and `SelectMany` are refused.
+      the rows by name in the entity below it, and answers with other values. Joins and `SelectMany` are refused.
+    - `GroupBy` groups the documents by the key composed with `s`, and `GroupReader` composes the lambdas that read elements of `g` (`g.Max(r => r.City)`) in the operators over
+      the groups. An element selector of `s` in its place gives wrong rows: navigation expansion applies those, so `TranslateGroupBy` ignores one that is still there.
     - `A.Select(s).Concat(B.Select(s))` with the same `s` is `A.Concat(B).Select(s)`, and `Union` has a `DistinctBy(s)` in between. Other selectors, `Intersect`
       and `Except` stay as they are written, and decline: `HoldsAnEntity`, `HasArrayProjectionLeaf`.
     - The elements of two `SelectMany`s over the same owned list are combined while the rows are still unwound documents, all of one form: a `MongoConcatOp` among

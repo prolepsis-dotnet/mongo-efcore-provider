@@ -236,6 +236,19 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
         ["elements, member, distinct"] = (q, s) => q.SelectMany(o => o.Lines).Concat(q.SelectMany(o => o.Lines)).Select(l => l.Sku).Distinct(),
         ["elements, all"] = (q, s) => q.SelectMany(o => o.Lines).Concat(q.SelectMany(o => o.Lines)).All(l => l.Sku != "q"),
         ["elements, captured filter"] = (q, s) => { var sku = Suffix; return q.SelectMany(o => o.Lines).Where(l => l.Sku == sku).Concat(q.SelectMany(o => o.Lines).Where(l => l.Sku != sku)).AsEnumerable().Select(Text); },
+        ["elements, concat, grouped"] = (q, s) => q.SelectMany(o => o.Lines.Where(l => l.Sku == "s")).Concat(q.SelectMany(o => o.Lines)).GroupBy(l => l.Sku).Select(g => new { g.Key, N = g.Count() }),
+        ["elements, union, grouped"] = (q, s) => s.Union(q.SelectMany(o => o.Lines), q.SelectMany(o => o.Lines), Text).GroupBy(l => l.Sku).Select(g => new { g.Key, N = g.Count(l => l.Note == null), A = g.All(l => l.Sku == "s") }),
+        ["elements, distinct, grouped"] = (q, s) => s.Distinct(q.SelectMany(o => o.Lines), Text).GroupBy(l => l.Geo == null).Select(g => new { g.Key, N = g.Count(), M = g.Max(l => l.Sku) }),
+        ["elements, paged, grouped"] = (q, s) => q.SelectMany(o => o.Lines).Concat(q.SelectMany(o => o.Lines)).OrderBy(l => l.Sku).Take(5).GroupBy(l => l.Sku).Select(g => new { g.Key, N = g.Count() }),
+        ["objects, distinct, grouped"] = (q, s) => s.Distinct(q.Select(o => o.Home), Text).GroupBy(h => h.City).Select(g => new { g.Key, N = g.Count(), M = g.Max(h => h.Zip) }),
+        ["objects, concat, grouped"] = (q, s) => q.Select(o => o.Home).Concat(q.Select(o => o.Home)).GroupBy(h => h.City).Select(g => new { g.Key, N = g.Count(h => h.Zip == "1") }),
+        ["optional object, grouped"] = (q, s) => s.Distinct(q.Select(o => o.Address), Text).Where(a => a != null).GroupBy(a => a!.City).Select(g => new { g.Key, N = g.Sum(a => a!.Geo!.Lat) }),
+        ["lists, grouped"] = (q, s) => q.Where(o => o.Id < 7).Select(o => o.Lines).Concat(q.Where(o => o.Id < 7).Select(o => o.Lines)).GroupBy(l => l.Count).Select(g => new { g.Key, N = g.Count() }),
+        ["swapped names, grouped"] = (q, s) => q.Select(o => new { Title = o.Home.City, City = o.Title, o.Home }).Concat(q.Select(o => new { Title = o.Home.City, City = o.Title, o.Home })).GroupBy(r => r.City).Select(g => new { g.Key, M = g.Max(r => r.Title), C = g.Count(r => r.City == "a") }),
+        ["nested construction, grouped"] = (q, s) => q.Select(o => new { T = new { X = o.Home.City }, o.Home }).Concat(q.Select(o => new { T = new { X = o.Home.City }, o.Home })).GroupBy(r => r.T.X).Select(g => new { g.Key, N = g.Count(r => r.T.X == "h") }),
+        ["selected again, grouped"] = (q, s) => q.Select(o => new { o.Title, o.Home }).Concat(q.Select(o => new { o.Title, o.Home })).Select(r => new { Title = r.Home.City, r.Home.Zip }).GroupBy(r => r.Title).Select(g => new { g.Key, N = g.Count(r => r.Title == "h"), M = g.Max(r => r.Zip) }),
+        ["grouped, then concat"] = (q, s) => q.Select(o => o.Home).Concat(q.Select(o => o.Home)).GroupBy(h => h.City).Select(g => new { g.Key, N = g.Count() }).Concat(q.GroupBy(o => o.Title).Select(g => new { g.Key, N = g.Count() })),
+        ["entity beside, grouped"] = (q, s) => q.Select(o => new { o, o.Home }).Concat(q.Select(o => new { o, o.Home })).GroupBy(r => r.o.Title).Select(g => new { g.Key, N = g.Sum(r => r.o.Id) }),
         ["elements, contains whole"] = (q, s) => q.SelectMany(o => o.Lines).Concat(q.SelectMany(o => o.Lines)).Any(l => l.Note == null && l.Geo == null)
     };
 
@@ -263,11 +276,95 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
         Assert.Equal(
             Show(query(db.Orders.AsNoTracking().ToList().AsQueryable(), new Sets(inMemory: true))),
             Show(query(db.Orders.AsNoTracking(), new Sets(inMemory: false))));
+    }
 
-        static string Show(object result)
-            => result is System.Collections.IEnumerable rows and not string
-                ? string.Join(" ", rows.Cast<object>().Select(r => r.ToString()).Order())
-                : result.ToString()!;
+    private static string Show(object result)
+        => result is System.Collections.IEnumerable rows and not string
+            ? string.Join(" ", rows.Cast<object>().Select(r => r.ToString()).Order())
+            : result.ToString()!;
+
+    private static string Text(Row row) => $"{row.Title}/{Text(row.Home)}/{(row.Lines is null ? "-" : Text(row.Lines))}";
+
+    // Rows whose Title is a member of the owned object, and not the order's own Title: a read by name of the document below would give another value.
+    private static readonly Dictionary<string, Func<IQueryable<Order>, Sets, IQueryable<Row>>> GroupedRows = new()
+    {
+        ["concat"] = (q, s) => q.Select(o => new Row { Title = o.Home.City, Home = o.Home, Lines = o.Lines }).Concat(q.Where(o => o.Id > 3).Select(o => new Row { Title = o.Home.City, Home = o.Home, Lines = o.Lines })),
+        ["union"] = (q, s) => s.Union(q.Select(o => new Row { Title = o.Home.City, Home = o.Home, Lines = o.Lines }), q.Select(o => new Row { Title = o.Home.City, Home = o.Home, Lines = o.Lines }), Text),
+        ["distinct"] = (q, s) => s.Distinct(q.Select(o => new Row { Title = o.Home.City, Home = o.Home, Lines = o.Lines }), Text),
+        ["concat, filtered"] = (q, s) => q.Select(o => new Row { Title = o.Home.City, Home = o.Home, Lines = o.Lines }).Concat(q.Select(o => new Row { Title = o.Home.City, Home = o.Home, Lines = o.Lines })).Where(r => r.Title == "h"),
+        ["distinct, paged"] = (q, s) => s.Distinct(q.Select(o => new Row { Title = o.Home.City, Home = o.Home, Lines = o.Lines }), Text).OrderBy(r => r.Title).ThenBy(r => r.Home!.Zip).Take(2),
+        ["filter on a reference, distinct"] = (q, s) => s.Distinct(q.Where(o => o.Customer.Name == "n").Select(o => new Row { Title = o.Home.City, Home = o.Home, Lines = o.Lines }), Text),
+        // No set operation: the rewriter isn't involved.
+        ["select"] = (q, s) => q.Select(o => new Row { Title = o.Home.City, Home = o.Home, Lines = o.Lines })
+    };
+
+    private static readonly Dictionary<string, Func<IQueryable<Row>, object>> Groupings = new()
+    {
+        ["count"] = q => q.GroupBy(r => r.Title).Select(g => new { g.Key, N = g.Count() }),
+        ["key"] = q => q.GroupBy(r => r.Title).Select(g => g.Key),
+        ["member of the object"] = q => q.GroupBy(r => r.Home!.Zip).Select(g => new { g.Key, N = g.Count() }),
+        ["composite key"] = q => q.GroupBy(r => new { r.Title, r.Home!.Zip }).Select(g => new { g.Key.Title, g.Key.Zip, N = g.Count() }),
+        ["computed key"] = q => q.GroupBy(r => r.Title.Length + r.Lines!.Count).Select(g => new { g.Key, N = g.Count() }),
+        ["constant key"] = q => q.GroupBy(r => 1).Select(g => new { g.Key, N = g.Count() }),
+        ["aggregates"] = q => q.GroupBy(r => r.Title).Select(g => new { g.Key, M = g.Max(r => r.Home!.Zip), L = g.Sum(r => r.Lines!.Count), C = g.Count(r => r.Home!.Zip == "1") }),
+        ["distinct count"] = q => q.GroupBy(r => r.Title).Select(g => new { g.Key, N = g.Select(r => r.Home!.Zip).Distinct().Count() }),
+        ["condition"] = q => q.GroupBy(r => r.Title).Where(g => g.Count() > 1).Select(g => new { g.Key, N = g.Count() }),
+        ["sort and page"] = q => string.Join(";", q.GroupBy(r => r.Title).OrderByDescending(g => g.Count()).ThenBy(g => g.Key).Take(1).Select(g => g.Key).AsEnumerable()),
+        ["element"] = q => q.GroupBy(r => r.Title, r => r.Home!.Zip).Select(g => new { g.Key, M = g.Max() }),
+        ["object as element"] = q => q.GroupBy(r => r.Title, r => r.Home).Select(g => new { g.Key, M = g.Max(h => h!.Zip) }),
+        ["result selector"] = q => q.GroupBy(r => r.Title, (k, g) => new { k, N = g.Count() }),
+        ["two groupings"] = q => q.GroupBy(r => new { r.Title, r.Home!.Zip }).Select(g => new { g.Key.Title, N = g.Count() }).GroupBy(r => r.Title).Select(g => new { g.Key, N = g.Sum(r => r.N) }),
+        ["number of groups"] = q => q.GroupBy(r => r.Title).Count(),
+        ["all"] = q => q.GroupBy(r => r.Title).Select(g => new { g.Key, E = g.All(r => r.Title == "h") }),
+        ["any by the name of another member"] = q => q.GroupBy(r => r.Title).Select(g => new { g.Key, E = g.Any(r => r.Title == "h") }),
+        ["count by the name of another member"] = q => q.GroupBy(r => r.Title).Select(g => new { g.Key, E = g.Count(r => r.Title == "h") }),
+        ["all, member of the object"] = q => q.GroupBy(r => r.Title).Select(g => new { g.Key, E = g.All(r => r.Home!.Zip != "7") }),
+        ["condition over all"] = q => q.GroupBy(r => r.Title).Where(g => g.All(r => r.Title == "h")).Select(g => g.Key),
+        ["element, all"] = q => q.GroupBy(r => r.Title, r => new { Title = r.Home!.City }).Select(g => new { g.Key, E = g.All(r => r.Title == "h") }),
+        ["list of a member"] = q => q.GroupBy(r => r.Title).Select(g => new { g.Key, L = g.OrderBy(r => r.Home!.Zip).Select(r => r.Home!.Zip).ToList() }).AsEnumerable().Select(r => r.Key + string.Join(",", r.L)),
+        ["list by the name of another member"] = q => q.GroupBy(r => r.Home!.Zip).Select(g => new { g.Key, L = g.OrderBy(r => r.Title).Select(r => r.Title).ToList() }).AsEnumerable().Select(r => r.Key + string.Join(",", r.L)),
+        ["first of a member"] = q => q.GroupBy(r => r.Title).Select(g => new { g.Key, F = g.OrderBy(r => r.Home!.Zip).Select(r => r.Home!.Zip).FirstOrDefault() }),
+        ["member of the first row"] = q => q.GroupBy(r => r.Home!.Zip).Select(g => new { g.Key, F = g.OrderBy(r => r.Title).First().Title }),
+        ["filtered elements"] = q => q.GroupBy(r => r.Home!.Zip).Select(g => new { g.Key, N = g.Where(r => r.Title == "h").Count(), M = g.Where(r => r.Title == "h").Max(r => r.Title) }),
+        ["sort by an aggregate"] = q => string.Join(";", q.GroupBy(r => r.Title).OrderByDescending(g => g.Max(r => r.Home!.Zip)).Select(g => g.Key).AsEnumerable()),
+        ["null check"] = q => q.GroupBy(r => r.Home!.Geo == null).Select(g => new { g.Key, N = g.Count(r => r.Home != null) }),
+        ["key beside an element"] = q => q.GroupBy(r => r.Title).Select(g => new { g.Key, N = g.Count(r => r.Title == g.Key) }),
+        ["captured value"] = q => q.GroupBy(r => r.Title + Suffix).Select(g => new { g.Key, N = g.Count(r => r.Title != Suffix) }),
+        ["projected elements"] = q => q.GroupBy(r => r.Title).Select(g => new { g.Key, M = g.Select(r => new { T = r.Home!.Zip, r.Title }).Where(x => x.Title == "h").Max(x => x.T) }),
+        ["all groups"] = q => q.GroupBy(r => r.Title).All(g => g.Count() > 1),
+        ["any group"] = q => q.GroupBy(r => r.Title).Any(g => g.All(r => r.Title == "h")),
+        ["any"] = q => q.GroupBy(r => r.Title).Select(g => new { g.Key, A = g.Any(r => r.Home!.Zip == "2"), E = g.All(r => r.Title == "h") })
+    };
+
+    public static TheoryData<string, string, MongoQueryProvider> GroupingCases
+    {
+        get
+        {
+            var cases = new TheoryData<string, string, MongoQueryProvider>();
+            foreach (var rows in GroupedRows.Keys)
+            {
+                foreach (var grouping in Groupings.Keys)
+                {
+                    cases.Add(rows, grouping, MongoQueryProvider.NativeOnly);
+                    if (rows == "union")
+                    {
+                        cases.Add(rows, grouping, MongoQueryProvider.Native);
+                    }
+                }
+            }
+
+            return cases;
+        }
+    }
+
+    [Theory, MemberData(nameof(GroupingCases))]
+    public void Rows_with_owned_objects_are_grouped(string rows, string grouping, MongoQueryProvider provider)
+    {
+        using var db = Create(provider);
+
+        Assert.Equal(
+            Show(Groupings[grouping](GroupedRows[rows](db.Orders.Include(o => o.Customer).AsNoTracking().ToList().AsQueryable(), new Sets(inMemory: true)))),
+            Show(Groupings[grouping](GroupedRows[rows](db.Orders.AsNoTracking(), new Sets(inMemory: false)))));
     }
 
     // The driver would give rows whose objects are null, so these are refused, not left to it.
@@ -460,9 +557,15 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
 
         // The translator would look up the members of the rows in the order.
         var rows = orders.Select(o => new { Title = o.Home.City, CustomerId = o.OtherId, o.Home, o.Lines }).Distinct();
-        Refuses(rows.GroupBy(r => r.Title).Select(g => new { Title = g.Key, N = g.Count() }));
-        Refuses(orders.Select(o => o.Home).Distinct().GroupBy(h => h.City).Select(g => g.Key));
         Refuses(rows.Join(db.Customers, r => r.CustomerId, c => c.Id, (r, c) => c));
+
+        // Groups that return whole rows, or that are read as a whole.
+        Refuses(rows.GroupBy(r => r.Title).Select(g => g.OrderBy(r => r.Home.Zip).First()));
+        Refuses(rows.GroupBy(r => r.Title).Select(g => new { g.Key, Rows = g.ToList() }));
+        Refuses(rows.GroupBy(r => r.Title).Where(g => g.Count() > 1));
+        Refuses(rows.GroupBy(r => r.Title));
+        Refuses(rows.GroupBy(r => r.Home).Select(g => g.Count()));
+
         Refuses(db.Customers.Join(rows, c => c.Id, r => r.CustomerId, (c, r) => c));
         Refuses(rows.Select(r => new { r.Title }).Union(orders.Select(o => new { o.Title })));
         Refuses(orders.Select(o => new { o.Title }).Concat(rows.Select(r => new { r.Title })));
