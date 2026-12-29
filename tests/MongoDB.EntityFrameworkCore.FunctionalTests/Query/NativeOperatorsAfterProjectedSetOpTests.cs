@@ -96,6 +96,14 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
 
     private static readonly Dictionary<string, Func<ISource, string>> Translated = new()
     {
+        ["whole union grouped, then concat"] = s => S(s.Rows.Union(s.Rows).GroupBy(x => x.Value).Select(z => new { z.Key, N = z.Count() })
+            .Concat(s.Others.Select(x => new { Key = x.Value, N = x.Id }))),
+        ["concat a grouped whole union"] = s => S(s.Others.Select(x => new { Key = x.Value, N = x.Id })
+            .Concat(s.Rows.Union(s.Rows).GroupBy(x => x.Value).Select(z => new { z.Key, N = z.Count() }))),
+        ["whole union distinct, then concat"] = s => S(s.Rows.Union(s.Rows).Select(x => new { x.Value }).Distinct()
+            .Concat(s.Others.Select(x => new { x.Value }))),
+        ["concat a distinct whole union"] = s => S(s.Others.Select(x => new { x.Value })
+            .Concat(s.Rows.Union(s.Rows).Select(x => new { x.Value }).Distinct())),
         ["constant tags"] = s => S(s.Rows.Select(x => new { x.Id, K = "a" }).Concat(s.Others.Select(x => new { x.Id, K = "b" }))),
         ["constant tags union"] = s => S(s.Rows.Select(x => new { x.Name, K = 1 }).Union(s.Others.Select(x => new { x.Name, K = 1 }))),
         ["captured tag"] = s => { var (a, b) = ("$Name", "b"); return S(s.Rows.Select(x => new { x.Id, K = a }).Concat(s.Others.Select(x => new { x.Id, K = b }))); },
@@ -602,14 +610,6 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
         ["constant char and a character"] = s => { var c = 'x'; return S(s.Rows.Select(x => new { x.Id, C = c }).Concat(s.Rows.Where(x => x.Code != "").Select(x => new { x.Id, C = x.Code[0] }))); },
         ["constant timespan"] = s => { var t = TimeSpan.FromHours(1); return S(s.Rows.Select(x => new { x.Id, T = t }).Concat(s.Others.Select(x => new { x.Id, T = t }))); },
         ["constant date"] = s => { var d = Date; return S(s.Rows.Select(x => new { x.Id, D = d }).Concat(s.Others.Select(x => new { x.Id, D = d }))); },
-        ["whole union grouped, then concat"] = db => S(db.Rows.Union(db.Rows).GroupBy(x => x.Value).Select(z => new { z.Key, N = z.Count() })
-            .Concat(db.Others.Select(x => new { Key = x.Value, N = x.Id }))),
-        ["concat a grouped whole union"] = db => S(db.Others.Select(x => new { Key = x.Value, N = x.Id })
-            .Concat(db.Rows.Union(db.Rows).GroupBy(x => x.Value).Select(z => new { z.Key, N = z.Count() }))),
-        ["whole union distinct, then concat"] = db => S(db.Rows.Union(db.Rows).Select(x => new { x.Value }).Distinct()
-            .Concat(db.Others.Select(x => new { x.Value }))),
-        ["concat a distinct whole union"] = db => S(db.Others.Select(x => new { x.Value })
-            .Concat(db.Rows.Union(db.Rows).Select(x => new { x.Value }).Distinct())),
         // Reading a null as a non-nullable value throws. These don't read it, so an answer would hide it.
         ["filter on the value of a null"] = s => S(s.Rows.Select(x => new { V = x.Opt!.Value })
             .Concat(s.Others.Select(x => new { V = x.Value })).Where(x => x.V > 0)),

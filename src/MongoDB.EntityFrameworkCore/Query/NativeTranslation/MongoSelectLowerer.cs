@@ -565,6 +565,12 @@ internal sealed class MongoSelectLowerer
             return operandStages;
         }
 
+        // A projection of the entities that another set operation combined.
+        if (link.OperandSelect.FirstOperand is { } combined)
+        {
+            AppendEntityOperandStages(combined, operandStages, sortFields);
+        }
+
         AppendSelectOpStages(link.OperandSelect.PipelineOps, operandStages, sortFields);
 
         if (link.OperandsProjected)
