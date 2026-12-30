@@ -110,6 +110,11 @@ internal sealed partial class MongoExpressionTranslator
                      && mqlField.Arguments is [var mqlReceiver, ConstantExpression { Value: string mqlElementName }, _]:
                 return TryResolveMqlField(mqlField, mqlReceiver, mqlElementName, out property, out fieldPath, out isOuter);
 
+            case var made when DistinctAliasScope is { } rows && FindDistinctKeyPart(rows, made, root: null) is { FieldRef: MongoFieldExpression madeField } madePart:
+                property = madeField.Property;
+                fieldPath = madePart.Name!;
+                return true;
+
             default:
                 return TryResolveOwnedFieldPath(node, out property, out fieldPath, out isOuter);
         }
@@ -145,21 +150,12 @@ internal sealed partial class MongoExpressionTranslator
         // decline, not fall through to a same-named entity property.
         if (!isOuter && DistinctAliasScope is { } distinctScope)
         {
-            if (distinctScope.HasConstructedRows)
+            if (FindDistinctKeyPart(distinctScope, param.Type, [memberName]) is not { FieldRef: MongoFieldExpression aliasField } part)
                 return false;
 
-            memberName = KeyPartName(distinctScope, param.Type, memberName);
-            foreach (var part in distinctScope.Key)
-            {
-                if (part.Name == memberName && part.FieldRef is MongoFieldExpression aliasField)
-                {
-                    property = aliasField.Property;
-                    fieldPath = part.Name;
-                    return true;
-                }
-            }
-
-            return false;
+            property = aliasField.Property;
+            fieldPath = part.Name!;
+            return true;
         }
 
         var scopeType = outerScope?.EntityType ?? ResolveScopeEntityType(param);
@@ -465,6 +461,66 @@ internal sealed partial class MongoExpressionTranslator
             : memberName;
 
     /// <summary>
+    /// What a member of a row of a <c>Distinct</c> reads, <c>r.Name</c> or <c>r.P.Name</c>, as a key part; its name is the element in the row. The members of an object that
+    /// the row was made with are in the object, or in the row itself (<see cref="MongoProjection.RowPath"/>). <see langword="null"/> for any other expression, and for a member
+    /// of a value (<c>r.P.Date.Year</c>).
+    /// </summary>
+    internal static MongoGroupingKeyPart? FindDistinctKeyPart(MongoGrouping rows, Expression node, ParameterExpression? root)
+        => MemberNamesFrom(node, root) is { } names && !IsQueryParameterRoot(RootOf(node)) ? FindDistinctKeyPart(rows, RootOf(node).Type, names) : null;
+
+    private static MongoGroupingKeyPart? FindDistinctKeyPart(MongoGrouping rows, Type rowType, IReadOnlyList<string> names)
+    {
+        if (rows.HasConstructedRows)
+            return null;
+
+        var path = KeyPartName(rows, rowType, names[0]);
+        for (var i = 1; ; i++)
+        {
+            if (rows.Key.FirstOrDefault(p => p.MemberPath == path) is { } part)
+            {
+                foreach (var name in names.Skip(i))
+                {
+                    if (part.FieldRef is not MongoDocumentConstructionExpression made
+                        || made.Members.FirstOrDefault(m => m.MemberName == name).Value is not { } value
+                        // Where the reference isn't there, the operator would take the missing value for a 0, or leave it out, where C# throws.
+                        || made.MembersOfOptionalReference.Contains(name))
+                        return null;
+
+                    part = new MongoGroupingKeyPart(part.Name + "." + name, value, part.ThrowsOnNull);
+                }
+
+                return part;
+            }
+
+            if (i == names.Count)
+                return null;
+
+            path += "." + names[i];
+        }
+    }
+
+    /// <summary>The names of the members that <paramref name="node"/> reads from a row, <c>P</c> and <c>Name</c> for <c>r.P.Name</c>; <see langword="null"/> if it is anything else.</summary>
+    internal static IReadOnlyList<string>? MemberNamesFrom(Expression node, ParameterExpression? root)
+    {
+        var names = new List<string>();
+        while (node is MemberExpression { Expression: { } owner, Member.Name: var name })
+        {
+            names.Insert(0, name);
+            node = owner;
+        }
+
+        return names.Count > 0 && node is ParameterExpression parameter && (root is null || ReferenceEquals(parameter, root)) ? names : null;
+    }
+
+    private static ParameterExpression RootOf(Expression node)
+    {
+        while (node is MemberExpression { Expression: { } owner })
+            node = owner;
+
+        return (ParameterExpression)node;
+    }
+
+    /// <summary>
     /// Resolves a flattened output alias that has no <see cref="IProperty"/> to a <see cref="MongoElementRefExpression"/>:
     /// under <see cref="ProjectedAliasScope"/>, any output alias of a keyed <c>GroupBy(key).Select(...)</c>; under
     /// <see cref="DistinctAliasScope"/>, a computed Distinct key part or a prior grouping's accumulator alias.
@@ -502,20 +558,23 @@ internal sealed partial class MongoExpressionTranslator
             return true;
         }
 
-        if (DistinctAliasScope is not { HasConstructedRows: false } scope || node is not MemberExpression { Expression: ParameterExpression } me)
+        if (DistinctAliasScope is not { HasConstructedRows: false } scope)
             return false;
 
-        var keyPartName = KeyPartName(scope, me.Expression!.Type, me.Member.Name);
-        foreach (var part in scope.Key)
+        var isTopLevel = node is MemberExpression { Expression: ParameterExpression };
+        if (FindDistinctKeyPart(scope, node, root: null) is { FieldRef: not MongoFieldExpression } part
+            && (isTopLevel || part.FieldRef is not MongoDocumentConstructionExpression))
         {
-            if (part.Name == keyPartName && part.FieldRef is not MongoFieldExpression)
-            {
-                fieldRef = new MongoElementRefExpression(
-                    part.Name!, part.FieldRef.Type, throwsOnNull: part.ThrowsOnNull,
-                    computedTime: MongoDatePartExpression.ComputedTimeOf(part.FieldRef));
-                return true;
-            }
+            fieldRef = new MongoElementRefExpression(
+                part.Name!, part.FieldRef.Type, throwsOnNull: part.ThrowsOnNull,
+                computedTime: MongoDatePartExpression.ComputedTimeOf(part.FieldRef));
+            return true;
         }
+
+        if (!isTopLevel)
+            return false;
+
+        var me = (MemberExpression)node;
 
         // An accumulator alias from a prior GroupBy(...).Select(aggregate) is a top-level field of the flatten $project.
         foreach (var acc in scope.Accumulators)
@@ -678,10 +737,9 @@ internal sealed partial class MongoExpressionTranslator
 
         hopNames.Reverse();
 
-        // `new { Address = new { City = x.Name } }`: an object that the rows of a Distinct were made with isn't the entity's of that name (#530).
-        if (!isOuter && DistinctAliasScope?.Key.Any(
-                part => part.Name == hopNames[0]
-                        && part.FieldRef is MongoDocumentConstructionExpression or MongoElementRefExpression { OwnedValue: null, ComplexValue: null }) == true)
+        // `new { Address = new { City = x.Name } }`: an object in the rows of a Distinct isn't the entity's of that name (#530). An owned object in them has the
+        // rows of a query of its own (OwnedDistinctRewriter).
+        if (!isOuter && DistinctAliasScope is not null)
             return false;
 
         if (derivedType is not null && MayReadSiblingElement(derivedType, hopNames[0]))
