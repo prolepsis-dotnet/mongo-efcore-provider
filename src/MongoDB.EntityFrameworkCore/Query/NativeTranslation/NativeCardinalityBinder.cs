@@ -186,7 +186,8 @@ internal static class NativeCardinalityBinder
                 return false;
 
             // Committed only after TryBindAggregate succeeded (no mutate-then-decline); appends at the TAIL, so an earlier Take/Skip still runs first.
-            var isItem = new MongoBinaryExpression(MongoBinaryOperator.Equal, source, itemNode);
+            var isItem = (source is MongoFieldExpression date ? MongoExpressionTranslator.EqualsStoredInstant(date, item) : null)
+                         ?? new MongoBinaryExpression(MongoBinaryOperator.Equal, source, itemNode);
             if (mongoQ.Joins.Count == 0 && mongoQ.GetPendingLookups().Count == 0)
             {
                 select.AddPredicateConjunct(isItem);

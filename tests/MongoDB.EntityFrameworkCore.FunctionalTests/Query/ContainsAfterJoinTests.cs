@@ -84,6 +84,10 @@ public class ContainsAfterJoinTests(ContainsAfterJoinTests.Fixture fixture) : IC
         ["converted"] = (q => q.Select(c => c!.Level).Contains(Level.High), q => q.Any(c => c?.Level == Level.High)),
         ["converted, captured"] = (q => q.Select(c => c!.Level).Contains(WantedLevel), q => q.Any(c => c?.Level == WantedLevel)),
         ["date"] = (q => q.Select(c => c!.Joined).Contains(new DateTime(2024, 2, 1, 0, 0, 0, DateTimeKind.Utc)), q => q.Any(c => c?.Joined == new DateTime(2024, 2, 1))),
+        ["date with another offset"] = (q => q.Select(c => c!.Seen).Contains(SecondOfMarch), q => q.Any(c => c?.Seen == SecondOfMarch)),
+        ["date with an offset, none"] = (q => q.Select(c => c!.Seen).Contains(SecondOfMarch.AddTicks(1)), q => q.Any(c => c?.Seen == SecondOfMarch.AddTicks(1))),
+        ["date with an offset, null"] = (q => q.Select(c => c!.Seen).Contains(null), q => q.Any(c => c?.Seen == null)),
+        ["date with an offset, captured null"] = (q => q.Select(c => c!.Seen).Contains(NoDate), q => q.Any(c => c?.Seen == null)),
         ["owned"] = (q => q.Select(c => c!.Home!.City).Contains("Oslo"), q => q.Any(c => c?.Home?.City == "Oslo")),
         ["owned, null"] = (q => q.Select(c => c!.Home!.City).Contains(null), q => q.Any(c => c?.Home?.City == null)),
         ["computed text"] = (q => q.Select(c => c!.Name + "!").Contains("Ann!"), q => q.Any(c => c?.Name + "!" == "Ann!")),
@@ -122,6 +126,8 @@ public class ContainsAfterJoinTests(ContainsAfterJoinTests.Fixture fixture) : IC
         ["Guid"] = q => q.Select(o => o.Token).Contains(new Guid(2, 0, 0, new byte[8])),
         ["day"] = q => q.Select(o => o.Due).Contains(new DateOnly(2024, 3, 1)),
         ["date with an offset"] = q => q.Select(o => o.Sent).Contains(new DateTimeOffset(2024, 2, 1, 0, 0, 0, TimeSpan.Zero)),
+        ["date with another offset"] = q => q.Select(o => o.Sent).Contains(new DateTimeOffset(2024, 2, 1, 2, 0, 0, TimeSpan.FromHours(2))),
+        ["date with another offset, the same clock time"] = q => q.Select(o => o.Sent).Contains(new DateTimeOffset(2024, 2, 1, 0, 0, 0, TimeSpan.FromHours(2))),
         ["Distinct"] = q => q.Select(o => o.Coupon).Distinct().Contains("SAVE"),
         ["values paged"] = q => q.OrderBy(o => o.Id).Select(o => o.Name).Take(1).Contains("o2")
     };
@@ -180,6 +186,8 @@ public class ContainsAfterJoinTests(ContainsAfterJoinTests.Fixture fixture) : IC
     private static readonly string Wanted = "Cid";
     private static readonly string WantedOrder = "o2";
     private static readonly string? Nothing = null;
+    private static readonly DateTimeOffset? NoDate = null;
+    private static readonly DateTimeOffset SecondOfMarch = new(2024, 3, 2, 5, 0, 0, TimeSpan.FromHours(5));
     private static readonly long TooLarge = 4294967298L;
     private static readonly Level WantedLevel = Level.High;
 
@@ -286,6 +294,7 @@ public class ContainsAfterJoinTests(ContainsAfterJoinTests.Fixture fixture) : IC
         public bool Vip { get; set; }
         public Level Level { get; set; }
         public DateTime Joined { get; set; }
+        public DateTimeOffset? Seen { get; set; }
         public Home? Home { get; set; }
         public int? SponsorId { get; set; }
         public Customer? Sponsor { get; set; }
@@ -328,8 +337,8 @@ public class ContainsAfterJoinTests(ContainsAfterJoinTests.Fixture fixture) : IC
             {
                 DateTime Day(int month) => new(2024, month, 1, 0, 0, 0, DateTimeKind.Utc);
                 var ann = new Customer { Id = 1, Name = "Ann", Rank = 3, Score = 7, Vip = true, Level = Level.High, Joined = Day(1), Home = new() { City = "Oslo" } };
-                var bob = new Customer { Id = 2, Name = "Bob", Nick = "B", Rank = 1, Joined = Day(2), Home = new(), SponsorId = 1, Sponsor = ann };
-                var cid = new Customer { Id = 3, Name = "Cid", Nick = "Cy", Rank = 2, Score = 0, Level = Level.High, Joined = Day(3), SponsorId = 2, Sponsor = bob };
+                var bob = new Customer { Id = 2, Name = "Bob", Nick = "B", Rank = 1, Joined = Day(2), Seen = SecondOfMarch.ToUniversalTime(), Home = new(), SponsorId = 1, Sponsor = ann };
+                var cid = new Customer { Id = 3, Name = "Cid", Nick = "Cy", Rank = 2, Score = 0, Level = Level.High, Joined = Day(3), Seen = new DateTimeOffset(Day(3)), SponsorId = 2, Sponsor = bob };
                 var dee = new Customer { Id = 4, Name = "Dee", Nick = "D", Joined = Day(4), SponsorId = 2, Sponsor = bob };
                 Order[] orders =
                 [
