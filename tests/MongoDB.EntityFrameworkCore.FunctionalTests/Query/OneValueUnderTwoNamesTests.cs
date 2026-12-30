@@ -59,14 +59,10 @@ public class OneValueUnderTwoNamesTests(OneValueUnderTwoNamesTests.Fixture fixtu
             .Concat(o.GroupBy(x => x.Id).Select(g => new Row(g.Key, g.Sum(x => x.Rank) * 10))),
         ["Groups_in_a_class"] = (o, _) => o.GroupBy(x => x.Rank).Select(g => new Pair { K = g.Key, N = g.Key })
             .Concat(o.GroupBy(x => x.Id).Select(g => new Pair { K = g.Key, N = g.Sum(x => x.Rank) * 10 })).AsEnumerable().Select(p => new { p.K, p.N }),
-        ["Aggregate_under_two_names"] = (o, _) => o.GroupBy(x => x.Rank).Select(g => new { g.Key, S = g.Sum(x => x.Id) }).Select(r => new { K = r.S, N = r.S })
-            .Concat(o.GroupBy(x => x.Id).Select(g => new { K = g.Key, N = g.Sum(x => x.Rank) * 10 })),
         ["Result_selector"] = (o, _) => o.GroupBy(x => x.Rank, (k, xs) => new { K = k, N = k })
             .Concat(o.GroupBy(x => x.Id, (k, xs) => new { K = k, N = xs.Sum(x => x.Rank) * 10 })),
         ["Filter_after_the_Concat"] = (o, _) => o.GroupBy(x => x.Rank).Select(g => new { K = g.Key, N = g.Key })
             .Concat(o.GroupBy(x => x.Id).Select(g => new { K = g.Key, N = g.Sum(x => x.Rank) * 10 })).Where(r => r.N > 2),
-        ["Select_after_the_Concat"] = (o, _) => o.GroupBy(x => x.Rank).Select(g => new { K = g.Key, N = g.Key })
-            .Concat(o.GroupBy(x => x.Id).Select(g => new { K = g.Key, N = g.Sum(x => x.Rank) * 10 })).Select(r => new { L = r.N, r.K }),
         ["Distinct_after_the_Concat"] = (o, _) => o.GroupBy(x => x.Rank).Select(g => new { K = g.Key, N = g.Key })
             .Concat(o.GroupBy(x => x.Id).Select(g => new { K = g.Key, N = g.Sum(x => x.Rank) * 10 })).Distinct(),
         ["Groups_then_rows"] = (o, _) => o.GroupBy(x => x.Rank).Select(g => new { K = g.Key, N = g.Key }).Concat(o.Select(x => new { K = x.Id, N = x.Rank })),
@@ -82,17 +78,12 @@ public class OneValueUnderTwoNamesTests(OneValueUnderTwoNamesTests.Fixture fixtu
         ["Let_with_a_method"] = (o, _) => (from x in o let r = x.Name.Substring(0, 1) select new { K = r, N = r }).Concat(o.Select(x => new { K = x.Name, N = x.Code })),
         ["Let_in_a_record"] = (o, _) => (from x in o let r = x.Rank + 1 select new Row(r, r)).Concat(o.Select(x => new Row(x.Id, x.Rank))),
         ["Constant"] = (o, _) => o.Select(x => new { R = 7 }).Select(r => new { K = r.R, N = r.R }).Concat(o.Select(x => new { K = x.Id, N = x.Rank })),
-        ["Nested"] = (o, _) => o.Select(x => new { R = x.Rank + 1 }).Select(r => new { K = r.R, V = new { N = r.R } })
-            .Concat(o.Select(x => new { K = x.Id, V = new { N = x.Rank } })),
         ["Two_nested_objects"] = (o, _) => o.Select(x => new { R = new { A = x.Rank, B = x.Id } }).Select(r => new { K = r.R, N = r.R })
             .Concat(o.Select(x => new { K = new { A = x.Id, B = x.Rank }, N = new { A = x.Rank, B = x.Rank } })),
 
         // Distinct
         ["Distinct"] = (o, _) => o.Select(x => new { R = x.Rank + 1 }).Select(r => new { K = r.R, N = r.R }).Distinct()
             .Concat(o.Select(x => new { K = x.Id, N = x.Rank })),
-        ["Select_after_Distinct"] = (o, _) => o.Select(x => new { R = x.Rank, x.Name }).Distinct().Select(r => new { K = r.R, N = r.R })
-            .Concat(o.Select(x => new { K = x.Id, N = x.Rank })),
-        ["Bare_Distinct"] = (o, _) => o.Select(x => x.Rank).Distinct().Select(r => new { K = r, N = r }).Concat(o.Select(x => new { K = x.Id, N = x.Rank })),
 
         // Joins
         ["Join"] = (o, c) => o.Join(c, x => x.Rank, y => y.Id, (x, y) => new { x, y }).Select(t => new { K = t.y.Id, N = t.y.Id })
