@@ -69,6 +69,7 @@ internal static class ContainsOverListValueRewriter
     {
         var row = Expression.Parameter(type, "x");
         Expression value = row;
+        ParameterExpression? groupJoinList = null;
         while (source is MethodCallExpression { Method.IsGenericMethod: true } call && call.Method.DeclaringType == typeof(Queryable))
         {
             switch (call.Method.Name)
@@ -78,10 +79,12 @@ internal static class ContainsOverListValueRewriter
                     row = selected;
                     break;
 
-                case nameof(Queryable.GroupJoin) when call.Arguments.Count == 5:
+                case nameof(Queryable.GroupJoin) when groupJoinList is null && call.Arguments.Count == 5:
                     var result = call.Arguments[4].UnwrapLambdaFromQuote();
                     value = ReadThrough(value, row, result.Body);
-                    return ListReadFinder.In(value, model, result.Parameters[1]) && CanBeCondition.Check(value);
+                    row = result.Parameters[0];
+                    groupJoinList = result.Parameters[1];
+                    break;
 
                 case nameof(Queryable.Where) or nameof(Queryable.OrderBy) or nameof(Queryable.OrderByDescending) or nameof(Queryable.ThenBy)
                     or nameof(Queryable.ThenByDescending) or nameof(Queryable.Skip) or nameof(Queryable.Take):
@@ -92,13 +95,16 @@ internal static class ContainsOverListValueRewriter
                     return false;
 
                 default:
-                    return ListReadFinder.In(value, model) && CanBeCondition.Check(value);
+                    return IsFromList();
             }
 
             source = call.Arguments[0];
         }
 
-        return ListReadFinder.In(value, model) && CanBeCondition.Check(value);
+        return IsFromList();
+
+        bool IsFromList()
+            => ListReadFinder.In(value, model, groupJoinList) && CanBeCondition.Check(value);
     }
 
     private static Expression ReadThrough(Expression value, ParameterExpression row, Expression selected)
