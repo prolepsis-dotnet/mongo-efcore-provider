@@ -171,6 +171,7 @@ internal sealed partial class MongoExpressionTranslator
         => SelfParam is not null
            && ReferenceEquals(node, SelfParam)
            && ProjectedAliasScope is null
+           && DistinctAliasScope is null
            && _scopeType is IEntityType
            && _scopeType.ClrType.IsAssignableFrom(SelfParam.Type);
 
@@ -291,7 +292,7 @@ internal sealed partial class MongoExpressionTranslator
         if (receiverType != typeof(DateTime) && receiverType != typeof(DateTimeOffset))
             return false;
 
-        if (TranslateDateReceiver(receiver, receiverType) is not { } receiverExpr)
+        if (TranslateDateReceiver(receiver, receiverType, isDay: member.Member.Name == nameof(DateTime.Date)) is not { } receiverExpr)
             return false;
 
         if (receiverType == typeof(DateTimeOffset))
@@ -339,8 +340,8 @@ internal sealed partial class MongoExpressionTranslator
         return true;
     }
 
-    // The date that a part is taken from.
-    private MongoExpression? TranslateDateReceiver(Expression receiver, Type receiverType)
+    // The date that a part is taken from. isDay: the part is a date itself, which is compared with other dates.
+    private MongoExpression? TranslateDateReceiver(Expression receiver, Type receiverType, bool isDay)
     {
         MongoExpression receiverExpr;
         if (TryResolveMember(receiver, out var property, out var fieldPath, out var dateTimeIsOuter))
@@ -382,13 +383,16 @@ internal sealed partial class MongoExpressionTranslator
                  && !distinctDate.ThrowsOnNull
                  && IsStoredAsUtc(distinctRows, UnwrapNullableValue(receiver)))
         {
-            receiverExpr = distinctDate;
+            // `d.Paid ? d.Date : null`: the value doesn't tell that it can be null, but the member does.
+            receiverExpr = UnwrapNullableValue(receiver).Type.IsNullableType()
+                ? new MongoElementRefExpression(distinctDate.Path, typeof(DateTime?), nullSafe: true, valueProperty: distinctDate.ValueProperty)
+                : distinctDate;
         }
         else if (TryTranslateDateTimeMember(receiver, out var nestedDateTimeExpr))
         {
             receiverExpr = nestedDateTimeExpr;
         }
-        else if (receiverType == typeof(DateTime) && TryTranslateDateAdd(receiver, allowNumericWidening: false, out var dateAddExpr))
+        else if (receiverType == typeof(DateTime) && TryTranslateDateAdd(receiver, allowNumericWidening: false, out var dateAddExpr, isPartRead: true, isDay))
         {
             // x.When.AddYears(-1).Year: a part of a computed instant (a DateTimeOffset receiver still needs a field).
             receiverExpr = dateAddExpr;
@@ -399,7 +403,7 @@ internal sealed partial class MongoExpressionTranslator
         {
             receiverExpr = arrayDate;
         }
-        else if (receiverType == typeof(DateTime) && TranslateChosenDate(UnwrapNullableValue(receiver)) is { } chosenDate)
+        else if (receiverType == typeof(DateTime) && TranslateChosenDate(UnwrapNullableValue(receiver), isDay) is { } chosenDate)
         {
             receiverExpr = chosenDate;
         }
@@ -412,7 +416,7 @@ internal sealed partial class MongoExpressionTranslator
     }
 
     // (x.Sent ?? day).Year, (x.Paid ? x.Date : day).Year. The part of a captured date is that of the time it shows, whatever its kind.
-    private MongoExpression? TranslateChosenDate(Expression node)
+    private MongoExpression? TranslateChosenDate(Expression node, bool isDay)
     {
         node = UnwrapNullableRelabel(node);
         switch (node)
@@ -440,11 +444,11 @@ internal sealed partial class MongoExpressionTranslator
                 return new MongoConstantExpression(null, forSerialization: null);
 
             if (RuntimeClock.ContainsClock(branch))
-                return TranslateClockValue(branch) is { } clock ? ToClockTime(clock) : null;
+                return !isDay && TranslateClockValue(branch) is { } clock ? ToClockTime(clock) : null;
 
             return RuntimeClock.IsClosed(branch)
-                ? DateTimeOffsetBound(branch, DateTimeOffsetBoundKind.ClockTime)
-                : TranslateDateReceiver(branch, typeof(DateTime)) is { } date && AllFieldsDefaultSerialized(date) ? date : null;
+                ? DateTimeOffsetBound(branch, isDay ? DateTimeOffsetBoundKind.ClockTimeOfInstant : DateTimeOffsetBoundKind.ClockTime)
+                : TranslateDateReceiver(branch, typeof(DateTime), isDay) is { } date && AllFieldsDefaultSerialized(date) ? date : null;
         }
     }
 
@@ -509,7 +513,9 @@ internal sealed partial class MongoExpressionTranslator
     }
 
     // Only the overloads recognised by TryGetDateAddShape map onto $dateAdd; Add(TimeSpan) falls through to driver-LINQ.
-    private bool TryTranslateDateAdd(Expression node, bool allowNumericWidening, [NotNullWhen(true)] out MongoExpression? result)
+    // isPartRead: a part is taken from the result, so the start is what it shows and not an instant.
+    private bool TryTranslateDateAdd(
+        Expression node, bool allowNumericWidening, [NotNullWhen(true)] out MongoExpression? result, bool isPartRead = false, bool isDay = false)
     {
         result = null;
 
@@ -521,9 +527,19 @@ internal sealed partial class MongoExpressionTranslator
 
         // A literal receiver such as `new DateTime(1900, 1, 1)` can arrive un-evaluated: EF's parameter extraction
         // only folds maximal evaluatable subtrees, and the enclosing `.AddMinutes(o.OrderID % 25)` isn't one.
-        var startDate = TranslateOperand(receiver, allowNumericWidening);
-        if (startDate is null && !TryEvaluateClosedSubtree(receiver, out startDate))
-            return false;
+        MongoExpression? startDate;
+        if (isPartRead && receiver.Type == typeof(DateTime) && !RuntimeClock.IsClosed(receiver) && !RuntimeClock.IsClockDate(receiver)
+            && (ProjectedAliasScope is not null || DistinctAliasScope is not null
+                || UnwrapNullableRelabel(UnwrapNullableValue(receiver)) is ConditionalExpression or BinaryExpression { NodeType: ExpressionType.Coalesce }))
+        {
+            startDate = TranslateDateReceiver(receiver, typeof(DateTime), isDay);
+        }
+        else
+        {
+            startDate = TranslateOperand(receiver, allowNumericWidening);
+            if (startDate is null && !TryEvaluateClosedSubtree(receiver, out startDate))
+                return false;
+        }
 
         if (startDate is null)
             return false;

@@ -278,6 +278,7 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
            && HasDefaultStorage(projection.Alias)
            && Operands.All(operand => ProjectionOf(operand, projection.Alias).Expression is var value
                                       && !NativeDateTimeKindReadBack.IsKindSensitiveProjection(operand, value)
+                                      && !NativeDateTimeKindReadBack.HoldsClockOrCapturedDate(AccumulatorOf(operand, value)?.Operand ?? ValueOf(operand, value))
                                       && (node.Type.IsNullableType() || !(AccumulatorOf(operand, value)?.Operand ?? ValueOf(operand, value)).Type.IsNullableType()));
 
     /// <summary>The types of the values under <paramref name="alias"/>, which is read as <paramref name="readType"/>, one for each operand.</summary>

@@ -58,9 +58,15 @@ internal sealed class MongoGrouping(
 /// </param>
 /// <param name="RowPath">Of a <c>Distinct</c>: <see cref="MongoProjection.RowPath"/> of the projection that the part comes from.</param>
 /// <param name="IsRow">Of a <c>Distinct</c>: <see cref="MongoProjection.IsRow"/> of the projection that the part comes from.</param>
+/// <param name="MayBeUnmatched">Of a <c>Distinct</c>: <see cref="MongoProjection.ThrowsWhenUnmatched"/> of the projection that the part comes from.</param>
 internal sealed record MongoGroupingKeyPart(
-    string? Name, MongoExpression FieldRef, bool ThrowsOnNull = false, bool MarksMissing = false, string? RowPath = null, bool IsRow = false)
+    string? Name, MongoExpression FieldRef, bool ThrowsOnNull = false, bool MarksMissing = false, string? RowPath = null, bool IsRow = false,
+    bool MayBeUnmatched = false)
 {
+    /// <summary>Whether the rows of a <c>Distinct</c> are this value alone, <c>Select(o => o.Rank).Distinct()</c>, and there is one in each.</summary>
+    public bool IsValueOfRow
+        => IsRow && !MayBeUnmatched && (FieldRef.Type.IsValueType || FieldRef.Type == typeof(string));
+
     /// <summary>The path in the row of a <c>Distinct</c> of the member that the part is for.</summary>
     public string? MemberPath
         => RowPath ?? Name;

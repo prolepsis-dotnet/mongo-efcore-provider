@@ -1385,7 +1385,7 @@ internal static partial class NativeGroupByBinder
                                || IsRequiredReferenceTypedFieldKey(projection.Expression);
 
             // ThrowsOnNull carries over: the deduped value is the same possibly-null value, read back from "_id.<alias>" by the flatten and by operators over the Distinct (DistinctAliasScope).
-            keyParts.Add(new MongoGroupingKeyPart(projection.Alias, projection.ServerExpression, projection.ThrowsOnNull, marksMissing, projection.RowPath, projection.IsRow));
+            keyParts.Add(new MongoGroupingKeyPart(projection.Alias, projection.ServerExpression, projection.ThrowsOnNull, marksMissing, projection.RowPath, projection.IsRow, projection.ThrowsWhenUnmatched));
             var isTimeOfDay = MongoDatePartExpression.IsTimeOfDay(projection.Expression);
             // The marker's $cond would lose that the value is a TimeOfDay.
             if (isTimeOfDay && marksMissing)

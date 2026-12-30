@@ -593,8 +593,9 @@ internal sealed partial class MongoExpressionTranslator
     // As MongoProjectedAliasScope.IsStoredAsUtc, for a row of a Distinct. A value that an earlier grouping made doesn't tell its property.
     private static bool IsStoredAsUtc(MongoGrouping rows, Expression node)
     {
-        var source = node is ParameterExpression ? rows.Key is [var row] ? row.FieldRef : null : FindDistinctKeyPart(rows, node, root: null)?.FieldRef;
-        return source is not null and not MongoElementRefExpression { ValueProperty: null }
+        var part = node is ParameterExpression ? rows.Key is [var row] ? row : null : FindDistinctKeyPart(rows, node, root: null);
+        return part is { MayBeUnmatched: false, FieldRef: var source and not MongoElementRefExpression { ValueProperty: null } }
+               && !NativeDateTimeKindReadBack.HoldsClockOrCapturedDate(source)
                && AllFieldsDefaultSerialized(source)
                && !NativeDateTimeKindReadBack.ReferencesKindSensitiveProperty(source)
                && (node.Type.IsNullableType() || !source.Type.IsNullableType());

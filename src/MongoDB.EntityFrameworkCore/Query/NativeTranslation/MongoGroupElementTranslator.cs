@@ -77,6 +77,34 @@ internal sealed class MongoGroupElementTranslator
 
     internal bool IsJoinScoped => _joinScope != null;
 
+    private sealed class UnmatchedPartFinder(MongoGrouping rows) : ExpressionVisitor
+    {
+        private bool _found;
+
+        internal static bool Contains(MongoGrouping rows, Expression body)
+        {
+            var finder = new UnmatchedPartFinder(rows);
+            finder.Visit(body);
+            return finder._found;
+        }
+
+        protected override Expression VisitMember(MemberExpression node)
+        {
+            if (MongoExpressionTranslator.FindDistinctKeyPart(rows, node, root: null) is not { } part)
+                return base.VisitMember(node);
+
+            _found |= part.MayBeUnmatched;
+            return node;
+        }
+
+        // The row itself.
+        protected override Expression VisitParameter(ParameterExpression node)
+        {
+            _found |= rows.Key is [{ IsRow: true, MayBeUnmatched: true }] && !NativeQueryParameter.TryGetQueryParameterName(node, out _);
+            return node;
+        }
+    }
+
     /// <summary>The CLR type of the grouped root entity, if the elements are its documents: not the rows of a projection, also one that constructs the entity's class.</summary>
     internal Type? RootClrType { get; }
 
@@ -111,6 +139,10 @@ internal sealed class MongoGroupElementTranslator
     /// </remarks>
     internal bool MayReadAnUnmatchedJoinSide(Expression body)
     {
+        // `Select(o => new { R = o.Customer!.Rank }).Distinct().GroupBy(x => x.R % 2)`
+        if (_rootTranslator.DistinctAliasScope is { } rows && rows.Key.Any(part => part.MayBeUnmatched))
+            return UnmatchedPartFinder.Contains(rows, body);
+
         if (_joinScope == null)
             return false;
 
@@ -436,7 +468,7 @@ internal sealed class MongoGroupElementTranslator
         if (_priorRows == null)
         {
             // `Select(o => o.Rank).Distinct().GroupBy(x => x % 2)`: the parameter is the value itself.
-            if (_rootTranslator.DistinctAliasScope is { Key: [{ IsRow: true }] })
+            if (_rootTranslator.DistinctAliasScope is { Key: [{ IsValueOfRow: true }] })
                 _rootTranslator.SelfParam = FindRowParameter(body);
 
             return true;
