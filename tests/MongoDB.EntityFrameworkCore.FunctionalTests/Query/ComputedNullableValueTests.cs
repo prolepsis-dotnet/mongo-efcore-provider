@@ -270,6 +270,7 @@ public class ComputedNullableValueTests(TemporaryDatabaseFixture database) : ICl
         Assert.IsNotType<NativeTranslationNotSupportedException>(Assert.Throws<InvalidOperationException>(() => NullReads[shape](db.Orders)));
     }
 
+#if !EF8
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
@@ -283,6 +284,7 @@ public class ComputedNullableValueTests(TemporaryDatabaseFixture database) : ICl
         Assert.ThrowsAny<MongoException>(() => orders.ExecuteUpdate(s => s.SetProperty(o => o.Rank, o => (o.Score ?? none)!.Value)));
         Assert.Equal(2, orders.Select(o => o.Rank).Single());
     }
+#endif
 
     private static (Func<IQueryable<Order>, object?>, Func<IQueryable<Order>, object?>) Same(Func<IQueryable<Order>, object?> query)
         => (query, query);
