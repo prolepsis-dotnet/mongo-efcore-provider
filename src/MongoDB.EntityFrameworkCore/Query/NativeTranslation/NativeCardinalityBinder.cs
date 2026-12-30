@@ -123,7 +123,8 @@ internal static class NativeCardinalityBinder
         while (sourceShaper is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } convert)
             sourceShaper = convert.Operand;
 
-        return sourceShaper is ProjectionBindingExpression ? projection : null;
+        // `Select(o => o.Score ?? 0)`: the server computes the whole value, which the shaper reads by its alias.
+        return sourceShaper is ProjectionBindingExpression or NativeComputedLeafExpression ? projection : null;
     }
 
     /// <summary>

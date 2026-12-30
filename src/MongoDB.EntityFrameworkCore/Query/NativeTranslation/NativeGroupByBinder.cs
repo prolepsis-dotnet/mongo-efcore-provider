@@ -1427,18 +1427,22 @@ internal static partial class NativeGroupByBinder
     // GroupBy(..).Select(g => new { N = g.Count() }).Distinct(): the groups' rows are grouped again, by all of their values.
     private static bool TryBindDistinctOfGroups(MongoSelectDefinition select)
     {
-        if (select.PriorStage != null
-            || select is { SetOperation: not null, GroupsSetOperation: false }
+        if (select is { SetOperation: not null, GroupsSetOperation: false }
             || select.HasClientCaseMappingProjectionLeaf
             // The shaper makes the values that would be compared.
             || select.HasClientConditionalProjectionLeaf
             || select.Projection.Count == 0)
             return false;
 
-        // A list, or an object that isn't made of single values, would have to be read back from inside the key. With the whole key in them, the rows are distinct as
-        // they are.
-        if (select.Projection.Any(p => !HasOnlyValues(p.Expression)))
-            return select.Projection.Any(p => p.Expression is MongoElementRefExpression { Path: GroupIdFieldName });
+        // With the whole key in them, the rows are distinct as they are.
+        if (select.Projection.Any(p => Reads(p.Expression, GroupIdFieldName))
+            || select.Grouping!.Key.All(
+                part => part.Name is not null && select.Projection.Any(p => Reads(p.Expression, GroupIdFieldName + "." + part.Name))))
+            return true;
+
+        // A list, or an object that isn't made of single values, would have to be read back from inside the key.
+        if (select.PriorStage != null || select.Projection.Any(p => !HasOnlyValues(p.Expression)))
+            return false;
 
         var projections = select.Projection.ToList();
         select.MoveRowsToPriorStage();
@@ -1460,6 +1464,11 @@ internal static partial class NativeGroupByBinder
         select.Grouping = new MongoGrouping(keyParts, []);
         select.IsDistinct = true;
         return true;
+
+        static bool Reads(MongoExpression value, string path)
+            => value is MongoDocumentConstructionExpression made
+                ? made.Members.Any(m => Reads(m.Value, path))
+                : value is MongoElementRefExpression reference && reference.Path == path;
 
         static bool HasOnlyValues(MongoExpression value)
             => value is MongoDocumentConstructionExpression made

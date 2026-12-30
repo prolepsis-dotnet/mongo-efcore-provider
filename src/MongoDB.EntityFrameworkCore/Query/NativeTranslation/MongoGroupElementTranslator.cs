@@ -433,6 +433,10 @@ internal sealed class MongoGroupElementTranslator
     // The rows of a grouped Select, or of a set operation, are known by the lambda's parameter.
     private bool TryEnterPriorRows(Expression body)
     {
+        // The row of a Distinct over single values is the value: `Select(o => o.Rank).Distinct().GroupBy(x => x)`.
+        if (_rootTranslator.DistinctAliasScope is not null)
+            _rootTranslator.SelfParam = FindRowParameter(body);
+
         if (_priorRows == null)
             return true;
 

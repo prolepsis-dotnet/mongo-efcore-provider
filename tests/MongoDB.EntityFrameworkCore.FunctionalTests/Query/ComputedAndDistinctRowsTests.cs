@@ -1,0 +1,312 @@
+/* Copyright 2023-present MongoDB Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+using System.Collections;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using MongoDB.Bson;
+using MongoDB.EntityFrameworkCore.Extensions;
+using MongoDB.EntityFrameworkCore.Infrastructure;
+using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
+
+namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
+
+/// <summary>
+/// #183: forms that only driver LINQ answered. Aggregates over a computed <c>Select</c>, a <c>GroupBy</c> of whole <c>Distinct</c> rows, a <c>Distinct</c> of
+/// groups in a set operation, elements sorted by a number that is stored as text, and a computed value as a nullable member. Every query is compared with LINQ to objects.
+/// </summary>
+[XUnitCollection(nameof(ComputedAndDistinctRowsTests))]
+public class ComputedAndDistinctRowsTests(ComputedAndDistinctRowsTests.Fixture fixture) : IClassFixture<ComputedAndDistinctRowsTests.Fixture>
+{
+    public class Order
+    {
+        public int Id { get; set; }
+        public string? Name { get; set; }
+        public string Code { get; set; } = "";
+        public int Rank { get; set; }
+        public int? Score { get; set; }
+        public decimal? Total { get; set; }
+        public int Quantity { get; set; }
+        public int AsText { get; set; }
+        public int AsDouble { get; set; }
+        public int? CustomerId { get; set; }
+        public Customer? Customer { get; set; }
+        public DateTimeOffset Sent { get; set; }
+        public List<Line> Lines { get; set; } = [];
+    }
+
+    public class Customer
+    {
+        public int Id { get; set; }
+        public int Rank { get; set; }
+        public int AsText { get; set; }
+    }
+
+    public class Line
+    {
+        public string Name { get; set; } = "";
+        public int Quantity { get; set; }
+        public int? Optional { get; set; }
+    }
+
+    public record Row(string? Name, int Rank);
+
+    private static readonly DateTimeOffset Noon = new(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
+
+    // Numbers whose text sorts in another order (9, 10), repeated and absent values, and one instant with two offsets.
+    private static List<Order> Orders()
+    {
+        List<Order> orders =
+        [
+            new()
+            {
+                Id = 1, Name = "a", Code = "xyz", Rank = 1, Score = 1, Total = 1.5m, Quantity = 9, AsText = 9, Sent = Noon,
+                Lines = [new() { Name = "a", Quantity = 10, Optional = 100 }, new() { Name = "b", Quantity = 9 }]
+            },
+            new() { Id = 2, Name = "b", Code = "x", Rank = 2, Quantity = 10, AsText = 10, Sent = Noon.ToOffset(TimeSpan.FromHours(2)) },
+            new() { Id = 3, Code = "xy", Rank = 2, Score = -4, Total = 7m, Quantity = 2, AsText = 2, Sent = Noon.AddDays(1), Lines = [new() { Name = "c", Quantity = 2, Optional = 20 }] },
+            new() { Id = 4, Name = "a", Code = "xyz", Rank = 1, Score = 1, Quantity = 100, AsText = 100, Sent = Noon, Lines = [new() { Name = "d", Quantity = 100, Optional = 9 }] },
+            new() { Id = 5, Rank = 3, Code = "", Total = -1m, Quantity = 9, AsText = 9, Sent = Noon.AddDays(2) }
+        ];
+
+        // The others have no customer.
+        foreach (var order in orders)
+        {
+            order.AsDouble = order.Rank + 1;
+            order.Customer = order.Id is 1 or 3 ? new Customer { Id = order.Id, Rank = order.Id, AsText = order.Id == 1 ? 10 : 9 } : null;
+            order.CustomerId = order.Customer?.Id;
+        }
+
+        return orders;
+    }
+
+    // The order of the rows counts only where the name starts with "sorted".
+    private static readonly Dictionary<string, Func<IQueryable<Order>, object?>> Queries = new()
+    {
+        ["coalesced: Max"] = q => q.Select(o => o.Score ?? 0).Max(),
+        ["coalesced: Min"] = q => q.Select(o => o.Score ?? 0).Min(),
+        ["coalesced: Sum"] = q => q.Select(o => o.Score ?? 5).Sum(),
+        ["coalesced: Average"] = q => q.Select(o => o.Score ?? 5).Average(),
+        ["coalesced: no rows"] = q => q.Where(o => o.Id > 9).Select(o => o.Score ?? 5).Sum(),
+        ["coalesced: only nulls"] = q => q.Where(o => o.Score == null).Select(o => o.Score ?? 5).Min(),
+        ["coalesced: only nulls, Max"] = q => q.Where(o => o.Score == null).Select(o => o.Score ?? (int?)o.Total).Where(x => x == null).Max(),
+        ["coalesced: only nulls, Average"] = q => q.Where(o => o.Score == null).Select(o => o.Score ?? 5).Average(),
+        ["coalesced: no rows, nullable"] = q => q.Where(o => o.Id > 9).Select(o => o.Score ?? (int?)o.Total).Max(),
+        ["coalesced: nullable Average"] = q => q.Select(o => o.Score ?? (int?)o.Total).Average(),
+        ["coalesced: decimal"] = q => q.Select(o => o.Total ?? 0m).Sum(),
+        ["coalesced: text"] = q => q.Select(o => o.Name ?? "none").Max(),
+        ["coalesced: with another member"] = q => q.Select(o => o.Score ?? o.Rank).Sum(),
+        ["coalesced: still nullable"] = q => q.Select(o => o.Score ?? (int?)o.Total).Max(),
+        ["coalesced: after Take"] = q => q.OrderBy(o => o.Id).Take(2).Select(o => o.Score ?? 7).Max(),
+        ["coalesced: Contains"] = q => q.Select(o => o.Score ?? 7).Contains(7),
+        ["coalesced: Contains, not found"] = q => q.Select(o => o.Score ?? 7).Contains(8),
+        ["computed: negated"] = q => q.Select(o => -o.Rank).Min(),
+        ["computed: text"] = q => q.Select(o => o.Code.Substring(0, 0)).Max(),
+        ["computed: position in a text"] = q => q.Select(o => o.Code.IndexOf("y")).Max(),
+        ["computed: bool, Contains"] = q => q.Select(o => o.Name == null).Contains(true),
+
+        ["distinct rows: value"] = q => q.Select(o => o.Rank).Distinct().GroupBy(x => x).Select(g => new { g.Key, N = g.Count() }),
+        ["distinct rows: only the key"] = q => q.Select(o => o.Rank).Distinct().GroupBy(x => x).Select(g => g.Key),
+        ["distinct rows: nullable value"] = q => q.Select(o => o.Score).Distinct().GroupBy(x => x).Select(g => new { g.Key, N = g.Count() }),
+        ["distinct rows: text"] = q => q.Select(o => o.Name).Distinct().GroupBy(x => x).Select(g => new { g.Key, N = g.Count() }),
+        ["distinct rows: computed value"] = q => q.Select(o => o.Rank + 1).Distinct().GroupBy(x => x).Select(g => new { g.Key, N = g.Count() }),
+        ["distinct rows: number stored as text"] = q => q.Select(o => o.AsText).Distinct().GroupBy(x => x).Select(g => new { g.Key, N = g.Count() }),
+        ["distinct rows: computed key"] = q => q.Select(o => o.Rank).Distinct().GroupBy(x => x % 2).Select(g => new { g.Key, N = g.Count(), S = g.Sum(x => x), M = g.Max(x => x) }),
+        ["distinct rows: key in an object"] = q => q.Select(o => o.Rank).Distinct().GroupBy(x => new { Odd = x % 2, V = x }).Select(g => new { g.Key.Odd, g.Key.V }),
+        ["distinct rows: object"] = q => q.Select(o => new { o.Rank, o.Score }).Distinct().GroupBy(x => x).Select(g => new { g.Key.Rank, g.Key.Score, N = g.Count() }),
+        ["distinct rows: object as the key"] = q => q.Select(o => new { o.Rank, o.Name }).Distinct().GroupBy(x => x).Select(g => new { g.Key, N = g.Count() }),
+        ["distinct rows: renamed members"] = q => q.Select(o => new { Name = o.Code, Code = o.Name }).Distinct().GroupBy(x => x).Select(g => new { g.Key.Name, g.Key.Code }),
+        ["distinct rows: object in an object"] = q => q.Select(o => new { o.Rank, N = new { o.Name } }).Distinct().GroupBy(x => x).Select(g => new { g.Key.Rank, g.Key.N.Name, C = g.Count() }),
+        ["distinct rows: groups filtered"] = q => q.Select(o => new { o.Rank, o.Score }).Distinct().GroupBy(x => x).Where(g => g.Key.Rank > 1).Select(g => g.Key.Score),
+
+        ["distinct groups: Union"] = q => Counts(q).Distinct().Union(Counts(q)),
+        ["distinct groups: Concat"] = q => Counts(q).Distinct().Concat(Counts(q).Distinct()),
+        ["distinct groups: Concat, second side"] = q => Counts(q).Concat(Counts(q.Where(o => o.Id > 1)).Distinct()),
+        ["distinct groups: Union, filtered"] = q => Counts(q).Distinct().Union(Counts(q.Where(o => o.Id > 1))).Where(x => x.A > 1),
+        ["distinct groups: only the key"] = q => q.GroupBy(o => o.Name).Select(g => g.Key).Distinct().Concat(q.GroupBy(o => o.Code).Select(g => g.Key).Distinct()),
+        ["distinct groups: every part of the key"] = q => Parts(q).Distinct().Concat(Parts(q).Distinct()),
+        ["distinct groups: a part of the key"] = q => q.GroupBy(o => new { o.Rank, o.Name }).Select(g => new { g.Key.Rank }).Distinct(),
+        ["distinct groups: a changed key"] = q => q.GroupBy(o => o.Rank).Select(g => new { K = g.Key % 2 }).Distinct(),
+        ["distinct groups: a cast key"] = q => q.GroupBy(o => o.Total).Select(g => new { K = (int?)g.Key }).Distinct(),
+        ["distinct groups: dates"] = q => q.GroupBy(o => o.Sent).Select(g => new { D = g.Key.UtcDateTime, N = g.Count() }).Distinct(),
+        ["distinct groups: grouped again"] = q => Counts(q).Distinct().GroupBy(x => x.A).Select(g => new { g.Key, N = g.Count() }),
+        ["distinct groups: after a second GroupBy"] = q => Counts(q).GroupBy(x => x.A).Select(g => new { g.Key, N = g.Count() }).Distinct(),
+        ["distinct groups: Count"] = q => Counts(q).Distinct().Count(),
+        ["sorted distinct groups: paged"] = q => Counts(q).OrderByDescending(x => x.Key).Take(2).Distinct().OrderBy(x => x.Key),
+
+        ["sorted elements: number stored as text"] = q => q.SelectMany(o => o.Lines).OrderBy(l => l.Quantity).Select(l => l.Quantity),
+        ["sorted elements: descending"] = q => q.SelectMany(o => o.Lines).OrderByDescending(l => l.Quantity).Select(l => l.Name),
+        ["sorted elements: cast"] = q => q.SelectMany(o => o.Lines).OrderBy(l => (int?)l.Quantity).Select(l => l.Name),
+        ["sorted elements: nullable number"] = q => q.SelectMany(o => o.Lines).OrderBy(l => l.Optional).Select(l => l.Optional),
+        ["sorted elements: of the owner"] = q => q.SelectMany(o => o.Lines, (o, l) => new { o.AsText, l.Name }).OrderBy(x => x.AsText).ThenBy(x => x.Name),
+        ["sorted elements: second key"] = q => q.SelectMany(o => o.Lines, (o, l) => new { o.Rank, l.Quantity }).OrderBy(x => x.Rank).ThenByDescending(x => x.Quantity),
+        ["sorted elements: paged"] = q => q.SelectMany(o => o.Lines).OrderBy(l => l.Quantity).Skip(1).Take(2).Select(l => l.Name),
+        ["sorted elements: in an object"] = q => q.SelectMany(o => o.Lines).Select(l => new { l.Name, l.Quantity }).OrderBy(x => x.Quantity),
+
+        ["nullable member: alone"] = q => q.Select(o => new { o.Id, S = (int?)(o.Rank + 1) }),
+        ["nullable member: Concat"] = q => q.Select(o => new { o.Id, S = (int?)(o.Rank + 1) }).Concat(q.Select(o => new { o.Id, S = o.Score })),
+        ["nullable member: Concat, other way"] = q => q.Select(o => new { o.Id, S = o.Score }).Concat(q.Select(o => new { o.Id, S = (int?)(o.Rank + 1) })),
+        ["nullable member: Union"] = q => q.Select(o => new { S = (int?)(o.Rank - 1) }).Union(q.Select(o => new { S = o.Score })),
+        ["nullable member: Concat, nested"] = q => q.Select(o => new { o.Id, N = new { S = (int?)(o.Rank + 1) } }).Concat(q.Select(o => new { o.Id, N = new { S = (int?)(o.Rank + 2) } })),
+        ["nullable member: Concat, filtered"] = q => q.Select(o => new { o.Id, S = (int?)(o.Rank + 1) }).Concat(q.Select(o => new { o.Id, S = o.Score })).Where(x => x.S < 3),
+        ["nullable member: negated"] = q => q.Select(o => new { o.Id, S = (int?)-o.Rank }).Concat(q.Select(o => new { o.Id, S = o.Score })),
+        ["nullable member: stored as another number"] = q => q.Select(o => new { o.Id, S = (int?)(o.AsDouble + 1) }),
+        ["nullable member: stored as another number, Concat"] = q => q.Select(o => new { o.Id, S = (int?)(o.AsDouble + 1) }).Concat(q.Select(o => new { o.Id, S = o.Score })),
+        ["nullable member: stored as another number, Union"] = q => q.Select(o => new { S = (int?)(o.AsDouble + 1) }).Union(q.Select(o => new { S = (int?)o.Rank })),
+        ["nullable member: stored as text"] = q => q.Select(o => new { o.Id, S = (int?)(o.AsText + 1) }).Concat(q.Select(o => new { o.Id, S = o.Score })),
+        ["nullable member: Distinct"] = q => q.Select(o => new { S = (int?)(o.Rank * 2) }).Distinct(),
+        ["nullable member: bare"] = q => q.Select(o => (int?)(o.Rank + 1)).Concat(q.Select(o => o.Score))
+    };
+
+    private static IQueryable<Pair> Counts(IQueryable<Order> q) => q.GroupBy(o => o.Rank).Select(g => new Pair { Key = g.Key, A = g.Count() });
+
+    private static IQueryable<Triple> Parts(IQueryable<Order> q)
+        => q.GroupBy(o => new { o.Rank, o.Name }).Select(g => new Triple { Name = g.Key.Name, A = g.Count(), Rank = g.Key.Rank });
+
+    public record Pair
+    {
+        public int Key { get; set; }
+        public int A { get; set; }
+    }
+
+    public record Triple
+    {
+        public string? Name { get; set; }
+        public int A { get; set; }
+        public int Rank { get; set; }
+    }
+
+    public static TheoryData<string> Names => new(Queries.Keys);
+
+    [Theory, MemberData(nameof(Names))]
+    public void Answers_as_over_objects(string name)
+    {
+        using var db = fixture.CreateContext();
+        Assert.Equal(Text(name, Queries[name](Orders().AsQueryable())), Text(name, Queries[name](db.Entities.AsNoTracking())));
+    }
+
+    [Fact]
+    public void An_aggregate_of_a_coalesced_value_throws_without_rows()
+    {
+        using var db = fixture.CreateContext();
+        var none = db.Entities.Where(o => o.Id > 9);
+        Assert.Throws<InvalidOperationException>(() => none.Select(o => o.Score ?? 0).Max());
+        Assert.Throws<InvalidOperationException>(() => none.Select(o => o.Score ?? 0).Min());
+        Assert.Throws<InvalidOperationException>(() => none.Select(o => o.Score ?? 0).Average());
+    }
+
+    // LINQ to objects would call the method on the null; EF gives null for it.
+    [Fact]
+    public void An_aggregate_of_a_function_of_a_text_leaves_out_the_nulls()
+    {
+        using var db = fixture.CreateContext();
+        var nulls = db.Entities.Where(o => o.Name == null);
+        Assert.Equal("b", db.Entities.Select(o => o.Name!.Substring(0, 1)).Max());
+        Assert.Equal("a", db.Entities.Select(o => o.Name!.Substring(0, 1)).Min());
+        Assert.Null(nulls.Select(o => o.Name!.Substring(0, 1)).Max());
+        Assert.Equal("none", db.Entities.Select(o => o.Name!.Substring(0, 1) ?? "none").Max());
+        Assert.Equal(3, db.Entities.Select(o => o.Name!.Length).Sum());
+        Assert.Throws<InvalidOperationException>(() => db.Entities.Select(o => o.Name!.Length).Min());
+        Assert.Throws<InvalidOperationException>(() => nulls.Select(o => o.Name!.IndexOf("a")).Max());
+    }
+
+    // An order without a customer: over objects this is `o.Customer == null ? null : ..`.
+    [Fact]
+    public void A_value_of_a_missing_reference_is_null()
+    {
+        using var db = fixture.CreateContext();
+        var orders = db.Entities.AsNoTracking();
+        var expected = Orders().Select(o => new { o.Id, S = o.Customer == null ? null : (int?)(o.Customer.Rank + 1) }).ToList();
+
+        Assert.Equal(expected, orders.OrderBy(o => o.Id).Select(o => new { o.Id, S = (int?)(o.Customer!.Rank + 1) }).ToList());
+        Assert.Equal(
+            expected.Concat(Orders().Select(o => new { o.Id, S = o.Score })).OrderBy(x => x.Id).ThenBy(x => x.S),
+            orders.Select(o => new { o.Id, S = (int?)(o.Customer!.Rank + 1) }).Concat(orders.Select(o => new { o.Id, S = o.Score }))
+                .AsEnumerable().OrderBy(x => x.Id).ThenBy(x => x.S));
+        Assert.Equal([2, 4, 5, 3, 1], orders.OrderBy(o => o.Customer!.AsText).ThenBy(o => o.Id).Select(o => o.Id).ToList());
+        Assert.Equal(4, orders.Select(o => (int?)(o.Customer!.Rank + 1) ?? 0).Max());
+    }
+
+    // What a constructor makes of its arguments isn't known.
+    [Fact]
+    public void Distinct_rows_made_by_a_constructor_are_not_grouped_whole()
+    {
+        using var db = fixture.CreateContext();
+        Assert.Throws<NativeTranslationNotSupportedException>(
+            () => db.Entities.Select(o => new Row(o.Name, o.Rank)).Distinct().GroupBy(x => x).Select(g => g.Count()).ToList());
+    }
+
+    // The rows are distinct already, so there is no second $group.
+    [Fact]
+    public void A_distinct_of_whole_keys_adds_no_stage()
+    {
+        var logs = new List<string>();
+        using var db = fixture.CreateContext(logs);
+        _ = Counts(db.Entities).Distinct().ToList();
+        Assert.Equal(2, logs.Single(l => l.Contains("aggregate([")).Split("\"$group\"").Length);
+    }
+
+    private static string Text(string name, object? result)
+    {
+        if (result is null or string or not IEnumerable)
+            return JsonSerializer.Serialize(result);
+
+        var rows = ((IEnumerable)result).Cast<object?>().Select(r => JsonSerializer.Serialize(r));
+        return string.Join(" ", name.StartsWith("sorted", StringComparison.Ordinal) ? rows : rows.Order(StringComparer.Ordinal));
+    }
+
+    public class Fixture : TemporaryDatabaseFixture
+    {
+        private readonly Lazy<TestCollection<Order>> _orders;
+
+        public Fixture()
+            => _orders = new(() =>
+            {
+                var collection = OpenCollection<Order>("orders");
+                using var db = CreateContext(collection, logs: null);
+                db.Entities.AddRange(Orders());
+                db.SaveChanges();
+                return collection;
+            });
+
+        internal SingleEntityDbContext<Order> CreateContext(List<string>? logs = null)
+            => CreateContext(_orders.Value, logs);
+
+        private static SingleEntityDbContext<Order> CreateContext(TestCollection<Order> collection, List<string>? logs)
+            => SingleEntityDbContext.Create(
+                collection,
+                modelBuilderAction: mb => mb.Entity<Order>(b =>
+                {
+                    b.Property(o => o.AsText).HasConversion<string>();
+                    b.Property(o => o.AsDouble).HasBsonRepresentation(BsonType.Double);
+                    mb.Entity<Customer>().ToCollection(collection.CollectionNamespace.CollectionName + "_customers").Property(c => c.AsText).HasConversion<string>();
+                    mb.Entity<Customer>().Property(c => c.Id).ValueGeneratedNever();
+                    b.OwnsMany(
+                        o => o.Lines, l =>
+                        {
+                            l.Property(x => x.Quantity).HasConversion<string>();
+                            l.Property(x => x.Optional).HasConversion<string>();
+                        });
+                }),
+                optionsBuilderAction: b =>
+                {
+                    b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
+                    if (logs != null)
+                        b.LogTo(logs.Add).EnableSensitiveDataLogging();
+                    new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
+                });
+    }
+}

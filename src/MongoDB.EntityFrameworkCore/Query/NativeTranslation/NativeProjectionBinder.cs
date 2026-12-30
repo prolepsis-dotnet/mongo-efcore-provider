@@ -1139,7 +1139,7 @@ internal static class NativeProjectionBinder
         => (Nullable.GetUnderlyingType(type) ?? type).IsEnum;
 
     /// <summary>
-    /// True for a numeric computed leaf the server evaluates whole: <c>-x</c> (Negate/NegateChecked over a numeric operand), or a widening numeric cast over such a negation or an
+    /// True for a numeric computed leaf the server evaluates whole: <c>-x</c> (Negate/NegateChecked over a numeric operand), or a widening numeric cast, or one to the nullable type, over such a negation or an
     /// arithmetic (<c>+ - * / %</c>) <see cref="BinaryExpression"/>. Shared by the emit side (<c>TryTranslateLeafCore</c>) and the read side (<c>MongoProjectionBindingExpressionVisitor</c>)
     /// so one can't admit a shape the other reads differently. A narrowing cast is excluded: it translates to <c>$toX</c>, whose semantics differ from C# truncation.
     /// </summary>
@@ -1150,8 +1150,9 @@ internal static class NativeProjectionBinder
                 => MongoExpressionTranslator.IsNumericType(negate.Type)
                    && MongoExpressionTranslator.IsNumericType(negate.Operand.Type),
             UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } convert
-                => MongoExpressionTranslator.IsWideningNumericConvert(
-                       convert.Operand.Type.UnwrapNullableType(), convert.Type.UnwrapNullableType())
+                => (MongoExpressionTranslator.IsWideningNumericConvert(
+                        convert.Operand.Type.UnwrapNullableType(), convert.Type.UnwrapNullableType())
+                    || convert.Type == convert.Operand.Type.MakeNullable())
                    && (convert.Operand is UnaryExpression { NodeType: ExpressionType.Negate or ExpressionType.NegateChecked }
                            && IsNumericComputedLeafShape(convert.Operand)
                        || IsArithmeticLeafShape(convert.Operand) && MongoExpressionTranslator.IsNumericType(convert.Operand.Type)),
