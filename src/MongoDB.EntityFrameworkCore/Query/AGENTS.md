@@ -656,7 +656,7 @@ Scope, joins, grouping:
     Then no filter that moves with it may fail either. A quotient that is a `decimal` or `float` is left out: the server computes other digits.
     Compare expressions with `AreSame`, because EF's comparer takes two parameters with one name for the same one.
   - Where the driver could translate the query before (a constructor's member, a division), the default mode compiles the rewritten query as `NativeOnly` first,
-    and the original one if that is refused (`MongoQueryCompilationContext.TryNativeFirst`). Remove that with the fallback.
+    and the original one if that is refused (`MongoQueryCompilationContext.TryNativeFirst`), also without `ConstructedRowMembers`. Remove that with the fallback.
   - `Min`, `Max`, `First` and `Single` of a list's `DateTimeOffset` are left out (`IsStoredDate`): a condition on them isn't translated either, and the driver LINQ
     fallback would answer it wrongly. Once one is translated, it can be allowed there.
 - **`OfType` is a filter on the rows as they are at that point**: after paging that was deferred past a join it goes behind that paging
@@ -840,6 +840,14 @@ Rendering (null/missing/dialect semantics):
   - It is a clock time of kind `Unspecified`. Every reference to it from a later stage is marked (`MongoDatePartExpression.ComputedTimeOf`): it is read back with that kind
     (`NativeDateTimeKindReadBack`), and compared with what a value shows, not with its instant (`TryTranslateConstructedDateComparison`). An unmarked reference
     would compare in local time, which no test shows on a computer in UTC.
+  - The `DateTime` and `Date` of a stored `DateTimeOffset`, and what is computed from them, are marked too (`MongoComputedTime.ClockTime`, #321): after a `Distinct`, as a group key or
+    the `Max` of one, and in an array (`MongoArrayElementInfo.ComputedTime`, with `ClockTimeSerializer`). Unlike a constructed date it can be used wherever another date can.
+    - A value is changed to what it shows only inside the one comparison with a clock time that needs it, and only if everything on both sides is known (`MongoClockTimes.AsClockTime`,
+      `CompareAsClockTimes`). Otherwise the comparison stays as it was. Never change a value where it is selected, grouped by, put into a tuple or a list, or set: there it is compared with
+      one that wasn't changed, and a bulk delete takes the wrong documents, only off UTC. Refusing isn't safe either: driver LINQ answers some refused queries over groups with zeros.
+    - A conditional with a clock time and a value is therefore not a clock time in a later stage: `GroupBy(x => x.Paid ? x.At.DateTime : time)` still has an instant for the value.
+    - Beside a stored `DateTime` (`x.When ?? x.At.DateTime`, `Union`) it is a `ClockTimeOrStoredDate`: compared as a clock time, because a stored date shows UTC, and read back as `Utc`.
+  - A test of any of this needs another time zone: `LocalTimeZone` in the functional tests, whose tests run alone.
   - The renderer refuses whatever else an expression does with it (`MongoConstructedDateExpression.IsMisreadBy`): beside another date it would be read back with the wrong kind.
   - The driver compares such a key in local time. A query that returns one bare value for each group (`Select(g => g.Key)`) and can't be translated is refused in the default mode too
     (`MongoSelectDefinition.BareConstructedDateGroupRows`, `ThrowIfDriverLinqMisreads`): it threw before these keys were translated. One that returns objects, or an aggregate over
@@ -1097,11 +1105,17 @@ Shapers and projections:
   goes to the driver (`Native`) or is refused (`NativeOnly`). A count of a list inside a bare computed value is computed by the server, so only if the query
   runs natively (`allowSizes`).
   By convention, a member that matches a constructor parameter by name holds its argument: `ConstructedRowMembers` gives the `new Row(o.Name)` its members before
-  navigation expansion, and it is then translated as an anonymous type is. Only for a type that a set operation takes, or of which an operator reads a member,
+  navigation expansion, and it is then translated as an anonymous type is, also inside another object (`new { R = new Row(o.Name) }`). `Tuple.Create` and a tuple's
+  constructor are the same. Only for a type that a set operation takes, of which an operator reads a member, or that is inside another object,
   and whose every constructor in the query matches. Rows that are taken whole (`OrderBy(r => r)`, `r == other`, `GroupBy(x => x.R)`, `g.Max()`) aren't marked, because the type decides how they
-  compare, nor are those before a `Select` after a set operation, which only the driver translates.
+  compare, nor are those before a `Select` after a set operation, which only the driver translates, nor for a last `Select` over a `Distinct`, which the shaper evaluates.
   A member of any other row that a constructor makes (`Select(o => new Row(o.Name)).Distinct()`) isn't known to be the argument, whatever its name, so an operator
-  that reads one is refused (`MongoGrouping.HasConstructedRows`, #400), as it is over a join. A tuple or an anonymous type is known to hold its values.
+  that reads one is refused (`MongoGrouping.HasConstructedRows`, #400), as it is over a join. In a last `Select` the shaper constructs the object and reads the member.
+  No document has such a member, nor one of an object that a method or a conditional gives: never look for an element with its name (`IsMemberOfDocument`),
+  which is another value of the entity. A constructor's parameter and the member must have the same type (`MatchMember`).
+  A row compared with null in a `Select` is a constant where a `Select` gave it (`ConstructedRowNullCheckRemover`, before navigation expansion). After a left join it can be missing, and
+  after expansion that isn't visible any more: don't conclude there from a `NewExpression` that there is a row.
+  A class without an `Equals` of its own is compared by its members in a `Distinct` or a set operation, also inside another object, where .NET compares references.
   A `Distinct` that a later `Distinct`, `Max` or `Min` makes redundant is left out before navigation expansion (`RedundantDistinctRemover`), with only `Select` and
   `Where` in between, unless one of their lambdas can tell equal rows apart (a `decimal` or `double` as text, a member of a `DateTimeOffset`). Only where the
   query would be refused with it: the members of a tuple row, for one, are translated over a `Distinct` but not over a projection.

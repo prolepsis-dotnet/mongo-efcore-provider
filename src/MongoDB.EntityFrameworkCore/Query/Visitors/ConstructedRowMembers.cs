@@ -28,12 +28,13 @@ namespace MongoDB.EntityFrameworkCore.Query.Visitors;
 /// <summary>
 /// Gives <c>new Row(o.Name)</c> the members that its arguments are for, as the construction of an anonymous type has them, where a later operator reads the
 /// rows: <c>Select(o => new Row(o.Name)).Distinct().Where(r => r.Name != "a")</c>, or a <c>Union</c> of such rows. By convention a member that matches a
-/// constructor parameter by name holds its argument.
+/// constructor parameter by name holds its argument. Also inside another object: <c>Select(o => new { R = new Row(o.Name) })</c>.
 /// </summary>
 /// <remarks>
-/// Only for a type that a set operation takes, or of which a filter, sort, group or aggregate reads a member. Any other query doesn't need the convention:
-/// the constructor runs over the results. An operator that takes the row itself (<c>OrderBy(r => r)</c>, <c>r == other</c>) needs to know how the type
-/// compares, so its rows stay as they are, and are refused. Runs before navigation expansion, which composes the selectors.
+/// Only for a type that a set operation takes, of which an operator reads a member, or that is inside another object. Any other query doesn't need the
+/// convention: the constructor runs over the results. So it does for a last <c>Select</c> over a <c>Distinct</c>. An operator that takes the row itself
+/// (<c>OrderBy(r => r)</c>, <c>r == other</c>) needs to know how the type compares, so its rows stay as they are, and are refused. Runs before navigation
+/// expansion, which composes the selectors.
 /// </remarks>
 internal sealed class ConstructedRowMembers : ExpressionVisitor
 {
@@ -49,6 +50,14 @@ internal sealed class ConstructedRowMembers : ExpressionVisitor
         nameof(Queryable.Distinct), nameof(Queryable.Skip), nameof(Queryable.Take), nameof(Queryable.Reverse), nameof(Queryable.AsQueryable)
     ];
 
+    // These, or `Count`, at the end of a query don't read the values either.
+    private static readonly HashSet<string> ValueFreeOperators =
+    [
+        nameof(Queryable.Skip), nameof(Queryable.Take), nameof(Queryable.First), nameof(Queryable.FirstOrDefault), nameof(Queryable.Single),
+        nameof(Queryable.SingleOrDefault), nameof(Queryable.Last), nameof(Queryable.LastOrDefault), nameof(Queryable.Any), nameof(Queryable.Count),
+        nameof(Queryable.LongCount)
+    ];
+
     private readonly Dictionary<Type, IReadOnlyDictionary<ConstructorInfo, MemberInfo[]>> _rowTypes;
 
     private ConstructedRowMembers(Dictionary<Type, IReadOnlyDictionary<ConstructorInfo, MemberInfo[]>> rowTypes)
@@ -57,7 +66,7 @@ internal sealed class ConstructedRowMembers : ExpressionVisitor
     public static Expression Add(Expression query, IReadOnlyModel model)
     {
         var finder = new RowTypeFinder(model);
-        finder.Visit(query);
+        finder.Find(query);
         var rowTypes = finder.RowTypes;
         return rowTypes.Count == 0 ? query : new ConstructedRowMembers(rowTypes).Visit(query);
     }
@@ -65,16 +74,47 @@ internal sealed class ConstructedRowMembers : ExpressionVisitor
     protected override Expression VisitMethodCall(MethodCallExpression node)
     {
         var visited = (MethodCallExpression)base.VisitMethodCall(node);
-        if (RowSelector(visited) is not { Body: NewExpression { Constructor: { } constructor } row } selector
-            || !_rowTypes.TryGetValue(row.Type, out var constructors))
-        {
+        if (RowSelector(visited) is not { } selector)
             return visited;
-        }
 
-        var marked = Expression.Quote(
-            Expression.Lambda(selector.Type, Expression.New(constructor, row.Arguments, constructors[constructor]), selector.Parameters));
-        return visited.Update(null, [.. visited.Arguments.SkipLast(1), marked]);
+        var body = AddMembers(selector.Body);
+        return body == selector.Body
+            ? visited
+            : visited.Update(
+                null, [.. visited.Arguments.SkipLast(1), Expression.Quote(Expression.Lambda(selector.Type, body, selector.Parameters))]);
     }
+
+    // To the row, and to the objects that it is made of.
+    private Expression AddMembers(Expression value)
+    {
+        switch (value)
+        {
+            case MethodCallExpression when TryGetTupleConstruction(value) is { } tuple && _rowTypes.ContainsKey(tuple.Type):
+                return AddMembers(tuple);
+
+            case NewExpression { Constructor: { } constructor } row:
+                var arguments = row.Arguments.Select(AddMembers).ToList();
+                return row.Members is null && _rowTypes.TryGetValue(row.Type, out var constructors)
+                    ? Expression.New(constructor, arguments, constructors[constructor])
+                    : row.Update(arguments);
+
+            case MemberInitExpression row:
+                return row.Update(
+                    row.NewExpression,
+                    row.Bindings.Select(b => b is MemberAssignment assignment ? assignment.Update(AddMembers(assignment.Expression)) : b));
+
+            default:
+                return value;
+        }
+    }
+
+    // `Tuple.Create(a, b)` and `ValueTuple.Create(a, b)`.
+    private static NewExpression? TryGetTupleConstruction(Expression value)
+        => value is MethodCallExpression { Object: null, Method.Name: nameof(Tuple.Create), Arguments: { Count: > 0 and <= 7 } arguments } call
+           && (call.Method.DeclaringType == typeof(Tuple) || call.Method.DeclaringType == typeof(ValueTuple))
+           && call.Type.GetConstructors() is [var constructor]
+            ? Expression.New(constructor, arguments)
+            : null;
 
     // The selector that makes the rows of the operator.
     private static LambdaExpression? RowSelector(MethodCallExpression call)
@@ -88,28 +128,109 @@ internal sealed class ConstructedRowMembers : ExpressionVisitor
         private readonly HashSet<Type> _read = [];
         private readonly HashSet<Type> _takenWhole = [];
 
+        // The types of the objects that a type is made of, where a selector makes both.
+        private readonly Dictionary<Type, HashSet<Type>> _inside = [];
+
+        // A last `Select` over a `Distinct`: the rows are there, and the constructor makes them before the selector reads them.
+        private Expression? _readByShaper;
+
         // A type of which one constructor doesn't match is left alone: its rows would be read in two ways.
         public Dictionary<Type, IReadOnlyDictionary<ConstructorInfo, MemberInfo[]>> RowTypes
-            => _constructors
-                .Where(t => _read.Contains(t.Key) && !_takenWhole.Contains(t.Key) && t.Value.Values.All(m => m is not null))
-                .ToDictionary(t => t.Key, IReadOnlyDictionary<ConstructorInfo, MemberInfo[]> (t) => t.Value.ToDictionary(c => c.Key, c => c.Value!));
+        {
+            get
+            {
+                // Comparing an object compares what it is made of.
+                var whole = new Queue<Type>(_takenWhole);
+                while (whole.TryDequeue(out var type))
+                {
+                    foreach (var part in _inside.GetValueOrDefault(type, []).Where(_takenWhole.Add))
+                        whole.Enqueue(part);
+                }
+
+                return _constructors
+                    .Where(t => _read.Contains(t.Key) && !_takenWhole.Contains(t.Key) && t.Value.Values.All(m => m is not null))
+                    .ToDictionary(
+                        t => t.Key, IReadOnlyDictionary<ConstructorInfo, MemberInfo[]> (t) => t.Value.ToDictionary(c => c.Key, c => c.Value!));
+            }
+        }
+
+        public void Find(Expression query)
+        {
+            var last = query;
+            while (last is MethodCallExpression { Arguments: [var source, ..] } call && ValueFreeOperators.Contains(call.Method.Name)
+                   && call.Arguments.All(a => a.NodeType != ExpressionType.Quote))
+                last = source;
+
+            if (last is MethodCallExpression { Method.Name: nameof(Queryable.Select), Arguments: [MethodCallExpression { Method.Name: nameof(Queryable.Distinct) }, _] })
+                _readByShaper = last;
+
+            Visit(query);
+        }
 
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
-            if (RowSelector(node) is { Body: NewExpression { Constructor: { } constructor, Members: null, Arguments.Count: > 0 } row }
-                && IsRowType(row.Type, model))
-            {
-                if (!_constructors.TryGetValue(row.Type, out var constructors))
-                    _constructors.Add(row.Type, constructors = []);
-
-                constructors.TryAdd(constructor, MatchMembers(constructor));
-            }
+            if (RowSelector(node) is { } selector)
+                FindConstructions(selector.Body, outer: null);
 
             // Of a query, or of the rows of a group: `g.Max()`.
             if ((node.Method.DeclaringType == typeof(Queryable) || node.Method.DeclaringType == typeof(Enumerable)) && node.Method.IsGenericMethod)
                 FindReads(node);
 
             return base.VisitMethodCall(node);
+        }
+
+        private void FindConstructions(Expression value, Type? outer)
+        {
+            switch (TryGetTupleConstruction(value) ?? value)
+            {
+                case NewExpression row:
+                    AddInside(outer, row.Type);
+                    if (row is { Constructor: { } constructor, Members: null } && IsRowType(row.Type, model))
+                    {
+                        AddConstructor(constructor, MatchMembers(constructor));
+                        // The objects around it are translated as a whole, and this one with them.
+                        if (outer is not null)
+                        {
+                            _read.Add(row.Type);
+                            _read.Add(outer);
+                        }
+                    }
+
+                    foreach (var argument in row.Arguments)
+                        FindConstructions(argument, row.Type);
+                    break;
+
+                case MemberInitExpression row:
+                    AddInside(outer, row.Type);
+                    // Its arguments are not translated with its initializers.
+                    if (row.NewExpression is { Constructor: { } initialized, Arguments.Count: > 0 })
+                        AddConstructor(initialized, null);
+
+                    foreach (var assignment in row.Bindings.OfType<MemberAssignment>())
+                        FindConstructions(assignment.Expression, row.Type);
+                    break;
+            }
+        }
+
+        private void AddConstructor(ConstructorInfo constructor, MemberInfo[]? members)
+        {
+            if (!_constructors.TryGetValue(constructor.DeclaringType!, out var constructors))
+                _constructors.Add(constructor.DeclaringType!, constructors = []);
+
+            // One that doesn't match stays so.
+            if (members is null || !constructors.ContainsKey(constructor))
+                constructors[constructor] = members;
+        }
+
+        private void AddInside(Type? outer, Type type)
+        {
+            if (outer is null)
+                return;
+
+            if (!_inside.TryGetValue(outer, out var parts))
+                _inside.Add(outer, parts = []);
+
+            parts.Add(type);
         }
 
         private void FindReads(MethodCallExpression call)
@@ -124,6 +245,21 @@ internal sealed class ConstructedRowMembers : ExpressionVisitor
                 // Not translated for rows with members, in any mode, and the driver can do it for these.
                 if (FollowsSetOperation(call.Arguments[0]))
                     _takenWhole.Add(rowType);
+
+                if (call != _readByShaper)
+                {
+                    var reader = new MemberReader(this);
+                    var lambdas = call.Arguments.Where(a => a.NodeType == ExpressionType.Quote).Select(a => a.UnwrapLambdaFromQuote()).ToList();
+                    foreach (var lambda in lambdas)
+                        reader.Visit(lambda.Body);
+
+                    // The keys of a join are compared.
+                    if (call.Method.Name.EndsWith(nameof(Queryable.Join), StringComparison.Ordinal))
+                    {
+                        foreach (var key in lambdas.SkipLast(1))
+                            TakeWhole(key.Body.Type);
+                    }
+                }
             }
             else if (!PassingOperators.Contains(call.Method.Name))
             {
@@ -155,19 +291,22 @@ internal sealed class ConstructedRowMembers : ExpressionVisitor
                && (SetOperations.Contains(call.Method.Name)
                    || !RowOperators.Contains(call.Method.Name) && call.Method.Name != nameof(Queryable.GroupBy) && FollowsSetOperation(call.Arguments[0]));
 
-        // A tuple is known to hold its arguments, and a type of the core library, such as a date, is a value of its own.
+        // A type of the core library, such as a date, is a value of its own, except a tuple.
         internal static bool IsRowType(Type type, IReadOnlyModel model)
-            => type.Assembly != typeof(object).Assembly && !typeof(ITuple).IsAssignableFrom(type) && !model.FindEntityTypes(type).Any();
+            => typeof(ITuple).IsAssignableFrom(type) || type.Assembly != typeof(object).Assembly && !model.FindEntityTypes(type).Any();
 
-        // Null unless each parameter is for a member of its own.
+        // Null unless there are parameters, and each is for a member of its own.
         internal static MemberInfo[]? MatchMembers(ConstructorInfo constructor)
         {
             var parameters = constructor.GetParameters();
+            if (parameters.Length == 0)
+                return null;
+
             var members = parameters.Select(p => MatchMember(constructor.DeclaringType!, p)).OfType<MemberInfo>().Distinct().ToArray();
             return members.Length == parameters.Length ? members : null;
         }
 
-        private static MemberInfo? MatchMember(Type type, ParameterInfo parameter)
+        internal static MemberInfo? MatchMember(Type type, ParameterInfo parameter)
         {
             var matches = type.GetMembers(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
                 .Where(m => string.Equals(m.Name, parameter.Name, StringComparison.OrdinalIgnoreCase)
@@ -175,6 +314,41 @@ internal sealed class ConstructedRowMembers : ExpressionVisitor
                                 || m is FieldInfo field && field.FieldType == parameter.ParameterType))
                 .ToList();
             return matches.Count == 1 ? matches[0] : null;
+        }
+
+        // Finds the types of which a selector reads a member, and which it compares. What else it takes whole goes into its result as it is.
+        private sealed class MemberReader(RowTypeFinder finder) : ExpressionVisitor
+        {
+            protected override Expression VisitBinary(BinaryExpression node)
+            {
+                // Also with null: such a test is left of a row that can be missing (ConstructedRowNullCheckRemover), and its members would all be null then.
+                if (node.NodeType is ExpressionType.Equal or ExpressionType.NotEqual)
+                {
+                    finder.TakeWhole(node.Left.RemoveConvert().Type);
+                    finder.TakeWhole(node.Right.RemoveConvert().Type);
+                }
+
+                return base.VisitBinary(node);
+            }
+
+            protected override Expression VisitMethodCall(MethodCallExpression node)
+            {
+                if (node.Method.Name is nameof(Equals) or nameof(ReferenceEquals) or nameof(Queryable.Contains) or nameof(IComparable.CompareTo) or "Compare")
+                {
+                    foreach (var compared in node.Arguments.Prepend(node.Object).OfType<Expression>())
+                        finder.TakeWhole(compared.RemoveConvert().Type);
+                }
+
+                return base.VisitMethodCall(node);
+            }
+
+            protected override Expression VisitMember(MemberExpression node)
+            {
+                if (node.Expression is not null)
+                    finder._read.Add(node.Expression.Type);
+
+                return base.VisitMember(node);
+            }
         }
 
         // Finds the types of the values that an operator uses: of which it reads a member, and which it takes whole. Not only the row of the operator, which

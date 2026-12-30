@@ -115,7 +115,22 @@ internal static class NativeDateTimeKindReadBack
 
     /// <summary>As <see cref="FindForProjectionAlias"/>, for a value that is (or is a member of) one of the projection leaves.</summary>
     internal static DateTimeKind? FindForProjectionValue(MongoSelectDefinition select, MongoExpression value)
-        => Find(value, select, ProjectionLevel(select));
+        => Find(value, select, ProjectionLevel(select)) is { } kind && !(kind == DateTimeKind.Unspecified && IsJoinedByStoredDates(select, value)) ? kind : null;
+
+    // The rows of a Union or Concat with stored dates are all read as those are: which operand a row is from isn't known.
+    private static bool IsJoinedByStoredDates(MongoSelectDefinition select, MongoExpression value)
+        => select.SetOperations.Any(o => o.Kind is MongoSetOperationKind.Union or MongoSetOperationKind.Concat)
+           && select.Projection.FirstOrDefault(p => Holds(p.Expression, value)) is { } projection
+           && AddsStoredDates(select, projection.Alias);
+
+    private static bool AddsStoredDates(MongoSelectDefinition select, string alias)
+        => select.SetOperations.Any(o => o.Kind is MongoSetOperationKind.Union or MongoSetOperationKind.Concat
+                                         && (TryFindProjection(o.OperandSelect, alias, out var operand)
+                                             && KindShape(operand.Expression, o.OperandSelect, ProjectionLevel(o.OperandSelect)).Contains(StoredShape)
+                                             || AddsStoredDates(o.OperandSelect, alias)));
+
+    private static bool Holds(MongoExpression leaf, MongoExpression value)
+        => ReferenceEquals(leaf, value) || leaf is MongoDocumentConstructionExpression construction && construction.Members.Any(m => Holds(m.Value, value));
 
     /// <summary>As <see cref="FindForProjectionAlias"/>, for a terminal scalar aggregate's operand (a source field or an output alias of the select's own <c>$project</c>).</summary>
     internal static DateTimeKind? FindForAggregateOperand(MongoSelectDefinition select, MongoExpression operand)
@@ -138,7 +153,8 @@ internal static class NativeDateTimeKindReadBack
         {
             // A GroupBy after the set operation moved the first operand's projection.
             if (HasUnreproducibleReadBack(setOperation.OperandSelect)
-                || HasKindMismatch(select is { GroupsSetOperation: true, PriorStage: { } first } ? first : select, setOperation.OperandSelect))
+                || HasKindMismatch(
+                    select is { GroupsSetOperation: true, PriorStage: { } first } ? first : select, setOperation.OperandSelect, setOperation.Kind))
                 return true;
         }
 
@@ -147,12 +163,12 @@ internal static class NativeDateTimeKindReadBack
 
     // The combined rows are all read back through the outer select's leaf, so an operand whose same-alias DateTime leaf reads back with a
     // different kind (a Local-kind property on one side only) can't be reproduced.
-    private static bool HasKindMismatch(MongoSelectDefinition outer, MongoSelectDefinition operand)
+    private static bool HasKindMismatch(MongoSelectDefinition outer, MongoSelectDefinition operand, MongoSetOperationKind kind)
     {
         foreach (var operandProjection in operand.Projection)
         {
             if (TryFindProjection(outer, operandProjection.Alias, out var outerProjection)
-                && HasKindMismatch(outer, outerProjection.Expression, operand, operandProjection.Expression))
+                && HasKindMismatch(outer, outerProjection.Expression, operand, operandProjection.Expression, kind))
                 return true;
         }
 
@@ -163,10 +179,21 @@ internal static class NativeDateTimeKindReadBack
     // as a construction (kind-sensitive side) vs the same key read whole by class map (default-kind side) differs and declines. Only a
     // difference involving a kind-sensitive position counts.
     private static bool HasKindMismatch(
-        MongoSelectDefinition outer, MongoExpression outerValue, MongoSelectDefinition operand, MongoExpression operandValue)
+        MongoSelectDefinition outer, MongoExpression outerValue, MongoSelectDefinition operand, MongoExpression operandValue,
+        MongoSetOperationKind kind)
     {
         var outerShape = KindShape(outerValue, outer, ProjectionLevel(outer));
         var operandShape = KindShape(operandValue, operand, ProjectionLevel(operand));
+        // A clock time and a constructed date have the same kind.
+        if (outerShape.Replace(ClockTimeShape, ConstructedShape) == operandShape.Replace(ClockTimeShape, ConstructedShape))
+            return false;
+
+        // Beside a stored date, a clock time is read as one (IsJoinedByStoredDates).
+        (outerShape, operandShape) = (outerShape.Replace(ClockTimeShape, StoredShape), operandShape.Replace(ClockTimeShape, StoredShape));
+        // The result has rows of the first operand only, and the server compares what the dates show, as .NET does.
+        if (kind is MongoSetOperationKind.Except or MongoSetOperationKind.Intersect)
+            (outerShape, operandShape) = (outerShape.Replace(ConstructedShape, StoredShape), operandShape.Replace(ConstructedShape, StoredShape));
+
         return outerShape != operandShape && (IsSensitive(outerShape) || IsSensitive(operandShape));
 
         static bool IsSensitive(string shape)
@@ -177,7 +204,11 @@ internal static class NativeDateTimeKindReadBack
 
     private const string ConstructedShape = "#C";
 
-    // How a leaf's DateTime positions read back: "#L" kind-sensitive source, "#C" constructed date, "#U" any other DateTime, "#-" any other leaf (incl. a whole value
+    private const string ClockTimeShape = "#T";
+
+    private const string StoredShape = "#U";
+
+    // How a leaf's DateTime positions read back: "#L" kind-sensitive source, "#C" constructed date, "#T" clock time, "#U" any other DateTime, "#-" any other leaf (incl. a whole value
     // read by class map), "{Name:shape,...}" (name order) for a construction. A composite key with a kind-sensitive part is always a
     // construction (NativeGroupByBinder rebuilds it or HasUnreproducibleReadBack declines), so pairing it with a class-map read declines.
     private static string KindShape(MongoExpression value, MongoSelectDefinition select, Level level)
@@ -192,8 +223,8 @@ internal static class NativeDateTimeKindReadBack
             case var _ when IsDateTimeTyped(value):
                 return Find(value, select, level) switch
                 {
-                    DateTimeKind.Unspecified => ConstructedShape,
-                    null when !ReferencesKindSensitiveDate(value, select, level) => "#U",
+                    DateTimeKind.Unspecified => MongoDatePartExpression.ComputedTimeOf(value) == MongoComputedTime.ClockTime ? ClockTimeShape : ConstructedShape,
+                    null when !ReferencesKindSensitiveDate(value, select, level) => StoredShape,
                     _ => SensitiveShape
                 };
 
@@ -201,6 +232,10 @@ internal static class NativeDateTimeKindReadBack
                 return "#-";
         }
     }
+
+    /// <summary>Whether a date that <paramref name="select"/> projects comes from a kind-sensitive property, also through an earlier grouping, or was constructed.</summary>
+    internal static bool IsKindSensitiveProjection(MongoSelectDefinition select, MongoExpression value)
+        => ReferencesKindSensitiveDate(value, select, ProjectionLevel(select));
 
     /// <summary>Whether a <c>$group</c> key part carries or derives from a kind-sensitive DateTime; used at bind time to read a composite key member by member rather than through its class map.</summary>
     internal static bool IsKindSensitiveKeyPart(MongoSelectDefinition select, MongoExpression fieldRef)
@@ -283,14 +318,15 @@ internal static class NativeDateTimeKindReadBack
             _ => (null, Level.Document)
         };
 
-    // The kind of the kind-sensitive property or constructed date whose value `value` passes through unchanged; a ternary or coalesce when every branch is such a
-    // value, of one kind, or a null constant.
+    // The kind of the kind-sensitive property or clock time (`x.At.DateTime`, or a constructed date) whose value `value` passes through unchanged; a ternary or coalesce
+    // when every branch is such a value, of one kind, or a null constant.
     private static DateTimeKind? Find(MongoExpression value, MongoSelectDefinition select, Level level)
     {
         switch (value)
         {
             // Also one that was moved, which keeps the kind.
-            case var _ when MongoDatePartExpression.IsConstructedDate(value) && value is not (MongoConditionalExpression or MongoCoalesceExpression):
+            case var _ when MongoDatePartExpression.ComputedTimeOf(value) == MongoComputedTime.ClockTime
+                            || MongoDatePartExpression.IsConstructedDate(value) && value is not (MongoConditionalExpression or MongoCoalesceExpression):
                 return DateTimeKind.Unspecified;
 
             case MongoFieldExpression field:

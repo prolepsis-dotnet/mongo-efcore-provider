@@ -1862,7 +1862,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             expression = valueReceiver.RemoveConvert();
         }
 
-        if (expression is MemberExpression memberExpression)
+        if (expression is MemberExpression memberExpression && MongoProjectionBindingExpressionVisitor.IsMemberOfDocument(memberExpression))
         {
             var source = TryResolveFieldAccessSource(memberExpression.Expression);
             var property = source.EntityType?.FindProperty(memberExpression.Member);
