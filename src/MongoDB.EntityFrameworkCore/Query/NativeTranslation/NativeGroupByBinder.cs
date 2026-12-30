@@ -1427,6 +1427,8 @@ internal static partial class NativeGroupByBinder
         if (select.PriorStage != null
             || select is { SetOperation: not null, GroupsSetOperation: false }
             || select.HasClientCaseMappingProjectionLeaf
+            // The shaper makes the values that would be compared.
+            || select.HasClientConditionalProjectionLeaf
             || select.Projection.Count == 0)
             return false;
 
