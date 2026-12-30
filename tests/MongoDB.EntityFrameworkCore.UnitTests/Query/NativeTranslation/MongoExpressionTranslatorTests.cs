@@ -2106,13 +2106,13 @@ public class MongoExpressionTranslatorTests
     }
 
     [Fact]
-    public void TryTranslateValue_string_concat_with_bool_operand_translates() // accepted divergence, matches driver-LINQ — see NativeStringConcatTests
+    public void TryTranslateValue_string_concat_with_bool_operand_translates() // "True", where $toString gives "true"
     {
         var (translator, body) = BuildValueBody<Order>(o => o.Tag + o.Flag);
         Assert.True(translator.TryTranslateValue(body, out var expr));
         var concat = Assert.IsType<MongoConcatExpression>(expr);
-        var converted = Assert.IsType<MongoConvertExpression>(concat.Operands[1]);
-        Assert.Equal(typeof(string), converted.Type);
+        var text = Assert.IsType<MongoValueTextExpression>(concat.Operands[1]);
+        Assert.Equal(["True", "False"], text.Texts.Select(t => t.Text));
     }
 
     [Fact]

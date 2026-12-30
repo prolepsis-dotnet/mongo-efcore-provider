@@ -39,6 +39,9 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
 {
     private enum Kind { A, B }
 
+    [Flags]
+    private enum Marks { None = 0, Red = 1, Blue = 2 }
+
     private class Item
     {
         public ObjectId _id { get; set; }
@@ -47,6 +50,8 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         public bool Flag { get; set; }
         public Kind Kind { get; set; }
         public Kind? MaybeKind { get; set; }
+        public Kind? NoKind { get; set; }
+        public Marks Marks { get; set; }
         public Kind NamedKind { get; set; }
         public Kind RepresentedKind { get; set; }
         public char Letter { get; set; }
@@ -69,33 +74,24 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
 
     private static readonly string[] Cases =
     [
-        "bool", "enum", "nullable enum", "char", "date", "date format", "DateOnly", "TimeOnly", "nullable int",
-        "concat bool", "concat enum", "concat char", "concat date", "concat constant", "concat captured",
-        "string.Concat", "comparison", "ToUpper", "ToLower", "ToUpperInvariant", "ToLower concat"
+        "flags", "char", "date", "date format", "DateOnly", "TimeOnly", "concat flags", "concat char", "concat date", "concat captured date", "ToUpper", "ToLower", "ToUpperInvariant", "ToLower concat"
     ];
 
     private static Expression<Func<Item, string>> ValueFor(string name)
     {
-        var captured = DateTime.UtcNow.Year > 0;
+        var captured = new DateTime(2024, 3, 15, 0, 0, 0, DateTimeKind.Utc);
         return name switch
         {
-            "bool" => i => i.Flag.ToString(),
-            "enum" => i => i.Kind.ToString(),
-            "nullable enum" => i => i.MaybeKind.ToString()!,
+            "flags" => i => i.Marks.ToString(),
             "char" => i => i.Letter.ToString(),
             "date" => i => i.When.ToString(),
             "date format" => i => i.When.ToString("yyyy-MM-dd"),
             "DateOnly" => i => i.Day.ToString(),
             "TimeOnly" => i => i.Time.ToString(),
-            "nullable int" => i => i.MaybeNumber.ToString()!,
-            "concat bool" => i => i.Name + i.Flag,
-            "concat enum" => i => i.Name + i.Kind,
+            "concat flags" => i => i.Name + i.Marks,
             "concat char" => i => i.Name + i.Letter,
             "concat date" => i => i.Name + i.When,
-            "concat constant" => i => i.Name + true,
-            "concat captured" => i => i.Name + captured,
-            "string.Concat" => i => string.Concat(i.Name, "-", i.Flag.ToString()),
-            "comparison" => i => (i.Number > 0).ToString(),
+            "concat captured date" => i => i.Name + captured,
             "ToUpper" => i => i.Name.ToUpper(),
             "ToLower" => i => i.Name.ToLower(),
             "ToUpperInvariant" => i => i.Name.ToUpperInvariant(),
@@ -129,7 +125,7 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         });
         db.Add(new Item
         {
-            _id = ObjectId.GenerateNewId(), Name = "n", Flag = true, Kind = Kind.B, MaybeKind = Kind.B, NamedKind = Kind.B, RepresentedKind = Kind.A,
+            _id = ObjectId.GenerateNewId(), Name = "n", Flag = true, Kind = Kind.B, MaybeKind = Kind.B, Marks = Marks.Red | Marks.Blue, NamedKind = Kind.B, RepresentedKind = Kind.A,
             Letter = 'a', Ratio = 1.1f, When = new DateTime(2024, 3, 15, 13, 45, 0, DateTimeKind.Utc), Day = new DateOnly(2024, 3, 15),
             Time = new TimeOnly(13, 45), Number = 7, Key = new Guid("11111111-2222-3333-4444-555555555555")
         });
@@ -177,13 +173,42 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
     {
         using var db = Seed(mode, out var raw);
 
-        // In .NET this matches nothing; on the server the text is "true", so it would delete the row.
-        Assert.ThrowsAny<InvalidOperationException>(() => db.Entities.Where(i => i.Flag.ToString() != "True").ExecuteDelete());
-        Assert.ThrowsAny<InvalidOperationException>(() => db.Entities.Where(i => i.Name + i.Kind != "nB").ExecuteDelete());
+        // In .NET this matches nothing; on the server the text is "97", so it would delete the row.
+        Assert.ThrowsAny<InvalidOperationException>(() => db.Entities.Where(i => i.Letter.ToString() != "a").ExecuteDelete());
+        Assert.ThrowsAny<InvalidOperationException>(() => db.Entities.Where(i => i.Name + i.Marks != "nRed, Blue").ExecuteDelete());
         Assert.ThrowsAny<InvalidOperationException>(
-            () => db.Entities.Where(i => i.Name + i.Flag != "nTrue").OrderBy(i => i.Number).Take(1).ExecuteDelete());
+            () => db.Entities.Where(i => i.Name + i.Letter != "na").OrderBy(i => i.Number).Take(1).ExecuteDelete());
 
         Assert.Equal(1, raw.CountDocuments(FilterDefinition<BsonDocument>.Empty));
+    }
+
+    // The name of the enum instead of its number would delete the row, and a number that isn't turned into text fails the update.
+    [Theory]
+    [MemberData(nameof(NativeModes))]
+    public void A_choice_between_values_of_different_types_keeps_the_type_of_each(MongoQueryProvider mode)
+    {
+        using var db = Seed(mode, out var raw);
+        var number = 5;
+
+        Assert.Equal(0, db.Entities.Where(i => i.Name + (i.Flag ? (object)(int)i.Kind : i.Name) != "n1").ExecuteDelete());
+        Assert.Equal(0, db.Entities.Where(i => i.Name + ((object?)(int?)i.MaybeKind ?? "none") != "n1").ExecuteDelete());
+        Assert.Equal(1, SetOut(db.Entities, i => i.Name + (i.Flag ? (object)(int)i.Kind : i.Name)));
+        Assert.Equal("n1", raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Out"].AsString);
+        Assert.Equal(1, SetOut(db.Entities, i => i.Name + (i.Flag ? (object)number : "-")));
+        Assert.Equal("n5", raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Out"].AsString);
+    }
+
+    [Theory]
+    [MemberData(nameof(NativeModes))]
+    public void Delete_matches_the_text_of_a_bool_and_an_enum(MongoQueryProvider mode)
+    {
+        using var db = Seed(mode, out _);
+
+        Assert.Equal(0, db.Entities.Where(i => i.Flag.ToString() != "True").ExecuteDelete());
+        Assert.Equal(0, db.Entities.Where(i => i.Name + i.Kind != "nB").ExecuteDelete());
+        Assert.Equal(0, db.Entities.Where(i => i.NoKind.ToString() != "").ExecuteDelete());
+        Assert.Equal(0, db.Entities.Where(i => i.Name + i.Flag != "nTrue").OrderBy(i => i.Number).Take(1).ExecuteDelete());
+        Assert.Equal(1, db.Entities.Where(i => i.Flag.ToString() == "True" && i.Kind.ToString().StartsWith("B")).ExecuteDelete());
     }
 
     [Theory]
@@ -206,6 +231,18 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         Check(i => i.Name + i.Ratio, "n1.100000023841858");
         Check(i => i.Name + 'z', "nz");
         Check(i => i.Name + flag.ToString(), "nTrue");
+        Check(i => i.Flag.ToString(), "True");
+        Check(i => i.Kind.ToString(), "B");
+        Check(i => i.MaybeKind.ToString()!, "B");
+        Check(i => i.NoKind.ToString()!, "");
+        Check(i => i.MaybeNumber.ToString()!, "");
+        Check(i => i.Name + i.Flag, "nTrue");
+        Check(i => i.Name + i.Kind, "nB");
+        Check(i => i.Name + i.NoKind, "n");
+        Check(i => i.Name + true, "nTrue");
+        Check(i => i.Name + flag, "nTrue");
+        Check(i => string.Concat(i.Name, "-", i.Flag.ToString()), "n-True");
+        Check(i => (i.Number > 0).ToString(), "True");
     }
 
     [Theory]
