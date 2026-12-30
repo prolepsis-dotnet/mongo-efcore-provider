@@ -191,6 +191,9 @@ public class NestedObjectAfterDistinctTests(TemporaryDatabaseFixture database) :
         ["Named_distinct_rows"] = q => q.Select(d => new { Address = new Place { City = d.Name, Zip = d.Number + 1 } }).Distinct(),
         ["Deep_named_rows"] = q => q.Select(d => new { P = new { Address = new Place { City = d.Name, Zip = d.Number + 1 }, N = d.Number + 2 } }),
         ["Deep_named_distinct_rows"] = q => q.Select(d => new { P = new { Address = new Place { City = d.Name, Zip = d.Number + 1 }, N = d.Number + 2 } }).Distinct(),
+        ["Value_named_as_owned_null"] = q => q.Select(d => new { A = d.Number, Address = d.Rank }).Distinct().Where(r => r.Address == null),
+        ["Value_named_as_owned_not_null"] = q => q.Select(d => new { A = d.Number, Address = d.Rank }).Distinct().Where(r => r.Address != null),
+        ["Value_named_as_owned_order"] = q => q.Select(d => new { A = d.Number, Address = d.Rank }).Distinct().OrderByDescending(r => r.Address).Take(1),
         ["Cond_number_distinct"] = q => q.GroupBy(d => d.Id).Select(g => new { K = g.Count() > 1 ? g.Key : 0 }).Distinct()
     };
 
