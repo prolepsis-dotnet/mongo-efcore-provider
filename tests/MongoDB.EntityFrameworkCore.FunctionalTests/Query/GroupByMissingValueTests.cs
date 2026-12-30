@@ -45,6 +45,8 @@ public class GroupByMissingValueTests(GroupByMissingValueTests.Fixture fixture) 
         ["Enum"] = q => q.GroupBy(o => new { o.Info!.Size, o.Kind }).Select(g => new { g.Key.Size, N = g.Count() }),
         ["Enum_stored_as_text"] = q => q.GroupBy(o => new { o.Info!.Named, o.Kind }).Select(g => new { g.Key.Named, N = g.Count() }),
         ["Int_stored_as_text"] = q => q.GroupBy(o => new { o.Info!.Text, o.Kind }).Select(g => new { g.Key.Text, N = g.Count() }),
+        ["Enum_stored_as_text_as_the_key"] = q => q.GroupBy(o => o.Info!.Named).Select(g => new { g.Key, N = g.Count() }),
+        ["Int_as_the_key"] = q => q.GroupBy(o => o.Info!.W).Select(g => new { g.Key, N = g.Count() }),
         ["Enum_stored_as_text_alone"] = q => q.GroupBy(o => new { o.Info!.Named }).Select(g => new { g.Key.Named, N = g.Count() }),
         ["Enum_stored_as_text_in_an_object_of_the_result"] = q => q.GroupBy(o => new { o.Info!.Named, o.Kind }).Select(g => new { P = new { g.Key.Named }, N = g.Count() }),
         ["Whole_key_with_an_enum_stored_as_text"] = q => q.GroupBy(o => new { o.Info!.Named, o.Info.W, o.Kind }).Select(g => new { g.Key, N = g.Count() }),
@@ -78,6 +80,19 @@ public class GroupByMissingValueTests(GroupByMissingValueTests.Fixture fixture) 
         using var db = fixture.Create();
 
         Assert.Equal(Text(Queries[name](Fixture.InMemory.AsQueryable())), Text(Queries[name](db.Orders.AsNoTracking())));
+    }
+
+    /// <summary>A row without an object of a joined entity has no value for a member of that object, and reading it throws, as in .NET.</summary>
+    [Fact]
+    public void Throws_for_a_value_that_an_object_of_a_joined_entity_does_not_have()
+    {
+        using var db = fixture.Create();
+        var rows = db.Orders.Join(db.Orders, a => a.Id, b => b.Id, (a, b) => new { a, b });
+
+        Assert.Throws<InvalidOperationException>(
+            () => rows.GroupBy(r => new { r.b.Info!.W, r.a.Kind }).Select(g => new { g.Key.W, N = g.Count() }).ToList());
+        Assert.Throws<InvalidOperationException>(
+            () => rows.GroupBy(r => new { r.b.Info!.Named, r.a.Kind }).Select(g => new { g.Key.Named, N = g.Count() }).ToList());
     }
 
     private static string Text(IEnumerable<object?> rows)

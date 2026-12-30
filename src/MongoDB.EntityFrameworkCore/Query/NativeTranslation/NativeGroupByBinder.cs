@@ -346,7 +346,7 @@ internal static partial class NativeGroupByBinder
         if (source is not NewExpression { Members: null }
             && members.All(m => FindKeyPart(path + "." + m.MemberName, scope) is { } part
                                 && !NativeDateTimeKindReadBack.IsKindSensitiveKeyPart(select, part.FieldRef)
-                                && !select.MayLackKeyPart(part)
+                                && !MayLackValue(part)
                                 && (ValuePropertyOf(part.FieldRef, part.FieldRef.Type) is not { } property
                                     || StoredSerialization.HasDefaultKeySerialization(property)))
             && Serializers.BsonSerializerFactory.ReadsMembersFromElementsOfTheirOwnNames(source.Type, members.Select(m => m.MemberName)))

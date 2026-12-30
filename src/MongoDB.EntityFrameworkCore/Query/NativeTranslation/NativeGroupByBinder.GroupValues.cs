@@ -146,6 +146,20 @@ internal static partial class NativeGroupByBinder
         }
     }
 
+    /// <summary>
+    /// Whether some groups may have no value at <paramref name="path"/>, a non-nullable part of the key: it is in an object that a document may not have
+    /// (<c>o.Address.Number</c>). It is null if it is the whole <c>_id</c>, and missing from a composite one. It reads as the default of its type, unlike that of a
+    /// joined entity (<see cref="MongoGroupingKeyPart.ThrowsOnNull"/>).
+    /// </summary>
+    internal static bool MayLackKeyPart(MongoSelectDefinition select, string path)
+        => select.Grouping?.Key.FirstOrDefault(p => path == (p.Name is null ? GroupIdFieldName : GroupIdFieldName + "." + p.Name)) is { } part
+           && MayLackValue(part);
+
+    private static bool MayLackValue(MongoGroupingKeyPart part)
+        => part is { ThrowsOnNull: false, FieldRef: MongoFieldExpression { NullSafe: false } field }
+           && !field.Property.IsNullable
+           && IsOptional(field.Property.DeclaringType);
+
     // Whether an object, or one that it is stored in, may be missing.
     private static bool IsOptional(ITypeBase type)
         => IsOptionalInItsOwner(type)

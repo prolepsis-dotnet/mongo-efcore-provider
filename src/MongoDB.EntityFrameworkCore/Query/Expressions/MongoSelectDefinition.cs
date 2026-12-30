@@ -1341,21 +1341,6 @@ internal sealed class MongoSelectDefinition
            && PresentUnwoundDocuments.Any(
                document => path == document + "." + NativeTranslation.MongoExpressionTranslator.GetPropertyFieldPath(property));
 
-    /// <summary>
-    /// Whether some groups have no value at <paramref name="path"/>, a non-nullable part of the key (<c>_id.W</c>), or null if it is the only one: it is in an
-    /// object, owned or joined, that a document may not have (<c>o.Address.Number</c>).
-    /// </summary>
-    internal bool MayLackKeyPart(string path)
-        => Grouping?.Key.FirstOrDefault(part => path == (part.Name is null ? "_id" : "_id." + part.Name)) is { } keyPart && MayLackKeyPart(keyPart);
-
-    /// <inheritdoc cref="MayLackKeyPart(string)"/>
-    internal bool MayLackKeyPart(MongoGroupingKeyPart part)
-        => part.FieldRef is MongoFieldExpression { NullSafe: false } field
-           && !field.Property.IsNullable
-           && !field.Property.IsPrimaryKey()
-           && field.ElementName.Contains('.')
-           && !IsPropertyOfUnwoundDocument(field.Property, field.ElementName);
-
     /// <summary>Exactly one reference unwind is the only terminal: the carve-out <c>TranslateSelectMany</c> checks before its <see cref="HasTerminalOperator"/> guard, letting a second SelectMany try nested-reference recognition.</summary>
     internal bool IsSingleReferenceUnwindTerminalOnly
         => IsUnwindTerminalOnly && Projection.Count == 0 && Cardinality == null

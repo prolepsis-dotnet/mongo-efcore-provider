@@ -1182,7 +1182,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                 => BsonBinding.CreateGetPropertyValueAtPath(
                     _elementDocument ?? DocParameter, [..path, memberName], property, memberType,
                     _elementDocument is null
-                    && (ReadsNullOfAnOperand(string.Join(".", [..path, memberName]), memberType) || _queryExpression.Select.MayLackKeyPart(element.Path))),
+                    && (ReadsNullOfAnOperand(string.Join(".", [..path, memberName]), memberType) || NativeGroupByBinder.MayLackKeyPart(_queryExpression.Select, element.Path))),
             _ => ReadDocumentConstructionMemberGeneric(construction, path, memberName, value.Type)
         };
 
@@ -1466,7 +1466,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                 // A group has null for the rows without the document that the property is in, also if the property is required there.
                 read = BsonBinding.CreateGetScalarProjectionValueExpression(
                         DocParameter, alias, property, type,
-                        type.IsNullableType() || ReadsNullOfAnOperand(alias, type) || _queryExpression.Select.MayLackKeyPart(value.Path))
+                        type.IsNullableType() || ReadsNullOfAnOperand(alias, type) || NativeGroupByBinder.MayLackKeyPart(_queryExpression.Select, value.Path))
                     .ConvertIfRequired(type);
                 return true;
             }
