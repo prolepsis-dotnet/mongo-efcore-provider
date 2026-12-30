@@ -335,11 +335,23 @@ public class ContainsAfterJoinTests(ContainsAfterJoinTests.Fixture fixture) : IC
             .. Values("member of it", s => s.Customers.Where(c => c.Sponsor != null && c.Sponsor.Rank == 1).Select(c => c.Orders.Count), 0, 1, 2),
             .. Values("sorted by it", s => s.Customers.Where(c => c.Sponsor != null).OrderBy(c => c.Sponsor!.Name).ThenBy(c => c.Id).Select(c => c.Orders.Count), 0, 1, 2),
             .. Values("quotient", s => s.Customers.Where(c => c.Orders.Count > 0).Where(c => c.Sponsor != null).Select(c => c.Rank * 4 / c.Orders.Count), 8, 4, 12),
+            .. Values("then filtered by the count", s => s.Customers.Where(c => c.Sponsor != null).Where(c => c.Orders.Count > 0).Select(c => c.Rank * 4 / c.Orders.Count), 8, 4, 0),
+            .. Values("then OfType, filtered by the count", s => s.Customers.Where(c => c.Sponsor == null || c.Sponsor.Rank == 3).OfType<Boss>().Where(c => c.Orders.Count > 0)
+                .Select(c => c.Rank / c.Orders.Count), 3, 1, 2),
             .. Values("then OfType", s => s.Customers.Where(c => c.Sponsor == null || c.Sponsor.Rank == 1).OfType<Boss>().Select(c => c.Orders.Count + 1), 2, 1),
             .. Values("then OfType, member of the type", s => s.Customers.Where(c => c.Sponsor == null || c.Sponsor.Rank == 1).OfType<Boss>().Select(c => c.Orders.Count + c.Grade), 6, 7, 1),
             .. Values("then OfType and a filter", s => s.Customers.Where(c => c.Sponsor == null || c.Sponsor.Rank == 3).OfType<Boss>().Where(c => c.Grade > 5).Select(c => c.Orders.Count + c.Grade), 6, 7),
             .. Values("OfType, then filtered", s => s.Customers.OfType<Boss>().Where(c => c.Sponsor != null && c.Sponsor.Name == "Ann").Select(c => c.Orders.Count + c.Grade), 6, 7)
         ]);
+
+    // Ahead of the filter by the reference, the server would divide by the rank of a customer that the filter leaves out.
+    [Fact]
+    public void Finds_a_value_behind_a_filter_that_can_fail_before_the_one_by_a_reference()
+        => Check(
+        [
+            ("found", s => s.Customers.Where(c => c.Sponsor != null && c.Rank > 0).OfType<Boss>().Where(c => 6 / c.Rank > c.Orders.Count).Select(c => c.Orders.Count + 1).Contains(2), true),
+            ("not found", s => s.Customers.Where(c => c.Sponsor != null && c.Rank > 0).OfType<Boss>().Where(c => 6 / c.Rank > c.Orders.Count).Select(c => c.Orders.Count + 1).Contains(1), false)
+        ], MongoQueryProvider.Native);
 
     // The default mode misses the values that are there.
     [Fact]

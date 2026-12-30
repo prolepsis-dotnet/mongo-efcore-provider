@@ -130,7 +130,8 @@ internal static class ContainsOverComputedValueRewriter
     /// </summary>
     /// <remarks>
     /// A list can't be looked up in a condition after a reference was. So if the rows are filtered or sorted by a reference, the condition goes ahead of that,
-    /// and an <c>OfType</c> ahead of the condition. The order of the rows makes no difference, unless they are paged.
+    /// with the other filters that read a list, and an <c>OfType</c> ahead of them. Only if none of them can fail for a row that is left out otherwise. The
+    /// order of the rows makes no difference, unless they are paged.
     /// </remarks>
     private static Expression? TryFilter(Expression rows, LambdaExpression condition, IModel model)
     {
@@ -153,13 +154,14 @@ internal static class ContainsOverComputedValueRewriter
         if (later.Any(call => call.Method.Name == nameof(Queryable.OfType)))
             source = Expression.Call(QueryableMethods.OfType.MakeGenericMethod(type), source);
 
-        source = Where(source, Expression.Quote(condition));
+        List<Expression> filters = [];
+        List<Expression> listFilters = [Expression.Quote(condition)];
         foreach (var call in later.AsEnumerable().Reverse())
         {
             switch (call.Method.Name)
             {
                 case nameof(Queryable.Where) when OfTypeBeforeJoinRewriter.TryNarrowLambda(call.Arguments[1], type) is { } filter:
-                    source = Where(source, filter);
+                    (ListReadFinder.In(filter, model) && !OfTypeBeforeJoinRewriter.JoinFinder.HasJoin(filter, model) ? listFilters : filters).Add(filter);
                     break;
                 // The last one has the type of the rows. One before it can be for a type that has fewer rows.
                 case nameof(Queryable.OfType) when call.Type.GetGenericArguments()[0].IsAssignableFrom(type):
@@ -173,7 +175,7 @@ internal static class ContainsOverComputedValueRewriter
             }
         }
 
-        return source;
+        return listFilters.Any(FailureFinder.In) ? null : listFilters.Concat(filters).Aggregate(source, Where);
 
         Expression Where(Expression filtered, Expression predicate)
             => Expression.Call(QueryableMethods.Where.MakeGenericMethod(type), filtered, predicate);
@@ -185,6 +187,54 @@ internal static class ContainsOverComputedValueRewriter
                    || call.Arguments.Count == 2
                    && call.Method.Name is nameof(Queryable.OrderBy) or nameof(Queryable.OrderByDescending) or nameof(Queryable.ThenBy)
                        or nameof(Queryable.ThenByDescending));
+    }
+
+    // Whether the server can fail on an expression, depending on the row. A division that DivisionGuard has let through is in a condition that rules out zero.
+    private sealed class FailureFinder : ExpressionVisitor
+    {
+        private static readonly HashSet<string> StringMethods =
+        [
+            nameof(string.Concat), nameof(string.Contains), nameof(string.StartsWith), nameof(string.EndsWith), nameof(string.ToUpper), nameof(string.ToLower),
+            nameof(string.Trim), nameof(string.IsNullOrEmpty), nameof(string.Equals)
+        ];
+
+        private bool _found;
+
+        public static bool In(Expression expression)
+        {
+            var finder = new FailureFinder();
+            finder.Visit(expression);
+            return finder._found;
+        }
+
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+        {
+            var type = node.Method.DeclaringType;
+            _found |= type != typeof(Enumerable) && type != typeof(Queryable) && !node.Method.IsEFPropertyMethod()
+                      && !(type == typeof(string) && StringMethods.Contains(node.Method.Name));
+            return base.VisitMethodCall(node);
+        }
+
+        protected override Expression VisitUnary(UnaryExpression node)
+        {
+            // A number that is converted to a type that it may not fit.
+            _found |= node.NodeType is ExpressionType.Convert or ExpressionType.ConvertChecked && node.Type.UnwrapNullableType().IsPrimitive
+                      && node.Operand.Type.UnwrapNullableType() is var from && !from.IsEnum && from != node.Type.UnwrapNullableType()
+                      && !MongoExpressionTranslator.IsWideningNumericConvert(from, node.Type.UnwrapNullableType());
+            return base.VisitUnary(node);
+        }
+
+        protected override Expression VisitConditional(ConditionalExpression node)
+            => node.IfTrue is BinaryExpression { NodeType: ExpressionType.Divide or ExpressionType.Modulo } quotient
+               && node.Test is BinaryExpression test && DivisionGuard.IsTested(quotient.Right, test)
+                ? node.Update(Visit(node.Test), quotient.Update(Visit(quotient.Left), null, Visit(quotient.Right)), Visit(node.IfFalse))
+                : base.VisitConditional(node);
+
+        protected override Expression VisitBinary(BinaryExpression node)
+        {
+            _found |= node.NodeType is ExpressionType.Divide or ExpressionType.Modulo && !DivisionGuard.IsNeverZero(node.Right);
+            return base.VisitBinary(node);
+        }
     }
 
     // `==` means the same as Contains for these.
@@ -459,6 +509,13 @@ internal static class ContainsOverComputedValueRewriter
             return !guard._canDivideByZero;
         }
 
+        public static bool IsNeverZero(Expression divisor)
+            => RuntimeClock.IsClosed(divisor) || IsPositive(divisor);
+
+        // Whether the divisor is not zero if the test holds.
+        public static bool IsTested(Expression divisor, BinaryExpression test)
+            => RulesOutZero(test, true, WithoutWidening(divisor));
+
         protected override Expression VisitConditional(ConditionalExpression node)
         {
             var test = Visit(node.Test);
@@ -478,7 +535,7 @@ internal static class ContainsOverComputedValueRewriter
                 return visited;
 
             var divisor = WithoutWidening(origin.InOrigin(node.Right));
-            if (RuntimeClock.IsClosed(divisor) || IsPositive(divisor) || _conditions.Any(c => RulesOutZero(c.Condition, c.Holds, divisor)))
+            if (IsNeverZero(divisor) || _conditions.Any(c => RulesOutZero(c.Condition, c.Holds, divisor)))
                 return visited;
 
             if (origin.Filters.Any(filter => RulesOutZero(filter, true, divisor)))
