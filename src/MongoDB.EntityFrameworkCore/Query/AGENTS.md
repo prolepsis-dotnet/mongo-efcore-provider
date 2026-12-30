@@ -1276,6 +1276,10 @@ Shapers and projections:
     `IsServerOrdered`: a `Guid`, `TimeSpan` or `DateTimeOffset` does not sort as in .NET.
   - **A `DateTimeOffset` in an array is compared by its instant** (`MongoInstantExpression`, #324), like a property. The range over the elements goes in an `$elemMatch`
     of its own (`NarrowByInstantRange`), because only that can use an index; it always matches at least what the exact test does, so both can be negated.
+    As a key (`InstantKeys`) the server compares the instant, and the first stored value goes on: `MongoGroupKeyValuesStage` puts it back into the `_id` of a `$group`, so
+    nothing that reads a key has to know; the set operations keep the first row, and a `$lookup` tests the range of the millisecond, which can use an index, before the exact instant (`ComparesInstants`; not for an `Include`, because
+    EF Core compares the offsets of keys when it connects entities). A value that isn't stored as the document counts as it is stored (`RenderInstantKeyAt`): old data, or a converted property whose
+    converter isn't known after an earlier stage.
     Sorting, `Max` and `Min` stay by the stored value, wrong only within a millisecond: an exact order can't use an index (the owner's decision, in `BREAKING-CHANGES.md`).
   - **Owned types are value objects wherever they can be, like complex types** (owner's rule, #407): `Distinct` and the set operators compare contents, also
     where LINQ to objects compares instances or a relational provider includes the key. A synthesized key never counts; a key property the user declared

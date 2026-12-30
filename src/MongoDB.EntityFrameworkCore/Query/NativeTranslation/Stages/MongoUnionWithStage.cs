@@ -15,6 +15,8 @@
 
 using System.Collections.Generic;
 
+using MongoDB.EntityFrameworkCore.Query.Expressions;
+
 namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation.Stages;
 
 /// <summary>
@@ -24,14 +26,19 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation.Stages;
 /// </summary>
 internal sealed class MongoUnionWithStage : MongoPipelineStage
 {
-    public MongoUnionWithStage(IReadOnlyList<MongoPipelineStage> operandStages, string operandCollectionName, bool dedup)
+    public MongoUnionWithStage(IReadOnlyList<MongoPipelineStage> operandStages, string operandCollectionName, bool dedup,
+        IReadOnlyList<MongoProjection>? by = null)
     {
         OperandStages = operandStages;
         OperandCollectionName = operandCollectionName;
         Dedup = dedup;
+        By = by;
     }
 
     public IReadOnlyList<MongoPipelineStage> OperandStages { get; }
     public string OperandCollectionName { get; }
     public bool Dedup { get; }
+
+    /// <summary>The values that make two rows equal, if that isn't the whole document; as in <see cref="MongoGroupByRootStage"/>.</summary>
+    public IReadOnlyList<MongoProjection>? By { get; }
 }
