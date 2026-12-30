@@ -431,6 +431,10 @@ internal static partial class NativeGroupByBinder
         throwsOnNull = false;
         value = GroupNullableValueRewriter.Rewrite(value);
 
+        // The reader would be asked for an int where a double is.
+        if (isResultMember && IsTruncated(value))
+            return TryTranslateGroupComputation(mongoQ, value, scope, accumulators, nextOutputField, out result, out throwsOnNull);
+
         if (TryResolveKeyAccess(MongoExpressionTranslator.Unwrap(value), scope, out var keyPath, out var keySource))
         {
             // An object of the key has the form in which it is compared, from which none is made.

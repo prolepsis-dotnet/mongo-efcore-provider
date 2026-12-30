@@ -381,6 +381,21 @@ internal static partial class NativeGroupByBinder
             => node;
     }
 
+    // Whether a cast makes a whole number of one with a fraction: `(int)g.Average(o => o.Number)`.
+    private static bool IsTruncated(Expression value)
+    {
+        while (value is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Operand: var operand })
+        {
+            if (Type.GetTypeCode(value.Type.UnwrapNullableType()) is >= TypeCode.SByte and <= TypeCode.UInt64
+                && Type.GetTypeCode(operand.Type.UnwrapNullableType()) is TypeCode.Double or TypeCode.Single or TypeCode.Decimal)
+                return true;
+
+            value = operand;
+        }
+
+        return false;
+    }
+
     /// <summary>
     /// Whether a member of the result is a value that is made from the value of a nullable key or aggregate (<c>(int)g.Key + 1</c>), and so can only be null for a
     /// group where that throws.
