@@ -159,6 +159,7 @@ public class SetOperationStoredNumberTests(SetOperationStoredNumberTests.Fixture
         Add("a cast to nullable in a row", x => new { x.Name, V = (int?)x.AsDouble }, x => new { x.Name, V = x.Optional });
         Add("both stored as Double, a cast to nullable, nullable", x => (int?)x.AsDouble, x => x.OptionalAsDouble);
         Add("both stored as Double, a cast to nullable in a row", x => new { x.Name, V = (int?)x.AsDouble }, x => new { x.Name, V = x.OptionalAsDouble });
+        Add("a widening cast in a row", x => new { x.Name, V = (long)x.AsDouble }, x => new { x.Name, V = x.Big });
         Add("nested nullables", x => new { x.Name, N = new { V = x.Optional } }, x => new { x.Name, N = new { V = x.OptionalAsLong } });
         Add("a constant", x => x.AsDouble, x => 4);
         Add("a computed number", x => x.AsLong, x => x.Plain + 1);
