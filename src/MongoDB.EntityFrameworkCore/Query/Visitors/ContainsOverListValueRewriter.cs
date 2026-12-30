@@ -87,6 +87,10 @@ internal static class ContainsOverListValueRewriter
                     or nameof(Queryable.ThenByDescending) or nameof(Queryable.Skip) or nameof(Queryable.Take):
                     break;
 
+                // A list can't be looked up after a join, in a condition or in a projection.
+                case nameof(Queryable.Join) or "LeftJoin" or "RightJoin":
+                    return false;
+
                 default:
                     return ListReadFinder.In(value, model) && CanBeCondition.Check(value);
             }
