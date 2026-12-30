@@ -302,6 +302,31 @@ The query asks for a value that cannot be null, and some rows have none.
 
 To skip those rows, filter them out (`Where(o => o.Shipped != null)`) or select a nullable value: `Max(o => (DateTime?)o.Shipped!.Value.Date)`.
 
+### `Max` and `Min` over no rows are null for text and other types that can be null
+
+#### Old behavior
+
+```csharp
+db.Orders.Where(o => o.Id < 0).Max(o => o.Name);          // string
+db.Orders.Where(o => o.Id < 0).Min(o => o.Discount);      // int?
+```
+
+Both threw `InvalidOperationException` ("Sequence contains no elements").
+
+#### New behavior
+
+Both return `null`. So does a query over rows that all have `null` there. `Max` and `Min` of a type that can't be null, such as `int`, still throw.
+
+This applies when the provider translates the query itself, as it does by default. With `MongoQueryProvider.DriverLinq`, the query still throws.
+
+#### Why
+
+It is what the same query does over objects, and in EF Core's relational providers.
+
+#### Mitigations
+
+To tell that there were no rows, use `Any`, or check the result for `null`.
+
 ### A count compared with `null` is false
 
 This applies to the native query provider, which is the default.
