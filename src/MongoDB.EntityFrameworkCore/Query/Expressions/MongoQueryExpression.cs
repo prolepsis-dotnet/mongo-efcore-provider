@@ -85,12 +85,18 @@ internal sealed partial class MongoQueryExpression : Expression
         => _projection.Clear();
 
     /// <summary>Adds <paramref name="expression"/> to the read-side projection, or returns the index of an equal one already there.</summary>
+    /// <remarks>
+    /// Only an entity, or an array that is read by its path (<see cref="IAccessExpression"/>), is reused under another alias. A value is read from the element
+    /// of its own name: in <c>new { K = g.Key, N = g.Key }</c> both are one expression, but the rows of another operand of a set operation are read here too,
+    /// and have two values. Without an <paramref name="alias"/>, any equal projection is reused.
+    /// </remarks>
     /// <param name="expression">The projected expression.</param>
     /// <param name="alias">The alias to read it under.</param>
     /// <param name="reuseUnderOtherAlias"><see langword="false"/> reuses an equal projection only when it has the same alias. Two entity
     /// leaves of one query (<c>new { r.Address, r }</c>) project equal expressions, but each is read from its own staged element.</param>
     public int AddToProjection(Expression expression, string? alias = null, bool reuseUnderOtherAlias = true)
     {
+        reuseUnderOtherAlias &= alias is null || expression is IAccessExpression;
         var existingIndex = _projection.FindIndex(pe => pe.Expression.Equals(expression)
                                                        && (reuseUnderOtherAlias || string.Equals(pe.Alias, alias, StringComparison.Ordinal)));
         if (existingIndex != -1)
