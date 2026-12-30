@@ -939,7 +939,7 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
     }
 
     [Fact]
-    public void Refuses_a_group_that_would_read_a_missing_document_or_compare_a_whole_one()
+    public void Refuses_a_group_that_would_read_a_missing_document()
     {
         using var db = CreateContext();
         var joined =
@@ -959,10 +959,6 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
 
         Assert.ThrowsAny<Exception>(
             () => joined.GroupBy(r => r.o.Name).Select(g => new { g.Key, N = g.Select(r => r.p.Rank).Distinct().Count() }).ToList());
-
-        // Whole owned objects are not compared (#280).
-        Assert.ThrowsAny<Exception>(
-            () => db.Owners.SelectMany(o => o.Items).GroupBy(i => i.Size).Select(g => new { g.Key.Width, N = g.Count() }).ToList());
     }
 
     // The rows of a group are an array by then. A value of the row would be read from the group, and not from its element of that array (#280).

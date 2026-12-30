@@ -51,9 +51,19 @@ internal static partial class NativeGroupByBinder
         LambdaExpression KeySelector,
         MongoGroupElementTranslator Translator)
     {
+        // The paths of the objects in the key that are known not to be null where something is bound: after `Where(g => g.Key != null)`, or in a branch of `g.Key == null ? .. : ..`.
+        public IReadOnlyList<string> PresentObjects { get; init; } = [];
+
         // A named (anonymous-type/DTO) key, even with one part; a scalar key has one unnamed part, a zero-part (new {}) key is neither. Not MongoGrouping.IsCompositeKey, which differs on zero parts.
         public bool IsComposite
             => KeyParts.Count != 0 && (KeyParts.Count > 1 || KeyParts[0].Name != null);
+
+        // Adds the objects that aren't null if `test`, a condition on the group `groupingParameter`, is `value`.
+        public GroupBindingScope WithPresentObjects(Expression test, bool value, ParameterExpression groupingParameter)
+        {
+            var present = FindPresentObjects(test, value, this with { GroupingParameter = groupingParameter }).ToList();
+            return present.Count == 0 ? this : this with { PresentObjects = [..PresentObjects, ..present] };
+        }
     }
 
     private static GroupBindingScope? TryCreateScope(MongoQueryExpression mongoQ, ParameterExpression groupingParameter)
@@ -95,6 +105,8 @@ internal static partial class NativeGroupByBinder
 
         select.PendingGroupKey = parts;
         select.PendingGroupKeySelector = keySelector;
+        // The driver would compare the stored documents of the objects.
+        select.HasDistinctOfOwnedValues |= parts.Exists(part => IsKeyObject(part, out _));
         return true;
     }
 
@@ -103,6 +115,17 @@ internal static partial class NativeGroupByBinder
     {
         if (IsKeyConstruction(node, out var members))
             return members.All(m => TryBindKeyParts(m.Value, name is null ? m.MemberName : name + "." + m.MemberName, translator, parts));
+
+        if (translator.TryTranslateObject(node, out var keyObject))
+        {
+            // A row of another type has no object, nor has one without the object, or the document, that it is in.
+            parts.Add(
+                new MongoGroupingKeyPart(
+                    name, keyObject,
+                    ThrowsOnNull: DowncastMemberFinder.Contains(node) || translator.ReadsThroughOptionalObject(node)
+                                  || translator.MayReadAnUnmatchedJoinSide(node)));
+            return true;
+        }
 
         if (!TryBindKeyPartValue(node, translator, out var value, out var throwsOnNull))
             return false;
@@ -233,6 +256,10 @@ internal static partial class NativeGroupByBinder
             select.MarkNotNativelyRepresentable(
                     "An operator applied to the groups after the GroupBy projection can't be translated.");
         }
+
+        // A filter applies to all that is read of the groups.
+        foreach (var filter in select.PendingGroupOps.OfType<PendingGroupFilter>())
+            scope = scope.WithPresentObjects(filter.Predicate.Body, true, filter.Predicate.Parameters[0]);
 
         // Each result member maps to a top-level output alias (key members read "_id" / "_id.<Name>", accumulators their own field), emitted as a trailing $project after $group so the shaper never reads a nested _id.
         var accumulators = new List<MongoGroupAccumulator>();
@@ -406,6 +433,10 @@ internal static partial class NativeGroupByBinder
 
         if (TryResolveKeyAccess(MongoExpressionTranslator.Unwrap(value), scope, out var keyPath, out var keySource))
         {
+            // An object of the key has the form in which it is compared, from which none is made.
+            if (HoldsKeyObject(keyPath, scope))
+                return false;
+
             // Only a read of the throwing part itself can throw; a construction's members can't.
             if (IsKeyConstruction(keySource, out _))
             {
@@ -414,7 +445,7 @@ internal static partial class NativeGroupByBinder
             }
             else
             {
-                throwsOnNull = FindKeyPart(keyPath, scope) is { ThrowsOnNull: true };
+                throwsOnNull = FindKeyPart(keyPath, scope) is { ThrowsOnNull: true } || ReadsValueOfOptionalKeyObject(keyPath, keySource.Type, scope);
             }
 
             result = ReadKeyMember(mongoQ.Select, keyPath, keySource, scope);
