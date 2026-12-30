@@ -169,6 +169,36 @@ public class NativeValueTextTests(TemporaryDatabaseFixture database) : IClassFix
         void Where(Expression<Func<Row, bool>> predicate) => AssertSameRows(collection, mode, predicate);
     }
 
+    // Each branch has a type of its own: a cast to a number gives the number, although the server reads the same field for both.
+    [Theory]
+    [MemberData(nameof(Modes))]
+    public void A_choice_between_values_of_different_types(MongoQueryProvider mode)
+    {
+        var collection = Seed();
+        var number = 5;
+        var date = new DateTime(2024, 3, 15, 0, 0, 0, DateTimeKind.Utc);
+        var values = new object[] { Level.High, 7 };
+
+        Where(r => r.S + (r.Flag ? (object)(int)r.Level : r.S) == "a1");
+        Where(r => r.S + (r.Flag ? (object)((int)r.Level + 1) : r.S) == "a2");
+        Where(r => r.S + (r.Flag ? (object)(r.Id > 2 ? 9 : (int)r.Level) : r.S) == "a1");
+        Where(r => r.S + ((object?)(int?)r.MaybeLevel ?? "none") == "a1");
+        Where(r => r.S + ((object?)(int?)r.MaybeLevel ?? "none") == "anone");
+        Where(r => r.S + (r.Flag ? (object)r.Level : (int)r.Level) == "a0");
+        Where(r => r.S + (r.Flag ? (object)number : r.Level) == "a5");
+        Where(r => r.S + ((object?)r.MaybeNumber ?? number) == "a5");
+        Where(r => r.S + (r.Flag ? (object)5 : 'c') == "ac");
+        Where(r => r.S + (r.Flag ? values[0] : values[1]) == "aHigh");
+        Where(r => r.S + (r.Flag ? values[0] : values[1]) == "a7");
+        AssertSame(collection, mode, q => q.OrderBy(r => r.Id).Select(r => r.S + (r.Flag ? (object)(int)r.Level : r.Level)).ToList());
+
+        // A date is written in the server's format.
+        using var db = Create(collection, mode);
+        Assert.Equal([1], db.Entities.Where(r => r.S + (r.Flag ? (object)date : r.S) == "a2024-03-15T00:00:00.000Z").Select(r => r.Id).ToList());
+
+        void Where(Expression<Func<Row, bool>> predicate) => AssertSameRows(collection, mode, predicate);
+    }
+
     [Theory]
     [MemberData(nameof(Modes))]
     public void Sorting_grouping_and_set_operations(MongoQueryProvider mode)
@@ -216,12 +246,74 @@ public class NativeValueTextTests(TemporaryDatabaseFixture database) : IClassFix
         Refused(r => r.S + r.Marks == "aRed");
         Refused(r => r.Marks.ToString().Contains("Red"));
         Refused(r => r.S + r.Unsigned == "aOne");
+        // The driver would write the number of either character.
+        Refused(r => r.S + (r.Flag ? r.Letter : 'q') == "aq");
+        Refused(r => (r.Flag ? r.Letter : 'q').ToString() != "q");
+        Assert.ThrowsAny<Exception>(() => db.Entities.GroupBy(r => r.Letter).Select(g => new { K = "k" + g.Key, N = g.Count() }).ToList());
         Refused(r => r.S + r.Converted == "aLow");
         Refused(r => r.S + r.ConvertedFlag == "aTrue");
 
         Assert.Contains("is not the same on the server", Refused(r => r.S + r.Letter == "ax").Message);
 
         Exception Refused(Expression<Func<Row, bool>> predicate) => Assert.ThrowsAny<Exception>(() => db.Entities.Where(predicate).Select(r => r.Id).ToList());
+    }
+
+    // Text that the client computes, over the documents of another collection.
+    [Theory]
+    [MemberData(nameof(Modes))]
+    public void ToString_in_a_Select_over_a_referenced_collection(MongoQueryProvider mode)
+    {
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var options = new DbContextOptionsBuilder()
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, b => b.UseQueryProvider(mode))
+            .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
+            .ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
+            .Options;
+        using var db = new BoxContext(options, suffix);
+        db.Add(new Box { Id = 1, Things = [new Thing { Id = 1, Letter = 'x', Marks = Marks.Red | Marks.Blue, Level = Level.High, Size = 1.5 }] });
+        db.SaveChanges();
+        db.ChangeTracker.Clear();
+
+        Assert.Equal(["x"], db.Boxes.Select(b => new { b.Id, V = b.Things.Select(t => t.Letter.ToString()).ToList() }).Single().V);
+        Assert.Equal(["Red, Blue"], db.Boxes.Select(b => new { b.Id, V = b.Things.Select(t => t.Marks.ToString()).ToList() }).Single().V);
+        Assert.Equal(["High"], db.Boxes.Select(b => new { b.Id, V = b.Things.Select(t => t.Level.ToString()).ToList() }).Single().V);
+        Assert.Equal(["1.5"], db.Boxes.Select(b => new { b.Id, V = b.Things.Select(t => t.Size.ToString()).ToList() }).Single().V);
+    }
+
+    private class Box
+    {
+        public int Id { get; set; }
+        public List<Thing> Things { get; set; } = [];
+    }
+
+    private class Thing
+    {
+        public int Id { get; set; }
+        public int BoxId { get; set; }
+        public char Letter { get; set; }
+        public Marks Marks { get; set; }
+        public Level Level { get; set; }
+        public double? Size { get; set; }
+    }
+
+    private class BoxContext(DbContextOptions options, string suffix) : DbContext(options)
+    {
+        public DbSet<Box> Boxes { get; set; } = null!;
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<Box>(b =>
+            {
+                b.ToCollection("Boxes" + suffix);
+                b.Property(x => x.Id).ValueGeneratedNever();
+                b.HasMany(x => x.Things).WithOne().HasForeignKey(t => t.BoxId);
+            });
+            modelBuilder.Entity<Thing>(t =>
+            {
+                t.ToCollection("Things" + suffix);
+                t.Property(x => x.Id).ValueGeneratedNever();
+            });
+        }
     }
 
     private static void AssertSameRows(TestCollection<Row> collection, MongoQueryProvider mode, Expression<Func<Row, bool>> predicate)

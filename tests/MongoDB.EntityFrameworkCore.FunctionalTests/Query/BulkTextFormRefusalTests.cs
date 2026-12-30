@@ -182,6 +182,22 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         Assert.Equal(1, raw.CountDocuments(FilterDefinition<BsonDocument>.Empty));
     }
 
+    // The name of the enum instead of its number would delete the row, and a number that isn't turned into text fails the update.
+    [Theory]
+    [MemberData(nameof(NativeModes))]
+    public void A_choice_between_values_of_different_types_keeps_the_type_of_each(MongoQueryProvider mode)
+    {
+        using var db = Seed(mode, out var raw);
+        var number = 5;
+
+        Assert.Equal(0, db.Entities.Where(i => i.Name + (i.Flag ? (object)(int)i.Kind : i.Name) != "n1").ExecuteDelete());
+        Assert.Equal(0, db.Entities.Where(i => i.Name + ((object?)(int?)i.MaybeKind ?? "none") != "n1").ExecuteDelete());
+        Assert.Equal(1, SetOut(db.Entities, i => i.Name + (i.Flag ? (object)(int)i.Kind : i.Name)));
+        Assert.Equal("n1", raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Out"].AsString);
+        Assert.Equal(1, SetOut(db.Entities, i => i.Name + (i.Flag ? (object)number : "-")));
+        Assert.Equal("n5", raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Out"].AsString);
+    }
+
     [Theory]
     [MemberData(nameof(NativeModes))]
     public void Delete_matches_the_text_of_a_bool_and_an_enum(MongoQueryProvider mode)
