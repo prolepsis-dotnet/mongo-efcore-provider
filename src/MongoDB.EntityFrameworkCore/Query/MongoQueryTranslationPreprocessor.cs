@@ -58,12 +58,20 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
         {
             // The driver misreads some of what follows a join after an OfType.
             query = OfTypeBeforeJoinRewriter.Rewrite(query, QueryCompilationContext.Model);
-            query = ConstructedRowMembers.Add(query, QueryCompilationContext.Model);
-            query = RedundantDistinctRemover.Remove(query);
-            if (!mongoContext.LeavesContainsToDriver)
+            query = new ConstructedRowNullCheckRemover().Visit(query);
+            if (mongoContext.LeavesContainsToDriver)
             {
+                query = RedundantDistinctRemover.Remove(query);
+            }
+            else
+            {
+                var written = query;
+                query = ConstructedRowMembers.Add(query, QueryCompilationContext.Model);
+                // The driver can translate a `Contains` over a member of a constructed row, but not always over the argument that the member then stands for.
+                var readsArgument = query != written && query is MethodCallExpression { Method.Name: nameof(Queryable.Contains) };
+                query = RedundantDistinctRemover.Remove(query);
                 query = ContainsOverComputedValueRewriter.Rewrite(query, QueryCompilationContext.Model, out var onlyIfNative);
-                if (onlyIfNative)
+                if (onlyIfNative || readsArgument)
                     mongoContext.TryNativeFirst();
             }
         }

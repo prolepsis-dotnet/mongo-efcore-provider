@@ -1091,7 +1091,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             mongoQueryExpression.Select.AddProjection(
                 NativeJoinScopeProjectionBinder.CreateValueProjection(
                     mongoQueryExpression.Select.JoinScope!, NativeProjectionBinder.SyntheticBareProjectionAlias, selector.Body,
-                    bareValueLeaf, bareValueRead == NonNullableValueRead.ThrowOnNull));
+                    bareValueLeaf, bareValueRead == NonNullableValueRead.ThrowOnNull) with { IsRow = true });
             NativeJoinScopeProjectionBinder.ConfirmEntireChain(mongoQueryExpression, mongoQueryExpression.Select.JoinScope!);
 
             return BindBareJoinScopeLeaf();
@@ -1106,7 +1106,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
                  && NativeJoinScopeGate.TryAdmitSingleEligibleNativeJoinScope(mongoQueryExpression, out _))
         {
             mongoQueryExpression.Select.AddProjection(
-                new MongoProjection(NativeProjectionBinder.SyntheticBareProjectionAlias, parameterFreeLeaf));
+                new MongoProjection(NativeProjectionBinder.SyntheticBareProjectionAlias, parameterFreeLeaf, IsRow: true));
             NativeJoinScopeProjectionBinder.ConfirmEntireChain(mongoQueryExpression, parameterFreeScope);
 
             return BindBareJoinScopeLeaf();

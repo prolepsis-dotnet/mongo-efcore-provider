@@ -498,6 +498,12 @@ A filter that compared `.DateTime` or `.Date` with a `DateTime` value, and a fil
 
 They are translated natively and compare to the tick. `e.At.DateTime == value` no longer matches a value that differs below a millisecond, and `.Value.DateTime < value` no longer matches rows where the property is null or missing.
 
+A value compared with `.DateTime` or `.Date` later in the query (after `Distinct`, as a group's key or its `Max`, in a conditional) counts as the date and time that it shows, whatever its `Kind` is, as in .NET. It was converted from local time to UTC, so the result depended on the time zone of the machine. In these places a returned `.DateTime` or `.Date` now has the kind `Unspecified`, as in .NET; it was `Utc`:
+
+```csharp
+db.Events.Select(e => e.At.DateTime).Distinct().Where(d => d == new DateTime(2024, 7, 1, 10, 0, 0)); // found nothing on a machine at UTC+1
+```
+
 #### Why
 
 The previous results were wrong, and the driver LINQ fallback is being removed.

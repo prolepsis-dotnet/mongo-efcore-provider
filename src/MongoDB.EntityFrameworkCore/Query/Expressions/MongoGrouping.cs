@@ -57,8 +57,9 @@ internal sealed class MongoGrouping(
 /// flatten restores MISSING from it.
 /// </param>
 /// <param name="RowPath">Of a <c>Distinct</c>: <see cref="MongoProjection.RowPath"/> of the projection that the part comes from.</param>
+/// <param name="IsRow">Of a <c>Distinct</c>: <see cref="MongoProjection.IsRow"/> of the projection that the part comes from.</param>
 internal sealed record MongoGroupingKeyPart(
-    string? Name, MongoExpression FieldRef, bool ThrowsOnNull = false, bool MarksMissing = false, string? RowPath = null)
+    string? Name, MongoExpression FieldRef, bool ThrowsOnNull = false, bool MarksMissing = false, string? RowPath = null, bool IsRow = false)
 {
     /// <summary>The path in the row of a <c>Distinct</c> of the member that the part is for.</summary>
     public string? MemberPath

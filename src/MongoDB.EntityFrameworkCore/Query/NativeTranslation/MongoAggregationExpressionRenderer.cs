@@ -1456,9 +1456,12 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoConditionalExpression conditional
                 => WalkNullBehindNonNullableType(conditional.IfTrue, [.. nonNull, .. ProvenNonNullWhen(conditional.Test, true)], dateParts, missingFields, storedFields)
                    | WalkNullBehindNonNullableType(conditional.IfFalse, [.. nonNull, .. ProvenNonNullWhen(conditional.Test, false)], dateParts, missingFields, storedFields),
-            // `x.Score ?? x.Rank`: a missing non-nullable fallback field (or an operator over one) is the leaf's
-            // malformed-document value. Only with missingFields: group keys and accumulators are unchanged.
-            MongoCoalesceExpression coalesce when missingFields
+            // `(x.Rank > 1 ? five : null).Value`, for a constant or a variable (#566). Projection leaves only, as above.
+            MongoConstantExpression { Value: null } when storedFields => new(true, false),
+            MongoParameterExpression { ValueType: { } parameterType } when storedFields => new(IsNullableClrType(parameterType), false),
+            // `(x.Score ?? x.Other).Value` is null if the fallback is. `x.Score ?? x.Rank`: a missing non-nullable fallback field (or an operator over
+            // one) is the leaf's malformed-document value, only with missingFields. Group keys and accumulators are unchanged.
+            MongoCoalesceExpression coalesce when missingFields || storedFields
                 => WalkNullBehindNonNullableType(coalesce.Right, nonNull, dateParts, missingFields, storedFields),
             _ => default
         };

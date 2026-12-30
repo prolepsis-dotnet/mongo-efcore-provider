@@ -288,7 +288,7 @@ internal static partial class NativeGroupByBinder
                 continue;
             }
 
-            flatten.Add(new MongoProjection(memberName, memberValue, ThrowsOnNull: throwsOnNull, ReadsValueOfNullable: ReadsValueOfNullable(valueExpr, scope)));
+            flatten.Add(new MongoProjection(memberName, memberValue, ThrowsOnNull: throwsOnNull, ReadsValueOfNullable: ReadsValueOfNullable(valueExpr, scope), IsRow: isBareBody));
         }
 
         // An ordered First sorts the group's documents before the $group, which changes what every other order-sensitive accumulator sees: it is admitted only as
@@ -712,7 +712,7 @@ internal static partial class NativeGroupByBinder
         flattenRead = new MongoElementRefExpression(
             outputField, call.Method.ReturnType,
             valueProperty: op is "$min" or "$max" ? ValuePropertyOf(operand, call.Method.ReturnType) : null,
-            throwsOnNull: readsStrictly);
+            throwsOnNull: readsStrictly, computedTime: MongoDatePartExpression.ComputedTimeOf(operand));
         return true;
     }
 
@@ -1164,7 +1164,7 @@ internal static partial class NativeGroupByBinder
         flattenRead = new MongoElementRefExpression(
             outputField, call.Method.ReturnType,
             valueProperty: reduceOp is "$min" or "$max" ? ValuePropertyOf(operand, call.Method.ReturnType) : null,
-            throwsOnNull: readsStrictly);
+            throwsOnNull: readsStrictly, computedTime: MongoDatePartExpression.ComputedTimeOf(operand));
         return true;
     }
 
@@ -1236,7 +1236,7 @@ internal static partial class NativeGroupByBinder
         flattenRead = new MongoElementRefExpression(
             outputField, call.Method.ReturnType,
             valueProperty: op is "$min" or "$max" ? ValuePropertyOf(operand, call.Method.ReturnType) : null,
-            throwsOnNull: readsStrictly);
+            throwsOnNull: readsStrictly, computedTime: MongoDatePartExpression.ComputedTimeOf(operand));
         return true;
     }
 
@@ -1385,7 +1385,7 @@ internal static partial class NativeGroupByBinder
                                || IsRequiredReferenceTypedFieldKey(projection.Expression);
 
             // ThrowsOnNull carries over: the deduped value is the same possibly-null value, read back from "_id.<alias>" by the flatten and by operators over the Distinct (DistinctAliasScope).
-            keyParts.Add(new MongoGroupingKeyPart(projection.Alias, projection.ServerExpression, projection.ThrowsOnNull, marksMissing, projection.RowPath));
+            keyParts.Add(new MongoGroupingKeyPart(projection.Alias, projection.ServerExpression, projection.ThrowsOnNull, marksMissing, projection.RowPath, projection.IsRow));
             var isTimeOfDay = MongoDatePartExpression.IsTimeOfDay(projection.Expression);
             // The marker's $cond would lose that the value is a TimeOfDay.
             if (isTimeOfDay && marksMissing)
@@ -1405,7 +1405,8 @@ internal static partial class NativeGroupByBinder
                 ThrowsOnMalformedNull: !marksMissing && malformedRead == NonNullableValueRead.ThrowOnMalformedNull,
                 DefaultsOnMalformedMissing: marksMissing,
                 ThrowsWhenUnmatched: projection.ThrowsWhenUnmatched,
-                RowPath: projection.RowPath));
+                RowPath: projection.RowPath,
+                IsRow: projection.IsRow));
         }
 
         select.ClearProjections();
@@ -1448,13 +1449,15 @@ internal static partial class NativeGroupByBinder
         {
             keyParts.Add(
                 new MongoGroupingKeyPart(
-                    projection.Alias, ReadInRow(projection.Expression, projection.Alias, projection.ThrowsOnNull), projection.ThrowsOnNull));
+                    projection.Alias, ReadInRow(projection.Expression, projection.Alias, projection.ThrowsOnNull), projection.ThrowsOnNull,
+                    IsRow: projection.IsRow));
             select.AddProjection(
                 new MongoProjection(
                     projection.Alias,
                     ReadInKey(projection.Expression, "_id." + projection.Alias),
                     ThrowsOnNull: projection.ThrowsOnNull,
-                    ReadsValueOfNullable: projection.ReadsValueOfNullable));
+                    ReadsValueOfNullable: projection.ReadsValueOfNullable,
+                    IsRow: projection.IsRow));
         }
 
         select.Grouping = new MongoGrouping(keyParts, []);
@@ -1561,7 +1564,9 @@ internal static partial class NativeGroupByBinder
         if (keyPart.Name == null)
             return false; // no flattened alias to read back (not reachable via TryBindDistinctFromProjection today)
 
-        if (selector != null)
+        // `Select(o => o.Score).Distinct().Sum(x => x.Value)` reduces the same values (#566).
+        if (selector != null
+            && !(selector.Body is MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: ParameterExpression row } && row.Type.IsNullableValueType()))
             return false;
 
         // A value-converted key would reduce the stored values and read the result back through a generic CLR serializer: Max over an

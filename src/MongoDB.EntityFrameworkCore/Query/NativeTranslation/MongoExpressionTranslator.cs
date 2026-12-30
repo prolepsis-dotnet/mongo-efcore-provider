@@ -312,9 +312,18 @@ internal sealed partial class MongoExpressionTranslator
         }
         else if (receiverType == typeof(DateTime)
                  && TryResolveFlattenedAlias(UnwrapNullableValue(receiver), out var constructedDate)
-                 && constructedDate is { ThrowsOnNull: false, ComputedTime: MongoComputedTime.ConstructedDate })
+                 && constructedDate is { ThrowsOnNull: false, ComputedTime: MongoComputedTime.ConstructedDate or MongoComputedTime.ClockTime })
         {
             receiverExpr = constructedDate;
+        }
+        else if (receiverType == typeof(DateTime)
+                 && ProjectedAliasScope is { IsSetOperation: false } rows
+                 && UnwrapNullableValue(receiver) is var groupedReceiver
+                 && rows.IsStoredAsUtc(groupedReceiver)
+                 && TryResolveProjectedAlias(rows, groupedReceiver, out var groupedDate))
+        {
+            // x.Last.Year after GroupBy(..).Select(g => new { g.Key, Last = g.Max(o => o.Date) }).
+            receiverExpr = groupedDate;
         }
         else if (TryTranslateDateTimeMember(receiver, out var nestedDateTimeExpr))
         {
@@ -1511,8 +1520,13 @@ internal sealed partial class MongoExpressionTranslator
                     return new MongoBinaryExpression(
                         MongoBinaryOperator.NotEqual, nullableAlias, new MongoConstantExpression(null, forSerialization: null));
 
-                if (!TryResolveMember(Unwrap(hasValueReceiver), out var nullableProperty, out var nullablePath, out var hasValueIsOuter)
-                    || hasValueIsOuter)
+                if (!TryResolveMember(Unwrap(hasValueReceiver), out var nullableProperty, out var nullablePath, out var hasValueIsOuter))
+                {
+                    // A part of a date, as a nullable: `((int?)x.Sent.Value.Year).HasValue` (#566).
+                    return TranslateNode(Expression.NotEqual(hasValueReceiver, Expression.Constant(null, hasValueReceiver.Type)));
+                }
+
+                if (hasValueIsOuter)
                     return null;
 
                 return new MongoBinaryExpression(
@@ -1951,6 +1965,9 @@ internal sealed partial class MongoExpressionTranslator
             && leftOperand is not MongoConstantExpression { Value: null }
             && rightOperand is not MongoConstantExpression { Value: null })
             return null;
+
+        // `g.Key == time`, where the key is `x.At.DateTime` (#321): .NET compares two dates without looking at their kinds.
+        CompareAsClockTimes(left, ref leftOperand, right, ref rightOperand);
 
         // Char comparison (`x.FirstOrDefault() == 'S'`): C# widens both sides to int, so our side arrives as
         // $toInt over $substrCP, which throws on a non-numeral string. Unwrap it and re-express the constant side
@@ -2612,6 +2629,10 @@ internal sealed partial class MongoExpressionTranslator
         // What isn't a field of the $group's output: the size or a reduction of a set of values.
         if (node is MongoGroupValueExpression { Value: not MongoElementRefExpression } groupValue)
             return groupValue.Value;
+
+        // The Value of a computed nullable (`(x.Score + 1).Value`) is that nullable, as it is for a stored one (#566).
+        if (UnwrapNullableValue(node) is var nullable && nullable != node)
+            return TranslateOperand(nullable, allowNumericWidening);
 
         // Embedded-collection element count (owned b.Posts.Count, complex c.Addresses.Count / .Count() / .LongCount());
         // the renderer picks the dialect. Runs after TryResolveMember so a mapped scalar named "Count" wins.

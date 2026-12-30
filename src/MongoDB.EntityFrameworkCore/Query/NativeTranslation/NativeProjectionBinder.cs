@@ -348,7 +348,7 @@ internal static class NativeProjectionBinder
                 ? arrayPath
                 : OwnedReferencePathOrProvisionalAlias(_selector.Body);
 
-            if (!TryBindAsBareProjection(_selector.Body, provisionalAlias, allowWholeRootEntityLeafForThis: false))
+            if (!TryBindAsBareProjection(_selector.Body, provisionalAlias, allowWholeRootEntityLeafForThis: false, isRow: true))
             {
                 // A row-independent body the $literal path can't render (`x => new { }`, or a captured value EF folded the whole body into): the shaper evaluates it, only the sentinel is projected.
                 if (IsRowIndependentLeaf(_selector.Body, _selector.Parameters[0]))
@@ -384,7 +384,7 @@ internal static class NativeProjectionBinder
         }
 
         // Shared by the bare-body and single-argument ctor-only arms; stages onto this session. Tier 1 (document path) before tier 2 (synthetic `_v`) so the late-fallback strip works.
-        private bool TryBindAsBareProjection(Expression bareLikeExpr, string provisionalAlias, bool allowWholeRootEntityLeafForThis)
+        private bool TryBindAsBareProjection(Expression bareLikeExpr, string provisionalAlias, bool allowWholeRootEntityLeafForThis, bool isRow = false)
         {
             var peeled = NativeCaseMapping.PeelCaseMapping(bareLikeExpr, includeDateTimeToString: true);
             _hasCaseMappingLeaf |= !ReferenceEquals(peeled, bareLikeExpr);
@@ -427,7 +427,7 @@ internal static class NativeProjectionBinder
             }
 
             // Nothing is _staged before the single bare leaf, so the alias is always fresh.
-            if (!TryStageLeaf(derivedAlias, bareLeaf, bareLikeExpr, bareThrowsOnNull, bareIsArrayLeaf, bareIsOwnedNavEntityLeaf))
+            if (!TryStageLeaf(derivedAlias, bareLeaf, bareLikeExpr, bareThrowsOnNull, bareIsArrayLeaf, bareIsOwnedNavEntityLeaf, isRow: isRow))
             {
                 return false;
             }
@@ -480,7 +480,7 @@ internal static class NativeProjectionBinder
         // Claims the alias (false on a case-insensitive collision) and stages one leaf, keeping _leafIsArray/_leafIsOwnedNavEntity index-aligned with _projections and folding it into the has*Leaf flags.
         private bool TryStageLeaf(
             string alias, MongoExpression leaf, Expression value, bool throwsOnNull,
-            bool isArrayLeaf = false, bool isOwnedNavEntityLeaf = false, string? rowPath = null)
+            bool isArrayLeaf = false, bool isOwnedNavEntityLeaf = false, string? rowPath = null, bool isRow = false)
         {
             if (!_seenAliases.Add(alias))
             {
@@ -504,7 +504,7 @@ internal static class NativeProjectionBinder
                            && _leafIsOwnedNavEntity[sharedIndex]);
             }
 
-            _projections.Add(new MongoProjection(alias, leaf, value, throwsOnNull, RowPath: rowPath));
+            _projections.Add(new MongoProjection(alias, leaf, value, throwsOnNull, RowPath: rowPath, IsRow: isRow));
             if (isArrayLeaf)
             {
                 NoteOwnedArrayUse(leaf, value);
@@ -1140,7 +1140,7 @@ internal static class NativeProjectionBinder
 
     /// <summary>
     /// True for a numeric computed leaf the server evaluates whole: <c>-x</c> (Negate/NegateChecked over a numeric operand), or a widening numeric cast over such a negation or an
-    /// arithmetic (<c>+ - * / %</c>) <see cref="BinaryExpression"/>. Shared by the emit side (<c>TryTranslateLeafCore</c>) and the read side (<c>MongoProjectionBindingExpressionVisitor</c>)
+    /// arithmetic (<c>+ - * / %</c>) <see cref="BinaryExpression"/>, or the value of such a nullable. Shared by the emit side (<c>TryTranslateLeafCore</c>) and the read side (<c>MongoProjectionBindingExpressionVisitor</c>)
     /// so one can't admit a shape the other reads differently. A narrowing cast is excluded: it translates to <c>$toX</c>, whose semantics differ from C# truncation.
     /// </summary>
     internal static bool IsNumericComputedLeafShape(Expression leaf)
@@ -1149,9 +1149,12 @@ internal static class NativeProjectionBinder
             UnaryExpression { NodeType: ExpressionType.Negate or ExpressionType.NegateChecked } negate
                 => MongoExpressionTranslator.IsNumericType(negate.Type)
                    && MongoExpressionTranslator.IsNumericType(negate.Operand.Type),
+            // `(x.Score + 1).Value` (#566), and `(int)(x.Score + 1)` below: the server's value, whose null throws when it is read.
+            MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: { } nullable } when nullable.Type.IsNullableValueType()
+                => MongoExpressionTranslator.IsNumericType(leaf.Type) && (IsArithmeticLeafShape(nullable) || IsNumericComputedLeafShape(nullable)),
             UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } convert
-                => MongoExpressionTranslator.IsWideningNumericConvert(
-                       convert.Operand.Type.UnwrapNullableType(), convert.Type.UnwrapNullableType())
+                => (MongoExpressionTranslator.IsWideningNumericConvert(convert.Operand.Type.UnwrapNullableType(), convert.Type.UnwrapNullableType())
+                       || convert.Operand.Type.UnwrapNullableType() == convert.Type)
                    && (convert.Operand is UnaryExpression { NodeType: ExpressionType.Negate or ExpressionType.NegateChecked }
                            && IsNumericComputedLeafShape(convert.Operand)
                        || IsArithmeticLeafShape(convert.Operand) && MongoExpressionTranslator.IsNumericType(convert.Operand.Type)),

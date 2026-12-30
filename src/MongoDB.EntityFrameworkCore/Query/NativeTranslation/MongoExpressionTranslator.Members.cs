@@ -470,7 +470,8 @@ internal sealed partial class MongoExpressionTranslator
 
     private static MongoGroupingKeyPart? FindDistinctKeyPart(MongoGrouping rows, Type rowType, IReadOnlyList<string> names)
     {
-        if (rows.HasConstructedRows)
+        // The one part of a row that is a single value has no member's name, although a member of the value can be called the same.
+        if (rows.HasConstructedRows || rows.Key is [{ IsRow: true }])
             return null;
 
         var path = KeyPartName(rows, rowType, names[0]);
@@ -534,6 +535,9 @@ internal sealed partial class MongoExpressionTranslator
     {
         fieldRef = null;
 
+        // As in TryResolveMember. The reference has the type of the nullable, so a null is guarded against.
+        node = UnwrapNullableValue(node);
+
         if (node is MongoGroupValueExpression groupValue)
         {
             fieldRef = groupValue.Value as MongoElementRefExpression;
@@ -581,7 +585,11 @@ internal sealed partial class MongoExpressionTranslator
         {
             if (acc.OutputField == me.Member.Name)
             {
-                fieldRef = new MongoElementRefExpression(acc.OutputField, me.Type);
+                fieldRef = new MongoElementRefExpression(
+                    acc.OutputField, me.Type,
+                    computedTime: acc is { Operator: "$min" or "$max" or "$first", Operand: { } accumulated }
+                        ? MongoDatePartExpression.ComputedTimeOf(accumulated)
+                        : MongoComputedTime.None);
                 return true;
             }
         }

@@ -44,11 +44,15 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 /// <param name="MayBeNull">
 /// Whether a scalar element can be null although its type can't: a <c>Select</c> read it from an object that may not be there.
 /// </param>
+/// <param name="ComputedTime">What an element that the server computes is; <paramref name="Serializer"/> writes a value beside a clock time as one.</param>
 internal sealed record MongoArrayElementInfo(
     Type ClrType, IBsonSerializer? Serializer, IProperty? Property, ITypeBase? StructuralType, bool IsDefaultSerialized,
     MongoDocumentConstructionExpression? Construction = null, IReadOnlyList<MongoExpressionTranslator.JoinedScope>? RowScopes = null,
-    bool IsRebuilt = false, bool MayBeNull = false)
+    bool IsRebuilt = false, bool MayBeNull = false, MongoComputedTime ComputedTime = MongoComputedTime.None)
 {
+    /// <summary>Whether an element is a date without a time zone.</summary>
+    public bool IsClockTime => ComputedTime is MongoComputedTime.ClockTime or MongoComputedTime.ClockTimeOrStoredDate;
+
     /// <summary>Whether the members of an element are read from what is stored.</summary>
     public bool IsStoredDocument => StructuralType is not null || RowScopes is not null;
 
@@ -256,6 +260,13 @@ internal sealed class MongoArrayExpression : MongoExpression
 
     public static MongoArrayExpression ForSplit(MongoExpression text, MongoExpression separator, MongoArrayElementInfo element)
         => new(MongoArrayOperation.Split, element, isOrdered: true) { Argument = text, Separator = separator };
+
+    /// <summary>This array with another description of its elements.</summary>
+    public MongoArrayExpression WithElement(MongoArrayElementInfo element)
+        => new(Operation, element, IsOrdered)
+        {
+            Path = Path, IsOuter = IsOuter, Item = Item, Source = Source, Argument = Argument, Second = Second, Items = Items, Separator = Separator, SortKeys = SortKeys
+        };
 
     /// <summary>This step over other operands.</summary>
     public MongoArrayExpression With(MongoArrayExpression source, MongoExpression? argument = null, MongoArrayExpression? second = null)
