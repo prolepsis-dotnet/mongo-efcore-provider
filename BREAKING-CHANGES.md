@@ -302,6 +302,31 @@ The query asks for a value that cannot be null, and some rows have none.
 
 To skip those rows, filter them out (`Where(o => o.Shipped != null)`) or select a nullable value: `Max(o => (DateTime?)o.Shipped!.Value.Date)`.
 
+### `Max` and `Min` over no rows are null for text and other types that can be null
+
+#### Old behavior
+
+```csharp
+db.Orders.Where(o => o.Id < 0).Max(o => o.Name);          // string
+db.Orders.Where(o => o.Id < 0).Min(o => o.Discount);      // int?
+```
+
+Both threw `InvalidOperationException` ("Sequence contains no elements").
+
+#### New behavior
+
+Both return `null`. So does a query over rows that all have `null` there. `Max` and `Min` of a type that can't be null, such as `int`, still throw.
+
+This applies when the provider translates the query itself, as it does by default. With `MongoQueryProvider.DriverLinq`, the query still throws.
+
+#### Why
+
+It is what the same query does over objects, and in EF Core's relational providers.
+
+#### Mitigations
+
+To tell that there were no rows, use `Any`.
+
 ### A count compared with `null` is false
 
 This applies to the native query provider, which is the default.
@@ -1914,7 +1939,7 @@ Unchanged:
 * A string stored as `ObjectId` and an `ObjectId` stored as `String` still compare, sort and test for equality, but a string function over them now throws.
 * `ToString()` of a property stored as that very string (EF Core's built-in enum, Guid or number to-string converters on a non-nullable property), and string functions of it (`x.Color.ToString().StartsWith("R")`). A nullable such property, or an enum with `BsonRepresentation(String)`, is not exempt and now throws.
 * An `int`, `long`, `double` or `decimal` property stored as a string: the server converts the stored string to the number, so arithmetic and member access over it return numerically correct results (see the entry on numeric properties stored as strings).
-* Arithmetic over EF Core's numeric casting converters, including integral narrowing (`long` stored as `int`). The server converts an `int`, `long`, `double` or `decimal` that is stored as another type of number before it computes with it. One result differs from earlier versions, which computed with the stored value: dividing an integer that is stored as `Double` or `Decimal128` now drops the remainder as .NET does (`x.Count / 2` is `4` for a stored `9.0`, where it was `4.5`).
+* Arithmetic over EF Core's numeric casting converters, including integral narrowing (`long` stored as `int`). The server converts an integer (except a `ulong`), `double` or `decimal` that is stored as another type of number before it computes with it. One result differs from earlier versions, which computed with the stored value: dividing an integer that is stored as `Double` or `Decimal128` now drops the remainder as .NET does (`x.Count / 2` is `4` for a stored `9.0`, where it was `4.5`).
 * A string function applied to a top-level projected value (`Select(x => x.Name.ToUpper())`), which is evaluated on the client after the value is read.
 
 #### Mitigations
