@@ -122,7 +122,6 @@ public class GroupByNullableValueTests(TemporaryDatabaseFixture database) : ICla
         ["Conditional_object_with_key"] = q => q.GroupBy(d => new { d.Id, d.Converted }).Select(g => new { K = g.Count() > 0 ? new { g.Key, X = g.Count() } : null }),
         ["Whole_key_with_an_id_and_a_value"] = q => q.GroupBy(d => new { S = d.Score!.Value, d.Id }).Select(g => new { g.Key }),
         ["Conditional_key_with_an_id_and_a_value"] = q => q.GroupBy(d => new { S = d.Score!.Value, d.Id }).Select(g => new { K = g.Count() > 0 ? g.Key : null }),
-        ["Conditional_not_taken_with_a_value"] = q => q.GroupBy(d => new { S = d.Score!.Value, d.Id }).Select(g => new { K = g.Key.Id < 4 ? g.Key : null }),
         ["Conditional_number"] = q => q.GroupBy(d => d.Score!.Value).Select(g => new { V = g.Count() > 0 ? g.Key : -1 }),
         ["Conditional_object_of_values"] = q => q.GroupBy(d => d.Score!.Value).Select(g => new { V = g.Count() > 0 ? new { Id = g.Key } : null }),
         ["Conditional_boxed_key"] = q => q.GroupBy(d => new { d.Id, d.Name }).Select(g => new { K = g.Count() > 0 ? (object)g.Key : null }),

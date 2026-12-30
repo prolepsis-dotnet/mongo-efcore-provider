@@ -1187,7 +1187,8 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                     _elementDocument, [..path, memberName], field.Property, memberType,
                     nullReadsAsDefault: NativeGroupByBinder.MayElementLack(
                         _queryExpression.Select.GroupedRootType ?? _queryExpression.CollectionExpression.EntityType, field)),
-            MongoFieldExpression field => ReadDocumentConstructionMember(construction, path[0], memberName, field, memberType),
+            MongoFieldExpression field => ReadDocumentConstructionMember(
+                construction, path[0], memberName, field, readsValueOfNullable ? memberType.MakeNullable() : memberType),
             MongoDocumentConstructionExpression nested => BuildDocumentConstructionExpression(nested, [..path, memberName]),
             MongoElementRefExpression { ValueProperty: { } property } element when !StoredSerialization.HasDefaultKeySerialization(property)
                 => BsonBinding.CreateGetPropertyValueAtPath(
