@@ -106,6 +106,12 @@ public class StoredSmallIntegerComputationTests(TemporaryDatabaseFixture databas
         ["Int_cast_Select"] = q => q.OrderBy(r => r.Id).Select(r => (long)r.StoredInt).ToList(),
         ["Int_cast_Select_Sum"] = q => q.Select(r => (long)r.StoredInt).Sum(),
         ["Int_cast_Distinct_Sum"] = q => q.Select(r => (long)r.StoredInt).Distinct().Sum(),
+        ["Int_cast_Concat_larger"] = q => q.Select(r => (long)r.StoredInt).Concat(q.Select(r => r.Id * 5_000_000_000)).AsEnumerable().OrderBy(v => v).ToList(),
+        ["Int_cast_Union"] = q => q.Select(r => (long)r.StoredInt).Union(q.Select(r => (long)r.Other)).AsEnumerable().OrderBy(v => v).ToList(),
+        ["Int_cast_member_Concat"] = q => q.Select(r => new { r.Id, V = (long)r.StoredInt }).Concat(q.Select(r => new { r.Id, V = r.Id * 5_000_000_000 }))
+            .AsEnumerable().OrderBy(r => r.V).ThenBy(r => r.Id).ToList(),
+        ["Short_key_computed"] = q => q.GroupBy(r => r.Short).Select(g => new { K = (long)g.Key, H = g.Key / 2, D = (int)((double)g.Key / 2) }).AsEnumerable().OrderBy(g => g.K).ToList(),
+        ["UInt_key_computed"] = q => q.GroupBy(r => r.UInt).Select(g => new { K = (long)g.Key, H = g.Key / 2, D = (int)((double)g.Key / 4) }).AsEnumerable().OrderBy(g => g.K).ToList(),
         ["Short_cast_Select"] = q => q.OrderBy(r => r.Id).Select(r => (int)r.Short).ToList(),
         ["Short_cast_Select_nullable"] = q => q.OrderBy(r => r.Id).Select(r => (int?)r.MaybeShort).ToList(),
         ["Short_cast_to_long_Sum"] = q => q.Select(r => (long)r.Short).Sum(),
