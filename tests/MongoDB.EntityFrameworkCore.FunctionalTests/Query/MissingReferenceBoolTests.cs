@@ -84,6 +84,45 @@ public class MissingReferenceBoolTests(TemporaryDatabaseFixture database) : ICla
             db => db.Orders.OrderBy(o => !o.Customer!.Active || o.Total > 3).ThenBy(o => o.Id).Select(o => (object?)o.Id),
             x => x.OrderBy(o => !o.Customer?.Active | o.Total > 3).ThenBy(o => o.Id).Select(o => (object?)o.Id)),
 
+        // HasValue is false without the customer, never null (#561).
+        ["has_no_value"] = Where(x => x.Where(o => !o.Customer!.Score.HasValue), o => o.Customer?.Score == null),
+        ["has_no_value_owned"] = Where(x => x.Where(o => !o.Customer!.Home!.Rooms.HasValue), o => o.Customer?.Home?.Rooms == null),
+        ["has_no_value_date"] = Where(x => x.Where(o => !o.Customer!.Since.HasValue), o => o.Customer?.Since == null),
+        ["has_no_value_bool"] = Where(x => x.Where(o => !o.Customer!.Agreed.HasValue), o => o.Customer?.Agreed == null),
+        ["has_no_value_downcast"] = Where(x => x.Where(o => !((Vip)o.Customer!).Points.HasValue), o => (o.Customer as Vip)?.Points == null),
+        ["has_value"] = Where(x => x.Where(o => o.Customer!.Score.HasValue), o => o.Customer?.Score != null),
+        ["has_value_not_twice"] = Where(x => x.Where(o => !!o.Customer!.Score.HasValue), o => o.Customer?.Score != null),
+        ["has_value_equal_false"] = Where(x => x.Where(o => o.Customer!.Score.HasValue == false), o => o.Customer?.Score == null),
+        ["has_value_not_equal_true"] = Where(x => x.Where(o => o.Customer!.Score.HasValue != true), o => o.Customer?.Score == null),
+        ["has_value_equal_flag"] = Where(x => x.Where(o => o.Customer!.Score.HasValue == o.Flag), o => o.Customer?.Score != null == o.Flag),
+        ["has_no_value_equal_flag"] = Where(x => x.Where(o => !o.Customer!.Score.HasValue == o.Flag), o => o.Customer?.Score == null == o.Flag),
+        ["has_value_equal_references"] = Where(x => x.Where(o => o.Customer!.Score.HasValue == o.Other!.Score.HasValue), o => o.Customer?.Score != null == (o.Other?.Score != null)),
+        ["has_value_exclusive_or"] = Where(x => x.Where(o => o.Customer!.Score.HasValue ^ o.Flag), o => o.Customer?.Score != null ^ o.Flag),
+        ["has_no_value_and"] = Where(x => x.Where(o => !o.Customer!.Score.HasValue && o.Total > 3), o => o.Customer?.Score == null && o.Total > 3),
+        ["has_value_not_or"] = Where(x => x.Where(o => !(o.Customer!.Score.HasValue || o.Flag)), o => !(o.Customer?.Score != null || o.Flag)),
+        ["has_no_value_or_not_active"] = Where(x => x.Where(o => !(o.Customer!.Score.HasValue && o.Customer.Active)), o => !(o.Customer?.Score != null && o.Customer.Active)),
+        ["has_no_value_or_not"] = Where(x => x.Where(o => !o.Customer!.Score.HasValue || !o.Customer.Active), o => o.Customer?.Score == null || !o.Customer.Active),
+        ["has_no_value_conditional"] = Where(x => x.Where(o => o.Total > 3 ? !o.Customer!.Score.HasValue : o.Flag), o => o.Total > 3 ? o.Customer?.Score == null : o.Flag),
+        ["has_no_value_member_of_conditional"] = Where(x => x.Where(o => !(o.Customer != null ? o.Customer : o.Other)!.Score.HasValue), o => (o.Customer ?? o.Other)?.Score == null),
+        ["has_no_value_after_select"] = (
+            db => db.Orders.OrderBy(o => o.Id).Select(o => new { o.Id, o.Customer!.Score }).Where(x => !x.Score.HasValue).AsEnumerable().Select(x => (object?)x.Id),
+            x => x.Where(o => o.Customer?.Score == null).Select(o => (object?)o.Id)),
+        ["has_no_value_count"] = (db => [db.Orders.Count(o => !o.Customer!.Score.HasValue)], x => [x.Count(o => o.Customer?.Score == null)]),
+        ["has_no_value_all"] = (db => [db.Orders.Where(o => o.Customer == null).All(o => !o.Customer!.Score.HasValue)], _ => [true]),
+        ["has_no_value_select"] = Select(x => x.Select(o => (object?)!o.Customer!.Score.HasValue), o => o.Customer?.Score == null),
+        ["has_no_value_select_member"] = Select(x => x.Select(o => new { V = !o.Customer!.Score.HasValue }).AsEnumerable().Select(v => (object?)v.V), o => o.Customer?.Score == null),
+        ["has_no_value_select_nullable"] = Select(x => x.Select(o => (object?)(bool?)!o.Customer!.Score.HasValue), o => o.Customer?.Score == null),
+        ["has_no_value_select_or"] = Select(x => x.Select(o => new { V = !o.Customer!.Score.HasValue || o.Total > 3 }).AsEnumerable().Select(v => (object?)v.V), o => o.Customer?.Score == null || o.Total > 3),
+        ["has_no_value_select_conditional"] = Select(x => x.Select(o => !o.Customer!.Score.HasValue ? "none" : "some"), o => o.Customer?.Score == null ? "none" : "some"),
+        ["has_no_value_order_by"] = (
+            db => db.Orders.OrderBy(o => !o.Customer!.Score.HasValue).ThenBy(o => o.Id).Select(o => (object?)o.Id),
+            x => x.OrderBy(o => o.Customer?.Score == null).ThenBy(o => o.Id).Select(o => (object?)o.Id)),
+        ["has_no_value_distinct"] = (
+            db => db.Orders.Select(o => o.Customer).Distinct().Where(c => !c!.Score.HasValue).OrderBy(c => c!.Id).AsEnumerable().Select(c => (object?)c?.Id),
+            x => x.Select(o => o.Customer).Distinct().Where(c => c?.Score == null).OrderBy(c => c?.Id).Select(c => (object?)c?.Id)),
+        ["has_no_value_rows"] = Rows(r => r.Where(i => !i.Product!.Score.HasValue).Select(i => (object?)i.Name), i => i.Product?.Score == null, i => i.Name),
+        ["has_no_value_rows_count"] = (db => [JoinedRows(db).Count(i => !i.Product!.Score.HasValue)], x => [JoinedRows(x).Count(i => i.Product?.Score == null)]),
+
         // Rows that are the referenced entity itself
         ["distinct_where"] = (
             db => db.Orders.Select(o => o.Customer).Distinct().Where(c => !c!.Active).OrderBy(c => c!.Id).AsEnumerable().Select(c => (object?)c?.Id),
@@ -186,9 +225,9 @@ public class MissingReferenceBoolTests(TemporaryDatabaseFixture database) : ICla
 
     private static List<Order> Objects()
     {
-        var active = new Customer { Id = 1, Active = true, Checked = true, Home = new() { Open = true } };
+        var active = new Customer { Id = 1, Active = true, Checked = true, Score = 3, Since = new(2020, 1, 2, 0, 0, 0, DateTimeKind.Utc), Agreed = false, Home = new() { Open = true, Rooms = 2 } };
         var inactive = new Customer { Id = 2, Home = new() };
-        var gold = new Vip { Id = 3, Gold = true, Checked = true };
+        var gold = new Vip { Id = 3, Gold = true, Checked = true, Score = 0, Points = 5 };
         var vip = new Vip { Id = 4, Active = true };
         return
         [
@@ -219,6 +258,7 @@ public class MissingReferenceBoolTests(TemporaryDatabaseFixture database) : ICla
     public class Home
     {
         public bool Open { get; set; }
+        public int? Rooms { get; set; }
     }
 
     public class Item
@@ -232,12 +272,16 @@ public class MissingReferenceBoolTests(TemporaryDatabaseFixture database) : ICla
         public int Id { get; set; }
         public bool Active { get; set; }
         public bool Checked { get; set; }
+        public int? Score { get; set; }
+        public DateTime? Since { get; set; }
+        public bool? Agreed { get; set; }
         public Home? Home { get; set; }
     }
 
     public class Vip : Customer
     {
         public bool Gold { get; set; }
+        public int? Points { get; set; }
     }
 
     public class Order
