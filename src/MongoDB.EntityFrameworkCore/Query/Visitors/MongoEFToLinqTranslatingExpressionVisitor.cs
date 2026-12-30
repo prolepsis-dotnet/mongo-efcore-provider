@@ -447,6 +447,10 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
                 if (ExpressionExtensionMethods.IsAlwaysFalseAcrossTypeMismatch(instanceEqualsCall.Object!, instanceEqualsCall.Arguments[0]))
                     return Expression.Constant(false);
 
+                if (NativeTranslation.MongoQueryLanguageRenderer.HasNullableItems(instanceEqualsCall.Object!.Type)
+                    && WholeArrayIsNull(Visit(instanceEqualsCall.Object)!, Visit(instanceEqualsCall.Arguments[0])!) is { } instanceIsNull)
+                    return instanceIsNull;
+
                 break;
 
             case MethodCallExpression { Method.Name: nameof(object.Equals), Object: null, Arguments.Count: 2 } methodCallExpression:
@@ -462,6 +466,9 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
                 var left = Visit(methodCallExpression.Arguments[0].RemoveObjectConvert())!;
                 var right = Visit(methodCallExpression.Arguments[1].RemoveObjectConvert())!;
                 var method = methodCallExpression.Method;
+
+                if (WholeArrayIsNull(left, right) is { } arrayIsNull)
+                    return arrayIsNull;
 
                 if (left.Type == right.Type)
                 {
@@ -698,9 +705,11 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
             object? filterDefinition = null;
             if (preFilterExpression != null)
             {
+                _inVectorSearchFilter = true;
                 filterDefinition = Activator.CreateInstance(
                     typeof(ExpressionFilterDefinition<>).MakeGenericType(entityType!.ClrType),
                     Visit(preFilterExpression));
+                _inVectorSearchFilter = false;
             }
 
             var vectorSearchPipelineStage = CreateDriverVectorSearchStage(
@@ -1610,14 +1619,24 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
             {
                 var left = Visit(node.Left)!;
                 var right = Visit(node.Right)!;
-                return node.Update(
+                var wallClocks = node.Update(
                     leftIsWallClock ? left : AsUtcWallClockConstant(left),
                     node.Conversion,
                     rightIsWallClock ? right : AsUtcWallClockConstant(right));
+                return NeverTrueForNull(wallClocks) ?? wallClocks;
             }
         }
 
         var visited = base.VisitBinary(node);
+
+        if (NeverTrueForNull(visited) is { } neverTrue)
+            return neverTrue;
+
+        if (visited is BinaryExpression { NodeType: ExpressionType.Equal or ExpressionType.NotEqual } equality)
+        {
+            return WholeArrayIsNull(equality.Left, equality.Right) is not { } isNull ? equality
+                : equality.NodeType is ExpressionType.Equal ? isNull : Expression.Not(isNull);
+        }
 
         // A relational comparison of a nullable aggregate over a referenced collection (`c.Orders.Max(o => (int?)o.Total) < 650`): the
         // aggregation dialect orders null below every number, so the empty group would match where C# answers false.
@@ -1640,6 +1659,67 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
 
         return visited;
     }
+
+    // An ordering comparison with null, which is never true in C#. But `$lte: null` matches null and missing values, and the aggregation dialect
+    // orders null below every value (#299, #371). Not the constant false: the driver writes that as an exclusion in a sort or group key, and
+    // gives every document for `All(v => false)`. Null if `expression` isn't one.
+    private static Expression? NeverTrueForNull(Expression expression)
+    {
+        if (expression is not BinaryExpression
+            {
+                NodeType: ExpressionType.LessThan or ExpressionType.LessThanOrEqual or ExpressionType.GreaterThan or ExpressionType.GreaterThanOrEqual
+            } ordering)
+        {
+            return null;
+        }
+
+        var (value, isNull) = IsNullConstant(ordering.Right) ? (ordering.Left, true) : (ordering.Right, IsNullConstant(ordering.Left));
+        if (!isNull)
+            return null;
+
+        var nullValue = Expression.Constant(null, value.Type);
+        return value.RemoveConvert() is ConstantExpression
+            ? Expression.Constant(false)
+            : Expression.AndAlso(Expression.Equal(value, nullValue), Expression.NotEqual(value, nullValue));
+    }
+
+    private static bool IsNullConstant(Expression operand)
+        => operand.RemoveConvert() is ConstantExpression { Value: null };
+
+    // `x.Tags == null`: the driver writes `{ Tags: null }`, which also matches an array that has a null item (#302). The coalesce makes it a computed
+    // value, which is compared in the aggregation dialect. An array is only equal to an array there, but a missing one isn't null.
+    // Null if the operands aren't such an array and null.
+    private Expression? WholeArrayIsNull(Expression left, Expression right)
+    {
+        var value = (IsNullConstant(right) ? left : IsNullConstant(left) ? right : null)?.RemoveConvert();
+        if (value is null || _inVectorSearchFilter || !IsStoredValue(value)
+            || !NativeTranslation.MongoQueryLanguageRenderer.HasNullableItems(value.Type))
+        {
+            return null;
+        }
+
+        var nullValue = Expression.Constant(null, value.Type);
+        return Expression.OrElse(
+            Expression.Call(IsMissingMethod.MakeGenericMethod(value.Type), value),
+            Expression.Equal(Expression.Coalesce(value, nullValue), nullValue));
+
+        // A member of a row, or an entry of a dictionary in it. Anything else is a computed value already, and has no element that can be missing.
+        static bool IsStoredValue(Expression expression)
+            => MemberOwnerType.StripCasts(expression) switch
+            {
+                MemberExpression { Expression: { } owner } => MemberOwnerType.StripCasts(owner) is ParameterExpression || IsStoredValue(owner),
+                MethodCallExpression { Method: { Name: "get_Item" }, Object: { } dictionary, Arguments: [{ } key] }
+                    => key.Type == typeof(string) && IsStoredValue(dictionary),
+                MethodCallExpression { Method: { Name: nameof(Mql.Field), DeclaringType: var type }, Arguments: [var owner, ..] }
+                    => type == typeof(Mql) && (MemberOwnerType.StripCasts(owner) is ParameterExpression || IsStoredValue(owner)),
+                _ => false
+            };
+    }
+
+    // The filter language of $vectorSearch has no $expr.
+    private bool _inVectorSearchFilter;
+
+    private static readonly MethodInfo IsMissingMethod = typeof(Mql).GetMethod(nameof(Mql.IsMissing))!;
 
     // DateTimeOffset.DateTime/.Date are rewritten to a UTC-labelled wall-clock value (UTC field + stored offset).
     private static bool IsDateTimeOffsetWallClockMember(Expression expression)

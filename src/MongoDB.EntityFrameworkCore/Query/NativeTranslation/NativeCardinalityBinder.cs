@@ -471,6 +471,11 @@ internal static class NativeCardinalityBinder
                 }
             }
 
+            // The server sorts every text after every number.
+            if (op is MongoAggregateOperator.Min or MongoAggregateOperator.Max
+                && MongoExpressionTranslator.MixesCharForms(selector is null && bareSourceProjection is { } bare ? bare.Expression : operand))
+                return false;
+
             // Min/Max reduce the stored value, so an operand whose server ordering differs from the CLR one (a string-stored TimeSpan) declines (NativeAggregateReadBack).
             if (op is MongoAggregateOperator.Min or MongoAggregateOperator.Max
                 && NativeAggregateReadBack.FindOperandProperty(select, operand) is { } orderedProperty
@@ -516,7 +521,8 @@ internal static class NativeCardinalityBinder
                 && !isPostSetOpAggregate
                 && NativeJoinScopeTranslator.TryRewriteJoined(mongoQ, predicate.Parameters[0], predicate.Body, out var joinedPredicate))
             {
-                if (select.HasPaging && !mongoQ.AreAllJoinsRowCountPreserving()
+                // A condition on the root alone is recorded behind the paging, and stays behind it wherever that goes.
+                if (joinedPredicate.ReadsJoined && select.HasPaging && !mongoQ.AreAllJoinsRowCountPreserving()
                     || !joinedPredicate.Translator.TryTranslate(Expression.Not(joinedPredicate.Body), out var negatedJoined))
                 {
                     return false;

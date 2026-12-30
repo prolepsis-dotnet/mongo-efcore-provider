@@ -401,6 +401,20 @@ public class NativeGroupByConstructedDateTests(TemporaryDatabaseFixture database
         Assert.Equal(4, value(db, 2024).ToList().Count);
     }
 
+    public static TheoryData<string, Func<IQueryable<Order>, IEnumerable>> QueriesWithADayThatExistsInEveryRow
+        => new()
+        {
+            { "31st of longer months", q => q.Where(o => o.PlacedAt.Month == 1 || o.PlacedAt.Month == 7).GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 31)).Select(g => new { g.Key, N = g.Count() }) },
+            { "30th except of February", q => q.Where(o => o.PlacedAt.Month != 2).GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 30)).Select(g => g.Key) },
+            { "29 February of leap years", q => q.Where(o => o.PlacedAt.Year == 2024).GroupBy(o => new DateTime(o.PlacedAt.Year, 2, 29)).Select(g => new { g.Key, N = g.Count() }) },
+            { "same day of March", q => q.GroupBy(o => new DateTime(o.PlacedAt.Year, 3, o.PlacedAt.Day)).Select(g => new { g.Key, N = g.Count() }) }
+        };
+
+    [Theory]
+    [MemberData(nameof(QueriesWithADayThatExistsInEveryRow))]
+    public void Groups_by_a_day_that_not_every_month_has(string name, Func<IQueryable<Order>, IEnumerable> query)
+        => Groups_by_a_constructed_date_as_over_objects(name, query);
+
     [Fact]
     public void Checks_a_variable_each_time_the_query_runs()
     {

@@ -117,6 +117,29 @@ internal sealed partial class MongoQueryLanguageRenderer
         => b.Left is MongoFieldExpression or MongoDictionaryEntryExpression
            && b.Right is MongoConstantExpression or MongoParameterExpression;
 
+    /// <summary>Whether a value of the type is an array that may have a null item. Neither a string nor a <c>byte[]</c> is one.</summary>
+    internal static bool HasNullableItems(Type type)
+        => type.TryGetEnumerableElementType() is { } itemType && itemType.IsNullableType();
+
+    /// <summary>
+    /// The operators for an array that equals, or doesn't equal, <paramref name="value"/>. <c>{ Tags: null }</c> also matches an array that has a
+    /// null item (#302), but <c>$type: "array"</c> only the array itself. The two are exact complements, whatever is stored.
+    /// </summary>
+    internal static BsonDocument ArrayEqualityOperators(MongoBinaryOperator comparison, BsonValue value)
+    {
+        if (!value.IsBsonNull)
+            return new BsonDocument(comparison is MongoBinaryOperator.Equal ? "$eq" : "$ne", value);
+
+        var isNull = new BsonDocument { { "$eq", value }, { "$not", new BsonDocument("$type", "array") } };
+        return comparison is MongoBinaryOperator.Equal ? isNull : new BsonDocument("$not", isNull);
+    }
+
+    /// <summary>
+    /// Whether this renders the filter of a <c>$vectorSearch</c>, which has no <c>$type</c>: a null check of an array there also finds an array that
+    /// has a null item.
+    /// </summary>
+    internal bool IsVectorSearchFilter { get; init; }
+
     private BsonDocument RenderAsExpr(MongoExpression node, PlaceholderTable placeholders)
         => new BsonDocument("$expr", MongoAggregationExpressionRenderer.Render(node, placeholders));
 
@@ -131,6 +154,13 @@ internal sealed partial class MongoQueryLanguageRenderer
                 $"Expected MongoFieldExpression on the left side of a comparison; got '{binary.Left.GetType().Name}'.")
         };
         var value = MongoValueRenderer.RenderValue(binary.Right, placeholders);
+        if (binary.Operator is MongoBinaryOperator.Equal or MongoBinaryOperator.NotEqual
+            && HasNullableItems(binary.Left.Type) && !IsVectorSearchFilter)
+        {
+            // Whether a parameter is null is only known per execution.
+            return new BsonDocument(
+                elementName, placeholders.TryMakeArrayEquality(value, binary.Operator) ? value : ArrayEqualityOperators(binary.Operator, value));
+        }
 
         var op = binary.Operator switch
         {
@@ -144,8 +174,25 @@ internal sealed partial class MongoQueryLanguageRenderer
                 $"Unsupported comparison operator '{binary.Operator}'.")
         };
 
+        // A parameter that is null in one execution is dealt with there (MongoPipelineFactory).
+        if (binary.Right is MongoConstantExpression { Value: null })
+            op = StrictOperator(op) ?? op;
+
         return new BsonDocument(elementName, new BsonDocument(op, value));
     }
+
+    /// <summary>
+    /// The operator to compare with null instead of <paramref name="name"/>, or <see langword="null"/> if that is right as it is.
+    /// <c>{ N: { $lte: null } }</c> matches null and missing values, but in C# no value is less than, or equal to, null in an ordering
+    /// comparison (#299). <c>{ N: { $lt: null } }</c> matches nothing, and its negation everything.
+    /// </summary>
+    internal static string? StrictOperator(string name)
+        => name switch
+        {
+            "$lte" => "$lt",
+            "$gte" => "$gt",
+            _ => null
+        };
 
     /// <summary>
     /// <c>{ path: { $eq: value } }</c>. Every query-dialect equality uses this form, never the bare

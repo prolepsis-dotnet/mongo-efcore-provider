@@ -204,7 +204,9 @@ internal sealed class MongoGroupElementTranslator
             MongoConvertExpression convert => PropagatesMissingAsNull(convert.Operand),
             MongoMathExpression math => IsNullPropagatingMathFunction(math.Function) && math.Operands.All(PropagatesMissingAsNull),
             MongoDatePartExpression datePart => PropagatesMissingAsNull(datePart.Operand),
-            MongoConstructedDateExpression constructed => constructed.Parts.All(PropagatesMissingAsNull),
+            // The check of a stored number fails for a missing one.
+            MongoConstructedDateExpression constructed
+                => constructed.Parts.All(part => PropagatesMissingAsNull(part) && !MongoConstructedDateExpression.IsStoredNumber(part)),
             MongoTimeZoneExpression timeZone => PropagatesMissingAsNull(timeZone.Operand),
             MongoCoalesceExpression coalesce => PropagatesMissingAsNull(coalesce.Left) && PropagatesMissingAsNull(coalesce.Right),
             MongoTrimExpression trim => PropagatesMissingAsNull(trim.Source) && (trim.Chars is null || PropagatesMissingAsNull(trim.Chars)),
@@ -317,6 +319,8 @@ internal sealed class MongoGroupElementTranslator
 
         if (_joinScope == null)
         {
+            // `g.Sum(r => r.Items.Count(x => x.Price > r.Rank))`: the accumulators and the key are computed for each document, so the row is its root.
+            _rootTranslator.RowParam = ElementEntityType is null ? null : FindRowParameter(body);
             return (valueMode
                        ? _rootTranslator.TryTranslateValue(body, out result)
                        : _rootTranslator.TryTranslate(body, out result))
@@ -343,18 +347,22 @@ internal sealed class MongoGroupElementTranslator
                && (valueMode ? row.TryTranslateValue(out result) : row.Translator.TryTranslate(row.Body, out result));
     }
 
+    // On EF8 and EF9 a query parameter is a ParameterExpression too.
+    private static ParameterExpression? FindRowParameter(Expression body)
+        => FreeParameters.Of(body).Where(p => !NativeQueryParameter.TryGetQueryParameterName(p, out _)).ToList() is [var row] ? row : null;
+
     private bool TryTranslateOverReferencedCollections(Expression body, bool valueMode, [NotNullWhen(true)] out MongoExpression? result)
     {
         result = null;
         return _referencedRows is { Select.PendingGroupLookups: { } lookups }
-               && FreeParameters.Of(body).Where(p => !NativeQueryParameter.TryGetQueryParameterName(p, out _)).ToList() is [var element]
+               && FindRowParameter(body) is { } element
                && element.Type == RootClrType
                && NativeReferencedCollectionBinder.TryTranslateGrouped(_referencedRows, element, body, valueMode, lookups, out result);
     }
 
     /// <summary>The documents of a grouped row of a join or a <c>SelectMany</c>, for <see cref="TryRewriteRow"/>.</summary>
     internal MongoExpressionTranslator.JoinedScope[]? TryGetRowScopes()
-        => _joinedRows is null ? null : NativeJoinScopeTranslator.TryGetJoinedScopes(_joinedRows);
+        => _joinedRows is null ? null : NativeJoinScopeTranslator.TryGetGroupedRowScopes(_joinedRows);
 
     private bool ReadsUnwoundRows => _joinedRows is { Select.UnwindSources.Count: > 0 };
 

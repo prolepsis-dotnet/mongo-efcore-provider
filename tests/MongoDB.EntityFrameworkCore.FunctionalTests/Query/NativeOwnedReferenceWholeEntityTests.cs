@@ -690,31 +690,34 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
         Assert.Equal(9, result.Total);
     }
 
-    // A nav-entity-leaf projection's owner _id would leak into a set operation's or projected Distinct's dedup key, so it
-    // sets HasArrayProjectionLeaf and declines there.
+    // Two sides with the same selector are combined as documents, before the Select (#252), so the owner's _id isn't compared.
 
     [Fact]
-    public void Owned_reference_entity_leaf_in_anonymous_type_with_Concat_declines_under_NativeOnly()
+    public void Owned_reference_entity_leaf_in_anonymous_type_with_Concat_under_NativeOnly()
     {
-        var collection = SeedBlogs(nameof(Owned_reference_entity_leaf_in_anonymous_type_with_Concat_declines_under_NativeOnly));
+        var collection = SeedBlogs(nameof(Owned_reference_entity_leaf_in_anonymous_type_with_Concat_under_NativeOnly));
         using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() =>
+        var rows =
             db.Entities.AsNoTracking().Where(b => b.Title == "Alpha").Select(b => new { b.Title, b.Address })
                 .Concat(db.Entities.AsNoTracking().Select(b => new { b.Title, b.Address }))
-                .ToList());
+                .ToList();
+
+        Assert.Equal(["Alpha NYC 10001", "Alpha NYC 10001", "Beta LA 90001"], rows.Select(r => $"{r.Title} {r.Address.City} {r.Address.Zip}").Order());
     }
 
     [Fact]
-    public void Owned_reference_entity_leaf_in_anonymous_type_with_Union_declines_under_NativeOnly()
+    public void Owned_reference_entity_leaf_in_anonymous_type_with_Union_under_NativeOnly()
     {
-        var collection = SeedBlogs(nameof(Owned_reference_entity_leaf_in_anonymous_type_with_Union_declines_under_NativeOnly));
+        var collection = SeedBlogs(nameof(Owned_reference_entity_leaf_in_anonymous_type_with_Union_under_NativeOnly));
         using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() =>
+        var rows =
             db.Entities.AsNoTracking().Select(b => new { b.Title, b.Address })
                 .Union(db.Entities.AsNoTracking().Select(b => new { b.Title, b.Address }))
-                .ToList());
+                .ToList();
+
+        Assert.Equal(["Alpha NYC 10001", "Beta LA 90001"], rows.Select(r => $"{r.Title} {r.Address.City} {r.Address.Zip}").Order());
     }
 
     [Fact]
@@ -740,23 +743,39 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
         Assert.Equal(("Same", "NYC", "10001"), (row.Title, row.Address.City, row.Address.Zip));
     }
 
-    // Tracking and identity resolution need the real owner key; the Concat is declined, so it can't merge rows.
-    [Theory]
-    [InlineData(QueryTrackingBehavior.TrackAll)]
-    [InlineData(QueryTrackingBehavior.NoTrackingWithIdentityResolution)]
-    public void Owned_reference_entity_leaf_Concat_with_tracking_or_identity_resolution_does_not_return_merged_rows(
-        QueryTrackingBehavior trackingBehavior)
+    // An owned object can only be tracked with its owner, as in EF Core's other providers.
+    [Fact]
+    public void Owned_reference_entity_leaf_Concat_with_tracking_throws()
     {
-        var collection = SeedDuplicateBlogs(
-            nameof(Owned_reference_entity_leaf_Concat_with_tracking_or_identity_resolution_does_not_return_merged_rows)
-            + trackingBehavior);
+        var collection = SeedDuplicateBlogs(nameof(Owned_reference_entity_leaf_Concat_with_tracking_throws));
         using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
-        db.ChangeTracker.QueryTrackingBehavior = trackingBehavior;
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() =>
+        var exception = Assert.Throws<InvalidOperationException>(() =>
             db.Entities.Select(b => new { b.Title, b.Address })
                 .Concat(db.Entities.Select(b => new { b.Title, b.Address }))
                 .ToList());
+
+        Assert.Contains("owned entity without a corresponding owner", exception.Message);
+    }
+
+    [Fact]
+    public void Owned_reference_entity_leaf_Concat_with_identity_resolution_keeps_every_row()
+    {
+        var collection = SeedDuplicateBlogs(nameof(Owned_reference_entity_leaf_Concat_with_identity_resolution_keeps_every_row));
+        database.MongoDatabase.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName).InsertOne(new BsonDocument
+        {
+            { "_id", ObjectId.GenerateNewId() }, { "Title", "Other" },
+            { "Address", new BsonDocument { { "City", "LA" }, { "Zip", "90001" } } }
+        });
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+
+        var rows = db.Entities.AsNoTrackingWithIdentityResolution().Select(b => new { b.Title, b.Address })
+            .Concat(db.Entities.Select(b => new { b.Title, b.Address }))
+            .ToList();
+
+        Assert.Equal(
+            ["Other LA 90001", "Other LA 90001", .. Enumerable.Repeat("Same NYC 10001", 4)],
+            rows.Select(r => $"{r.Title} {r.Address.City} {r.Address.Zip}").Order());
     }
 
     private TestCollection<Blog> SeedDuplicateBlogs(string name)
@@ -777,12 +796,11 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
         return database.OpenCollection<Blog>(coll.CollectionNamespace.CollectionName);
     }
 
-    // An owned-collection leaf declines too; its elements also key off the owner _id.
     [Fact]
-    public void Owned_collection_leaf_in_anonymous_type_with_Concat_declines_under_NativeOnly()
+    public void Owned_collection_leaf_in_anonymous_type_with_Concat_under_NativeOnly()
     {
         var coll = database.MongoDatabase.GetCollection<BsonDocument>(UniqueCollectionName(
-            nameof(Owned_collection_leaf_in_anonymous_type_with_Concat_declines_under_NativeOnly)));
+            nameof(Owned_collection_leaf_in_anonymous_type_with_Concat_under_NativeOnly)));
         coll.InsertMany([
             new BsonDocument
             {
@@ -798,13 +816,14 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
         var collection = database.OpenCollection<BlogWithTags>(coll.CollectionNamespace.CollectionName);
         using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogWithTagsModel);
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() =>
+        var rows =
             db.Entities.AsNoTracking().Where(b => b.Title == "Alpha").Select(b => new { b.Title, b.Tags })
                 .Concat(db.Entities.AsNoTracking().Where(b => b.Title == "Beta").Select(b => new { b.Title, b.Tags }))
-                .ToList());
+                .ToList();
+
+        Assert.Equal(["Alpha: a1, a2", "Beta: b1"], rows.Select(r => $"{r.Title}: {string.Join(", ", r.Tags.Select(t => t.Name))}").Order());
     }
 
-    // The set operation declines with a string owner key too.
     private class StringKeyedBlog
     {
         public string Id { get; set; } = "";
@@ -813,10 +832,10 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
     }
 
     [Fact]
-    public void Owned_reference_entity_leaf_with_string_owner_key_in_anonymous_type_with_Union_declines_under_NativeOnly()
+    public void Owned_reference_entity_leaf_with_string_owner_key_in_anonymous_type_with_Union_under_NativeOnly()
     {
         var coll = database.MongoDatabase.GetCollection<BsonDocument>(UniqueCollectionName(
-            nameof(Owned_reference_entity_leaf_with_string_owner_key_in_anonymous_type_with_Union_declines_under_NativeOnly)));
+            nameof(Owned_reference_entity_leaf_with_string_owner_key_in_anonymous_type_with_Union_under_NativeOnly)));
         coll.InsertMany([
             new BsonDocument
             {
@@ -832,9 +851,11 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
         var collection = database.OpenCollection<StringKeyedBlog>(coll.CollectionNamespace.CollectionName);
         using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, mb => mb.Entity<StringKeyedBlog>().OwnsOne(b => b.Address));
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() =>
+        var rows =
             db.Entities.AsNoTracking().Where(b => b.Title == "Alpha").Select(b => new { b.Title, b.Address })
                 .Union(db.Entities.AsNoTracking().Where(b => b.Title == "Beta").Select(b => new { b.Title, b.Address }))
-                .ToList());
+                .ToList();
+
+        Assert.Equal(["Alpha NYC 10001", "Beta LA 90001"], rows.Select(r => $"{r.Title} {r.Address.City} {r.Address.Zip}").Order());
     }
 }

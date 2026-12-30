@@ -161,8 +161,11 @@ db.Orders
 The keys are of kind `Unspecified`, and are compared with the date and time that the value shows, whatever its kind, as in .NET. This applies to the native query provider,
 which is the default.
 
-In a query that the native provider translates, a year, month, day or time from a variable that makes a date that doesn't exist, such as
-`new DateTime(o.PlacedAt.Year, month, 1)` with month 13, now fails the query with a `MongoCommandException`. It used to be carried over into the next month or year without an error.
+In a query that the native provider translates, a date that doesn't exist, such as `new DateTime(o.PlacedAt.Year, month, 1)` with month 13 or
+`new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 31)` with an order placed in April, now fails the query with a `MongoCommandException`. It used to be carried over into the next month or year without an error.
+
+The same applies to a key constructed from stored numbers, such as `new DateTime(p.Year, p.Month, 1)`. A number that is null or missing in a document also fails
+the query, where the key used to be null.
 
 #### Why
 
@@ -323,6 +326,51 @@ orders whose `Limit` is `null` too.
 #### Mitigations
 
 To treat a missing limit as no limit, say so: `Where(o => limit == null || o.Lines.Count > limit)`.
+
+### `<=` or `>=` with a variable that is null matches nothing
+
+#### Old behavior
+
+`<=` and `>=` with a variable that is `null` matched the documents that have `null`, or don't have the element:
+
+```csharp
+int? max = null;
+db.Orders.Where(o => o.Discount <= max);                    // the orders without a discount
+db.Orders.Where(o => o.Discount <= max).ExecuteDelete();    // deleted them
+```
+
+Where the server computes the value that is compared, every document could match, also with `<` or `>`: `Where(o => o.Placed.Year > year)` with a
+`year` that is `null` returned all orders.
+
+#### New behavior
+
+A comparison with `null` is false, and true under `!`, as in C#: both queries match nothing.
+
+#### Mitigations
+
+To select the documents without a value, say so: `Where(o => o.Discount == null)`. To treat a missing limit as no limit:
+`Where(o => max == null || o.Discount <= max)`.
+
+### An array with a null item is not null
+
+#### Old behavior
+
+`x.Tags == null` in a filter also matched the documents whose array contains `null`, and `x.Tags != null` left them out:
+
+```csharp
+// { _id: 1, Tags: [null, "a"] }
+db.Items.Where(x => x.Tags == null);                                  // returned document 1
+db.Items.Where(x => x.Tags != null && x.Tags.Contains("a"));          // didn't
+db.Items.Where(x => x.Tags == null).ExecuteDelete();                  // deleted it
+```
+
+#### New behavior
+
+Only an array that is itself `null`, or missing, is `null`. This is about arrays whose items can be `null`, such as `List<string>` or `int?[]`.
+
+#### Mitigations
+
+To find the arrays that contain `null` too, say so: `Where(x => x.Tags == null || x.Tags.Contains(null))`.
 
 ### A `bool` of a missing reference is neither true nor false
 

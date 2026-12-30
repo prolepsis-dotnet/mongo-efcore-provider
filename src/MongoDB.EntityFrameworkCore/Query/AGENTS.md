@@ -220,8 +220,21 @@ Scope, joins, grouping:
 - **What follows a `SelectMany` runs over the unwound rows (#284)**: `MongoSelectDefinition.UnwindOps` holds each unwind (`MongoUnwindOp`) and the
   operators after it, in the order written, and `ActiveOps` records there while `IsUnwindTerminalOnly`. The rows are resolved like a joined row
   (`NativeJoinScopeTranslator.TryGetRowScope`, `TryRewriteJoined`): the owner, then one scope for each source.
-  - After `{ $unwind: "$Items" }` the owner's `Items` is ONE element. A read of the collection off the owner (`o.Items.Count`) must decline
-    (`ReadsUnwoundCollection`); the pipeline would fail on the server, or read null. A new arm that translates an owner-scope expression must ask it.
+  - After `{ $unwind: "$Items" }` the owner's `Items` is ONE element. A read of the collection off the owner (`o.Items.Count`) reads a copy of the array,
+    which a `$set` before the `$unwind` puts in `__mongoef_unwound` (`TryReadKeptArrays`, `MongoUnwindSource.KeepsArray`): one more scope of the row, so it is translated like
+    any other document. The array's own place would fail on the server, or read null, so a new arm that translates an owner-scope expression must use
+    `TryRewriteJoined` or ask `ReadsUnwoundCollection`. Not for a referenced collection, nor through a cast of the owner.
+    - The copy is made only if something reads it: every row holds the whole array.
+    - The operand of a `MongoConcatOp` makes the copies that are read after it (`AppendUnwindStages`).
+  - A condition on the elements of an array can read every document of a joined row (`o.Items.Any(x => x.Price > i.Price)`, also over a plain join), but not one
+    that a left join can leave out (`TryGetEnclosingScopes`). Each has a path of its own (`MongoOuterFieldExpression`), so whatever resolves a member must prefix it
+    with that of `FindJoinedScope` or `FindOuterScope`: without it the root's field of that name is read, without an error. Refused in the list of a group, whose
+    rows are not the root of the document.
+  - Such a condition can also read an object that the element or the row owns (`x.Size.Width > o.Rank`). The server compares the two values, and a missing one is
+    less than any other, so a member behind an optional object is read as null there (`ReadsThroughMissingObject`, `OuterField`). In the aggregates and the key of a
+    group the row is `RowParam`, not `SelfParam`, which would turn on the whole-entity arms. In a sorted list of a group it is unknown, and refused (#470).
+  - A `Select` over the elements that reads through such an object gives nulls, whatever the type of the value (`x.Items.Select(i => i.Size.Width).Distinct().Any(w => w < 3)`).
+    `MongoArrayElementInfo.MayBeNull` says so to the operators after it, through a `Distinct` or set operator: without it the null is less than any value.
   - A join from the rows (`join p in products on i.ProductId equals p.Id`, or a navigation of a referenced element) is one more source
     (`MongoUnwindSource.Join`, `TryTranslateJoinFromUnwoundRows`), not a `JoinInfo`: its `$lookup` reads its key from inside the unwound element, so the
     lowerer emits it in its place among `UnwindOps` and leaves it out of the `$lookup`s before them. The fallback must not see that `$lookup`: the
@@ -633,7 +646,12 @@ Scope, joins, grouping:
 - **`OfType` is a filter on the rows as they are at that point**: after paging that was deferred past a join it goes behind that paging
   (`AddPredicateAfterDeferredPaging`), and a join after it is placed after both (`MoveDeferredPagingAheadOfNextJoin`). On a joined entity it is refused, under
   `Native` too: what follows would read the row's own document, natively and through the driver.
-- **A join from an entity that was selected out of an earlier join** (`Join(..).OfType<Dog>().Select(d => d.Kennel.Name)`, `HasJoinAfterSelectedEntity`): the
+  - After a join that returns its outer row (`Join(.., (a, c) => a)`), also with a filter or a sort in between, `OfTypeBeforeJoinRewriter` moves it ahead of the join
+    before navigation expansion, so what follows is translated as for `Set<Dog>().Join(..)`. Not past paging, which it would change, and not from
+    `Select(x => x.a)` over the pair of a join (`join .. where .. select a`): that is still closed by the `Select`. It also stays where it is if the source of
+    the join has a join of its own, a written one or one for a reference that an operator or a query filter reads (`JoinFinder`), because hardly anything is
+    translated after an `OfType` between two joins; and if a filter in between casts the row to a type outside `T`'s line.
+- **A join from an entity that was selected out of an earlier join** (`Join(..).Take(3).OfType<Dog>().Select(d => d.Kennel.Name)`, `HasJoinAfterSelectedEntity`): the
   row shows only the later joins, and the scope has a level for every one. A `Select` is rewritten to a row of all joins (`OverRowOfAllJoins`); other
   operators decline. The driver-LINQ bridge loses every row if an `OfType` is between two joins that it can't strip (`GuardAgainstOfTypeBetweenJoins`).
 - **A joined entity that no arm of `Select` could bind declines the query** (`HasUnboundJoinInnerEntityLeaf`). Left alone, a later `Select` confirms the joins and
@@ -658,7 +676,8 @@ Scope, joins, grouping:
   sorting, paging, `First`/`Single`/`Last`, scalar aggregates, `Contains`, `Distinct` and further set ops. An alias's rows come from every
   operand, so check all of them (`Operands`): each must be a property stored alike, which then serializes the other side of a comparison, or a
   default-serialized value of a type `BsonValue.Create` maps. A value that some operand can store as null behind a non-nullable type declines,
-  because a filter would silently drop or keep the row that reading must throw for (`HasValueInEveryRow`). A member of an object that an
+  because a filter would silently drop or keep the row that reading must throw for (`HasValueInEveryRow`). A value of a reference has one on the
+  branch where a test of that reference proves it is there (`x.Ref == null ? 0 : x.Ref.Num`), not where its key is tested. A member of an object that an
   operand constructs, or of its whole key (`x.N.Value`), is looked up by its path (`ProjectionOf`). EF rejects a second `Select`.
 - **After a `Select` on a set op of whole entities** (`a.Concat(b).Select(x => x.Rank)`, `IsProjectionOfSetOpOutput`) the rows are documents until the final
   `$project`, as without a set op: the `$limit` of `First`/`Single` and the `$match` of `Contains` go to `TrailingOps`, and `Sum`/`Max` reduce the projected value.
@@ -769,12 +788,12 @@ Rendering (null/missing/dialect semantics):
   groups, aggregates, set operations and bulk operations. In a final `Select` the client evaluates it, in the time zone of the computer.
 - **A date constructed from parts (`new DateTime(x.When.Year, x.When.Month, 1)`) is translated only as a group key** (`MongoConstructedDateExpression`, `$dateFromParts`).
   A final `Select` constructs it on the client, and a `Distinct` compares its parts.
-  - .NET throws for a date that doesn't exist, where the server carries it over into the next month, so every part must be known to be in range (`TryCreate`): a stored
-    number is refused.
-  - With a variable as a part (`new DateTime(year, x.When.Month, 1)`, `MayNotExist`) the server checks each date: if one of its parts isn't what it was made of, it was carried
-    over, and a `$toDate` of a message fails the query. A check on the client would also throw where .NET doesn't: if no row is grouped, or for day 31 where all rows are in January.
+  - .NET throws for a date that doesn't exist, where the server carries it over into the next month, so a date that isn't known to exist (`MayNotExist`) is
+    checked by the server: one with a variable (`new DateTime(year, x.When.Month, 1)`) or a stored number as a part, or with a day that some months don't have. If one of its parts
+    isn't what it was made of, it was carried over, and a `$toDate` of a message fails the query. A computation with a variable or a stored number is refused: it can overflow. A check on the client would also throw where .NET doesn't: if no row is grouped, or for day 31 where all rows are in January.
     - Refused if no part reads the row (`new DateTime(DateTime.UtcNow.Year, month, 1)`): the server evaluates such an expression, with the message, before it reads a row.
-    - Refused if the variable may be null (`(int)year` in a compiled query): the key would be null, which is read as `0001-01-01`.
+    - Refused if the variable may be null (`(int)year` in a compiled query): the key would be null, which is read as `0001-01-01`. A stored number that is null or missing fails the
+      query. One that is stored in another form (not `HasDefaultKeySerialization`) is refused.
   - It is a clock time of kind `Unspecified`. Every reference to it from a later stage is marked (`MongoDatePartExpression.ComputedTimeOf`): it is read back with that kind
     (`NativeDateTimeKindReadBack`), and compared with what a value shows, not with its instant (`TryTranslateConstructedDateComparison`). An unmarked reference
     would compare in local time, which no test shows on a computer in UTC.
@@ -1032,6 +1051,9 @@ Shapers and projections:
   runs natively (`allowSizes`).
   A member of a row that a constructor makes (`Select(o => new Row(o.Name)).Distinct()`) isn't known to be the argument, whatever its name, so an operator
   that reads one is refused (`MongoGrouping.HasConstructedRows`, #400), as it is over a join. A tuple or an anonymous type is known to hold its values.
+  A `Distinct` that a later `Distinct`, `Max` or `Min` makes redundant is left out before navigation expansion (`RedundantDistinctRemover`), with only `Select` and
+  `Where` in between, unless one of their lambdas can tell equal rows apart (a `decimal` or `double` as text, a member of a `DateTimeOffset`). Only where the
+  query would be refused with it: the members of a tuple row, for one, are translated over a `Distinct` but not over a projection.
   Over the rows of a projected `Distinct` or a `GroupBy` with a `Select`, the shaper builds each row and evaluates the selector over it
   (`TryEvaluateSelectOverGroupedRows`), only if the rows hold nothing but values.
 - **The mixed reader reads a computed scalar leaf whole** (`IsClientComputedLeaf`, `TryBindClientComputedLeaf`);
@@ -1209,7 +1231,14 @@ Shapers and projections:
   - **`TakeWhile` and `SkipWhile` cut the array at the first element the predicate isn't true for** (`RenderWhile`: `$indexOfArray` over a `$map` of
     `$not`, then `$slice`), so they need an order. `DefaultIfEmpty` holds its item as `Second`; an array of documents has no default to put there.
   - **A `HasBsonRepresentation` on a collection has no effect on its items**, so `StoredSerialization.HasDefaultKeySerialization` ignores it. A `byte[]` is binary
-    data, not an array: its items can't be read, and the refusal says so (`QueryLimitations.ByteArrayItems`).
+    data, not an array: its items can't be read, and the refusal says so (`QueryLimitations.ByteArrayItems`). Its `Length` is `$binarySize` (`MongoStringLengthExpression`, #297); `ByteArrayLengthRewriter` makes `Count()`, `LongCount()` and `Any()` a `Length`, also the `Any()` that EF Core makes of `Length > 0`, but not in the pre-filter of a vector search, which is taken out before.
+    The bridge refuses the length in every query that falls back (`QueryLimitations.ByteArrayLength`): the driver's `$size` matches no binary value. A `byte[]` that is stored
+    as a binary vector declines (`ReadsBinaryVector`), because its bytes have a header.
+  - **`{ Tags: null }` also matches an array that has a null item** (#302), so a null check of an array whose items can be null gets `$type: "array"` beside it
+    (`ArrayEqualityOperators`), for a parameter in each execution (`TryMakeArrayEquality`). Don't use `$expr` for it: no index, no dictionary entries, and
+    `$elemMatch` can't have it. The filter of a vector search has neither `$type` nor `$expr`, so it keeps the plain form. The bridge compares a computed
+    value, but only for a stored member (`WholeArrayIsNull`): `Mql.IsMissing` takes nothing else. `list.Contains(x.Tags)` with a null in the
+    list still has the defect.
   - **Values are serialized by the array's ITEM serializer** (`TranslateElementValue`), and relational operators, `Max` and `Min` need
     `IsServerOrdered`: a `Guid`, `TimeSpan` or `DateTimeOffset` does not sort as in .NET.
   - **Owned types are value objects wherever they can be, like complex types** (owner's rule, #407): `Distinct` and the set operators compare contents, also
@@ -1221,13 +1250,23 @@ Shapers and projections:
     ahead of its `Select` after navigation expansion (`OwnedDistinctRewriter`): `DistinctBy(s).Where(p of s).Select(f of s)`. `MongoDistinctOp.By` groups by the values
     that `s` reads and keeps the first document of each group, so whatever follows is an operator over an ordinary entity query and needs no arm of its own.
     - Every operator with a lambda over the rows must be composed with `s` or refused there (`VisitMethodCall`). One left on top of the `Select` finds the members of
-      the rows by name in the entity below it, and answers with other values. `GroupBy`, joins, `SelectMany` and set operations are refused.
+      the rows by name in the entity below it, and answers with other values. Joins and `SelectMany` are refused.
+    - `GroupBy` groups the documents by the key composed with `s`, and `GroupReader` composes the lambdas that read elements of `g` (`g.Max(r => r.City)`) in the operators over
+      the groups. An element selector of `s` in its place gives wrong rows: navigation expansion applies those, so `TranslateGroupBy` ignores one that is still there.
+      What it can't compose is refused in every mode. After a `Concat` of `Select`s, what it composes but the binder declines can still fall back.
+    - `A.Select(s).Concat(B.Select(s))` with the same `s` is `A.Concat(B).Select(s)`, and `Union` has a `DistinctBy(s)` in between. Other selectors, `Intersect`
+      and `Except` stay as they are written, and decline: `HoldsAnEntity`, `HasArrayProjectionLeaf`.
+    - The elements of two `SelectMany`s over the same owned list are combined while the rows are still unwound documents, all of one form: a `MongoConcatOp` among
+      the `UnwindOps` (`HaveSameUnwoundRows`), not a `SetOperation`. So what follows reads them as unwound rows. The `$unwind` of each operand has to write
+      the element's position too, if the element is the result (`AppendUnwindStages`, `wholeElementPath`).
     - `s` is bound in a scratch `MongoQueryExpression` to find the values (`TryGetDistinctValues`). One that the client would change afterwards declines.
     - Navigation expansion leaves out the includes of an entity's or owned object's own owned types where it doesn't recognize the object after a `Distinct`; the
       rewriter adds them wherever the result reads a whole one (`IncludeAdder`). Without them the result holds nulls.
     - A filter or sort on a navigation makes the rows a join's. If `s` reads only the entity the query started with, `Select(ti => ti.Outer)` goes in first. Refused: values
       of a joined entity, and paging deferred past the joins.
-    - The fallback would return null for the objects, so such a query never falls back (`HasDistinctOfOwnedValues`).
+    - Composing with `s` leaves operators over lists that would be loaded, with their includes. `ReadSimplifier` turns one whose result is a value (`Lines.Count`,
+      `Lines.First().Sku`) into one over the stored list. One that gives an item, or something that holds one, keeps its includes, which load what the item owns.
+    - The fallback would return null for the objects, so such a query never falls back, nor does one with a `MongoConcatOp` (`HasDistinctOfOwnedValues`).
   - **`Distinct` and the set operators have no order**, so nothing positional composes after them (`MongoArrayExpression.IsOrdered`); a sort restores one.
   - **A set operator compares stored forms**, an embedded object by its mapped members, so both arrays must be stored alike (`AreStoredAlike`). A list from the query is
     serialized with the stored array's item serializer, so translate the stored side first.

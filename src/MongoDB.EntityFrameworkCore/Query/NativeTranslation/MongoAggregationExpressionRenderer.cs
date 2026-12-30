@@ -465,7 +465,9 @@ internal static partial class MongoAggregationExpressionRenderer
     private static BsonValue RenderLength(MongoStringLengthExpression node, PlaceholderTable placeholders, string? elementVariable)
     {
         var operand = RenderOperand(node.Operand, placeholders, elementVariable);
-        return NullPropagating(new BsonDocument("$strLenCP", operand), (node.Operand, operand));
+        return node.IsBinary
+            ? new BsonDocument("$binarySize", operand)
+            : NullPropagating(new BsonDocument("$strLenCP", operand), (node.Operand, operand));
     }
 
     // $indexOfCP already answers null for a null/missing haystack, but a null/missing needle is a server error.
@@ -490,7 +492,7 @@ internal static partial class MongoAggregationExpressionRenderer
 
     // C#/EF null propagation for a member-style string call (s.Substring(0, 1) is null for a null s) whose server
     // operator doesn't propagate null/missing: $substrCP answers "", $strLenCP and a $indexOfCP needle are server
-    // errors. Wraps in a lazy $cond answering null when any operand that MayBeNull is null or missing. Operands'
+    // errors ($binarySize does propagate). Wraps in a lazy $cond answering null when any operand that MayBeNull is null or missing. Operands'
     // rendered values are cloned, not re-rendered, so a parameter keeps a single placeholder-table entry. $trim,
     // $replaceAll, $toString and a $indexOfCP haystack already propagate and aren't wrapped.
     private static BsonValue NullPropagating(BsonValue rendered, params (MongoExpression Node, BsonValue Rendered)[] operands)
@@ -641,16 +643,20 @@ internal static partial class MongoAggregationExpressionRenderer
             return date;
 
         // A part that is out of range carries over into the others, so the date has other parts than it was made of. The server fails for a year that is out of
-        // range by itself. There is no operator that fails with a message, so this converts the message to a date. It is null if a part is, as the date is.
+        // range by itself. There is no operator that fails with a message, so this converts the message to a date. It is null if a date that a part is taken from is
+        // null, as the key is then, which fails when it is read. A stored number that is missing or null fails here. The date is
+        // null then, and so are its parts, which a month and a day that are both null would be equal to, so the date itself is checked too.
         const string variable = "date";
         var checks = Enumerable.Range(1, node.Parts.Count - 1).Select(
-            i => new BsonDocument("$eq", new BsonArray { new BsonDocument(DatePartOperators[i], "$$" + variable), Part(i) }));
+            i => new BsonDocument("$eq", new BsonArray { new BsonDocument(DatePartOperators[i], "$$" + variable), Part(i) }))
+            .Prepend(new BsonDocument("$ne", new BsonArray { "$$" + variable, BsonNull.Value }));
         var message = new BsonArray { "There is no such date: " };
         for (var i = 0; i < node.Parts.Count; i++)
         {
             if (i > 0)
                 message.Add(i < 3 ? "-" : i == 3 ? " " : i == 6 ? "." : ":");
-            message.Add(new BsonDocument("$toString", Part(i)));
+            var text = new BsonDocument("$toString", Part(i));
+            message.Add(MongoConstructedDateExpression.IsStoredNumber(node.Parts[i]) ? IfNull(text, "null") : text);
         }
 
         return new BsonDocument("$let", new BsonDocument
@@ -1291,6 +1297,8 @@ internal static partial class MongoAggregationExpressionRenderer
             // An item the array doesn't have is null, whatever its CLR type.
             MongoArrayItemExpression arrayItem => arrayItem.DefaultValue is null,
             MongoArrayAggregateExpression aggregate => aggregate.IsNullWhenEmpty,
+            // Select(x => x.Size.Width).Distinct() has a null for each x without a Size.
+            MongoCurrentElementExpression current => IsNullableClrType(current.Type) || current.Element.MayBeNull,
             // The looked-up array can be empty.
             MongoArrayReduceExpression { OperatorName: not "$sum" } or MongoMappedArrayReduceExpression { OperatorName: not "$sum" } => true,
             // Only its comparison-operand form is ever null (see RenderComparisonOperand).
@@ -1487,7 +1495,9 @@ internal static partial class MongoAggregationExpressionRenderer
         {
             MongoBinaryExpression { Operator: MongoBinaryOperator.Equal or MongoBinaryOperator.NotEqual } comparison
                 when (comparison.Operator == MongoBinaryOperator.NotEqual) == outcome
+                     // That a null check has an answer says nothing about what it checks.
                      && NullComparedOperand(comparison) is { } operand
+                         and not (MongoLookupNullCheckExpression or MongoElementNullCheckExpression)
                 => [operand],
             MongoBinaryExpression { Operator: MongoBinaryOperator.OrElse } orElse when !outcome
                 => ProvenNonNullWhen(orElse.Left, false).Concat(ProvenNonNullWhen(orElse.Right, false)),
@@ -1496,6 +1506,8 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoUnaryExpression { Operator: MongoUnaryOperator.Not } negation => ProvenNonNullWhen(negation.Operand, !outcome),
             // `c.Address != null` over a complex element: present on the true branch of a not-null test, on the false branch of a null test.
             MongoElementNullCheckExpression check when check.IsNotNull == outcome => [check],
+            // `o.Customer != null`: the joined document is there.
+            MongoLookupNullCheckExpression { HasKey: true } check when check.IsNotNull == outcome => [check],
             _ => []
         };
 

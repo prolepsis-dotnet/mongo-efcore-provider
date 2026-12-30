@@ -114,7 +114,7 @@ internal sealed partial class MongoExpressionTranslator
         pathPrefix = null;
         if (!TryGetRow(Unwrap(node), out rowType, out var isOuter)
             || !rowType.IsInHierarchy()
-            || (_outerParam is not null && _innerPrefix is null))
+            || (_outerScopes is not null && _innerPrefix is null))
         {
             return false;
         }
