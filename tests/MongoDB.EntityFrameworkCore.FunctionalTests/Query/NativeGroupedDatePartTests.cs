@@ -71,6 +71,10 @@ public class NativeGroupedDatePartTests(TemporaryDatabaseFixture database) : ICl
         ["??, member of a Select"] = q => q.Select(d => new { d.Id, S = d.Sent ?? Day }).Where(x => x.S.Year == 2020),
         ["?? in a group"] = q => q.GroupBy(d => d.Name).Select(g => new { g.Key, N = g.Max(d => (d.Sent ?? Late).Hour) }),
         ["?? over a max"] = q => q.GroupBy(d => d.Name).Select(g => new { g.Key, Last = g.Max(d => d.Sent) }).Where(x => (x.Last ?? Late).Hour == 23),
+        ["cast to nullable, Where"] = q => q.Select(d => new { d.Id, S = (DateTime?)d.Date }).Where(x => x.S!.Value.Hour > 4),
+        ["cast to nullable, GroupBy"] = q => q.Select(d => (DateTime?)d.Box.Date).GroupBy(x => x!.Value.Year).Select(g => new { g.Key, N = g.Count() }),
+        ["cast to nullable, Sum"] = q => new object?[] { q.Select(d => (DateTime?)d.When).Sum(x => (int?)x!.Value.Hour) },
+        ["cast to nullable, missing"] = q => q.Where(d => d.Boss != null).Select(d => new { S = (DateTime?)d.Boss!.Date }).Where(x => x.S!.Value.Year == 2020),
         ["conditional, Where"] = q => q.Where(d => (d.Number == 1 ? d.Date : Late).Hour == 23).Select(d => new { d.Id }),
         ["conditional, null"] = q => q.Where(d => d.Number == 1 && (d.Number == 1 ? d.Date : (DateTime?)null)!.Value.Year == 2020).Select(d => new { d.Id }),
         ["conditional, owned"] = q => q.Where(d => (d.Number == 1 ? d.Box.Date : d.Date).Day == 3).Select(d => new { d.Id }),
@@ -124,6 +128,7 @@ public class NativeGroupedDatePartTests(TemporaryDatabaseFixture database) : ICl
         ["changed date or a value"] = q => q.Where(d => (d.Number == 1 ? d.Shifted : Day).Day == 2).Select(d => new { d.Id }),
         ["Distinct of the value of a nullable, GroupBy"] = q => q.Select(d => d.Sent!.Value).Distinct().GroupBy(x => x.Year).Select(g => new { g.Key, N = g.Count() }),
         // The time that a clock or a captured date shows depends on its kind, which the rows don't tell.
+        ["cast of a local date"] = q => q.Where(d => ((DateTime?)d.Local)!.Value.Hour == 5).Select(d => new { d.Id }),
         ["Distinct of the clock"] = q => new object?[] { q.Select(d => DateTime.Today).Distinct().Count(x => x.Hour == 0) },
         ["Distinct of a date or a value"] = q => new object?[] { q.Select(d => new { d.Name, D = d.Number == 1 ? d.Date : Late }).Distinct().Count(x => x.D.Hour == 23) },
         ["Concat of a date or a value"] = q => new object?[] { q.Select(d => new { d.Name, D = d.Number == 1 ? d.Date : Late }).Concat(q.Select(d => new { d.Name, D = d.Date })).Count(x => x.D.Hour == 23) },
@@ -190,12 +195,19 @@ public class NativeGroupedDatePartTests(TemporaryDatabaseFixture database) : ICl
         => string.Join("\n", rows.ToList().Select(r => JsonSerializer.Serialize(r)).Order(StringComparer.Ordinal));
 
     private static List<Row> Rows
-        => [NewRow(1, "a", Day), NewRow(2, "a", Day.AddHours(5)), NewRow(3, "b", Day.AddHours(5)), NewRow(4, "b", Day.AddHours(31)), NewRow(5, "c", Day.AddYears(1).AddHours(1))];
+    {
+        get
+        {
+            List<Row> rows = [NewRow(1, "a", Day), NewRow(2, "a", Day.AddHours(5)), NewRow(3, "b", Day.AddHours(5)), NewRow(4, "b", Day.AddHours(31)), NewRow(5, "c", Day.AddYears(1).AddHours(1))];
+            rows[2].Boss = rows[0];
+            return rows;
+        }
+    }
 
     private static Row NewRow(int id, string name, DateTime date)
         => new()
         {
-            Id = id, Name = name, Number = id % 2, BossId = id == 3 ? 1 : null, Date = date, When = date, Sent = id == 5 ? null : date, Local = date.ToLocalTime(), MaybeLocal = date.ToLocalTime(), Shifted = date, Text = date,
+            Id = id, Name = name, Number = id % 2, Date = date, When = date, Sent = id == 5 ? null : date, Local = date.ToLocalTime(), MaybeLocal = date.ToLocalTime(), Shifted = date, Text = date,
             Box = new() { Date = date.AddDays(1) }, Parts = [new() { Date = date }, new() { Date = date.AddHours(1) }]
         };
 

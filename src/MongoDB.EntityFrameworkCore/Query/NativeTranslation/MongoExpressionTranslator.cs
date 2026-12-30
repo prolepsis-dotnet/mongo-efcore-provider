@@ -343,6 +343,10 @@ internal sealed partial class MongoExpressionTranslator
     // The date that a part is taken from. isDay: the part is a date itself, which is compared with other dates.
     private MongoExpression? TranslateDateReceiver(Expression receiver, Type receiverType, bool isDay)
     {
+        // ((DateTime?)x.When).Value.Hour
+        if (UnwrapNullableValue(receiver) is UnaryExpression { NodeType: ExpressionType.Convert, Method: null } cast && cast.Operand.Type == receiverType)
+            receiver = cast.Operand;
+
         MongoExpression receiverExpr;
         if (TryResolveMember(receiver, out var property, out var fieldPath, out var dateTimeIsOuter))
         {
