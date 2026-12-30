@@ -601,6 +601,23 @@ internal sealed class MongoSelectDefinition
     }
 
     /// <summary>
+    /// Whether the member at <paramref name="path"/> of an object that is made under an output is one of its
+    /// <see cref="MongoDocumentConstructionExpression.ValuesOfNullable"/>, here or, as for <see cref="FindThrowOnNullProjection"/>, in a projected set-op operand.
+    /// </summary>
+    internal bool ConstructsValueOfNullable(string[] path)
+    {
+        return _projections.Any(p => p.Alias == path[0] && IsValueOfNullable(p.Expression, 1))
+               || _setOperations.Any(link => link.OperandsProjected && link.OperandSelect.ConstructsValueOfNullable(path));
+
+        bool IsValueOfNullable(MongoExpression value, int index)
+            => value is MongoDocumentConstructionExpression made
+               && index < path.Length
+               && (index == path.Length - 1
+                   ? made.ValuesOfNullable.Contains(path[index])
+                   : IsValueOfNullable(made.Members.FirstOrDefault(m => m.MemberName == path[index]).Value, index + 1));
+    }
+
+    /// <summary>
     /// Whether the output under <paramref name="alias"/> has <see cref="MongoProjection.ThrowsWhenUnmatched"/> set, in <see cref="Projection"/> or, as
     /// for <see cref="FindThrowOnNullProjection"/>, in a projected set-op operand.
     /// </summary>

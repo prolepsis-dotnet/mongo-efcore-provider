@@ -119,7 +119,23 @@ public class GroupByNullableValueTests(TemporaryDatabaseFixture database) : ICla
         ["Conditional_whole_key_nullable"] = q => q.GroupBy(d => new { d.Id, d.Score, d.Date }).Select(g => new { K = g.Count() > 0 ? g.Key : null, M = g.Max(d => d.Number) }),
         ["Conditional_bare_whole_key"] = q => q.GroupBy(d => new { d.Id, d.Name }).Select(g => g.Key.Id > 1 ? g.Key : null),
         ["Conditional_part_of_key"] = q => q.GroupBy(d => new { P = new { d.Id, d.Converted }, d.Name }).Select(g => new { K = g.Count() > 0 ? g.Key.P : null }),
-        ["Conditional_object_with_key"] = q => q.GroupBy(d => new { d.Id, d.Converted }).Select(g => new { K = g.Count() > 0 ? new { g.Key, X = g.Count() } : null })
+        ["Conditional_object_with_key"] = q => q.GroupBy(d => new { d.Id, d.Converted }).Select(g => new { K = g.Count() > 0 ? new { g.Key, X = g.Count() } : null }),
+        ["Whole_key_with_an_id_and_a_value"] = q => q.GroupBy(d => new { S = d.Score!.Value, d.Id }).Select(g => new { g.Key }),
+        ["Conditional_key_with_an_id_and_a_value"] = q => q.GroupBy(d => new { S = d.Score!.Value, d.Id }).Select(g => new { K = g.Count() > 0 ? g.Key : null }),
+        ["Conditional_not_taken_with_a_value"] = q => q.GroupBy(d => new { S = d.Score!.Value, d.Id }).Select(g => new { K = g.Key.Id < 4 ? g.Key : null }),
+        ["Conditional_number"] = q => q.GroupBy(d => d.Score!.Value).Select(g => new { V = g.Count() > 0 ? g.Key : -1 }),
+        ["Conditional_object_of_values"] = q => q.GroupBy(d => d.Score!.Value).Select(g => new { V = g.Count() > 0 ? new { Id = g.Key } : null }),
+        ["Conditional_boxed_key"] = q => q.GroupBy(d => new { d.Id, d.Name }).Select(g => new { K = g.Count() > 0 ? (object)g.Key : null }),
+        ["Nested_long_cast"] = q => q.GroupBy(d => d.Score!.Value).Select(g => new { P = new { V = (long)g.Key } }),
+        ["Nested_math"] = q => q.GroupBy(d => d.Score).Select(g => new { P = new { V = Math.Abs(g.Key!.Value) } }),
+        ["Nested_truncated"] = q => q.GroupBy(d => d.Id).Select(g => new { P = new { V = (int)g.Average(d => d.Score)! } }),
+        ["Nested_date"] = q => q.GroupBy(d => d.Date!.Value).Select(g => new { P = new { g.Key } }),
+        ["Nested_enum"] = q => q.GroupBy(d => d.Color!.Value).Select(g => new { P = new { g.Key } }),
+        ["Nested_concat"] = q => q.GroupBy(d => d.Score!.Value).Select(g => new { P = new { V = g.Key } }).Concat(q.GroupBy(d => d.Score!.Value).Select(g => new { P = new { V = g.Key } })),
+        ["Nested_concat_second"] = q => q.Select(d => new { P = new { V = d.Number } }).Concat(q.GroupBy(d => d.Score!.Value).Select(g => new { P = new { V = g.Key } })),
+        ["Nested_max_concat"] = q => q.GroupBy(d => d.Id).Select(g => new { P = new { V = g.Max(d => d.Score!.Value) } }).Concat(q.Select(d => new { P = new { V = d.Number } })),
+        ["Nested_then_order"] = q => q.GroupBy(d => d.Score!.Value).Select(g => new { P = new { g.Key }, X = g.Count() }).OrderBy(r => r.P.Key).Take(9),
+        ["Nested_then_distinct"] = q => q.GroupBy(d => new { S = d.Score!.Value, d.Name }).Select(g => new { P = new { g.Key.S } }).Distinct()
     };
 
     // A null isn't noticed in the rows of these: a later operator on the server reads it.
@@ -131,6 +147,8 @@ public class GroupByNullableValueTests(TemporaryDatabaseFixture database) : ICla
         ["Whole_key_of_a_second_GroupBy"] = q => q.GroupBy(d => new { d.Score, d.Name }).Select(g => new { V = (int)g.Key.Score!, X = g.Count() }).GroupBy(r => new { r.V, r.X }).Select(g => new { g.Key, N = g.Count() }),
         ["Nested_key_of_a_second_GroupBy"] = q => q.GroupBy(d => new { d.Score, d.Name }).Select(g => new { V = (int)g.Key.Score!, X = g.Count() }).GroupBy(r => r.V).Select(g => new { P = new { g.Key }, B = g.Key > 4 }),
         ["Average_of_a_cast"] = q => new object?[] { q.GroupBy(d => d.Score).Select(g => (int)g.Key!).Average() },
+        ["Nested_then_where"] = q => q.GroupBy(d => d.Score!.Value).Select(g => new { P = new { g.Key } }).Where(r => r.P.Key > 4),
+        ["Nested_then_groupby"] = q => q.GroupBy(d => new { S = d.Score!.Value, d.Name }).Select(g => new { P = new { g.Key.S } }).GroupBy(r => r.P.S).Select(g => new { g.Key, N = g.Count() }),
         ["Average_of_a_distinct_cast"] = q => new object?[] { q.GroupBy(d => new { d.Score, d.Name }).Select(g => (int)g.Key.Score!).Distinct().Average() }
     };
 

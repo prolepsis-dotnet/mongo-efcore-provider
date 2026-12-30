@@ -1177,6 +1177,8 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         // recurses. Anything else (accumulator output, g.Key reference, constant) reads at the value's own translated type,
         // then converts: reading at a declared `object` type (Odata_groupby_empty_key's `Value`) would yield a raw
         // Decimal128 instead of a decimal.
+        var readsValueOfNullable = !memberType.IsNullableType() && _elementDocument is null
+                                   && _queryExpression.Select.ConstructsValueOfNullable([..path, memberName]);
         Expression read = value switch
         {
             MongoArrayExpression list => BuildGroupList([..path, memberName], list.Element, memberType),
@@ -1189,10 +1191,12 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             MongoDocumentConstructionExpression nested => BuildDocumentConstructionExpression(nested, [..path, memberName]),
             MongoElementRefExpression { ValueProperty: { } property } element when !StoredSerialization.HasDefaultKeySerialization(property)
                 => BsonBinding.CreateGetPropertyValueAtPath(
-                    _elementDocument ?? DocParameter, [..path, memberName], property, PropertyReadType(property, memberType),
+                    _elementDocument ?? DocParameter, [..path, memberName], property,
+                    PropertyReadType(property, readsValueOfNullable ? memberType.MakeNullable() : memberType),
                     _elementDocument is null
                     && (ReadsNullOfAnOperand(string.Join(".", [..path, memberName]), memberType) || NativeGroupByBinder.MayLackKeyPart(_queryExpression.Select, element.Path))),
-            _ => ReadDocumentConstructionMemberGeneric(construction, path, memberName, value.Type)
+            _ => ReadDocumentConstructionMemberGeneric(
+                construction, path, memberName, readsValueOfNullable ? value.Type.MakeNullable() : value.Type)
         };
 
         return read.ConvertIfRequired(memberType);

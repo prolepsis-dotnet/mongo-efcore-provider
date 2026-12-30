@@ -352,7 +352,8 @@ internal static partial class NativeGroupByBinder
             return new MongoElementRefExpression(path, source.Type);
 
         return new MongoDocumentConstructionExpression(
-            source, members.Select(m => (m.MemberName, ReadKeyMember(select, path + "." + m.MemberName, m.Value, scope))).ToList());
+            source, members.Select(m => (m.MemberName, ReadKeyMember(select, path + "." + m.MemberName, m.Value, scope))).ToList(),
+            members.Where(m => ReadsValueOfNullable(m.Value, scope)).Select(m => m.MemberName).ToList());
     }
 
     // A conditional over constructions that can't be read back whole (a class map reads `Id` from `_id`): the shaper evaluates it. Its test is projected
@@ -404,6 +405,10 @@ internal static partial class NativeGroupByBinder
                 case UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Operand: var number } when IsTruncated(node):
                     return TryStage(number);
 
+                // `(object)g.Key`: read as what it is.
+                case UnaryExpression { NodeType: ExpressionType.Convert, Operand: { Type.IsValueType: false } value } when node.Type.IsAssignableFrom(value.Type):
+                    return TryStage(value);
+
                 // It throws for a null, and only in that branch.
                 case MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: { } nullable } when Nullable.GetUnderlyingType(nullable.Type) is not null:
                     return TryStage(nullable);
@@ -417,7 +422,7 @@ internal static partial class NativeGroupByBinder
                 || read is MongoDocumentConstructionExpression && !TryResolveKeyAccess(MongoExpressionTranslator.Unwrap(node), scope, out _, out _))
                 return false;
 
-            projections.Add(new MongoProjection(alias, read));
+            projections.Add(new MongoProjection(alias, read, ReadsValueOfNullable: ReadsValueOfNullable(node, scope)));
             staged.TryAdd(node, alias);
             return true;
         }
@@ -453,7 +458,7 @@ internal static partial class NativeGroupByBinder
             if (TryTranslateGroupComputation(mongoQ, AsServerNumber(value), scope, accumulators, nextOutputField, out result, out throwsOnNull))
             {
                 // A construction reads its member as this type before it casts, and so sees the null.
-                if (result is MongoConvertExpression number && (type.IsNullableType() || ReadsValueOfNullable(value, scope)))
+                if (result is MongoConvertExpression number && type.IsNullableType())
                     result = new MongoConvertExpression(number.Operand, number.Type.MakeNullable());
 
                 return true;
@@ -530,6 +535,7 @@ internal static partial class NativeGroupByBinder
             return false;
 
         var translatedMembers = new List<(string, MongoExpression)>();
+        var valuesOfNullable = new List<string>();
         foreach (var (nestedMemberName, nestedValue) in nestedMembers)
         {
             // A nested member is read by the construction's class map, which cannot make a null group throw.
@@ -538,21 +544,13 @@ internal static partial class NativeGroupByBinder
                 || throwsOnNull)
                 return false;
 
-            // A null is seen if the member is read as a nullable before it is made what it is declared as.
-            if (IsNonNullableValueType(translated.Type) && ReadsValueOfNullable(nestedValue, scope))
-                translated = translated switch
-                {
-                    MongoElementRefExpression { OwnedValue: null, ComplexValue: null } read => new MongoElementRefExpression(
-                        read.Path, read.Type.MakeNullable(), read.NullSafe, read.ValueProperty, read.ThrowsOnNull, computedTime: read.ComputedTime),
-                    MongoBinaryExpression { IsArithmetic: true } when MongoConvertExpression.ToOperatorFor(translated.Type) is not null
-                        => new MongoConvertExpression(translated, translated.Type.MakeNullable()),
-                    _ => translated
-                };
+            if (ReadsValueOfNullable(nestedValue, scope))
+                valuesOfNullable.Add(nestedMemberName);
 
             translatedMembers.Add((nestedMemberName, translated));
         }
 
-        result = new MongoDocumentConstructionExpression(expr, translatedMembers);
+        result = new MongoDocumentConstructionExpression(expr, translatedMembers, valuesOfNullable);
         return true;
     }
 
