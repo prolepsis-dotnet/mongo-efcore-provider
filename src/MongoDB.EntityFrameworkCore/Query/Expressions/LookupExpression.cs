@@ -65,11 +65,15 @@ internal sealed class LookupExpression
             : (foreignKey.PrincipalKey.Properties, foreignKey.Properties);
         LocalField = GetFieldPath(localKey[0]);
         ForeignField = GetFieldPath(foreignKeyProperties[0]);
+        ComparesInstants = MongoExpressionTranslator.IsStoredDateTimeOffset(localKey[0]);
         if (localKey.Count > 1)
         {
             // Nothing references a null: the principal's parts always have a value, and $eq answers false for a value and null or nothing.
             CompositeKey = localKey
-                .Zip(foreignKeyProperties, (local, foreign) => new LookupKeyPair(GetFieldPath(local), GetFieldPath(foreign), MayBeNull: false))
+                .Zip(foreignKeyProperties, (local, foreign) => new LookupKeyPair(GetFieldPath(local), GetFieldPath(foreign), MayBeNull: false)
+                {
+                    ComparesInstants = MongoExpressionTranslator.IsStoredDateTimeOffset(local)
+                })
                 .ToList();
         }
 
@@ -243,42 +247,48 @@ internal sealed class LookupExpression
     public IReadOnlyList<LookupKeyPair>? CompositeKey { get; private set; }
 
     /// <summary>
-    /// Whether the single key is a <see cref="System.DateTimeOffset"/>, which equals another by its instant (<see cref="InstantKeys"/>). Not for an
-    /// <c>Include</c>: EF Core compares the offsets of the keys too when it connects the entities.
+    /// Whether the single key is a <see cref="System.DateTimeOffset"/>, which equals another by its instant (<see cref="InstantKeys"/>).
     /// </summary>
     public bool ComparesInstants { get; init; }
 
-    /// <summary>With <see cref="ComparesInstants"/>, whether a null key equals a null or missing one.</summary>
-    public bool NullInstantsMatch { get; init; }
+    // An Include compares the stored documents, with the offsets: EF Core does too when it connects the entities. The other lookups of a navigation are
+    // those of a join or a SelectMany, and those that only count or reduce.
+    internal bool ConnectsEntities
+        => Navigation is not null
+           && (IsIncluded || !(ForceUnwind || IsCountConsumerLookup || PipelineKind is LookupPipelineKind.CorrelatedReducer));
+
+    private bool HasInstantKey => ComparesInstants && !ConnectsEntities;
 
     // The variables of a key with an instant, and the conditions that match it. The exact instant can't use an index. The range of the documents with
     // its millisecond can, so it goes first; a value in another form is a range of one.
     private static void AddInstantKey(
-        BsonDocument let, BsonArray conditions, string variable, string localField, string foreignField, bool nullsMatch)
+        BsonDocument let, BsonArray conditions, string variable, string localField, string foreignField)
     {
         var local = "$" + localField;
         let.Add(variable, MongoAggregationExpressionRenderer.RenderInstantKeyAt(local));
-        let.Add(variable + "From", Bound(new BsonDocument("DateTime", local + ".DateTime")));
-        let.Add(variable + "To", Bound(new BsonDocument { { "DateTime", local + ".DateTime" }, { "Ticks", new BsonDocument("$literal", BsonMaxKey.Value) } }));
+        // From a missing value to null, if the key is either: that has every document without one, where an $ifNull around the field would lose the index.
+        let.Add(variable + "From", Bound(new BsonDocument("DateTime", local + ".DateTime"), otherwise: "$$REMOVE"));
+        let.Add(variable + "To", Bound(
+            new BsonDocument { { "DateTime", local + ".DateTime" }, { "Ticks", new BsonDocument("$literal", BsonMaxKey.Value) } },
+            otherwise: BsonNull.Value));
 
-        BsonValue foreign = nullsMatch ? new BsonDocument("$ifNull", new BsonArray { "$" + foreignField, BsonNull.Value }) : "$" + foreignField;
+        var foreign = "$" + foreignField;
         conditions.Add(new BsonDocument("$gte", new BsonArray { foreign, $"$${variable}From" }));
         conditions.Add(new BsonDocument("$lte", new BsonArray { foreign, $"$${variable}To" }));
         conditions.Add(new BsonDocument("$eq", new BsonArray
         {
-            MongoAggregationExpressionRenderer.RenderInstantKeyAt("$" + foreignField), $"$${variable}"
+            MongoAggregationExpressionRenderer.RenderInstantKeyAt(foreign), $"$${variable}"
         }));
 
-        BsonValue Bound(BsonDocument document)
-            => MongoAggregationExpressionRenderer.WhenDocument(
-                local, document, new BsonDocument("$ifNull", new BsonArray { local, BsonNull.Value }));
+        BsonValue Bound(BsonDocument document, BsonValue otherwise)
+            => MongoAggregationExpressionRenderer.WhenDocument(local, document, new BsonDocument("$ifNull", new BsonArray { local, otherwise }));
     }
 
     private (BsonDocument Let, BsonDocument Match) InstantKeyLetAndMatch()
     {
         var let = new BsonDocument();
         var conditions = new BsonArray();
-        AddInstantKey(let, conditions, "instant", LocalField, ForeignField, NullInstantsMatch);
+        AddInstantKey(let, conditions, "instant", LocalField, ForeignField);
         return (let, new BsonDocument("$and", conditions));
     }
 
@@ -528,16 +538,16 @@ internal sealed class LookupExpression
 
     /// <summary>The <c>let</c> of the null-excluding form: the local key, null-normalized.</summary>
     internal BsonDocument NullExcludingLet()
-        => ComparesInstants
+        => HasInstantKey
             ? InstantKeyLetAndMatch().Let
             : new BsonDocument("k", new BsonDocument("$ifNull", new BsonArray { $"${LocalField}", BsonNull.Value }));
 
     internal BsonDocument NullExcludingMatch()
     {
-        var conditions = ComparesInstants
+        var conditions = HasInstantKey
             ? InstantKeyLetAndMatch().Match["$and"].AsBsonArray
             : [new BsonDocument("$eq", new BsonArray { $"${ForeignField}", "$$k" })];
-        conditions.Insert(0, new BsonDocument("$ne", new BsonArray { ComparesInstants ? "$$instant" : "$$k", BsonNull.Value }));
+        conditions.Insert(0, new BsonDocument("$ne", new BsonArray { HasInstantKey ? "$$instant" : "$$k", BsonNull.Value }));
         return new BsonDocument("$and", conditions);
     }
 
@@ -740,7 +750,7 @@ internal sealed class LookupExpression
             return ToKeyedLookupStageDocument([]);
         }
 
-        if (ComparesInstants)
+        if (HasInstantKey)
         {
             var (let, match) = InstantKeyLetAndMatch();
             return PipelineLookupStage(let, match, renderStage);
@@ -759,7 +769,7 @@ internal sealed class LookupExpression
     internal BsonDocument ToKeyedLookupStageDocument(BsonArray pipeline, BsonDocument? let = null)
     {
         var body = new BsonDocument("from", From);
-        if (ComparesInstants)
+        if (HasInstantKey)
         {
             var (keyLet, match) = InstantKeyLetAndMatch();
             (let ??= []).AddRange(keyLet);
@@ -825,7 +835,7 @@ internal sealed class LookupExpression
     private BsonDocument CompositeKeyLookupStageDocument(
         IReadOnlyList<LookupKeyPair> keys, System.Func<LookupPipelineStage, BsonDocument>? renderStage)
     {
-        var (let, match) = CompositeKeyLetAndMatch(keys);
+        var (let, match) = CompositeKeyLetAndMatch(keys, byInstant: !ConnectsEntities);
         return PipelineLookupStage(let, match, renderStage);
     }
 
@@ -834,7 +844,7 @@ internal sealed class LookupExpression
     /// <see cref="LookupKeyPair.ExcludesNullLocal"/> also non-null on the local side) of a composite-key lookup. Shared by the join
     /// form and by the sub-pipeline form that a filtered, ordered or paged keyed array uses.
     /// </summary>
-    internal static (BsonDocument Let, BsonDocument Match) CompositeKeyLetAndMatch(IReadOnlyList<LookupKeyPair> keys)
+    internal static (BsonDocument Let, BsonDocument Match) CompositeKeyLetAndMatch(IReadOnlyList<LookupKeyPair> keys, bool byInstant = true)
     {
         var let = new BsonDocument();
         var conditions = new BsonArray();
@@ -842,16 +852,17 @@ internal sealed class LookupExpression
         {
             var key = keys[i];
             var variable = $"k{i}";
-            if (!key.ComparesInstants)
+            var isInstant = key.ComparesInstants && byInstant;
+            if (!isInstant)
                 let.Add(variable, NullNormalized($"${key.LocalField}", key.MayBeNull));
 
             // A guarded part (EF's `outerKey != null &&`) matches nothing for a null outer value; an unguarded one equates null with null.
             if (key.ExcludesNullLocal)
                 conditions.Add(new BsonDocument("$ne", new BsonArray { $"$${variable}", BsonNull.Value }));
 
-            if (key.ComparesInstants)
+            if (isInstant)
             {
-                AddInstantKey(let, conditions, variable, key.LocalField, key.ForeignField, key.MayBeNull);
+                AddInstantKey(let, conditions, variable, key.LocalField, key.ForeignField);
                 continue;
             }
 

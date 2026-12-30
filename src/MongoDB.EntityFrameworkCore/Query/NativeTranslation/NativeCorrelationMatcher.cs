@@ -580,7 +580,6 @@ internal static class NativeCorrelationMatcher
             {
                 IsCorrelatedArraySource = true,
                 ComparesInstants = MongoExpressionTranslator.IsStoredDateTimeOffset(innerProperty),
-                NullInstantsMatch = !excludesNull && outerProperty.IsNullable && innerProperty.IsNullable,
                 ExcludesNullLocalKey = excludesNull,
                 ElementFilters = filters ?? [],
                 ElementSort = elementSort ?? [],

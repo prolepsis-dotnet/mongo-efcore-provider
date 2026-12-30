@@ -146,6 +146,8 @@ public class NativeDateTimeOffsetKeyTests(TemporaryDatabaseFixture database) : I
         // The operand of the outer operation has a member with another name than the first operand has.
         Check((v, p) => v.Select(x => x.At).Except(v.Where(x => x.Id != 2).Select(x => x.Place.Since).Union(p.Select(y => y.At))));
         Check((v, p) => v.Where(x => x.Id < 3).Select(x => x.At).Union(v.Select(x => x.Place.Since).Intersect(p.Select(y => y.At))));
+        Check((v, p) => v.Select(x => x.At).Union(p.Select(y => y.Place.Since).Union(v.Select(x => x.Place.Since).Intersect(p.Select(y => y.At)))));
+        Check((v, p) => v.Select(x => x.Maybe).Concat(p.Select(y => y.Maybe).Except(v.Select(x => x.Place.Until))));
         Check((v, _) => v.GroupBy(x => x.At).Select(g => new { g.Key, __key0 = g.Count(), ___key0 = g.Max(x => x.Id) }));
         Check((v, _) => v.GroupBy(x => new { __key0 = x.At, _first = x.Group }).Select(g => new { g.Key._first, N = g.Count() }));
     }
@@ -163,6 +165,50 @@ public class NativeDateTimeOffsetKeyTests(TemporaryDatabaseFixture database) : I
         Assert.Equal([1, 2], db.OldVisits.GroupBy(x => x.At).Select(g => g.Count()).ToList().Order());
         Assert.Equal(2, db.OldVisits.Select(x => x.At).Distinct().Count());
         Assert.Equal(5, db.OldVisits.Join(db.OldVisits, x => x.At, y => y.At, (x, y) => new { X = x.Id, Y = y.Id }).ToList().Count);
+    }
+
+    [Fact]
+    public void A_join_on_a_key_with_a_member_that_is_null_or_missing()
+    {
+        // Null equals null in such a key, and a missing value reads as null.
+        Check((v, p) => v.Join(p, x => new { x.Maybe }, y => new { y.Maybe }, (x, y) => new { V = x.Id, P = y.Id }));
+        using var db = CreateContext();
+        var plans = database.MongoDatabase.GetCollection<BsonDocument>("plans");
+        plans.UpdateOne("{ _id: 2 }", "{ $unset: { Maybe: 1 } }");
+        Check((v, p) => v.Join(p, x => new { x.Maybe }, y => new { y.Maybe }, (x, y) => new { V = x.Id, P = y.Id }));
+        Check((v, p) => v.Join(p, x => x.Maybe, y => y.Maybe, (x, y) => new { V = x.Id, P = y.Id }));
+        plans.UpdateOne("{ _id: 2 }", "{ $set: { Maybe: null } }");
+    }
+
+    [Fact]
+    public void Queries_over_a_navigation()
+    {
+        using var db = CreateContext();
+        db.AddRange(new Principal { Id = At(0, 5), Name = "p" }, new Principal { Id = At(60, 0), Name = "q" });
+        db.SaveChanges();
+        database.MongoDatabase.GetCollection<BsonDocument>("dependents").InsertMany(
+        [
+            Dependent(1, At(0, 0)), Dependent(2, At(0, 5)), Dependent(3, At(60, 0))
+        ]);
+        db.ChangeTracker.Clear();
+
+        Assert.Equal([1, 2, 3], db.Dependents.Join(db.Principals, d => d.PrincipalId, p => p.Id, (d, p) => d.Id).ToList().Order());
+        Assert.Equal([2, 1], db.Principals.OrderBy(p => p.Name).Select(p => p.Dependents.Count()).ToList());
+        // As EF Core connects them, which compares the offsets of the keys too.
+        Assert.Equal([1, 1], db.Principals.Include(p => p.Dependents).OrderBy(p => p.Name).AsEnumerable().Select(p => p.Dependents.Count).ToList());
+
+        static BsonDocument Dependent(int id, DateTimeOffset principal)
+            => new()
+            {
+                { "_id", id },
+                {
+                    "PrincipalId",
+                    new BsonDocument
+                    {
+                        { "DateTime", principal.UtcDateTime }, { "Ticks", principal.Ticks }, { "Offset", (int)principal.Offset.TotalMinutes }
+                    }
+                }
+            };
     }
 
     [Fact]
@@ -270,6 +316,19 @@ public class NativeDateTimeOffsetKeyTests(TemporaryDatabaseFixture database) : I
         public DateTimeOffset At { get; set; }
     }
 
+    public class Principal
+    {
+        public DateTimeOffset Id { get; set; }
+        public string Name { get; set; } = "";
+        public List<Dependent> Dependents { get; set; } = [];
+    }
+
+    public class Dependent
+    {
+        public int Id { get; set; }
+        public DateTimeOffset PrincipalId { get; set; }
+    }
+
     // Equal by its contents, as an owned object is to the provider.
     public class Place : IEquatable<Place>
     {
@@ -292,6 +351,8 @@ public class NativeDateTimeOffsetKeyTests(TemporaryDatabaseFixture database) : I
         public DbSet<Visit> Visits { get; set; } = null!;
         public DbSet<Plan> Plans { get; set; } = null!;
         public DbSet<OldVisit> OldVisits { get; set; } = null!;
+        public DbSet<Principal> Principals { get; set; } = null!;
+        public DbSet<Dependent> Dependents { get; set; } = null!;
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -303,6 +364,8 @@ public class NativeDateTimeOffsetKeyTests(TemporaryDatabaseFixture database) : I
                 b.OwnsOne(x => x.Place);
             });
             modelBuilder.Entity<OldVisit>().ToCollection("oldvisits");
+            modelBuilder.Entity<Principal>().ToCollection("principals").HasMany(p => p.Dependents).WithOne().HasForeignKey(d => d.PrincipalId);
+            modelBuilder.Entity<Dependent>().ToCollection("dependents");
             modelBuilder.Entity<Plan>(b =>
             {
                 b.ToCollection("plans");

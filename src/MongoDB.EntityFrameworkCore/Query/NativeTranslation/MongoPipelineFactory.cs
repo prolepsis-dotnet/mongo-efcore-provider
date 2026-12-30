@@ -678,7 +678,7 @@ internal sealed class MongoPipelineFactory
         BsonDocument? compositeLet = null;
         if (lookup.CompositeKey is { } compositeKey)
         {
-            var (let, match) = LookupExpression.CompositeKeyLetAndMatch(compositeKey);
+            var (let, match) = LookupExpression.CompositeKeyLetAndMatch(compositeKey, byInstant: !lookup.ConnectsEntities);
             compositeLet = let;
             stages.Add(new BsonDocument("$match", new BsonDocument("$expr", match)));
         }

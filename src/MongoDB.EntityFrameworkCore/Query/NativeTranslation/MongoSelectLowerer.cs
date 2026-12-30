@@ -576,7 +576,7 @@ internal sealed class MongoSelectLowerer
             // Ops recorded between the previous link and this one act on the result combined so far.
             AppendSelectOpStages(link.PrecedingOps, stages, sortFields, rows);
 
-            var operandStages = AppendSetOpOperandStages(link, firstOperand, sortFields);
+            var operandStages = AppendSetOpOperandStages(link, firstOperand, combinedRows ?? firstOperand, sortFields);
 
             if (link.Kind is MongoSetOperationKind.Intersect or MongoSetOperationKind.Except)
             {
@@ -595,6 +595,7 @@ internal sealed class MongoSelectLowerer
     private static List<MongoPipelineStage> AppendSetOpOperandStages(
         MongoSetOperation link,
         IReadOnlyList<MongoProjection> firstOperand,
+        IReadOnlyList<MongoProjection> combinedRows,
         SyntheticSortFieldAllocator sortFields)
     {
         var operandStages = new List<MongoPipelineStage>();
@@ -625,8 +626,8 @@ internal sealed class MongoSelectLowerer
 
         // A single member has the name that this operand gives it until the end.
         var rows = !link.OperandsProjected ? null
-            : link.RenamedFrom is var (own, first) ? [.. firstOperand.Where(p => p.Alias == first).Select(p => p with { Alias = own })]
-            : firstOperand;
+            : link.RenamedFrom is var (own, first) ? [.. combinedRows.Where(p => p.Alias == first).Select(p => p with { Alias = own })]
+            : combinedRows;
         AppendSetOpChainStages(link.OperandSelect, firstOperand, operandStages, sortFields, rows);
         AppendSelectOpStages(link.OperandSelect.TrailingOps, operandStages, sortFields, rows);
 
