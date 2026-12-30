@@ -682,7 +682,8 @@ internal static class NativeCardinalityBinder
             case MongoAggregateOperator.Min:
             case MongoAggregateOperator.Max:
             case MongoAggregateOperator.Average:
-                behavior = Nullable.GetUnderlyingType(resultType) != null
+                // Text can be null too: `Max(o => o.Name)` over no rows is null, as in .NET.
+                behavior = resultType.IsNullableType()
                     ? MongoEmptyAggregateBehavior.ReturnNull
                     : MongoEmptyAggregateBehavior.Throw;
                 break;
