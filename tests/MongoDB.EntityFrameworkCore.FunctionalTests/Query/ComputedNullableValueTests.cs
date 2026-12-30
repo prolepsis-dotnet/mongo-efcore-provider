@@ -16,9 +16,11 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 using MongoDB.EntityFrameworkCore.Infrastructure;
+using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -215,15 +217,71 @@ public class ComputedNullableValueTests(TemporaryDatabaseFixture database) : ICl
         Assert.Equal(Show(expected(Objects().AsQueryable())), Show(query(db.Orders)));
     }
 
+    // Each of these meets a null. It must not be read as 0, false or the first day of year 1.
+    private static readonly Dictionary<string, Func<IQueryable<Order>, object?>> NullReads = new()
+    {
+        ["key"] = q => Keys(q).Select(x => new { V = x.Key!.Value }).ToList(),
+        ["key_computed"] = q => Keys(q).Select(x => new { V = x.Key!.Value + 1 }).ToList(),
+        ["key_group_by"] = q => Keys(q).GroupBy(x => x.Key!.Value).Select(g => new { g.Key, N = g.Count() }).ToList(),
+        ["max"] = q => Maxes(q).Select(x => new { V = x.M!.Value }).ToList(),
+        ["computed"] = q => q.Select(o => new { S = o.Score + 1 }).Select(x => new { V = x.S!.Value }).ToList(),
+        ["computed_bare"] = q => q.Select(o => (o.Score + 1)!.Value).ToList(),
+        ["computed_distinct"] = q => q.Select(o => (o.Score + 1)!.Value).Distinct().ToList(),
+        ["computed_group_by"] = q => q.GroupBy(o => (o.Score + 1)!.Value).Select(g => new { g.Key, N = g.Count() }).ToList(),
+        ["computed_max_of_nulls"] = q => q.Where(o => o.Score == null).Max(o => (o.Score + 1)!.Value),
+        ["distinct_max_of_nulls"] = q => q.Where(o => o.Score == null).Select(o => o.Score).Distinct().Max(x => x!.Value),
+        ["distinct_average_of_nulls"] = q => q.Where(o => o.Score == null).Select(o => o.Score).Distinct().Average(x => x!.Value),
+        ["cast"] = q => q.Select(o => (int)(o.Score + 1)!).ToList(),
+        ["cast_reference"] = q => q.Select(o => new { V = ((int?)o.Customer!.Rank)!.Value }).ToList(),
+        ["conditional_constant"] = q => q.Select(o => new { V = (o.Rank > 1 ? (int?)5 : null)!.Value }).ToList(),
+        ["conditional_constant_computed"] = q => q.Select(o => new { V = (o.Rank > 1 ? (int?)5 : null)!.Value + 1 }).ToList(),
+        ["conditional_constant_cast"] = q => q.Select(o => new { V = (int)(o.Rank > 1 ? (int?)5 : null)! }).ToList(),
+        ["conditional_constant_distinct"] = q => q.Select(o => (o.Rank > 1 ? (int?)5 : null)!.Value).Distinct().ToList(),
+        ["conditional_bool"] = q => q.Select(o => new { V = (o.Rank > 1 ? (bool?)true : null)!.Value }).ToList(),
+        ["conditional_date"] = q => q.Select(o => new { V = (o.Rank > 1 ? (DateTime?)Day : null)!.Value }).ToList(),
+        ["conditional_variable"] = q => { int? five = 5, none = null; return q.Select(o => new { V = (o.Rank > 1 ? five : none)!.Value }).ToList(); },
+        ["conditional_field"] = q => q.Select(o => new { V = (o.Rank > 1 ? o.Score : 5)!.Value }).ToList(),
+        ["coalesce_variable"] = q => { int? none = null; return q.Select(o => new { V = (o.Score ?? none)!.Value }).ToList(); },
+        ["coalesce_field"] = q => q.Where(o => o.Id == 3).Select(o => new { V = (o.Score ?? o.CustomerId)!.Value }).ToList(),
+        ["coalesce_reference"] = q => q.Select(o => new { V = (o.Score ?? o.Customer!.Score)!.Value }).ToList(),
+        ["join"] = q => q.Join(q, a => a.Id, b => b.Id, (a, b) => new { V = (b.Score + 1)!.Value }).ToList(),
+        ["join_conditional"] = q => q.Join(q, a => a.Id, b => b.Id, (a, b) => new { V = (b.Rank > 1 ? (int?)a.Rank : null)!.Value }).ToList(),
+    };
+
+    public static TheoryData<string, MongoQueryProvider> NullCases
+    {
+        get
+        {
+            var cases = new TheoryData<string, MongoQueryProvider>();
+            foreach (var shape in NullReads.Keys)
+            {
+                cases.Add(shape, MongoQueryProvider.NativeOnly);
+                cases.Add(shape, MongoQueryProvider.Native);
+            }
+
+            return cases;
+        }
+    }
+
+    [Theory, MemberData(nameof(NullCases))]
+    public void Reading_the_value_of_a_null_throws(string shape, MongoQueryProvider mode)
+    {
+        using var db = Setup(mode);
+        Assert.IsNotType<NativeTranslationNotSupportedException>(Assert.Throws<InvalidOperationException>(() => NullReads[shape](db.Orders)));
+    }
+
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    public void Reading_the_value_of_a_null_throws(MongoQueryProvider mode)
+    public void ExecuteUpdate_does_not_store_a_null_in_a_required_property(MongoQueryProvider mode)
     {
         using var db = Setup(mode);
-        Assert.Throws<InvalidOperationException>(() => Keys(db.Orders).Select(x => new { V = x.Key!.Value }).ToList());
-        Assert.Throws<InvalidOperationException>(() => Maxes(db.Orders).Select(x => new { V = x.M!.Value }).ToList());
-        Assert.Throws<InvalidOperationException>(() => db.Orders.Select(o => new { S = o.Score + 1 }).Select(x => new { V = x.S!.Value }).ToList());
+        int? none = null;
+        var orders = db.Orders.Where(o => o.Id == 3);
+        Assert.ThrowsAny<MongoException>(() => orders.ExecuteUpdate(s => s.SetProperty(o => o.Rank, o => (o.Score + 1)!.Value)));
+        Assert.ThrowsAny<MongoException>(() => orders.ExecuteUpdate(s => s.SetProperty(o => o.Rank, o => (o.Rank > 5 ? (int?)5 : null)!.Value)));
+        Assert.ThrowsAny<MongoException>(() => orders.ExecuteUpdate(s => s.SetProperty(o => o.Rank, o => (o.Score ?? none)!.Value)));
+        Assert.Equal(2, orders.Select(o => o.Rank).Single());
     }
 
     private static (Func<IQueryable<Order>, object?>, Func<IQueryable<Order>, object?>) Same(Func<IQueryable<Order>, object?> query)

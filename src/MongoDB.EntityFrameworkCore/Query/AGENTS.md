@@ -1367,6 +1367,8 @@ Shapers and projections:
 - **A member read through an interface** (`((ISoftDelete)e).IsDeleted`, #283) becomes a read of the member that implements it (`InterfaceMemberRewriter`), before
   nav-expansion and again after it, which adds the query filters. An explicit implementation is left as it is, and declines.
 - **Spec scalar functions.**
+  - `.Value` of a nullable is the nullable itself, for a stored value (`TryResolveMember`), an alias (`TryResolveFlattenedAlias`) and a computed one (`TranslateOperand`, #566):
+    a filter leaves a null out. Where it is read back, `ClassifyNonNullableValueRead` has to see every null that can get there, a constant and a variable too, or it is read as 0.
   - `x.Flag.Value` of a `bool?` as a condition is `x.Flag == true`, and its negation `x.Flag == false` (`TryGetNullableBoolRead`): a null, for which C# throws,
     satisfies neither. A negation of more than that (`!(x.Flag.Value && y)`) is an ordinary one, so it holds for a null.
   - `|`, `&` and `^` over `bool?` have three values (`TranslateLiftedBoolLogical`): `$or`/`$and` would read a null as false, and answer false where .NET answers null.
