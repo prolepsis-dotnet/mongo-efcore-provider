@@ -484,7 +484,18 @@ internal sealed partial class MongoExpressionTranslator
         return made?.FieldRef is MongoDocumentConstructionExpression { Members: var members }
                && members.FirstOrDefault(m => m.MemberName == member.Member.Name) is { Value: { } value }
             ? new MongoGroupingKeyPart(made.Name + "." + member.Member.Name, value, made.ThrowsOnNull)
-            : null;
+            // NativeProjectionBinder.FlattenNestedConstructions projects the members of an object by their own names, which are then unique in the row.
+            : IsFlattened(owner) ? PartOf(member) : null;
+
+        MongoGroupingKeyPart? PartOf(MemberExpression node)
+            => rows.Key.FirstOrDefault(p => p.Name == node.Member.Name);
+
+        // Not a value that is in the row itself: `r.P.Date.Year` is not a Year beside P. An object of the model is never anonymous.
+        bool IsFlattened(Expression node)
+            => node is MemberExpression { Expression: { } outer } inner
+               && MongoElementSelectorRewriter.IsAnonymousType(inner.Type)
+               && PartOf(inner) is null
+               && (outer is ParameterExpression || IsFlattened(outer));
     }
 
     /// <summary>
