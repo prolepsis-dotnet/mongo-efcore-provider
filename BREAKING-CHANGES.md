@@ -325,7 +325,7 @@ It is what the same query does over objects, and in EF Core's relational provide
 
 #### Mitigations
 
-To tell that there were no rows, use `Any`, or check the result for `null`.
+To tell that there were no rows, use `Any`.
 
 ### A count compared with `null` is false
 
