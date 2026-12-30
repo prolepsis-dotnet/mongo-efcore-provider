@@ -415,14 +415,17 @@ internal static partial class NativeGroupByBinder
               && members.Any(m => made.Members.FirstOrDefault(v => v.MemberName == m.MemberName).Value is { } member && AnyMember(m.Value, member, predicate))
             : predicate(source, value);
 
-    // `(float)g.Key`: the server has no such type, so the reader casts, and two values can become one.
+    // What the server can't truncate is a plain reference still.
+    private static bool IsCastByReader(Expression source, MongoExpression value)
+        => IsRoundedByReader(source) || value is MongoElementRefExpression && IsTruncated(source);
+
+    // `(float)g.Key`: the server has no such type, so the reader casts, and two values can become one. Not said of whole numbers, which are exact up to 2^24.
     private static bool IsRoundedByReader(Expression value)
     {
         while (value is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Operand: var operand })
         {
             if (value.Type.UnwrapNullableType() == typeof(float)
-                && Type.GetTypeCode(operand.Type.UnwrapNullableType()) is TypeCode.Double or TypeCode.Decimal or TypeCode.Int32 or TypeCode.UInt32
-                    or TypeCode.Int64 or TypeCode.UInt64)
+                && Type.GetTypeCode(operand.Type.UnwrapNullableType()) is TypeCode.Double or TypeCode.Decimal)
                 return true;
 
             value = operand;

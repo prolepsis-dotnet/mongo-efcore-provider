@@ -489,8 +489,7 @@ internal sealed partial class MongoExpressionTranslator
                     part = new MongoGroupingKeyPart(
                         part.Name + "." + name, value, part.ThrowsOnNull,
                         ReadsNullStrictly: part.ReadsNullStrictly
-                                           || made.OriginalExpression.TryGetProjectionMembers(out var sources, allowPositionalConstructorArguments: true)
-                                           && sources.FirstOrDefault(m => m.MemberName == name).Value is { } source
+                                           || made.SourceOf(name) is { } source
                                            && NativeGroupByBinder.ReadsNullOfNullableAsValue(source, value));
                 }
 
@@ -617,6 +616,10 @@ internal sealed partial class MongoExpressionTranslator
             return false;
 
         if (projection.Expression is MongoDocumentConstructionExpression)
+            return false;
+
+        // `(float)g.Key` in an operand of a set operation: the element holds the value before the cast.
+        if (scope.IsSetOperation && scope.Operands.Any(operand => operand.Projection.Any(p => p.CastByReader && p.Alias == projection.Alias)))
             return false;
 
         // A strict grouped accumulator (NativeGroupByBinder, #73): a comparison would silently drop the null group that reading this output must

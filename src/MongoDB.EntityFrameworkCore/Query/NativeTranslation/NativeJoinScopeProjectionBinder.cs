@@ -752,7 +752,7 @@ internal static class NativeJoinScopeProjectionBinder
         return ReferenceEquals(rendered, value) && (throwsOnNull || !TryMatchNullableRead(leafBody, out _))
             ? new MongoProjection(
                 alias, value, ThrowsOnNull: throwsOnNull,
-                ReadsOptionalReference: leafBody.Type.IsValueType && !leafBody.Type.IsNullableValueType() && LevelsRead(scope, value).Any())
+                ReadsOptionalReference: leafBody.Type.IsValueType && !leafBody.Type.IsNullableValueType() && MayReadUnmatched(scope, value, presentPrefix: null))
             : new MongoProjection(alias, value, RenderedAs: rendered, ThrowsWhenUnmatched: true);
     }
 
@@ -826,6 +826,22 @@ internal static class NativeJoinScopeProjectionBinder
                 new MongoElementNullCheckExpression(level.InnerPrefix + "._id", isNotNull: true),
                 value,
                 new MongoConstantExpression(null, forSerialization: null));
+    }
+
+    // Whether a value is one computed from a document that may not be there, also in a branch or as the fallback of `??`. presentPrefix: as for NullWhenUnmatched.
+    private static bool MayReadUnmatched(MongoJoinScope scope, MongoExpression value, string? presentPrefix)
+    {
+        switch (value)
+        {
+            case MongoConditionalExpression conditional:
+                var check = conditional.Test as MongoLookupNullCheckExpression;
+                return MayReadUnmatched(scope, conditional.IfTrue, check is { IsNotNull: true } ? check.LookupAlias : presentPrefix)
+                       || MayReadUnmatched(scope, conditional.IfFalse, check is { IsNotNull: false } ? check.LookupAlias : presentPrefix);
+            case MongoCoalesceExpression coalesce:
+                return MayReadUnmatched(scope, coalesce.Right, presentPrefix);
+            default:
+                return LevelsRead(scope, value).Any(l => l.InnerPrefix != presentPrefix);
+        }
     }
 
     // The optional levels a computed value always reads. Not those under a conditional or `??`, which may not read theirs.

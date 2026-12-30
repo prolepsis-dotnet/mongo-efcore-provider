@@ -174,6 +174,7 @@ public class ComputedAndDistinctRowsTests(ComputedAndDistinctRowsTests.Fixture f
         ["distinct rows: computed from a reference"] = q => WithCustomer(q).Select(o => new { o.Rank, V = o.Customer!.Rank + 1 }).Distinct().GroupBy(x => x.Rank).Select(g => new { g.Key, M = g.Max(x => x.V), S = g.Sum(x => x.V) }),
         ["distinct rows: checked for null first"] = q => q.Select(o => new { V = o.Score == null ? 0 : o.Score.Value }).Distinct().GroupBy(x => x.V < 1).Select(g => new { g.Key, N = g.Count() }),
         ["distinct rows: checked for null, in a condition"] = q => q.Select(o => new { V = o.Score == null ? 0 : o.Score.Value }).Distinct().GroupBy(x => 1).Select(g => new { g.Key, N = g.Sum(x => x.V > 0 ? 1 : 2) }),
+        ["distinct rows: checked reference"] = q => q.Select(o => new { V = o.Customer != null ? o.Customer.Rank + 1 : 0 }).Distinct().GroupBy(x => x.V < 3).Select(g => new { g.Key, N = g.Count() }),
         ["distinct rows: distinct values of a group"] = q => q.Where(o => o.Score != null).Select(o => new { o.Rank, V = o.Score!.Value }).Distinct().GroupBy(x => x.Rank).Select(g => new { g.Key, N = g.Select(x => x.V).Distinct().Max() }),
 
         ["distinct groups: Union"] = q => Counts(q).Distinct().Union(Counts(q)),
@@ -189,6 +190,8 @@ public class ComputedAndDistinctRowsTests(ComputedAndDistinctRowsTests.Fixture f
         ["sorted distinct groups: a cast key"] = q => q.GroupBy(o => o.Rank).Select(g => new { K = (long)g.Key, N = g.Count() }).Distinct().OrderByDescending(x => x.K),
         ["distinct groups: a cast key, filtered"] = q => q.GroupBy(o => o.Rank).Select(g => new { K = (long)g.Key, N = g.Count() }).Distinct().Where(x => x.K > 1),
         ["sorted distinct groups: an enum key as a number"] = q => q.GroupBy(o => o.Level).Select(g => new { L = (int?)g.Key, N = g.Count() }).Distinct().OrderBy(x => x.L),
+        ["distinct groups: the key and a float cast in an object"] = q => q.GroupBy(o => o.Rank).Select(g => new { P = new { g.Key, A = (float)g.Max(o => o.Weight) } }).Distinct(),
+        ["distinct groups: a count as float"] = q => q.GroupBy(o => o.Rank).Select(g => new { F = (float)g.Count() }).Distinct(),
         ["distinct groups: a float cast, Concat"] = q => q.GroupBy(o => o.Weight).Select(g => new { F = (float)g.Key }).Concat(q.GroupBy(o => o.Weight).Select(g => new { F = (float)g.Key })),
         ["distinct groups: a nullable key"] = q => q.GroupBy(o => o.Rank).Select(g => new { K = (int?)g.Key }).Distinct().Union(q.Select(o => new { K = o.Score })),
         ["sorted distinct groups: float"] = q => q.GroupBy(o => o.Rank).Select(g => new { g.Key, S = g.Sum(o => o.Ratio) }).Distinct().OrderBy(x => x.S),
@@ -321,7 +324,9 @@ public class ComputedAndDistinctRowsTests(ComputedAndDistinctRowsTests.Fixture f
         Throws(orders.Select(o => new { o.Id, V = o.Score!.Value }).Distinct().GroupBy(x => x.Id).Select(g => new { g.Key, N = g.Max(x => x.V) }));
         Throws(orders.GroupBy(o => o.Score).Select(g => new { K = g.Key!.Value, N = g.Count() }).GroupBy(x => x.K).Select(g => new { g.Key, N = g.Count() }));
         Throws(orders.Select(o => new { V = (int?)(o.Score!.Value + 1) }));
-        Throws(orders.Select(o => new { V = (long?)(o.Score!.Value + 1) }));
+        Throws(orders.Select(o => new { V = o.Score ?? o.CustomerId!.Value }).Distinct().GroupBy(x => x.V).Select(g => new { g.Key, N = g.Count() }));
+        Throws(orders.Select(o => new { V = o.Score ?? o.Customer!.Rank + 1 }).Distinct().GroupBy(x => x.V).Select(g => new { g.Key, N = g.Count() }));
+        Throws(orders.Select(o => new { V = o.Rank > 1 ? o.Customer!.Rank + 1 : 0 }).Distinct().GroupBy(x => x.V).Select(g => new { g.Key, N = g.Count() }));
         Throws(orders.Select(o => o.Customer!.Rank + 1).Distinct().GroupBy(x => x).Select(g => new { g.Key, N = g.Count() }));
         Throws(orders.Select(o => new { V = -o.Customer!.Rank }).Distinct().GroupBy(x => x.V).Select(g => new { g.Key, N = g.Count() }));
         Throws(orders.Select(o => new { V = Math.Abs(o.Customer!.Rank) }).Distinct().GroupBy(x => x.V).Select(g => new { g.Key, N = g.Count() }));
@@ -347,6 +352,8 @@ public class ComputedAndDistinctRowsTests(ComputedAndDistinctRowsTests.Fixture f
         Refused(() => orders.Select(o => new { S = o.Span ?? TimeSpan.Zero }).Distinct().Max(x => x.S));
         Refused(() => orders.Select(o => new { V = o.Customer!.Rank + 1 }).Distinct().GroupBy(x => x.V < 3).Select(g => new { g.Key, N = g.Count() }).ToList());
         Refused(() => orders.Select(o => new { o.Rank, V = o.Score!.Value }).Distinct().GroupBy(x => x.Rank).Select(g => new { g.Key, N = g.Select(x => x.V).Distinct().Count() }).ToList());
+        Refused(() => orders.GroupBy(o => o.Weight).Select(g => new { F = (float)g.Key }).Concat(orders.Select(o => new { F = o.Ratio })).Distinct().ToList());
+        Refused(() => orders.GroupBy(o => o.Weight).Select(g => new { F = (float)g.Key }).Concat(orders.Select(o => new { F = o.Ratio })).GroupBy(x => x.F).Select(g => g.Count()).ToList());
         Refused(() => orders.GroupBy(o => o.Weight).Select(g => new { F = (float)g.Key }).Union(orders.GroupBy(o => o.Weight).Select(g => new { F = (float)g.Key })).ToList());
         Refused(() => orders.Select(o => new { R = o.Customer!.Rank }).Distinct().GroupBy(x => x.R < 3).Select(g => new { g.Key, N = g.Count() }).ToList());
         Refused(() => orders.Select(o => new { o.Id, R = o.Customer!.Rank }).Distinct().GroupBy(x => x.Id).Select(g => new { g.Key, N = g.Sum(x => x.R > 0 ? 1 : 2) }).ToList());

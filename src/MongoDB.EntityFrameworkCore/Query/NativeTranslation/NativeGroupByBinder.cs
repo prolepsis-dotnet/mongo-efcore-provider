@@ -299,9 +299,7 @@ internal static partial class NativeGroupByBinder
                     ReadAsOtherType: AnyMember(
                         valueExpr, memberValue,
                         (source, value) => NativeSlotPopulator.UnwrapBoxingToObjectType(source).UnwrapNullableType() != value.Type.UnwrapNullableType()),
-                    // What the server can't truncate is a plain reference still.
-                    CastByReader: AnyMember(
-                        valueExpr, memberValue, (source, value) => IsRoundedByReader(source) || value is MongoElementRefExpression && IsTruncated(source))));
+                    CastByReader: AnyMember(valueExpr, memberValue, IsCastByReader)));
         }
 
         // An ordered First sorts the group's documents before the $group, which changes what every other order-sensitive accumulator sees: it is admitted only as
@@ -1470,15 +1468,12 @@ internal static partial class NativeGroupByBinder
 
         // With the whole key in them, the rows are distinct as they are. The operators after them can't compare every type of value by its alias, though, as they can the
         // values of a second grouping.
-        var read = select.Projection.Where(p => !p.CastByReader).ToList();
-        var hasWholeKey = read.Any(p => Reads(p.Expression, GroupIdFieldName))
-                          || select.Grouping!.Key.All(
-                              part => part.Name is not null && read.Any(p => Reads(p.Expression, GroupIdFieldName + "." + part.Name)));
+        var hasWholeKey = HoldsUncast(GroupIdFieldName) || select.Grouping!.Key.All(part => part.Name is not null && HoldsUncast(GroupIdFieldName + "." + part.Name));
         if (hasWholeKey && (!canGroupAgain || select.Projection.All(p => !p.ReadAsOtherType && IsComparableByAlias(p.Expression))))
             return true;
 
         // Values that the reader casts would be compared before that.
-        if (!canGroupAgain || !hasWholeKey && read.Count < select.Projection.Count)
+        if (!canGroupAgain || !hasWholeKey && select.Projection.Any(p => p.CastByReader))
             return false;
 
         var projections = select.Projection.ToList();
@@ -1502,9 +1497,16 @@ internal static partial class NativeGroupByBinder
         select.IsDistinct = true;
         return true;
 
+        bool HoldsUncast(string path)
+            => select.Projection.Any(p => (!p.CastByReader || p.Expression is MongoDocumentConstructionExpression) && Reads(p.Expression, path));
+
         static bool Reads(MongoExpression value, string path)
             => value is MongoDocumentConstructionExpression made
-                ? made.Members.Any(m => Reads(m.Value, path))
+                ? made.Members.Any(
+                    m => Reads(m.Value, path)
+                         && (m.Value is MongoDocumentConstructionExpression
+                             || made.SourceOf(m.MemberName) is not { } source
+                             || !IsCastByReader(source, m.Value)))
                 : value is MongoElementRefExpression reference && reference.Path == path;
 
         static bool IsComparableByAlias(MongoExpression value)

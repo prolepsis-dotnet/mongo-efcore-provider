@@ -2111,6 +2111,9 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         // The rows a set operation over projected operands combines are whole projected documents: deduplicated as its own Union would.
         if (select is { IsProjectedSetOpOutput: true, HasStringSequenceProjectionLeaf: false })
         {
+            if (MongoProjectedAliasScope.HoldsValueCastByReader(select))
+                return false;
+
             select.AppendDistinct();
             return true;
         }

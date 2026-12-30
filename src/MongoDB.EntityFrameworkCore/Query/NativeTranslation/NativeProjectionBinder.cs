@@ -1152,11 +1152,9 @@ internal static class NativeProjectionBinder
             UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } convert
                 => (MongoExpressionTranslator.IsWideningNumericConvert(
                         convert.Operand.Type.UnwrapNullableType(), convert.Type.UnwrapNullableType())
-                    || convert.Type == convert.Operand.Type.MakeNullable())
-                   // Not `(int?)(o.Score.Value + 1)`, which has to throw for a null.
-                   && !(convert.Type.IsNullableValueType()
-                        && !convert.Operand.Type.IsNullableValueType()
-                        && ExpressionSearch.Contains(convert.Operand, NativeJoinScopeProjectionBinder.ReadsValueOfNullable))
+                    // Not `(int?)(o.Score.Value + 1)`, which has to throw for a null.
+                    || convert.Type == convert.Operand.Type.MakeNullable()
+                    && !ExpressionSearch.Contains(convert.Operand, NativeJoinScopeProjectionBinder.ReadsValueOfNullable))
                    && (convert.Operand is UnaryExpression { NodeType: ExpressionType.Negate or ExpressionType.NegateChecked }
                            && IsNumericComputedLeafShape(convert.Operand)
                        || IsArithmeticLeafShape(convert.Operand) && MongoExpressionTranslator.IsNumericType(convert.Operand.Type)),

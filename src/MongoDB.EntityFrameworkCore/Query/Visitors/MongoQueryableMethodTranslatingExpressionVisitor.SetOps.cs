@@ -102,7 +102,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             && (kind == MongoSetOperationKind.Concat
                 || !HoldsAGroupedList(mongo1.Select) && !HoldsAGroupedList(mongo2.Select)
                 // The server would compare the values before the reader casts them.
-                && !mongo1.Select.Projection.Concat(mongo2.Select.Projection).Any(p => p.CastByReader))
+                && !MongoProjectedAliasScope.HoldsValueCastByReader(mongo1.Select) && !MongoProjectedAliasScope.HoldsValueCastByReader(mongo2.Select))
             // A row of the second operand that C# can't read, because the reference isn't there, would not be in the result, and so not throw.
             && (kind is not (MongoSetOperationKind.Intersect or MongoSetOperationKind.Except)
                 || !mongo2.Select.Projection.Any(p => mongo2.Select.ThrowsWhenUnmatched(p.Alias)))
