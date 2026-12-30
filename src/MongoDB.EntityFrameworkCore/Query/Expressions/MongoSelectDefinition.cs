@@ -1315,6 +1315,9 @@ internal sealed class MongoSelectDefinition
     /// <summary>The type of the rows that a <c>SelectMany</c> started from, if <c>OfType</c> narrowed them; otherwise that of the collection.</summary>
     internal IEntityType? UnwoundRootType { get; set; }
 
+    /// <summary>The type of the documents that a <c>GroupBy</c> groups, if <c>OfType</c> narrowed them; otherwise that of the collection.</summary>
+    internal IEntityType? GroupedRootType { get; set; }
+
     /// <summary>
     /// <see langword="true"/> while a <c>SelectMany</c> (and joins that start from it) is the only terminal. The rows are then the unwound ones, and
     /// <see cref="UnwindOps"/> takes the operators that follow.
