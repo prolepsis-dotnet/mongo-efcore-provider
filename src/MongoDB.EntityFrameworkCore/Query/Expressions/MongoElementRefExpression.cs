@@ -112,7 +112,7 @@ internal sealed class MongoElementRefExpression(
     public override Type Type { get; } = clrType;
 }
 
-/// <summary>What a <see cref="MongoElementRefExpression"/> to a whole owned object, or a list of them, holds.</summary>
-/// <param name="EntityType">The owned type, of the items if it is a list.</param>
+/// <summary>What a <see cref="MongoElementRefExpression"/> to a whole owned object, or a list of them, holds. A group key can be a complex value too.</summary>
+/// <param name="EntityType">The owned type, of the items if it is a list, or the complex type.</param>
 /// <param name="IsCollection">Whether it is a list.</param>
-internal sealed record MongoOwnedValue(IEntityType EntityType, bool IsCollection);
+internal sealed record MongoOwnedValue(ITypeBase EntityType, bool IsCollection);
