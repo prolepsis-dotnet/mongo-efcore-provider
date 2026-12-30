@@ -227,10 +227,7 @@ internal static class NativeJoinScopeProjectionBinder
             if (leafBody is ConditionalExpression conditionalLeaf
                 && TryTranslateScopeNullCheckConditional(mongoQ, scope, rootParam, conditionalLeaf, out var conditionalValue))
             {
-                // Read back whole by alias, so one with a construction its class map would misread is left to the shaper.
-                if (NativeProjectionBinder.IsMisreadWholeValueLeaf(conditionalValue)
-                        ? !TryStageClientMember(mongoQ, scope, rootParam, alias, leafBody, staged, seenAliases, clientMembers)
-                        : !TryStageValue(CreateValueProjection(scope, alias, leafBody, conditionalValue)))
+                if (!TryStageTranslatedValue(mongoQ, scope, rootParam, alias, leafBody, conditionalValue, staged, seenAliases, clientMembers))
                 {
                     return false;
                 }
@@ -990,22 +987,17 @@ internal static class NativeJoinScopeProjectionBinder
         }
 
         MongoExpression? leaf;
-        var throwsOnNull = false;
         if (TryTranslateScopeNullCheckConditional(mongoQ, scope, selector.Parameters[0], conditional, out var nullCheckConditional))
         {
             leaf = nullCheckConditional;
         }
-        else if (TryTranslateJoinedValue(mongoQ, selector.Parameters[0], conditional, out leaf))
+        else if (!TryTranslateJoinedValue(mongoQ, selector.Parameters[0], conditional, out leaf))
         {
-            var read = MongoAggregationExpressionRenderer.ClassifyNonNullableValueRead(conditional.Type, leaf);
-            if (read == NonNullableValueRead.Decline)
-            {
-                return false;
-            }
-
-            throwsOnNull = read == NonNullableValueRead.ThrowOnNull;
+            return false;
         }
-        else
+
+        var read = MongoAggregationExpressionRenderer.ClassifyNonNullableValueRead(conditional.Type, leaf, isJoinedRow: true);
+        if (read == NonNullableValueRead.Decline)
         {
             return false;
         }
@@ -1028,7 +1020,7 @@ internal static class NativeJoinScopeProjectionBinder
         }
 
         mongoQ.Select.AddProjection(
-            CreateValueProjection(scope, NativeProjectionBinder.SyntheticBareProjectionAlias, conditional, leaf, throwsOnNull));
+            CreateValueProjection(scope, NativeProjectionBinder.SyntheticBareProjectionAlias, conditional, leaf, throwsOnNull: read == NonNullableValueRead.ThrowOnNull));
         ConfirmEntireChain(mongoQ, scope);
         return true;
     }

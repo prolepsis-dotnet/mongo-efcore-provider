@@ -1394,10 +1394,10 @@ internal static partial class MongoAggregationExpressionRenderer
 
     /// <summary>
     /// Whether a value that is read as a non-nullable type is null where an optional value is absent (<c>x.Name!.Length</c>), so that C# throws. Not where only a malformed
-    /// document, without a required text, makes it null.
+    /// document, without a required value, makes it null.
     /// </summary>
     internal static bool IsNullForAbsentValue(MongoExpression node)
-        => WalkNullBehindNonNullableType(node, [], new(Coalesces: true, RequiredFields: false)).MayBeNull;
+        => WalkNullBehindNonNullableType(node, [], new(Coalesces: true, OuterIsRow: true, RequiredFields: false)).MayBeNull;
 
     // Whether a value may be null behind its non-nullable type, and whether an operator between that null and the value
     // may absorb it into a non-null answer (Decline). One walker answers both so they can't cover different nodes: a
@@ -1411,7 +1411,7 @@ internal static partial class MongoAggregationExpressionRenderer
     // What the walk counts as a possible null. MissingFields: a non-nullable property's field too, as in a malformed document that omits it (projection leaves only; see
     // NonNullableValueRead.ThrowOnMalformedNull). StoredFields: a nullable stored value. Coalesces: a `??` whose two sides can be null.
     // OuterIsRow: an outer field and a field are of the same document, as in the rows of a join, so that a check of one is a check of the other.
-    // RequiredFields: a required text of the document itself, which only a malformed document lacks.
+    // RequiredFields: a required value that only a malformed document lacks. Without them, one in an object that may be missing counts whatever its type.
     private readonly record struct NullWalk(bool MissingFields = false, bool StoredFields = true, bool Coalesces = false, bool OuterIsRow = false, bool RequiredFields = true);
 
     // nonNull: operands a conditional's test has proven non-null on the branch being inspected.
@@ -1501,26 +1501,65 @@ internal static partial class MongoAggregationExpressionRenderer
     // guards. MissingFields: a stored field counts whatever its property's nullability, except the key and proven operands.
     private static bool MayBeNullUnlessProven(
         MongoExpression operand, IReadOnlyList<MongoExpression> nonNull, NullWalk counts)
-        => (MayBeNull(operand) || counts.MissingFields && operand is MongoFieldExpression or MongoOuterFieldExpression)
+        => (MayBeNull(operand)
+            || counts.MissingFields && operand is MongoFieldExpression or MongoOuterFieldExpression
+            || !counts.RequiredFields && operand is MongoFieldExpression { Property.IsNullable: false } absent && FindDocumentOf(absent, nonNull) is null)
            && !(!counts.RequiredFields
-                && operand is MongoFieldExpression { NullSafe: false, Property.IsNullable: false, ElementName: var element } && !element.Contains('.'))
+                && operand is MongoFieldExpression { NullSafe: false, Property.IsNullable: false } required && FindDocumentOf(required, nonNull) is not null)
            && !(operand is MongoFieldExpression { NullSafe: false, ElementName: "_id" } field
                  && field.Property.IsPrimaryKey())
            && !nonNull.Any(
                proven => IsSameStoredValue(proven, operand)
                          || counts.OuterIsRow && FieldNameOf(proven) is { } name && name == FieldNameOf(operand)
-                         || !counts.MissingFields && IsProvenByReference(proven, operand));
+                         || !counts.MissingFields && IsProvenByReference(proven, nonNull, operand));
 
     private static string? FieldNameOf(MongoExpression node)
         => (node as MongoFieldExpression)?.ElementName ?? (node as MongoOuterFieldExpression)?.ElementName;
 
-    // `o.Customer != null ? o.Customer.Rank : 0`: the property is required, so only the reference could have made it null.
-    private static bool IsProvenByReference(MongoExpression proven, MongoExpression operand)
+    // `o.Customer != null ? o.Customer.Rank : 0`: a value that every customer has, so only the reference could have made it null.
+    private static bool IsProvenByReference(MongoExpression proven, IReadOnlyList<MongoExpression> nonNull, MongoExpression operand)
         => proven is MongoLookupNullCheckExpression check
-           && operand is MongoFieldExpression field
-           && !IsNullableClrType(field.Property.ClrType)
-           && field.ElementName.StartsWith(check.LookupAlias + ".", StringComparison.Ordinal)
-           && !field.ElementName[(check.LookupAlias.Length + 1)..].Contains('.');
+           && operand is MongoFieldExpression { Property.IsNullable: false } field
+           && FindDocumentOf(field, nonNull) == check.LookupAlias;
+
+    // The path of the document that a field is in ("" for the root), if every such document has the objects that the field is stored in, or a null check has proven that
+    // this one has them (nonNull). Null otherwise, and for a property of a derived type, which other documents of the hierarchy don't have.
+    private static string? FindDocumentOf(MongoFieldExpression field, IReadOnlyList<MongoExpression> nonNull)
+    {
+        var path = WithoutLastSegment(field.ElementName);
+        Microsoft.EntityFrameworkCore.Metadata.IReadOnlyTypeBase type = field.Property.DeclaringType;
+        while (true)
+        {
+            bool isOptional;
+            Microsoft.EntityFrameworkCore.Metadata.IReadOnlyTypeBase owner;
+            switch (type)
+            {
+                case Microsoft.EntityFrameworkCore.Metadata.IReadOnlyComplexType { ComplexProperty: { IsCollection: false } complexProperty }:
+                    isOptional = complexProperty.IsNullable;
+                    owner = complexProperty.DeclaringType;
+                    break;
+                case Microsoft.EntityFrameworkCore.Metadata.IReadOnlyEntityType entityType when entityType.FindOwnership() is { IsUnique: true } ownership:
+                    isOptional = !ownership.IsRequiredDependent;
+                    owner = ownership.PrincipalEntityType;
+                    break;
+                default:
+                    return type is Microsoft.EntityFrameworkCore.Metadata.IReadOnlyEntityType { BaseType: not null } ? null : path;
+            }
+
+            if (path.Length == 0
+                || isOptional
+                && !nonNull.Any(
+                    proven => proven is MongoElementNullCheckExpression { IsNotNull: true } check && check.Path == path
+                              || proven is MongoElementRefExpression element && element.Path == path))
+                return null;
+
+            path = WithoutLastSegment(path);
+            type = owner;
+        }
+
+        static string WithoutLastSegment(string path)
+            => path.LastIndexOf('.') is > 0 and var end ? path[..end] : "";
+    }
 
     // Whether a stored field sits under an optional complex property (EF10): a null or missing parent element leaves the field missing, so
     // reading it as a non-nullable value type must throw like EF rather than read default(T).

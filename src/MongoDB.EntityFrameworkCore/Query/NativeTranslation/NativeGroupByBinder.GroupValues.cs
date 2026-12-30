@@ -419,6 +419,29 @@ internal static partial class NativeGroupByBinder
     private static bool IsCastByReader(Expression source, MongoExpression value)
         => IsRoundedByReader(source) || value is MongoElementRefExpression && IsTruncated(source);
 
+    /// <summary>
+    /// Whether the reader casts the member <paramref name="names"/> of <paramref name="value"/>, an object with a value that it does (<see cref="MongoProjection.CastByReader"/>).
+    /// </summary>
+    internal static bool IsMemberCastByReader(MongoExpression value, IEnumerable<string> names)
+    {
+        Expression? source = null;
+        foreach (var name in names)
+        {
+            if (value is not MongoDocumentConstructionExpression made
+                || made.SourceOf(name) is not { } memberSource
+                || made.Members.FirstOrDefault(m => m.MemberName == name).Value is not { } member)
+                return true;
+
+            source = memberSource;
+            value = member;
+        }
+
+        return source is null
+               || value is MongoDocumentConstructionExpression
+               || IsRoundedByReader(source)
+               || value is MongoElementRefExpression or MongoFieldExpression && IsTruncated(source);
+    }
+
     // `(float)g.Key`: the server has no such type, so the reader casts, and two values can become one. So it does a decimal to a double. Not said of whole numbers, which are exact up to 2^24.
     private static bool IsRoundedByReader(Expression value)
     {

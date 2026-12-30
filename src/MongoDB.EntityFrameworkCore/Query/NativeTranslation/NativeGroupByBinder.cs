@@ -1407,7 +1407,8 @@ internal static partial class NativeGroupByBinder
             // ThrowsOnNull carries over: the deduped value is the same possibly-null value, read back from "_id.<alias>" by the flatten and by operators over the Distinct (DistinctAliasScope).
             keyParts.Add(new MongoGroupingKeyPart(projection.Alias, projection.ServerExpression, projection.ThrowsOnNull, marksMissing, projection.RowPath,
                 ReadsNullStrictly: projection.ThrowsWhenUnmatched || projection.ReadsOptionalReference || projection.Source is { } source && ReadsNullOfNullableAsValue(source, projection.Expression)
-                                   || projection.ThrowsOnNull && MongoAggregationExpressionRenderer.IsNullForAbsentValue(projection.Expression),
+                                   || (projection.ThrowsOnNull || malformedRead == NonNullableValueRead.ThrowOnMalformedNull)
+                                   && MongoAggregationExpressionRenderer.IsNullForAbsentValue(projection.Expression),
                 ConvertedProperty: projection.RenderedAs is not null
                                    && MongoExpressionTranslator.TryGetBareFieldProperty(projection.Expression, out var readThrough)
                                    && (!StoredSerialization.HasDefaultKeySerialization(readThrough) || StoredOrdering.IsStoredAsTimeSpanText(readThrough))

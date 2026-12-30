@@ -479,7 +479,7 @@ internal sealed partial class MongoExpressionTranslator
             if (rows.Key.FirstOrDefault(p => p.MemberPath == path) is { } part)
             {
                 // The server has the value before the cast.
-                if (part.CastByReader)
+                if (part.CastByReader && NativeGroupByBinder.IsMemberCastByReader(part.FieldRef, names.Skip(i)))
                     return null;
 
                 foreach (var name in names.Skip(i))
@@ -495,7 +495,8 @@ internal sealed partial class MongoExpressionTranslator
                         ReadsNullStrictly: part.ReadsNullStrictly
                                            || made.SourceOf(name) is { } source
                                            && (NativeGroupByBinder.ReadsNullOfNullableAsValue(source, value)
-                                               || source.Type.IsValueType && !source.Type.IsNullableValueType() && MongoAggregationExpressionRenderer.IsNullForAbsentValue(value)));
+                                               || source.Type.IsValueType && !source.Type.IsNullableValueType() && value is not MongoFieldExpression
+                                               && MongoAggregationExpressionRenderer.IsNullForAbsentValue(value)));
                 }
 
                 return part;
@@ -627,7 +628,10 @@ internal sealed partial class MongoExpressionTranslator
         if (scope.IsSetOperation
             && scope.Operands.Any(
                 operand => operand.Projection.Any(
-                    p => p.CastByReader && (p.Alias == projection.Alias || projection.Alias.StartsWith(p.Alias + ".", StringComparison.Ordinal)))))
+                    p => p.CastByReader
+                         && (p.Alias == projection.Alias
+                             || projection.Alias.StartsWith(p.Alias + ".", StringComparison.Ordinal)
+                             && NativeGroupByBinder.IsMemberCastByReader(p.Expression, projection.Alias[(p.Alias.Length + 1)..].Split('.'))))))
             return false;
 
         // A strict grouped accumulator (NativeGroupByBinder, #73): a comparison would silently drop the null group that reading this output must
