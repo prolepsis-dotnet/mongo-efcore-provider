@@ -221,8 +221,8 @@ internal static class BulkTextFormRefusal
 
         protected override Expression VisitParameter(ParameterExpression node)
         {
-#if EF9
-            // EF9 passes captured values in as parameters with a reserved prefix.
+#if EF8 || EF9
+            // EF8 and EF9 pass captured values in as parameters with a reserved prefix.
             Found |= node.Name?.StartsWith(QueryCompilationContext.QueryParameterPrefix, StringComparison.Ordinal) != true;
 #else
             Found = true;
