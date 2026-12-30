@@ -429,6 +429,7 @@ internal static partial class NativeGroupByBinder
     {
         result = null;
         throwsOnNull = false;
+        value = GroupNullableValueRewriter.Instance.Visit(value);
 
         if (TryResolveKeyAccess(MongoExpressionTranslator.Unwrap(value), scope, out var keyPath, out var keySource))
         {
@@ -444,7 +445,10 @@ internal static partial class NativeGroupByBinder
             }
             else
             {
-                throwsOnNull = FindKeyPart(keyPath, scope) is { ThrowsOnNull: true } || ReadsValueOfOptionalKeyObject(keyPath, keySource.Type, scope);
+                throwsOnNull = FindKeyPart(keyPath, scope) is { ThrowsOnNull: true } || ReadsValueOfOptionalKeyObject(keyPath, keySource.Type, scope)
+                               // `(int)g.Key`. A member of a nested construction converts the null itself, and throws then.
+                               || isResultMember && Nullable.GetUnderlyingType(keySource.Type) is not null
+                               && IsNonNullableValueType(NativeSlotPopulator.UnwrapBoxingToObjectType(value));
             }
 
             result = ReadKeyMember(mongoQ.Select, keyPath, keySource, scope);
@@ -459,7 +463,11 @@ internal static partial class NativeGroupByBinder
             accumulators.Add(acc);
             result = flattenRead;
             // An accumulator whose all-null group must throw rather than read 0 is flagged like a throwing key read.
-            throwsOnNull = MongoAggregationExpressionRenderer.ReadsNullAsDefault(NativeSlotPopulator.UnwrapBoxingToObjectType(value), flattenRead);
+            var valueType = NativeSlotPopulator.UnwrapBoxingToObjectType(value);
+            throwsOnNull = MongoAggregationExpressionRenderer.ReadsNullAsDefault(valueType, flattenRead)
+                           // `(int)g.Max(o => o.Score)`, as for a key. A sum is never null.
+                           || isResultMember && acc.Operator != "$sum" && IsNonNullableValueType(valueType)
+                           && Nullable.GetUnderlyingType(MongoExpressionTranslator.Unwrap(value).Type) is not null;
             return true;
         }
 
@@ -475,7 +483,7 @@ internal static partial class NativeGroupByBinder
             return true;
         }
 
-        return TryTranslateGroupComputation(mongoQ, value, scope, accumulators, nextOutputField, out result, out throwsOnNull);
+        return TryTranslateGroupComputation(mongoQ, value, scope, accumulators, nextOutputField, isResultMember, out result, out throwsOnNull);
     }
 
     // A nested construction as a member value: each member goes through the same key/accumulator/computed dispatch (TryBindGroupMemberValue), recursing for deeper
