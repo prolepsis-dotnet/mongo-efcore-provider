@@ -24,7 +24,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
 /// Operators that read a member of a nested object after a <c>Distinct</c>, or of a whole key (#530). A nested object can have the name of an owned object of the entity,
-/// which they must not read (#522).
+/// which they must not read (#522), or that of another object or value in the row.
 /// </summary>
 public class NestedObjectAfterDistinctTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -134,12 +134,83 @@ public class NestedObjectAfterDistinctTests(TemporaryDatabaseFixture database) :
         ["Swapped_order"] = q => q.Select(d => new { Address = d.Other }).Distinct().OrderByDescending(r => r.Address.Zip).Take(1),
         ["Swapped_select"] = q => q.Select(d => new { Address = d.Other }).Distinct().Select(r => new { r.Address.City }),
         ["Swapped_max"] = q => new object?[] { q.Select(d => new { Address = d.Other }).Distinct().Max(r => r.Address.Zip) },
+        ["Same_name_where"] = q => q.Select(d => new { P = new { P = new { Next = d.Number }, Next = d.Number + 1 } }).Distinct().Where(r => r.P.Next == 2),
+        ["Same_name_inner"] = q => q.Select(d => new { P = new { P = new { Next = d.Number }, Next = d.Number + 1 } }).Distinct().Where(r => r.P.P.Next == 1),
+        ["Same_name_order"] = q => q.Select(d => new { P = new { P = new { Next = d.Number }, Next = d.Number + 1 } }).Distinct().OrderByDescending(r => r.P.Next).Take(1),
+        ["Siblings_where"] = q => q.Select(d => new { A = new { B = new { X = d.Number }, N = d.Number + 1 }, B = new { X = d.Number + 10, M = d.Rank } }).Distinct().Where(r => r.B.X == 11),
+        ["Siblings_inner"] = q => q.Select(d => new { A = new { B = new { X = d.Number }, N = d.Number + 1 }, B = new { X = d.Number + 10, M = d.Rank } }).Distinct().Where(r => r.A.B.X == 1),
+        ["Siblings_max"] = q => new object?[] { q.Select(d => new { A = new { B = new { X = d.Number }, N = d.Number + 1 }, B = new { X = d.Number + 10, M = d.Rank } }).Distinct().Max(r => r.B.X) },
+        ["Value_object_member"] = q => q.Select(d => new { P = new { Q = new { A = d.Number + 1 }, B = d.Number + 2 }, Q = d.Rank }).Distinct().Where(r => r.P.Q.A == 2),
+        ["Value_beside_object"] = q => q.Select(d => new { P = new { Q = new { A = d.Number + 1 }, B = d.Number + 2 }, Q = d.Rank }).Distinct().Where(r => r.Q == null),
+        ["Inner_name_member"] = q => q.Select(d => new { Name = new { Name = d.Rank, N = d.Number + 1 } }).Distinct().Where(r => r.Name.Name == null),
+        ["Named_where"] = q => q.Select(d => new { Address = new Place { City = d.Name, Zip = d.Number + 1 } }).Distinct().Where(r => r.Address.City == "a"),
+        ["Named_order"] = q => q.Select(d => new { Address = new Place { City = d.Name, Zip = d.Number + 1 } }).Distinct().OrderByDescending(r => r.Address.Zip).Take(1),
+        ["Named_max"] = q => new object?[] { q.Select(d => new { Address = new Place { City = d.Name, Zip = d.Number + 1 } }).Distinct().Max(r => r.Address.Zip) },
+        ["Named_group"] = q => q.Select(d => new { Address = new Place { City = d.Name, Zip = d.Number + 1 } }).Distinct().GroupBy(r => r.Address.City).Select(g => new { g.Key, N = g.Count() }),
+        ["Made_named_where"] = q => q.Select(d => new { P = new Place { City = d.Name, Zip = d.Number + 1 } }).Distinct().Where(r => r.P.City == "a"),
+        ["Made_named_order"] = q => q.Select(d => new { P = new Place { City = d.Name, Zip = d.Number + 1 } }).Distinct().OrderByDescending(r => r.P.Zip).Take(1),
+        ["Made_named_max"] = q => new object?[] { q.Select(d => new { P = new Place { City = d.Name, Zip = d.Number + 1 } }).Distinct().Max(r => r.P.Zip) },
+        ["Made_named_group"] = q => q.Select(d => new { P = new Place { City = d.Name, Zip = d.Number + 1 } }).Distinct().GroupBy(r => r.P.City).Select(g => new { g.Key, N = g.Count() }),
+        ["Deep_named_where"] = q => q.Select(d => new { P = new { Address = new Place { City = d.Name, Zip = d.Number + 1 }, N = d.Number + 2 } }).Distinct().Where(r => r.P.Address.City == "a"),
+        ["Deep_named_order"] = q => q.Select(d => new { P = new { Address = new Place { City = d.Name, Zip = d.Number + 1 }, N = d.Number + 2 } }).Distinct().OrderByDescending(r => r.P.Address.Zip).Take(1),
+        ["Deep_named_max"] = q => new object?[] { q.Select(d => new { P = new { Address = new Place { City = d.Name, Zip = d.Number + 1 }, N = d.Number + 2 } }).Distinct().Max(r => r.P.Address.Zip) },
+        ["Deep_named_group"] = q => q.Select(d => new { P = new { Address = new Place { City = d.Name, Zip = d.Number + 1 }, N = d.Number + 2 } }).Distinct().GroupBy(r => r.P.Address.City).Select(g => new { g.Key, N = g.Count() }),
+        ["Constant_where"] = q => q.Select(d => new { Address = new { City = "a", N = d.Number + 1 } }).Distinct().Where(r => r.Address.City == "a"),
+        ["Same_name_where_concat"] = q => q.Select(d => new { P = new { P = new { Next = d.Number }, Next = d.Number + 1 } }).Concat(q.Select(d => new { P = new { P = new { Next = d.Number }, Next = d.Number + 1 } })).Where(r => r.P.Next == 2),
+        ["Same_name_inner_concat"] = q => q.Select(d => new { P = new { P = new { Next = d.Number }, Next = d.Number + 1 } }).Concat(q.Select(d => new { P = new { P = new { Next = d.Number }, Next = d.Number + 1 } })).Where(r => r.P.P.Next == 1),
+        ["Same_name_order_concat"] = q => q.Select(d => new { P = new { P = new { Next = d.Number }, Next = d.Number + 1 } }).Concat(q.Select(d => new { P = new { P = new { Next = d.Number }, Next = d.Number + 1 } })).OrderByDescending(r => r.P.Next).Take(1),
+        ["Siblings_where_concat"] = q => q.Select(d => new { A = new { B = new { X = d.Number }, N = d.Number + 1 }, B = new { X = d.Number + 10, M = d.Rank } }).Concat(q.Select(d => new { A = new { B = new { X = d.Number }, N = d.Number + 1 }, B = new { X = d.Number + 10, M = d.Rank } })).Where(r => r.B.X == 11),
+        ["Siblings_inner_concat"] = q => q.Select(d => new { A = new { B = new { X = d.Number }, N = d.Number + 1 }, B = new { X = d.Number + 10, M = d.Rank } }).Concat(q.Select(d => new { A = new { B = new { X = d.Number }, N = d.Number + 1 }, B = new { X = d.Number + 10, M = d.Rank } })).Where(r => r.A.B.X == 1),
+        ["Siblings_max_concat"] = q => new object?[] { q.Select(d => new { A = new { B = new { X = d.Number }, N = d.Number + 1 }, B = new { X = d.Number + 10, M = d.Rank } }).Concat(q.Select(d => new { A = new { B = new { X = d.Number }, N = d.Number + 1 }, B = new { X = d.Number + 10, M = d.Rank } })).Max(r => r.B.X) },
+        ["Value_object_member_concat"] = q => q.Select(d => new { P = new { Q = new { A = d.Number + 1 }, B = d.Number + 2 }, Q = d.Rank }).Concat(q.Select(d => new { P = new { Q = new { A = d.Number + 1 }, B = d.Number + 2 }, Q = d.Rank })).Where(r => r.P.Q.A == 2),
+        ["Value_beside_object_concat"] = q => q.Select(d => new { P = new { Q = new { A = d.Number + 1 }, B = d.Number + 2 }, Q = d.Rank }).Concat(q.Select(d => new { P = new { Q = new { A = d.Number + 1 }, B = d.Number + 2 }, Q = d.Rank })).Where(r => r.Q == null),
+        ["Inner_name_member_concat"] = q => q.Select(d => new { Name = new { Name = d.Rank, N = d.Number + 1 } }).Concat(q.Select(d => new { Name = new { Name = d.Rank, N = d.Number + 1 } })).Where(r => r.Name.Name == null),
+        ["Named_where_concat"] = q => q.Select(d => new { Address = new Place { City = d.Name, Zip = d.Number + 1 } }).Concat(q.Select(d => new { Address = new Place { City = d.Name, Zip = d.Number + 1 } })).Where(r => r.Address.City == "a"),
+        ["Named_order_concat"] = q => q.Select(d => new { Address = new Place { City = d.Name, Zip = d.Number + 1 } }).Concat(q.Select(d => new { Address = new Place { City = d.Name, Zip = d.Number + 1 } })).OrderByDescending(r => r.Address.Zip).Take(1),
+        ["Named_max_concat"] = q => new object?[] { q.Select(d => new { Address = new Place { City = d.Name, Zip = d.Number + 1 } }).Concat(q.Select(d => new { Address = new Place { City = d.Name, Zip = d.Number + 1 } })).Max(r => r.Address.Zip) },
+        ["Named_group_concat"] = q => q.Select(d => new { Address = new Place { City = d.Name, Zip = d.Number + 1 } }).Concat(q.Select(d => new { Address = new Place { City = d.Name, Zip = d.Number + 1 } })).GroupBy(r => r.Address.City).Select(g => new { g.Key, N = g.Count() }),
+        ["Made_named_where_concat"] = q => q.Select(d => new { P = new Place { City = d.Name, Zip = d.Number + 1 } }).Concat(q.Select(d => new { P = new Place { City = d.Name, Zip = d.Number + 1 } })).Where(r => r.P.City == "a"),
+        ["Made_named_order_concat"] = q => q.Select(d => new { P = new Place { City = d.Name, Zip = d.Number + 1 } }).Concat(q.Select(d => new { P = new Place { City = d.Name, Zip = d.Number + 1 } })).OrderByDescending(r => r.P.Zip).Take(1),
+        ["Made_named_max_concat"] = q => new object?[] { q.Select(d => new { P = new Place { City = d.Name, Zip = d.Number + 1 } }).Concat(q.Select(d => new { P = new Place { City = d.Name, Zip = d.Number + 1 } })).Max(r => r.P.Zip) },
+        ["Made_named_group_concat"] = q => q.Select(d => new { P = new Place { City = d.Name, Zip = d.Number + 1 } }).Concat(q.Select(d => new { P = new Place { City = d.Name, Zip = d.Number + 1 } })).GroupBy(r => r.P.City).Select(g => new { g.Key, N = g.Count() }),
+        ["Deep_named_where_concat"] = q => q.Select(d => new { P = new { Address = new Place { City = d.Name, Zip = d.Number + 1 }, N = d.Number + 2 } }).Concat(q.Select(d => new { P = new { Address = new Place { City = d.Name, Zip = d.Number + 1 }, N = d.Number + 2 } })).Where(r => r.P.Address.City == "a"),
+        ["Deep_named_order_concat"] = q => q.Select(d => new { P = new { Address = new Place { City = d.Name, Zip = d.Number + 1 }, N = d.Number + 2 } }).Concat(q.Select(d => new { P = new { Address = new Place { City = d.Name, Zip = d.Number + 1 }, N = d.Number + 2 } })).OrderByDescending(r => r.P.Address.Zip).Take(1),
+        ["Deep_named_max_concat"] = q => new object?[] { q.Select(d => new { P = new { Address = new Place { City = d.Name, Zip = d.Number + 1 }, N = d.Number + 2 } }).Concat(q.Select(d => new { P = new { Address = new Place { City = d.Name, Zip = d.Number + 1 }, N = d.Number + 2 } })).Max(r => r.P.Address.Zip) },
+        ["Deep_named_group_concat"] = q => q.Select(d => new { P = new { Address = new Place { City = d.Name, Zip = d.Number + 1 }, N = d.Number + 2 } }).Concat(q.Select(d => new { P = new { Address = new Place { City = d.Name, Zip = d.Number + 1 }, N = d.Number + 2 } })).GroupBy(r => r.P.Address.City).Select(g => new { g.Key, N = g.Count() }),
+        ["Same_name_rows"] = q => q.Select(d => new { P = new { P = new { Next = d.Number }, Next = d.Number + 1 } }),
+        ["Same_name_distinct_rows"] = q => q.Select(d => new { P = new { P = new { Next = d.Number }, Next = d.Number + 1 } }).Distinct(),
+        ["Siblings_rows"] = q => q.Select(d => new { A = new { B = new { X = d.Number }, N = d.Number + 1 }, B = new { X = d.Number + 10, M = d.Rank } }),
+        ["Siblings_distinct_rows"] = q => q.Select(d => new { A = new { B = new { X = d.Number }, N = d.Number + 1 }, B = new { X = d.Number + 10, M = d.Rank } }).Distinct(),
+        ["Siblings_same_type_rows"] = q => q.Select(d => new { A = new { B = new { X = d.Number }, N = d.Number + 1 }, B = new { X = d.Number + 10 } }),
+        ["Siblings_same_type_distinct_rows"] = q => q.Select(d => new { A = new { B = new { X = d.Number }, N = d.Number + 1 }, B = new { X = d.Number + 10 } }).Distinct(),
+        ["Value_rows"] = q => q.Select(d => new { P = new { Q = new { A = d.Number + 1 }, B = d.Number + 2 }, Q = d.Rank }),
+        ["Value_distinct_rows"] = q => q.Select(d => new { P = new { Q = new { A = d.Number + 1 }, B = d.Number + 2 }, Q = d.Rank }).Distinct(),
+        ["Inner_name_rows"] = q => q.Select(d => new { Name = new { Name = d.Rank, N = d.Number + 1 } }),
+        ["Inner_name_distinct_rows"] = q => q.Select(d => new { Name = new { Name = d.Rank, N = d.Number + 1 } }).Distinct(),
+        ["Named_rows"] = q => q.Select(d => new { Address = new Place { City = d.Name, Zip = d.Number + 1 } }),
+        ["Named_distinct_rows"] = q => q.Select(d => new { Address = new Place { City = d.Name, Zip = d.Number + 1 } }).Distinct(),
+        ["Deep_named_rows"] = q => q.Select(d => new { P = new { Address = new Place { City = d.Name, Zip = d.Number + 1 }, N = d.Number + 2 } }),
+        ["Deep_named_distinct_rows"] = q => q.Select(d => new { P = new { Address = new Place { City = d.Name, Zip = d.Number + 1 }, N = d.Number + 2 } }).Distinct(),
         ["Cond_number_distinct"] = q => q.GroupBy(d => d.Id).Select(g => new { K = g.Count() > 1 ? g.Key : 0 }).Distinct()
     };
 
     // A Distinct over an object that the shaper makes (#474), and a third step after a GroupBy (#280, #469).
     private static readonly Dictionary<string, Func<IQueryable<Row>, IEnumerable<object?>>> Refusals = new()
     {
+        // An object that the query makes compared with null, and a constant in one before a Concat: only the driver answers these (#280).
+        ["Value_object_null"] = q => q.Select(d => new { P = new { Q = new { A = d.Number + 1 }, B = d.Number + 2 }, Q = d.Rank }).Distinct().Where(r => r.P.Q == null),
+        ["Value_object_not_null"] = q => q.Select(d => new { P = new { Q = new { A = d.Number + 1 }, B = d.Number + 2 }, Q = d.Rank }).Distinct().Where(r => r.P.Q != null),
+        ["Inner_name_not_null"] = q => q.Select(d => new { Name = new { Name = d.Rank, N = d.Number + 1 } }).Distinct().Where(r => r.Name != null),
+        ["Named_is_null"] = q => q.Select(d => new { Address = new Place { City = d.Name, Zip = d.Number + 1 } }).Distinct().Where(r => r.Address == null),
+        ["Made_named_is_null"] = q => q.Select(d => new { P = new Place { City = d.Name, Zip = d.Number + 1 } }).Distinct().Where(r => r.P == null),
+        ["Deep_named_is_null"] = q => q.Select(d => new { P = new { Address = new Place { City = d.Name, Zip = d.Number + 1 }, N = d.Number + 2 } }).Distinct().Where(r => r.P.Address == null),
+        ["Value_object_null_concat"] = q => q.Select(d => new { P = new { Q = new { A = d.Number + 1 }, B = d.Number + 2 }, Q = d.Rank }).Concat(q.Select(d => new { P = new { Q = new { A = d.Number + 1 }, B = d.Number + 2 }, Q = d.Rank })).Where(r => r.P.Q == null),
+        ["Value_object_not_null_concat"] = q => q.Select(d => new { P = new { Q = new { A = d.Number + 1 }, B = d.Number + 2 }, Q = d.Rank }).Concat(q.Select(d => new { P = new { Q = new { A = d.Number + 1 }, B = d.Number + 2 }, Q = d.Rank })).Where(r => r.P.Q != null),
+        ["Inner_name_not_null_concat"] = q => q.Select(d => new { Name = new { Name = d.Rank, N = d.Number + 1 } }).Concat(q.Select(d => new { Name = new { Name = d.Rank, N = d.Number + 1 } })).Where(r => r.Name != null),
+        ["Named_is_null_concat"] = q => q.Select(d => new { Address = new Place { City = d.Name, Zip = d.Number + 1 } }).Concat(q.Select(d => new { Address = new Place { City = d.Name, Zip = d.Number + 1 } })).Where(r => r.Address == null),
+        ["Made_named_is_null_concat"] = q => q.Select(d => new { P = new Place { City = d.Name, Zip = d.Number + 1 } }).Concat(q.Select(d => new { P = new Place { City = d.Name, Zip = d.Number + 1 } })).Where(r => r.P == null),
+        ["Deep_named_is_null_concat"] = q => q.Select(d => new { P = new { Address = new Place { City = d.Name, Zip = d.Number + 1 }, N = d.Number + 2 } }).Concat(q.Select(d => new { P = new { Address = new Place { City = d.Name, Zip = d.Number + 1 }, N = d.Number + 2 } })).Where(r => r.P.Address == null),
+        ["Constant_where_concat"] = q => q.Select(d => new { Address = new { City = "a", N = d.Number + 1 } }).Concat(q.Select(d => new { Address = new { City = "a", N = d.Number + 1 } })).Where(r => r.Address.City == "a"),
         // Because of the converted member of the key, and with the driver too.
         ["Key_year_where"] = q => q.GroupBy(d => new { d.Id, d.Converted, d.Day, d.Date, P = new { d.Name } }).Select(g => g.Key).Where(k => k.Date.Year == 2020),
         ["Grouped_group"] = q => q.GroupBy(d => new { d.Name, d.Rank, d.Converted, d.Day }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), g.Key.Day, Q = new { Deep = g.Key.Name } } }).Distinct().GroupBy(r => r.P.Name).Select(g => new { g.Key, X = g.Count() }),
@@ -210,6 +281,12 @@ public class NestedObjectAfterDistinctTests(TemporaryDatabaseFixture database) :
     }
 
     public class Address
+    {
+        public string City { get; set; } = "";
+        public int Zip { get; set; }
+    }
+
+    public record Place
     {
         public string City { get; set; } = "";
         public int Zip { get; set; }

@@ -111,7 +111,7 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
 
         foreach (var candidate in Operands[0].Projection)
         {
-            if (candidate.Alias == alias)
+            if (candidate.MemberPath == alias || candidate.RowPath is null && candidate.Alias == alias)
             {
                 projection = candidate;
                 return true;
@@ -123,10 +123,18 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
                && TryGetMemberOf(row, alias, node.Type, out projection);
     }
 
-    // x.I.N, where the Select made `I = new { N = g.Count() }`, or x.Key.Country, where it kept a whole constructed key.
+    // x.I.N, where the Select made `I = new { N = g.Count() }`, which it can have projected as `N` alone, or x.Key.Country, where it kept a whole constructed key.
     private bool TryGetNestedProjection(Expression node, out MongoProjection projection)
     {
         projection = default;
+        if (MongoExpressionTranslator.MemberNamesFrom(node, Parameter) is { } names)
+        {
+            var path = string.Join('.', names);
+            projection = Operands[0].Projection.FirstOrDefault(p => p.RowPath == path);
+            if (projection.Expression is not null)
+                return true;
+        }
+
         return node is MemberExpression { Expression: MemberExpression owner, Member.Name: var name }
                && TryGetProjection(owner, out var ownerProjection)
                && TryGetMemberOf(ownerProjection, name, node.Type, out projection);

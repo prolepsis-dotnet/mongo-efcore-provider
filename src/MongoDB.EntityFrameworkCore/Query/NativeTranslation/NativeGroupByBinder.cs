@@ -1383,7 +1383,7 @@ internal static partial class NativeGroupByBinder
                                || IsRequiredReferenceTypedFieldKey(projection.Expression);
 
             // ThrowsOnNull carries over: the deduped value is the same possibly-null value, read back from "_id.<alias>" by the flatten and by operators over the Distinct (DistinctAliasScope).
-            keyParts.Add(new MongoGroupingKeyPart(projection.Alias, projection.ServerExpression, projection.ThrowsOnNull, marksMissing));
+            keyParts.Add(new MongoGroupingKeyPart(projection.Alias, projection.ServerExpression, projection.ThrowsOnNull, marksMissing, projection.RowPath));
             var isTimeOfDay = MongoDatePartExpression.IsTimeOfDay(projection.Expression);
             // The marker's $cond would lose that the value is a TimeOfDay.
             if (isTimeOfDay && marksMissing)
@@ -1402,7 +1402,8 @@ internal static partial class NativeGroupByBinder
                 ReadsValueOfNullable: projection.ReadsValueOfNullable,
                 ThrowsOnMalformedNull: !marksMissing && malformedRead == NonNullableValueRead.ThrowOnMalformedNull,
                 DefaultsOnMalformedMissing: marksMissing,
-                ThrowsWhenUnmatched: projection.ThrowsWhenUnmatched));
+                ThrowsWhenUnmatched: projection.ThrowsWhenUnmatched,
+                RowPath: projection.RowPath));
         }
 
         select.ClearProjections();
@@ -1525,26 +1526,12 @@ internal static partial class NativeGroupByBinder
             return true;
         }
 
-        if (MongoExpressionTranslator.FindMemberOfMadeObject(grouping, keySelectorBody) is { FieldRef: not MongoDocumentConstructionExpression } madePart)
-        {
-            result = ReadKeyPartAlias(madePart);
-            return true;
-        }
-
-        if (keySelectorBody is not MemberExpression { Expression: ParameterExpression param } member
-            || !ReferenceEquals(param, selfParam))
+        // An object that the query makes has no order.
+        if (MongoExpressionTranslator.FindDistinctKeyPart(grouping, keySelectorBody, selfParam) is not { FieldRef: not MongoDocumentConstructionExpression } part)
             return false;
 
-        foreach (var part in grouping.Key)
-        {
-            if (part.Name != member.Member.Name)
-                continue;
-
-            result = ReadKeyPartAlias(part);
-            return true;
-        }
-
-        return false;
+        result = ReadKeyPartAlias(part);
+        return true;
 
         // A field-backed key part reads as its field under the part's alias; a computed one as an element reference.
         static MongoExpression ReadKeyPartAlias(MongoGroupingKeyPart part)

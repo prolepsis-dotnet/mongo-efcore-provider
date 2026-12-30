@@ -434,8 +434,9 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
         Expression expression, out MongoDocumentConstructionExpression construction)
     {
         // Shared with BindResultMember via MongoSelectDefinition so the two can't drift.
+        var member = GetCurrentProjectionMember();
         var found = QueryExpression.Select.TryGetDocumentConstructionProjection(
-            GetCurrentProjectionMember().Last?.Name, expression.Type, out var candidate);
+            member.Last?.Name, expression.Type, out var candidate, member.ToString());
         construction = candidate!;
         return found;
     }
