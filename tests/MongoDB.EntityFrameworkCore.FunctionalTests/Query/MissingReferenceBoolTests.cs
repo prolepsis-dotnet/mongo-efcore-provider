@@ -104,6 +104,13 @@ public class MissingReferenceBoolTests(TemporaryDatabaseFixture database) : ICla
         ["has_no_value_or_not"] = Where(x => x.Where(o => !o.Customer!.Score.HasValue || !o.Customer.Active), o => o.Customer?.Score == null || !o.Customer.Active),
         ["has_no_value_conditional"] = Where(x => x.Where(o => o.Total > 3 ? !o.Customer!.Score.HasValue : o.Flag), o => o.Total > 3 ? o.Customer?.Score == null : o.Flag),
         ["has_no_value_member_of_conditional"] = Where(x => x.Where(o => !(o.Customer != null ? o.Customer : o.Other)!.Score.HasValue), o => (o.Customer ?? o.Other)?.Score == null),
+        ["has_no_value_EF_Property"] = Where(x => x.Where(o => !EF.Property<int?>(o.Customer!, "Score").HasValue), o => o.Customer?.Score == null),
+        ["has_value_equal_active"] = Where(x => x.Where(o => o.Customer!.Score.HasValue == o.Customer.Active), o => o.Customer?.Score != null == o.Customer?.Active),
+        ["has_no_value_equal_active"] = Where(x => x.Where(o => !o.Customer!.Score.HasValue == o.Customer.Active), o => o.Customer?.Score == null == o.Customer?.Active),
+        ["has_value_not_equal_active"] = Where(x => x.Where(o => o.Customer!.Score.HasValue != o.Customer.Active), o => o.Customer?.Score != null != o.Customer?.Active),
+        ["has_no_value_not_equal_active"] = Where(x => x.Where(o => !o.Customer!.Score.HasValue != o.Customer.Active), o => o.Customer?.Score == null != o.Customer?.Active),
+        ["has_value_exclusive_or_active"] = Where(x => x.Where(o => o.Customer!.Score.HasValue ^ o.Customer.Active), o => (o.Customer?.Score != null ^ o.Customer?.Active) == true),
+        ["has_value_select_and_active"] = Select(x => x.Select(o => new { V = o.Customer!.Score.HasValue && o.Customer.Active }).AsEnumerable().Select(v => (object?)v.V), o => o.Customer?.Score != null && o.Customer.Active),
         ["has_no_value_after_select"] = (
             db => db.Orders.OrderBy(o => o.Id).Select(o => new { o.Id, o.Customer!.Score }).Where(x => !x.Score.HasValue).AsEnumerable().Select(x => (object?)x.Id),
             x => x.Where(o => o.Customer?.Score == null).Select(o => (object?)o.Id)),
