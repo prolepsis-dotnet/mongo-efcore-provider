@@ -287,6 +287,63 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
             z => z.Visits.Where(v => (Dog)v.Animal! == v.Guide || v.Id == 99).Select(v => v.Id), MongoQueryProvider.NativeOnly));
     }
 
+    // #320: `a as Dog` is null for an animal that is not a dog, also if it has the key of the dog.
+    [Theory]
+    [InlineData(MongoQueryProvider.NativeOnly)]
+    [InlineData(MongoQueryProvider.Native)]
+    [InlineData(MongoQueryProvider.DriverLinq)]
+    public void Comparing_a_cast_entity_with_a_value_compares_the_type(MongoQueryProvider mode)
+    {
+        Dog dog = new() { Id = 1 }, notADog = new() { Id = 2 };
+        Dog? none = null;
+
+        Assert.Equal("Dog1", Run(z => z.Animals.Where(a => (a as Dog) == dog), mode));
+        Assert.Equal("Cat2,Puppy3,Animal4,Fox5", Run(z => z.Animals.Where(a => (a as Dog) != dog), mode));
+        Assert.Equal("", Run(z => z.Animals.Where(a => (a as Dog) == notADog), mode));
+        Assert.Equal("Dog1,Cat2,Puppy3,Animal4,Fox5", Run(z => z.Animals.Where(a => (a as Dog) != notADog), mode));
+        Assert.Equal("", Run(z => z.Animals.Where(a => new Dog { Id = 2 } == (a as Dog)), mode));
+        Assert.Equal("", Run(z => z.Animals.Where(a => Equals(a as Dog, notADog)), mode));
+        Assert.Equal("", Run(z => z.Animals.Where(a => (a as Dog)!.Equals(notADog)), mode));
+        Assert.Equal("", Run(z => z.Animals.Where(a => (a as Puppy) == dog), mode));
+        Assert.Equal("Puppy3", Run(z => z.Animals.Where(a => (a as Puppy) == new Dog { Id = 3 }), mode));
+        Assert.Equal("Cat2", Run(z => z.Animals.Where(a => (a as Animal) == notADog), mode));
+        // The variable is null.
+        Assert.Equal("Cat2,Animal4,Fox5", Run(z => z.Animals.Where(a => (a as Dog) == none), mode));
+        Assert.Equal("Dog1,Puppy3", Run(z => z.Animals.Where(a => (a as Dog) != none), mode));
+    }
+
+    [Theory]
+    [InlineData(MongoQueryProvider.NativeOnly)]
+    [InlineData(MongoQueryProvider.Native)]
+    [InlineData(MongoQueryProvider.DriverLinq)]
+    public void A_list_that_contains_a_cast_entity_compares_the_type(MongoQueryProvider mode)
+    {
+        Dog dog = new() { Id = 1 }, notADog = new() { Id = 2 };
+        Dog[] array = [dog, notADog];
+        var list = array.ToList();
+        Dog?[] withNull = [null, notADog];
+
+        Assert.Equal("Dog1", Run(z => z.Animals.Where(a => array.Contains(a as Dog)), mode));
+        Assert.Equal("Dog1", Run(z => z.Animals.Where(a => list.Contains((a as Dog)!)), mode));
+        Assert.Equal("Cat2,Puppy3,Animal4,Fox5", Run(z => z.Animals.Where(a => !array.Contains(a as Dog)), mode));
+        Assert.Equal("Cat2,Animal4,Fox5", Run(z => z.Animals.Where(a => withNull.Contains(a as Dog)), mode));
+    }
+
+    // The native translator doesn't compare a joined entity with a value yet.
+    [Theory]
+    [InlineData(MongoQueryProvider.Native)]
+    [InlineData(MongoQueryProvider.DriverLinq)]
+    public void Comparing_a_cast_reference_with_a_value_compares_the_type(MongoQueryProvider mode)
+    {
+        Dog dog = new() { Id = 1 }, notADog = new() { Id = 2 };
+        Dog? none = null;
+
+        Assert.Equal("1", Run(z => z.Visits.Where(v => (v.Animal as Dog) == dog).Select(v => v.Id), mode));
+        Assert.Equal("", Run(z => z.Visits.Where(v => (v.Animal as Dog) == notADog).Select(v => v.Id), mode));
+        Assert.Equal("1,2,3", Run(z => z.Visits.Where(v => (v.Animal as Dog) != notADog).Select(v => v.Id), mode));
+        Assert.Equal("2,3", Run(z => z.Visits.Where(v => (v.Animal as Dog) == none).Select(v => v.Id), mode));
+    }
+
     // An owned type's key is not stored with it. It is the key of its owner.
     [Fact]
     public void The_key_of_an_owned_type_is_read_from_its_owner()
