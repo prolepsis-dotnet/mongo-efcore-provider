@@ -38,7 +38,7 @@ internal static partial class NativeGroupByBinder
     // Join mode (GroupByJoinScope) and PriorRows are mutually exclusive: TranslateGroupBy sets the scope only when no operator before it gave rows of its own.
     private static MongoGroupElementTranslator CreateElementTranslator(MongoQueryExpression mongoQ)
         => new(
-            mongoQ.CollectionExpression.EntityType, mongoQ.Select.GroupByJoinScope, mongoQ.Select.PriorRows,
+            mongoQ.Select.GroupedRootType ?? mongoQ.CollectionExpression.EntityType, mongoQ.Select.GroupByJoinScope, mongoQ.Select.PriorRows,
             elementIsInnerEntity: mongoQ.Select.HasPostJoinDistinct,
             joinedRows: mongoQ,
             referencedRows: mongoQ);
@@ -288,7 +288,7 @@ internal static partial class NativeGroupByBinder
                 continue;
             }
 
-            flatten.Add(new MongoProjection(memberName, memberValue, ThrowsOnNull: throwsOnNull));
+            flatten.Add(new MongoProjection(memberName, memberValue, ThrowsOnNull: throwsOnNull, ReadsValueOfNullable: ReadsValueOfNullable(valueExpr)));
         }
 
         // An ordered First sorts the group's documents before the $group, which changes what every other order-sensitive accumulator sees: it is admitted only as
@@ -429,6 +429,7 @@ internal static partial class NativeGroupByBinder
     {
         result = null;
         throwsOnNull = false;
+        value = GroupNullableValueRewriter.Rewrite(value);
 
         if (TryResolveKeyAccess(MongoExpressionTranslator.Unwrap(value), scope, out var keyPath, out var keySource))
         {
@@ -1357,6 +1358,7 @@ internal static partial class NativeGroupByBinder
                         keyRef)
                     : keyRef,
                 ThrowsOnNull: projection.ThrowsOnNull,
+                ReadsValueOfNullable: projection.ReadsValueOfNullable,
                 ThrowsOnMalformedNull: !marksMissing && malformedRead == NonNullableValueRead.ThrowOnMalformedNull,
                 DefaultsOnMalformedMissing: marksMissing,
                 ThrowsWhenUnmatched: projection.ThrowsWhenUnmatched));
@@ -1412,7 +1414,8 @@ internal static partial class NativeGroupByBinder
                     new MongoElementRefExpression(
                         "_id." + projection.Alias, projection.Expression.Type, valueProperty: property,
                         computedTime: MongoDatePartExpression.ComputedTimeOf(projection.Expression)),
-                    ThrowsOnNull: projection.ThrowsOnNull));
+                    ThrowsOnNull: projection.ThrowsOnNull,
+                    ReadsValueOfNullable: projection.ReadsValueOfNullable));
         }
 
         select.Grouping = new MongoGrouping(keyParts, []);
