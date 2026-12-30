@@ -1213,8 +1213,9 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                 => BsonBinding.CreateGetPropertyValueAtPath(
                     _elementDocument ?? DocParameter, [..path, memberName], property,
                     PropertyReadType(property, readsValueOfNullable ? memberType.MakeNullable() : memberType),
+                    // `(Level?)o.Customer.Level` is null without a customer, although the property is required.
                     _elementDocument is null
-                    && (ReadsNullOfAnOperand(string.Join(".", [..path, memberName]), memberType) || NativeGroupByBinder.MayLackKeyPart(_queryExpression.Select, element.Path))),
+                    && (memberType.IsNullableType() || NativeGroupByBinder.MayLackKeyPart(_queryExpression.Select, element.Path))),
             _ => ReadDocumentConstructionMemberGeneric(
                 construction, path, memberName, readsValueOfNullable ? value.Type.MakeNullable() : value.Type)
         };
