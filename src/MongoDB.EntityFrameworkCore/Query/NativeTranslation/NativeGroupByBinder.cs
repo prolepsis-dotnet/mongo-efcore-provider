@@ -399,6 +399,10 @@ internal static partial class NativeGroupByBinder
                 case MemberInitExpression { NewExpression: var construction, Bindings: var bindings }
                     when !construction.ReferencesParameter(scope.GroupingParameter):
                     return bindings.All(b => b is MemberAssignment assignment && TryStage(assignment.Expression));
+
+                // The shaper casts, in the branch that is taken.
+                case UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Operand: var number } when IsTruncated(node):
+                    return TryStage(number);
             }
 
             var alias = nextClientRead();
@@ -431,9 +435,16 @@ internal static partial class NativeGroupByBinder
         throwsOnNull = false;
         value = GroupNullableValueRewriter.Rewrite(value);
 
-        // The reader would be asked for an int where a double is.
-        if (isResultMember && IsTruncated(value))
-            return TryTranslateGroupComputation(mongoQ, value, scope, accumulators, nextOutputField, out result, out throwsOnNull);
+        // The reader would be asked for an int where a double is. It can still make one of a whole or converted number that the server can't convert,
+        // but doesn't know of a cast before the last: `(double)(int)g.Key`.
+        if (IsTruncated(value))
+        {
+            if (TryTranslateGroupComputation(mongoQ, AsServerNumber(value), scope, accumulators, nextOutputField, out result, out throwsOnNull))
+                return true;
+
+            if (!IsWholeNumber(NativeSlotPopulator.UnwrapBoxingToObjectType(value)))
+                return false;
+        }
 
         if (TryResolveKeyAccess(MongoExpressionTranslator.Unwrap(value), scope, out var keyPath, out var keySource))
         {

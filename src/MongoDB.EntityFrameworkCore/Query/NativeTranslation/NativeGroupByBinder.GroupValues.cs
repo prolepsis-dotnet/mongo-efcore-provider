@@ -386,7 +386,7 @@ internal static partial class NativeGroupByBinder
     {
         while (value is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Operand: var operand })
         {
-            if (Type.GetTypeCode(value.Type.UnwrapNullableType()) is >= TypeCode.SByte and <= TypeCode.UInt64
+            if (IsWholeNumber(value.Type)
                 && Type.GetTypeCode(operand.Type.UnwrapNullableType()) is TypeCode.Double or TypeCode.Single or TypeCode.Decimal)
                 return true;
 
@@ -394,6 +394,30 @@ internal static partial class NativeGroupByBinder
         }
 
         return false;
+    }
+
+    // Also an enum.
+    private static bool IsWholeNumber(Type type)
+        => Type.GetTypeCode(type.UnwrapNullableType()) is >= TypeCode.SByte and <= TypeCode.UInt64;
+
+    // `(short)g.Key` and `(DayOfWeek)(int)g.Key` as the int or long that the server can make of the key. The member's own type is the reader's.
+    private static Expression AsServerNumber(Expression value)
+    {
+        if (value is not UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Operand: var operand })
+            return value;
+
+        var type = value.Type.UnwrapNullableType();
+        if (type == typeof(object))
+            return AsServerNumber(operand);
+
+        if (MongoConvertExpression.ToOperatorFor(type) is not null || !IsTruncated(value))
+            return value;
+
+        if (Type.GetTypeCode(operand.Type.UnwrapNullableType()) is TypeCode.Int32 or TypeCode.Int64)
+            return type.IsEnum ? operand : value;
+
+        var number = Type.GetTypeCode(type) is TypeCode.UInt32 or TypeCode.Int64 or TypeCode.UInt64 ? typeof(long) : typeof(int);
+        return Expression.Convert(operand, value.Type.IsNullableType() ? number.MakeNullable() : number);
     }
 
     /// <summary>
