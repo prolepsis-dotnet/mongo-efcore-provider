@@ -111,16 +111,16 @@ internal sealed partial class MongoExpressionTranslator
 
     // At least one side is an element or item of an array, or a value computed from stored ones.
     private bool TryTranslateItemInstantComparison(
-        Expression left, Expression right, MongoBinaryOperator comparison, ExpressionType nodeType, StoredOffset? leftField, MongoExpression? leftItem,
-        StoredOffset? rightField, MongoExpression? rightItem, out MongoBinaryExpression? result)
+        Expression left, Expression right, MongoBinaryOperator comparison, ExpressionType nodeType, StoredOffset? leftField, MongoInstantExpression? leftItem,
+        StoredOffset? rightField, MongoInstantExpression? rightItem, out MongoBinaryExpression? result)
     {
         result = null;
-        var leftInstant = leftItem ?? (leftField == null ? null : Instant(leftField));
-        var rightInstant = rightItem ?? (rightField == null ? null : Instant(rightField));
+        var leftInstant = leftItem ?? (leftField == null ? null : InstantKey(leftField));
+        var rightInstant = rightItem ?? (rightField == null ? null : InstantKey(rightField));
         if (leftInstant != null && rightInstant != null)
         {
             _comparesStoredInstant = true;
-            result = new MongoBinaryExpression(comparison, leftInstant, rightInstant);
+            result = new MongoBinaryExpression(comparison, AsKey(leftInstant), AsKey(rightInstant));
             return true;
         }
 
@@ -156,7 +156,10 @@ internal sealed partial class MongoExpressionTranslator
         if (node.Type.UnwrapNullableType() != typeof(DateTimeOffset) || RuntimeClock.IsClosed(node))
             return null;
 
-        var value = TranslateArrayValue(node) ?? TranslateReferencedElementReduction(node) ?? TranslateOperand(node);
+        // An entry of a dictionary is a field to the query dialect only, so it is read by its path.
+        var value = TryResolveDictionaryEntry(Unwrap(node), out var entry)
+            ? new MongoElementRefExpression(entry.Path, typeof(DateTimeOffset?))
+            : TranslateArrayValue(node) ?? TranslateReferencedElementReduction(node) ?? TranslateOperand(node);
         return value is not null
                && IsStoredDateTimeOffsetValue(value)
                && MongoAggregationExpressionRenderer.CanRender(value)
@@ -165,26 +168,27 @@ internal sealed partial class MongoExpressionTranslator
     }
 
     // Whether the value is a stored document in the default form on the server. A date computed from one, such as `x.Sent.AddDays(1)`, isn't.
-    private static bool IsStoredDateTimeOffsetValue(MongoExpression value)
+    internal static bool IsStoredDateTimeOffsetValue(MongoExpression value)
         => value switch
         {
             MongoCoalesceExpression coalesce => IsStoredDateTimeOffsetValue(coalesce.Left) && IsStoredDateTimeOffsetValue(coalesce.Right),
             MongoConditionalExpression conditional
                 => IsStoredDateTimeOffsetValue(conditional.IfTrue) && IsStoredDateTimeOffsetValue(conditional.IfFalse),
             MongoConstantExpression or MongoParameterExpression => true,
-            MongoFieldExpression field => IsStoredDateTimeOffset(field.Property),
-            MongoOuterFieldExpression field => IsStoredDateTimeOffset(field.Property),
+            MongoFieldExpression { Property: { } property } => IsStoredDateTimeOffset(property),
+            MongoOuterFieldExpression { Property: { } property } => IsStoredDateTimeOffset(property),
             // The member of the first or last element by a key.
             MongoMappedArrayReduceExpression { IsElementSelection: true, ResultExpression: { } member } => IsStoredDateTimeOffsetValue(member),
             // A value of an earlier stage.
-            MongoElementRefExpression { ValueProperty: null } => value.Type.UnwrapNullableType() == typeof(DateTimeOffset),
+            MongoElementRefExpression { ValueProperty: var property }
+                => value.Type.UnwrapNullableType() == typeof(DateTimeOffset) && (property is null || IsStoredDateTimeOffset(property)),
             _ => StoredElement(value) is { } element && IsStoredDateTimeOffset(element)
         };
 
-    private static bool IsStoredDateTimeOffset(IProperty property)
+    internal static bool IsStoredDateTimeOffset(IProperty property)
         => property.ClrType.UnwrapNullableType() == typeof(DateTimeOffset) && StoredSerialization.HasDefaultKeySerialization(property);
 
-    private static bool IsStoredDateTimeOffset(MongoArrayElementInfo element)
+    internal static bool IsStoredDateTimeOffset(MongoArrayElementInfo element)
         => element is { StructuralType: null, IsDefaultSerialized: true } && element.ClrType.UnwrapNullableType() == typeof(DateTimeOffset);
 
     // `x.Times.Contains(value)`. The array is mapped to its instants, unless it is a stored one and the value is known before the query runs: then a
@@ -207,12 +211,12 @@ internal sealed partial class MongoExpressionTranslator
                         DateTimeOffsetBound(item, DateTimeOffsetBoundKind.Instant))));
         }
 
-        var instant = TryResolveStoredDateTimeOffset(item) is { } field ? Instant(field) : (MongoExpression?)TryTranslateItemInstant(item);
+        var instant = TryResolveStoredDateTimeOffset(item) is { } field ? InstantKey(field) : TryTranslateItemInstant(item);
         if (instant == null)
             return null;
 
         _comparesStoredInstant = true;
-        return MongoArrayAnyExpression.Contains(array.Map(new MongoInstantExpression(element), ForComputed(typeof(long?))), instant);
+        return MongoArrayAnyExpression.Contains(ToInstants(array, isKey: true), AsKey(instant));
     }
 
     /// <summary>
@@ -524,6 +528,17 @@ internal sealed partial class MongoExpressionTranslator
             : new MongoElementRefExpression(stored.Path + "." + name, elementType, nullSafe: stored.NullSafe);
     }
 
+    // A stored value as it is compared with an item of an array, where either can be in an older form (MongoInstantExpression).
+    private static MongoInstantExpression InstantKey(StoredOffset field)
+        => new(
+            field.IsOuter
+                ? new MongoOuterFieldExpression(field.Property, field.Path, field.NullSafe, typeof(DateTimeOffset?))
+                : new MongoElementRefExpression(field.Path, typeof(DateTimeOffset?), nullSafe: field.NullSafe),
+            isKey: true);
+
+    private static MongoInstantExpression AsKey(MongoInstantExpression instant)
+        => instant.IsKey ? instant : new MongoInstantExpression(instant.Operand, isKey: true);
+
     private static MongoBinaryExpression Instant(StoredOffset field)
         => new(
             MongoBinaryOperator.Subtract,
@@ -576,6 +591,7 @@ internal sealed partial class MongoExpressionTranslator
         Lowest,
         Highest,
         ListInstants,
+        SequenceInstants,
         ListLower,
         ListUpper,
         ClockTicks,
@@ -629,6 +645,10 @@ internal sealed partial class MongoExpressionTranslator
                     clockTimes.Add(ClockTicksOf(element));
                 return clockTimes;
 
+            // A list that is compared as a whole, and that no array equals if it is null.
+            case DateTimeOffsetBoundKind.SequenceInstants when value is null:
+                return BsonNull.Value;
+
             case DateTimeOffsetBoundKind.ClockTime:
                 return (object?)ClockTimeOf(value) ?? BsonNull.Value;
 
@@ -662,6 +682,15 @@ internal sealed partial class MongoExpressionTranslator
                         values.Add(item);
                     else
                         hasNull = true;
+                }
+
+                // In the order of the list, for a sequence.
+                if (kind == DateTimeOffsetBoundKind.SequenceInstants)
+                {
+                    var sequence = new List<long?>();
+                    foreach (var element in (IEnumerable)value!)
+                        sequence.Add(element is DateTimeOffset at ? at.UtcTicks : null);
+                    return sequence;
                 }
 
                 if (kind == DateTimeOffsetBoundKind.ListInstants)

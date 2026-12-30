@@ -168,6 +168,36 @@ public class NativeDateTimeOffsetArrayTests(TemporaryDatabaseFixture database) :
                 .AsEnumerable().Select(r => r.Id).Order());
     }
 
+#if EF10 || EF11
+    [Fact]
+    public void Values_of_a_dictionary_compare_by_instant()
+    {
+        var probe = Base.ToOffset(TimeSpan.FromHours(9));
+        var list = new List<DateTimeOffset> { probe };
+        var collection = database.NewCollection<Keyed>(prefix: Guid.NewGuid().ToString("N"));
+        collection.Seed(
+        [
+            new Keyed { Id = 1, Dates = new() { ["k"] = Base } }, new Keyed { Id = 2, Dates = new() { ["k"] = Base.AddTicks(1).ToOffset(TimeSpan.FromHours(-2)) } }
+        ]);
+        using var db = SingleEntityDbContext.Create(collection, optionsBuilderAction: b =>
+        {
+            b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
+            new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
+        });
+
+        Assert.Equal([1], db.Entities.Where(e => e.Dates["k"] == probe).Select(e => e.Id).ToList());
+        Assert.Equal([2], db.Entities.Where(e => e.Dates["k"] != probe).Select(e => e.Id).ToList());
+        Assert.Equal([2], db.Entities.Where(e => e.Dates["k"] > probe).Select(e => e.Id).ToList());
+        Assert.Equal([1], db.Entities.Where(e => list.Contains(e.Dates["k"])).Select(e => e.Id).ToList());
+    }
+
+    public class Keyed
+    {
+        public int Id { get; set; }
+        public Dictionary<string, DateTimeOffset> Dates { get; set; } = [];
+    }
+#endif
+
     [Fact]
     public void Items_compare_by_instant_in_a_projection()
     {

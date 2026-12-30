@@ -469,15 +469,33 @@ internal static partial class MongoAggregationExpressionRenderer
     {
         var date = Render(node.Operand, placeholders, elementVariable);
         return date is BsonString path
-            ? Instant(path.Value)
-            : new BsonDocument("$let", new BsonDocument { { "vars", new BsonDocument("date", date) }, { "in", Instant("$$date") } });
+            ? InstantAt(path.Value)
+            : new BsonDocument("$let", new BsonDocument { { "vars", new BsonDocument("date", date) }, { "in", InstantAt("$$date") } });
 
-        static BsonDocument Instant(string date)
-            => new("$subtract", new BsonArray
-            {
-                date + ".Ticks", new BsonDocument("$multiply", new BsonArray { date + ".Offset", TimeSpan.TicksPerMinute })
-            });
+        BsonDocument InstantAt(string at)
+            => node.IsKey ? RenderInstantKeyAt(at) : WhenDocument(at, RenderInstantAt(at), BsonNull.Value);
     }
+
+    /// <summary>
+    /// What the <see cref="DateTimeOffset"/> stored at the path is compared by with others: its exact instant, or what is stored if that isn't the
+    /// document with the ticks and the offset. Null for nothing.
+    /// </summary>
+    internal static BsonDocument RenderInstantKeyAt(string path)
+        => WhenDocument(
+            path, new BsonDocument("$ifNull", new BsonArray { RenderInstantAt(path), path }), IfNull(path, BsonNull.Value));
+
+    /// <summary><paramref name="then"/> if a document is stored at the path. A number operator over anything else is a server error.</summary>
+    internal static BsonDocument WhenDocument(string path, BsonValue then, BsonValue otherwise)
+        => new("$cond", new BsonArray
+        {
+            new BsonDocument("$eq", new BsonArray { new BsonDocument("$type", path), "object" }), then, otherwise
+        });
+
+    private static BsonDocument RenderInstantAt(string path)
+        => new("$subtract", new BsonArray
+        {
+            path + ".Ticks", new BsonDocument("$multiply", new BsonArray { path + ".Offset", TimeSpan.TicksPerMinute })
+        });
 
     private static BsonValue RenderLength(MongoStringLengthExpression node, PlaceholderTable placeholders, string? elementVariable)
     {

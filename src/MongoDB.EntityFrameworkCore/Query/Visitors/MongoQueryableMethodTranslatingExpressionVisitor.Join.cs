@@ -99,7 +99,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             ? new LookupExpression(
                 collectionType, collectionType.GetCollectionName(), keys[0].Pair.LocalField, keys[0].Pair.ForeignField, alias, forceUnwind: true)
             {
-                PreserveNullAndEmptyArrays = isLeftOuter, KeyGuard = keyGuard
+                PreserveNullAndEmptyArrays = isLeftOuter, KeyGuard = keyGuard, ComparesInstants = keys[0].Pair.ComparesInstants
             }
             : new LookupExpression(
                 collectionType, collectionType.GetCollectionName(), keys.Select(k => k.Pair).ToList(), alias, forceUnwind: true)
@@ -155,7 +155,10 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             var outerMayBeNull = field.Property.IsNullable || field.NullSafe;
             keys.Add((
                 new LookupKeyPair(
-                    field.ElementName, innerKey.Path, outerMayBeNull || innerKey.MayBeNull),
+                    field.ElementName, innerKey.Path, outerMayBeNull || innerKey.MayBeNull)
+                {
+                    ComparesInstants = MongoExpressionTranslator.IsStoredDateTimeOffset(innerKey.Property)
+                },
                 outerMayBeNull, innerKey.MayBeNull));
         }
 
@@ -731,7 +734,10 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             .Select(p => new LookupKeyPair(
                 throughJoin != null ? $"{throughJoin.Alias}.{p.Outer.Path}" : p.Outer.Path,
                 p.Inner.Path,
-                p.Outer.MayBeNull || p.Inner.MayBeNull))
+                p.Outer.MayBeNull || p.Inner.MayBeNull)
+            {
+                ComparesInstants = MongoExpressionTranslator.IsStoredDateTimeOffset(p.Inner.Property)
+            })
             .ToList();
 
         // A null member of an anonymous key in a document that is there still matches null (#243). A single null key matches nothing.
@@ -748,7 +754,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
                 innerEntityType, innerEntityType.GetCollectionName(), keyPairs[0].LocalField, keyPairs[0].ForeignField,
                 joinInfo.Alias, forceUnwind: true)
             {
-                PreserveNullAndEmptyArrays = joinInfo.IsLeftOuter, KeyGuard = keyGuard
+                PreserveNullAndEmptyArrays = joinInfo.IsLeftOuter, KeyGuard = keyGuard, ComparesInstants = keyPairs[0].ComparesInstants
             }
             : new LookupExpression(
                 innerEntityType, innerEntityType.GetCollectionName(), keyPairs, joinInfo.Alias, forceUnwind: true)
