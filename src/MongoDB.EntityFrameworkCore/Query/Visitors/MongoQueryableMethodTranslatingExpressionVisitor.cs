@@ -1134,9 +1134,9 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             if (mongoQueryExpression.Select.HasTerminalOperator && !mongoQueryExpression.Select.IsSetOpTerminalOnly
                 && !mongoQueryExpression.Select.GroupsToWholeDocument)
             {
-                if (TryEvaluateSelectOverGroupedRows(mongoQueryExpression, source, selector, out var overGroupedRows))
+                if (TryEvaluateSelectOverProjectedRows(mongoQueryExpression, source, selector, out var overProjectedRows))
                 {
-                    return overGroupedRows;
+                    return overProjectedRows;
                 }
 
                 mongoQueryExpression.Select.MarkNotNativelyRepresentable(
@@ -1269,9 +1269,9 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
            // An owned type in a collection of its own isn't in the document, and would be read as null.
            && !mongoQueryExpression.CollectionExpression.EntityType.GetNavigations().Any(n => n.TargetEntityType.IsOwned() && !n.IsOnDependent && !n.IsEmbedded());
 
-    // A final Select after a Distinct or a GroupBy with a Select of its own: the server returns the rows, and the shaper evaluates the selector over
+    // A final Select after a Distinct, a GroupBy or a set operation over projections: the server returns the rows, and the shaper evaluates the selector over
     // each of them as LINQ over objects does. Only when no later operator reads the values, which exist on the client alone.
-    private bool TryEvaluateSelectOverGroupedRows(
+    private bool TryEvaluateSelectOverProjectedRows(
         MongoQueryExpression mongoQueryExpression,
         ShapedQueryExpression source,
         LambdaExpression selector,
@@ -1281,7 +1281,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
 
         var select = mongoQueryExpression.Select;
         if (!mongoQueryExpression.AllowsComputedLeafBesideDocument
-            || !select.IsProjectedDistinctOutput && !select.IsFinalizedKeyedGroupOutput
+            || !select.IsProjectedDistinctOutput && !select.IsFinalizedKeyedGroupOutput && !select.IsProjectedSetOpOutput
             || select.Cardinality != null
             || select.Route == NativeRoute.Fallback
             || select.EvaluatesProjectionOnClient

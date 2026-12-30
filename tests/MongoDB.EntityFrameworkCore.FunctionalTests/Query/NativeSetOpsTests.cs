@@ -1601,14 +1601,18 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Second_select_after_projected_operand_union_throws(MongoQueryProvider mode)
+    public void Second_select_after_projected_operand_union_goes_native(MongoQueryProvider mode)
     {
-        var collection = SeedCollection(nameof(Second_select_after_projected_operand_union_throws) + mode);
+        var collection = SeedCollection(nameof(Second_select_after_projected_operand_union_goes_native) + mode);
         using var db = Make(collection, mode);
-        Assert.ThrowsAny<Exception>(() =>
-            db.Entities.Where(i => i.Value <= 3).Select(i => new { i.Name, i.Value })
-                .Union(db.Entities.Where(i => i.Value >= 3).Select(i => new { i.Name, i.Value }))
-                .Select(x => new { x.Value }).ToList());
+
+        var values = db.Entities.Where(i => i.Value <= 3).Select(i => new { i.Name, i.Value })
+            .Union(db.Entities.Where(i => i.Value >= 3).Select(i => new { i.Name, i.Value }))
+            .Select(x => new { x.Value }).ToList();
+
+        Assert.Equal(
+            db.Entities.Select(i => new { i.Name, i.Value }).ToList().Distinct().Select(x => x.Value).Order(),
+            values.Select(x => x.Value).Order());
     }
 
     [Theory]
