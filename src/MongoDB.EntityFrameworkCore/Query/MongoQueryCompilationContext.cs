@@ -52,7 +52,10 @@ public class MongoQueryCompilationContext(QueryCompilationContextDependencies de
     /// </summary>
     internal bool EndsWithElementAtOrDefault { get; set; }
 
-    /// <summary>Whether <see cref="Visitors.ContainsOverComputedValueRewriter"/> leaves the query alone, because the native translator refused what it wrote.</summary>
+    /// <summary>
+    /// Whether <see cref="Visitors.ContainsOverComputedValueRewriter"/> and <see cref="Visitors.ConstructedRowMembers"/> leave the query alone, because the
+    /// native translator refused what they wrote.
+    /// </summary>
     internal bool LeavesContainsToDriver { get; private init; }
 
     private bool _triesNativeFirst;
