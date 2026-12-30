@@ -32,6 +32,10 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 /// <c>T?</c> and throws EF's "Nullable object must have a value." on null rather than reading <c>default(T)</c>. Set
 /// by the emit side from the same predicate call that admitted the leaf; never re-derived.
 /// </param>
+/// <param name="ReadsValueOfNullable">
+/// Read-side only: a member of a grouped result that is made from the value of a nullable key or aggregate (<c>(int)g.Key</c>, <c>g.Key.Value + 1</c>). It reads as
+/// with <paramref name="ThrowsOnNull"/>, but no later operator declines over it.
+/// </param>
 /// <param name="PrunedElementFields">
 /// For a projected owned array whose consumer reads only some of each element's sub-documents and arrays (an element
 /// <c>Select</c>, <c>NativeProjectionBinder.TryMatchOwnedArraySelectLeaf</c>): the element names each array element keeps, rendered as a
@@ -79,7 +83,8 @@ internal readonly record struct MongoProjection(
     MongoExpression? RenderedAs = null,
     bool ThrowsWhenUnmatched = false,
     bool InsideProjectedDocument = false,
-    bool IsOwnerKey = false)
+    bool IsOwnerKey = false,
+    bool ReadsValueOfNullable = false)
 {
     /// <summary>The expression the server evaluates.</summary>
     public MongoExpression ServerExpression

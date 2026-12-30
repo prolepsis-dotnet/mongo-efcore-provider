@@ -20,6 +20,7 @@ using System.Linq;
 using Microsoft.EntityFrameworkCore.Metadata;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
+using MongoDB.EntityFrameworkCore.Serializers;
 
 namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
@@ -453,13 +454,13 @@ internal sealed partial class MongoQueryLanguageRenderer
         if (matched is null)
             return false;
 
-        if (compare.Left is MongoFieldExpression leftField && IsComparableString(compare.Right))
+        if (compare.Left is MongoFieldExpression leftField && IsComparableString(compare.Right, leftField.Property))
         {
             (field, relation, value) = (leftField, matched.Value, compare.Right);
             return true;
         }
 
-        if (compare.Right is MongoFieldExpression rightField && IsComparableString(compare.Left))
+        if (compare.Right is MongoFieldExpression rightField && IsComparableString(compare.Left, rightField.Property))
         {
             var mirrored = matched.Value switch
             {
@@ -475,19 +476,20 @@ internal sealed partial class MongoQueryLanguageRenderer
 
         return false;
 
-        static bool IsComparableString(MongoExpression operand)
+        // Text, or text that is serialized as the property it is compared with.
+        static bool IsComparableString(MongoExpression operand, IProperty property)
             => operand is MongoConstantExpression { Value: null or string }
-                or MongoParameterExpression
-                {
-                    ForSerialization: null, ExplicitSerializer: null, RuntimeEvaluator: null, ExtractFromEntityValue: false
-                };
+               || operand is MongoParameterExpression { ExplicitSerializer: null, RuntimeEvaluator: null, ExtractFromEntityValue: false } parameter
+               && (parameter.ForSerialization is null || parameter.ForSerialization == property);
     }
 
     private static BsonDocument RenderStringComparison(
         MongoFieldExpression field, MongoBinaryOperator relation, MongoExpression value, PlaceholderTable placeholders)
         => new(field.ElementName, value is MongoParameterExpression parameter
             // Null needs different operators, and is only known per execution.
-            ? placeholders.CreateStringComparisonPlaceholder(parameter.Name, relation, parameter.ArrayElementIndex)
+            ? placeholders.CreateStringComparisonPlaceholder(
+                parameter.Name, relation, parameter.ArrayElementIndex,
+                parameter.ForSerialization is { } property ? BsonSerializerFactory.GetPropertySerializationInfo(property).Serializer : null)
             : StringComparisonOperators(relation, MongoValueRenderer.RenderValue(value, placeholders)));
 
     /// <summary>

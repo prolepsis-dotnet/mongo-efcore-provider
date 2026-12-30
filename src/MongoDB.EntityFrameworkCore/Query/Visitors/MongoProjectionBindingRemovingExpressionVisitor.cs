@@ -1175,13 +1175,17 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         {
             MongoArrayExpression list => BuildGroupList([..path, memberName], list.Element, memberType),
             MongoFieldExpression field when _elementDocument is not null
-                => BsonBinding.CreateGetPropertyValueAtPath(_elementDocument, [..path, memberName], field.Property, memberType),
+                => BsonBinding.CreateGetPropertyValueAtPath(
+                    _elementDocument, [..path, memberName], field.Property, memberType,
+                    nullReadsAsDefault: NativeGroupByBinder.MayElementLack(
+                        _queryExpression.Select.GroupedRootType ?? _queryExpression.CollectionExpression.EntityType, field)),
             MongoFieldExpression field => ReadDocumentConstructionMember(construction, path[0], memberName, field, memberType),
             MongoDocumentConstructionExpression nested => BuildDocumentConstructionExpression(nested, [..path, memberName]),
-            MongoElementRefExpression { ValueProperty: { } property } when !StoredSerialization.HasDefaultKeySerialization(property)
+            MongoElementRefExpression { ValueProperty: { } property } element when !StoredSerialization.HasDefaultKeySerialization(property)
                 => BsonBinding.CreateGetPropertyValueAtPath(
                     _elementDocument ?? DocParameter, [..path, memberName], property, memberType,
-                    _elementDocument is null && ReadsNullOfAnOperand(string.Join(".", [..path, memberName]), memberType)),
+                    _elementDocument is null
+                    && (ReadsNullOfAnOperand(string.Join(".", [..path, memberName]), memberType) || NativeGroupByBinder.MayLackKeyPart(_queryExpression.Select, element.Path))),
             _ => ReadDocumentConstructionMemberGeneric(construction, path, memberName, value.Type)
         };
 
@@ -1196,8 +1200,23 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     /// </summary>
     protected virtual Expression ReadDocumentConstructionMemberGeneric(
         MongoDocumentConstructionExpression construction, string[] path, string memberName, Type readType)
-        => BsonBinding.CreateGetElementValueAtPath(_elementDocument ?? DocParameter, [..path, memberName], readType,
+    {
+        var read = BsonBinding.CreateGetElementValueAtPath(_elementDocument ?? DocParameter, [..path, memberName], readType,
             FindDateTimeKind(construction, memberName, readType));
+        return _elementDocument is null ? ReadMissingGroupValueAsDefault(string.Join(".", [..path, memberName]), read) : read;
+    }
+
+    // A composite _id leaves out a value that a document doesn't have (`o.Address.Number` without an Address). It reads as the default of its type, as the null does
+    // that a $group gives for it as the only key. The stages after the $group keep it missing: other readers take that as the default, but not a null. The first operand
+    // of a set operation reads the rows of the others.
+    private Expression ReadMissingGroupValueAsDefault(string alias, Expression read)
+        => (_queryExpression.Select.Route == NativeRoute.GroupBy
+            || _queryExpression.Select.SetOperations.Any(link => link.OperandsProjected && link.OperandSelect.Grouping is not null))
+           && !ReadsUnprojectedDocuments
+           && !read.Type.IsNullableType()
+            ? Expression.Condition(
+                Expression.Call(IsElementAbsentMethodInfo, DocParameter, Expression.Constant(alias)), Expression.Default(read.Type), read)
+            : read;
 
     private DateTimeKind? FindDateTimeKind(
         MongoDocumentConstructionExpression construction, string memberName, Type readType)
@@ -1459,12 +1478,13 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             }
 
             if (projection.Alias == alias
-                && projection.Expression is MongoElementRefExpression { ValueProperty: { } property }
+                && projection.Expression is MongoElementRefExpression { ValueProperty: { } property } value
                 && !StoredSerialization.HasDefaultKeySerialization(property))
             {
                 // A group has null for the rows without the document that the property is in, also if the property is required there.
                 read = BsonBinding.CreateGetScalarProjectionValueExpression(
-                        DocParameter, alias, property, type, type.IsNullableType() || ReadsNullOfAnOperand(alias, type))
+                        DocParameter, alias, property, type,
+                        type.IsNullableType() || ReadsNullOfAnOperand(alias, type) || NativeGroupByBinder.MayLackKeyPart(_queryExpression.Select, value.Path))
                     .ConvertIfRequired(type);
                 return true;
             }
@@ -1543,7 +1563,8 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     {
         var valueType = type.UnwrapNullableType();
         if (valueType == typeof(float) || valueType == typeof(double))
-            return BsonBinding.CreateGetElementValue(DocParameter, alias, type, BsonBinding.CreateRoundingSerializer(type));
+            return ReadMissingGroupValueAsDefault(
+                alias, BsonBinding.CreateGetElementValue(DocParameter, alias, type, BsonBinding.CreateRoundingSerializer(type)));
 
         var dateTimeKind = valueType == typeof(DateTime) || type == typeof(object)
             ? NativeDateTimeKindReadBack.FindForProjectionAlias(_queryExpression.Select, alias)
@@ -1552,7 +1573,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         // `(object)g.Key`: read as what it is, and boxed.
         return type == typeof(object) && dateTimeKind != null
             ? Expression.Convert(BsonBinding.CreateGetElementValue(DocParameter, alias, typeof(DateTime?), dateTimeKind), type)
-            : BsonBinding.CreateGetElementValue(DocParameter, alias, type, dateTimeKind);
+            : ReadMissingGroupValueAsDefault(alias, BsonBinding.CreateGetElementValue(DocParameter, alias, type, dateTimeKind));
     }
 
     /// <summary>

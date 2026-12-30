@@ -146,6 +146,45 @@ internal static partial class NativeGroupByBinder
         }
     }
 
+    /// <summary>
+    /// Whether some groups may have no value at <paramref name="path"/>, a required part of the key, because it is in an object that a document may not have
+    /// (<c>o.Address.Number</c>). It reads as the default of its type then, as without a <c>GroupBy</c>. That of a joined entity has to throw.
+    /// </summary>
+    internal static bool MayLackKeyPart(MongoSelectDefinition select, string path)
+        => select.Grouping?.Key.FirstOrDefault(p => path == (p.Name is null ? GroupIdFieldName : GroupIdFieldName + "." + p.Name))
+               is { ThrowsOnNull: false, FieldRef: MongoFieldExpression { Property: { IsNullable: false } property } }
+           && IsOptional(property.DeclaringType);
+
+    /// <summary>
+    /// The same for a value that is read from the elements of a group, which are of <paramref name="elementType"/>. That of a joined entity is stored at another path
+    /// than its own, and an element of another type than the one that has the object was cast to it, which has to throw too.
+    /// </summary>
+    internal static bool MayElementLack(IEntityType elementType, MongoFieldExpression field)
+    {
+        if (field.Property.IsNullable || !IsOptional(field.Property.DeclaringType))
+            return false;
+
+        var path = new List<string> { field.Property.GetElementName() };
+        var type = field.Property.DeclaringType;
+        while (true)
+        {
+            switch (type)
+            {
+                // Reading a member of an optional complex value that isn't there throws.
+                case IComplexType { ComplexProperty: { IsNullable: false } complexProperty }:
+                    path.Insert(0, complexProperty.GetElementName());
+                    type = complexProperty.DeclaringType;
+                    break;
+                case IEntityType entityType when entityType.FindOwnership() is { IsUnique: true } ownership:
+                    path.Insert(0, entityType.GetContainingElementName()!);
+                    type = ownership.PrincipalEntityType;
+                    break;
+                default:
+                    return type is IEntityType root && root.IsAssignableFrom(elementType) && field.ElementName == string.Join('.', path);
+            }
+        }
+    }
+
     // Whether an object, or one that it is stored in, may be missing.
     private static bool IsOptional(ITypeBase type)
         => IsOptionalInItsOwner(type)
@@ -321,6 +360,57 @@ internal static partial class NativeGroupByBinder
         static bool IsNull(Expression side) => MongoExpressionTranslator.Unwrap(side) is ConstantExpression { Value: null };
     }
 
+    // `g.Key.Value` is `(int)g.Key`: both read the value of a nullable key or aggregate, and throw if there is none. Lambdas over the elements are left as they are,
+    // and so is `g.Key.Value.Year`: the translator knows a member of a date by its receiver.
+    private sealed class GroupNullableValueRewriter : ExpressionVisitor
+    {
+        private static readonly GroupNullableValueRewriter Instance = new();
+
+        internal static Expression Rewrite(Expression node)
+            => Instance.Visit(node);
+
+        protected override Expression VisitMember(MemberExpression node)
+            => IsNullableValue(node) ? Expression.Convert(Visit(node.Expression!), node.Type)
+                : node.Expression is MemberExpression receiver && IsNullableValue(receiver) ? node.Update(receiver.Update(Visit(receiver.Expression!)))
+                : base.VisitMember(node);
+
+        private static bool IsNullableValue(MemberExpression node)
+            => node is { Member.Name: nameof(Nullable<int>.Value), Expression: { } nullable } && Nullable.GetUnderlyingType(nullable.Type) is not null;
+
+        protected override Expression VisitLambda<T>(Expression<T> node)
+            => node;
+    }
+
+    /// <summary>
+    /// Whether a member of the result is a value that is made from the value of a nullable key or aggregate (<c>(int)g.Key + 1</c>), and so can only be null for a
+    /// group where that throws.
+    /// </summary>
+    private static bool ReadsValueOfNullable(Expression member)
+        => IsNonNullableValueType(NativeSlotPopulator.UnwrapBoxingToObjectType(member)) && NullableCastFinder.Finds(GroupNullableValueRewriter.Rewrite(member));
+
+    private sealed class NullableCastFinder : ExpressionVisitor
+    {
+        private bool _found;
+
+        internal static bool Finds(Expression node)
+        {
+            var finder = new NullableCastFinder();
+            finder.Visit(node);
+            return finder._found;
+        }
+
+        protected override Expression VisitUnary(UnaryExpression node)
+        {
+            _found |= node.NodeType is ExpressionType.Convert or ExpressionType.ConvertChecked
+                      && Nullable.GetUnderlyingType(node.Operand.Type) is not null
+                      && IsNonNullableValueType(node.Type);
+            return base.VisitUnary(node);
+        }
+
+        protected override Expression VisitLambda<T>(Expression<T> node)
+            => node;
+    }
+
     /// <summary>
     /// Replaces the keys and aggregates in an expression over a group by <see cref="MongoGroupValueExpression"/>s, adding an accumulator for each aggregate.
     /// </summary>
@@ -338,7 +428,7 @@ internal static partial class NativeGroupByBinder
         /// <summary><see langword="false"/> if something else reads the group, or an aggregate that has to throw for a group is only compared or sorted by.</summary>
         internal bool TryRewrite(Expression body, [NotNullWhen(true)] out Expression? result)
         {
-            result = Visit(body);
+            result = Visit(GroupNullableValueRewriter.Rewrite(body));
             if (!_failed && !result.ReferencesParameter(_scope.GroupingParameter) && !SwallowsNullFinder.Finds(result, _throwingReads))
             {
                 _elements?.Complete(accumulators);
