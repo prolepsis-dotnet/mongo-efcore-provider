@@ -52,6 +52,24 @@ public class MongoQueryCompilationContext(QueryCompilationContextDependencies de
     /// </summary>
     internal bool EndsWithElementAtOrDefault { get; set; }
 
+    /// <summary>Whether <see cref="Visitors.ContainsOverComputedValueRewriter"/> leaves the query alone, because the native translator refused what it wrote.</summary>
+    internal bool LeavesContainsToDriver { get; private init; }
+
+    private bool _triesNativeFirst;
+
+    /// <summary>
+    /// Refuses what the native translator can't translate, and then compiles the original query again, with the driver-LINQ fallback. For a rewritten query
+    /// of which the driver can translate only the original.
+    /// </summary>
+    internal void TryNativeFirst()
+    {
+        if (QueryProvider == MongoQueryProvider.Native)
+        {
+            QueryProvider = MongoQueryProvider.NativeOnly;
+            _triesNativeFirst = true;
+        }
+    }
+
     /// <inheritdoc/>
     public override Func<QueryContext, TResult> CreateQueryExecutor<TResult>(Expression query)
     {
@@ -67,6 +85,11 @@ public class MongoQueryCompilationContext(QueryCompilationContextDependencies de
         try
         {
             return base.CreateQueryExecutor<TResult>(query);
+        }
+        catch (Exception) when (_triesNativeFirst)
+        {
+            return new MongoQueryCompilationContext(Dependencies, IsAsync, MongoQueryProvider.Native) { LeavesContainsToDriver = true }
+                .CreateQueryExecutor<TResult>(query);
         }
         catch (NativeTranslationNotSupportedException exception) when (!exception.IsRefusal)
         {

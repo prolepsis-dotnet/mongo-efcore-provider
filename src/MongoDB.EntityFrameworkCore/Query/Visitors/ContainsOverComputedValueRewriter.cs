@@ -33,7 +33,7 @@ namespace MongoDB.EntityFrameworkCore.Query.Visitors;
 /// <summary>
 /// Rewrites a query that ends with <c>Contains(value)</c> to a filter and <c>Any()</c> if the values are computed from a list navigation, or from the list of
 /// a <c>GroupJoin</c>: <c>Select(c => c.Orders.Count + 1).Contains(2)</c> becomes <c>Where(c => c.Orders.Count + 1 == 2).Any()</c>. Also for a
-/// <see cref="DateTimeOffset"/> that <c>??</c> or <c>?:</c> chooses. A <c>Distinct</c> right before it makes no difference and is left out.
+/// <see cref="DateTimeOffset"/> that <c>??</c> or <c>?:</c> chooses. A <c>Distinct</c> or a sort right before it makes no difference and is left out.
 /// </summary>
 /// <remarks>
 /// Before navigation expansion, which puts a <c>Select</c> into a condition, but not into a <c>Contains</c>: the value is then a projection that has to be
@@ -43,8 +43,14 @@ namespace MongoDB.EntityFrameworkCore.Query.Visitors;
 /// </remarks>
 internal static class ContainsOverComputedValueRewriter
 {
-    public static Expression Rewrite(Expression query, IModel model)
+    /// <param name="query">The query.</param>
+    /// <param name="model">The model.</param>
+    /// <param name="onlyIfNative">
+    /// Whether the rewritten query is only for the native translator. If that refuses it, the driver may still translate the original one.
+    /// </param>
+    public static Expression Rewrite(Expression query, IModel model, out bool onlyIfNative)
     {
+        onlyIfNative = false;
         if (query is not MethodCallExpression { Method.IsGenericMethod: true } contains
             || contains.Method.GetGenericMethodDefinition() != QueryableMethods.Contains
             || contains.Method.GetGenericArguments() is not [var type])
@@ -53,14 +59,14 @@ internal static class ContainsOverComputedValueRewriter
         }
 
         var reader = new ConstructedMemberReader(model);
-        var rows = WithoutDistinct(contains.Arguments[0]);
+        var rows = WithoutDistinctOrSort(contains.Arguments[0]);
         var row = Expression.Parameter(type, "x");
         Expression value = row;
         while (IsQueryable(rows, nameof(Queryable.Select), out var select) && select.Arguments[1].UnwrapLambdaFromQuote() is { Parameters: [var selected] } selector)
         {
             value = reader.Read(value, row, selector.Body);
             row = selected;
-            rows = WithoutDistinct(select.Arguments[0]);
+            rows = WithoutDistinctOrSort(select.Arguments[0]);
         }
 
         var result = TryReadInResult(rows, row, value, model);
@@ -77,12 +83,14 @@ internal static class ContainsOverComputedValueRewriter
             && (IsComparedByValue(type) || type.UnwrapNullableType() == typeof(DateTimeOffset) && IsStoredDate(original))
             && !origin.ReadsArgument && !ConstructedObjectFinder.In(original)
             && DivisionGuard.TryGuard(value, origin, out var guarded)
-            && TryFilter(rows, Expression.Lambda(Expression.Equal(guarded, item), row), model) is { } filtered)
+            && TryFilter(rows, Expression.Lambda(Expression.Equal(guarded, item), row), origin, model) is { } filtered)
         {
+            onlyIfNative = result is not null || reader.ReadsArgument || DivisionGuard.DividesByVariable(original);
             return Expression.Call(QueryableMethods.AnyWithoutPredicate.MakeGenericMethod(row.Type), filtered);
         }
 
         // Without a condition the translator still can't read the member back from the object.
+        onlyIfNative = result is not null || reader.ReadsArgument;
         return result is not null ? contains.Update(null, [result, item])
             : reader.ReadsArgument ? contains.Update(null, [Select(rows, Expression.Lambda(value, row)), item])
             : query;
@@ -96,7 +104,8 @@ internal static class ContainsOverComputedValueRewriter
     private static MethodCallExpression? TryReadInResult(Expression rows, ParameterExpression row, Expression value, IModel model)
     {
         if (rows is not MethodCallExpression { Method.IsGenericMethod: true } join || join.Method.DeclaringType != typeof(Queryable)
-            || join.Method.Name is not (nameof(Queryable.Join) or nameof(Queryable.GroupJoin) or nameof(Queryable.SelectMany) or "LeftJoin" or "RightJoin")
+            || !(join.Method.Name is nameof(Queryable.Join) or nameof(Queryable.GroupJoin) or "LeftJoin" or "RightJoin" && join.Arguments.Count == 5
+                 || join.Method.Name == nameof(Queryable.SelectMany) && join.Arguments.Count == 3)
             || join.Arguments[^1].UnwrapLambdaFromQuote() is not { Parameters.Count: 2 } result)
         {
             return null;
@@ -111,13 +120,18 @@ internal static class ContainsOverComputedValueRewriter
             : null;
     }
 
-    private static Expression WithoutDistinct(Expression source)
+    private static Expression WithoutDistinctOrSort(Expression source)
     {
-        while (IsQueryable(source, nameof(Queryable.Distinct), out var distinct) && distinct.Arguments.Count == 1)
-            source = distinct.Arguments[0];
+        while (source is MethodCallExpression call && (IsQueryable(call, nameof(Queryable.Distinct), out _) && call.Arguments.Count == 1 || IsSort(call)))
+            source = call.Arguments[0];
 
         return source;
     }
+
+    private static bool IsSort(MethodCallExpression call)
+        => call.Method.DeclaringType == typeof(Queryable) && call.Arguments.Count == 2
+           && call.Method.Name is nameof(Queryable.OrderBy) or nameof(Queryable.OrderByDescending) or nameof(Queryable.ThenBy)
+               or nameof(Queryable.ThenByDescending);
 
     private static bool IsQueryable(Expression node, string name, [NotNullWhen(true)] out MethodCallExpression? call)
     {
@@ -133,7 +147,7 @@ internal static class ContainsOverComputedValueRewriter
     /// with the other filters that read a list, and an <c>OfType</c> ahead of them. Only if none of them can fail for a row that is left out otherwise. The
     /// order of the rows makes no difference, unless they are paged.
     /// </remarks>
-    private static Expression? TryFilter(Expression rows, LambdaExpression condition, IModel model)
+    private static Expression? TryFilter(Expression rows, LambdaExpression condition, RowOrigin origin, IModel model)
     {
         var type = condition.Parameters[0].Type;
         List<MethodCallExpression> later = [];
@@ -175,7 +189,9 @@ internal static class ContainsOverComputedValueRewriter
             }
         }
 
-        return listFilters.Any(FailureFinder.In) ? null : listFilters.Concat(filters).Aggregate(source, Where);
+        // Also one of the other filters: the server moves those that read no reference ahead of the rest.
+        var reordered = listFilters.Concat(filters).ToList();
+        return reordered.Any(filter => FailureFinder.In(origin.InOrigin(filter.UnwrapLambdaFromQuote()))) ? null : reordered.Aggregate(source, Where);
 
         Expression Where(Expression filtered, Expression predicate)
             => Expression.Call(QueryableMethods.Where.MakeGenericMethod(type), filtered, predicate);
@@ -184,9 +200,7 @@ internal static class ContainsOverComputedValueRewriter
             => call.Method.DeclaringType == typeof(Queryable)
                && (call.Method.Name == nameof(Queryable.Where) && call.Arguments[1].UnwrapLambdaFromQuote().Parameters.Count == 1
                    || call.Method.Name is nameof(Queryable.OfType)
-                   || call.Arguments.Count == 2
-                   && call.Method.Name is nameof(Queryable.OrderBy) or nameof(Queryable.OrderByDescending) or nameof(Queryable.ThenBy)
-                       or nameof(Queryable.ThenByDescending));
+                   || IsSort(call));
     }
 
     // Whether the server can fail on an expression, depending on the row. A division that DivisionGuard has let through is in a condition that rules out zero.
@@ -270,7 +284,7 @@ internal static class ContainsOverComputedValueRewriter
         private readonly ParameterExpression _row = row;
         private Expression _value = row;
 
-        /// <summary>The row that <see cref="InOrigin"/> reads.</summary>
+        /// <summary>The row that <see cref="InOrigin(Expression)"/> reads.</summary>
         public ParameterExpression Row { get; private set; } = row;
 
         /// <summary>The list that a <c>GroupJoin</c> adds to it.</summary>
@@ -286,6 +300,10 @@ internal static class ContainsOverComputedValueRewriter
 
         public Expression InOrigin(Expression value)
             => reader.Read(value, _row, _value);
+
+        /// <summary>The body of a lambda over the rows.</summary>
+        public Expression InOrigin(LambdaExpression lambda)
+            => InOrigin(ReplacingExpressionVisitor.Replace(lambda.Parameters[0], _row, lambda.Body));
 
         // Null after a join: a list can't be looked up then, in a condition or in a projection.
         public static RowOrigin? Find(Expression source, ParameterExpression row, IModel model)
@@ -391,11 +409,12 @@ internal static class ContainsOverComputedValueRewriter
             switch (instance)
             {
                 case NewExpression { Members: null, Constructor: { } constructor } construction when !typeof(ITuple).IsAssignableFrom(construction.Type):
-                    var parameters = constructor.GetParameters();
-                    var position = ConstructedRowMembers.RowTypeFinder.IsRowType(construction.Type, model)
-                        ? Array.FindIndex(parameters, p => ConstructedRowMembers.RowTypeFinder.MatchMember(construction.Type, p)?.Name == member.Name)
-                        : -1;
-                    return position < 0 ? null : construction.Arguments[position];
+                    var members = ConstructedRowMembers.RowTypeFinder.IsRowType(construction.Type, model)
+                        ? ConstructedRowMembers.RowTypeFinder.MatchMembers(constructor)
+                        : null;
+                    return members is not null && Array.FindIndex(members, m => m.Name == member.Name) is >= 0 and var position
+                        ? construction.Arguments[position]
+                        : null;
                 case NewExpression tuple:
                     arguments = tuple.Arguments;
                     break;
@@ -499,18 +518,28 @@ internal static class ContainsOverComputedValueRewriter
     private sealed class DivisionGuard(RowOrigin origin) : ExpressionVisitor
     {
         private readonly List<(Expression Condition, bool Holds)> _conditions = [];
-        private bool _canDivideByZero;
+        private bool _canDiffer;
 
-        // False if a division could be by zero for a row that the query leaves out, or without an exception in .NET.
+        // False if a division could be by zero for a row that the query leaves out, or without an exception in .NET, or if its result has other digits on the
+        // server. The value can also read a quotient from an earlier projection, where it can't be guarded.
         public static bool TryGuard(Expression value, RowOrigin origin, out Expression guarded)
         {
             var guard = new DivisionGuard(origin);
             guarded = guard.Visit(value);
-            return !guard._canDivideByZero;
+            var original = origin.InOrigin(guarded);
+            return ReferenceEquals(guard.Visit(original), original) && !guard._canDiffer;
         }
 
+        public static bool DividesByVariable(Expression value)
+        {
+            var finder = new DivisionFinder();
+            finder.Visit(value);
+            return finder.Found;
+        }
+
+        // A captured value isn't known.
         public static bool IsNeverZero(Expression divisor)
-            => RuntimeClock.IsClosed(divisor) || IsPositive(divisor);
+            => WithoutWidening(divisor) is ConstantExpression constant && ToNumber(constant) is not null and not 0 || IsPositive(divisor);
 
         // Whether the divisor is not zero if the test holds.
         public static bool IsTested(Expression divisor, BinaryExpression test)
@@ -531,11 +560,19 @@ internal static class ContainsOverComputedValueRewriter
         protected override Expression VisitBinary(BinaryExpression node)
         {
             var visited = base.VisitBinary(node);
-            if (node.NodeType is not (ExpressionType.Divide or ExpressionType.Modulo))
+            if (!IsByVariable(node))
                 return visited;
 
+            // A decimal has more digits on the server, and a float is computed as a double.
+            var type = node.Type.UnwrapNullableType();
+            if (!type.IsPrimitive || type == typeof(float))
+            {
+                _canDiffer = true;
+                return visited;
+            }
+
             var divisor = WithoutWidening(origin.InOrigin(node.Right));
-            if (IsNeverZero(divisor) || _conditions.Any(c => RulesOutZero(c.Condition, c.Holds, divisor)))
+            if (RuntimeClock.IsClosed(divisor) || IsNeverZero(divisor) || _conditions.Any(c => RulesOutZero(c.Condition, c.Holds, divisor)))
                 return visited;
 
             if (origin.Filters.Any(filter => RulesOutZero(filter, true, divisor)))
@@ -547,18 +584,20 @@ internal static class ContainsOverComputedValueRewriter
                     => Expression.Constant(Convert.ChangeType(0, type.UnwrapNullableType(), CultureInfo.InvariantCulture), type);
             }
 
-            var type = node.Type.UnwrapNullableType();
-            _canDivideByZero |= origin.LeavesOutRows || type == typeof(double) || type == typeof(float) || ReadsElement(divisor);
+            _canDiffer |= origin.LeavesOutRows || type == typeof(double) || ReadsElement(divisor);
             return visited;
         }
 
         // Whether it reads an element of a list in a lambda. The list can be filtered.
         private bool ReadsElement(Expression divisor)
-        {
-            var finder = new ParameterFinder();
-            finder.Visit(divisor);
-            return finder.Parameters.Any(p => p != origin.Row && p != origin.List);
-        }
+            => FreeParameterFinder.Find(divisor).Any(p => p != origin.Row && p != origin.List);
+
+        // The comparer takes parameters with the same name for the same one.
+        private static bool AreSame(Expression left, Expression right)
+            => ExpressionEqualityComparer.Instance.Equals(left, right) && FreeParameterFinder.Find(left).SequenceEqual(FreeParameterFinder.Find(right));
+
+        private static bool IsByVariable(BinaryExpression node)
+            => node.NodeType is ExpressionType.Divide or ExpressionType.Modulo && node.Right.RemoveConvert() is not ConstantExpression;
 
         private static bool RulesOutZero(Expression condition, bool holds, Expression divisor)
         {
@@ -576,7 +615,7 @@ internal static class ContainsOverComputedValueRewriter
                     if (left is ConstantExpression)
                         (left, right, nodeType) = (right, left, Mirror(nodeType));
 
-                    return ToNumber(right) is { } number && ExpressionEqualityComparer.Instance.Equals(left, divisor)
+                    return ToNumber(right) is { } number && AreSame(left, divisor)
                            && (holds ? nodeType : Negate(nodeType)) switch
                            {
                                ExpressionType.NotEqual => number == 0,
@@ -590,7 +629,7 @@ internal static class ContainsOverComputedValueRewriter
 
                 // `Where(c => c.Orders.Any())` for `c.Orders.Count`.
                 case MethodCallExpression { Method.Name: nameof(Enumerable.Any), Arguments: [var list] } when holds:
-                    return CountedList(divisor) is { } counted && ExpressionEqualityComparer.Instance.Equals(list, counted);
+                    return CountedList(divisor) is { } counted && AreSame(list, counted);
 
                 default:
                     return false;
@@ -646,9 +685,10 @@ internal static class ContainsOverComputedValueRewriter
                 _ => null
             };
 
-        private static decimal? ToNumber(Expression value)
-            => value is ConstantExpression { Value: int or long or short or byte or sbyte or uint or ulong or ushort or decimal } constant
-                ? Convert.ToDecimal(constant.Value, CultureInfo.InvariantCulture)
+        // Only to compare it with zero.
+        private static double? ToNumber(Expression value)
+            => value is ConstantExpression { Value: int or long or short or byte or sbyte or uint or ulong or ushort or decimal or double or float } constant
+                ? Convert.ToDouble(constant.Value, CultureInfo.InvariantCulture)
                 : null;
 
         private static Expression WithoutWidening(Expression value)
@@ -663,14 +703,43 @@ internal static class ContainsOverComputedValueRewriter
             return value;
         }
 
-        private sealed class ParameterFinder : ExpressionVisitor
+        // The parameters that no lambda in the expression declares, in the order in which they are read.
+        private sealed class FreeParameterFinder : ExpressionVisitor
         {
-            public HashSet<ParameterExpression> Parameters { get; } = [];
+            private readonly List<ParameterExpression> _parameters = [];
+            private readonly HashSet<ParameterExpression> _declared = [];
+
+            public static IEnumerable<ParameterExpression> Find(Expression expression)
+            {
+                var finder = new FreeParameterFinder();
+                finder.Visit(expression);
+                return finder._parameters.Where(p => !finder._declared.Contains(p));
+            }
+
+            protected override Expression VisitLambda<T>(Expression<T> node)
+            {
+                _declared.UnionWith(node.Parameters);
+                return base.VisitLambda(node);
+            }
 
             protected override Expression VisitParameter(ParameterExpression node)
             {
-                Parameters.Add(node);
+                // On EF8 and EF9 a query parameter is one too.
+                if (!NativeQueryParameter.TryGetQueryParameterName(node, out _))
+                    _parameters.Add(node);
+
                 return node;
+            }
+        }
+
+        private sealed class DivisionFinder : ExpressionVisitor
+        {
+            public bool Found { get; private set; }
+
+            protected override Expression VisitBinary(BinaryExpression node)
+            {
+                Found |= IsByVariable(node);
+                return base.VisitBinary(node);
             }
         }
     }

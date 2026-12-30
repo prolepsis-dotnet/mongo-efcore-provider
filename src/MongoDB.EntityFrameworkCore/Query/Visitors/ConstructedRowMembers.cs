@@ -159,14 +159,15 @@ internal sealed class ConstructedRowMembers : ExpressionVisitor
         internal static bool IsRowType(Type type, IReadOnlyModel model)
             => type.Assembly != typeof(object).Assembly && !typeof(ITuple).IsAssignableFrom(type) && !model.FindEntityTypes(type).Any();
 
-        private static MemberInfo[]? MatchMembers(ConstructorInfo constructor)
+        // Null unless each parameter is for a member of its own.
+        internal static MemberInfo[]? MatchMembers(ConstructorInfo constructor)
         {
             var parameters = constructor.GetParameters();
             var members = parameters.Select(p => MatchMember(constructor.DeclaringType!, p)).OfType<MemberInfo>().Distinct().ToArray();
             return members.Length == parameters.Length ? members : null;
         }
 
-        internal static MemberInfo? MatchMember(Type type, ParameterInfo parameter)
+        private static MemberInfo? MatchMember(Type type, ParameterInfo parameter)
         {
             var matches = type.GetMembers(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
                 .Where(m => string.Equals(m.Name, parameter.Name, StringComparison.OrdinalIgnoreCase)

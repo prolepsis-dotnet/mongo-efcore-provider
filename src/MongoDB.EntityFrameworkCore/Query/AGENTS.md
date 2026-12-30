@@ -651,6 +651,10 @@ Scope, joins, grouping:
     reads members of tuples, records and other objects from the arguments of their constructors.
   - The condition must not fail or answer where the `Contains` wouldn't: the server can evaluate it for a row that an earlier filter leaves out, so a
     division needs a divisor that can't be zero (`DivisionGuard`). It goes ahead of a filter by a reference, because a list can't be looked up after that.
+    Then no filter that moves with it may fail either. A quotient that is a `decimal` or `float` is left out: the server computes other digits.
+    Compare expressions with `AreSame`, because EF's comparer takes two parameters with one name for the same one.
+  - Where the driver could translate the query before (a constructor's member, a division), the default mode compiles the rewritten query as `NativeOnly` first,
+    and the original one if that is refused (`MongoQueryCompilationContext.TryNativeFirst`). Remove that with the fallback.
   - `Min`, `Max`, `First` and `Single` of a list's `DateTimeOffset` are left out only because the driver LINQ fallback would answer them wrongly. Without the
     fallback they can be allowed (`IsStoredDate`).
 - **`OfType` is a filter on the rows as they are at that point**: after paging that was deferred past a join it goes behind that paging
