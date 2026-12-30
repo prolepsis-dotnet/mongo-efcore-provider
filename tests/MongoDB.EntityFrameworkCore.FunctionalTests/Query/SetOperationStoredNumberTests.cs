@@ -50,6 +50,8 @@ public class SetOperationStoredNumberTests(SetOperationStoredNumberTests.Fixture
         public long BigAsDecimal { get; set; }
         public long BigAsDouble { get; set; }
         public long BigAsInt { get; set; }
+        public long? OptionalBigAsInt { get; set; }
+        public int AsShort { get; set; }
         public double Weight { get; set; }
         public double WeightAsDecimal { get; set; }
         public Size Size { get; set; } = new();
@@ -76,6 +78,7 @@ public class SetOperationStoredNumberTests(SetOperationStoredNumberTests.Fixture
             Id = i, Name = "n" + i % 2, Plain = i, AsLong = i + 1, AsDouble = i + 2, AsDecimal = 5 - i, AsText = i, Doubled = i,
             Optional = i == 2 ? null : i, OptionalAsLong = i == 3 ? null : i,
             Big = i == 4 ? 5_000_000_000 : i, BigAsDecimal = i == 1 ? 5_000_000_000 : i, BigAsDouble = i + 1, BigAsInt = i + 1,
+            OptionalBigAsInt = i == 2 ? null : i + 1, AsShort = i + 1,
             Weight = i / 2.0, WeightAsDecimal = i / 4.0,
             Size = new Size { Width = i, WidthAsDouble = i + 1 },
             Parts = [new Part { CountAsDouble = i + 1 }, new Part { CountAsDouble = 7 }]
@@ -110,6 +113,18 @@ public class SetOperationStoredNumberTests(SetOperationStoredNumberTests.Fixture
             ["A Concat of one property as the second side"] = q => q.Select(x => x.Plain)
                 .Except(q.Select(x => x.AsLong).Concat(q.Where(x => x.Id > 2).Select(x => x.AsLong))).ToList(),
             ["A Distinct as the first side"] = q => q.Select(x => x.AsDouble).Distinct().Union(q.Select(x => x.Plain)).ToList(),
+            ["A Distinct as the first side, then a larger number"] = q => q.Select(x => x.BigAsInt).Distinct().Union(q.Select(x => x.Big)).ToList(),
+            ["A Distinct of rows as the first side, then a larger number"] = q => q.Select(x => new { x.Name, V = x.BigAsInt }).Distinct()
+                .Concat(q.Select(x => new { x.Name, V = x.Big })).ToList(),
+            ["A Distinct of nullables, then a larger number"] = q => q.Select(x => x.OptionalBigAsInt).Distinct().Union(q.Select(x => (long?)x.Big)).ToList(),
+            ["A group key, then a larger number"] = q => q.GroupBy(x => x.BigAsInt).Select(g => new { V = g.Key, N = g.Count() })
+                .Concat(q.Select(x => new { V = x.Big, N = 0 })).ToList(),
+            ["A Max of a group, then a larger number"] = q => q.GroupBy(x => x.Name).Select(g => new { K = g.Key, V = g.Max(x => x.BigAsInt) })
+                .Concat(q.Select(x => new { K = x.Name, V = x.Big })).ToList(),
+            ["A cast to nullable of a Distinct"] = q => q.Select(x => (int?)x.AsDouble).Distinct().Union(q.Select(x => x.Optional)).ToList(),
+            ["Where on nullables"] = q => q.Select(x => x.OptionalAsLong).Concat(q.Select(x => x.Optional)).Where(v => v != 1).ToList(),
+            ["OrderBy on nullables"] = q => q.Select(x => new { x.Id, V = x.OptionalAsLong }).Concat(q.Select(x => new { x.Id, V = x.Optional }))
+                .OrderBy(x => x.V).ThenByDescending(x => x.Id).Take(4).ToList(),
             ["A Distinct as the second side"] = q => q.Select(x => new { x.Name, V = x.Plain }).Intersect(q.Select(x => new { x.Name, V = x.AsDouble }).Distinct()).ToList(),
             ["A Distinct of nullables"] = q => q.Select(x => x.OptionalAsLong).Distinct().Union(q.Select(x => x.Optional)).ToList(),
             ["A GroupBy as the first side"] = q => q.GroupBy(x => x.AsDouble).Select(g => new { V = g.Key, N = g.Count() }).Concat(q.Select(x => new { V = x.Plain, N = 0 })).ToList(),
@@ -134,6 +149,14 @@ public class SetOperationStoredNumberTests(SetOperationStoredNumberTests.Fixture
         Add("long, Double", x => x.BigAsDouble, x => x.Big);
         // Read as it is stored on the first side, 5,000,000,000 would overflow.
         Add("long as Int32, long", x => x.BigAsInt, x => x.Big);
+        Add("nullable long as Int32, long", x => x.OptionalBigAsInt, x => (long?)x.Big);
+        Add("int as a short, a larger int", x => x.AsShort, x => x.Plain * 100_000);
+        Add("nested long as Int32, long", x => new { x.Name, N = new { V = x.BigAsInt } }, x => new { x.Name, N = new { V = x.Big } });
+        Add("a cast to nullable, nullable", x => (int?)x.AsDouble, x => x.Optional);
+        Add("a cast to nullable, nullable as Int64", x => (int?)x.AsDouble, x => x.OptionalAsLong);
+        Add("nullable, a cast to nullable", x => x.Optional, x => (int?)x.AsDouble);
+        Add("a cast to nullable in a row", x => new { x.Name, V = (int?)x.AsDouble }, x => new { x.Name, V = x.Optional });
+        Add("nested nullables", x => new { x.Name, N = new { V = x.Optional } }, x => new { x.Name, N = new { V = x.OptionalAsLong } });
         Add("a constant", x => x.AsDouble, x => 4);
         Add("a computed number", x => x.AsLong, x => x.Plain + 1);
         Add("an owned object's", x => x.Size.WidthAsDouble, x => x.Size.Width);
@@ -222,12 +245,55 @@ public class SetOperationStoredNumberTests(SetOperationStoredNumberTests.Fixture
     }
 
     [Fact]
-    public void A_missing_required_number_throws()
+    public void A_number_of_a_document_that_is_not_there_is_null_where_it_can_be()
+    {
+        using var db = fixture.CreateContext();
+
+        var joined = from a in db.Entities
+                     join b in db.Entities.Where(x => x.Id != 4) on a.Id equals b.Plain into bs
+                     from b in bs.DefaultIfEmpty()
+                     select b.OptionalAsLong;
+
+        Assert.Equal([null, null, null, 1, 1, 2, 3, 4], joined.Concat(db.Entities.Select(x => x.Optional)).ToList().Order());
+        Assert.Equal([null, 1, 2, 3, 4], db.Entities.Select(x => x.Optional).Union(joined).ToList().Order());
+    }
+
+    // It must not be read as 0, whatever the number is in.
+    private static readonly Dictionary<string, Func<IQueryable<Reading>, object?>> QueriesOfAMissingNumber = new()
+    {
+        ["bare, first"] = q => q.Select(x => x.AsDouble).Concat(q.Select(x => x.Plain)).ToList(),
+        ["bare, second"] = q => q.Select(x => x.Plain).Concat(q.Select(x => x.AsDouble)).ToList(),
+        ["in a row, first"] = q => q.Select(x => new { x.Id, V = x.AsDouble }).Concat(q.Select(x => new { x.Id, V = x.Plain })).ToList(),
+        ["in a row, second"] = q => q.Select(x => new { x.Id, V = x.Plain }).Concat(q.Select(x => new { x.Id, V = x.AsDouble })).ToList(),
+        ["nested, first"] = q => q.Select(x => new { x.Id, N = new { V = x.AsDouble } }).Concat(q.Select(x => new { x.Id, N = new { V = x.Plain } })).ToList(),
+        ["nested, second"] = q => q.Select(x => new { x.Id, N = new { V = x.Plain } }).Concat(q.Select(x => new { x.Id, N = new { V = x.AsDouble } })).ToList(),
+        ["a Distinct"] = q => q.Select(x => x.AsDouble).Distinct().Union(q.Select(x => x.Plain)).ToList(),
+        ["a Distinct of rows"] = q => q.Select(x => new { x.Id, V = x.AsDouble }).Distinct().Union(q.Select(x => new { x.Id, V = x.Plain })).ToList(),
+        ["a Distinct, second"] = q => q.Select(x => x.Plain).Union(q.Select(x => x.AsDouble).Distinct()).ToList(),
+        ["an owned object that isn't there"] = q => q.Select(x => x.Size.WidthAsDouble).Concat(q.Select(x => x.Plain)).ToList(),
+        ["an owned object that isn't there, second"] = q => q.Select(x => new { V = x.Plain }).Concat(q.Select(x => new { V = x.Size.WidthAsDouble })).ToList(),
+        ["beside a computed number"] = q => q.Select(x => x.Plain + 1).Concat(q.Select(x => x.AsDouble)).ToList(),
+        ["the third side"] = q => q.Select(x => new { x.Id, N = new { V = x.Plain } }).Concat(q.Select(x => new { x.Id, N = new { V = x.Plain } }))
+            .Concat(q.Select(x => new { x.Id, N = new { V = x.AsDouble } })).ToList(),
+        ["a nested second side"] = q => q.Select(x => new { x.Id, N = new { V = x.Plain } }).Concat(q.Where(x => x.Id == 1).Select(x => new { x.Id, N = new { V = x.Plain } })
+            .Concat(q.Select(x => new { x.Id, N = new { V = x.AsDouble } }))).ToList(),
+        ["the First after it"] = q => q.Select(x => new { x.Id, V = x.AsDouble }).Concat(q.Select(x => new { x.Id, V = x.Plain })).OrderBy(x => x.Id).Skip(2).First(),
+        ["a group key"] = q => q.GroupBy(x => x.AsDouble).Select(g => new { V = g.Key, N = g.Count() }).Concat(q.Select(x => new { V = x.Plain, N = 0 })).ToList(),
+        ["a group key, second"] = q => q.Select(x => new { V = x.Plain, N = 0 }).Concat(q.GroupBy(x => x.AsDouble).Select(g => new { V = g.Key, N = g.Count() })).ToList(),
+        ["a Max of a group"] = q => q.GroupBy(x => x.Id).Select(g => new { g.Key, V = g.Max(x => x.AsDouble) }).Concat(q.Select(x => new { Key = x.Id, V = x.Plain })).ToList(),
+        ["a Max of a group, second"] = q => q.Select(x => new { Key = x.Id, V = x.Plain }).Concat(q.GroupBy(x => x.Id).Select(g => new { g.Key, V = g.Max(x => x.AsDouble) })).ToList()
+    };
+
+    public static IEnumerable<object[]> MissingNumberQueryNames()
+        => QueriesOfAMissingNumber.Keys.Select(name => new object[] { name });
+
+    [Theory]
+    [MemberData(nameof(MissingNumberQueryNames))]
+    public void A_missing_required_number_throws(string name)
     {
         using var db = fixture.CreateContext(missing: true);
 
-        Assert.ThrowsAny<InvalidOperationException>(() => db.Entities.Select(x => x.AsDouble).Concat(db.Entities.Select(x => x.Plain)).ToList());
-        Assert.ThrowsAny<InvalidOperationException>(() => db.Entities.Select(x => x.Plain).Concat(db.Entities.Select(x => x.AsDouble)).ToList());
+        Assert.ThrowsAny<InvalidOperationException>(() => QueriesOfAMissingNumber[name](db.Entities.AsNoTracking()));
     }
 
     private static object? Rows(object? result)
@@ -288,6 +354,8 @@ public class SetOperationStoredNumberTests(SetOperationStoredNumberTests.Fixture
                     reading.Property(e => e.BigAsDecimal).HasBsonRepresentation(BsonType.Decimal128);
                     reading.Property(e => e.BigAsDouble).HasBsonRepresentation(BsonType.Double);
                     reading.Property(e => e.BigAsInt).HasConversion<int>();
+                    reading.Property(e => e.OptionalBigAsInt).HasConversion<int?>();
+                    reading.Property(e => e.AsShort).HasConversion<short>();
                     reading.Property(e => e.WeightAsDecimal).HasBsonRepresentation(BsonType.Decimal128);
                     reading.OwnsOne(e => e.Size, b => b.Property(s => s.WidthAsDouble).HasBsonRepresentation(BsonType.Double));
                     reading.OwnsMany(e => e.Parts, b => b.Property(p => p.CountAsDouble).HasBsonRepresentation(BsonType.Double));
