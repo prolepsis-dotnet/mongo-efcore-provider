@@ -86,8 +86,9 @@ internal sealed partial class MongoQueryExpression : Expression
 
     /// <summary>Adds <paramref name="expression"/> to the read-side projection, or returns the index of an equal one already there.</summary>
     /// <remarks>
-    /// Only an entity or a collection is reused under another alias. A value is read from the element of its own name: in <c>new { K = g.Key, N = g.Key }</c>
-    /// both are one expression, but the rows of another operand of a set operation are read here too, and have two values.
+    /// Only an entity, or an array that is read by its path (<see cref="IAccessExpression"/>), is reused under another alias. A value is read from the element
+    /// of its own name: in <c>new { K = g.Key, N = g.Key }</c> both are one expression, but the rows of another operand of a set operation are read here too,
+    /// and have two values. Without an <paramref name="alias"/>, any equal projection is reused.
     /// </remarks>
     /// <param name="expression">The projected expression.</param>
     /// <param name="alias">The alias to read it under.</param>

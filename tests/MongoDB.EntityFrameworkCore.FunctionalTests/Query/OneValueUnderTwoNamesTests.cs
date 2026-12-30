@@ -21,7 +21,6 @@ using MongoDB.EntityFrameworkCore.Infrastructure;
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
-/// <summary>
 /// Set operations whose operands have one value under two names. Every row is read as one of the first operand, but in a row of another operand the
 /// two names can have different values. Each result is compared with the same query over objects.
 /// </summary>
