@@ -152,7 +152,9 @@ internal sealed partial class MongoQueryLanguageRenderer
            {
                IsComparison: true, Left: MongoCurrentElementExpression, Right: MongoConstantExpression or MongoParameterExpression
            }
-           && (comparison.Operator is MongoBinaryOperator.Equal or MongoBinaryOperator.NotEqual || IsNeverNullValue(comparison.Right));
+           && (comparison.Operator is MongoBinaryOperator.Equal or MongoBinaryOperator.NotEqual || IsNeverNullValue(comparison.Right)
+               // The ends of a range are never a plain null for an ordering.
+               || MongoExpressionTranslator.IsStoredInstantRange(comparison));
 
     private static string ComparisonOperatorName(MongoBinaryOperator op)
         => op switch

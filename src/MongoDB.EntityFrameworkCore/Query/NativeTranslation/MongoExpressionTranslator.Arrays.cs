@@ -348,8 +348,11 @@ internal sealed partial class MongoExpressionTranslator
 
             // All(p) is "no element that p isn't true for". Not is the exact complement in both dialects: a null element answers false to any
             // comparison with a value, as in C#.
+            if (predicate.AnyNode(n => n is MongoInstantExpression))
+                _comparesStoredInstant = true;
+
             result = kind == MongoQuantifierKind.Any
-                ? MongoArrayAnyExpression.Any(array, predicate)
+                ? NarrowByInstantRange(array, predicate)
                 : MongoArrayAnyExpression.Any(array, new MongoUnaryExpression(MongoUnaryOperator.Not, predicate), negated: true);
         }
 
@@ -396,6 +399,15 @@ internal sealed partial class MongoExpressionTranslator
 
         MongoExpression? value;
         var unwrapped = Unwrap(item);
+        // A null literal is a plain test for a null element.
+        if (IsStoredDateTimeOffset(array.Element) && unwrapped is not ConstantExpression { Value: null })
+        {
+            return TranslateDateTimeOffsetArrayContains(array, UnwrapNullableRelabel(item)) is { } containsInstant
+                   && MongoAggregationExpressionRenderer.CanRender(containsInstant)
+                ? containsInstant
+                : null;
+        }
+
         if (IsSimpleValue(unwrapped))
         {
             value = HasNonIdentityConvert(item, array.Element.ClrType) ? null : TranslateElementValue(unwrapped, array.Element);
@@ -447,6 +459,9 @@ internal sealed partial class MongoExpressionTranslator
     // new[] { 2, 10 }.Contains(n), where n is an element or item of a stored array.
     private MongoExpression? TranslateValuesContainArrayValue(Expression collection, Expression item)
     {
+        if (TryTranslateDateTimeOffsetContains(collection, item, out var containsInstant))
+            return containsInstant;
+
         if (TranslateArrayValue(Unwrap(item)) is not { } needle
             || StoredElement(needle) is not { StructuralType: null } element
             || HasNonIdentityConvert(item, element.ClrType)
@@ -957,7 +972,7 @@ internal sealed partial class MongoExpressionTranslator
             return ForPrimitiveCollection(property) is { } element ? MongoArrayExpression.ForPath(scalarPath, scalarIsOuter, element) : null;
         }
 
-        if (TryBeginOwnedHopWalk(node, minimumHops: 1, scopeRootFallback: true, out var names, out var scopeType, out var isOuter, out var scopePath)
+        if (TryBeginOwnedHopWalk(node, minimumHops: 1, out var names, out var scopeType, out var isOuter, out var scopePath)
             && StructuralPath.TryResolveCollection(scopeType, names, out var collection))
         {
             return MongoArrayExpression.ForPath(JoinPath(scopePath, [collection.ArrayPath]), isOuter, ForDocument(collection.ElementType));
@@ -1034,7 +1049,34 @@ internal sealed partial class MongoExpressionTranslator
             return source.Map(construction, ForConstruction(construction));
         }
 
-        return TranslateMapValue(translator, selector.Body) is { } mapped ? source.Map(mapped.Argument, mapped.Element) : null;
+        if (TranslateMapValue(translator, selector.Body) is not { } mapped)
+            return null;
+
+        // $map writes null where the object isn't there, whatever the type of the value.
+        return source.Element.MayBeNull || translator.ReadsThroughOptionalObject(selector.Body)
+            ? source.Map(mapped.Argument, mapped.Element with { MayBeNull = true })
+            : source.Map(mapped.Argument, mapped.Element);
+    }
+
+    private bool ReadsThroughOptionalObject(Expression body)
+    {
+        if (StructuralPath.IsComplexElementScope(_scopeType) || _joinedScopes?.Any(scope => scope.MayBeMissing) == true)
+            return true;
+
+        var finder = new OptionalObjectFinder(this);
+        finder.Visit(body);
+        return finder.Found;
+    }
+
+    private sealed class OptionalObjectFinder(MongoExpressionTranslator translator) : System.Linq.Expressions.ExpressionVisitor
+    {
+        public bool Found { get; private set; }
+
+        public override Expression? Visit(Expression? node)
+        {
+            Found = Found || node is not null && node.TryGetMemberOrEFProperty(out _, out _) && translator.CrossesOptionalHop(node, includeOwned: true);
+            return Found ? node : base.Visit(node);
+        }
     }
 
     private static (MongoExpression Argument, MongoArrayElementInfo Element)? TranslateMapValue(MongoExpressionTranslator translator, Expression body)
@@ -1087,29 +1129,23 @@ internal sealed partial class MongoExpressionTranslator
         if (element.RowScopes is { } rowScopes)
             return new MongoExpressionTranslator(rowScopes) { ReadsMissingAsNull = true, SelfParam = null };
 
-        ParameterExpression? outerParam = null;
-        IEntityType? outerEntityType = null;
-        if (ReferencesEnclosingScope(lambda.Body, lambda.Parameters[0], out var freeParam))
+        IReadOnlyList<JoinedScope>? outerScopes = null;
+        if (ReferencesEnclosingScope(lambda.Body, lambda.Parameters[0], out var freeParams)
+            && (!TryGetEnclosingScopes(freeParams, out outerScopes) || DistinctAliasScope is not null || ProjectedAliasScope is not null))
         {
-            outerParam = SelfParam ?? _outerParam;
-            outerEntityType = SelfParam is not null ? _scopeType as IEntityType : _outerEntityType;
-            if (IsElementScope || outerParam is null || outerEntityType is null || !ReferenceEquals(freeParam, outerParam)
-                || DistinctAliasScope is not null || ProjectedAliasScope is not null)
-            {
-                return null;
-            }
+            return null;
         }
 
         var scopeType = element.StructuralType ?? _scopeType;
         var elementParam = element.StructuralType is null ? lambda.Parameters[0] : null;
         var elementValue = element.StructuralType is null ? new MongoCurrentElementExpression(element) : null;
         var ownedElementParam = element.StructuralType is IEntityType ? lambda.Parameters[0] : null;
-        return outerParam is null
+        return outerScopes is null
             ? new MongoExpressionTranslator(scopeType)
             {
                 ReadsMissingAsNull = true, ElementParam = ownedElementParam, ElementValueParam = elementParam, ElementValue = elementValue
             }
-            : new MongoExpressionTranslator(scopeType, outerParam, outerEntityType!, innerPrefix: null)
+            : new MongoExpressionTranslator(scopeType, outerScopes)
             {
                 ReadsMissingAsNull = true, ElementParam = ownedElementParam, ElementValueParam = elementParam, ElementValue = elementValue
             };

@@ -46,23 +46,28 @@ internal sealed partial class MongoExpressionTranslator
 
     /// <summary>
     /// The <c>.Equals(...)</c> spelling, the only one available for composite-key types (C# synthesizes no
-    /// <c>==</c>). <c>!od.Equals(local)</c> arrives as a <c>Not</c> and is handled by the ordinary <c>Not</c> dispatch.
+    /// <c>==</c>), and <c>object.Equals(.., ..)</c>. <c>!od.Equals(local)</c> arrives as a <c>Not</c> and is handled by the ordinary <c>Not</c> dispatch.
     /// </summary>
     private bool TryTranslateEntityEqualityCall(MethodCallExpression call, [NotNullWhen(true)] out MongoExpression? result)
     {
         result = null;
 
-        if (call.Method.Name != nameof(Equals) || call.Object is null || call.Arguments.Count != 1)
-            return false;
-
-        return TryTranslateEntityEquality(call.Object, call.Arguments[0], isNotEqual: false, out result);
+        return call switch
+        {
+            { Method.Name: nameof(Equals), Object: { } receiver, Arguments: [var argument] }
+                => TryTranslateEntityEquality(receiver, argument, isNotEqual: false, out result),
+            // Not a static method of the user that has this name.
+            { Method.Name: nameof(Equals), Object: null, Arguments: [var first, var second] } when call.Method.DeclaringType == typeof(object)
+                => TryTranslateEntityEquality(first, second, isNotEqual: false, out result),
+            _ => false
+        };
     }
 
     private bool TryTranslateEntityEquality(Expression leftSide, Expression rightSide, bool isNotEqual, [NotNullWhen(true)] out MongoExpression? result)
     {
         result = null;
 
-        if (SelfParam is null)
+        if (SelfParam is null || IsDowncastOfSelf(leftSide) || IsDowncastOfSelf(rightSide))
             return false;
 
         var left = Unwrap(leftSide);
@@ -88,7 +93,7 @@ internal sealed partial class MongoExpressionTranslator
         if (otherSide is ConstantExpression { Value: null })
             return false;
 
-        if (otherSide.Type != _scopeType.ClrType)
+        if (!IsOfScopeHierarchy(otherSide.Type))
             return false;
 
         result = CombineKeyComparisons(
@@ -107,6 +112,15 @@ internal sealed partial class MongoExpressionTranslator
 
         return result is not null;
     }
+
+    // `(Dog)a != dog`: the cast fails for a row of another type, so the key alone doesn't answer it.
+    private bool IsDowncastOfSelf(Expression node)
+        => MemberOwnerType.IsDowncast(node, out var row, out _) && IsSelfParamTheEntity(Unwrap(row));
+
+    // A type of the hierarchy that the entity is of: they share one key, so a dog can be compared with an animal.
+    private bool IsOfScopeHierarchy(Type type)
+        => type == _scopeType.ClrType
+           || ScopeEntityType.Model.FindEntityTypes(type).Any(e => e.GetRootType() == ScopeEntityType.GetRootType());
 
     private static MongoExpression? CombineKeyComparisons(
         IReadOnlyList<IProperty> keyProperties, Func<IProperty, MongoExpression?> buildComparison, bool combineWithAnd)
@@ -205,11 +219,11 @@ internal sealed partial class MongoExpressionTranslator
         result = null;
 
         if (SelfParam is null || !TryMatchContainsMethod(call, out var collection, out var item)
-            || !IsSelfParamTheEntity(Unwrap(item)))
+            || !IsSelfParamTheEntity(Unwrap(item)) || IsDowncastOfSelf(item))
             return false;
 
         var elementType = Unwrap(collection).Type.TryGetEnumerableElementType();
-        if (elementType != _scopeType.ClrType)
+        if (elementType is null || !IsOfScopeHierarchy(elementType))
             return false;
 
         var primaryKey = ScopeEntityType.FindPrimaryKey();

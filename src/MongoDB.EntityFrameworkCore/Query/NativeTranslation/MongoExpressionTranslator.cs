@@ -44,8 +44,8 @@ internal sealed partial class MongoExpressionTranslator
     // complex collection's element scope) the element's complex type. Arms that need an entity (primary key, hierarchy,
     // `$$ROOT`) read it through IsSelfParamTheEntity / ScopeEntityType, which a complex element scope never satisfies.
     private readonly ITypeBase _scopeType;
-    private readonly ParameterExpression? _outerParam;
-    private readonly IEntityType? _outerEntityType;
+    // The documents that enclose what is translated, which are read from the root of the row: one, or those of a joined row.
+    private readonly IReadOnlyList<JoinedScope>? _outerScopes;
     private readonly string? _innerPrefix;
 
     /// <summary>
@@ -73,16 +73,31 @@ internal sealed partial class MongoExpressionTranslator
     // leading-dot path ("$$e..x") that MongoDB rejects.
     public MongoExpressionTranslator(
         ITypeBase innerEntityType, ParameterExpression outerParam, IEntityType outerEntityType, string? innerPrefix)
+        : this(innerEntityType, [new JoinedScope(outerParam, outerEntityType, Path: null, MayBeMissing: false)])
     {
-        _scopeType = innerEntityType;
-        _outerParam = outerParam;
-        _outerEntityType = outerEntityType;
         _innerPrefix = innerPrefix;
     }
+
+    // The same for an element of an array, which can also be of a joined row.
+    private MongoExpressionTranslator(ITypeBase elementType, IReadOnlyList<JoinedScope> outerScopes)
+    {
+        _scopeType = elementType;
+        _outerScopes = outerScopes;
+    }
+
+    private JoinedScope? FindOuterScope(ParameterExpression parameter)
+        => _outerScopes?.Where(scope => ReferenceEquals(scope.Parameter, parameter)).Select(scope => (JoinedScope?)scope).FirstOrDefault();
 
     // Settable because NativeSlotPopulator.PopulateNativeSlots builds the translator before the lambda is known.
     // Always null on a two-scope translator, so correlation two or more scopes deep keeps declining.
     internal ParameterExpression? SelfParam { get; set; }
+
+    /// <summary>
+    /// The lambda parameter that stands for this translator's document if <see cref="SelfParam"/> isn't set: the grouped row in <c>g.Sum(r => ..)</c>.
+    /// Only a condition on the elements of an array reads it, to compare them with the row; it doesn't make the row a whole entity in the other arms.
+    /// Like <see cref="SelfParam"/>, it can be of a derived type (<see cref="ResolveScopeEntityType"/>).
+    /// </summary>
+    internal ParameterExpression? RowParam { get; set; }
 
     /// <summary>
     /// Whether every field that can be missing, because it is read through a reference that matched nothing or an owned type that isn't there,
@@ -195,7 +210,7 @@ internal sealed partial class MongoExpressionTranslator
         // (ValueScopeField) that TranslateOperand added for the optional-parent case.
         if (translated is MongoFieldExpression { NullSafe: true } bareField
             && !StructuralPath.IsComplexElementScope(_scopeType)
-            && _outerParam is null && _innerPrefix is null
+            && _outerScopes is null && _innerPrefix is null
             && (_joinedScopes is not null || CrossesOptionalComplexHop(valueBody)))
         {
             translated = new MongoFieldExpression(bareField.Property, bareField.ElementName, nullSafe: false);
@@ -700,6 +715,8 @@ internal sealed partial class MongoExpressionTranslator
             // TimeOfDay is a number of ticks, not a TimeSpan's default (string) form: a later operator reducing or comparing
             // it (a terminal Max over the bare Select, a set op against a TimeSpan property) would read it wrongly.
             _ when MongoDatePartExpression.IsTimeOfDay(expr) => false,
+            // The stored bytes begin with a header of two.
+            MongoStringLengthExpression { IsBinary: true } length when ReadsBinaryVector(length.Operand) => false,
             // These run against the raw BSON of their operands; a converted field would be a server type error or wrong
             // values. That includes $not, which is truthiness-based (see IsUnsafeTruthinessRoot), and a regex as a value
             // (projection/sort key), which renders as $regexMatch/$indexOfCP.
@@ -720,6 +737,7 @@ internal sealed partial class MongoExpressionTranslator
             MongoArrayItemExpression item => item.Value.IsDefaultSerialized,
             MongoArrayAggregateExpression aggregate => !aggregate.ReturnsElement || aggregate.Array.Element.IsDefaultSerialized,
             MongoCurrentElementExpression current => current.Element.IsDefaultSerialized,
+            MongoInstantExpression instant => AllFieldsDefaultSerialized(instant.Operand),
             MongoConstantExpression or MongoParameterExpression or MongoClockExpression or MongoElementRefExpression => true,
             // A bool or a count, however the fields it is about are stored. What it compares them with is serialized as they are, and
             // anything computed from them was checked when the node was built.
@@ -733,6 +751,16 @@ internal sealed partial class MongoExpressionTranslator
             // Declines the query, where a wrong yes would give wrong rows.
             _ => false
         };
+
+    private static bool ReadsBinaryVector(MongoExpression expr)
+        => (expr switch
+           {
+               MongoFieldExpression field => field.Property,
+               MongoOuterFieldExpression outerField => outerField.Property,
+               MongoElementRefExpression element => element.ValueProperty,
+               _ => null
+           })?.GetBinaryVectorDataType() is not null
+           || expr.Children.Any(ReadsBinaryVector);
 
     // Strips redundant Convert/ConvertChecked wrappers (EF sometimes adds a nullable-widening convert). Not
     // interchangeable with UnwrapOrderPreserving.
@@ -1129,7 +1157,9 @@ internal sealed partial class MongoExpressionTranslator
                 // A NullSafe field is a complex element scope, which always renders in the aggregation dialect, where `$in` of a
                 // null item is exactly `list.Contains(null)`; the query dialect's `{ field: null }` is not (it matches a missing field).
                 var arrayFieldExpr = ScopeField(arrayProperty, arrayFieldPath);
-                var itemNode = TranslateArrayContainsItem(Unwrap(containsItem), arrayProperty, allowNull: arrayFieldExpr.NullSafe || IsVectorSearchFilter);
+                var isInstant = arrayProperty.ClrType.TryGetEnumerableElementType()!.UnwrapNullableType() == typeof(DateTimeOffset);
+                var itemNode = isInstant && !IsVectorSearchFilter ? null
+                    : TranslateArrayContainsItem(Unwrap(containsItem), arrayProperty, allowNull: arrayFieldExpr.NullSafe || IsVectorSearchFilter);
                 if (itemNode is null)
                     return TranslateArrayContains(call); // a null item; or e.g. a value-converted array, or a type mismatch — decline.
 
@@ -1407,10 +1437,10 @@ internal sealed partial class MongoExpressionTranslator
                     return null;
                 }
 
-                // A correlated element predicate (references the enclosing entity). $elemMatch can't reference the
-                // enclosing document, so a correlation on SelfParam gets a two-scope child and emits a
-                // MongoQuantifierExpression ($anyElementTrue/$allElementsTrue over $map). Correlation reaching further
-                // out has already declined. A complex collection takes the same form even uncorrelated (see
+                // A correlated element predicate (references an enclosing entity). $elemMatch can't reference the
+                // enclosing document, so a correlation gets a child that knows it (TryGetEnclosingScopes) and emits a
+                // MongoQuantifierExpression ($anyElementTrue/$allElementsTrue over $map). One with anything else
+                // has already declined. A complex collection takes the same form even uncorrelated (see
                 // RequiresAggregationElementScope): its null elements are invisible to $elemMatch.
                 var inAggregationScope = isCorrelated || RequiresAggregationElementScope(elementType);
                 MongoExpression? translated = null;
@@ -1579,23 +1609,30 @@ internal sealed partial class MongoExpressionTranslator
     /// against a value). A leaf under an OPTIONAL complex property is MISSING whenever that ancestor is null or absent, and the
     /// aggregation dialect orders MISSING below every value, so a bare <c>$lt</c>/<c>$lte</c> over it is true where C# (null
     /// propagation) answers false. Marking the field <see cref="MongoFieldExpression.NullSafe"/> makes <c>MayBeNull</c> true
-    /// (structurally, through arithmetic, math and date parts), so the renderer adds its null guard. Single-scope (root)
-    /// translators only; element scopes are already null-safe and owned hops are unchanged. A plain <c>Where(Opt.I &lt; 5)</c>
+    /// (structurally, through arithmetic, math and date parts), so the renderer adds its null guard. An optional OWNED object counts
+    /// too where an element is compared with the row (<see cref="ReadsThroughMissingObject"/>); without the row owned hops are unchanged. A plain <c>Where(Opt.I &lt; 5)</c>
     /// is rendered in the query dialect, where MISSING never matches, and is unaffected.
     /// </summary>
     private MongoFieldExpression ValueScopeField(IProperty property, string path, Expression member)
-        => ScopeField(property, path, _outerParam is null && _innerPrefix is null && CrossesOptionalComplexHop(member));
+        => ScopeField(property, path, _innerPrefix is null && ReadsThroughMissingObject(member));
+
+    // An owned object that isn't there counts only where an element is compared with the row: the server compares the two values, and a missing one is less
+    // than any other. Without the row, that is left to the query dialect or to ReadsMissingAsNull.
+    private bool ReadsThroughMissingObject(Expression member)
+        => CrossesOptionalHop(member, includeOwned: _outerScopes is not null);
 
     /// <summary>
     /// A field of the OUTER (root) row read inside an element scope. Inside a COMPLEX collection's element scope it is
     /// <see cref="MongoOuterFieldExpression.NullSafe"/> when it may be absent (a nullable property, or one under an optional
     /// owned/complex ancestor): the element's leaves read a null element's members as null, so the outer value must
     /// read MISSING as null too, or <c>a.Street == p.Opt!.Text</c> compares null with MISSING. The same goes for a scope that
-    /// <see cref="ReadsMissingAsNull"/>. Other owned element scopes and required outer values are unchanged.
+    /// <see cref="ReadsMissingAsNull"/>. In any other element scope only a value under an optional ancestor is, or <c>x.Price &gt; o.Opt!.Rank</c>
+    /// is true where there is no <c>Opt</c>.
     /// </summary>
     private MongoOuterFieldExpression OuterField(IProperty property, string path, Expression member)
         => new(property, path,
-            (ReadsMissingAsNull || StructuralPath.IsComplexElementScope(_scopeType)) && (property.IsNullable || CrossesOptionalHop(member, includeOwned: true)));
+            CrossesOptionalHop(member, includeOwned: true)
+            || (ReadsMissingAsNull || StructuralPath.IsComplexElementScope(_scopeType)) && property.IsNullable);
 
     // A bare stored field (not already null-normalized) as a null-normalized one; any other operand unchanged.
     private static MongoExpression NullSafeFieldOperand(MongoExpression operand)
@@ -1973,14 +2010,12 @@ internal sealed partial class MongoExpressionTranslator
         // and $expr's $eq/$ne and relational operators don't equate MISSING with null: `p.Opt!.Text ==
         // p.Main.Text` missed the both-null row. When either side crosses an optional complex hop, both bare field
         // operands read null-normalized (so the other side's MISSING compares as null too), and MayBeNull gives a
-        // relational comparison its null guard. Single-scope (root) translators only: element scopes have their own rules
-        // (null-safe element leaves, OuterField for the correlated row; owned element scopes byte-identical). Owned ancestors are
-        // unchanged (pre-existing in every mode). A no-op for any comparison with no optional complex hop on either side.
+        // relational comparison its null guard. Optional owned ancestors count only where an element is compared with the row
+        // (ReadsThroughMissingObject). A no-op for any comparison with no such hop on either side.
         // A value read from an array is null where the array is too short, so it needs the same.
         if (ReadsMissingAsNull
             || IsArrayValue(leftOperand) || IsArrayValue(rightOperand)
-            || _outerParam is null && _innerPrefix is null
-            && (CrossesOptionalComplexHop(left) || CrossesOptionalComplexHop(right)))
+            || _innerPrefix is null && (ReadsThroughMissingObject(left) || ReadsThroughMissingObject(right)))
         {
             leftOperand = NullSafeFieldOperand(leftOperand);
             rightOperand = NullSafeFieldOperand(rightOperand);
@@ -2146,7 +2181,7 @@ internal sealed partial class MongoExpressionTranslator
         var type = node.Type.UnwrapNullableType();
         return node is UnaryExpression { NodeType: ExpressionType.Convert }
                && (IsNumericType(type) || type == typeof(string) || type == typeof(bool))
-               && _innerPrefix is null && _outerParam is null && ElementParam is null && ElementValue is null
+               && _innerPrefix is null && _outerScopes is null && ElementParam is null && ElementValue is null
                && TryResolveMember(Unwrap(node), out property, out path, out var isOuter)
                && !isOuter
                && property.GetBsonRepresentation() is null
@@ -2510,10 +2545,10 @@ internal sealed partial class MongoExpressionTranslator
         }
 
         // string.Length has no backing IProperty, so TryResolveMember wouldn't match.
-        if (TryMatchStringLength(node, out var lengthReceiver))
+        if (TryMatchStringLength(node, out var lengthReceiver) || TryMatchByteLength(node, out lengthReceiver))
         {
             var lengthOperand = TranslateOperand(lengthReceiver, allowNumericWidening);
-            return lengthOperand is null ? null : new MongoStringLengthExpression(lengthOperand);
+            return lengthOperand is null ? null : new MongoStringLengthExpression(lengthOperand, lengthReceiver.Type == typeof(byte[]));
         }
 
         if (TryTranslateMath(node, out var math))

@@ -402,7 +402,7 @@ internal sealed class MongoSelectDefinition
         return null;
     }
 
-    /// <summary>Puts back a projection <see cref="TryNarrowArrayProjection"/> replaced.</summary>
+    /// <summary>Puts back a projection that was replaced (<see cref="TryNarrowArrayProjection"/>, <see cref="ReplaceProjectionExpression(int, MongoExpression)"/>).</summary>
     internal void RestoreProjection(MongoProjection original)
     {
         var index = _projections.FindIndex(p => p.Alias == original.Alias);
@@ -414,7 +414,14 @@ internal sealed class MongoSelectDefinition
 
     /// <summary>Changes what the projection at <paramref name="index"/> evaluates, and keeps the rest of it.</summary>
     internal void ReplaceProjectionExpression(int index, MongoExpression expression)
-        => _projections[index] = _projections[index] with { Expression = expression };
+        => ReplaceProjectionExpression(index, expression, _projections[index].RenderedAs);
+
+    /// <summary>
+    /// Changes what the projection at <paramref name="index"/> evaluates, also on the server where that differs
+    /// (<see cref="MongoProjection.RenderedAs"/>), and keeps the rest of it.
+    /// </summary>
+    internal void ReplaceProjectionExpression(int index, MongoExpression expression, MongoExpression? renderedAs)
+        => _projections[index] = _projections[index] with { Expression = expression, RenderedAs = renderedAs };
 
     /// <summary>
     /// Renames the single projection of a bare scalar set-op operand to the first operand's alias (<c>CanAlignBareScalarAliases</c>). An operand
@@ -572,7 +579,7 @@ internal sealed class MongoSelectDefinition
     }
 
     /// <summary>
-    /// The staged output under <paramref name="alias"/> with <see cref="MongoProjection.ThrowsOnNull"/> set, in
+    /// The staged output under <paramref name="alias"/> with <see cref="MongoProjection.ThrowsOnNull"/> or <see cref="MongoProjection.ReadsValueOfNullable"/> set, in
     /// <see cref="Projection"/> or a projected set-op operand: combined rows are all read through this select's shaper,
     /// so an operand's null-propagated leaf must throw on null there too. The read side's only source for the flag.
     /// <paramref name="owner"/> is the select that stages it.
@@ -581,7 +588,7 @@ internal sealed class MongoSelectDefinition
     {
         foreach (var projection in _projections)
         {
-            if (projection.ThrowsOnNull && projection.Alias == alias)
+            if ((projection.ThrowsOnNull || projection.ReadsValueOfNullable) && projection.Alias == alias)
             {
                 owner = this;
                 return projection;
@@ -1309,8 +1316,14 @@ internal sealed class MongoSelectDefinition
         _unwindOps.Add(new MongoUnwindOp(source));
     }
 
+    /// <summary>Adds the unwound rows of <paramref name="operand"/> to those of this select (<see cref="MongoConcatOp"/>).</summary>
+    internal void AppendUnwoundConcat(MongoQueryExpression operand) => _unwindOps.Add(new MongoConcatOp(operand));
+
     /// <summary>The type of the rows that a <c>SelectMany</c> started from, if <c>OfType</c> narrowed them; otherwise that of the collection.</summary>
     internal IEntityType? UnwoundRootType { get; set; }
+
+    /// <summary>The type of the documents that a <c>GroupBy</c> groups, if <c>OfType</c> narrowed them; otherwise that of the collection.</summary>
+    internal IEntityType? GroupedRootType { get; set; }
 
     /// <summary>
     /// <see langword="true"/> while a <c>SelectMany</c> (and joins that start from it) is the only terminal. The rows are then the unwound ones, and
@@ -1360,8 +1373,8 @@ internal sealed class MongoSelectDefinition
     }
 
     /// <summary>
-    /// A <c>Distinct</c> compares whole owned objects of a projection (#252). The driver would compare the stored documents, and return null for the
-    /// objects, so there is no fallback.
+    /// A <c>Distinct</c> compares whole owned objects of a projection (#252), a <see cref="MongoConcatOp"/> combines the elements of an owned list, or a whole object is a group key. The
+    /// driver would compare the stored documents, and return null for the objects, so there is no fallback.
     /// </summary>
     internal bool HasDistinctOfOwnedValues { get; set; }
 

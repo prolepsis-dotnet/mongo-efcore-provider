@@ -767,17 +767,14 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     }
 
     //
-    // Operand position (A.Select(p).Union(B.Select(p))) declines — see IsPlainProjectedSelect's
-    // HasArrayProjectionLeaf conjunct. Each operand's $project runs before the combine, so dedup/source-tagging
-    // compares the projected document; the owner _id an array leaf forces into it would turn dedup-by-value into
-    // dedup-by-identity. Trailing position (Union(A,B).Select(p)) stays native: the combine runs over whole
-    // documents and the $project is last.
+    // Operand position (A.Select(p).Union(B.Select(p))): the documents are combined before the $project (#252), which leaves
+    // the owner's _id, that an array leaf adds to it, out of the comparison.
     //
 
     [Fact]
-    public void Array_leaf_in_a_projected_union_operand_is_declined()
+    public void Array_leaf_in_a_projected_union_operand()
     {
-        var collection = SeedKeyed(nameof(Array_leaf_in_a_projected_union_operand_is_declined));
+        var collection = SeedKeyed(nameof(Array_leaf_in_a_projected_union_operand));
 
         static List<(string Title, string Headings)> Run(SingleEntityDbContext<Blog> db)
             => db.Set<Blog>().AsNoTracking().Where(b => b.Title == "b_one")
@@ -790,26 +787,16 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
                 .ToList();
 
         using var nativeOnly = CreateContext(collection, KeyedModel, MongoQueryProvider.NativeOnly);
-        Assert.Throws<NativeTranslationNotSupportedException>(() => Run(nativeOnly));
+        Assert.Equal([("b_one", "h1"), ("c_two", "h2|h3")], Run(nativeOnly));
     }
 
-    // Two distinct documents with identical projected values (differing only in unprojected Rank), so the row
-    // count shows what the set op compares. With the array leaf admitted in operand position, the emitted
-    // { Title, Posts, _id: "$_id" } changed the answers:
-    //
-    //     operation   control (no array leaf)   WITH array leaf admitted
-    //     Union       1 row                     2 rows
-    //     Intersect   1 row                     0 rows      <-- answer flipped
-    //     Except      0 rows                    1 row       <-- answer flipped
-    //
-    // Declining restores the projected-value dedup contract (NativeSetOpsTests.
-    // Projected_operand_union_dedups_over_projected_values_not_whole_entities). BCL LINQ is not the oracle here:
-    // it compares the List<Post> member by reference and never dedups.
+    // Two documents with equal projected values, which differ only in the unprojected Rank, so the row count shows what the
+    // Union compares. LINQ to objects isn't the oracle here: it compares the List<Post> member by reference.
     [Fact]
-    public void Array_leaf_in_a_projected_union_operand_declines_so_dedup_stays_over_the_projected_values()
+    public void Array_leaf_in_a_projected_union_operand_dedups_over_the_projected_values()
     {
         var collection = SeedProjectionValueTwins(
-            nameof(Array_leaf_in_a_projected_union_operand_declines_so_dedup_stays_over_the_projected_values));
+            nameof(Array_leaf_in_a_projected_union_operand_dedups_over_the_projected_values));
 
         static List<(string Title, string Headings)> Run(SingleEntityDbContext<Blog> db)
             => db.Set<Blog>().AsNoTracking().Where(b => b.Rank == 1)
@@ -821,15 +808,14 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
                 .ToList();
 
         using var nativeOnly = CreateContext(collection, KeyedModel, MongoQueryProvider.NativeOnly);
-        Assert.Throws<NativeTranslationNotSupportedException>(() => Run(nativeOnly));
+        Assert.Equal([("same", "h1")], Run(nativeOnly));
     }
 
-    // Concat has no dedup stage, but its operand position declines the same way.
     [Fact]
-    public void Array_leaf_in_a_projected_concat_operand_is_declined()
+    public void Array_leaf_in_a_projected_concat_operand()
     {
         var collection = SeedProjectionValueTwins(
-            nameof(Array_leaf_in_a_projected_concat_operand_is_declined));
+            nameof(Array_leaf_in_a_projected_concat_operand));
 
         static List<(string Title, string Headings)> Run(SingleEntityDbContext<Blog> db)
             => db.Set<Blog>().AsNoTracking().Where(b => b.Rank == 1)
@@ -841,7 +827,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
                 .ToList();
 
         using var nativeOnly = CreateContext(collection, KeyedModel, MongoQueryProvider.NativeOnly);
-        Assert.Throws<NativeTranslationNotSupportedException>(() => Run(nativeOnly));
+        Assert.Equal([("same", "h1"), ("same", "h1")], Run(nativeOnly));
     }
 
     // For Intersect/Except, TryTranslateSetOperation returns null for an out-of-scope
@@ -877,13 +863,12 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
         }
     }
 
-    // A shadow-key element declines in operand position too: admitting it would leak the owner _id into the dedup
-    // key and change set semantics.
+    // The synthesized key of an element isn't stored, and isn't compared.
     [Fact]
-    public void Array_leaf_in_a_projected_union_operand_with_a_shadow_key_element_is_declined()
+    public void Array_leaf_in_a_projected_union_operand_with_a_shadow_key_element()
     {
         var collection = SeedShadow(
-            nameof(Array_leaf_in_a_projected_union_operand_with_a_shadow_key_element_is_declined));
+            nameof(Array_leaf_in_a_projected_union_operand_with_a_shadow_key_element));
 
         static List<(string Title, string Headings)> Run(SingleEntityDbContext<Blog> db)
             => db.Set<Blog>().AsNoTracking().Where(b => b.Title == "b_one")
@@ -896,7 +881,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
                 .ToList();
 
         using var nativeOnly = CreateContext(collection, ShadowKeyModel, MongoQueryProvider.NativeOnly);
-        Assert.Throws<NativeTranslationNotSupportedException>(() => Run(nativeOnly));
+        Assert.Equal([("b_one", "h1"), ("c_two", "h2,h3")], Run(nativeOnly));
     }
 
     [Fact]

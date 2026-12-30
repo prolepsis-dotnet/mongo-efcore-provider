@@ -83,10 +83,11 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
                 new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
-    // The member has the name of the field that the argument comes from, but not its value, and the order is another one too.
-    private sealed class Backwards(string country) : IEquatable<Backwards>, IComparable<Backwards>
+    // The member has the name of the field that the argument comes from, but not its value, and the order is another one too. (One that has the name of the
+    // parameter would be taken to hold the argument, see ConstructedRowTests.)
+    private sealed class Backwards(string text) : IEquatable<Backwards>, IComparable<Backwards>
     {
-        public string Country { get; } = new(country.Reverse().ToArray());
+        public string Country { get; } = new(text.Reverse().ToArray());
         public string? Extra { get; init; }
 
         public bool Equals(Backwards? other) => other is not null && Country == other.Country && Extra == other.Extra;
@@ -112,9 +113,9 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
         ["Count_of_some"] = q => q.Select(o => new Backwards(o.Country)).Distinct().Count(b => b.Country == "SU"),
         ["First_of_some"] = q => q.Select(o => new Backwards(o.Country)).Distinct().First(b => b.Country == "SU"),
         ["Computed_argument"] = q => q.Select(o => new Backwards(o.Country + "!")).Distinct().Where(b => b.Country == "!SU").ToList(),
-        ["Record"] = q => q.Select(o => new CountryRow(o.Country)).Distinct().Where(b => b.Country == "US").ToList(),
 
         // Answered: the rows are made after the server is done, or the members are known.
+        ["Record"] = q => q.Select(o => new CountryRow(o.Country)).Distinct().Where(b => b.Country == "US").ToList(),
         ["Rows"] = q => q.Select(o => new Backwards(o.Country)).Distinct().ToList().Order().ToList(),
         ["Count"] = q => q.Select(o => new Backwards(o.Country)).Distinct().Count(),
         ["Select_member"] = q => q.Select(o => new Backwards(o.Country)).Distinct().Select(b => b.Country).ToList().Order().ToList(),
@@ -135,7 +136,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     };
 
     public static IEnumerable<object[]> ConstructedRowCases()
-        => ConstructedRowQueries.Keys.Select((k, i) => new object[] { k, k.EndsWith('?') ? "either" : i < 14 ? "refused" : "answered" });
+        => ConstructedRowQueries.Keys.Select((k, i) => new object[] { k, k.EndsWith('?') ? "either" : i < 13 ? "refused" : "answered" });
 
     // #400
     [Theory]
@@ -411,14 +412,12 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
 
     // The client's values are not in the database, so an operator that reads them is refused.
     [Theory]
-    [InlineData("Distinct")]
     [InlineData("Take then Distinct")]
     [InlineData("Count of a value")]
     public void Operator_reading_a_Select_after_Distinct_is_refused(string shape)
     {
         Func<IQueryable<Order>, object> query = shape switch
         {
-            "Distinct" => q => q.Select(o => o.Country).Distinct().Select(x => x.Length).Distinct().ToList(),
             "Take then Distinct" => q => q.Select(o => o.Country).Distinct().OrderBy(x => x).Select(x => x.Length).Take(2).Distinct().ToList(),
             _ => q => q.Select(o => o.Country).Distinct().Select(x => x.Length).Contains(2)
         };
@@ -452,7 +451,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
         await using var db = CreateContext(SeedOrders(), mode, nameof(Row_Contains_that_cannot_run_natively_is_refused) + mode);
 
         var exception = Assert.ThrowsAny<NotSupportedException>(
-            () => db.Entities.Select(o => new { o.Country }).Distinct().Distinct().Contains(new { Country = "US" }));
+            () => db.Entities.Select(o => new { o.Country }).Distinct().OrderBy(x => x.Country).Take(9).Distinct().Contains(new { Country = "US" }));
         Assert.Contains("'Contains' can't be translated", exception.Message);
     }
 

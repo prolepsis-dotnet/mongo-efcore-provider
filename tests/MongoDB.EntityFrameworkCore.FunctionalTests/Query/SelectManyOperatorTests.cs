@@ -504,41 +504,208 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
     public void Set_operation_gives_the_rows_of_LINQ_to_objects(string name)
         => AssertSameRows(SetOperations[name], rows => rows.Order(StringComparer.Ordinal));
 
-    [Fact]
-    public void Refuses_to_read_the_unwound_array_as_a_whole()
+    // The array of the owner, read again after the $unwind has put one of its elements in its place.
+    private static readonly Dictionary<string, Func<Source, IEnumerable<object?>>> UnwoundArrays = new()
     {
-        // The $unwind has put one element where the array was. A pipeline that counted it would fail on the server, or read null.
-        using var db = CreateContext();
+        ["Where_count"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Count > 1).Select(r => r.i.Name),
+        ["Where_count_method"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Count() > 1).Select(r => r.i.Name),
+        ["Where_count_and_element"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Count > 1 && r.i.Price > 5).Select(r => new { r.o.Name, Item = r.i.Name }),
+        ["Where_count_or_element"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Count > 1 || r.i.Price > 5).Select(r => r.i.Name),
+        ["Where_not_count"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => !(r.o.Items.Count > 1)).Select(r => r.i.Name),
+        ["Where_any"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Any(x => x.Price > 10)).Select(r => r.i.Name),
+        ["Where_any_without_condition"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Any()).Select(r => r.i.Name),
+        ["Where_all"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.All(x => x.Price > 3)).Select(r => r.i.Name),
+        ["Where_count_of_some"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Count(x => x.Price > 3) == 1).Select(r => r.i.Name),
+        ["Where_more_than_average"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.i.Price > r.o.Items.Average(x => x.Price)).Select(r => r.i.Name),
+        ["Where_the_greatest"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.i.Price == r.o.Items.Max(x => x.Price)).Select(r => new { r.o.Name, Item = r.i.Name }),
+        ["Where_any_compared_with_element"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Any(x => x.Price < r.i.Price)).Select(r => r.i.Name),
+        ["Where_any_compared_with_owner_and_element"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Any(x => x.Price < r.i.Price && x.Price > r.o.Rank)).Select(r => r.i.Name),
+        ["Where_count_compared_with_element"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Count >= r.i.Quantity).Select(r => r.i.Name),
+        ["Where_element_name_differs"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Sum(x => x.Quantity) > 3).Select(r => r.i.Name),
+        ["Where_converted"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Count(x => x.Grade == Grade.High) == 1).Select(r => r.i.Name),
+        ["Where_nested_array"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Any(x => x.Parts.Count > 1)).Select(r => r.i.Name),
+        ["Where_nested_object"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Any(x => x.Size.Width > 6)).Select(r => r.i.Name),
+        ["Where_parameter"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Any(x => x.Price < Limit)).Select(r => r.i.Name),
+        ["Where_twice"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Count > 1).Where(r => r.o.Items.Any(x => x.Price > 10)).Select(r => r.i.Name),
+        ["Where_whole_element"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Count > 1).Select(r => r.i),
+        ["Where_whole_element_Distinct"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Count > 1).Select(r => r.i).Distinct(),
+        ["Where_whole_element_Count"] = s => [s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Count > 1).Select(r => r.i).Count()],
+        ["Where_Distinct"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Count > 1).Select(r => new { r.i.Grade }).Distinct(),
+        ["Where_query_syntax"] = s => from o in s.Owners from i in o.Items where o.Items.Count > 1 && i.Price > 3 select new { o.Name, i.Price },
+        ["Where_after_a_filter_of_the_owner"] = s => s.Owners.Where(o => o.Rank < 3).SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Count > 1).Select(r => r.i.Name),
+        ["Where_after_paging_of_the_owner"] = s => s.Owners.OrderBy(o => o.Id).Skip(1).Take(4).SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Count == 1).Select(r => r.i.Name),
+        ["Where_joined"] = s => from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id where o.Items.Count > 1 select new { i.Name, P = p.Name },
+        ["Where_join_compared"] = s => from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id where o.Items.Any(x => x.Price > p.Rank && x.Name != i.Name) select new { i.Name, P = p.Name },
+        ["Selector_filter"] = s => s.Owners.SelectMany(o => o.Items.Where(i => o.Items.Count > 1), (o, i) => i.Name),
+        ["Selector_filter_compared"] = s => s.Owners.SelectMany(o => o.Items.Where(i => i.Price < o.Items.Max(x => x.Price)), (o, i) => new { o.Name, Item = i.Name }),
+        ["Selector_filter_of_three"] = s => s.Owners.SelectMany(o => o.Items.Where(i => i.Price > 1).Where(i => o.Items.Any(x => x.Price > i.Price && x.Price > o.Rank)), (o, i) => i.Name),
+        ["Selector_filter_whole_element"] = s => s.Owners.SelectMany(o => o.Items.Where(i => o.Items.Count > 1)),
+        ["Select_count"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { i.Name, o.Items.Count }),
+        ["Select_bare_count"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => o.Items.Count).Select(n => (object?)n),
+        ["Select_computed"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { Total = o.Items.Count * i.Price }),
+        ["Select_sum"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { i.Name, N = o.Items.Sum(x => x.Price) }),
+        ["Select_share"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { i.Name, N = i.Quantity * 100 / o.Items.Sum(x => x.Quantity) }),
+        ["Select_any"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { i.Name, N = o.Items.Any(x => x.Price > i.Price) }),
+        ["Select_conditional"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { i.Name, N = o.Items.Count > 1 ? i.Name : "only" }),
+        ["Select_text_of_count"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => Decorate(o.Items.Count.ToString())),
+        ["Select_beside_a_filter"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Count > 1).Select(r => new { r.i.Name, r.o.Items.Count }),
+        ["Select_joined"] = s => from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id select new { i.Name, P = p.Name, o.Items.Count },
+        ["Max"] = s => [s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Max(r => r.o.Items.Count)],
+        ["Sum"] = s => [s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Sum(r => r.o.Items.Count)],
+        ["Any"] = s => [s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Any(r => r.o.Items.Count > 2)],
+        ["All"] = s => [s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).All(r => r.o.Items.Count > 1)],
+        ["Count"] = s => [s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Count(r => r.o.Items.Count > 1)],
+        ["GroupBy_count"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).GroupBy(r => r.o.Items.Count).Select(g => new { g.Key, N = g.Count() }),
+        ["GroupBy_aggregate"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).GroupBy(r => r.o.Name).Select(g => new { g.Key, N = g.Max(r => r.o.Items.Count), S = g.Sum(r => r.o.Items.Sum(x => x.Quantity)) }),
+        ["GroupBy_list"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).GroupBy(r => r.o.Name).Select(g => new { g.Key, L = g.OrderBy(r => r.i.Price).Select(r => r.o.Items.Count).ToList() }),
+        ["GroupBy_filtered"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Count > 1).GroupBy(r => r.o.Name).Select(g => new { g.Key, N = g.Count() }),
+        ["Concat_projected"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Count > 1).Select(r => r.i.Name).Concat(s.Products.Select(p => p.Name)),
+        ["Concat_second"] = s => s.Products.Select(p => p.Name).Concat(s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Count > 1).Select(r => r.i.Name)),
+        ["Concat_elements"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Count > 1).Select(r => r.i).Concat(s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.i.Price > 5).Select(r => r.i)),
+        ["Concat_elements_second"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.i.Price > 5).Select(r => r.i).Concat(s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Count > 1).Select(r => r.i)),
+        ["Union_elements"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Count > 1).Select(r => r.i.Name).Union(s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Count == 1).Select(r => r.i.Name)),
+        ["Array_Contains_a_value_of_the_element"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Where(x => x.Quantity > 1).Select(x => x.Name).Contains(r.i.Name)).Select(r => r.i.Name),
+        ["Array_aggregate_of_some"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Where(x => x.Price < r.i.Price).Sum(x => x.Quantity) > 0).Select(r => r.i.Name),
+        ["Array_first_by_order"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.OrderBy(x => x.Price).Select(x => x.Name).First() == r.i.Name).Select(r => new { r.o.Name, Item = r.i.Name }),
+        ["Array_count_compared_with_element"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Select(r => new { r.i.Name, Rank = r.o.Items.Count(x => x.Price > r.i.Price) + 1 }),
+        ["Array_all_compared_with_element"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.All(x => x.Price >= r.i.Price)).Select(r => new { r.o.Name, Item = r.i.Name }),
+        ["Array_not_any_compared_with_element"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => !r.o.Items.Any(x => x.Price > r.i.Price)).Select(r => new { r.o.Name, Item = r.i.Name }),
+        ["Array_nested_compared_with_element"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Any(x => x.Parts.Any(p => p.Weight < r.i.Price && p.Weight > r.o.Rank))).Select(r => r.i.Name),
+        ["Array_compared_with_owned_object_of_the_element"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Any(x => x.Price > r.i.Size.Width)).Select(r => r.i.Name),
+        ["Array_compared_with_null"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Any(x => x.Note == r.i.Note && x.Price != r.i.Price)).Select(r => r.i.Name),
+        ["Array_compared_with_nullable_of_the_owner"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Any(x => x.Quantity > r.o.Score && x.Price != r.i.Price)).Select(r => r.i.Name),
+        ["Array_compared_with_converted"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Any(x => x.Grade == r.i.Grade && x.Price != r.i.Price)).Select(r => r.i.Name),
+        ["Other_array_compared_with_element"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Tags.Any(t => t == r.i.Name)).Select(r => r.i.Name),
+        ["Array_beside_a_referenced_element"] = s => s.Owners.SelectMany(o => o.Refs, (o, r) => new { o, r }).Where(x => x.o.Items.Any(i => i.Price > x.r.Value)).Select(x => x.r.Name),
+        ["Array_beside_a_plain_join"] = s => from o in s.Owners join p in s.Products on o.ProductId equals p.Id where o.Items.Any(x => x.Price > p.Rank && x.Quantity < o.Rank) select new { o.Name, P = p.Name },
+        ["Paging_between"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).OrderBy(r => r.i.Price).Skip(1).Take(3).Where(r => r.o.Items.Any(x => x.Price > r.i.Price)).Select(r => r.i.Name),
+        ["Array_item"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items[0].Name == r.i.Name).Select(r => r.i.Name),
+        ["Array_first"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.First().Name == r.i.Name).Select(r => r.i.Name),
+        ["Concat_rows"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.i.Price > 5).Concat(s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.i.Price < 5)).Where(r => r.o.Items.Count > 1).Select(r => r.i.Name),
+        ["Where_left_joined"] = s => (from o in s.Owners from i in o.Items join p in s.Products on i.ProductId equals p.Id into ps from p in ps.DefaultIfEmpty() where o.Items.Count > 1 select new { i.Name, P = p == null ? null : p.Name }),
+        ["GroupBy_list_of_any"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).GroupBy(r => r.o.Name).Select(g => new { g.Key, L = g.OrderBy(r => r.i.Price).Select(r => r.o.Items.Any(x => x.Price > 5)).ToList() }),
+        ["GroupBy_aggregate_compared_with_element"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).GroupBy(r => r.o.Name).Select(g => new { g.Key, N = g.Sum(r => r.o.Items.Count(x => x.Price > r.i.Price)) }),
+        ["GroupBy_composite_key_and_filter"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).GroupBy(r => new { r.o.Name, r.o.Items.Count }).Where(g => g.Max(r => r.o.Items.Count) > 1).Select(g => new { g.Key, N = g.Count() }),
+        ["Union_computed"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Select(r => new { r.i.Name, N = r.o.Items.Count }).Union(s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Select(r => new { r.i.Name, N = r.o.Items.Sum(x => x.Quantity) })),
+        ["Select_Distinct"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Select(r => new { N = r.o.Items.Count }).Distinct(),
+        ["OrderBy_Take_whole_element"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).OrderBy(r => r.o.Items.Count).ThenBy(r => r.i.Price).Take(2).Select(r => r.i),
+        ["Ahead_of_the_SelectMany"] = s => s.Owners.Where(o => o.Items.Count > 1).SelectMany(o => o.Items).Select(i => i.Name)
+    };
 
-        Assert.ThrowsAny<Exception>(() => db.Owners.SelectMany(o => o.Items, (o, i) => new { i.Name, o.Items.Count }).ToList());
-        Assert.ThrowsAny<Exception>(() => db.Owners.SelectMany(o => o.Items, (o, i) => new { Total = o.Items.Count * i.Price }).ToList());
-        Assert.ThrowsAny<Exception>(() => db.Owners.SelectMany(o => o.Items, (o, i) => o.Items.Count).ToList());
+    private static readonly Dictionary<string, Func<Source, IEnumerable<object?>>> SortedByUnwoundArrays = new()
+    {
+        ["OrderBy_count"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).OrderBy(r => r.o.Items.Count).ThenBy(r => r.i.Price).Select(r => r.i.Name),
+        ["OrderByDescending_sum"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).OrderByDescending(r => r.o.Items.Sum(x => x.Price)).ThenByDescending(r => r.i.Price).Select(r => r.i.Name),
+        ["ThenBy_count"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).OrderBy(r => r.o.Name).ThenBy(r => r.o.Items.Count).ThenBy(r => r.i.Price).Select(r => r.i.Name),
+        ["OrderBy_share_and_Take"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).OrderBy(r => r.i.Price - r.o.Items.Max(x => x.Price)).ThenBy(r => r.i.Price).Take(3).Select(r => r.i.Name),
+        ["OrderBy_count_whole_element"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).OrderBy(r => r.o.Items.Count).ThenBy(r => r.i.Price).Select(r => r.i),
+        ["Take_then_Where"] = s => s.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).OrderBy(r => r.i.Price).Take(3).Where(r => r.o.Items.Count > 1).Select(r => r.i.Name)
+    };
+
+    public static TheoryData<string> UnwoundArrayNames => new(UnwoundArrays.Keys);
+    public static TheoryData<string> SortedByUnwoundArrayNames => new(SortedByUnwoundArrays.Keys);
+
+    [Theory]
+    [MemberData(nameof(UnwoundArrayNames))]
+    public void Reads_the_unwound_array_again(string name)
+    {
+        Assert.SkipUnless(
+            database.TestServer.SupportsSortArray || name is not ("GroupBy_list" or "GroupBy_list_of_any" or "Array_first_by_order"),
+            "Sorting the elements needs $sortArray (server 5.2+).");
+
+        AssertSameRows(UnwoundArrays[name], rows => rows.Order(StringComparer.Ordinal));
+    }
+
+    [Theory]
+    [MemberData(nameof(SortedByUnwoundArrayNames))]
+    public void Sorts_by_the_unwound_array(string name)
+        => AssertSameRows(SortedByUnwoundArrays[name], rows => rows);
+
+    [Fact]
+    public void Refuses_what_the_rows_of_an_unwound_array_do_not_hold()
+    {
+        using var db = CreateContext();
+        var rows = db.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Count > 1);
+
+        // The owner, in whose document is an element and not the array, and the array of whole objects.
+        Assert.ThrowsAny<Exception>(() => rows.Select(r => r.o).ToList());
+        Assert.ThrowsAny<Exception>(() => rows.Select(r => new { r.i.Name, r.o.Items }).ToList());
+
+        // An array of another collection, and a document that a left join can leave out.
         Assert.ThrowsAny<Exception>(
-            () => db.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(r => r.o.Items.Count > 1).Select(r => r.i.Name).ToList());
-        Assert.ThrowsAny<Exception>(
-            () => db.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).OrderBy(r => r.o.Items.Count).Select(r => r.i.Name).ToList());
-        Assert.ThrowsAny<Exception>(
-            () => db.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).Max(r => r.o.Items.Count));
-        Assert.ThrowsAny<Exception>(
-            () => db.Owners.SelectMany(o => o.Items.Where(i => o.Items.Count > 1), (o, i) => i.Name).ToList());
-        Assert.ThrowsAny<Exception>(
-            () => db.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).GroupBy(r => r.o.Items.Count).Select(g => new { g.Key, N = g.Count() }).ToList());
-        Assert.ThrowsAny<Exception>(
-            () => db.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).GroupBy(r => r.o.Name).Select(g => new { g.Key, N = g.Max(r => r.o.Items.Count) }).ToList());
-        Assert.ThrowsAny<Exception>(
-            () => db.Owners.SelectMany(o => o.Items, (o, i) => new { o, i }).GroupBy(r => r.o.Name)
-                .Select(g => new { g.Key, L = g.OrderBy(r => r.i.Price).Select(r => r.o.Items.Count).ToList() }).ToList());
+            () => db.Owners.SelectMany(o => o.Refs, (o, r) => new { o, r }).Where(x => x.o.Refs.Count > 1).Select(x => x.r.Name).ToList());
         Assert.ThrowsAny<Exception>(
             () => (from o in db.Owners
                    from i in o.Items
-                   join p in db.Products on i.ProductId equals p.Id
-                   where o.Items.Count > 1
-                   select new { i.Name, P = p.Name }).ToList());
+                   join p in db.Products on i.ProductId equals p.Id into ps
+                   from p in ps.DefaultIfEmpty()
+                   where o.Items.Any(x => x.Price > p!.Rank)
+                   select i.Name).ToList());
+    }
 
-        // Ahead of the SelectMany it still is an array.
-        Assert.Equal(
-            CreateData().Owners.Where(o => o.Items.Count > 1).SelectMany(o => o.Items).Select(i => i.Name).Order(),
-            db.Owners.Where(o => o.Items.Count > 1).SelectMany(o => o.Items).Select(i => i.Name).ToList().Order());
+    [Fact]
+    public void Reads_the_arrays_of_a_hierarchy_beside_other_documents()
+    {
+        var prefix = Guid.NewGuid().ToString("N")[..8];
+        var options = new DbContextOptionsBuilder<BoxDb>()
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
+            .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
+            .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
+        new MongoDbContextOptionsBuilder(options).UseQueryProvider(MongoQueryProvider.NativeOnly);
+        Box[] boxes =
+        [
+            new Box { Id = 1, OtherId = 2, Things = [new() { Size = 1 }, new() { Size = 2 }] },
+            new Crate { Id = 2, OtherId = 3, Weight = 1, Codes = [2, 4], Things = [new() { Size = 3 }, new() { Size = 4 }, new() { Size = 5 }], Labels = [new() { Size = 7 }, new() { Size = 9 }] },
+            new Crate { Id = 3, OtherId = 2, Weight = 5, Codes = [3], Things = [new() { Size = 6 }], Labels = [new() { Size = 8 }] }
+        ];
+        using (var db = new BoxDb(options.Options, prefix))
+        {
+            db.AddRange(boxes);
+            db.Add(new Odd { Id = 1, Note = "n", Things = [new() { Size = 1 }] });
+            db.SaveChanges();
+        }
+
+        using (var db = new BoxDb(options.Options, prefix))
+        {
+            AssertSame(q => q.SelectMany(b => b.Things, (b, t) => new { b, t }).Where(r => r.b.Things.Any(x => x.Size > r.t.Size)).Select(r => r.t.Size));
+            AssertSame(
+                q => q.OfType<Crate>().SelectMany(b => b.Things, (b, t) => new { b, t }).Where(r => r.b.Things.Count > 1 && r.b.Labels.Count > 1)
+                    .Select(r => r.t.Size));
+            AssertSame(
+                q => q.OfType<Crate>().SelectMany(b => b.Things, (b, t) => new { b, t }).Where(r => r.b.Labels.Any(x => x.Size > r.t.Size + r.b.Things.Count))
+                    .Select(r => r.t.Size));
+
+            // A member of the row that only its derived type has.
+            AssertSame(q => q.OfType<Crate>().Where(b => b.Things.Any(x => x.Size > b.Weight)).Select(b => b.Id));
+            AssertSame(q => q.OfType<Crate>().Where(b => !b.Things.Any(x => b.Codes.Contains(x.Size))).Select(b => b.Id));
+            AssertSame(q => q.OfType<Crate>().GroupBy(b => b.OtherId).Select(g => g.Key * 100 + g.Sum(r => r.Things.Count(x => x.Size > r.Weight))));
+
+            // A member of a joined document that is read through a cast, inside a condition on the elements.
+            AssertSame(q => q.Join(q, b => b.OtherId, c => c.Id, (b, c) => new { b, c }).Where(r => r.b.Things.Any(x => x.Size > ((Crate)r.c).Weight)).Select(r => r.b.Id));
+            AssertSame(q => q.Join(q, b => b.OtherId, c => c.Id, (b, c) => new { b, c }).Where(r => !r.b.Things.Any(x => x.Size > (r.c as Crate)!.Weight)).Select(r => r.b.Id));
+            AssertSame(q => q.Join(q, b => b.OtherId, c => c.Id, (b, c) => new { b, c }).Where(r => r.b.Things.Count(x => x.Size > ((Crate)r.c).Weight) == 1).Select(r => r.b.Id));
+            AssertSame(q => q.Join(q, b => b.OtherId, c => c.Id, (b, c) => new { b, c }).Where(r => r.b.Things.Where(x => x.Size > ((Crate)r.c).Weight).Sum(x => x.Size) > 2).Select(r => r.b.Id));
+            AssertSame(q => q.Join(q, b => b.OtherId, c => c.Id, (b, c) => new { b, c }).Where(r => r.b.Things.Any(x => ((Crate)r.c).Codes.Contains(x.Size))).Select(r => r.b.Id));
+            AssertSame(
+                q => from b in q
+                     from t in b.Things
+                     join c in q on b.OtherId equals c.Id
+                     where b.Things.Any(x => x.Size > ((Crate)c).Weight && x.Size != t.Size)
+                     select t.Size);
+
+            // The copies of the arrays have nothing that tells the type of the owner, and their field can't also be one of the model.
+            Assert.Contains(
+                "could not be translated",
+                Assert.ThrowsAny<InvalidOperationException>(
+                    () => db.Boxes.SelectMany(b => b.Things, (b, t) => new { b, t }).Where(r => ((Crate)r.b).Things.Count > 1).Select(r => r.t.Size).ToList()).Message);
+            Assert.Contains(
+                "could not be translated",
+                Assert.ThrowsAny<InvalidOperationException>(
+                    () => db.Odds.SelectMany(b => b.Things, (b, t) => new { b, t }).Where(r => r.b.Things.Count > 0).Select(r => r.b.Note).ToList()).Message);
+
+            void AssertSame(Func<IQueryable<Box>, IQueryable<int>> query)
+                => Assert.Equal(query(boxes.AsQueryable()).Order().ToList(), query(db.Boxes).ToList().Order().ToList());
+        }
     }
 
     [Fact]
@@ -556,10 +723,9 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
         Assert.ThrowsAny<Exception>(
             () => db.Owners.SelectMany(o => o.Items).Select(i => Decorate(i.Name)).Union(db.Owners.Select(o => o.Name)).ToList());
 
-        // The clock is the server's, which can't call the method. A method of EF.Functions has no other implementation, and the array is gone.
+        // The clock is the server's, which can't call the method. A method of EF.Functions has no other implementation.
         Assert.ThrowsAny<Exception>(() => db.Owners.SelectMany(o => o.Items).Select(i => Decorate(i.Name + DateTime.UtcNow.ToString())).ToList());
         Assert.ThrowsAny<Exception>(() => db.Owners.SelectMany(o => o.Items).Select(i => Decorate(EF.Property<string>(i, "Missing"))).ToList());
-        Assert.ThrowsAny<Exception>(() => db.Owners.SelectMany(o => o.Items, (o, i) => Decorate(o.Items.Count.ToString())).ToList());
     }
 
     // Rows of one type, each made in another way.
@@ -773,7 +939,7 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
     }
 
     [Fact]
-    public void Refuses_a_group_that_would_read_a_missing_document_or_compare_a_whole_one()
+    public void Refuses_a_group_that_would_read_a_missing_document()
     {
         using var db = CreateContext();
         var joined =
@@ -793,10 +959,6 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
 
         Assert.ThrowsAny<Exception>(
             () => joined.GroupBy(r => r.o.Name).Select(g => new { g.Key, N = g.Select(r => r.p.Rank).Distinct().Count() }).ToList());
-
-        // Whole owned objects are not compared (#280).
-        Assert.ThrowsAny<Exception>(
-            () => db.Owners.SelectMany(o => o.Items).GroupBy(i => i.Size).Select(g => new { g.Key.Width, N = g.Count() }).ToList());
     }
 
     // The rows of a group are an array by then. A value of the row would be read from the group, and not from its element of that array (#280).
@@ -1113,6 +1275,69 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
                 b.Property(x => x.Id).ValueGeneratedNever();
             });
             modelBuilder.Entity<Novel>();
+        }
+    }
+
+    public class Box
+    {
+        public int Id { get; set; }
+        public int OtherId { get; set; }
+        public List<Thing> Things { get; set; } = [];
+    }
+
+    public class Crate : Box
+    {
+        public int Weight { get; set; }
+        public List<int> Codes { get; set; } = [];
+        public List<Thing> Labels { get; set; } = [];
+    }
+
+    public class Odd
+    {
+        public int Id { get; set; }
+        public string Note { get; set; } = "";
+        public List<Thing> Things { get; set; } = [];
+    }
+
+    public class Thing
+    {
+        public int Size { get; set; }
+    }
+
+    // The arrays, and what is in them, are stored under other names.
+    private sealed class BoxDb(DbContextOptions<BoxDb> options, string prefix) : DbContext(options)
+    {
+        public DbSet<Box> Boxes { get; set; } = null!;
+        public DbSet<Odd> Odds { get; set; } = null!;
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<Box>(b =>
+            {
+                b.ToCollection(prefix + "Boxes");
+                b.Property(x => x.Id).ValueGeneratedNever();
+                b.OwnsMany(x => x.Things, t =>
+                {
+                    t.HasElementName("ts");
+                    t.Property(x => x.Size).HasElementName("sz");
+                });
+            });
+            modelBuilder.Entity<Odd>(b =>
+            {
+                b.ToCollection(prefix + "Odds");
+                b.Property(x => x.Id).ValueGeneratedNever();
+                b.Property(x => x.Note).HasElementName("__mongoef_unwound");
+                b.OwnsMany(x => x.Things, t =>
+                {
+                    t.HasElementName("ts");
+                    t.Property(x => x.Size).HasElementName("sz");
+                });
+            });
+            modelBuilder.Entity<Crate>().OwnsMany(x => x.Labels, t =>
+            {
+                t.HasElementName("ls");
+                t.Property(x => x.Size).HasElementName("sz");
+            });
         }
     }
 

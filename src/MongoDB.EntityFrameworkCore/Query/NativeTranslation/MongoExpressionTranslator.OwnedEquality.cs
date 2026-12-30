@@ -46,7 +46,7 @@ internal sealed partial class MongoExpressionTranslator
         Expression leftSide, Expression rightSide, bool isNotEqual, [NotNullWhen(true)] out MongoExpression? result)
     {
         result = null;
-        if (_innerPrefix is not null || _outerParam is not null || ProjectedAliasScope is not null)
+        if (_innerPrefix is not null || _outerScopes is not null || ProjectedAliasScope is not null)
             return false;
 
         var left = Unwrap(leftSide);

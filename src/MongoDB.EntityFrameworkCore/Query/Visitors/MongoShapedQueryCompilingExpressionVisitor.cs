@@ -232,7 +232,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
                     $"{mongoQueryExpression.Select.DeclineReason} "
                     + (mongoQueryExpression.Select.HasUnreadableSetOperands
                         ? "The query has a set operation with an operand that joins another collection or reads one of a reference"
-                        : "The query has a 'Distinct' over whole owned objects")
+                        : "The query has a 'Distinct', a set operation or a 'GroupBy' over whole owned objects or complex values")
                     + ", for which there is no driver-LINQ fallback.");
             }
 

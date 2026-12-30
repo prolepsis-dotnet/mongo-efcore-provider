@@ -383,15 +383,15 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
 
     // EF's navigation expansion composes a Where/OrderBy written after the Select into the source, substituting the
     // member (`p.f.B` becomes the captured `closure.B`), so no server operator reads the client leaf's alias; the
-    // predicate/key over the captured value itself declines. Pinned so that stays a clean decline.
+    // captured value is evaluated before the query runs (CapturedObjectTests).
 
     [Fact]
-    public void Where_over_a_client_evaluated_leaf_declines()
+    public void Where_over_a_client_evaluated_leaf_uses_its_value()
     {
-        var collection = Seed(nameof(Where_over_a_client_evaluated_leaf_declines));
+        var collection = Seed(nameof(Where_over_a_client_evaluated_leaf_uses_its_value));
         var closure = new { B = true };
 
-        NativeModeAssert.Refused(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var context = CreateContext(collection, mode);
             return context.Entities.AsNoTracking()
@@ -399,18 +399,21 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
                 .Where(p => p.f.B)
                 .AsEnumerable()
                 .Select(r => r.Label)
+                .Distinct()
                 .OrderBy(s => s)
                 .ToList();
         });
+
+        Assert.Equal(["a", "b", "c"], results);
     }
 
     [Fact]
-    public void OrderBy_over_a_client_evaluated_leaf_declines()
+    public void OrderBy_over_a_client_evaluated_leaf_uses_its_value()
     {
-        var collection = Seed(nameof(OrderBy_over_a_client_evaluated_leaf_declines));
+        var collection = Seed(nameof(OrderBy_over_a_client_evaluated_leaf_uses_its_value));
         var closure = new { K = 5 };
 
-        NativeModeAssert.Refused(mode =>
+        var results = NativeModeAssert.NativeRows(mode =>
         {
             using var context = CreateContext(collection, mode);
             return context.Entities.AsNoTracking()
@@ -419,8 +422,11 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
                 .ThenBy(p => p.Label)
                 .AsEnumerable()
                 .Select(r => r.Label)
+                .Distinct()
                 .ToList();
         });
+
+        Assert.Equal(["a", "b", "c"], results);
     }
 
     // A captured TimeSpan is a value type BsonValue.Create can't render, so `x => ts` is an all-client bare body:

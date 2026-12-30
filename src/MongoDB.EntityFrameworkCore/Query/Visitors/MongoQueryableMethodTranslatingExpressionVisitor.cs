@@ -532,20 +532,19 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
     /// (<c>GroupBy(key, resultSelector)</c> fails in EF before reaching the provider); that branch is defence in depth.
     /// </remarks>
     private static void ThrowIfGroupByOverComplexValue(
-        ShapedQueryExpression source, LambdaExpression keySelector, LambdaExpression? elementSelector, LambdaExpression? resultSelector)
+        ShapedQueryExpression source, LambdaExpression? elementSelector, LambdaExpression? resultSelector)
     {
         if (((MongoQueryExpression)source.QueryExpression).Select.HasComplexValueShaperLeaf
-            || ReadsWholeComplexValue(source, keySelector)
             || elementSelector != null && ReadsWholeComplexValue(source, elementSelector)
             || resultSelector != null && WholeComplexValueReadFinder.Finds(resultSelector.Body))
         {
             throw ComplexValueOperandRefusal(nameof(Queryable.GroupBy));
         }
-
-        static bool ReadsWholeComplexValue(ShapedQueryExpression source, LambdaExpression selector)
-            => WholeComplexValueReadFinder.Finds(
-                ReplacingExpressionVisitor.Replace(selector.Parameters[0], source.ShaperExpression, selector.Body));
     }
+
+    private static bool ReadsWholeComplexValue(ShapedQueryExpression source, LambdaExpression selector)
+        => WholeComplexValueReadFinder.Finds(
+            ReplacingExpressionVisitor.Replace(selector.Parameters[0], source.ShaperExpression, selector.Body));
 
     // The post-group Select variant: the selector's parameter is the grouping; a whole complex value of an element is read
     // inside a nested element lambda (`g.Select(x => x.Address)`) or off an element (`g.First().Address`), so look for a
@@ -2348,7 +2347,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         if (source.ShaperExpression is GroupByShaperExpression)
             return null;
 
-        ThrowIfGroupByOverComplexValue(source, keySelector, elementSelector, resultSelector);
+        ThrowIfGroupByOverComplexValue(source, elementSelector, resultSelector);
 
         var mongoQueryExpression = (MongoQueryExpression)source.QueryExpression;
 
@@ -2403,6 +2402,14 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
 
             select.GroupByJoinScope = groupByJoinScope;
 
+            // The members that a derived type declares aren't those of the collection's type. The rows of a join have their own types.
+            select.GroupedRootType = groupByJoinScope is null
+                                     && !select.HasPostJoinDistinct
+                                     && source.ShaperExpression is StructuralTypeShaperExpression { StructuralType: IEntityType groupedType }
+                                     && mongoQueryExpression.CollectionExpression.EntityType.IsAssignableFrom(groupedType)
+                ? groupedType
+                : null;
+
             if (resultSelector != null
                 // The key would be read from the root.
                 || groupByJoinScope is null && NativeJoinScopeGate.IsDistinctOverInnerEntity(mongoQueryExpression)
@@ -2412,6 +2419,10 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
                     QueryRefusal.Key("GroupBy", keySelector));
             }
         }
+
+        // The driver would compare what is stored.
+        if (select.HasUnsupportedOperator && ReadsWholeComplexValue(source, keySelector))
+            throw ComplexValueOperandRefusal(nameof(Queryable.GroupBy));
 
         // Set unconditionally so TranslateJoinCore can detect a join over a grouped source.
         select.IsGroupBy = true;

@@ -47,8 +47,8 @@ internal sealed class PlaceholderTable
     /// operator document (for example <c>MongoQueryLanguageRenderer.CombineAnd</c>'s same-field merge), and a sentinel
     /// stands for a value. What is substituted for it is always in a value position (<c>$eq</c>, <c>$literal</c>, ...),
     /// so a substituted document is never read as an operator. The exceptions build the operator themselves and only place the
-    /// parameter's value inside it: <see cref="CreateRegexPlaceholder"/>, <see cref="CreateStringComparisonPlaceholder"/> and
-    /// <see cref="CreateBitTestPlaceholder"/>.
+    /// parameter's value inside it: <see cref="CreateRegexPlaceholder"/>, <see cref="CreateStringComparisonPlaceholder"/>,
+    /// <see cref="CreateBitTestPlaceholder"/> and <see cref="TryMakeArrayEquality"/>.
     /// </remarks>
     internal const string SentinelKey = "__mongoef_param__";
 
@@ -64,7 +64,11 @@ internal sealed class PlaceholderTable
         IReadOnlyList<IProperty>? CompositeKeyProperties = null,
         MongoBinaryOperator? StringComparison = null,
         BitTestExpectation? BitTest = null,
-        bool NullMatchesNull = false);
+        bool NullMatchesNull = false)
+    {
+        /// <summary>Set if the sentinel stands for the operators that compare an array with the value, and not for the value.</summary>
+        public MongoBinaryOperator? ArrayEquality { get; init; }
+    }
 
     private readonly List<Entry> _entries = [];
 
@@ -162,6 +166,20 @@ internal sealed class PlaceholderTable
     public BsonValue CreateBitTestPlaceholder(string parameterName, BitTestExpectation expected, int? arrayElementIndex)
     {
         return Add(new Entry(parameterName, null, false, null, null, arrayElementIndex, null, BitTest: expected));
+    }
+
+    /// <summary>
+    /// Makes <paramref name="sentinel"/>, a placeholder for a value, one for the whole operator document of <c>array == value</c> or <c>!=</c>; at
+    /// Build time <see cref="MongoQueryLanguageRenderer.ArrayEqualityOperators"/> builds it, because null needs different operators. False if
+    /// it isn't a placeholder.
+    /// </summary>
+    public bool TryMakeArrayEquality(BsonValue sentinel, MongoBinaryOperator comparison)
+    {
+        if (!TryGetPlaceholderIndex(sentinel, out var index))
+            return false;
+
+        _entries[index] = _entries[index] with { ArrayEquality = comparison };
+        return true;
     }
 
     private BsonValue Add(Entry entry)

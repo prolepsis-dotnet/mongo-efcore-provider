@@ -44,6 +44,12 @@ internal sealed class MongoConvertExpression(MongoExpression operand, Type clrTy
     public override Type Type { get; } = clrType;
 
     /// <summary>
+    /// Whether this isn't a cast of the query, but makes the numbers of a set operation's operands comparable (<c>ReadNumbersAlike</c>). The rows are then
+    /// read by <see cref="Type"/> (<c>MongoProjectedAliasScope.AnOperandConvertsNumber</c>).
+    /// </summary>
+    public bool ReadsOperandsAlike { get; init; }
+
+    /// <summary>
     /// The MQL conversion operator for <paramref name="clrType"/>, or <see langword="null"/> when MQL can't express
     /// it. The single definition of the admissible set.
     /// </summary>
