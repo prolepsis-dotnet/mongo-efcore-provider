@@ -291,59 +291,8 @@ internal sealed partial class MongoExpressionTranslator
         if (receiverType != typeof(DateTime) && receiverType != typeof(DateTimeOffset))
             return false;
 
-        MongoExpression receiverExpr;
-        if (TryResolveMember(receiver, out var property, out var fieldPath, out var dateTimeIsOuter))
-        {
-            // Correlated outer-scoped date chains aren't supported; decline rather than bind to the inner scope.
-            if (dateTimeIsOuter)
-                return false;
-
-            receiverExpr = ValueScopeField(property, fieldPath!, receiver);
-        }
-        else if (receiverType == typeof(DateTime)
-                 && UnwrapNullableValue(receiver) is MongoGroupValueExpression
-                 {
-                     Value: MongoElementRefExpression { ValueProperty: { } keyProperty } groupKey
-                 }
-                 && StoredSerialization.HasDefaultKeySerialization(keyProperty))
-        {
-            // g.Key.Year. The property tells a Local-kind key, which is declined below; a computed key has none.
-            receiverExpr = groupKey;
-        }
-        else if (receiverType == typeof(DateTime)
-                 && TryResolveFlattenedAlias(UnwrapNullableValue(receiver), out var constructedDate)
-                 && constructedDate is { ThrowsOnNull: false, ComputedTime: MongoComputedTime.ConstructedDate })
-        {
-            receiverExpr = constructedDate;
-        }
-        else if (receiverType == typeof(DateTime)
-                 && ProjectedAliasScope is { IsSetOperation: false } rows
-                 && UnwrapNullableValue(receiver) is var groupedReceiver
-                 && rows.IsStoredAsUtc(groupedReceiver)
-                 && TryResolveProjectedAlias(rows, groupedReceiver, out var groupedDate))
-        {
-            // x.Last.Year after GroupBy(..).Select(g => new { g.Key, Last = g.Max(o => o.Date) }).
-            receiverExpr = groupedDate;
-        }
-        else if (TryTranslateDateTimeMember(receiver, out var nestedDateTimeExpr))
-        {
-            receiverExpr = nestedDateTimeExpr;
-        }
-        else if (receiverType == typeof(DateTime) && TryTranslateDateAdd(receiver, allowNumericWidening: false, out var dateAddExpr))
-        {
-            // x.When.AddYears(-1).Year: a part of a computed instant (a DateTimeOffset receiver still needs a field).
-            receiverExpr = dateAddExpr;
-        }
-        else if (receiverType == typeof(DateTime)
-                 && (TranslateArrayValue(receiver) ?? TranslateReferencedElementReduction(receiver)) is { } arrayDate
-                 && AllFieldsDefaultSerialized(arrayDate))
-        {
-            receiverExpr = arrayDate;
-        }
-        else
-        {
+        if (TranslateDateReceiver(receiver, receiverType) is not { } receiverExpr)
             return false;
-        }
 
         if (receiverType == typeof(DateTimeOffset))
         {
@@ -388,6 +337,115 @@ internal sealed partial class MongoExpressionTranslator
 
         result = new MongoDatePartExpression(receiverExpr, plainPart);
         return true;
+    }
+
+    // The date that a part is taken from.
+    private MongoExpression? TranslateDateReceiver(Expression receiver, Type receiverType)
+    {
+        MongoExpression receiverExpr;
+        if (TryResolveMember(receiver, out var property, out var fieldPath, out var dateTimeIsOuter))
+        {
+            // Correlated outer-scoped date chains aren't supported; decline rather than bind to the inner scope.
+            if (dateTimeIsOuter)
+                return null;
+
+            receiverExpr = ValueScopeField(property, fieldPath!, receiver);
+        }
+        else if (receiverType == typeof(DateTime)
+                 && UnwrapNullableValue(receiver) is MongoGroupValueExpression
+                 {
+                     Value: MongoElementRefExpression { ValueProperty: { } keyProperty } groupKey
+                 }
+                 && StoredSerialization.HasDefaultKeySerialization(keyProperty))
+        {
+            // g.Key.Year. The property tells a Local-kind key, which is declined below; a computed key has none.
+            receiverExpr = groupKey;
+        }
+        else if (receiverType == typeof(DateTime)
+                 && TryResolveFlattenedAlias(UnwrapNullableValue(receiver), out var constructedDate)
+                 && constructedDate is { ThrowsOnNull: false, ComputedTime: MongoComputedTime.ConstructedDate })
+        {
+            receiverExpr = constructedDate;
+        }
+        else if (receiverType == typeof(DateTime)
+                 && ProjectedAliasScope is { } rows
+                 && UnwrapNullableValue(receiver) is var projectedReceiver
+                 && rows.IsStoredAsUtc(projectedReceiver)
+                 && TryResolveProjectedAlias(rows, projectedReceiver, out var projectedDate, isPartRead: true))
+        {
+            // x.Last.Year after GroupBy(..).Select(g => new { g.Key, Last = g.Max(o => o.Date) }), or after a set operation.
+            receiverExpr = projectedDate;
+        }
+        else if (receiverType == typeof(DateTime)
+                 && DistinctAliasScope is { } distinctRows
+                 && TryResolveFlattenedAlias(UnwrapNullableValue(receiver), out var distinctDate)
+                 && !distinctDate.ThrowsOnNull
+                 && IsStoredAsUtc(distinctRows, UnwrapNullableValue(receiver)))
+        {
+            receiverExpr = distinctDate;
+        }
+        else if (TryTranslateDateTimeMember(receiver, out var nestedDateTimeExpr))
+        {
+            receiverExpr = nestedDateTimeExpr;
+        }
+        else if (receiverType == typeof(DateTime) && TryTranslateDateAdd(receiver, allowNumericWidening: false, out var dateAddExpr))
+        {
+            // x.When.AddYears(-1).Year: a part of a computed instant (a DateTimeOffset receiver still needs a field).
+            receiverExpr = dateAddExpr;
+        }
+        else if (receiverType == typeof(DateTime)
+                 && (TranslateArrayValue(receiver) ?? TranslateReferencedElementReduction(receiver)) is { } arrayDate
+                 && AllFieldsDefaultSerialized(arrayDate))
+        {
+            receiverExpr = arrayDate;
+        }
+        else if (receiverType == typeof(DateTime) && TranslateChosenDate(UnwrapNullableValue(receiver)) is { } chosenDate)
+        {
+            receiverExpr = chosenDate;
+        }
+        else
+        {
+            return null;
+        }
+
+        return receiverExpr;
+    }
+
+    // (x.Sent ?? day).Year, (x.Paid ? x.Date : day).Year. The part of a captured date is that of the time it shows, whatever its kind.
+    private MongoExpression? TranslateChosenDate(Expression node)
+    {
+        node = UnwrapNullableRelabel(node);
+        switch (node)
+        {
+            case ConditionalExpression conditional:
+                return TryTranslate(conditional.Test, out var test)
+                       && TranslateBranch(conditional.IfTrue) is { } ifTrue
+                       && TranslateBranch(conditional.IfFalse) is { } ifFalse
+                    ? new MongoConditionalExpression(test, ifTrue, ifFalse)
+                    : null;
+
+            case BinaryExpression { NodeType: ExpressionType.Coalesce } coalesce:
+                return TranslateBranch(coalesce.Left) is { } left && TranslateBranch(coalesce.Right) is { } right
+                    ? new MongoCoalesceExpression(left, right)
+                    : null;
+
+            default:
+                return null;
+        }
+
+        MongoExpression? TranslateBranch(Expression branch)
+        {
+            branch = UnwrapNullableRelabel(branch);
+            if (branch is ConstantExpression { Value: null })
+                return new MongoConstantExpression(null, forSerialization: null);
+
+            if (RuntimeClock.ContainsClock(branch))
+                return TranslateClockValue(branch) is { } clock ? ToClockTime(clock) : null;
+
+            return RuntimeClock.IsClosed(branch)
+                ? DateTimeOffsetBound(branch, DateTimeOffsetBoundKind.ClockTime)
+                : TranslateDateReceiver(branch, typeof(DateTime)) is { } date && AllFieldsDefaultSerialized(date) ? date : null;
+        }
     }
 
     private static Expression UnwrapNullableValue(Expression node)
