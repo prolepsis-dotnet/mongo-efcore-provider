@@ -72,6 +72,12 @@ public class GroupByNumberCastTests(TemporaryDatabaseFixture database) : IClassF
         ["Enum_directly"] = q => q.GroupBy(d => d.Name).Select(g => new { V = (DayOfWeek)g.Max(d => d.Positive) }),
         ["Enum_nested"] = q => q.GroupBy(d => d.Name).Select(g => new { P = new { V = (DayOfWeek)g.Max(d => d.Positive) } }),
         ["Enum_nullable"] = q => q.GroupBy(d => d.Name).Select(g => new { V = (DayOfWeek?)g.Max(d => (double?)d.Positive) }),
+        ["Null_nested"] = q => q.GroupBy(d => d.Name).Select(g => new { g.Key, P = new { V = (int?)g.Max(d => d.Empty), W = (DayOfWeek?)g.Max(d => d.Empty), X = (short?)g.Average(d => d.Empty) } }),
+        ["Null"] = q => q.GroupBy(d => d.Name).Select(g => new { g.Key, V = (int?)g.Max(d => d.Empty), W = (DayOfWeek?)g.Max(d => d.Empty), X = (short?)g.Average(d => d.Empty) }),
+        ["Null_key"] = q => q.GroupBy(d => d.Empty).Select(g => new { V = (int?)g.Key, P = new { V = (int?)g.Key } }),
+        ["Null_twice_nested"] = q => q.GroupBy(d => d.Name).Select(g => new { P = new { Q = new { V = (long?)(int?)g.Max(d => d.Empty) } } }),
+        ["Missing"] = q => q.GroupBy(d => new { W = d.Info == null ? 0 : d.Info.W, d.Name }).Select(g => new { V = (int)g.Key.W, P = new { V = (int)g.Key.W } }),
+        ["Conditional_value"] = q => q.GroupBy(d => d.Empty).Select(g => new { P = g.Key != null ? new { Id = g.Key.Value } : null }),
         ["Converted"] = q => q.GroupBy(d => d.Converted).Select(g => new { V = (int)g.Key }),
         ["Converted_long"] = q => q.GroupBy(d => d.ConvertedInt).Select(g => new { V = (long)g.Key }),
         ["Converted_double"] = q => q.GroupBy(d => d.ConvertedInt).Select(g => new { V = (double)g.Key }),
@@ -99,6 +105,7 @@ public class GroupByNumberCastTests(TemporaryDatabaseFixture database) : IClassF
     // Driver LINQ refuses these too.
     private static readonly Dictionary<string, Func<IQueryable<Row>, IEnumerable<object?>>> Refusals = new()
     {
+        ["Boxed_short"] = q => q.GroupBy(d => d.Double).Select(g => (object)(short)g.Key),
         ["Enum_then_where"] = q => q.GroupBy(d => d.Positive).Select(g => new { V = (DayOfWeek)g.Key }).Where(r => r.V == DayOfWeek.Thursday),
         ["Enum_then_group"] = q => q.GroupBy(d => d.Positive).Select(g => new { V = (DayOfWeek)g.Key }).GroupBy(r => r.V).Select(g => new { g.Key, N = g.Count() }),
         ["Converted_cast_back"] = q => q.GroupBy(d => d.Converted).Select(g => new { V = (double)(int)g.Key }),
@@ -112,8 +119,19 @@ public class GroupByNumberCastTests(TemporaryDatabaseFixture database) : IClassF
         ["Represented_max"] = q => q.GroupBy(d => d.Name).Select(g => new { V = (int)g.Max(d => d.Represented) })
     };
 
+    private static readonly Dictionary<string, Func<IQueryable<Row>, IEnumerable<object?>>> NullValues = new()
+    {
+        ["Null_value"] = q => q.GroupBy(d => d.Name).Select(g => new { V = (int)g.Max(d => d.Empty)! }),
+        ["Null_value_nested"] = q => q.GroupBy(d => d.Name).Select(g => new { P = new { V = (int)g.Max(d => d.Empty)! } }),
+        ["Null_short_nested"] = q => q.GroupBy(d => d.Name).Select(g => new { P = new { V = (short)g.Max(d => d.Empty)! } }),
+        ["Null_key_nested"] = q => q.GroupBy(d => d.Empty).Select(g => new { P = new { V = (int)g.Key!.Value } }),
+        ["Null_conditional"] = q => q.GroupBy(d => d.Empty).Select(g => new { P = g.Count() > 0 ? new { Id = (int)g.Key!.Value } : null }),
+        ["Null_conditional_value"] = q => q.GroupBy(d => d.Empty).Select(g => new { P = g.Count() > 0 ? new { Id = g.Key!.Value } : null })
+    };
+
     public static TheoryData<string> Names => new(Queries.Keys);
     public static TheoryData<string> RefusedNames => new(Refusals.Keys);
+    public static TheoryData<string> NullValueNames => new(NullValues.Keys);
 
     [Theory]
     [MemberData(nameof(Names))]
@@ -130,6 +148,16 @@ public class GroupByNumberCastTests(TemporaryDatabaseFixture database) : IClassF
         using var db = CreateContext();
 
         Assert.Throws<NativeTranslationNotSupportedException>(() => Refusals[name](db.Rows.AsNoTracking()).ToList());
+    }
+
+    [Theory]
+    [MemberData(nameof(NullValueNames))]
+    public void Throws_for_a_null_as_over_objects(string name)
+    {
+        using var db = CreateContext();
+
+        Assert.Throws<InvalidOperationException>(() => NullValues[name](Rows.AsQueryable()).ToList());
+        Assert.Throws<InvalidOperationException>(() => NullValues[name](db.Rows.AsNoTracking()).ToList());
     }
 
     private Db CreateContext()
@@ -151,10 +179,15 @@ public class GroupByNumberCastTests(TemporaryDatabaseFixture database) : IClassF
 
     private static List<Row> Rows =>
     [
-        new() { Id = 1, Name = "a", Double = 4.5, Optional = 4.5, Decimal = 4.5m, Long = 7, Float = 2.5f, Positive = 4.5, Converted = 4, ConvertedInt = 4, ConvertedOptional = 4, Day = DayOfWeek.Friday, Text = 10, Represented = 4 },
+        new() { Id = 1, Name = "a", Info = new Info { W = 2.5 }, Double = 4.5, Optional = 4.5, Decimal = 4.5m, Long = 7, Float = 2.5f, Positive = 4.5, Converted = 4, ConvertedInt = 4, ConvertedOptional = 4, Day = DayOfWeek.Friday, Text = 10, Represented = 4 },
         new() { Id = 2, Name = "a", Double = 4.7, Optional = 4.7, Decimal = 4.7m, Long = 8, Float = 3.5f, Positive = 4.7, Converted = 6, ConvertedInt = 6, ConvertedOptional = 6, Day = DayOfWeek.Friday, Text = 9, Represented = 6 },
         new() { Id = 3, Name = "b", Double = -5.5, Optional = -5.5, Decimal = -5.5m, Long = 9, Float = -1.5f, Positive = 1.2, Converted = 8, ConvertedInt = 8, Text = 9, Represented = 8 }
     ];
+
+    public class Info
+    {
+        public double W { get; set; }
+    }
 
     public class Row
     {
@@ -162,6 +195,8 @@ public class GroupByNumberCastTests(TemporaryDatabaseFixture database) : IClassF
         public string Name { get; set; } = "";
         public double Double { get; set; }
         public double? Optional { get; set; }
+        public double? Empty { get; set; }
+        public Info? Info { get; set; }
         public decimal Decimal { get; set; }
         public long Long { get; set; }
         public float Float { get; set; }
@@ -182,6 +217,7 @@ public class GroupByNumberCastTests(TemporaryDatabaseFixture database) : IClassF
             => modelBuilder.Entity<Row>(b =>
             {
                 b.Property(r => r.Id).ValueGeneratedNever();
+                b.OwnsOne(r => r.Info);
                 b.Property(r => r.Converted).HasConversion(v => v * 2, v => v / 2);
                 b.Property(r => r.ConvertedInt).HasConversion(v => v * 2, v => v / 2);
                 b.Property(r => r.ConvertedOptional).HasConversion(new ValueConverter<int, int>(v => v * 2, v => v / 2));

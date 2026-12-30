@@ -403,6 +403,10 @@ internal static partial class NativeGroupByBinder
                 // The shaper casts, in the branch that is taken.
                 case UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Operand: var number } when IsTruncated(node):
                     return TryStage(number);
+
+                // It throws for a null, and only in that branch.
+                case MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: { } nullable } when Nullable.GetUnderlyingType(nullable.Type) is not null:
+                    return TryStage(nullable);
             }
 
             var alias = nextClientRead();
@@ -439,10 +443,21 @@ internal static partial class NativeGroupByBinder
         // but doesn't know of a cast before the last: `(double)(int)g.Key`.
         if (IsTruncated(value))
         {
-            if (TryTranslateGroupComputation(mongoQ, AsServerNumber(value), scope, accumulators, nextOutputField, out result, out throwsOnNull))
-                return true;
+            var type = NativeSlotPopulator.UnwrapBoxingToObjectType(value);
+            // Boxed, it would be read as the number that the server makes.
+            if (value.Type == typeof(object) && MongoConvertExpression.ToOperatorFor(type) is null)
+                return false;
 
-            if (!IsWholeNumber(NativeSlotPopulator.UnwrapBoxingToObjectType(value)))
+            if (TryTranslateGroupComputation(mongoQ, AsServerNumber(value), scope, accumulators, nextOutputField, out result, out throwsOnNull))
+            {
+                // A construction reads its member as this type before it casts, and so sees the null.
+                if (result is MongoConvertExpression number && (type.IsNullableType() || ReadsValueOfNullable(value)))
+                    result = new MongoConvertExpression(number.Operand, number.Type.MakeNullable());
+
+                return true;
+            }
+
+            if (!IsWholeNumber(type))
                 return false;
         }
 
