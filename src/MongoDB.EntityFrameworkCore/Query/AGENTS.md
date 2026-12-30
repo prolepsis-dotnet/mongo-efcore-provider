@@ -656,7 +656,7 @@ Scope, joins, grouping:
     Then no filter that moves with it may fail either. A quotient that is a `decimal` or `float` is left out: the server computes other digits.
     Compare expressions with `AreSame`, because EF's comparer takes two parameters with one name for the same one.
   - Where the driver could translate the query before (a constructor's member, a division), the default mode compiles the rewritten query as `NativeOnly` first,
-    and the original one if that is refused (`MongoQueryCompilationContext.TryNativeFirst`). Remove that with the fallback.
+    and the original one if that is refused (`MongoQueryCompilationContext.TryNativeFirst`), also without `ConstructedRowMembers`. Remove that with the fallback.
   - `Min`, `Max`, `First` and `Single` of a list's `DateTimeOffset` are left out (`IsStoredDate`): a condition on them isn't translated either, and the driver LINQ
     fallback would answer it wrongly. Once one is translated, it can be allowed there.
 - **`OfType` is a filter on the rows as they are at that point**: after paging that was deferred past a join it goes behind that paging
