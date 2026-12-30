@@ -53,6 +53,12 @@ internal sealed class MongoDocumentConstructionExpression : MongoExpression
     /// </summary>
     public IReadOnlyCollection<string> ValuesOfNullable { get; }
 
+    /// <summary>
+    /// The non-nullable members that are read from the document of an optional reference, <c>new { o.Customer!.Rank }</c>. They are missing where the reference is, and nothing
+    /// says so to an operator that reads one, as <see cref="MongoProjection.ThrowsWhenUnmatched"/> does for a value outside an object.
+    /// </summary>
+    public IReadOnlyCollection<string> MembersOfOptionalReference { get; init; } = [];
+
     /// <summary>The type that C# reads a member as, which can be non-nullable where its value can be null (<c>x.Score.Value</c>).</summary>
     public Type TypeOfMember(string memberName)
         => OriginalExpression.TryGetProjectionMembers(out var members, allowPositionalConstructorArguments: true)

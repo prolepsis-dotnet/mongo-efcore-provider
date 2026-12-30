@@ -503,7 +503,7 @@ internal sealed class MongoSelectDefinition
     /// <summary>
     /// Looks up the <see cref="MongoDocumentConstructionExpression"/> the emit side staged into
     /// <see cref="Projection"/> for <paramref name="memberName"/> (its own name, not the alias) whose original type is
-    /// <paramref name="expectedType"/>.
+    /// <paramref name="expectedType"/>. With <paramref name="memberPath"/>, the member's whole path, not that of an object with the same name elsewhere in the row.
     /// </summary>
     /// <remarks>
     /// The single lookup shared by the plain-root, join-scope (<c>BindResultMember</c>) and GroupBy
@@ -513,7 +513,7 @@ internal sealed class MongoSelectDefinition
     /// in <see cref="Projection"/>.
     /// </remarks>
     internal bool TryGetDocumentConstructionProjection(
-        string? memberName, Type expectedType, [NotNullWhen(true)] out MongoDocumentConstructionExpression? construction)
+        string? memberName, Type expectedType, [NotNullWhen(true)] out MongoDocumentConstructionExpression? construction, string? memberPath = null)
     {
         construction = null;
 
@@ -528,7 +528,8 @@ internal sealed class MongoSelectDefinition
         {
             if (projection.Alias == alias
                 && projection.Expression is MongoDocumentConstructionExpression candidate
-                && candidate.OriginalExpression.Type == expectedType)
+                && candidate.OriginalExpression.Type == expectedType
+                && (memberPath is null || projection.RowPath is null || projection.RowPath == memberPath))
             {
                 construction = candidate;
                 return true;

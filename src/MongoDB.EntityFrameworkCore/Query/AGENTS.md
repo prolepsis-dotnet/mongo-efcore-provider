@@ -1161,6 +1161,12 @@ Shapers and projections:
 - **A nested construction that is not all plain top-level fields is flattened** into the enclosing projection
   (`FlattenNestedConstructions`): each member becomes a leaf aliased by its LAST name; an all-plain nest stays a
   sub-document leaf. Two members sharing a last name collide in `seenAliases` and decline.
+  - The name of a flattened object is no alias, so it can be that of a leaf: in `new { A = new { B = new { x.N }, M = x.N + 1 }, B = new { K = x.N + 2 } }` the alias `B` is
+    `A.B`. So whatever finds a member of the row looks it up by its path, `MongoProjection.MemberPath`: an operator after a `Distinct` (`FindDistinctKeyPart`) or a set operation
+    (`MongoProjectedAliasScope`), whose operands must have the same path for an alias, and the shaper. By the last name alone it reads another object's value.
+  - A non-nullable member that is read from an optional reference (`new { P = new { o.Customer!.Rank } }`) is refused there (`MembersOfOptionalReference`): nothing in the object
+    says that the reference is missing.
+  - No operator after a projected `Distinct` resolves a member against the entity: `r.Address.City` is that of the row's `Address`, whatever the query put there.
 - **Mixed-projection alias agreement.** An array/owned-nav projection leaf's alias must equal the navigation's document
   path, or a fallback silently returns an empty collection. A member NAMED differently, or an element renamed with
   `HasElementName`, takes the path as alias plus a `DocumentPath` alias override. The same rule applies to a dotted scalar

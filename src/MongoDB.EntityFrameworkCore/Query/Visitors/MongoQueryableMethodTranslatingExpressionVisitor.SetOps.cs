@@ -465,7 +465,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
                        a => a.Operand is null || MongoExpressionTranslator.AllFieldsDefaultSerialized(a.Operand))));
 
     // Operands must have the same top-level alias set: dedup and source-tagging compare whole projected documents. Field
-    // refs may differ. EF already requires a common anonymous type, so this is defence in depth.
+    // refs may differ. EF already requires a common anonymous type, but one operand can have the members of a nested object under their own names where the other
+    // has the object, so an alias must also be for the same member of the row.
     private static bool ProjectionShapesMatch(
         IReadOnlyList<MongoProjection> p1, IReadOnlyList<MongoProjection> p2)
     {
@@ -474,15 +475,15 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             return false;
         }
 
-        var aliases = new HashSet<string>(p1.Count);
+        var aliases = new HashSet<(string, string)>(p1.Count);
         foreach (var projection in p1)
         {
-            aliases.Add(projection.Alias);
+            aliases.Add((projection.Alias, projection.MemberPath));
         }
 
         foreach (var projection in p2)
         {
-            if (!aliases.Contains(projection.Alias))
+            if (!aliases.Contains((projection.Alias, projection.MemberPath)))
             {
                 return false;
             }
