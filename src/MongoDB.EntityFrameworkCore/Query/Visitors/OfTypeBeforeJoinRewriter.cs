@@ -177,7 +177,7 @@ internal sealed class OfTypeBeforeJoinRewriter : ExpressionVisitor
     /// Finds a join in the source of another: one that is written there, or one that navigation expansion will add for a reference that an operator or the
     /// query filter of the entity reads. An <c>Include</c> adds its joins at the end of the query, so it doesn't count.
     /// </summary>
-    private sealed class JoinFinder(IReadOnlyModel model) : ExpressionVisitor
+    internal sealed class JoinFinder(IReadOnlyModel model) : ExpressionVisitor
     {
         private bool _found;
 

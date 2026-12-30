@@ -182,6 +182,11 @@ public class ContainsAfterJoinTests(ContainsAfterJoinTests.Fixture fixture) : IC
         ["computed from a count, Distinct, none"] = s => s.Customers.Select(c => c.Orders.Count + 1).Distinct().Contains(3),
         ["computed from a count after a Concat"] = s => s.Customers.Where(c => c.Id == 4).Concat(s.Customers.Where(c => c.Id == 1)).Select(c => c.Orders.Count + 1).Contains(2),
         ["computed from a GroupJoin"] = s => s.Customers.GroupJoin(s.Orders, c => (int?)c.Id, o => o.CustomerId, (c, os) => os.Count() + 1).Contains(2),
+        ["count after a reference and Distinct"] = s => s.Customers.Where(c => c.Sponsor != null && c.Sponsor.Rank > 1).Distinct().Select(c => c.Orders.Count).Contains(1),
+        ["count after a reference and Distinct, none"] = s => s.Customers.Where(c => c.Sponsor != null && c.Sponsor.Rank > 1).Distinct().Select(c => c.Orders.Count).Contains(0),
+        ["computed from a count after Distinct"] = s => s.Customers.Distinct().Select(c => c.Orders.Count + 1).Contains(2),
+        ["member beside a count"] = s => s.Customers.Where(c => c.Sponsor != null && c.Sponsor.Rank > 1).Distinct().Select(c => new { c.Name, N = c.Orders.Count }).Select(r => r.Name).Contains("Bob"),
+        ["member beside a count, a date"] = s => s.Customers.Select(c => new { c.Seen, N = c.Orders.Count }).Select(r => r.Seen).Contains(SecondOfMarch),
         ["computed from an owned list"] = s => s.Orders.Select(o => o.Lines.Count + 1).Contains(3),
         ["computed from an owned list, none"] = s => s.Orders.Select(o => o.Lines.Count + 1).Contains(4)
     };
@@ -242,6 +247,34 @@ public class ContainsAfterJoinTests(ContainsAfterJoinTests.Fixture fixture) : IC
     public void Finds_a_value_computed_from_a_joined_collection()
         => Check(CollectionValues.Select(value => (value.Key, value.Value, value.Value(Fixture.Objects))));
 
+    // The driver LINQ fallback answers these, and nothing may take them from it.
+    [Fact]
+    public void Finds_a_value_that_only_the_fallback_can_compute()
+        => Check(
+            new (string, Func<Source, bool>)[]
+            {
+                ("tuple", s => s.Customers.Select(c => new Tuple<string, int>(c.Name, c.Orders.Count)).Select(t => t.Item2).Contains(1)),
+                ("tuple, none", s => s.Customers.Select(c => new Tuple<string, int>(c.Name, c.Orders.Count)).Select(t => t.Item2).Contains(3)),
+                ("tuple, member beside the count", s => s.Customers.Select(c => new Tuple<string, int>(c.Name, c.Orders.Count)).Select(t => t.Item1).Contains("Ann")),
+                ("record", s => s.Customers.Select(c => new Pair(c.Name, c.Orders.Count)).Select(t => t.Count).Contains(1)),
+                ("divided by the count", s => s.Customers.Where(c => c.Orders.Any(o => o.Rank > 1)).Where(c => c.Orders.Count > 0)
+                    .Select(c => c.Rank / c.Orders.Count).Contains(2)),
+                ("divided by the count, none", s => s.Customers.Where(c => c.Orders.Any(o => o.Rank > 1)).Where(c => c.Orders.Count > 0)
+                    .Select(c => c.Rank / c.Orders.Count).Contains(3))
+            }.Select(q => (q.Item1, q.Item2, q.Item2(Fixture.Objects))), MongoQueryProvider.Native);
+
+    // A computed date is compared as the document that it is stored as, where the same instant can have another offset.
+    [Fact]
+    public void Refuses_a_date_with_an_offset_computed_from_a_collection()
+    {
+        using var db = fixture.Create(MongoQueryProvider.NativeOnly);
+
+        Assert.ThrowsAny<InvalidOperationException>(
+            () => db.Set<Customer>().Select(c => c.Orders.OrderBy(o => o.Id).Select(o => o.Sent).FirstOrDefault()).Contains(SecondOfMarch));
+        Assert.ThrowsAny<InvalidOperationException>(
+            () => db.Set<Customer>().Select(c => c.Orders.Any() ? c.Seen : null).Contains(SecondOfMarch));
+    }
+
     [Fact]
     public void Finds_a_value_computed_from_a_collection_read_by_name()
     {
@@ -268,12 +301,13 @@ public class ContainsAfterJoinTests(ContainsAfterJoinTests.Fixture fixture) : IC
                 ("paged", s => s.Orders.SelectMany(o => o.Lines).OrderBy(l => l.Rank).Select(l => l.Rank + 1).Take(1).Contains(3))
             }.Select(q => (q.Item1, q.Item2, q.Item2(Fixture.Objects))));
 
-    private void Check(IEnumerable<(string Name, Func<Source, bool> Query, bool Expected)> queries)
+    private void Check(
+        IEnumerable<(string Name, Func<Source, bool> Query, bool Expected)> queries, MongoQueryProvider mode = MongoQueryProvider.NativeOnly)
     {
         List<string> wrong = [];
         foreach (var (name, query, expected) in queries)
         {
-            using var db = fixture.Create(MongoQueryProvider.NativeOnly);
+            using var db = fixture.Create(mode);
             try
             {
                 if (query(new(db.Set<Order>(), db.Set<Customer>())) != expected)
@@ -289,6 +323,8 @@ public class ContainsAfterJoinTests(ContainsAfterJoinTests.Fixture fixture) : IC
     }
 
     public record Source(IQueryable<Order> Orders, IQueryable<Customer> Customers);
+
+    public record Pair(string Name, int Count);
 
     public enum Level { Low, High }
 
