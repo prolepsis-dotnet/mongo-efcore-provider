@@ -1427,11 +1427,13 @@ internal static partial class NativeGroupByBinder
         if (select.PriorStage != null
             || select is { SetOperation: not null, GroupsSetOperation: false }
             || select.HasClientCaseMappingProjectionLeaf
-            || select.Projection.Count == 0
-            // An object or a list would have to be read back from inside the key.
-            || select.Projection.Any(p => p.Expression is MongoDocumentConstructionExpression
-                                          || p.Expression.Type != typeof(string) && !p.Expression.Type.IsValueType))
+            || select.Projection.Count == 0)
             return false;
+
+        // A list, or an object that isn't made of single values, would have to be read back from inside the key. With the whole key in them, the rows are distinct as
+        // they are.
+        if (select.Projection.Any(p => !HasOnlyValues(p.Expression)))
+            return select.Projection.Any(p => p.Expression is MongoElementRefExpression { Path: GroupIdFieldName });
 
         var projections = select.Projection.ToList();
         select.MoveRowsToPriorStage();
@@ -1452,9 +1454,7 @@ internal static partial class NativeGroupByBinder
             select.AddProjection(
                 new MongoProjection(
                     projection.Alias,
-                    new MongoElementRefExpression(
-                        "_id." + projection.Alias, projection.Expression.Type, valueProperty: property,
-                        computedTime: MongoDatePartExpression.ComputedTimeOf(projection.Expression)),
+                    ReadInKey(projection.Expression, "_id." + projection.Alias),
                     ThrowsOnNull: projection.ThrowsOnNull,
                     ReadsValueOfNullable: projection.ReadsValueOfNullable));
         }
@@ -1462,6 +1462,19 @@ internal static partial class NativeGroupByBinder
         select.Grouping = new MongoGrouping(keyParts, []);
         select.IsDistinct = true;
         return true;
+
+        static bool HasOnlyValues(MongoExpression value)
+            => value is MongoDocumentConstructionExpression made
+                ? made.Members.All(m => HasOnlyValues(m.Value))
+                : value.Type == typeof(string) || value.Type.IsValueType;
+
+        // An object is made again from its members.
+        static MongoExpression ReadInKey(MongoExpression value, string path)
+            => value is MongoDocumentConstructionExpression made
+                ? new MongoDocumentConstructionExpression(
+                    made.OriginalExpression, made.Members.Select(m => (m.MemberName, ReadInKey(m.Value, path + "." + m.MemberName))).ToList(), made.ValuesOfNullable)
+                : new MongoElementRefExpression(
+                    path, value.Type, valueProperty: ValuePropertyOf(value, value.Type), computedTime: MongoDatePartExpression.ComputedTimeOf(value));
     }
 
     /// <summary>

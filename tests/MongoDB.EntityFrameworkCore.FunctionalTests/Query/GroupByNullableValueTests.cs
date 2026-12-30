@@ -134,6 +134,21 @@ public class GroupByNullableValueTests(TemporaryDatabaseFixture database) : ICla
         ["Nested_concat_second"] = q => q.Select(d => new { P = new { V = d.Number } }).Concat(q.GroupBy(d => d.Score!.Value).Select(g => new { P = new { V = g.Key } })),
         ["Nested_max_concat"] = q => q.GroupBy(d => d.Id).Select(g => new { P = new { V = g.Max(d => d.Score!.Value) } }).Concat(q.Select(d => new { P = new { V = d.Number } })),
         ["Nested_then_order"] = q => q.GroupBy(d => d.Score!.Value).Select(g => new { P = new { g.Key }, X = g.Count() }).OrderBy(r => r.P.Key).Take(9),
+        ["Nested_distinct"] = q => q.GroupBy(d => new { d.Number, d.Name }).Select(g => new { P = new { g.Key.Name } }).Distinct(),
+        ["Nested_distinct_count"] = q => q.GroupBy(d => new { d.Number, d.Name }).Select(g => new { P = new { g.Key.Name, N = g.Count() }, X = g.Key.Name.Length }).Distinct(),
+        ["Nested_distinct_twice"] = q => q.GroupBy(d => new { d.Number, d.Name }).Select(g => new { P = new { Q = new { g.Key.Name } } }).Distinct(),
+        ["Nested_distinct_nullable"] = q => q.GroupBy(d => new { d.Number, d.Score, d.Date }).Select(g => new { P = new { g.Key.Score, g.Key.Date, Id = g.Max(d => d.Score) } }).Distinct(),
+        ["Nested_distinct_converted"] = q => q.GroupBy(d => new { d.Converted, d.Name }).Select(g => new { P = new { g.Key.Converted, V = (long)g.Key.Converted } }).Distinct(),
+        ["Nested_distinct_enum"] = q => q.GroupBy(d => new { d.Number, d.Color }).Select(g => new { P = new { g.Key.Color, F = g.Max(d => d.Color) } }).Distinct(),
+        ["Nested_distinct_truncated"] = q => q.GroupBy(d => d.Id).Select(g => new { P = new { V = (int?)g.Average(d => d.Score) } }).Distinct(),
+        ["Nested_distinct_date_part"] = q => q.GroupBy(d => d.Id).Select(g => new { P = new { V = g.Max(d => d.Number), D = g.Min(d => d.Date) } }).Distinct(),
+        ["Whole_key_with_an_id_distinct"] = q => q.GroupBy(d => new { d.Converted, d.Name }).Select(g => new { g.Key }).Distinct(),
+        ["Bare_nested_distinct"] = q => q.GroupBy(d => new { d.Number, d.Name }).Select(g => g.Key).Distinct(),
+        ["Nested_distinct_then_count"] = q => new object?[] { q.GroupBy(d => new { d.Number, d.Name }).Select(g => new { P = new { g.Key.Name } }).Distinct().Count() },
+        ["Nested_distinct_then_select"] = q => q.GroupBy(d => new { d.Number, d.Name }).Select(g => new { P = new { g.Key.Name } }).Distinct().Select(r => new { L = r.P.Name.Length, r.P.Name }),
+        ["Bare_key_distinct_then_count"] = q => new object?[] { q.GroupBy(d => new { d.Number, d.Name }).Select(g => g.Key).Distinct().Count() },
+        ["Key_and_count_distinct"] = q => q.GroupBy(d => new { d.Number, d.Name }).Select(g => new { g.Key, N = g.Count() }).Distinct(),
+        ["Key_and_list_distinct"] = q => q.GroupBy(d => new { d.Number, d.Name }).Select(g => new { g.Key, L = g.Select(d => d.Id).ToList() }).Distinct(),
         ["Nested_then_distinct"] = q => q.GroupBy(d => new { S = d.Score!.Value, d.Name }).Select(g => new { P = new { g.Key.S } }).Distinct()
     };
 
