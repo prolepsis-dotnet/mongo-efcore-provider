@@ -307,7 +307,13 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
         Assert.Equal("", Run(z => z.Animals.Where(a => Equals(a as Dog, notADog)), mode));
         Assert.Equal("", Run(z => z.Animals.Where(a => (a as Dog)!.Equals(notADog)), mode));
         Assert.Equal("", Run(z => z.Animals.Where(a => (a as Puppy) == dog), mode));
-        Assert.Equal("Puppy3", Run(z => z.Animals.Where(a => (a as Puppy) == new Dog { Id = 3 }), mode));
+        // The value has a type too.
+        Dog puppy = new Puppy { Id = 3 };
+        Animal cat = new Cat { Id = 1 }, animal = dog;
+        Assert.Equal("Puppy3", Run(z => z.Animals.Where(a => (a as Puppy) == puppy), mode));
+        Assert.Equal("Dog1", Run(z => z.Animals.Where(a => (a as Dog) == animal), mode));
+        Assert.Equal("", Run(z => z.Animals.Where(a => (a as Dog) == cat), mode));
+        Assert.Equal("", Run(z => z.Animals.Where(a => (a as Dog) == new Puppy { Id = 1 }), mode));
         Assert.Equal("Cat2", Run(z => z.Animals.Where(a => (a as Animal) == notADog), mode));
         // The variable is null.
         Assert.Equal("Cat2,Animal4,Fox5", Run(z => z.Animals.Where(a => (a as Dog) == none), mode));
@@ -329,6 +335,8 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
         Assert.Equal("Dog1", Run(z => z.Animals.Where(a => list.Contains((a as Dog)!)), mode));
         Assert.Equal("Cat2,Puppy3,Animal4,Fox5", Run(z => z.Animals.Where(a => !array.Contains(a as Dog)), mode));
         Assert.Equal("Cat2,Animal4,Fox5", Run(z => z.Animals.Where(a => withNull.Contains(a as Dog)), mode));
+        Animal?[] animals = [dog, new Cat { Id = 3 }];
+        Assert.Equal("Dog1", Run(z => z.Animals.Where(a => animals.Contains(a as Dog)), mode));
     }
 
     // The native translator doesn't compare a joined entity with a value yet.
@@ -345,10 +353,26 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
         Assert.Equal("1,2,3", Run(z => z.Visits.Where(v => (v.Animal as Dog) != notADog).Select(v => v.Id), mode));
         Assert.Equal("2,3", Run(z => z.Visits.Where(v => (v.Animal as Dog) == none).Select(v => v.Id), mode));
         // Another type of the hierarchy, whose discriminators the driver doesn't know.
-        Assert.Equal("3", Run(z => z.Visits.Where(v => (v.Guide as Puppy) == new Dog { Id = 3 }).Select(v => v.Id), mode));
+        Assert.Equal("3", Run(z => z.Visits.Where(v => (v.Guide as Puppy) == new Puppy { Id = 3 }).Select(v => v.Id), mode));
         Assert.Equal("1", Run(z => z.Visits.Where(v => new List<Dog> { dog, notADog }.Contains((v.Animal as Dog)!)).Select(v => v.Id), mode));
         Assert.Equal("1", Run(z => z.Visits.Where(v => v.Animal is Dog && v.Animal == dog).Select(v => v.Id), mode));
         Assert.Equal("2,3", Run(z => z.Visits.Where(v => !(v.Animal is Dog) && v.Animal != dog).Select(v => v.Id), mode));
+        Assert.Equal("", Run(z => z.Visits.Where(v => (v.Animal as Puppy) is Dog && v.Animal == dog).Select(v => v.Id), mode));
+    }
+
+    // An abstract type has no discriminator value here, which must not match a trip without a vehicle.
+    [Theory]
+    [InlineData(MongoQueryProvider.Native)]
+    [InlineData(MongoQueryProvider.DriverLinq)]
+    public void A_missing_reference_is_not_of_an_abstract_type(MongoQueryProvider mode)
+    {
+        var other = new Car { Id = 9 };
+        using var garage = fixture.CreateGarage(mode);
+        var trips = garage.Set<Trip>().OrderBy(t => t.Id);
+
+        Assert.Equal([1], trips.Where(t => t.Vehicle is Motor && t.Vehicle != other).Select(t => t.Id));
+        Assert.Equal([2, 3], trips.Where(t => !(t.Vehicle is Motor) && t.Vehicle != other).Select(t => t.Id));
+        Assert.Equal([1, 2], trips.Where(t => t.Vehicle is Vehicle && t.Vehicle != other).Select(t => t.Id));
     }
 
     // The native translator doesn't look for a dog in a list of animals yet, with or without the cast.
@@ -375,6 +399,8 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
         Assert.Equal("Dog1,Cat2,Animal4,Fox5", Run(z => z.Animals.Where(a => new[] { dog, null }.Contains(a as Dog)), mode));
         Assert.Equal("Dog1", Run(z => z.Animals.Where(a => (a as Dog) == pet), mode));
         Assert.Equal("", Run(z => z.Animals.Where(a => (a as Dog) == notAPet), mode));
+        Assert.Equal("Dog1", Run(z => z.Animals.Where(a => new[] { pet, notAPet }.Contains(a as Dog)), mode));
+        Assert.Equal("", Run(z => z.Animals.Where(a => ((object)a as Dog) == notADog), mode));
         Assert.Equal("", Run(z => z.Animals.Where(a => (Animal?)(a as Dog) == notADog), mode));
         Assert.Equal("", Run(z => z.Animals.Where(a => ((a as Dog) as Puppy) == dog), mode));
         Assert.Equal("Dog1", Run(z => z.Animals.Where(a => ((a as Dog) as Animal) == dog), mode));
@@ -468,6 +494,35 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
         }
     }
 
+    public abstract class Vehicle
+    {
+        public int Id { get; set; }
+    }
+
+    public abstract class Motor : Vehicle;
+
+    public class Car : Motor;
+
+    public class Bike : Vehicle;
+
+    public class Trip
+    {
+        public int Id { get; set; }
+        public int? VehicleId { get; set; }
+        public Vehicle? Vehicle { get; set; }
+    }
+
+    public class Garage(DbContextOptions options) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            // First, so that Car derives from it in the model.
+            modelBuilder.Entity<Motor>();
+            modelBuilder.Entity<Vehicle>().ToCollection("vehicles").HasDiscriminator<int>("Kind").HasValue<Car>(1).HasValue<Bike>(2);
+            modelBuilder.Entity<Trip>().ToCollection("trips").HasOne(t => t.Vehicle).WithMany().HasForeignKey(t => t.VehicleId);
+        }
+    }
+
     public class Zoo(DbContextOptions options) : DbContext(options)
     {
         public IQueryable<Animal> Animals => Set<Animal>().OrderBy(a => a.Id);
@@ -509,6 +564,13 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
             Insert("places",
                 "{ _id: 1, Name: 'x' }",
                 "{ _id: 2, Name: 'y' }");
+            Insert("vehicles",
+                "{ _id: 1, _t: 1 }",
+                "{ _id: 2, _t: 2 }");
+            Insert("trips",
+                "{ _id: 1, VehicleId: 1 }",
+                "{ _id: 2, VehicleId: 2 }",
+                "{ _id: 3, VehicleId: null }");
             Insert("animals",
                 "{ _id: 1, _t: 'Dog', Name: 'a', Bark: 5, Trick: 'sit', KennelId: 1, BirthplaceId: 2, Collar: { Color: 'red', Charms: [{ Text: 'c1' }] }, Tags: [{ Text: 't1' }, { Text: 't2' }] }",
                 "{ _id: 2, _t: 'Cat', Name: 'b', Mood: 'calm', Lives: 9, HomeId: 2, BirthplaceId: 1 }",
@@ -529,6 +591,9 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
             => new(CreateOptions(mode));
 
         public FilteredZoo CreateFilteredContext(MongoQueryProvider mode)
+            => new(CreateOptions(mode));
+
+        public Garage CreateGarage(MongoQueryProvider mode)
             => new(CreateOptions(mode));
 
         public OneDogZoo CreateOneDogContext(MongoQueryProvider mode)

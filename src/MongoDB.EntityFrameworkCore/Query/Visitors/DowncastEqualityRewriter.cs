@@ -87,8 +87,9 @@ internal sealed class DowncastEqualityRewriter(QueryCompilationContext context, 
         if (right is ConstantExpression { Value: null } || BulkTextFormRefusal.ReadsRow(right) || !CanBeCompared(row.Type, type, right.Type))
             return false;
 
-        // The value of a variable that is typed as an interface (`IPet pet`) is sent as the entity that it is, if it is one of this hierarchy.
-        var value = !hasParameters && right.Type.IsInterface ? Expression.TypeAs(right, row.Type) : right;
+        // A value that is not of the type (`Animal pet = cat`) is equal to no row. It is null here, and the test for null below reads the value itself.
+        var isWider = !right.Type.IsAssignableTo(type) && !type.IsAssignableFrom(row.Type) && ReferenceEquals(WithoutMarker(right), right);
+        var value = isWider ? AsParameter(Expression.Convert(Expression.TypeAs(right, type), row.Type)) : right;
         // Not with the `==` that the type may have.
         var isEqual = isNotEqual ? Expression.ReferenceNotEqual(row, value) : Expression.ReferenceEqual(row, value);
         if (type.IsAssignableFrom(row.Type))
@@ -98,7 +99,11 @@ internal sealed class DowncastEqualityRewriter(QueryCompilationContext context, 
         }
 
         var isType = Expression.TypeIs(row, type);
-        result = isNotEqual ? Expression.OrElse(Expression.Not(isType), isEqual) : Expression.AndAlso(isType, isEqual);
+        // A row that is equal to a dog is a dog, also if the cast is to a type that a dog derives from.
+        var isValueType = right.Type != type && right.Type.IsAssignableTo(type) && context.Model.FindEntityType(right.Type) is not null
+            ? Expression.TypeIs(row, right.Type)
+            : isType;
+        result = isNotEqual ? Expression.OrElse(Expression.Not(isValueType), isEqual) : Expression.AndAlso(isValueType, isEqual);
         if (right is not (ConstantExpression or MemberInitExpression or NewExpression))
         {
             var unmarked = WithoutMarker(right);
@@ -139,8 +144,12 @@ internal sealed class DowncastEqualityRewriter(QueryCompilationContext context, 
         if (itemType is null)
             return false;
 
+        // An animal in the list that is not a dog is equal to no row.
+        var values = type.IsAssignableFrom(row.Type) || typeof(IEnumerable<>).MakeGenericType(type).IsAssignableFrom(list.Type)
+            ? list
+            : AsParameter(Expression.Call(typeof(Enumerable), nameof(Enumerable.ToList), [type], Expression.Call(typeof(Enumerable), nameof(Enumerable.OfType), [type], list)));
         var contains = Expression.Call(
-            EnumerableContains.MakeGenericMethod(itemType), list, itemType == row.Type ? row : Expression.Convert(row, itemType));
+            EnumerableContains.MakeGenericMethod(itemType), values, itemType == row.Type ? row : Expression.Convert(row, itemType));
         if (type.IsAssignableFrom(row.Type))
         {
             result = contains;
@@ -177,6 +186,8 @@ internal sealed class DowncastEqualityRewriter(QueryCompilationContext context, 
             operand = inner.Operand;
         }
 
+        operand = WithoutUpcast(operand);
+
         if (context.Model.FindEntityType(castType) is not { } entityType || entityType.IsOwned()
             || context.Model.FindEntityType(operand.Type) is not { } rowType || rowType.GetRootType() != entityType.GetRootType()
             || !IsReference(operand))
@@ -186,13 +197,13 @@ internal sealed class DowncastEqualityRewriter(QueryCompilationContext context, 
         return true;
     }
 
-    private Expression AsParameter(Expression test)
+    private Expression AsParameter(Expression value)
         => hasParameters
             ? context.RegisterRuntimeParameter(
                 NativeQueryParameter.CreateSyntheticName("downcast", _parameters++),
                 Expression.Lambda(
-                    NativeQueryParameter.ReplaceQueryParameters(test, QueryCompilationContext.QueryContextParameter), QueryCompilationContext.QueryContextParameter))
-            : test;
+                    NativeQueryParameter.ReplaceQueryParameters(value, QueryCompilationContext.QueryContextParameter), QueryCompilationContext.QueryContextParameter))
+            : value;
 
     // An interface that the cast type implements can hold the value too. A value of a sibling type is never equal, and C# has no comparison for it.
     private static bool CanBeCompared(Type rowType, Type castType, Type valueType)
@@ -208,11 +219,11 @@ internal sealed class DowncastEqualityRewriter(QueryCompilationContext context, 
             _ => false
         };
 
-    // A cast that can't fail and changes nothing: `(Animal)(a as Dog)`, or the box of an argument of object.Equals.
+    // A cast that can't fail and changes nothing: `(Animal)(a as Dog)`, or the box of an argument of object.Equals. `a as Animal` is left, for TryGetCast to find.
     private static Expression WithoutUpcast(Expression node)
     {
         while (node is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.TypeAs, Method: null } cast && !cast.Operand.Type.IsValueType
-               && cast.Type != cast.Operand.Type && cast.Type.IsAssignableFrom(cast.Operand.Type))
+               && cast.Type.IsAssignableFrom(cast.Operand.Type) && (cast.NodeType == ExpressionType.Convert || cast.Operand is UnaryExpression))
             node = cast.Operand;
 
         return node;

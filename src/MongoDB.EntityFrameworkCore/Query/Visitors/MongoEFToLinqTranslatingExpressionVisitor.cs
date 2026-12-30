@@ -839,6 +839,11 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
     /// </summary>
     protected override Expression VisitTypeBinary(TypeBinaryExpression node)
     {
+        // `(v.Animal as Puppy) is Dog` is null, so false, for an animal that is not a puppy.
+        if (node is { NodeType: ExpressionType.TypeIs, Expression: UnaryExpression { NodeType: ExpressionType.TypeAs } cast }
+            && FindEntityType(cast.Type) is not null)
+            return Visit(Expression.AndAlso(Expression.TypeIs(cast.Operand, cast.Type), Expression.TypeIs(cast.Operand, node.TypeOperand)))!;
+
         if (node.NodeType != ExpressionType.TypeIs
             || node.Expression.RemoveConvert() is not { } row
             || row is ParameterExpression && _innerSources.Count == 0
@@ -850,7 +855,8 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
         var discriminator = new MongoEFDiscriminator(rowType);
         return Expression.Call(
             EnumerableContainsMethod.MakeGenericMethod(typeof(BsonValue)),
-            Expression.Constant(discriminator.GetDiscriminatorsForTypeAndSubTypes(entityType.ClrType)),
+            // An abstract type may have no value, and a null would match a row that is not there.
+            Expression.Constant(discriminator.GetDiscriminatorsForTypeAndSubTypes(entityType.ClrType).Where(value => !value.IsBsonNull).ToArray()),
             MqlField(Visit(row)!, typeof(BsonValue), discriminator.ElementName, BsonValueSerializer.Instance));
     }
 

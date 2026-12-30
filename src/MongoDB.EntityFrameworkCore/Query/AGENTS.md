@@ -1230,6 +1230,7 @@ Shapers and projections:
   `DowncastEqualityRewriter` writes it as `a is Dog && a == dog || !(a is Dog) && dog == null` before parameters are extracted, so in every mode, and again
   after navigation expansion, for query filters and casts from an earlier `Select`, where whether the value is null is a parameter of its own. It leaves alone
   `(a as Dog) == null` (a type test, `TryTranslateDowncastNullCheck`), a comparison of two rows, and `(Dog)a == dog`, for which .NET throws.
+  A value of a wider type is read as the cast type first (`animal as Dog`, null for a cat), and the items of a list too, so the value's own type counts.
   In the driver fallback `v.Animal is Dog` reads the model's discriminators (`VisitTypeBinary`): the driver asks its own registry for a joined row's, which depends on what
   ran before in the process. So run a test of a reference alone, in a new process.
 - **Members of a derived type resolve on the type the row is narrowed to** (`MemberOwnerType.Narrow`): by the parameter's own type
