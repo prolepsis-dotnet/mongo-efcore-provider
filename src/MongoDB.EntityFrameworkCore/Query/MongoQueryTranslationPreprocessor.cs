@@ -57,6 +57,7 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
         {
             // The driver misreads some of what follows a join after an OfType.
             query = OfTypeBeforeJoinRewriter.Rewrite(query, QueryCompilationContext.Model);
+            query = new ConstructedRowNullCheckRemover().Visit(query);
             if (mongoContext.LeavesContainsToDriver)
             {
                 query = RedundantDistinctRemover.Remove(query);
@@ -105,7 +106,6 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
             query, QueryCompilationContext, Dependencies.EvaluatableExpressionFilter, onlyMembersOfValues: true);
         if (hidesNullChecks)
             query = CapturedObjectNullCheck.Restore(query);
-        query = new ConstructedObjectNullCheckRemover().Visit(query);
         // Again, for the query filters that nav-expansion added.
         query = new InterfaceMemberRewriter().Visit(query);
         query = new NamedPropertyTextRewriter(QueryCompilationContext.Model).Visit(query);
@@ -180,43 +180,6 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
                     => Expression.Property(cast.Operand, nameof(Nullable<bool>.Value)),
                 var visited => visited
             };
-    }
-
-    /// <summary>
-    /// Rewrites <c>new { o.Name } != null</c> in a <c>Select</c> to <c>true</c>: navigation expansion makes it from <c>Select(o => new { o.Name })</c> and
-    /// <c>Select(r => new { r.Name, Ok = r != null })</c>.
-    /// </summary>
-    /// <remarks>Not in a subquery, where EF8 and EF9 write such a test for a join key, by which the join is recognized.</remarks>
-    private sealed class ConstructedObjectNullCheckRemover : ExpressionVisitor
-    {
-        private bool _inSelector;
-
-        protected override Expression VisitMethodCall(MethodCallExpression node)
-        {
-            if (node.Method.DeclaringType != typeof(Queryable) && node.Method.DeclaringType != typeof(Enumerable))
-                return base.VisitMethodCall(node);
-
-            if (_inSelector)
-                return node;
-
-            var visited = (MethodCallExpression)base.VisitMethodCall(node);
-            if (visited.Method.Name != nameof(Queryable.Select) || visited.Arguments is not [var source, UnaryExpression { NodeType: ExpressionType.Quote } quoted])
-                return visited;
-
-            _inSelector = true;
-            var selector = Visit(quoted);
-            _inSelector = false;
-            return visited.Update(null, [source, selector]);
-        }
-
-        protected override Expression VisitBinary(BinaryExpression node)
-            => _inSelector && node.NodeType is ExpressionType.Equal or ExpressionType.NotEqual
-                           && (IsNull(node.Right) ? node.Left : IsNull(node.Left) ? node.Right : null)?.RemoveConvert() is NewExpression or MemberInitExpression
-                ? Expression.Constant(node.NodeType == ExpressionType.NotEqual)
-                : base.VisitBinary(node);
-
-        private static bool IsNull(Expression node)
-            => node.RemoveConvert() is ConstantExpression { Value: null };
     }
 
     /// <summary>

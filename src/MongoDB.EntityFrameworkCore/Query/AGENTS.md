@@ -1095,7 +1095,8 @@ Shapers and projections:
   that reads one is refused (`MongoGrouping.HasConstructedRows`, #400), as it is over a join. In a last `Select` the shaper constructs the object and reads the member.
   No document has such a member, nor one of an object that a method or a conditional gives: never look for an element with its name (`IsMemberOfDocument`),
   which is another value of the entity. A constructor's parameter and the member must have the same type (`MatchMember`).
-  In a `Select` such an object compared with null gives a constant (`ConstructedObjectNullCheckRemover`): it never is null. So such a test doesn't take the row whole.
+  A row compared with null in a `Select` is a constant where a `Select` gave it (`ConstructedRowNullCheckRemover`, before navigation expansion). After a left join it can be missing, and
+  after expansion that isn't visible any more: don't conclude there from a `NewExpression` that there is a row.
   A class without an `Equals` of its own is compared by its members in a `Distinct` or a set operation, also inside another object, where .NET compares references.
   A `Distinct` that a later `Distinct`, `Max` or `Min` makes redundant is left out before navigation expansion (`RedundantDistinctRemover`), with only `Select` and
   `Where` in between, unless one of their lambdas can tell equal rows apart (a `decimal` or `double` as text, a member of a `DateTimeOffset`). Only where the

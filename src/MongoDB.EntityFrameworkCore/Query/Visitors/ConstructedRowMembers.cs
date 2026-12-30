@@ -321,13 +321,11 @@ internal sealed class ConstructedRowMembers : ExpressionVisitor
         {
             protected override Expression VisitBinary(BinaryExpression node)
             {
-                // Not a test for null, which compares nothing of the object.
-                if (node.NodeType is ExpressionType.Equal or ExpressionType.NotEqual
-                    && (node.Left.RemoveConvert(), node.Right.RemoveConvert()) is var (left, right)
-                    && left is not ConstantExpression { Value: null } && right is not ConstantExpression { Value: null })
+                // Also with null: such a test is left of a row that can be missing (ConstructedRowNullCheckRemover), and its members would all be null then.
+                if (node.NodeType is ExpressionType.Equal or ExpressionType.NotEqual)
                 {
-                    finder.TakeWhole(left.Type);
-                    finder.TakeWhole(right.Type);
+                    finder.TakeWhole(node.Left.RemoveConvert().Type);
+                    finder.TakeWhole(node.Right.RemoveConvert().Type);
                 }
 
                 return base.VisitBinary(node);
