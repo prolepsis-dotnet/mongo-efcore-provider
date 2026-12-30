@@ -533,7 +533,8 @@ internal sealed class MongoSelectLowerer
                             .Select(m => (Member: m, Index: firstMembers.ToList().FindIndex(f => f.MemberName == m.MemberName)))
                             .OrderBy(m => m.Index)
                             .Select(m => m.Index < 0 ? m.Member : (m.Member.MemberName, MembersInOrderOf(firstMembers[m.Index].Value, m.Member.Value)))
-                    ])
+                    ],
+                    made.ValuesOfNullable)
                 : value;
     }
 
