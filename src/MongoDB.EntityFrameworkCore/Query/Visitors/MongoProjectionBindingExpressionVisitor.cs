@@ -256,7 +256,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
 
             // A member of an object that the query constructs (`new Row(x.Name).Name`), which the constructor doesn't tell the value of: no document has it.
             case MemberExpression { Expression: { } instance } constructedMember
-                when QueryExpression.Select.EvaluatesProjectionOnClient && IsMemberOfConstruction(constructedMember):
+                when QueryExpression.Select.EvaluatesProjectionOnClient && IsConstruction(instance):
                 return constructedMember.Update(MatchTypes(Visit(instance)!, instance.Type));
 
             case MemberExpression memberExpression:
@@ -800,13 +800,32 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
     }
 
     /// <summary>
-    /// Whether <paramref name="member"/> is read from an object that the query itself constructs, so that a stored element of its name is something else.
+    /// Whether <paramref name="member"/> is read, through other members, from something that a document holds. One of an object that the query makes, by a
+    /// constructor, a method or a conditional, is not: a stored element with its name is another value.
     /// </summary>
-    internal static bool IsMemberOfConstruction(MemberExpression member)
-        => member.Expression?.RemoveConvert() switch
+    internal static bool IsMemberOfDocument(MemberExpression member)
+        => member.Expression switch
+        {
+            null => true,
+            var source => source.RemoveConvert() switch
+            {
+                MemberExpression outer => IsMemberOfDocument(outer),
+                UnaryExpression { NodeType: ExpressionType.TypeAs, Operand: var operand } => IsDocumentSource(operand.RemoveConvert()),
+                var other => IsDocumentSource(other)
+            }
+        };
+
+    // A shaper, a reference to a document or a row; and `EF.Property(row, "Address")`.
+    private static bool IsDocumentSource(Expression source)
+        => source is ParameterExpression || source.NodeType == ExpressionType.Extension
+           || source is MemberExpression member && IsMemberOfDocument(member)
+           || source is MethodCallExpression call && call.TryGetEFPropertyArguments(out var owner, out _) && IsDocumentSource(owner.RemoveConvert());
+
+    private static bool IsConstruction(Expression expression)
+        => expression.RemoveConvert() switch
         {
             NewExpression or MemberInitExpression => true,
-            MemberExpression source => IsMemberOfConstruction(source),
+            MemberExpression { Expression: { } source } => IsConstruction(source),
             _ => false
         };
 
@@ -817,7 +836,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
         return expression switch
         {
             ConstantExpression => true,
-            MemberExpression member => !IsMemberOfConstruction(member),
+            MemberExpression member => IsMemberOfDocument(member),
             MethodCallExpression methodCallExpression when methodCallExpression.TryGetEFPropertyArguments(out _, out _) => true,
             BinaryExpression binaryExpression when NativeProjectionBinder.IsArithmeticLeafShape(binaryExpression) =>
                 IsSimpleArithmeticLeaf(binaryExpression.Left) && IsSimpleArithmeticLeaf(binaryExpression.Right),

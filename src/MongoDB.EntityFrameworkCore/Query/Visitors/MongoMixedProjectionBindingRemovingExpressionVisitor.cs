@@ -448,13 +448,14 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
         return base.VisitExtension(extensionExpression);
     }
 
-    // A whole document has no element for the Length of a string or a part of a date (`(int?)o.Customer.Name.Length`), and reading one that isn't there
+    // Nor for a member of an object that the query makes (`new Row(o.Id).Year`). A whole document has no element for the Length of a string or a part of a date (`(int?)o.Customer.Name.Length`), and reading one that isn't there
     // as a nullable type gives null (#248). The documents of a driver Join are whole too.
     private void ThrowIfComputedMember(Expression? source)
     {
         if ((!_pushedDownSelectRetained || _queryExpression.Select.JoinScope is not null || _queryExpression.UsesDriverJoinFields)
-            && source.RemoveConvert() is MemberExpression { Member.DeclaringType: { Namespace: nameof(System) } declaringType }
-            && Nullable.GetUnderlyingType(declaringType) is null)
+            && source.RemoveConvert() is MemberExpression { Member.DeclaringType: { } declaringType } member
+            && (declaringType.Namespace == nameof(System) && Nullable.GetUnderlyingType(declaringType) is null
+                || !MongoProjectionBindingExpressionVisitor.IsMemberOfDocument(member)))
         {
             throw new InvalidOperationException(CoreStrings.TranslationFailed(source!.Print()));
         }

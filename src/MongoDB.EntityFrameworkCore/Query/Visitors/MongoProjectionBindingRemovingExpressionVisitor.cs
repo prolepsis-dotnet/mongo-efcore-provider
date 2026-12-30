@@ -1861,8 +1861,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             expression = valueReceiver.RemoveConvert();
         }
 
-        // A constructed object is no document: the element with the name of the member would be another value.
-        if (expression is MemberExpression memberExpression && !MongoProjectionBindingExpressionVisitor.IsMemberOfConstruction(memberExpression))
+        if (expression is MemberExpression memberExpression && MongoProjectionBindingExpressionVisitor.IsMemberOfDocument(memberExpression))
         {
             var source = TryResolveFieldAccessSource(memberExpression.Expression);
             var property = source.EntityType?.FindProperty(memberExpression.Member);

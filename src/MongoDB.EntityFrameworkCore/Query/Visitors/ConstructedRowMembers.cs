@@ -157,7 +157,8 @@ internal sealed class ConstructedRowMembers : ExpressionVisitor
         public void Find(Expression query)
         {
             var last = query;
-            while (last is MethodCallExpression { Arguments: [var source, ..] } call && ValueFreeOperators.Contains(call.Method.Name))
+            while (last is MethodCallExpression { Arguments: [var source, ..] } call && ValueFreeOperators.Contains(call.Method.Name)
+                   && call.Arguments.All(a => a.NodeType != ExpressionType.Quote))
                 last = source;
 
             if (last is MethodCallExpression { Method.Name: nameof(Queryable.Select), Arguments: [MethodCallExpression { Method.Name: nameof(Queryable.Distinct) }, _] })
@@ -184,12 +185,9 @@ internal sealed class ConstructedRowMembers : ExpressionVisitor
             {
                 case NewExpression row:
                     AddInside(outer, row.Type);
-                    if (row is { Constructor: { } constructor, Members: null, Arguments.Count: > 0 } && IsRowType(row.Type, model))
+                    if (row is { Constructor: { } constructor, Members: null } && IsRowType(row.Type, model))
                     {
-                        if (!_constructors.TryGetValue(row.Type, out var constructors))
-                            _constructors.Add(row.Type, constructors = []);
-
-                        constructors.TryAdd(constructor, MatchMembers(constructor));
+                        AddConstructor(constructor, MatchMembers(constructor));
                         // The objects around it are translated as a whole, and this one with them.
                         if (outer is not null)
                         {
@@ -204,10 +202,24 @@ internal sealed class ConstructedRowMembers : ExpressionVisitor
 
                 case MemberInitExpression row:
                     AddInside(outer, row.Type);
+                    // Its arguments are not translated with its initializers.
+                    if (row.NewExpression is { Constructor: { } initialized, Arguments.Count: > 0 })
+                        AddConstructor(initialized, null);
+
                     foreach (var assignment in row.Bindings.OfType<MemberAssignment>())
                         FindConstructions(assignment.Expression, row.Type);
                     break;
             }
+        }
+
+        private void AddConstructor(ConstructorInfo constructor, MemberInfo[]? members)
+        {
+            if (!_constructors.TryGetValue(constructor.DeclaringType!, out var constructors))
+                _constructors.Add(constructor.DeclaringType!, constructors = []);
+
+            // One that doesn't match stays so.
+            if (members is null || !constructors.ContainsKey(constructor))
+                constructors[constructor] = members;
         }
 
         private void AddInside(Type? outer, Type type)
@@ -237,8 +249,16 @@ internal sealed class ConstructedRowMembers : ExpressionVisitor
                 if (call != _readByShaper)
                 {
                     var reader = new MemberReader(this);
-                    foreach (var argument in call.Arguments.Where(a => a.NodeType == ExpressionType.Quote))
-                        reader.Visit(argument);
+                    var lambdas = call.Arguments.Where(a => a.NodeType == ExpressionType.Quote).Select(a => a.UnwrapLambdaFromQuote()).ToList();
+                    foreach (var lambda in lambdas)
+                        reader.Visit(lambda.Body);
+
+                    // The keys of a join are compared.
+                    if (call.Method.Name.EndsWith(nameof(Queryable.Join), StringComparison.Ordinal))
+                    {
+                        foreach (var key in lambdas.SkipLast(1))
+                            TakeWhole(key.Body.Type);
+                    }
                 }
             }
             else if (!PassingOperators.Contains(call.Method.Name))
@@ -275,15 +295,18 @@ internal sealed class ConstructedRowMembers : ExpressionVisitor
         internal static bool IsRowType(Type type, IReadOnlyModel model)
             => typeof(ITuple).IsAssignableFrom(type) || type.Assembly != typeof(object).Assembly && !model.FindEntityTypes(type).Any();
 
-        // Null unless each parameter is for a member of its own.
+        // Null unless there are parameters, and each is for a member of its own.
         internal static MemberInfo[]? MatchMembers(ConstructorInfo constructor)
         {
             var parameters = constructor.GetParameters();
+            if (parameters.Length == 0)
+                return null;
+
             var members = parameters.Select(p => MatchMember(constructor.DeclaringType!, p)).OfType<MemberInfo>().Distinct().ToArray();
             return members.Length == parameters.Length ? members : null;
         }
 
-        private static MemberInfo? MatchMember(Type type, ParameterInfo parameter)
+        internal static MemberInfo? MatchMember(Type type, ParameterInfo parameter)
         {
             var matches = type.GetMembers(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
                 .Where(m => string.Equals(m.Name, parameter.Name, StringComparison.OrdinalIgnoreCase)
@@ -293,9 +316,31 @@ internal sealed class ConstructedRowMembers : ExpressionVisitor
             return matches.Count == 1 ? matches[0] : null;
         }
 
-        // Finds the types of which a selector reads a member. What it takes whole goes into its result as it is.
+        // Finds the types of which a selector reads a member, and which it compares. What else it takes whole goes into its result as it is.
         private sealed class MemberReader(RowTypeFinder finder) : ExpressionVisitor
         {
+            protected override Expression VisitBinary(BinaryExpression node)
+            {
+                if (node.NodeType is ExpressionType.Equal or ExpressionType.NotEqual)
+                {
+                    finder.TakeWhole(node.Left.Type);
+                    finder.TakeWhole(node.Right.Type);
+                }
+
+                return base.VisitBinary(node);
+            }
+
+            protected override Expression VisitMethodCall(MethodCallExpression node)
+            {
+                if (node.Method.Name is nameof(Equals) or nameof(ReferenceEquals) or nameof(Queryable.Contains) or nameof(IComparable.CompareTo) or "Compare")
+                {
+                    foreach (var compared in node.Arguments.Prepend(node.Object).OfType<Expression>())
+                        finder.TakeWhole(compared.RemoveConvert().Type);
+                }
+
+                return base.VisitMethodCall(node);
+            }
+
             protected override Expression VisitMember(MemberExpression node)
             {
                 if (node.Expression is not null)
