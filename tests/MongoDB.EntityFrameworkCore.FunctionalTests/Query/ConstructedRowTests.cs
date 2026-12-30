@@ -164,6 +164,17 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
         public static explicit operator int?(Rated rated) => rated.Rank;
     }
 
+    public interface ICounted
+    {
+        int Count { get; }
+    }
+
+    // The member of the interface has the name of the record's own, and another value.
+    public sealed record Doubled(string Name, int Count) : ICounted
+    {
+        int ICounted.Count => 2 * Count;
+    }
+
     public class Named(string name)
     {
         public string Name { get; } = name;
@@ -318,6 +329,9 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
         ["converted row compared with null"] = q => q.Select(o => new Rated(o.Rank)).Select(r => new { None = (int?)r == null }).ToList(),
         ["member of a row with a count, after a Where"] = q => q.Select(o => new PlaceRow(o.Country, o.Lines.Count + 1)).Where(r => r.Country != "UK").Select(r => r.Year).Contains(3),
         ["member of a cast object, Contains"] = q => q.Select(o => new Line { Sku = o.Country, Count = o.Lines.Count + 1 }).Select(r => ((Line)(object)r).Count).Contains(3),
+        ["row of a join compared with null"] = q => q.Join(q, o => o.Id, p => p.Id, (o, p) => new { o.Country, p.Year }).Select(r => new { r.Country, Ok = r != null }).ToList(),
+        ["row of a left join, made after it, compared with null"] = q => (from o in q join p in q.Where(x => x.Year == 2021) on o.Id equals p.Id into ps from p in ps.DefaultIfEmpty() select new { o.Id, City = p == null ? null : p.City }).Select(r => new { r.City, None = r == null }).ToList(),
+        ["row of a join, Distinct, member, Contains"] = q => q.Join(q, o => o.Id, p => p.Id, (o, p) => new NameRow(p.City)).Distinct().Select(r => r.Name).Contains("NYC"),
         ["initialized object compared with null"] = q => q.Select(o => new OuterBox { Place = new PlaceRow(o.Country, o.Year) }).Select(r => new { r.Place.Country, Ok = r != null }).ToList(),
 
         // These worked without the rule.
@@ -357,6 +371,7 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
         ["joined by a row"] = q => q.Select(o => new ByReference(o.City)).Join(q.Select(o => new ByReference(o.City)), r => r, s => s, (r, s) => new { r.Name, B = s.Name }).ToList(),
         ["row in another, compared"] = q => q.Select(o => new { R = new PlaceRow(o.Country, o.Year) }).Where(x => x.R == new PlaceRow("UK", 2021)).ToList(),
         ["row in another, no such parameter"] = q => q.Select(o => new { R = new Renamed(o.Country) }).Where(x => x.R.Name == "UK").ToList(),
+        ["member of an interface, Contains"] = q => q.Select(o => new Doubled(o.Country, o.Lines.Count)).Select(r => r.Name + ((ICounted)r).Count).Contains("US4"),
         // The row is missing where the join matched nothing.
         ["row of a left join compared with null"] = q => (from o in q join p in q.Where(x => x.Year == 2021).Select(x => new PlaceRow(x.City, x.Id)) on o.Id equals p.Year into ps from p in ps.DefaultIfEmpty() select new { o.Id, None = p == null }).ToList(),
         ["one row or another"] = q => q.Select(o => o.Year > 2020 ? new NameRow(o.Country) : new NameRow(o.City)).Distinct().Where(r => r.Name == "UK").ToList()

@@ -16,9 +16,11 @@
 using System;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore.Query;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
+using static MongoDB.EntityFrameworkCore.Query.Visitors.ContainsOverComputedValueRewriter.ConstructedMemberReader;
 
 namespace MongoDB.EntityFrameworkCore.Query.Visitors;
 
@@ -28,7 +30,7 @@ namespace MongoDB.EntityFrameworkCore.Query.Visitors;
 /// </summary>
 /// <remarks>
 /// Before navigation expansion, where it is still known which <c>Select</c> gives the row. After it, the inner row of a left join that matched nothing is a
-/// construction too. A row that comes out of a join or a <c>DefaultIfEmpty</c> is left alone, also if a <c>Select</c> gave it.
+/// construction too. A row that comes out of a <c>DefaultIfEmpty</c>, or that a join gives to its result selector, is left alone.
 /// </remarks>
 internal sealed class ConstructedRowNullCheckRemover : ExpressionVisitor
 {
@@ -43,7 +45,7 @@ internal sealed class ConstructedRowNullCheckRemover : ExpressionVisitor
             : visited;
     }
 
-    // What the Select constructs that the rows come from.
+    // What the Select or the join constructs that the rows come from.
     private static Expression? FindRow(Expression source)
     {
         while (source is MethodCallExpression { Arguments: [var previous, ..] } call)
@@ -52,8 +54,9 @@ internal sealed class ConstructedRowNullCheckRemover : ExpressionVisitor
             {
                 switch (call.Method.Name)
                 {
-                    case nameof(Queryable.Select):
-                        return call.Arguments[1].UnwrapLambdaFromQuote().Body is var body && IsConstruction(body) ? body : null;
+                    case nameof(Queryable.Select) or nameof(Queryable.Join) or nameof(Queryable.GroupJoin) or nameof(Queryable.SelectMany) or "LeftJoin" or "RightJoin"
+                        when call.Arguments[^1].NodeType == ExpressionType.Quote:
+                        return call.Arguments[^1].UnwrapLambdaFromQuote().Body is var body && IsConstruction(body) ? body : null;
                     case nameof(Queryable.Where) or nameof(Queryable.Distinct) or nameof(Queryable.Skip) or nameof(Queryable.Take) or nameof(Queryable.OrderBy)
                         or nameof(Queryable.OrderByDescending) or nameof(Queryable.ThenBy) or nameof(Queryable.ThenByDescending):
                         break;
@@ -80,6 +83,8 @@ internal sealed class ConstructedRowNullCheckRemover : ExpressionVisitor
     {
         protected override Expression VisitBinary(BinaryExpression node)
             => node.NodeType is ExpressionType.Equal or ExpressionType.NotEqual
+               // The operator of a record, and not one that is written in code.
+               && (node.Method is null || node.Method.IsDefined(typeof(CompilerGeneratedAttribute), inherit: false))
                && (IsNull(node.Right) ? node.Left : IsNull(node.Left) ? node.Right : null) is { } tested
                && Resolve(tested) is { } resolved && IsConstruction(resolved)
                 ? Expression.Constant(node.NodeType == ExpressionType.NotEqual)
@@ -93,10 +98,10 @@ internal sealed class ConstructedRowNullCheckRemover : ExpressionVisitor
                 ParameterExpression parameter when parameter == row => construction,
                 MemberExpression { Expression: { } owner } member => Resolve(owner) switch
                 {
-                    NewExpression { Members: { } members } anonymous when members.ToList().FindIndex(m => m.Name == member.Member.Name) is >= 0 and var i
+                    NewExpression { Members: { } members } anonymous when members.ToList().FindIndex(m => IsSameMember(m, member.Member)) is >= 0 and var i
                         => anonymous.Arguments[i],
                     MemberInitExpression initialized
-                        => initialized.Bindings.OfType<MemberAssignment>().FirstOrDefault(b => b.Member.Name == member.Member.Name)?.Expression,
+                        => initialized.Bindings.OfType<MemberAssignment>().FirstOrDefault(b => IsSameMember(b.Member, member.Member))?.Expression,
                     _ => null
                 },
                 _ => null

@@ -113,7 +113,7 @@ internal static class ContainsOverComputedValueRewriter
 
         var reader = new ConstructedMemberReader(model);
         var read = reader.Read(value, row, result.Body);
-        return reader.ReadsArgument
+        return reader.ReadsArgument || reader.ReadsMember
             ? Expression.Call(
                 join.Method.GetGenericMethodDefinition().MakeGenericMethod([.. join.Method.GetGenericArguments().SkipLast(1), value.Type]),
                 [.. join.Arguments.SkipLast(1), Expression.Quote(Expression.Lambda(read, result.Parameters))])
@@ -372,7 +372,7 @@ internal static class ContainsOverComputedValueRewriter
     /// <c>new Tuple&lt;string, int&gt;(c.Name, c.Orders.Count).Item2</c> are <c>c.Orders.Count</c>. A member of a record or another class holds the argument for
     /// the parameter with its name, as in <see cref="ConstructedRowMembers"/>.
     /// </summary>
-    private sealed class ConstructedMemberReader(IModel model) : ExpressionVisitor
+    internal sealed class ConstructedMemberReader(IModel model) : ExpressionVisitor
     {
         /// <summary>Whether a member was read from the argument of a constructor, which navigation expansion doesn't do.</summary>
         public bool ReadsArgument { get; private set; }
@@ -407,19 +407,26 @@ internal static class ContainsOverComputedValueRewriter
         {
             var visited = base.VisitMethodCall(node);
             return visited is MethodCallExpression call && call.TryGetEFPropertyArguments(out var instance, out var name)
-                   && FindMember(instance, name) is { } value && value.Type == call.Type
+                   && FindMember(instance, m => m.Name == name) is { } value && value.Type == call.Type
                 ? value
                 : visited;
         }
 
-        // What a member was given by name, in an initializer or an anonymous type.
-        private Expression? FindMember(Expression? instance, string name)
+        /// <summary>
+        /// Whether <paramref name="read"/> is the member that was given a value. One of an interface, or one that a derived class hides, can have its name and
+        /// another value: <c>((ICounted)r).Count</c>.
+        /// </summary>
+        public static bool IsSameMember(MemberInfo given, MemberInfo read)
+            => given.Name == read.Name && given.DeclaringType == read.DeclaringType;
+
+        // What a member was given, in an initializer or an anonymous type.
+        private Expression? FindMember(Expression? instance, Func<MemberInfo, bool> isMember)
         {
             while (instance is UnaryExpression { NodeType: ExpressionType.Convert, Method: null } cast)
                 instance = cast.Operand;
 
             if (instance is MemberInitExpression { Bindings: var bindings }
-                && bindings.OfType<MemberAssignment>().FirstOrDefault(b => b.Member.Name == name) is { } assignment)
+                && bindings.OfType<MemberAssignment>().FirstOrDefault(b => isMember(b.Member)) is { } assignment)
             {
                 return assignment.Expression;
             }
@@ -427,7 +434,7 @@ internal static class ContainsOverComputedValueRewriter
             var construction = instance is MemberInitExpression init ? init.NewExpression : instance as NewExpression;
             for (var i = 0; i < construction?.Members?.Count; i++)
             {
-                if (construction.Members[i].Name == name)
+                if (isMember(construction.Members[i]))
                 {
                     ReadsMember |= !MongoElementSelectorRewriter.IsAnonymousType(construction.Type);
                     return construction.Arguments[i];
@@ -440,7 +447,7 @@ internal static class ContainsOverComputedValueRewriter
         protected override Expression VisitMember(MemberExpression node)
         {
             var instance = Visit(node.Expression);
-            if (FindMember(instance, node.Member.Name) is { } value)
+            if (FindMember(instance, m => IsSameMember(m, node.Member)) is { } value)
                 return value;
 
             if (FindArgument(instance, node.Member) is not { } argument)
