@@ -521,11 +521,15 @@ db.Items.Select(i => i.Name + i.Letter)                // "a97" for the letter '
 The text of a `bool` is `True` or `False`, and that of an enum the name of the value. `ToString()` of a nullable without a value is `""`, not `null`.
 
 The server can't write the text of a `char` that is stored as a number (the default), of an enum with `[Flags]`, or of an enum over `uint` or `ulong`. A final
-`Select` computes it on the client. In a filter, a sort, a group key or an operator after the `Select` the query throws.
+`Select` computes it on the client, also over the elements of an owned collection. In a filter, a sort, a group key, an operator after the `Select`, or a
+`Select` over the elements of a complex collection or of a group, the query throws.
 
 A query that compared with the stored text, such as `i.Flag.ToString() == "true"`, no longer matches.
 
 With `MongoQueryProvider.DriverLinq` these conversions throw.
+
+A `bool`, an enum or a `char` that the query has as an `object`, such as `Select(i => new { V = (object)i.Status })` followed by an operator that makes text of
+`V`, still gives the text of the stored form.
 
 #### Why
 
