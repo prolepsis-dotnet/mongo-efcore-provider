@@ -103,6 +103,10 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
         else if (node is MemberExpression { Expression: ParameterExpression memberParam } member && ReferenceEquals(memberParam, Parameter))
         {
             alias = member.Member.Name;
+
+            // x.Country, where the rows are the whole keys: `Select(g => g.Key)`. A member can have the name of the row's alias, so that isn't looked at.
+            if (Operands[0].Projection is [{ IsRow: true } row])
+                return TryGetMemberOf(row, alias, node.Type, out projection);
         }
         else
         {
@@ -118,9 +122,7 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
             }
         }
 
-        // x.Country, where the rows are the whole keys: `Select(g => g.Key)`.
-        return Operands[0].Projection is [{ Alias: NativeProjectionBinder.SyntheticBareProjectionAlias } row]
-               && TryGetMemberOf(row, alias, node.Type, out projection);
+        return false;
     }
 
     // x.I.N, where the Select made `I = new { N = g.Count() }`, which it can have projected as `N` alone, or x.Key.Country, where it kept a whole constructed key.

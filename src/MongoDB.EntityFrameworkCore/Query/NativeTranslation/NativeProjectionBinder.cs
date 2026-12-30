@@ -348,7 +348,7 @@ internal static class NativeProjectionBinder
                 ? arrayPath
                 : OwnedReferencePathOrProvisionalAlias(_selector.Body);
 
-            if (!TryBindAsBareProjection(_selector.Body, provisionalAlias, allowWholeRootEntityLeafForThis: false))
+            if (!TryBindAsBareProjection(_selector.Body, provisionalAlias, allowWholeRootEntityLeafForThis: false, isRow: true))
             {
                 // A row-independent body the $literal path can't render (`x => new { }`, or a captured value EF folded the whole body into): the shaper evaluates it, only the sentinel is projected.
                 if (IsRowIndependentLeaf(_selector.Body, _selector.Parameters[0]))
@@ -384,7 +384,7 @@ internal static class NativeProjectionBinder
         }
 
         // Shared by the bare-body and single-argument ctor-only arms; stages onto this session. Tier 1 (document path) before tier 2 (synthetic `_v`) so the late-fallback strip works.
-        private bool TryBindAsBareProjection(Expression bareLikeExpr, string provisionalAlias, bool allowWholeRootEntityLeafForThis)
+        private bool TryBindAsBareProjection(Expression bareLikeExpr, string provisionalAlias, bool allowWholeRootEntityLeafForThis, bool isRow = false)
         {
             var peeled = NativeCaseMapping.PeelCaseMapping(bareLikeExpr, includeDateTimeToString: true);
             _hasCaseMappingLeaf |= !ReferenceEquals(peeled, bareLikeExpr);
@@ -427,7 +427,7 @@ internal static class NativeProjectionBinder
             }
 
             // Nothing is _staged before the single bare leaf, so the alias is always fresh.
-            if (!TryStageLeaf(derivedAlias, bareLeaf, bareLikeExpr, bareThrowsOnNull, bareIsArrayLeaf, bareIsOwnedNavEntityLeaf))
+            if (!TryStageLeaf(derivedAlias, bareLeaf, bareLikeExpr, bareThrowsOnNull, bareIsArrayLeaf, bareIsOwnedNavEntityLeaf, isRow: isRow))
             {
                 return false;
             }
@@ -480,7 +480,7 @@ internal static class NativeProjectionBinder
         // Claims the alias (false on a case-insensitive collision) and stages one leaf, keeping _leafIsArray/_leafIsOwnedNavEntity index-aligned with _projections and folding it into the has*Leaf flags.
         private bool TryStageLeaf(
             string alias, MongoExpression leaf, Expression value, bool throwsOnNull,
-            bool isArrayLeaf = false, bool isOwnedNavEntityLeaf = false, string? rowPath = null)
+            bool isArrayLeaf = false, bool isOwnedNavEntityLeaf = false, string? rowPath = null, bool isRow = false)
         {
             if (!_seenAliases.Add(alias))
             {
@@ -504,7 +504,7 @@ internal static class NativeProjectionBinder
                            && _leafIsOwnedNavEntity[sharedIndex]);
             }
 
-            _projections.Add(new MongoProjection(alias, leaf, value, throwsOnNull, RowPath: rowPath));
+            _projections.Add(new MongoProjection(alias, leaf, value, throwsOnNull, RowPath: rowPath, IsRow: isRow));
             if (isArrayLeaf)
             {
                 NoteOwnedArrayUse(leaf, value);
