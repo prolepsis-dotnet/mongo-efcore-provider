@@ -34,6 +34,10 @@ internal static partial class MongoAggregationExpressionRenderer
             case MongoArrayOperation.Path or MongoArrayOperation.ItemMember:
                 return IfNull(RenderStoredArray(array, placeholders, elementVariable), new BsonArray());
 
+            // $split of a null or missing text is null.
+            case MongoArrayOperation.Split:
+                return IfNull(RenderSplit(array, placeholders, elementVariable), new BsonArray());
+
             case MongoArrayOperation.Distinct or MongoArrayOperation.Union or MongoArrayOperation.Intersect or MongoArrayOperation.Except
                 when TryRenderSetOperatorByInstant(array, placeholders, elementVariable) is { } byInstant:
                 return byInstant;
@@ -132,6 +136,25 @@ internal static partial class MongoAggregationExpressionRenderer
         }
     }
 
+    private static BsonValue RenderSplit(MongoArrayExpression split, PlaceholderTable placeholders, string? elementVariable)
+        => new BsonDocument("$split", new BsonArray
+        {
+            RenderOperand(split.Argument!, placeholders, elementVariable), RenderBranch(split.Separator!, placeholders, elementVariable)
+        });
+
+    private static BsonValue RenderArrayAggregate(MongoArrayAggregateExpression aggregate, PlaceholderTable placeholders, string? elementVariable)
+    {
+        var rendered = new BsonDocument(aggregate.OperatorName, RenderSoleOperand(aggregate.Array, placeholders, elementVariable));
+        return aggregate.CountedText is { } text && (MayBeNull(text) || MayReadMissing(text))
+            ? new BsonDocument("$cond", new BsonDocument
+            {
+                { "if", new BsonDocument("$gt", new BsonArray { RenderOperand(text, placeholders, elementVariable), BsonNull.Value }) },
+                { "then", rendered },
+                { "else", BsonNull.Value }
+            })
+            : rendered;
+    }
+
     // The operand of an operator with one: the server reads a literal array there as the list of operands.
     private static BsonValue RenderSoleOperand(MongoArrayExpression array, PlaceholderTable placeholders, string? elementVariable)
         => RenderArray(array, placeholders, elementVariable) is var rendered && rendered is BsonArray ? new BsonArray { rendered } : rendered;
@@ -227,9 +250,12 @@ internal static partial class MongoAggregationExpressionRenderer
     // per row or per execution is tested first.
     private static BsonValue RenderItemOrMissing(MongoArrayItemExpression item, PlaceholderTable placeholders, string? elementVariable)
     {
-        var array = item.Array.Operation is MongoArrayOperation.Path or MongoArrayOperation.ItemMember
-            ? RenderStoredArray(item.Array, placeholders, elementVariable)
-            : RenderArray(item.Array, placeholders, elementVariable);
+        var array = item.Array.Operation switch
+        {
+            MongoArrayOperation.Path or MongoArrayOperation.ItemMember => RenderStoredArray(item.Array, placeholders, elementVariable),
+            MongoArrayOperation.Split => RenderSplit(item.Array, placeholders, elementVariable),
+            _ => RenderArray(item.Array, placeholders, elementVariable)
+        };
 
         BsonValue rendered;
         if (item.Index is null or MongoConstantExpression { Value: int })
@@ -282,7 +308,8 @@ internal static partial class MongoAggregationExpressionRenderer
            && (array.Source is null || CanRenderArray(array.Source))
            && (array.Second is null || CanRenderArray(array.Second))
            && (array.Items is null || array.Items.All(CanRender))
-           && (array.Argument is null || CanRender(array.Argument));
+           && (array.Argument is null || CanRender(array.Argument))
+           && (array.Separator is null || CanRender(array.Separator));
 
     private static bool CanRenderArrayAny(MongoArrayAnyExpression any)
         => CanRenderArray(any.Array)

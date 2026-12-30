@@ -1356,7 +1356,7 @@ internal static class NativeProjectionBinder
         bool allowWholeRootEntityLeaf = false)
     {
         // The client computes these, as .NET does.
-        if (MongoExpressionTranslator.BelongsOnClientInSelect(leafExpression))
+        if (MongoExpressionTranslator.BelongsOnClientInSelect(mongoQ, leafExpression))
         {
             result = null;
             isArrayLeaf = false;

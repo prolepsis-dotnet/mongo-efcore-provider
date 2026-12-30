@@ -528,7 +528,7 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
                 .ToList().OrderBy(r => r.Name).Select(r => r.X).ToArray());
     }
 
-    // String-method leaf (Split) has no native translation: the client evaluates it.
+    // The server would answer null for a part that isn't there, where .NET throws, so the client evaluates a Split.
 
     [Fact]
     public void String_method_call_projection_is_evaluated_on_the_client()
