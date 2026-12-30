@@ -306,6 +306,12 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                             return Expression.Convert(storedRead, projectionBindingExpression.Type);
                         }
 
+                        // `(long)g.Key` of a converted key: the group passes on what is stored.
+                        if (TryCreateGroupValueRead(projection.Alias, projectionBindingExpression.Type, out var groupValueRead))
+                        {
+                            return groupValueRead;
+                        }
+
                         return TryCreateRequiredScalarCastRead(castLeaf, projection.Alias, projectionBindingExpression.Type, out var castRead)
                             ? castRead
                             : CreateAliasRead(projection.Alias, projectionBindingExpression.Type);
@@ -1183,7 +1189,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             MongoDocumentConstructionExpression nested => BuildDocumentConstructionExpression(nested, [..path, memberName]),
             MongoElementRefExpression { ValueProperty: { } property } element when !StoredSerialization.HasDefaultKeySerialization(property)
                 => BsonBinding.CreateGetPropertyValueAtPath(
-                    _elementDocument ?? DocParameter, [..path, memberName], property, memberType,
+                    _elementDocument ?? DocParameter, [..path, memberName], property, PropertyReadType(property, memberType),
                     _elementDocument is null
                     && (ReadsNullOfAnOperand(string.Join(".", [..path, memberName]), memberType) || NativeGroupByBinder.MayLackKeyPart(_queryExpression.Select, element.Path))),
             _ => ReadDocumentConstructionMemberGeneric(construction, path, memberName, value.Type)
@@ -1483,7 +1489,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             {
                 // A group has null for the rows without the document that the property is in, also if the property is required there.
                 read = BsonBinding.CreateGetScalarProjectionValueExpression(
-                        DocParameter, alias, property, type,
+                        DocParameter, alias, property, PropertyReadType(property, type),
                         type.IsNullableType() || ReadsNullOfAnOperand(alias, type) || NativeGroupByBinder.MayLackKeyPart(_queryExpression.Select, value.Path))
                     .ConvertIfRequired(type);
                 return true;
@@ -1491,6 +1497,15 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         }
 
         return false;
+    }
+
+    // The type to read a property's value as before it is cast to `type`: its serializer only makes the property's own type.
+    private static Type PropertyReadType(IProperty property, Type type)
+    {
+        var propertyType = property.ClrType.UnwrapNullableType();
+        return type.UnwrapNullableType() == propertyType || !type.IsValueType || !propertyType.IsValueType ? type
+            : type.IsNullableType() ? propertyType.MakeNullable()
+            : propertyType;
     }
 
     // The document whose members a construction reads: the row's, or that of an element of a list.

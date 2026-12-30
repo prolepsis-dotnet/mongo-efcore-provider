@@ -399,6 +399,14 @@ internal static partial class NativeGroupByBinder
                 case MemberInitExpression { NewExpression: var construction, Bindings: var bindings }
                     when !construction.ReferencesParameter(scope.GroupingParameter):
                     return bindings.All(b => b is MemberAssignment assignment && TryStage(assignment.Expression));
+
+                // The shaper casts, in the branch that is taken.
+                case UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Operand: var number } when IsTruncated(node):
+                    return TryStage(number);
+
+                // It throws for a null, and only in that branch.
+                case MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: { } nullable } when Nullable.GetUnderlyingType(nullable.Type) is not null:
+                    return TryStage(nullable);
             }
 
             var alias = nextClientRead();
@@ -430,6 +438,28 @@ internal static partial class NativeGroupByBinder
         result = null;
         throwsOnNull = false;
         value = GroupNullableValueRewriter.Rewrite(value);
+
+        // The reader would be asked for an int where a double is. It can still make one of a whole or converted number that the server can't convert,
+        // but doesn't know of a cast before the last: `(double)(int)g.Key`.
+        if (IsTruncated(value))
+        {
+            var type = NativeSlotPopulator.UnwrapBoxingToObjectType(value);
+            // Boxed, it would be read as the number that the server makes.
+            if (value.Type == typeof(object) && MongoConvertExpression.ToOperatorFor(type) is null)
+                return false;
+
+            if (TryTranslateGroupComputation(mongoQ, AsServerNumber(value), scope, accumulators, nextOutputField, out result, out throwsOnNull))
+            {
+                // A construction reads its member as this type before it casts, and so sees the null.
+                if (result is MongoConvertExpression number && (type.IsNullableType() || ReadsValueOfNullable(value)))
+                    result = new MongoConvertExpression(number.Operand, number.Type.MakeNullable());
+
+                return true;
+            }
+
+            if (!IsWholeNumber(type))
+                return false;
+        }
 
         if (TryResolveKeyAccess(MongoExpressionTranslator.Unwrap(value), scope, out var keyPath, out var keySource))
         {
