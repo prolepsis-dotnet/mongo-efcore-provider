@@ -723,7 +723,7 @@ internal static partial class NativeGroupByBinder
         flattenRead = new MongoElementRefExpression(
             outputField, call.Method.ReturnType,
             valueProperty: op is "$min" or "$max" ? ValuePropertyOf(operand, call.Method.ReturnType) : null,
-            throwsOnNull: readsStrictly);
+            throwsOnNull: readsStrictly, computedTime: MongoDatePartExpression.ComputedTimeOf(operand));
         return true;
     }
 
@@ -1184,7 +1184,7 @@ internal static partial class NativeGroupByBinder
         flattenRead = new MongoElementRefExpression(
             outputField, call.Method.ReturnType,
             valueProperty: reduceOp is "$min" or "$max" ? ValuePropertyOf(operand, call.Method.ReturnType) : null,
-            throwsOnNull: readsStrictly);
+            throwsOnNull: readsStrictly, computedTime: MongoDatePartExpression.ComputedTimeOf(operand));
         return true;
     }
 
@@ -1256,7 +1256,7 @@ internal static partial class NativeGroupByBinder
         flattenRead = new MongoElementRefExpression(
             outputField, call.Method.ReturnType,
             valueProperty: op is "$min" or "$max" ? ValuePropertyOf(operand, call.Method.ReturnType) : null,
-            throwsOnNull: readsStrictly);
+            throwsOnNull: readsStrictly, computedTime: MongoDatePartExpression.ComputedTimeOf(operand));
         return true;
     }
 

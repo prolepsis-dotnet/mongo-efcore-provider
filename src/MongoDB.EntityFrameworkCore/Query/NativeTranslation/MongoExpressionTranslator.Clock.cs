@@ -108,7 +108,17 @@ internal sealed partial class MongoExpressionTranslator
 
     // The instant a DateTime or DateTimeOffset computed from the clock stands for.
     private MongoExpression? TranslateClockInstant(Expression node)
-        => TranslateClockValue(node) is { } clock ? ToInstant(clock) : null;
+        => TranslateClockValue(node) switch
+        {
+            null => null,
+            // What it shows counts beside a clock time (MongoClockTimes). DateTime.Now.ToUniversalTime() shows the time in UTC.
+            { Kind: ClockKind.Local, Time: MongoTimeZoneExpression { Operation: MongoTimeZoneOperation.ToClockTime, Operand: MongoClockExpression } now }
+                => new MongoClockExpression { ShownIn = now.TimeZone },
+            { Kind: ClockKind.Local } local => ClientTimeZone.GetServerName(TimeZoneInfo.Local) is { } timeZone
+                ? new MongoTimeZoneExpression(local.Time, MongoTimeZoneOperation.ToInstant, timeZone) { IsLocalTime = true }
+                : null,
+            { } clock => ToInstant(clock)
+        };
 
     private static MongoExpression? ToInstant(ClockValue clock)
         => clock switch

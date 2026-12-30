@@ -1127,7 +1127,7 @@ internal static partial class NativeGroupByBinder
         }
         else if (MongoExpressionTranslator.IsComputedElement(value, body.Type))
         {
-            element = MongoExpressionTranslator.ForComputed(body.Type);
+            element = MongoExpressionTranslator.ForComputed(body.Type, value);
         }
         else
         {
@@ -1183,7 +1183,8 @@ internal static partial class NativeGroupByBinder
             return false;
 
         accumulator = new MongoGroupAccumulator(outputField, "$first", value);
-        flattenRead = new MongoElementRefExpression(outputField, call.Type, valueProperty: element.Property);
+        flattenRead = new MongoElementRefExpression(
+            outputField, call.Type, valueProperty: element.Property, computedTime: MongoDatePartExpression.ComputedTimeOf(value));
         return true;
     }
 
