@@ -281,11 +281,11 @@ public class NativeTextTranslationTests(TemporaryDatabaseFixture database) : ICl
         Assert.Equal(1, db.Entities.Where(i => i.Ratio.ToString() == "0.5").ExecuteDelete());
     }
 
-    // The server has no .NET format strings.
+    // The server has no .NET format strings, and doesn't write a nullable number that isn't a whole one.
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Update_refuses_a_format(MongoQueryProvider mode)
+    public void Update_refuses_a_format_and_a_nullable(MongoQueryProvider mode)
     {
         using var db = Seed(out var raw, mode);
 
@@ -295,7 +295,8 @@ public class NativeTextTranslationTests(TemporaryDatabaseFixture database) : ICl
             q => q.ExecuteUpdate(s => s.SetProperty(i => i.Out, i => i.Total.ToString("F2"))),
             q => q.ExecuteUpdate(s => s.SetProperty(i => i.Out, i => i.Price.ToString("F2"))),
             q => q.ExecuteUpdate(s => s.SetProperty(i => i.Out, i => i.Number.ToString("D5"))),
-            q => q.ExecuteUpdate(s => s.SetProperty(i => i.Out, i => i.Key.ToString("N")))
+            q => q.ExecuteUpdate(s => s.SetProperty(i => i.Out, i => i.Key.ToString("N"))),
+            q => q.ExecuteUpdate(s => s.SetProperty(i => i.Out, i => i.MaybeRatio.ToString()))
         ];
 
         foreach (var update in updates)

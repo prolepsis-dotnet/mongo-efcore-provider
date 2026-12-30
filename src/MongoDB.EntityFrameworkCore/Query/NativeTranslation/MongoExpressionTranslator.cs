@@ -2797,6 +2797,28 @@ internal sealed partial class MongoExpressionTranslator
         if (operand is BinaryExpression { NodeType: ExpressionType.Add } nestedAdd && nestedAdd.Type == typeof(string))
             return TranslateStringConcat(nestedAdd, allowNumericWidening);
 
+        // `x.Flag ? (object)(int)x.Level : x.Name`: each branch has a type of its own, which only the expression says. The translated cast is the bare
+        // field, whose type is still the enum.
+        if (operand.Type == typeof(object))
+        {
+            if (operand is ConditionalExpression conditional)
+            {
+                return TryTranslate(conditional.Test, out var test)
+                       && TranslateConcatOperand(conditional.IfTrue, allowNumericWidening) is { } ifTrue
+                       && TranslateConcatOperand(conditional.IfFalse, allowNumericWidening) is { } ifFalse
+                    ? new MongoConditionalExpression(test, ifTrue, ifFalse)
+                    : null;
+            }
+
+            if (operand is BinaryExpression { NodeType: ExpressionType.Coalesce, Conversion: null } coalesce)
+            {
+                return TranslateConcatOperand(coalesce.Left, allowNumericWidening) is { } left
+                       && TranslateConcatOperand(coalesce.Right, allowNumericWidening) is { } right
+                    ? new MongoCoalesceExpression(left, right)
+                    : null;
+            }
+        }
+
         var value = TranslateOperand(operand, allowNumericWidening);
         if (value is null)
             return null;

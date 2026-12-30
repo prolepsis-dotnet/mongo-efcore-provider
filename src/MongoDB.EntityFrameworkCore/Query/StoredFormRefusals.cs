@@ -527,7 +527,7 @@ internal sealed class StoredFormRefusals(IModel model, bool readStoredForm)
     }
 
     /// <summary>
-    /// Throws for <c>ToString()</c> or a concatenation of a <see cref="bool"/>, an enum or a stored <see cref="char"/>: the driver writes the stored
+    /// Throws for <c>ToString()</c> or a concatenation of a <see cref="bool"/>, an enum or a <see cref="char"/>: the driver writes the stored
     /// form (<c>true</c>, <c>1</c>, <c>120</c>), which .NET doesn't (#298). The native translator writes .NET's text or declines.
     /// </summary>
     internal void ThrowIfServerTextDiffers(Expression node)
@@ -545,15 +545,15 @@ internal sealed class StoredFormRefusals(IModel model, bool readStoredForm)
         {
             var type = value.Type.UnwrapNullableType();
 
-            // The native translator writes these, so they aren't why it declined.
-            if (_explainsNativeRefusal && MongoValueTextExpression.CanWrite(type))
+            // The native translator writes these, or has .NET write them, so they aren't why it declined.
+            if (_explainsNativeRefusal && (MongoValueTextExpression.CanWrite(type) || !BulkTextFormRefusal.ReadsRow(value)))
             {
                 continue;
             }
 
             if (type == typeof(bool)
                 || type.IsEnum && !IsStoredAsToStringRead(value)
-                || type == typeof(char) && TryFindDirectProperties(value) is { Count: > 0 })
+                || type == typeof(char))
             {
                 throw new NotSupportedException(QueryLimitations.ServerTextDiffers(type));
             }

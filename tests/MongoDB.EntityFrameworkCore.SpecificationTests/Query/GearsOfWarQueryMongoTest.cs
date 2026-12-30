@@ -131,8 +131,9 @@ Missions.{ "$match" : { "Difficulty" : { "$regularExpression" : { "pattern" : "M
 #if EF9 || (EF10 || EF11)
     public override async Task ToString_nullable_enum_contains(bool async)
     {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.TranslationFailedAsync(() => base.ToString_nullable_enum_contains(async));
+        await base.ToString_nullable_enum_contains(async);
+
+        AssertMql();
     }
 #endif
 

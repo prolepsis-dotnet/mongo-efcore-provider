@@ -777,7 +777,7 @@ internal sealed partial class MongoExpressionTranslator
     }
 
     /// <summary>
-    /// The text of a value of <paramref name="type"/>, null for a null. <c>$toString</c> writes the stored form, which is another text than .NET's for a
+    /// The text of a value of <paramref name="type"/>, the type that it has in the query, null for a null. <c>$toString</c> writes the stored form, which is another text than .NET's for a
     /// <see cref="bool"/>, an enum and a <see cref="char"/> (#298). The format of a number or a date is the server's own, which is accepted.
     /// </summary>
     /// <returns>
@@ -786,15 +786,11 @@ internal sealed partial class MongoExpressionTranslator
     /// </returns>
     private static MongoExpression? TextOf(MongoExpression value, Type type)
     {
-        // `x.Flag ? (object)x.Level : x.Name`: each branch has a type of its own.
-        if (type == typeof(object) && value is not (MongoConditionalExpression or MongoCoalesceExpression))
-            type = value.Type;
+        if (type == typeof(object) && value is MongoConstantExpression { Value: { } boxed })
+            type = boxed.GetType();
 
         type = type.UnwrapNullableType();
-        if (type == typeof(string))
-            return value;
-
-        if (type != typeof(object) && type != typeof(bool) && type != typeof(char) && !type.IsEnum)
+        if (type != typeof(bool) && type != typeof(char) && !type.IsEnum)
             return new MongoConvertExpression(value, typeof(string));
 
         switch (value)
@@ -818,9 +814,6 @@ internal sealed partial class MongoExpressionTranslator
                     ? new MongoCoalesceExpression(left, right)
                     : null;
         }
-
-        if (type == typeof(object))
-            return new MongoConvertExpression(value, typeof(string));
 
         if (type == typeof(char))
             return IsCharAsString(value) ? value : null;
@@ -1207,7 +1200,7 @@ internal sealed partial class MongoExpressionTranslator
 
     /// <summary>
     /// Whether a final <c>Select</c> should compute this on the client, where the server would not answer as .NET does: <c>ToString()</c>
-    /// of a number that isn't a whole one, of a character, of an enum with flags, or of a Guid (the server's own format; a Guid only from MongoDB 8.0), and a test of a string's
+    /// of a number that isn't a whole one, or of a Guid (the server's own format; a Guid only from MongoDB 8.0), and a test of a string's
     /// first character (no match for an empty string, which .NET throws on). A filter, a sort or a bulk write has to use the server's.
     /// </summary>
     /// <param name="expression">The value.</param>
@@ -1227,7 +1220,8 @@ internal sealed partial class MongoExpressionTranslator
 
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
-            Found |= TryMatchServerTextToString(node, out var receiver) && !IsIntegerType(receiver.Type) && !MongoValueTextExpression.CanWrite(receiver.Type)
+            Found |= TryMatchServerTextToString(node, out var receiver) && !IsIntegerType(receiver.Type) && !receiver.Type.UnwrapNullableType().IsEnum
+                     && receiver.Type.UnwrapNullableType() != typeof(bool)
                      || orConcatenatesOtherText
                      && node.Method.DeclaringType == typeof(string)
                      && node.Method.Name == nameof(string.Concat)
@@ -1257,8 +1251,9 @@ internal sealed partial class MongoExpressionTranslator
             => node;
     }
 
-    // Numbers, Guids, bools, enums and characters (see TextOf). A server's format for a number is its own (`1e+16`, and a float as the double it is stored
-    // as), which is accepted. Not dates: ToString() depends on the culture. A Guid needs MongoDB 8.0; an older server rejects it.
+    // Numbers, Guids, bools and enums (see TextOf). A server's format for a number is its own (`1e+16`, and a float as the double it is stored
+    // as), which is accepted, but not beside .NET's for the same type: a final Select has the client write it, and that takes no nullable one.
+    // Not dates, whose text depends on the culture, nor a char, which has none on the server. A Guid needs MongoDB 8.0; an older server rejects it.
     private static bool TryMatchServerTextToString(Expression node, [NotNullWhen(true)] out Expression? receiver)
     {
         receiver = null;
@@ -1269,7 +1264,8 @@ internal sealed partial class MongoExpressionTranslator
         // SaveChanges, not wrapped), so $toString never sees a wrapped negative (NativeComputedReceiverRegexTests).
         // A non-default serialization declines at the call site (AllFieldsDefaultSerialized).
         var type = obj.Type.UnwrapNullableType();
-        if (!(IsNumericType(type) || type == typeof(Guid) || type == typeof(bool) || type == typeof(char) || type.IsEnum))
+        if (!(IsIntegerType(type) || type == typeof(bool) || type.IsEnum
+              || !obj.Type.IsNullableValueType() && (IsNumericType(type) || type == typeof(Guid))))
             return false;
 
         receiver = obj;
