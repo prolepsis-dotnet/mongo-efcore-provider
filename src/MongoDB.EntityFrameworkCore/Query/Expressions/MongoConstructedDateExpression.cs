@@ -96,7 +96,7 @@ internal sealed class MongoConstructedDateExpression : MongoExpression
         {
             // An object holds one, but the server would compare or combine it as a whole.
             MongoDocumentConstructionExpression => false,
-            _ when !node.Children.Any(Holds) => false,
+            _ when !node.Children.Any(Holds) => MongoClockTimes.IsMisreadBy(node),
             MongoDateAddExpression or MongoDatePartExpression => false,
             MongoConditionalExpression conditional => !IsOneOrNull(conditional.IfTrue) || !IsOneOrNull(conditional.IfFalse),
             MongoCoalesceExpression coalesce => !IsOneOrNull(coalesce.Left) || !IsOneOrNull(coalesce.Right),

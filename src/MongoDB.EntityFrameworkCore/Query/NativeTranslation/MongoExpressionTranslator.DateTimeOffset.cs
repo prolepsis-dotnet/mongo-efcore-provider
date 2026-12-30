@@ -25,6 +25,7 @@ using MongoDB.EntityFrameworkCore.Extensions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
+using MongoDB.EntityFrameworkCore.Serializers;
 
 namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
@@ -327,6 +328,24 @@ internal sealed partial class MongoExpressionTranslator
         return true;
     }
 
+    // Beside a clock time (`x.At.DateTime`), every value known before the query runs is sent as the clock time that it shows, not as an instant.
+    private static void SendClockTimesAlike(Expression left, ref MongoExpression leftOperand, Expression right, ref MongoExpression rightOperand)
+    {
+        if (MongoDatePartExpression.IsClockTime(leftOperand) == MongoDatePartExpression.IsClockTime(rightOperand))
+            return;
+
+        leftOperand = AsClockTimeValue(left, leftOperand);
+        rightOperand = AsClockTimeValue(right, rightOperand);
+    }
+
+    [return: NotNullIfNotNull(nameof(translated))]
+    private static MongoExpression? AsClockTimeValue(Expression value, MongoExpression? translated)
+        => translated is not MongoConstantExpression { Value: null }
+           && value.Type.UnwrapNullableType() == typeof(DateTime)
+           && RuntimeClock.IsClosed(value)
+            ? DateTimeOffsetBound(value, DateTimeOffsetBoundKind.ClockTime)
+            : translated is null ? null : MongoClockTimes.AsClockTime(translated) ?? translated;
+
     // A MongoComputedTime.ConstructedDate of an earlier stage, or one computed from it: `g.Key.AddMonths(1)`, `g.Key.Date`.
     private MongoExpression? TryTranslateConstructedDate(Expression node)
     {
@@ -442,6 +461,18 @@ internal sealed partial class MongoExpressionTranslator
             result = new MongoComputedInExpression(
                 clockTicks,
                 DateTimeOffsetBound(collection, DateTimeOffsetBoundKind.ClockTicksList, rawElementType: typeof(long?)),
+                negated: false);
+            return true;
+        }
+
+        if (item.Type.UnwrapNullableType() == typeof(DateTime)
+            && RuntimeClock.IsClosed(collection)
+            && TranslateOperand(UnwrapNullableRelabel(item)) is { } clockTime
+            && MongoDatePartExpression.IsClockTime(clockTime))
+        {
+            result = new MongoComputedInExpression(
+                clockTime,
+                DateTimeOffsetBound(collection, DateTimeOffsetBoundKind.ClockTimeList, rawElementType: typeof(DateTime?)),
                 negated: false);
             return true;
         }

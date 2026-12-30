@@ -382,7 +382,18 @@ internal sealed partial class MongoExpressionTranslator
     /// <c>list.Contains(item)</c> for a list that holds values of the row (<c>new[] { 1, x.Rank }.Contains(x.Level)</c>), or a computed item.
     /// </summary>
     private MongoExpression? TranslateListContains(Expression collection, Expression item)
-        => IsList(collection) && TryTranslateArray(collection, out var array) ? TranslateArrayContains(array, item) : null;
+    {
+        if (!IsList(collection))
+            return null;
+
+        // new[] { DateTime.Today }.Contains(x.At.DateTime): the list has clock times too.
+        var element = item.Type.UnwrapNullableType() == typeof(DateTime)
+                      && TranslateOperand(item) is { } needle && MongoDatePartExpression.IsClockTime(needle)
+                      && collection.Type.TryGetEnumerableElementType() is { } elementType
+            ? ForComputed(elementType, needle)
+            : null;
+        return TryTranslateArray(collection, out var array, element) ? TranslateArrayContains(array, item) : null;
+    }
 
     private MongoExpression? TranslateArrayContains(MongoArrayExpression array, Expression item)
     {
@@ -422,6 +433,9 @@ internal sealed partial class MongoExpressionTranslator
             {
                 return null;
             }
+
+            if (array.Element.IsClockTime)
+                value = MongoClockTimes.AsClockTime(value);
         }
 
         if (value is null)
@@ -710,27 +724,30 @@ internal sealed partial class MongoExpressionTranslator
                 if (TranslateListItem(call.Arguments[1], source.Element) is not { } added)
                     return null;
 
-                var addedArray = MongoArrayExpression.ForItems([added], source.Element);
-                return call.Method.Name == nameof(Enumerable.Append)
-                    ? source.Combine(MongoArrayOperation.Concat, addedArray)
-                    : addedArray.Combine(MongoArrayOperation.Concat, source);
+                var addedArray = MongoArrayExpression.ForItems(
+                    [added], !source.Element.IsClockTime && MongoDatePartExpression.IsClockTime(added) ? ForComputed(source.Element.ClrType, added) : source.Element);
+                return WithClockTimes(
+                    call.Method.Name == nameof(Enumerable.Append)
+                        ? source.Combine(MongoArrayOperation.Concat, addedArray)
+                        : addedArray.Combine(MongoArrayOperation.Concat, source));
 
             case nameof(Enumerable.Concat) when call.Arguments.Count == 2:
                 return TranslateOtherArray(call.Arguments[1], source.Element) is { } appended
-                    ? source.Combine(MongoArrayOperation.Concat, appended)
+                    ? WithClockTimes(source.Combine(MongoArrayOperation.Concat, appended))
                     : null;
 
             case nameof(Enumerable.Union) or nameof(Enumerable.Intersect) or nameof(Enumerable.Except)
                 when call.Arguments.Count == 2:
                 return TranslateOtherArray(call.Arguments[1], source.Element) is { } second
-                    ? source.Combine(
-                        call.Method.Name switch
-                        {
-                            nameof(Enumerable.Union) => MongoArrayOperation.Union,
-                            nameof(Enumerable.Intersect) => MongoArrayOperation.Intersect,
-                            _ => MongoArrayOperation.Except
-                        },
-                        second)
+                    ? WithClockTimes(
+                        source.Combine(
+                            call.Method.Name switch
+                            {
+                                nameof(Enumerable.Union) => MongoArrayOperation.Union,
+                                nameof(Enumerable.Intersect) => MongoArrayOperation.Intersect,
+                                _ => MongoArrayOperation.Except
+                            },
+                            second))
                     : null;
 
             case nameof(Enumerable.OrderBy) or nameof(Enumerable.OrderByDescending) or nameof(Enumerable.Order) or nameof(Enumerable.OrderDescending):
@@ -773,6 +790,21 @@ internal sealed partial class MongoExpressionTranslator
                 return null;
         }
     }
+
+    // An array with clock times and stored dates: g.Select(x => x.At.DateTime).Concat(g.Select(x => x.When)).
+    private static MongoArrayExpression WithClockTimes(MongoArrayExpression combined)
+        => combined is { Source: { } source, Second: { } second }
+           && source.Element.IsClockTime != second.Element.IsClockTime
+           && combined.Element.ClrType.UnwrapNullableType() == typeof(DateTime)
+           && source.Element.IsDefaultSerialized && second.Element.IsDefaultSerialized
+            ? combined.WithElement(
+                combined.Element with
+                {
+                    Property = null,
+                    Serializer = ClockTimeSerializer.For(combined.Element.ClrType, DateTimeKind.Utc),
+                    ComputedTime = MongoComputedTime.ClockTimeOrStoredDate
+                })
+            : combined;
 
     // The item of DefaultIfEmpty(item), or of DefaultIfEmpty(): the default value of the elements' type.
     private MongoExpression? TranslateDefaultItem(MethodCallExpression call, MongoArrayElementInfo element)
@@ -914,6 +946,13 @@ internal sealed partial class MongoExpressionTranslator
                 if (TranslateListItem(expression, element) is not { } item)
                     return null;
 
+                // new[] { time, x.At.DateTime }: the values are sent as clock times too.
+                if (!element.IsClockTime && MongoDatePartExpression.IsClockTime(item))
+                    return TranslateList(node, ForComputed(element.ClrType, item));
+
+                if (element.ComputedTime == MongoComputedTime.ClockTime && MongoClockTimes.MayBeStoredDate(item))
+                    return TranslateList(node, element with { ComputedTime = MongoComputedTime.ClockTimeOrStoredDate, Serializer = ClockTimeSerializer.For(element.ClrType, DateTimeKind.Utc) });
+
                 items.Add(item);
             }
         }
@@ -946,7 +985,7 @@ internal sealed partial class MongoExpressionTranslator
                && AllFieldsDefaultSerialized(computed)
                && !IsCharAsString(computed)
                && !NativeDateTimeKindReadBack.ReferencesKindSensitiveProperty(computed)
-            ? computed
+            ? element.IsClockTime ? MongoClockTimes.AsClockTime(computed) : computed
             : null;
     }
 
@@ -1116,14 +1155,14 @@ internal sealed partial class MongoExpressionTranslator
 
             // Computed, so it is read as its type's default BSON. A date computed from a Local-kind property would need that property.
             case var computed when IsComputedElement(computed, body.Type):
-                return (computed, ForComputed(body.Type));
+                return (computed, ForComputed(body.Type, computed));
 
             default:
                 return null;
         }
     }
 
-    /// <summary>Whether a value computed for an element is its type's default BSON, which <see cref="ForComputed"/> reads.</summary>
+    /// <summary>Whether a value computed for an element is its type's default BSON, which <see cref="ForComputed(Type, MongoExpression)"/> reads.</summary>
     internal static bool IsComputedElement(MongoExpression computed, Type type)
         => AllFieldsDefaultSerialized(computed)
            && !IsCharAsString(computed)
@@ -1238,12 +1277,17 @@ internal sealed partial class MongoExpressionTranslator
         if (NativeQueryParameter.TryGetQueryParameterName(value, out var name))
         {
             return new MongoParameterExpression(
-                name, forSerialization: null, valueType: value.Type, explicitSerializer: element.Serializer);
+                name, forSerialization: null, valueType: value.Type, explicitSerializer: element.Serializer)
+            {
+                IsClockTime = element.IsClockTime
+            };
         }
 
         // A clock is an instant, as a stored DateTime is.
         if (RuntimeClock.ContainsClock(value))
-            return element.IsDefaultSerialized ? TranslateClock(value) : null;
+        {
+            return element.IsDefaultSerialized && TranslateClock(value) is { } clock ? element.IsClockTime ? MongoClockTimes.AsClockTime(clock) : clock : null;
+        }
 
         if (!TryEvaluateClosedValue(value, out var constant))
             return null;
@@ -1275,6 +1319,24 @@ internal sealed partial class MongoExpressionTranslator
 
     internal static MongoArrayElementInfo ForComputed(Type type)
         => new(type, BsonSerializerFactory.CreateTypeSerializer(type), Property: null, StructuralType: null, IsDefaultSerialized: true);
+
+    internal static MongoArrayElementInfo ForComputed(Type type, MongoExpression value)
+    {
+        if (type.UnwrapNullableType() != typeof(DateTime))
+            return ForComputed(type);
+
+        if (!MongoDatePartExpression.IsClockTime(value))
+        {
+            return ReferenceEquals(MongoClockTimes.AsClockTime(value), value) ? ForComputed(type) : ForComputed(type) with { ComputedTime = MongoComputedTime.Unknown };
+        }
+
+        return MongoDatePartExpression.ComputedTimeOf(value) == MongoComputedTime.ClockTimeOrStoredDate
+            ? ForComputed(type) with
+            {
+                Serializer = ClockTimeSerializer.For(type, DateTimeKind.Utc), ComputedTime = MongoComputedTime.ClockTimeOrStoredDate
+            }
+            : ForComputed(type) with { Serializer = ClockTimeSerializer.For(type, DateTimeKind.Unspecified), ComputedTime = MongoComputedTime.ClockTime };
+    }
 
     internal static MongoArrayElementInfo ForConstruction(MongoDocumentConstructionExpression construction)
         => new(construction.Type, Serializer: null, Property: null, StructuralType: null, IsDefaultSerialized: false, construction);

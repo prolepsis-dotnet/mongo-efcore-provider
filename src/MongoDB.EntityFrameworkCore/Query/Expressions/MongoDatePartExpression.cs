@@ -56,7 +56,25 @@ internal enum MongoComputedTime
     /// A date constructed from its parts (<see cref="MongoConstructedDateExpression"/>), or computed from one. It has no time zone, so it is read back
     /// with <see cref="DateTimeKind.Unspecified"/>, and a value is compared with it as the clock time that it shows, whatever its kind.
     /// </summary>
-    ConstructedDate
+    ConstructedDate,
+
+    /// <summary>
+    /// The <c>DateTime</c> or <c>Date</c> of a stored <see cref="DateTimeOffset"/> (<see cref="MongoDateTimeOffsetLocalExpression"/>), or a date computed from
+    /// one. A value is compared with it as a <see cref="ConstructedDate"/> is, but it can be used wherever another date can.
+    /// </summary>
+    ClockTime,
+
+    /// <summary>
+    /// A <see cref="ClockTime"/> in some documents and a stored <see cref="DateTime"/> in others (<c>x.When ?? x.At.DateTime</c>). A value is compared with it as with a
+    /// <see cref="ClockTime"/>, because a stored date shows the time in UTC. It is read back as a stored date is: which of the two it was isn't known.
+    /// </summary>
+    ClockTimeOrStoredDate,
+
+    /// <summary>
+    /// The elements of an array that may be values sent as instants (<c>x.Paid ? time : x.When</c>). They are read as stored dates are, but can't stand beside a
+    /// <see cref="ClockTime"/>.
+    /// </summary>
+    Unknown
 }
 
 /// <summary>
@@ -86,10 +104,15 @@ internal sealed class MongoDatePartExpression(MongoExpression operand, MongoDate
         {
             _ when IsTimeOfDay(node) => MongoComputedTime.TimeOfDay,
             MongoConstructedDateExpression => MongoComputedTime.ConstructedDate,
+            MongoDateTimeOffsetLocalExpression => MongoComputedTime.ClockTime,
+            MongoCurrentElementExpression current => current.Element.ComputedTime,
+            MongoArrayItemExpression item => item.Value.ComputedTime,
+            MongoArrayAggregateExpression { ReturnsElement: true } aggregate => aggregate.Array.Element.ComputedTime,
+            MongoArrayReduceExpression { Element: { } reduced } => reduced.ComputedTime,
+            MongoMappedArrayReduceExpression reduce => ComputedTimeOf(reduce.ResultExpression ?? reduce.ElementExpression),
             MongoElementRefExpression element => element.ComputedTime,
-            MongoDateAddExpression moved when ComputedTimeOf(moved.StartDate) == MongoComputedTime.ConstructedDate => MongoComputedTime.ConstructedDate,
-            MongoDatePartExpression { Part: MongoDatePart.Date } date when ComputedTimeOf(date.Operand) == MongoComputedTime.ConstructedDate
-                => MongoComputedTime.ConstructedDate,
+            MongoDateAddExpression moved when IsClockTime(moved.StartDate) => ComputedTimeOf(moved.StartDate),
+            MongoDatePartExpression { Part: MongoDatePart.Date } date when IsClockTime(date.Operand) => ComputedTimeOf(date.Operand),
             // The renderer refuses it where only one of the values is a constructed date (MongoConstructedDateExpression.IsMisreadBy).
             MongoConditionalExpression conditional
                 when ComputedTimeOf(conditional.IfTrue) == MongoComputedTime.ConstructedDate
@@ -97,12 +120,26 @@ internal sealed class MongoDatePartExpression(MongoExpression operand, MongoDate
             MongoCoalesceExpression coalesce
                 when ComputedTimeOf(coalesce.Left) == MongoComputedTime.ConstructedDate
                      || ComputedTimeOf(coalesce.Right) == MongoComputedTime.ConstructedDate => MongoComputedTime.ConstructedDate,
+            MongoConditionalExpression conditional => ClockTimeOf(conditional.IfTrue, conditional.IfFalse),
+            MongoCoalesceExpression coalesce => ClockTimeOf(coalesce.Left, coalesce.Right),
             _ => MongoComputedTime.None
         };
 
     /// <summary>Whether <paramref name="node"/> is a <see cref="MongoComputedTime.ConstructedDate"/>.</summary>
     internal static bool IsConstructedDate(MongoExpression node)
         => ComputedTimeOf(node) == MongoComputedTime.ConstructedDate;
+
+    /// <summary>
+    /// Whether <paramref name="node"/> is a date without a time zone, a <see cref="MongoComputedTime.ConstructedDate"/> included. A value beside it has to be sent as
+    /// the clock time that it shows (<see cref="MongoParameterExpression.IsClockTime"/>), not as an instant.
+    /// </summary>
+    internal static bool IsClockTime(MongoExpression node)
+        => ComputedTimeOf(node) is MongoComputedTime.ConstructedDate or MongoComputedTime.ClockTime or MongoComputedTime.ClockTimeOrStoredDate;
+
+    private static MongoComputedTime ClockTimeOf(MongoExpression left, MongoExpression right)
+        => !IsClockTime(left) && !IsClockTime(right) ? MongoComputedTime.None
+            : MongoClockTimes.MayBeStoredDate(left) || MongoClockTimes.MayBeStoredDate(right) ? MongoComputedTime.ClockTimeOrStoredDate
+            : MongoComputedTime.ClockTime;
 
     /// <inheritdoc />
     public override IEnumerable<MongoExpression> Children

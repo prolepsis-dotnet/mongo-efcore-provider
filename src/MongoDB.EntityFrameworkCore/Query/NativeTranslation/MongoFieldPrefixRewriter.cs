@@ -125,7 +125,7 @@ internal static class MongoFieldPrefixRewriter
             MongoOuterFieldExpression => expr,
             MongoClockOffsetExpression co2 => new MongoClockOffsetExpression(
                 Rewrite(co2.Instant, prefix), co2.OffsetMinutes is null ? null : Rewrite(co2.OffsetMinutes, prefix)),
-            MongoTimeZoneExpression tz => new MongoTimeZoneExpression(Rewrite(tz.Operand, prefix), tz.Operation, tz.TimeZone),
+            MongoTimeZoneExpression tz => new MongoTimeZoneExpression(Rewrite(tz.Operand, prefix), tz.Operation, tz.TimeZone) { IsLocalTime = tz.IsLocalTime },
             MongoConcatExpression concat => new MongoConcatExpression(
                 concat.Operands.Select(o => Rewrite(o, prefix)).ToList()),
             MongoConstantExpression or MongoParameterExpression or MongoClockExpression => expr,

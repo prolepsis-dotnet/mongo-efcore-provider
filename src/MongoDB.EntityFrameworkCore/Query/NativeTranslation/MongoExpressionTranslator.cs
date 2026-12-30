@@ -312,7 +312,7 @@ internal sealed partial class MongoExpressionTranslator
         }
         else if (receiverType == typeof(DateTime)
                  && TryResolveFlattenedAlias(UnwrapNullableValue(receiver), out var constructedDate)
-                 && constructedDate is { ThrowsOnNull: false, ComputedTime: MongoComputedTime.ConstructedDate })
+                 && constructedDate is { ThrowsOnNull: false, ComputedTime: MongoComputedTime.ConstructedDate or MongoComputedTime.ClockTime })
         {
             receiverExpr = constructedDate;
         }
@@ -1952,6 +1952,9 @@ internal sealed partial class MongoExpressionTranslator
             && rightOperand is not MongoConstantExpression { Value: null })
             return null;
 
+        // `g.Key == time`, where the key is `x.At.DateTime` (#321): .NET compares two dates without looking at their kinds.
+        SendClockTimesAlike(left, ref leftOperand, right, ref rightOperand);
+
         // Char comparison (`x.FirstOrDefault() == 'S'`): C# widens both sides to int, so our side arrives as
         // $toInt over $substrCP, which throws on a non-numeral string. Unwrap it and re-express the constant side
         // as a one-character string (see CharCodeAsFirstOrLastValue). A parameterized other side declines.
@@ -2473,6 +2476,7 @@ internal sealed partial class MongoExpressionTranslator
                 return null;
 
             StoreCharsAlike(ref ifTrue, ref ifFalse);
+            SendClockTimesAlike(conditional.IfTrue, ref ifTrue, conditional.IfFalse, ref ifFalse);
 
             return new MongoConditionalExpression(test, ifTrue, ifFalse);
         }
@@ -2488,6 +2492,7 @@ internal sealed partial class MongoExpressionTranslator
                 return null;
 
             StoreCharsAlike(ref left, ref right);
+            SendClockTimesAlike(coalesce.Left, ref left, coalesce.Right, ref right);
 
             return new MongoCoalesceExpression(left, right);
         }

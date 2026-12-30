@@ -839,6 +839,16 @@ Rendering (null/missing/dialect semantics):
   - It is a clock time of kind `Unspecified`. Every reference to it from a later stage is marked (`MongoDatePartExpression.ComputedTimeOf`): it is read back with that kind
     (`NativeDateTimeKindReadBack`), and compared with what a value shows, not with its instant (`TryTranslateConstructedDateComparison`). An unmarked reference
     would compare in local time, which no test shows on a computer in UTC.
+  - The `DateTime` and `Date` of a stored `DateTimeOffset`, and what is computed from them, are marked too (`MongoComputedTime.ClockTime`, #321): after a `Distinct`, as a group key or
+    the `Max` of one, in a conditional, and in an array (`MongoArrayElementInfo.ComputedTime`, with `ClockTimeSerializer`). Unlike a constructed date it can be used wherever another date
+    can. Use `IsClockTime` for both kinds.
+    - `MongoClockTimes.AsClockTime` sends a value beside it as what it shows, also inside a conditional, a `??`, an `AddDays` or a list written in the query, and `DateTime.Now`
+      (`MongoClockExpression.ShownIn`). The renderer refuses whatever that doesn't know (`MongoClockTimes.IsMisreadBy`): if one side is moved and the other is missed, a bulk delete
+      takes the wrong documents, and only off UTC. So a new node that holds a date is refused beside a clock time until `AsClockTime` lists it. Don't make the default "it's fine".
+    - `ExecuteUpdate` refuses such a mixture as the value of a setter: it has the form for a comparison, and an instant has to be stored.
+    - Beside a stored `DateTime` (`x.When ?? x.At.DateTime`, `Union`) it is a `ClockTimeOrStoredDate`: compared as a clock time, because a stored date shows UTC, and read back as `Utc`.
+    - Combined or compared with a `Local`-kind property in a later stage or a conditional it is refused, also on a computer in UTC: the server has the instant, not what .NET shows.
+  - A test of any of this needs another time zone: `LocalTimeZone` in the functional tests, whose tests run alone.
   - The renderer refuses whatever else an expression does with it (`MongoConstructedDateExpression.IsMisreadBy`): beside another date it would be read back with the wrong kind.
   - The driver compares such a key in local time. A query that returns one bare value for each group (`Select(g => g.Key)`) and can't be translated is refused in the default mode too
     (`MongoSelectDefinition.BareConstructedDateGroupRows`, `ThrowIfDriverLinqMisreads`): it threw before these keys were translated. One that returns objects, or an aggregate over
