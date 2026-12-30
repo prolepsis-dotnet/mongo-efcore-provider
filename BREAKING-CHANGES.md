@@ -2417,6 +2417,8 @@ A property read through a cast is `null` for an entity that is not of that type,
 
 `(a as Dog) == null` is `true` for an entity that is not a `Dog`. It was `false` for every entity.
 
+`(a as Dog) == dog` and `dogs.Contains(a as Dog)` compare the type as well as the key, so a `Cat` with the key of `dog` no longer matches. This applies to `MongoQueryProvider.DriverLinq` too.
+
 Selecting a whole owned object, `Select(a => ((Fox)a).Home)`, is not changed: where `Cat` stores its own `Home` under the same element name, the cat's object is still returned. Add `Where(a => a is Fox)`.
 
 #### Choosing
