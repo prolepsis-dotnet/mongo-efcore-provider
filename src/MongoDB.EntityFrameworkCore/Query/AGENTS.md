@@ -71,7 +71,7 @@ Gate and fallback:
   driver update or LINQ type. The refusals below still run before a native render (a deliberately conservative net).
   A checked narrowing cast is refused, because .NET throws for a value that doesn't fit.
   A bulk operation refuses text the server forms differently from .NET (`BulkTextFormRefusal`, #298), in the native render too:
-  `ToString()`/concatenation over `bool`, numeric enum, `char`, dates and empty nullables.
+  `ToString()`/concatenation over a stored `char`, an enum with flags and dates.
   The rest of this bullet is a guard from when the driver rendered these operations. Over a
   complex collection's elements (EF10) a bulk operation is still guarded by a POSITIVE list, not the query net's deny-list: every element read must be an
   atom the driver answers like the native null-element rule (`member ==/!= v` with `v` non-null and not a `false` bool; a bare non-nullable, default-serialized bool member
@@ -758,6 +758,9 @@ Rendering (null/missing/dialect semantics):
       The term isn't serialized as the enum. A cast below `ToString()` (`((int)x.Level).ToString()`) gives other text, so it must not be stripped.
     - `CompareTo` and `string.Compare` of a `string` stored as an `ObjectId` (`IsStoredAsObjectIdText`) with a value, which is serialized as the property, or with
       another such property. The filter has a query-operator form, which paging by key needs for the index.
+  - **The text of a value** (`ToString()`, concatenation) is .NET's, not the stored form (#298): `TextOf` makes a `MongoValueTextExpression` (a `$switch` over the
+    names) for a `bool` or an enum, and has .NET write a constant or a captured value. It declines a stored `char`, an enum with flags and one over an unsigned
+    type: a final `Select` computes those on the client, and the bridge refuses them (`ThrowIfServerTextDiffers`). The format of numbers and dates is the server's.
   - **A conditional test that yields the stored value of a converted bool is refused** (EF-466), such as `(x.NFlag ?? false) ? a : b`
     (`RenderBoolean`, `CanRender`): `$cond` tests by truthiness. A bare converted bool is compared instead (see "Non-default-serialized bools" below). The bridge refuses a
     conditional whose test reads a non-preserving property.
