@@ -278,7 +278,7 @@ internal static class NativeJoinScopeProjectionBinder
                 }
             }
             // What the server wouldn't answer as .NET does is left to the client.
-            else if (MongoExpressionTranslator.BelongsOnClientInSelect(leafBody)
+            else if (MongoExpressionTranslator.BelongsOnClientInSelect(mongoQ, leafBody)
                      || (!NativeJoinScopeTranslator.TryTranslateValue(scope, rootParam, leafBody, out computedLeaf)
                          && !TryTranslateJoinedValue(mongoQ, rootParam, leafBody, out computedLeaf)))
             {
@@ -569,7 +569,7 @@ internal static class NativeJoinScopeProjectionBinder
         List<MongoProjection> staged, HashSet<string> seenAliases,
         List<(string MemberName, IReadOnlyDictionary<Expression, string> Reads)> clientMembers)
         => leafBody is not (NewExpression or MemberInitExpression)
-           && !MongoExpressionTranslator.BelongsOnClientInSelect(leafBody)
+           && !MongoExpressionTranslator.BelongsOnClientInSelect(mongoQ, leafBody)
            && TryTranslateJoinedValue(mongoQ, rootParam, leafBody, out var value)
             ? TryStageTranslatedValue(mongoQ, scope, rootParam, alias, leafBody, value, staged, seenAliases, clientMembers, isUnwoundRow: true)
             : TryStageClientMember(mongoQ, scope, rootParam, alias, leafBody, staged, seenAliases, clientMembers, isUnwoundRow: true);
@@ -656,7 +656,7 @@ internal static class NativeJoinScopeProjectionBinder
         bool TryRead(Expression node)
         {
             // What the server would write as other text than .NET is left to the shaper, with what it reads.
-            if (canEvaluate && MongoExpressionTranslator.BelongsOnClientInSelect(node, orConcatenatesOtherText: true)
+            if (canEvaluate && MongoExpressionTranslator.BelongsOnClientInSelect(mongoQ, node, orConcatenatesOtherText: true)
                 || !TryTranslateJoinedValue(mongoQ, rootParam, node, out var value))
             {
                 return false;
