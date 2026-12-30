@@ -786,21 +786,10 @@ internal sealed partial class MongoExpressionTranslator
     /// </returns>
     private static MongoExpression? TextOf(MongoExpression value, Type type)
     {
-        // `EF.Property<object>(x, "When")`, or a value as an object, an interface or an Enum.
-        if (IsBoxType(type))
-        {
-            type = value switch
-            {
-                MongoConstantExpression { Value: { } boxed } => boxed.GetType(),
-                MongoFieldExpression field => field.Property.ClrType,
-                _ => type
-            };
-        }
+        if (IsBoxType(type) && value is MongoConstantExpression { Value: { } boxed })
+            type = boxed.GetType();
 
         type = type.UnwrapNullableType();
-        if (type == typeof(DateTimeOffset))
-            return null;
-
         if (type != typeof(bool) && type != typeof(char) && !type.IsEnum)
             return new MongoConvertExpression(value, typeof(string));
 

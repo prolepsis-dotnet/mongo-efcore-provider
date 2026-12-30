@@ -72,6 +72,8 @@ Gate and fallback:
   A checked narrowing cast is refused, because .NET throws for a value that doesn't fit.
   A bulk operation refuses text the server forms differently from .NET (`BulkTextFormRefusal`, #298), in the native render too:
   `ToString()`/concatenation over a stored `char`, an enum with flags and dates, in each value that a `?:` or `??` can choose (#535).
+  `EF.Property<object>(x, "When")` is given the property's own type before translation (`NamedPropertyTextRewriter`), for queries too: the text goes by the type of
+  the C# expression, never by that of the translated field, which has lost a cast such as `(int)x.Level`.
   The rest of this bullet is a guard from when the driver rendered these operations. Over a
   complex collection's elements (EF10) a bulk operation is still guarded by a POSITIVE list, not the query net's deny-list: every element read must be an
   atom the driver answers like the native null-element rule (`member ==/!= v` with `v` non-null and not a `false` bool; a bare non-nullable, default-serialized bool member

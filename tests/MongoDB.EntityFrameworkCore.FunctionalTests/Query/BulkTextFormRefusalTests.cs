@@ -42,6 +42,11 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
     [Flags]
     private enum Marks { None = 0, Red = 1, Blue = 2 }
 
+    private class Part
+    {
+        public string Name { get; set; } = "";
+    }
+
     private class Item
     {
         public ObjectId _id { get; set; }
@@ -64,12 +69,19 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         public int Number { get; set; }
         public int? MaybeNumber { get; set; }
         public Guid Key { get; set; }
+        public List<Part> Parts { get; set; } = [];
+        public Part First { get; set; } = new();
+        public Part Second { get; set; } = new();
     }
 
     private static readonly Action<ModelBuilder> ConfigureModel = mb =>
     {
         mb.Entity<Item>().Property(e => e.NamedKind).HasConversion<string>();
         mb.Entity<Item>().Property(e => e.RepresentedKind).HasBsonRepresentation(BsonType.String);
+        mb.Entity<Item>().OwnsMany(e => e.Parts);
+        // One CLR type, and a property of that name with another type in each.
+        mb.Entity<Item>().OwnsOne(e => e.First, b => b.Property<string?>("Extra"));
+        mb.Entity<Item>().OwnsOne(e => e.Second, b => b.Property<DateOnly>("Extra"));
     };
 
     public static TheoryData<MongoQueryProvider> NativeModes => new() { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly };
@@ -80,7 +92,7 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         "chosen date", "chosen other date", "coalesced date", "nested date", "chosen DateOnly", "chosen TimeOnly", "chosen DateTimeOffset", "chosen flags",
         "chosen constant date", "string.Concat chosen date", "ToString of chosen date", "date as IFormattable", "date as an object as IComparable", "DateTimeOffset as IFormattable", "date by name", "chosen date by name", "date by name as IFormattable", "DateOnly by name", "TimeOnly by name",
         "DateTimeOffset by name",
-        "char by name", "flags by name", "ToString of date by name", "ToUpper", "ToLower", "ToUpperInvariant", "ToLower concat"
+        "char by name", "flags by name", "ambiguous date by name", "ToString of date by name", "ToUpper", "ToLower", "ToUpperInvariant", "ToLower concat"
     ];
 
     private static Expression<Func<Item, string>> ValueFor(string name)
@@ -120,6 +132,7 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
             "DateTimeOffset by name" => i => i.Name + EF.Property<object>(i, "Moment"),
             "char by name" => i => i.Name + EF.Property<object>(i, "Letter"),
             "flags by name" => i => i.Name + EF.Property<object>(i, "Marks"),
+            "ambiguous date by name" => i => i.Name + EF.Property<object>(i.Second, "Extra"),
             "ToString of date by name" => i => EF.Property<object>(i, "When").ToString()!,
             "ToUpper" => i => i.Name.ToUpper(),
             "ToLower" => i => i.Name.ToLower(),
@@ -157,7 +170,8 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
             _id = ObjectId.GenerateNewId(), Name = "n", Flag = true, Kind = Kind.B, MaybeKind = Kind.B, Marks = Marks.Red | Marks.Blue, NamedKind = Kind.B, RepresentedKind = Kind.A,
             Letter = 'a', Ratio = 1.1f, When = new DateTime(2024, 3, 15, 13, 45, 0, DateTimeKind.Utc),
             MaybeWhen = new DateTime(2024, 3, 15, 13, 45, 0, DateTimeKind.Utc), Moment = new DateTimeOffset(2024, 3, 15, 13, 45, 0, TimeSpan.Zero), Day = new DateOnly(2024, 3, 15),
-            Time = new TimeOnly(13, 45), Number = 7, Key = new Guid("11111111-2222-3333-4444-555555555555")
+            Time = new TimeOnly(13, 45), Number = 7, Key = new Guid("11111111-2222-3333-4444-555555555555"),
+            Parts = [new Part { Name = "p" }]
         });
         db.SaveChanges();
         raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
@@ -284,6 +298,29 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         Assert.Equal(0, db.Entities.Where(i => i.Name + EF.Property<object>(i, "Number") != "n7").ExecuteDelete());
         Assert.Equal(0, db.Entities.Where(i => i.Name + EF.Property<object>(i, "Name") != "nn").ExecuteDelete());
         Assert.Equal(1, db.Entities.Count(i => i.Name + EF.Property<object>(i, "MaybeKind") == "nB"));
+        // Of the outer row.
+        Assert.Equal(0, db.Entities.Where(i => !i.Parts.Any(p => p.Name + EF.Property<object>(i, "Kind") == "pB")).ExecuteDelete());
+        Assert.Equal(0, db.Entities.Where(i => !i.Parts.Any(p => p.Name + EF.Property<object>(i, "Flag") == "pTrue")).ExecuteDelete());
+        // The server can't write these, and the driver would write the number.
+        Assert.Equal("na", db.Entities.Select(i => i.Name + EF.Property<object>(i, "Letter")).Single());
+        Assert.ThrowsAny<Exception>(() => db.Entities.Count(i => i.Name + EF.Property<object>(i, "Letter") == "na"));
+        Assert.ThrowsAny<Exception>(() => db.Entities.Count(i => i.Name + EF.Property<object>(i, "Marks") == "nRed, Blue"));
+    }
+
+    [Theory]
+    [MemberData(nameof(NativeModes))]
+    public void A_value_cast_more_than_once_keeps_the_type_below_the_casts(MongoQueryProvider mode)
+    {
+        using var db = Seed(mode, out var raw);
+        var when = db.Entities.AsNoTracking().Single().When;
+
+        Assert.Equal(0, db.Entities.Where(i => i.Name + (object)(object)(int)i.Kind != "n1").ExecuteDelete());
+        Assert.Equal(0, db.Entities.Where(i => i.Name + (i.Flag ? (object)(object)(int)i.Kind : i.Name) != "n1").ExecuteDelete());
+        Assert.Equal(0, db.Entities.Where(i => i.Name + (object)(object)(i.Number == 7) != "nTrue").ExecuteDelete());
+        Assert.Equal(1, SetOut(db.Entities, i => i.Name + (ValueType)(object)(int)i.Kind));
+        Assert.Equal("n1", raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Out"].AsString);
+        // The client computes it.
+        Assert.Equal("n" + when, db.Entities.Select(i => i.Name + (IComparable)i.When).Single());
     }
 
     // The name of the enum instead of its number would delete the row, and a number that isn't turned into text fails the update.

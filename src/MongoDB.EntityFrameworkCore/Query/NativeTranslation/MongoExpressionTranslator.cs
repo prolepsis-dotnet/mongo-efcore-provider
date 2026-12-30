@@ -2790,9 +2790,18 @@ internal sealed partial class MongoExpressionTranslator
         if (Visitors.MongoProjectionBindingExpressionVisitor.IsDateTimeOffsetValue(operand))
             return null;
 
-        if (operand is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Method: null, Type: var boxedType } boxing
-            && IsBoxType(boxedType))
+        var hasInterfaceCast = false;
+        while (operand is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Method: null, Type: var boxedType } boxing
+               && IsBoxType(boxedType))
+        {
+            hasInterfaceCast |= boxedType != typeof(object);
             operand = boxing.Operand;
+        }
+
+        // The server has a date format of its own, and a final Select computes this one on the client.
+        if (hasInterfaceCast && operand.Type.UnwrapNullableType() is var castType
+            && (castType == typeof(DateTime) || castType == typeof(DateOnly) || castType == typeof(TimeOnly)))
+            return null;
 
         if (operand is BinaryExpression { NodeType: ExpressionType.Add } nestedAdd && nestedAdd.Type == typeof(string))
             return TranslateStringConcat(nestedAdd, allowNumericWidening);

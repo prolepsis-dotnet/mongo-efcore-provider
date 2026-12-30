@@ -102,6 +102,13 @@ internal static class BulkTextFormRefusal
 
         private bool Differs(Expression value)
         {
+            // NamedPropertyTextRewriter couldn't tell which property it is.
+            if (value is MethodCallExpression call && call.Method.IsEFPropertyMethod() && MongoExpressionTranslator.IsBoxType(call.Type)
+                && TypesOfNamedProperty(call, model) is var types && (types.Count != 1 || types[0] != call.Type))
+            {
+                return true;
+            }
+
             var type = TypeOf(value);
             if (type.IsEnum)
             {
@@ -112,14 +119,8 @@ internal static class BulkTextFormRefusal
                    || type == typeof(DateTime) || type == typeof(DateTimeOffset) || type == typeof(DateOnly) || type == typeof(TimeOnly);
         }
 
-        // `EF.Property<object>(x, "When")` has the type object, and the text of a DateTime (#535).
-        private Type TypeOf(Expression value)
-        {
-            var type = MongoExpressionTranslator.IsBoxType(value.Type) && TryGetMember(value, out var instance, out var name)
-                ? FindProperties(instance, name).FirstOrDefault()?.ClrType ?? value.Type
-                : value.Type;
-            return Nullable.GetUnderlyingType(type) ?? type;
-        }
+        private static Type TypeOf(Expression value)
+            => Nullable.GetUnderlyingType(value.Type) ?? value.Type;
 
         private bool IsStoredMember(Expression value)
             => ReadsRow(value) && TryGetMember(value, out _, out _);
@@ -132,32 +133,10 @@ internal static class BulkTextFormRefusal
                 return false;
             }
 
-            var properties = FindProperties(instance, name);
+            var properties = FindProperties(model, instance, name).ToList();
             return properties.Count > 0
                    && properties.All(p => (p.FindTypeMapping()?.Converter?.ProviderClrType ?? p.GetProviderClrType()) == typeof(string)
                                           || p.GetBsonRepresentation()?.BsonType == BsonType.String);
-        }
-
-        private List<IReadOnlyProperty> FindProperties(Expression instance, string name)
-            => AllTypes(model)
-                .Where(t => t.ClrType == instance.Type)
-                .Select(t => t.FindProperty(name))
-                .OfType<IReadOnlyProperty>()
-                .ToList();
-
-        private static IEnumerable<IReadOnlyTypeBase> AllTypes(IReadOnlyModel model)
-        {
-            var pending = new Stack<IReadOnlyTypeBase>(model.GetEntityTypes());
-            while (pending.TryPop(out var type))
-            {
-                yield return type;
-#if !EF8 && !EF9
-                foreach (var complexProperty in type.GetComplexProperties())
-                {
-                    pending.Push(complexProperty.ComplexType);
-                }
-#endif
-            }
         }
 
         // `x.Flag ? (object)x.When : x.Name` and `(object)x.When ?? "none"` have the type object, so each value that can be chosen counts (#535).
@@ -178,6 +157,31 @@ internal static class BulkTextFormRefusal
             }
 
             return expression;
+        }
+    }
+
+    /// <summary>The types that the property read by <paramref name="call"/>, an <c>EF.Property</c>, has in the model: more than one if a CLR type is mapped more than once.</summary>
+    internal static IReadOnlyList<Type> TypesOfNamedProperty(MethodCallExpression call, IReadOnlyModel model)
+        => TryGetMember(call, out var instance, out var name) ? FindProperties(model, instance, name).Select(p => p.ClrType).Distinct().ToList() : [];
+
+    private static IEnumerable<IReadOnlyProperty> FindProperties(IReadOnlyModel model, Expression instance, string name)
+        => AllTypes(model)
+            .Where(t => t.ClrType == instance.Type)
+            .Select(t => t.FindProperty(name))
+            .OfType<IReadOnlyProperty>();
+
+    private static IEnumerable<IReadOnlyTypeBase> AllTypes(IReadOnlyModel model)
+    {
+        var pending = new Stack<IReadOnlyTypeBase>(model.GetEntityTypes());
+        while (pending.TryPop(out var type))
+        {
+            yield return type;
+#if !EF8 && !EF9
+            foreach (var complexProperty in type.GetComplexProperties())
+            {
+                pending.Push(complexProperty.ComplexType);
+            }
+#endif
         }
     }
 
