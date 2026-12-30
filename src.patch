@@ -1,0 +1,62 @@
+diff --git a/src/MongoDB.EntityFrameworkCore/Query/Expressions/MongoClockTimes.cs b/src/MongoDB.EntityFrameworkCore/Query/Expressions/MongoClockTimes.cs
+index 56212ae2..0a7a58ac 100644
+--- a/src/MongoDB.EntityFrameworkCore/Query/Expressions/MongoClockTimes.cs
++++ b/src/MongoDB.EntityFrameworkCore/Query/Expressions/MongoClockTimes.cs
+@@ -156,6 +156,7 @@ internal static bool MayHoldOtherDate(MongoExpression node)
+             MongoArrayReduceExpression { Element: null } reduce => MayBeDates(reduce.Type),
+             MongoArrayExpression { Element.ComputedTime: MongoComputedTime.Unknown } => true,
+             MongoArrayItemExpression { Value.ComputedTime: MongoComputedTime.Unknown } => true,
++            MongoCurrentElementExpression { Element.ComputedTime: MongoComputedTime.Unknown } => true,
+             MongoArrayReduceExpression { Element.ComputedTime: MongoComputedTime.Unknown } => true,
+             _ => false
+         };
+diff --git a/src/MongoDB.EntityFrameworkCore/Query/NativeTranslation/MongoExpressionTranslator.Arrays.cs b/src/MongoDB.EntityFrameworkCore/Query/NativeTranslation/MongoExpressionTranslator.Arrays.cs
+index 9f3a8a15..860b3fbc 100644
+--- a/src/MongoDB.EntityFrameworkCore/Query/NativeTranslation/MongoExpressionTranslator.Arrays.cs
++++ b/src/MongoDB.EntityFrameworkCore/Query/NativeTranslation/MongoExpressionTranslator.Arrays.cs
+@@ -609,14 +609,14 @@ private bool TryTranslateArray(
+ 
+         if (node is MethodCallExpression call && IsSequenceOperator(call) && IsArrayOperator(call.Method.Name))
+         {
+-            // ints.Union(x.Nums): the list is serialized as the stored array's elements are.
++            // ints.Union(x.Nums): the list is serialized as the stored array's elements are. Its values are in the result, so they stay instants beside clock times.
+             if (listElement is null
+                 && IsSetOperator(call)
+                 && StartsWithList(call.Arguments[0])
+                 && !StartsWithList(call.Arguments[1])
+                 && TryTranslateArray(call.Arguments[1], out var second))
+             {
+-                listElement = second.Element;
++                listElement = AsStored(second.Element);
+             }
+ 
+             array = TryTranslateArray(call.Arguments[0], out var source, listElement) ? TranslateArrayOperator(call, source) : null;
+@@ -822,6 +822,13 @@ joined.Element with
+     private static MongoArrayElementInfo AsStored(MongoArrayElementInfo element)
+         => element.IsClockTime ? element with { Serializer = ForComputed(element.ClrType).Serializer, ComputedTime = MongoComputedTime.None } : element;
+ 
++    // The elements of a list that an earlier stage made, where its values can't be seen any more: Select(g => new { L = new[] { g.Max(x => x.When), time } }).
++    private static MongoArrayElementInfo AsLaterElement(MongoArrayExpression list)
++        => !list.Element.IsClockTime && list.AnyNode(MongoClockTimes.MayHoldOtherDate) ? AsUnknownDate(list.Element) : list.Element;
++
++    private static MongoArrayElementInfo AsUnknownDate(MongoArrayElementInfo element)
++        => element.ClrType.UnwrapNullableType() == typeof(DateTime) ? element with { ComputedTime = MongoComputedTime.Unknown } : element;
++
+     private static MongoArrayElementInfo ForClockTimes(Type type)
+         => ForComputed(type) with { Serializer = ClockTimeSerializer.For(type, DateTimeKind.Unspecified), ComputedTime = MongoComputedTime.ClockTime };
+ 
+@@ -1027,10 +1034,10 @@ internal static bool IsCharAsString(MongoExpression value)
+         {
+             return projection.Expression switch
+             {
+-                MongoArrayExpression { IsOrdered: true, Element: { Construction: null } element } => MongoArrayExpression.ForPath(projection.Alias, false, element),
+-                MongoElementRefExpression { ValueProperty: null } list
+-                    when list.Type.TryGetEnumerableElementType() is { } listElement && NativeGroupByBinder.IsPushableScalarElementType(listElement)
+-                    => MongoArrayExpression.ForPath(projection.Alias, false, ForComputed(listElement)),
++                MongoArrayExpression { IsOrdered: true, Element: { Construction: null } } list => MongoArrayExpression.ForPath(projection.Alias, false, AsLaterElement(list)),
++                MongoElementRefExpression { ValueProperty: null } reference
++                    when reference.Type.TryGetEnumerableElementType() is { } listElement && NativeGroupByBinder.IsPushableScalarElementType(listElement)
++                    => MongoArrayExpression.ForPath(projection.Alias, false, AsUnknownDate(ForComputed(listElement))),
+                 _ => null
+             };
+         }

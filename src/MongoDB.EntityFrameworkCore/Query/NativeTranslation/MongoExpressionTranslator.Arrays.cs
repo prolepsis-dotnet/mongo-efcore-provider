@@ -609,14 +609,14 @@ internal sealed partial class MongoExpressionTranslator
 
         if (node is MethodCallExpression call && IsSequenceOperator(call) && IsArrayOperator(call.Method.Name))
         {
-            // ints.Union(x.Nums): the list is serialized as the stored array's elements are.
+            // ints.Union(x.Nums): the list is serialized as the stored array's elements are. Its values are in the result, so they stay instants beside clock times.
             if (listElement is null
                 && IsSetOperator(call)
                 && StartsWithList(call.Arguments[0])
                 && !StartsWithList(call.Arguments[1])
                 && TryTranslateArray(call.Arguments[1], out var second))
             {
-                listElement = second.Element;
+                listElement = AsStored(second.Element);
             }
 
             array = TryTranslateArray(call.Arguments[0], out var source, listElement) ? TranslateArrayOperator(call, source) : null;
@@ -821,6 +821,13 @@ internal sealed partial class MongoExpressionTranslator
     // Writes a value as an instant, as beside a stored date.
     private static MongoArrayElementInfo AsStored(MongoArrayElementInfo element)
         => element.IsClockTime ? element with { Serializer = ForComputed(element.ClrType).Serializer, ComputedTime = MongoComputedTime.None } : element;
+
+    // The elements of a list that an earlier stage made, where its values can't be seen any more: Select(g => new { L = new[] { g.Max(x => x.When), time } }).
+    private static MongoArrayElementInfo AsLaterElement(MongoArrayExpression list)
+        => !list.Element.IsClockTime && list.AnyNode(MongoClockTimes.MayHoldOtherDate) ? AsUnknownDate(list.Element) : list.Element;
+
+    private static MongoArrayElementInfo AsUnknownDate(MongoArrayElementInfo element)
+        => element.ClrType.UnwrapNullableType() == typeof(DateTime) ? element with { ComputedTime = MongoComputedTime.Unknown } : element;
 
     private static MongoArrayElementInfo ForClockTimes(Type type)
         => ForComputed(type) with { Serializer = ClockTimeSerializer.For(type, DateTimeKind.Unspecified), ComputedTime = MongoComputedTime.ClockTime };
@@ -1027,10 +1034,10 @@ internal sealed partial class MongoExpressionTranslator
         {
             return projection.Expression switch
             {
-                MongoArrayExpression { IsOrdered: true, Element: { Construction: null } element } => MongoArrayExpression.ForPath(projection.Alias, false, element),
-                MongoElementRefExpression { ValueProperty: null } list
-                    when list.Type.TryGetEnumerableElementType() is { } listElement && NativeGroupByBinder.IsPushableScalarElementType(listElement)
-                    => MongoArrayExpression.ForPath(projection.Alias, false, ForComputed(listElement)),
+                MongoArrayExpression { IsOrdered: true, Element: { Construction: null } } list => MongoArrayExpression.ForPath(projection.Alias, false, AsLaterElement(list)),
+                MongoElementRefExpression { ValueProperty: null } reference
+                    when reference.Type.TryGetEnumerableElementType() is { } listElement && NativeGroupByBinder.IsPushableScalarElementType(listElement)
+                    => MongoArrayExpression.ForPath(projection.Alias, false, AsUnknownDate(ForComputed(listElement))),
                 _ => null
             };
         }

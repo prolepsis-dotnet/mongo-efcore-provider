@@ -138,6 +138,12 @@ public class NativeClockTimeTests(TemporaryDatabaseFixture database) : IClassFix
 
         Assert.Equal(0, visits.Where(x => x.Group != 1 && !keys.Contains(new Tuple<int, DateTime>(x.Group, x.Group == 1 ? x.At.DateTime : time))).ExecuteDelete());
         Assert.Equal(0, visits.Where(x => x.Group == 2 && !new[] { x.Group == 1 ? x.At.DateTime : time }.SequenceEqual(one)).ExecuteDelete());
+        // The first group's clock time is still compared with an instant (#568).
+        Assert.Equal(
+            [2, 3], visits.GroupBy(x => x.Group).Select(g => new { g.Key, At = g.Max(x => x.At.DateTime), List = new[] { g.Max(x => x.Booked), time } })
+                .Where(g => (g.Key == 1 ? g.At : g.List[1]) == time).Select(g => g.Key).ToList().Where(key => key != 1).Order());
+        // Not refused, and the values stay as they are.
+        Assert.Equal(6, visits.Count(x => new[] { x.Group == 1 ? x.Booked : time }.Union(x.Stops.Select(s => s.When.DateTime)).Any()));
         Assert.Equal(0, visits.Where(x => x.Group == 2).Select(x => x.Group == 1 ? x.At.DateTime : time).Except(visits.Select(x => time)).Count());
 
         visits.Where(x => x.Group == 2).ExecuteUpdate(s => s.SetProperty(x => x.Booked, x => x.Group == 1 ? x.At.DateTime : time));

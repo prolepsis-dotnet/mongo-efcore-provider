@@ -156,6 +156,7 @@ internal static class MongoClockTimes
             MongoArrayReduceExpression { Element: null } reduce => MayBeDates(reduce.Type),
             MongoArrayExpression { Element.ComputedTime: MongoComputedTime.Unknown } => true,
             MongoArrayItemExpression { Value.ComputedTime: MongoComputedTime.Unknown } => true,
+            MongoCurrentElementExpression { Element.ComputedTime: MongoComputedTime.Unknown } => true,
             MongoArrayReduceExpression { Element.ComputedTime: MongoComputedTime.Unknown } => true,
             _ => false
         };
