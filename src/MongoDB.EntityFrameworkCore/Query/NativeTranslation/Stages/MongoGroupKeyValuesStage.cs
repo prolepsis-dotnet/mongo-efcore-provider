@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 
+using System.Linq;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
 
 namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation.Stages;
@@ -23,8 +24,17 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation.Stages;
 /// </summary>
 internal sealed class MongoGroupKeyValuesStage(MongoGrouping grouping) : MongoPipelineStage
 {
-    /// <summary>With the position of the key part, the field of the <c>$group</c> that holds the value.</summary>
-    public const string FieldPrefix = "__key";
-
     public MongoGrouping Grouping { get; } = grouping;
+
+    /// <summary>The field of the <c>$group</c> that holds the value of a part of the key. An aggregate can have any name that a member can.</summary>
+    public static string FieldName(MongoGrouping grouping, int part)
+    {
+        var name = "__key" + part;
+        while (grouping.Accumulators.Any(accumulator => accumulator.OutputField == name))
+        {
+            name = "_" + name;
+        }
+
+        return name;
+    }
 }

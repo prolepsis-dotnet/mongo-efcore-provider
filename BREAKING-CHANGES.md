@@ -449,7 +449,8 @@ The `DateTimeOffset` values in a stored array are compared in the same way: `e.T
 such as `(e.Sent ?? e.Received) == value`.
 
 `GroupBy`, `Distinct`, `Union`, `Intersect`, `Except` and joins take the same instant with two offsets for one value too, also when it is in an object. The result has
-the first stored value, with its offset. A join on such a value looks for the stored `DateTime`, so the index that serves it is on `At.DateTime`, and not on `At`.
+the first stored value, with its offset. `Include` still compares the offset of a key too, as EF Core does
+when it connects the entities.
 
 Unchanged: sorting, `Max` and `Min`. These go by the stored value: the millisecond, and then the local time. So instants that are less than a millisecond apart can be
 out of order if their offsets differ. An exact order would have to be computed for every document, and could not use an index.

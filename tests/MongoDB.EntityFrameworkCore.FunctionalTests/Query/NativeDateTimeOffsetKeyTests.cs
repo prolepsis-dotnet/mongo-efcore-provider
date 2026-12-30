@@ -42,7 +42,7 @@ public class NativeDateTimeOffsetKeyTests(TemporaryDatabaseFixture database) : I
         var value = at ?? At(600, 1);
         return new Visit
         {
-            Id = id, At = value, Maybe = at, Group = id % 2, Place = new Place { Name = "p", Since = value, Until = at },
+            Id = id, At = value, Text = value, Maybe = at, Group = id % 2, Place = new Place { Name = "p", Since = value, Until = at },
             Times = at is { } time ? [time, At(0, id), At(id % 2 * 60, 0)] : [], Others = [value.ToOffset(TimeSpan.FromHours(2)), At(0, 3), At(60, 1)]
         };
     }
@@ -58,9 +58,9 @@ public class NativeDateTimeOffsetKeyTests(TemporaryDatabaseFixture database) : I
     private static List<Plan> Plans()
         =>
         [
-            new Plan { Id = 1, At = At(0, -3), Maybe = At(0, 1), Group = 1, Place = new Place { Name = "p", Since = At(0, -3), Until = At(0, 4) } },
-            new Plan { Id = 2, At = At(60, 0), Maybe = null, Group = 0, Place = new Place { Name = "p", Since = At(60, 4) } },
-            new Plan { Id = 3, At = At(5000, 0), Maybe = At(60, 3), Group = 1, Place = new Place { Name = "q", Since = At(0, 0) } }
+            new Plan { Id = 1, At = At(0, -3), Text = At(0, 5), Maybe = At(0, 1), Group = 1, Place = new Place { Name = "p", Since = At(0, -3), Until = At(0, 4) } },
+            new Plan { Id = 2, At = At(60, 0), Text = At(60, 0), Maybe = null, Group = 0, Place = new Place { Name = "p", Since = At(60, 4) } },
+            new Plan { Id = 3, At = At(5000, 0), Text = At(5000, 0), Maybe = At(60, 3), Group = 1, Place = new Place { Name = "q", Since = At(0, 0) } }
         ];
 
     [Fact]
@@ -141,6 +141,43 @@ public class NativeDateTimeOffsetKeyTests(TemporaryDatabaseFixture database) : I
     }
 
     [Fact]
+    public void Names_of_members_do_not_matter()
+    {
+        // The operand of the outer operation has a member with another name than the first operand has.
+        Check((v, p) => v.Select(x => x.At).Except(v.Where(x => x.Id != 2).Select(x => x.Place.Since).Union(p.Select(y => y.At))));
+        Check((v, p) => v.Where(x => x.Id < 3).Select(x => x.At).Union(v.Select(x => x.Place.Since).Intersect(p.Select(y => y.At))));
+        Check((v, _) => v.GroupBy(x => x.At).Select(g => new { g.Key, __key0 = g.Count(), ___key0 = g.Max(x => x.Id) }));
+        Check((v, _) => v.GroupBy(x => new { __key0 = x.At, _first = x.Group }).Select(g => new { g.Key._first, N = g.Count() }));
+    }
+
+    // Older versions stored an array, and a converted property has another form too. Those are compared as they are stored, with the offset.
+    [Fact]
+    public void Values_that_are_not_stored_as_a_document()
+    {
+        using var db = CreateContext();
+        Assert.Equal(8, db.Visits.Select(x => x.Text).Distinct().Union(db.Plans.Select(p => p.Text)).Count());
+        Assert.Equal(7, db.Visits.GroupBy(x => x.Text).Count());
+
+        var visits = database.MongoDatabase.GetCollection<BsonDocument>("oldvisits");
+        visits.InsertMany([.. new[] { 1, 1, 2 }.Select((ticks, i) => new BsonDocument { { "_id", i }, { "At", new BsonArray { new BsonInt64(ticks), 60 } } })]);
+        Assert.Equal([1, 2], db.OldVisits.GroupBy(x => x.At).Select(g => g.Count()).ToList().Order());
+        Assert.Equal(2, db.OldVisits.Select(x => x.At).Distinct().Count());
+        Assert.Equal(5, db.OldVisits.Join(db.OldVisits, x => x.At, y => y.At, (x, y) => new { X = x.Id, Y = y.Id }).ToList().Count);
+    }
+
+    [Fact]
+    public void A_join_uses_the_index_on_the_key()
+    {
+        using var db = CreateContext();
+        var plans = database.MongoDatabase.GetCollection<BsonDocument>("plans");
+        plans.Indexes.CreateOne(new CreateIndexModel<BsonDocument>(Builders<BsonDocument>.IndexKeys.Ascending("At"), new() { Name = "at" }));
+        _ = db.Visits.Join(db.Plans, x => x.At, y => y.At, (x, y) => new { V = x.Id, P = y.Id }).ToList();
+
+        var usage = plans.Aggregate<BsonDocument>(new[] { new BsonDocument("$indexStats", new BsonDocument()) }).ToList().Single(i => i["name"] == "at");
+        Assert.True(usage["accesses"]["ops"].ToInt64() > 0);
+    }
+
+    [Fact]
     public void The_offset_stays_when_no_other_value_is_the_same_instant()
     {
         using var db = CreateContext();
@@ -209,6 +246,7 @@ public class NativeDateTimeOffsetKeyTests(TemporaryDatabaseFixture database) : I
     {
         public int Id { get; set; }
         public DateTimeOffset At { get; set; }
+        public DateTimeOffset Text { get; set; }
         public DateTimeOffset? Maybe { get; set; }
         public int Group { get; set; }
         public Place Place { get; set; } = null!;
@@ -220,9 +258,16 @@ public class NativeDateTimeOffsetKeyTests(TemporaryDatabaseFixture database) : I
     {
         public int Id { get; set; }
         public DateTimeOffset At { get; set; }
+        public DateTimeOffset Text { get; set; }
         public DateTimeOffset? Maybe { get; set; }
         public int Group { get; set; }
         public Place Place { get; set; } = null!;
+    }
+
+    public class OldVisit
+    {
+        public int Id { get; set; }
+        public DateTimeOffset At { get; set; }
     }
 
     // Equal by its contents, as an owned object is to the provider.
@@ -246,6 +291,7 @@ public class NativeDateTimeOffsetKeyTests(TemporaryDatabaseFixture database) : I
     {
         public DbSet<Visit> Visits { get; set; } = null!;
         public DbSet<Plan> Plans { get; set; } = null!;
+        public DbSet<OldVisit> OldVisits { get; set; } = null!;
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -253,12 +299,15 @@ public class NativeDateTimeOffsetKeyTests(TemporaryDatabaseFixture database) : I
             {
                 b.ToCollection("visits");
                 b.Property(x => x.Id).ValueGeneratedNever();
+                b.Property(x => x.Text).HasConversion<string>();
                 b.OwnsOne(x => x.Place);
             });
+            modelBuilder.Entity<OldVisit>().ToCollection("oldvisits");
             modelBuilder.Entity<Plan>(b =>
             {
                 b.ToCollection("plans");
                 b.Property(x => x.Id).ValueGeneratedNever();
+                b.Property(x => x.Text).HasConversion<string>();
                 b.OwnsOne(x => x.Place);
             });
         }

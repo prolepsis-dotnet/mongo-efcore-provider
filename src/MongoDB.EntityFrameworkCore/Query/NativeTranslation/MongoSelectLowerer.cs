@@ -565,11 +565,12 @@ internal sealed class MongoSelectLowerer
         MongoSelectDefinition select,
         IReadOnlyList<MongoProjection> firstOperand,
         List<MongoPipelineStage> stages,
-        SyntheticSortFieldAllocator sortFields)
+        SyntheticSortFieldAllocator sortFields,
+        IReadOnlyList<MongoProjection>? combinedRows = null)
     {
         foreach (var link in select.SetOperations)
         {
-            var rows = link.OperandsProjected ? firstOperand : null;
+            var rows = link.OperandsProjected ? combinedRows ?? firstOperand : null;
             var rowValues = rows is null ? null : InstantKeys.RowValues(rows);
 
             // Ops recorded between the previous link and this one act on the result combined so far.
@@ -622,8 +623,12 @@ internal sealed class MongoSelectLowerer
             AppendProjectedOperandStages(link.OperandSelect, operandStages, sortFields, firstOperand);
         }
 
-        AppendSetOpChainStages(link.OperandSelect, firstOperand, operandStages, sortFields);
-        AppendSelectOpStages(link.OperandSelect.TrailingOps, operandStages, sortFields, link.OperandsProjected ? firstOperand : null);
+        // A single member has the name that this operand gives it until the end.
+        var rows = !link.OperandsProjected ? null
+            : link.RenamedFrom is var (own, first) ? [.. firstOperand.Where(p => p.Alias == first).Select(p => p with { Alias = own })]
+            : firstOperand;
+        AppendSetOpChainStages(link.OperandSelect, firstOperand, operandStages, sortFields, rows);
+        AppendSelectOpStages(link.OperandSelect.TrailingOps, operandStages, sortFields, rows);
 
         if (link.RenamedFrom is var (from, to))
         {

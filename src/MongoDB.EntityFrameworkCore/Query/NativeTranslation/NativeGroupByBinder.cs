@@ -1046,7 +1046,7 @@ internal static partial class NativeGroupByBinder
 
         // C# counts a null value once, but $addToSet skips a missing one.
         if (isSize && MongoExpressionTranslator.IsStoredDateTimeOffset(selectorField.Property))
-            operand = new MongoInstantExpression(selectorField);
+            operand = new MongoInstantExpression(selectorField, isKey: true);
         else if (isSize && (selectorField.Property.IsNullable || MongoAggregationExpressionRenderer.MayBeNull(selectorField)))
             operand = ReadNullSafe(operand);
 

@@ -59,42 +59,32 @@ internal static partial class MongoAggregationExpressionRenderer
             var others = RenderSetOperand(second, placeholders, elementVariable);
             elements = array.Operation == MongoArrayOperation.Union
                 ? new BsonDocument("$concatArrays", new BsonArray { elements, others })
-                : new BsonDocument("$filter", new BsonDocument
+                : Let("others", RenderMap(others, variable, key), new BsonDocument("$filter", new BsonDocument
                 {
                     { "input", elements },
                     { "as", variable },
-                    {
-                        "cond", NotIf(
-                            array.Operation == MongoArrayOperation.Except,
-                            new BsonDocument("$in", new BsonArray { key, KeysOf(others) }))
-                    }
-                });
+                    { "cond", NotIf(array.Operation == MongoArrayOperation.Except, new BsonDocument("$in", new BsonArray { key, "$$others" })) }
+                }));
         }
 
-        return new BsonDocument("$reduce", new BsonDocument
+        // The elements at the positions where their key is for the first time. The keys are computed once: an array can be long.
+        var isFirst = new BsonDocument("$eq", new BsonArray
         {
-            { "input", elements },
-            { "initialValue", new BsonArray() },
-            {
-                "in", new BsonDocument("$cond", new BsonArray
-                {
-                    new BsonDocument("$in", new BsonArray { TryRenderElementKey(array.Source!.Element, "$$this", variable)!, KeysOf("$$value") }),
-                    "$$value",
-                    new BsonDocument("$concatArrays", new BsonArray { "$$value", new BsonArray { "$$this" } })
-                })
-            }
+            new BsonDocument("$indexOfArray", new BsonArray { "$$keys", new BsonDocument("$arrayElemAt", new BsonArray { "$$keys", "$$i" }) }), "$$i"
         });
-
-        // In a scope of its own: the filter's element has the same name.
-        BsonDocument KeysOf(BsonValue values)
+        var positions = new BsonDocument("$filter", new BsonDocument
         {
-            var nested = NestedElementVariable(variable);
-            return RenderMap(values, nested, TryRenderElementKey(array.Source!.Element, "$$" + nested, nested)!);
-        }
+            { "input", new BsonDocument("$range", new BsonArray { 0, new BsonDocument("$size", "$$keys") }) }, { "as", "i" }, { "cond", isFirst }
+        });
+        return Let("items", elements, Let("keys", RenderMap("$$items", variable, key),
+            RenderMap(positions, "i", new BsonDocument("$arrayElemAt", new BsonArray { "$$items", "$$i" }))));
+
+        static BsonDocument Let(string name, BsonValue value, BsonValue result)
+            => new("$let", new BsonDocument { { "vars", new BsonDocument(name, value) }, { "in", result } });
     }
 
     private static BsonDocument? TryRenderElementKey(MongoArrayElementInfo element, string path, string variable)
-        => MongoExpressionTranslator.IsStoredDateTimeOffset(element) ? RenderInstantAt(path)
+        => MongoExpressionTranslator.IsStoredDateTimeOffset(element) ? RenderInstantKeyAt(path)
             : element is { StructuralType: { } type, ComparesContents: true } && InstantKeys.HasInstant(type)
                 ? TryRenderItemContents(type, path, variable, byInstant: true)
                 : null;
@@ -169,7 +159,7 @@ internal static partial class MongoAggregationExpressionRenderer
                 var isKeyPart = property.IsCompositeKeyPart();
                 var field = $"{path}.{(isKeyPart ? "_id." : "")}{name}";
                 // A missing value that can't be null is read as a default, or refused, so it stays missing.
-                (isKeyPart ? keyParts : contents)[name] = byInstant && MongoExpressionTranslator.IsStoredDateTimeOffset(property) ? RenderInstantAt(field)
+                (isKeyPart ? keyParts : contents)[name] = byInstant && MongoExpressionTranslator.IsStoredDateTimeOffset(property) ? RenderInstantKeyAt(field)
                     : property.IsNullable ? IfNull(field, BsonNull.Value) : field;
             }
 

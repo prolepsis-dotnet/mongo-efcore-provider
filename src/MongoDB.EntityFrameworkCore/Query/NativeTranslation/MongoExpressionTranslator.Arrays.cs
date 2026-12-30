@@ -521,10 +521,10 @@ internal sealed partial class MongoExpressionTranslator
         {
             MongoExpression? instants = RuntimeClock.IsClosed(right)
                 ? DateTimeOffsetBound(right, DateTimeOffsetBoundKind.SequenceInstants, rawElementType: typeof(long?))
-                : TranslateOtherArray(right, array.Element) is { IsOrdered: true } otherDates ? ToInstants(otherDates) : null;
+                : TranslateOtherArray(right, array.Element) is { IsOrdered: true } otherDates ? ToInstants(otherDates, isKey: true) : null;
             _comparesStoredInstant = true;
             return instants is not null
-                   && new MongoBinaryExpression(op, ToInstants(array), instants) is var instantComparison
+                   && new MongoBinaryExpression(op, ToInstants(array, isKey: true), instants) is var instantComparison
                    && MongoAggregationExpressionRenderer.CanRender(instantComparison)
                 ? instantComparison
                 : null;
@@ -545,8 +545,8 @@ internal sealed partial class MongoExpressionTranslator
             : null;
     }
 
-    private static MongoArrayExpression ToInstants(MongoArrayExpression dates)
-        => dates.Map(new MongoInstantExpression(new MongoCurrentElementExpression(dates.Element)), ForComputed(typeof(long?)));
+    private static MongoArrayExpression ToInstants(MongoArrayExpression dates, bool isKey)
+        => dates.Map(new MongoInstantExpression(new MongoCurrentElementExpression(dates.Element), isKey), ForComputed(typeof(long?)));
 
     private static bool IsComputedArray(Expression node)
         => node is MethodCallExpression call

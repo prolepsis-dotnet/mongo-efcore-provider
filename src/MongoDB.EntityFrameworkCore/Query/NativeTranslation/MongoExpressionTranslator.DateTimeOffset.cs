@@ -111,16 +111,16 @@ internal sealed partial class MongoExpressionTranslator
 
     // At least one side is an element or item of an array, or a value computed from stored ones.
     private bool TryTranslateItemInstantComparison(
-        Expression left, Expression right, MongoBinaryOperator comparison, ExpressionType nodeType, StoredOffset? leftField, MongoExpression? leftItem,
-        StoredOffset? rightField, MongoExpression? rightItem, out MongoBinaryExpression? result)
+        Expression left, Expression right, MongoBinaryOperator comparison, ExpressionType nodeType, StoredOffset? leftField, MongoInstantExpression? leftItem,
+        StoredOffset? rightField, MongoInstantExpression? rightItem, out MongoBinaryExpression? result)
     {
         result = null;
-        var leftInstant = leftItem ?? (leftField == null ? null : Instant(leftField));
-        var rightInstant = rightItem ?? (rightField == null ? null : Instant(rightField));
+        var leftInstant = leftItem ?? (leftField == null ? null : InstantKey(leftField));
+        var rightInstant = rightItem ?? (rightField == null ? null : InstantKey(rightField));
         if (leftInstant != null && rightInstant != null)
         {
             _comparesStoredInstant = true;
-            result = new MongoBinaryExpression(comparison, leftInstant, rightInstant);
+            result = new MongoBinaryExpression(comparison, AsKey(leftInstant), AsKey(rightInstant));
             return true;
         }
 
@@ -211,12 +211,12 @@ internal sealed partial class MongoExpressionTranslator
                         DateTimeOffsetBound(item, DateTimeOffsetBoundKind.Instant))));
         }
 
-        var instant = TryResolveStoredDateTimeOffset(item) is { } field ? Instant(field) : (MongoExpression?)TryTranslateItemInstant(item);
+        var instant = TryResolveStoredDateTimeOffset(item) is { } field ? InstantKey(field) : TryTranslateItemInstant(item);
         if (instant == null)
             return null;
 
         _comparesStoredInstant = true;
-        return MongoArrayAnyExpression.Contains(ToInstants(array), instant);
+        return MongoArrayAnyExpression.Contains(ToInstants(array, isKey: true), AsKey(instant));
     }
 
     /// <summary>
@@ -527,6 +527,17 @@ internal sealed partial class MongoExpressionTranslator
             ? new MongoOuterFieldExpression(stored.Property, stored.Path + "." + name, stored.NullSafe, elementType)
             : new MongoElementRefExpression(stored.Path + "." + name, elementType, nullSafe: stored.NullSafe);
     }
+
+    // A stored value as it is compared with an item of an array, where either can be in an older form (MongoInstantExpression).
+    private static MongoInstantExpression InstantKey(StoredOffset field)
+        => new(
+            field.IsOuter
+                ? new MongoOuterFieldExpression(field.Property, field.Path, field.NullSafe, typeof(DateTimeOffset?))
+                : new MongoElementRefExpression(field.Path, typeof(DateTimeOffset?), nullSafe: field.NullSafe),
+            isKey: true);
+
+    private static MongoInstantExpression AsKey(MongoInstantExpression instant)
+        => instant.IsKey ? instant : new MongoInstantExpression(instant.Operand, isKey: true);
 
     private static MongoBinaryExpression Instant(StoredOffset field)
         => new(

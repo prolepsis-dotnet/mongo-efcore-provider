@@ -561,7 +561,7 @@ internal sealed class MongoPipelineFactory
             if (InstantKeys.HasInstant(part.FieldRef))
             {
                 group.Add(
-                    MongoGroupKeyValuesStage.FieldPrefix + i,
+                    MongoGroupKeyValuesStage.FieldName(grouping, i),
                     new BsonDocument("$first", TryRenderKeyObject(part) ?? RenderCompositeKeyPart(part.FieldRef, placeholders)));
             }
         }
@@ -579,7 +579,7 @@ internal sealed class MongoPipelineFactory
             {
                 values.Add(
                     grouping.IsCompositeKey ? "_id." + grouping.Key[i].Name : "_id",
-                    MongoAggregationExpressionRenderer.IfNull("$" + MongoGroupKeyValuesStage.FieldPrefix + i, BsonNull.Value));
+                    MongoAggregationExpressionRenderer.IfNull("$" + MongoGroupKeyValuesStage.FieldName(grouping, i), BsonNull.Value));
             }
         }
 
@@ -602,7 +602,7 @@ internal sealed class MongoPipelineFactory
                 => MongoAggregationExpressionRenderer.RewriteMembers(
                     construction, document,
                     (member, rendered, _) => TryRenderInstantKey(member, placeholders) ?? MissingKeyPartAsNull(member, rendered)),
-            _ => MongoAggregationExpressionRenderer.RenderBranch(new MongoInstantExpression(value), placeholders)
+            _ => MongoAggregationExpressionRenderer.RenderBranch(new MongoInstantExpression(value, isKey: true), placeholders)
         };
     }
 
@@ -724,24 +724,29 @@ internal sealed class MongoPipelineFactory
         if (compositeLet is not null)
         {
             compositeLet.AddRange(outerLet);
-            return LookupWithLet(compositeLet);
+            return new BsonDocument("$lookup", new BsonDocument
+            {
+                { "from", lookup.From },
+                { "let", compositeLet },
+                { "pipeline", stages },
+                { "as", lookup.As }
+            });
         }
 
         if (lookup.ExcludesNullLocalKey)
         {
             var nullExcludingLet = lookup.NullExcludingLet();
             nullExcludingLet.AddRange(outerLet);
-            return LookupWithLet(nullExcludingLet);
+            return new BsonDocument("$lookup", new BsonDocument
+            {
+                { "from", lookup.From },
+                { "let", nullExcludingLet },
+                { "pipeline", stages },
+                { "as", lookup.As }
+            });
         }
 
         return lookup.ToKeyedLookupStageDocument(stages, outerLet);
-
-        BsonDocument LookupWithLet(BsonDocument let)
-        {
-            var body = new BsonDocument { { "from", lookup.From }, { "let", let }, { "pipeline", stages }, { "as", lookup.As } };
-            lookup.AddInstantFields(body);
-            return new BsonDocument("$lookup", body);
-        }
     }
 
     private static BsonDocument RenderLookup(
