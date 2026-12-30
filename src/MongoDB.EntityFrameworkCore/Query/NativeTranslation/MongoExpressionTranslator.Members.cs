@@ -534,6 +534,9 @@ internal sealed partial class MongoExpressionTranslator
     {
         fieldRef = null;
 
+        // As in TryResolveMember. The reference has the type of the nullable, so a null is guarded against.
+        node = UnwrapNullableValue(node);
+
         if (node is MongoGroupValueExpression groupValue)
         {
             fieldRef = groupValue.Value as MongoElementRefExpression;
