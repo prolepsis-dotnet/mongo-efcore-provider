@@ -833,6 +833,36 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
         return base.VisitUnary(node);
     }
 
+    /// <summary>
+    /// A type test of a joined row or a reference (<c>v.Animal is Dog</c>). The driver makes the serializer of such a row itself, so it would ask its own registry for the
+    /// discriminators, which has none or, if the types were used elsewhere in the process, the wrong ones (#320).
+    /// </summary>
+    protected override Expression VisitTypeBinary(TypeBinaryExpression node)
+    {
+        // `(v.Animal as Puppy) is Dog` is null, so false, for an animal that is not a puppy.
+        if (node is { NodeType: ExpressionType.TypeIs, Expression: UnaryExpression { NodeType: ExpressionType.TypeAs } cast }
+            && FindEntityType(cast.Type) is not null)
+            return Visit(Expression.AndAlso(Expression.TypeIs(cast.Operand, cast.Type), Expression.TypeIs(cast.Operand, node.TypeOperand)))!;
+
+        if (node.NodeType != ExpressionType.TypeIs
+            || node.Expression.RemoveConvert() is not { } row
+            || row is ParameterExpression && _innerSources.Count == 0
+            || FindEntityType(row.Type) is not { } rowType || rowType.IsOwned()
+            || FindEntityType(node.TypeOperand) is not { } entityType
+            || rowType.FindDiscriminatorProperty() is null)
+            return base.VisitTypeBinary(node);
+
+        var discriminator = new MongoEFDiscriminator(rowType);
+        return Expression.Call(
+            EnumerableContainsMethod.MakeGenericMethod(typeof(BsonValue)),
+            // An abstract type may have no value, and a null would match a row that is not there.
+            Expression.Constant(discriminator.GetDiscriminatorsForTypeAndSubTypes(entityType.ClrType).Where(value => !value.IsBsonNull).ToArray()),
+            MqlField(Visit(row)!, typeof(BsonValue), discriminator.ElementName, BsonValueSerializer.Instance));
+    }
+
+    private static readonly MethodInfo EnumerableContainsMethod = typeof(Enumerable).GetMethods()
+        .Single(m => m.Name == nameof(Enumerable.Contains) && m.GetParameters().Length == 2);
+
     protected override Expression VisitConditional(ConditionalExpression node)
     {
         StoredForms.ThrowIfComputedFromStoredValue(node);
