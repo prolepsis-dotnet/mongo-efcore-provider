@@ -1090,7 +1090,7 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
 
         AssertMql(
             """
-Customers.{ "$sort" : { "City" : 1 } }, { "$limit" : 3 }, { "$project" : { "_ctorArg0" : "$_id", "_ctorArg1" : "$City", "_id" : 0 } }
+Customers.{ "$sort" : { "City" : 1 } }, { "$limit" : 3 }, { "$project" : { "Id" : "$_id", "City" : "$City", "_id" : 0 } }
 """);
     }
 
