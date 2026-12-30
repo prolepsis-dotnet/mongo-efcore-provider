@@ -18,8 +18,10 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Linq.Expressions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Query;
+using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
 
 namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
@@ -282,6 +284,50 @@ internal sealed class MongoGroupElementTranslator
         result = constructed;
         return true;
     }
+
+    /// <summary>
+    /// A whole owned object or complex value of a grouped row (<c>x.Address</c>, <c>l.Size</c>), which only a group key may hold: it is grouped by its contents.
+    /// Not an owned type with a key of its own, which says which object it is.
+    /// </summary>
+    internal bool TryTranslateObject(Expression body, [NotNullWhen(true)] out MongoElementRefExpression? result)
+    {
+        result = null;
+        while (body is IncludeExpression include)
+            body = include.EntityExpression;
+
+        if (ElementEntityType is null && _joinScope is null || !body.TryGetMemberOrEFProperty(out _, out _))
+            return false;
+
+        // A member that is stored as a field says where the object is, and what its type is.
+        foreach (var member in body.Type.GetProperties().Where(p => p.CanRead && p.GetIndexParameters().Length == 0 && p.GetMethod is { IsStatic: false }))
+        {
+            if (!TryTranslateField(Expression.Property(body, member), out var field)
+                || field.ElementName.LastIndexOf('.') is not (> 0 and var end)
+                || field.Property.DeclaringType is not { } type
+                || type.ClrType != body.Type)
+                continue;
+
+            if (type is not IComplexType
+                && !(type is IEntityType entityType && entityType.IsOwned() && !entityType.IsDocumentRoot()
+                     && entityType.FindPrimaryKey()?.Properties.All(p => p.IsShadowProperty()) != false
+                     && !HoldsKeyOfItsOwn(entityType)))
+                return false;
+
+            var value = new MongoOwnedValue(type, IsCollection: false);
+            if (MongoAggregationExpressionRenderer.TryRenderOwnedContents(value, field.ElementName[..end]) is null)
+                return false;
+
+            result = new MongoElementRefExpression(field.ElementName[..end], body.Type, ownedValue: value);
+            return true;
+        }
+
+        return false;
+    }
+
+    // Whether an owned type, or one inside it, has another key than the one it gets from its owner.
+    private static bool HoldsKeyOfItsOwn(IEntityType entityType)
+        => entityType.FindPrimaryKey()?.Properties.All(p => p.IsOwnedTypeKey()) == false
+           || entityType.GetNavigations().Any(n => n.IsEmbedded() && HoldsKeyOfItsOwn(n.TargetEntityType));
 
     /// <summary>A <c>TimeOfDay</c> of a grouped row, which only a group key may hold (<see cref="MongoDatePartExpression.IsTimeOfDay"/>).</summary>
     internal bool TryTranslateTimeOfDay(Expression body, [NotNullWhen(true)] out MongoExpression? result)

@@ -565,7 +565,7 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
         Refuses(rows.GroupBy(r => r.Title).Select(g => new { g.Key, Rows = g.ToList() }));
         Refuses(rows.GroupBy(r => r.Title).Where(g => g.Count() > 1));
         Refuses(rows.GroupBy(r => r.Title));
-        Refuses(rows.GroupBy(r => r.Home).Select(g => g.Count()));
+        Refuses(rows.GroupBy(r => r.Home).Select(g => g.Key));
 
         // An element is compared with the others of its group, or a list is a result of its own.
         var concat = orders.Select(o => new { Title = o.Home.City, o.Home, o.Lines }).Concat(orders.Select(o => new { Title = o.Home.City, o.Home, o.Lines }));

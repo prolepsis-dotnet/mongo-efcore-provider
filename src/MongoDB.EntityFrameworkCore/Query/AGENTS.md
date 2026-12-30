@@ -256,7 +256,7 @@ Scope, joins, grouping:
     or `IsProjectedSetOpOutput`, not whether there are `UnwindSources`.
   - An unwound document that is in every row is like the root (`PresentUnwoundDocuments`): a required property is only missing from a malformed one,
     and reads as its default then, except one of a derived type. One of an owned reference or a left join can be absent, so its members are null in a set operation.
-  - Refused: another `SelectMany` after it, a set operation over whole elements, a whole entity beside other values, and a `GroupBy` on a whole owned object.
+  - Refused: another `SelectMany` after it, a set operation over whole elements, and a whole entity beside other values.
 - **A construction or conditional over a join that can't be read back whole is built by the shaper**
   (`NativeJoinScopeProjectionBinder.TryStageClientMember`): one whose class map names a member differently (`Id` is `_id`), or any over a
   chain. Each value it reads, and a conditional's test, is projected as `_cr<N>`; `MongoSelectDefinition.AddJoinedClientMember` keeps the
@@ -681,6 +681,11 @@ Scope, joins, grouping:
   operand constructs, or of its whole key (`x.N.Value`), is looked up by its path (`ProjectionOf`). EF rejects a second `Select`.
 - **After a `Select` on a set op of whole entities** (`a.Concat(b).Select(x => x.Rank)`, `IsProjectionOfSetOpOutput`) the rows are documents until the final
   `$project`, as without a set op: the `$limit` of `First`/`Single` and the `$match` of `Contains` go to `TrailingOps`, and `Sum`/`Max` reduce the projected value.
+- **A whole owned object or complex value as a key, or in one** (`GroupBy(o => o.Address)`) is grouped by its contents (`TryTranslateObject`): one key part, rendered by
+  `TryRenderOwnedContents` as for a `Distinct`, null if there is no object. `g.Key.City` is the element of that member in it (`TryGetKeyObject`), and `g.Key == null` whether there is one.
+  A value that can't be null, of an object that may be missing, throws, and nothing can be computed from it, unless a null check guards it (`PresentObjects`). Refused:
+  the whole object in the result, and an owned type with a key of its own, also inside the object. Once bound it never falls back (`HasDistinctOfOwnedValues`): the driver
+  would compare what is stored.
 - **A `GroupBy` after a set op** groups the combined rows (`GroupsSetOperation`). `MoveRowsToPriorStage` moves source1's projection, and its own
   `$group` if it has one, to `PriorStage`, which the lowerer emits ahead of the combine. The key and aggregates read the rows of every operand
   (`PriorRows`), not source1's alone. Numbers of different widths can be grouped and aggregated (`IsGrouped`). `g.First()` is an entity only where the rows
@@ -944,8 +949,8 @@ Rendering (null/missing/dialect semantics):
   value resolves from the node's own `ComplexValueProjectionExpression.Source`, never from the registration under its
   projection member**: a member-less construction's or method call's arguments share one member whose registration is
   the last argument's, so `new P(x.Home, x.Work)` read `W|W` (fixed).
-  GroupBy in which a whole complex value takes part (key, key part, read off the grouped elements in a post-group Select:
-  `ThrowIfGroupByOverComplexValue`) is refused with the same message naming GroupBy. Where EF erases the value
+  GroupBy that reads a whole complex value off the grouped elements in a post-group Select (`ThrowIfGroupByOverComplexValue`), or whose key holds one and
+  can't be bound, is refused with the same message naming GroupBy. Where EF erases the value
   (`Select(c => c.Address).GroupBy(a => a.City).Select(g => g.Key)` becomes a leaf-key grouping over the entity) the outcome is
   the pre-existing one of its scalar analogue. Complex types are new
   in this slice, so none of this changes released behaviour.
