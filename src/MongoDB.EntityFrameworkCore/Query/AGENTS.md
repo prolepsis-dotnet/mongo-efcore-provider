@@ -1085,11 +1085,13 @@ Shapers and projections:
   goes to the driver (`Native`) or is refused (`NativeOnly`). A count of a list inside a bare computed value is computed by the server, so only if the query
   runs natively (`allowSizes`).
   By convention, a member that matches a constructor parameter by name holds its argument: `ConstructedRowMembers` gives the `new Row(o.Name)` its members before
-  navigation expansion, and it is then translated as an anonymous type is. Only for a type that a set operation takes, or of which an operator reads a member,
+  navigation expansion, and it is then translated as an anonymous type is, also inside another object (`new { R = new Row(o.Name) }`). `Tuple.Create` and a tuple's
+  constructor are the same. Only for a type that a set operation takes, of which an operator reads a member, or that is inside another object,
   and whose every constructor in the query matches. Rows that are taken whole (`OrderBy(r => r)`, `r == other`, `GroupBy(x => x.R)`, `g.Max()`) aren't marked, because the type decides how they
-  compare, nor are those before a `Select` after a set operation, which only the driver translates.
+  compare, nor are those before a `Select` after a set operation, which only the driver translates, nor for a last `Select` over a `Distinct`, which the shaper evaluates.
   A member of any other row that a constructor makes (`Select(o => new Row(o.Name)).Distinct()`) isn't known to be the argument, whatever its name, so an operator
-  that reads one is refused (`MongoGrouping.HasConstructedRows`, #400), as it is over a join. A tuple or an anonymous type is known to hold its values.
+  that reads one is refused (`MongoGrouping.HasConstructedRows`, #400), as it is over a join. In a last `Select` the shaper constructs the object and reads the member.
+  No document has such a member: never look for an element with its name (`IsMemberOfConstruction`), which is another value of the entity.
   A `Distinct` that a later `Distinct`, `Max` or `Min` makes redundant is left out before navigation expansion (`RedundantDistinctRemover`), with only `Select` and
   `Where` in between, unless one of their lambdas can tell equal rows apart (a `decimal` or `double` as text, a member of a `DateTimeOffset`). Only where the
   query would be refused with it: the members of a tuple row, for one, are translated over a `Distinct` but not over a projection.
