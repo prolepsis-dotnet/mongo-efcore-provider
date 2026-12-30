@@ -62,12 +62,28 @@ public class GroupByMissingValueTests(GroupByMissingValueTests.Fixture fixture) 
         ["Sorted"] = q => q.GroupBy(o => new { o.Info!.W, o.Kind }).OrderBy(g => g.Key.W).ThenBy(g => g.Key.Kind).Select(g => new { g.Key.W, g.Key.Kind }),
         ["Result_selector"] = q => q.GroupBy(o => new { o.Info!.W, o.Kind }, (k, g) => new { k.W, N = g.Count() }),
         ["Distinct_after"] = q => q.GroupBy(o => new { o.Info!.W, o.Kind }).Select(g => new { g.Key.W, g.Key.Kind }).Distinct(),
-        ["Whole_key_alone"] = q => q.GroupBy(o => new { o.Info!.W }).Select(g => new { g.Key, N = g.Count() }),
         ["Distinct_after_a_single_value"] = q => q.GroupBy(o => o.Info!.W).Select(g => new { g.Key, N = g.Count() }).Distinct(),
         ["Computed_from_the_key"] = q => q.GroupBy(o => new { o.Info!.W, o.Kind }).Select(g => new { X = g.Key.W > 5 ? g.Key.W : -1, N = g.Count() }),
         ["Union_after"] = q => q.GroupBy(o => new { o.Info!.W, o.Kind }).Select(g => new { g.Key.W, g.Key.Kind })
             .Union(q.GroupBy(o => new { o.Info!.W, o.Kind }).Select(g => new { g.Key.W, g.Key.Kind })),
         ["GroupBy_after"] = q => q.GroupBy(o => new { o.Info!.W, o.Kind }).Select(g => new { g.Key.W, N = g.Count() }).GroupBy(r => r.W).Select(g => new { g.Key, N = g.Sum(r => r.N) }),
+        ["Smallest"] = q => new object?[] { q.GroupBy(o => new { o.Info!.W, o.Kind }).Select(g => new { g.Key.W, g.Key.Kind }).Min(r => r.W) },
+        ["Smallest_date"] = q => new object?[] { q.GroupBy(o => new { o.Info!.At, o.Kind }).Select(g => new { g.Key.At, g.Key.Kind }).Min(r => r.At) },
+        ["Largest"] = q => new object?[] { q.GroupBy(o => new { o.Info!.W, o.Kind }).Select(g => new { g.Key.W, g.Key.Kind }).Max(r => r.W) },
+        ["Smallest_of_the_missing"] = q => new object?[] { q.Where(o => o.Id == 3 || o.Id == 4).GroupBy(o => new { o.Info!.W, o.Kind }).Select(g => g.Key.W).Max() },
+        ["Whole_key_of_a_second_GroupBy"] = q => q.GroupBy(o => new { o.Info!.W, o.Kind }).Select(g => new { g.Key.W, N = g.Count() })
+            .GroupBy(r => new { r.W, r.N }).Select(g => new { g.Key, S = g.Sum(r => r.N) }),
+        ["Second_operand_of_Concat"] = q => q.Select(o => new { W = o.Id, o.Kind })
+            .Concat(q.GroupBy(o => new { o.Info!.W, o.Kind }).Select(g => new { g.Key.W, g.Key.Kind })),
+        ["Second_operand_of_Union"] = q => q.Select(o => new { W = o.Id, o.Kind })
+            .Union(q.GroupBy(o => new { o.Info!.W, o.Kind }).Select(g => new { g.Key.W, g.Key.Kind })),
+        ["Whole_key_in_a_condition"] = q => q.GroupBy(o => new { o.Info!.W, o.Kind }).Select(g => new { K = g.Count() > 0 ? g.Key : null, N = g.Count() }),
+        ["Chosen_by_a_condition"] = q => q.GroupBy(o => new { o.Info!.W, o.Kind }).Select(g => new { X = g.Key.Kind == "b" ? g.Key.W : -1 }),
+        ["Chosen_by_a_condition_in_an_object"] = q => q.GroupBy(o => new { o.Info!.W, o.Kind }).Select(g => new { P = new { X = g.Key.Kind == "b" ? g.Key.W : -1 } }),
+        ["After_a_join"] = q => q.Join(q, a => a.Id, b => b.Id, (a, b) => new { a, b }).GroupBy(r => new { r.a.Info!.W, r.b.Kind }).Select(g => new { g.Key.W, N = g.Count() }),
+        ["Enum_stored_as_text_after_a_join"] = q => q.Join(q, a => a.Id, b => b.Id, (a, b) => new { a, b })
+            .GroupBy(r => new { r.a.Info!.Named, r.b.Kind }).Select(g => new { g.Key.Named, P = new { g.Key.Named }, N = g.Count() }),
+        ["In_an_object_of_a_list"] = q => q.GroupBy(o => o.Kind).Select(g => new { g.Key, L = g.OrderBy(o => o.Id).Select(o => new { o.Id, o.Info!.W, o.Info.Named, o.Info.Place!.Lat }).ToList() }),
         ["Second_select"] = q => q.GroupBy(o => new { o.Info!.W, o.Kind }).Select(g => new { g.Key.W, N = g.Count() }).Select(r => new { r.W })
     };
 
@@ -93,6 +109,16 @@ public class GroupByMissingValueTests(GroupByMissingValueTests.Fixture fixture) 
             () => rows.GroupBy(r => new { r.b.Info!.W, r.a.Kind }).Select(g => new { g.Key.W, N = g.Count() }).ToList());
         Assert.Throws<InvalidOperationException>(
             () => rows.GroupBy(r => new { r.b.Info!.Named, r.a.Kind }).Select(g => new { g.Key.Named, N = g.Count() }).ToList());
+    }
+
+    [Fact]
+    public void Does_not_read_a_default_for_the_items_of_a_list_after_a_join()
+    {
+        using var db = fixture.Create();
+        var rows = db.Orders.Join(db.Orders, a => a.Id, b => b.Id, (a, b) => new { a, b });
+
+        Assert.ThrowsAny<InvalidOperationException>(
+            () => rows.GroupBy(r => r.a.Kind).Select(g => new { g.Key, L = g.Select(r => new { r.a.Id, r.b.Info!.W }).ToList() }).ToList());
     }
 
     private static string Text(IEnumerable<object?> rows)

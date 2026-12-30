@@ -1175,7 +1175,9 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         {
             MongoArrayExpression list => BuildGroupList([..path, memberName], list.Element, memberType),
             MongoFieldExpression field when _elementDocument is not null
-                => BsonBinding.CreateGetPropertyValueAtPath(_elementDocument, [..path, memberName], field.Property, memberType),
+                => BsonBinding.CreateGetPropertyValueAtPath(
+                    _elementDocument, [..path, memberName], field.Property, memberType,
+                    nullReadsAsDefault: NativeGroupByBinder.IsInOptionalObject(field)),
             MongoFieldExpression field => ReadDocumentConstructionMember(construction, path[0], memberName, field, memberType),
             MongoDocumentConstructionExpression nested => BuildDocumentConstructionExpression(nested, [..path, memberName]),
             MongoElementRefExpression { ValueProperty: { } property } element when !StoredSerialization.HasDefaultKeySerialization(property)
@@ -1197,8 +1199,19 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     /// </summary>
     protected virtual Expression ReadDocumentConstructionMemberGeneric(
         MongoDocumentConstructionExpression construction, string[] path, string memberName, Type readType)
-        => BsonBinding.CreateGetElementValueAtPath(_elementDocument ?? DocParameter, [..path, memberName], readType,
+    {
+        var read = BsonBinding.CreateGetElementValueAtPath(_elementDocument ?? DocParameter, [..path, memberName], readType,
             FindDateTimeKind(construction, memberName, readType));
+        return _elementDocument is null ? ReadMissingGroupValueAsDefault(string.Join(".", [..path, memberName]), read) : read;
+    }
+
+    // A composite _id leaves out a value that a document doesn't have (`o.Address.Number` without an Address). It reads as the default of its type, as the null does
+    // that a $group gives for it as the only key. The stages after the $group keep it missing: other readers take that as the default, but not a null.
+    private Expression ReadMissingGroupValueAsDefault(string alias, Expression read)
+        => _queryExpression.Select.Route == NativeRoute.GroupBy && !ReadsUnprojectedDocuments && !read.Type.IsNullableType()
+            ? Expression.Condition(
+                Expression.Call(IsElementAbsentMethodInfo, DocParameter, Expression.Constant(alias)), Expression.Default(read.Type), read)
+            : read;
 
     private DateTimeKind? FindDateTimeKind(
         MongoDocumentConstructionExpression construction, string memberName, Type readType)
@@ -1545,7 +1558,8 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     {
         var valueType = type.UnwrapNullableType();
         if (valueType == typeof(float) || valueType == typeof(double))
-            return BsonBinding.CreateGetElementValue(DocParameter, alias, type, BsonBinding.CreateRoundingSerializer(type));
+            return ReadMissingGroupValueAsDefault(
+                alias, BsonBinding.CreateGetElementValue(DocParameter, alias, type, BsonBinding.CreateRoundingSerializer(type)));
 
         var dateTimeKind = valueType == typeof(DateTime) || type == typeof(object)
             ? NativeDateTimeKindReadBack.FindForProjectionAlias(_queryExpression.Select, alias)
@@ -1554,7 +1568,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         // `(object)g.Key`: read as what it is, and boxed.
         return type == typeof(object) && dateTimeKind != null
             ? Expression.Convert(BsonBinding.CreateGetElementValue(DocParameter, alias, typeof(DateTime?), dateTimeKind), type)
-            : BsonBinding.CreateGetElementValue(DocParameter, alias, type, dateTimeKind);
+            : ReadMissingGroupValueAsDefault(alias, BsonBinding.CreateGetElementValue(DocParameter, alias, type, dateTimeKind));
     }
 
     /// <summary>

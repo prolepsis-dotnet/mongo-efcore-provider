@@ -305,35 +305,10 @@ internal sealed class MongoSelectLowerer
         }
         else if (select.Projection.Count > 0)
         {
-            stages.Add(new MongoProjectStage([.. select.Projection.Select(p => WithNullForMissingKeyPart(select, p))]));
+            stages.Add(new MongoProjectStage(select.Projection));
         }
 
         AppendSelectOpStages(select.PostGroupOps, stages, sortFields);
-    }
-
-    // A composite _id leaves out a value whose parent isn't there. The rows have null for it, as they have with that value
-    // as the only key, and a null reads as the default of its type. A nullable part is null in the _id already (MongoPipelineFactory.RenderCompositeKeyPart).
-    // A value that is read through its property stays as it is: that read knows of it.
-    private static MongoProjection WithNullForMissingKeyPart(MongoSelectDefinition select, MongoProjection projection)
-    {
-        if (select is not { Grouping.IsCompositeKey: true, IsDistinct: false })
-            return projection;
-
-        var rendered = Rewrite(projection.ServerExpression);
-        return ReferenceEquals(rendered, projection.ServerExpression) ? projection : projection with { RenderedAs = rendered };
-
-        MongoExpression Rewrite(MongoExpression value)
-            => value switch
-            {
-                MongoElementRefExpression { NullSafe: false } key
-                    when (key.ValueProperty is null || StoredSerialization.HasDefaultKeySerialization(key.ValueProperty))
-                         && NativeGroupByBinder.MayLackKeyPart(select, key.Path)
-                    => new MongoElementRefExpression(
-                        key.Path, key.Type, nullSafe: true, key.ValueProperty, key.ThrowsOnNull, computedTime: key.ComputedTime),
-                MongoDocumentConstructionExpression { Members: var members } made when members.Any(m => !ReferenceEquals(Rewrite(m.Value), m.Value))
-                    => new MongoDocumentConstructionExpression(made.OriginalExpression, [.. members.Select(m => (m.MemberName, Rewrite(m.Value)))]),
-                _ => value
-            };
     }
 
     // The terminal scalar aggregate (Count/Sum/Min/Max/Average/Any/All) and the unordered Last()/LastOrDefault() collapse.
@@ -531,7 +506,7 @@ internal sealed class MongoSelectLowerer
         }
 
         stages.Add(new MongoProjectStage(
-            [.. InOrderOf(firstOperand, operand.EmittedProjection).Select(p => WithNullForMissingKeyPart(operand, WithNullUnderMissingParent(operand, p)))], missingAsNull: true,
+            [.. InOrderOf(firstOperand, operand.EmittedProjection).Select(p => WithNullUnderMissingParent(operand, p))], missingAsNull: true,
             [.. operand.PresentUnwoundDocuments]));
         AppendSelectOpStages(operand.PostGroupOps, stages, sortFields);
     }

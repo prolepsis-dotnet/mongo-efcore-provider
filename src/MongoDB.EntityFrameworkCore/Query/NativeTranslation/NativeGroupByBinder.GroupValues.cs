@@ -146,19 +146,21 @@ internal static partial class NativeGroupByBinder
         }
     }
 
-    /// <summary>
-    /// Whether some groups may have no value at <paramref name="path"/>, a non-nullable part of the key: it is in an object that a document may not have
-    /// (<c>o.Address.Number</c>). It is null if it is the whole <c>_id</c>, and missing from a composite one. It reads as the default of its type, unlike that of a
-    /// joined entity (<see cref="MongoGroupingKeyPart.ThrowsOnNull"/>).
-    /// </summary>
+    /// <summary>Whether some groups may have no value at <paramref name="path"/>, a part of the key, because it is in an object that a document may not have.</summary>
     internal static bool MayLackKeyPart(MongoSelectDefinition select, string path)
-        => select.Grouping?.Key.FirstOrDefault(p => path == (p.Name is null ? GroupIdFieldName : GroupIdFieldName + "." + p.Name)) is { } part
-           && MayLackValue(part);
+        => select.Grouping?.Key.FirstOrDefault(p => path == (p.Name is null ? GroupIdFieldName : GroupIdFieldName + "." + p.Name))
+               is { ThrowsOnNull: false, FieldRef: MongoFieldExpression field }
+           && IsInOptionalObject(field);
 
-    private static bool MayLackValue(MongoGroupingKeyPart part)
-        => part is { ThrowsOnNull: false, FieldRef: MongoFieldExpression { NullSafe: false } field }
-           && !field.Property.IsNullable
-           && IsOptional(field.Property.DeclaringType);
+    /// <summary>
+    /// Whether a required value is in an owned object that the grouped entity may not have (<c>o.Address.Number</c>). It reads as the default of its type then, as
+    /// without a <c>GroupBy</c>. That of a joined entity is stored at another path, and has to throw.
+    /// </summary>
+    internal static bool IsInOptionalObject(MongoFieldExpression field)
+        => !field.Property.IsNullable
+           && field.Property.DeclaringType is IEntityType type
+           && IsOptional(type)
+           && field.ElementName == string.Join('.', [.. type.GetDocumentPath(), field.Property.GetElementName()]);
 
     // Whether an object, or one that it is stored in, may be missing.
     private static bool IsOptional(ITypeBase type)
