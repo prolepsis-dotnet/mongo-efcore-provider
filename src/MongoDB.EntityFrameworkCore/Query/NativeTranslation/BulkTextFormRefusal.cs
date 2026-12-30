@@ -61,10 +61,9 @@ internal static class BulkTextFormRefusal
             // A value the client has is turned into text by .NET before the query runs.
             if (node.Method.Name == nameof(ToString) && node.Object is { } receiver && ReadsRow(receiver))
             {
-                receiver = Unbox(receiver);
-                if (Differs(receiver))
+                if (Values(receiver).FirstOrDefault(Differs) is { } value)
                 {
-                    Found ??= $"ToString() over a {(Nullable.GetUnderlyingType(receiver.Type) ?? receiver.Type).Name} value";
+                    Found ??= $"ToString() over a {(Nullable.GetUnderlyingType(value.Type) ?? value.Type).Name} value";
                 }
             }
             else if (node.Method.DeclaringType == typeof(string) && node.Method.Name == nameof(string.Concat) && ReadsRow(node))
@@ -89,7 +88,7 @@ internal static class BulkTextFormRefusal
         // client has are sent as .NET's text.
         private void CheckConcatenated(IEnumerable<Expression> operands)
         {
-            foreach (var operand in operands.Select(Unbox))
+            foreach (var operand in operands.SelectMany(Values))
             {
                 var type = Nullable.GetUnderlyingType(operand.Type) ?? operand.Type;
 
@@ -149,6 +148,15 @@ internal static class BulkTextFormRefusal
 #endif
             }
         }
+
+        // `x.Flag ? (object)x.When : x.Name` and `(object)x.When ?? "none"` have the type object, so each value that can be chosen counts (#535).
+        private static IEnumerable<Expression> Values(Expression expression)
+            => Unbox(expression) switch
+            {
+                ConditionalExpression conditional => Values(conditional.IfTrue).Concat(Values(conditional.IfFalse)),
+                BinaryExpression { NodeType: ExpressionType.Coalesce } coalesce => Values(coalesce.Left).Concat(Values(coalesce.Right)),
+                var value => [value]
+            };
 
         private static Expression Unbox(Expression expression)
         {

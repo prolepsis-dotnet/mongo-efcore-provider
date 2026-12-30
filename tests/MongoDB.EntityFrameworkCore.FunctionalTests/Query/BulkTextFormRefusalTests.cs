@@ -57,6 +57,8 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         public char Letter { get; set; }
         public float Ratio { get; set; }
         public DateTime When { get; set; }
+        public DateTime? MaybeWhen { get; set; }
+        public DateTimeOffset Moment { get; set; }
         public DateOnly Day { get; set; }
         public TimeOnly Time { get; set; }
         public int Number { get; set; }
@@ -74,7 +76,9 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
 
     private static readonly string[] Cases =
     [
-        "flags", "char", "date", "date format", "DateOnly", "TimeOnly", "concat flags", "concat char", "concat date", "concat captured date", "ToUpper", "ToLower", "ToUpperInvariant", "ToLower concat"
+        "flags", "char", "date", "date format", "DateOnly", "TimeOnly", "concat flags", "concat char", "concat date", "concat captured date",
+        "chosen date", "chosen other date", "coalesced date", "nested date", "chosen DateOnly", "chosen TimeOnly", "chosen DateTimeOffset", "chosen flags",
+        "chosen constant date", "string.Concat chosen date", "ToString of chosen date", "date as IFormattable", "ToUpper", "ToLower", "ToUpperInvariant", "ToLower concat"
     ];
 
     private static Expression<Func<Item, string>> ValueFor(string name)
@@ -92,6 +96,18 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
             "concat char" => i => i.Name + i.Letter,
             "concat date" => i => i.Name + i.When,
             "concat captured date" => i => i.Name + captured,
+            "chosen date" => i => i.Name + (i.Flag ? (object)i.When : i.Name),
+            "chosen other date" => i => i.Name + (i.Flag ? i.Name : (object)i.When),
+            "coalesced date" => i => i.Name + ((object?)i.MaybeWhen ?? "none"),
+            "nested date" => i => i.Name + (i.Flag ? (object?)i.MaybeWhen ?? "none" : i.Name),
+            "chosen DateOnly" => i => i.Name + (i.Flag ? (object)i.Day : i.Name),
+            "chosen TimeOnly" => i => i.Name + (i.Flag ? (object)i.Time : i.Name),
+            "chosen DateTimeOffset" => i => i.Name + (i.Flag ? (object)i.Moment : i.Name),
+            "chosen flags" => i => i.Name + (i.Flag ? (object)i.Marks : i.Name),
+            "chosen constant date" => i => i.Name + (i.Flag ? (object)captured : i.Name),
+            "string.Concat chosen date" => i => string.Concat(i.Name, "-", i.Flag ? (object)i.When : i.Name),
+            "ToString of chosen date" => i => (i.Flag ? (object)i.When : i.Name).ToString()!,
+            "date as IFormattable" => i => i.Name + (IFormattable)i.When,
             "ToUpper" => i => i.Name.ToUpper(),
             "ToLower" => i => i.Name.ToLower(),
             "ToUpperInvariant" => i => i.Name.ToUpperInvariant(),
@@ -126,7 +142,8 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         db.Add(new Item
         {
             _id = ObjectId.GenerateNewId(), Name = "n", Flag = true, Kind = Kind.B, MaybeKind = Kind.B, Marks = Marks.Red | Marks.Blue, NamedKind = Kind.B, RepresentedKind = Kind.A,
-            Letter = 'a', Ratio = 1.1f, When = new DateTime(2024, 3, 15, 13, 45, 0, DateTimeKind.Utc), Day = new DateOnly(2024, 3, 15),
+            Letter = 'a', Ratio = 1.1f, When = new DateTime(2024, 3, 15, 13, 45, 0, DateTimeKind.Utc),
+            MaybeWhen = new DateTime(2024, 3, 15, 13, 45, 0, DateTimeKind.Utc), Moment = new DateTimeOffset(2024, 3, 15, 13, 45, 0, TimeSpan.Zero), Day = new DateOnly(2024, 3, 15),
             Time = new TimeOnly(13, 45), Number = 7, Key = new Guid("11111111-2222-3333-4444-555555555555")
         });
         db.SaveChanges();
@@ -180,6 +197,49 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
             () => db.Entities.Where(i => i.Name + i.Letter != "na").OrderBy(i => i.Number).Take(1).ExecuteDelete());
 
         Assert.Equal(1, raw.CountDocuments(FilterDefinition<BsonDocument>.Empty));
+    }
+
+    // #535: in .NET none of these matches the row. On the server the text of the date is another, so each would delete it.
+    [Theory]
+    [MemberData(nameof(NativeModes))]
+    public void Delete_refuses_a_filter_with_a_date_as_an_object(MongoQueryProvider mode)
+    {
+        using var db = Seed(mode, out var raw);
+        var text = "n" + db.Entities.AsNoTracking().Single().When;
+
+        Assert.ThrowsAny<InvalidOperationException>(
+            () => db.Entities.Where(i => i.Name + (i.Flag ? (object)i.When : i.Name) != text).ExecuteDelete());
+        Assert.ThrowsAny<InvalidOperationException>(
+            () => db.Entities.Where(i => i.Name + ((object?)i.MaybeWhen ?? "none") != text).ExecuteDelete());
+
+        Assert.Equal(1, raw.CountDocuments(FilterDefinition<BsonDocument>.Empty));
+    }
+
+    // #535: .NET writes the text of a captured value before the query runs.
+    [Theory]
+    [MemberData(nameof(NativeModes))]
+    public void A_captured_object_has_its_NET_text(MongoQueryProvider mode)
+    {
+        using var db = Seed(mode, out var raw);
+        var when = new DateTime(2024, 3, 15, 13, 45, 0, DateTimeKind.Utc);
+
+        object[] values =
+        [
+            when, DateOnly.FromDateTime(when), TimeOnly.FromDateTime(when), new DateTimeOffset(when), new TimeSpan(1, 2, 3), Guid.Empty,
+            true, 'x', Marks.Red | Marks.Blue, "text", 7, 1.5
+        ];
+        foreach (var value in values)
+        {
+            var expected = "n" + value;
+            Assert.Equal(1, SetOut(db.Entities, i => i.Name + value));
+            Assert.Equal(expected, raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Out"].AsString);
+            Assert.Equal(expected, db.Entities.Select(i => i.Name + value).Single());
+            Assert.Equal(0, db.Entities.Where(i => i.Name + value != expected).ExecuteDelete());
+        }
+
+        object? none = null;
+        Assert.Equal(1, SetOut(db.Entities, i => i.Name + none));
+        Assert.Equal("n", raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Out"].AsString);
     }
 
     // The name of the enum instead of its number would delete the row, and a number that isn't turned into text fails the update.

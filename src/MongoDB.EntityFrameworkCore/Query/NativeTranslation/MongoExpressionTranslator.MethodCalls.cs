@@ -821,7 +821,10 @@ internal sealed partial class MongoExpressionTranslator
         return MongoValueTextExpression.CanWrite(type) ? new MongoValueTextExpression(value, type) : null;
     }
 
-    /// <summary>A captured value in a concatenation: .NET's text for a <see cref="bool"/>, an enum or a <see cref="char"/>, which the server would write in its stored form.</summary>
+    /// <summary>
+    /// A captured value in a concatenation, as .NET's text: the server would write the stored form of a <see cref="bool"/>, an enum or a <see cref="char"/>, and also
+    /// of a date that is captured as an <see cref="object"/>. The server writes a number in its own format.
+    /// </summary>
     private sealed class BoxedTextSerializer : SerializerBase<object?>
     {
         public static readonly BoxedTextSerializer Instance = new();
@@ -829,7 +832,9 @@ internal sealed partial class MongoExpressionTranslator
         public override void Serialize(
             Bson.Serialization.BsonSerializationContext context, Bson.Serialization.BsonSerializationArgs args, object? value)
             => Bson.Serialization.Serializers.BsonValueSerializer.Instance.Serialize(
-                context, args, value is bool or char or Enum ? new BsonString(value.ToString()) : MongoValueRenderer.SerializeByType(value));
+                context, args, value is null || IsNumericType(value.GetType())
+                    ? MongoValueRenderer.SerializeByType(value)
+                    : new BsonString(value.ToString()));
     }
 
     // IndexOf(string|char[, int]) -> $indexOfCP (code points); StringComparison and count overloads fall through.
