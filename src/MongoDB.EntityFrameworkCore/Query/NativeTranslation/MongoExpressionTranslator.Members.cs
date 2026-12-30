@@ -110,6 +110,11 @@ internal sealed partial class MongoExpressionTranslator
                      && mqlField.Arguments is [var mqlReceiver, ConstantExpression { Value: string mqlElementName }, _]:
                 return TryResolveMqlField(mqlField, mqlReceiver, mqlElementName, out property, out fieldPath, out isOuter);
 
+            case var made when DistinctAliasScope is { } rows && FindMemberOfMadeObject(rows, made) is { FieldRef: MongoFieldExpression madeField } madePart:
+                property = madeField.Property;
+                fieldPath = madePart.Name!;
+                return true;
+
             default:
                 return TryResolveOwnedFieldPath(node, out property, out fieldPath, out isOuter);
         }
@@ -465,6 +470,24 @@ internal sealed partial class MongoExpressionTranslator
             : memberName;
 
     /// <summary>
+    /// A member of an object that the rows of a <c>Distinct</c> were made with, <c>r.P.Name</c> after <c>Select(o => new { P = new { o.Name } }).Distinct()</c>, as the
+    /// key part it would be at the top of the row; its name is the path in the row. <see langword="null"/> for any other expression.
+    /// </summary>
+    internal static MongoGroupingKeyPart? FindMemberOfMadeObject(MongoGrouping rows, Expression node)
+    {
+        if (rows.HasConstructedRows || node is not MemberExpression { Expression: { } owner } member)
+            return null;
+
+        var made = owner is MemberExpression { Expression: ParameterExpression row } top
+            ? rows.Key.FirstOrDefault(p => p.Name is not null && p.Name == KeyPartName(rows, row.Type, top.Member.Name))
+            : FindMemberOfMadeObject(rows, owner);
+        return made?.FieldRef is MongoDocumentConstructionExpression { Members: var members }
+               && members.FirstOrDefault(m => m.MemberName == member.Member.Name) is { Value: { } value }
+            ? new MongoGroupingKeyPart(made.Name + "." + member.Member.Name, value, made.ThrowsOnNull)
+            : null;
+    }
+
+    /// <summary>
     /// Resolves a flattened output alias that has no <see cref="IProperty"/> to a <see cref="MongoElementRefExpression"/>:
     /// under <see cref="ProjectedAliasScope"/>, any output alias of a keyed <c>GroupBy(key).Select(...)</c>; under
     /// <see cref="DistinctAliasScope"/>, a computed Distinct key part or a prior grouping's accumulator alias.
@@ -499,6 +522,15 @@ internal sealed partial class MongoExpressionTranslator
             fieldRef = new MongoElementRefExpression(
                 computedKeyPart.Name!, node.Type, throwsOnNull: computedKeyPart.ThrowsOnNull,
                 computedTime: MongoDatePartExpression.ComputedTimeOf(computedKeyPart.FieldRef));
+            return true;
+        }
+
+        if (DistinctAliasScope is { } rows
+            && FindMemberOfMadeObject(rows, node) is { FieldRef: not (MongoFieldExpression or MongoDocumentConstructionExpression) } madePart)
+        {
+            fieldRef = new MongoElementRefExpression(
+                madePart.Name!, madePart.FieldRef.Type, throwsOnNull: madePart.ThrowsOnNull,
+                computedTime: MongoDatePartExpression.ComputedTimeOf(madePart.FieldRef));
             return true;
         }
 

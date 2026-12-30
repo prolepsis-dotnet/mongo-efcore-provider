@@ -1443,16 +1443,9 @@ internal static partial class NativeGroupByBinder
         var keyParts = new List<MongoGroupingKeyPart>();
         foreach (var projection in projections)
         {
-            var property = ValuePropertyOf(projection.Expression, projection.Expression.Type);
             keyParts.Add(
                 new MongoGroupingKeyPart(
-                    projection.Alias,
-                    property is not null
-                        ? new MongoFieldExpression(property, projection.Alias)
-                        : new MongoElementRefExpression(
-                            projection.Alias, projection.Expression.Type, throwsOnNull: projection.ThrowsOnNull,
-                            computedTime: MongoDatePartExpression.ComputedTimeOf(projection.Expression)),
-                    projection.ThrowsOnNull));
+                    projection.Alias, ReadInRow(projection.Expression, projection.Alias, projection.ThrowsOnNull), projection.ThrowsOnNull));
             select.AddProjection(
                 new MongoProjection(
                     projection.Alias,
@@ -1469,6 +1462,16 @@ internal static partial class NativeGroupByBinder
             => value is MongoDocumentConstructionExpression made
                 ? made.Members.All(m => HasOnlyValues(m.Value))
                 : value.Type == typeof(string) || value.Type.IsValueType;
+
+        static MongoExpression ReadInRow(MongoExpression value, string path, bool throwsOnNull)
+            => value is MongoDocumentConstructionExpression made
+                ? new MongoDocumentConstructionExpression(
+                    made.OriginalExpression, made.Members.Select(m => (m.MemberName, ReadInRow(m.Value, path + "." + m.MemberName, throwsOnNull: false))).ToList(),
+                    made.ValuesOfNullable)
+                : ValuePropertyOf(value, value.Type) is { } property
+                    ? new MongoFieldExpression(property, path)
+                    : new MongoElementRefExpression(
+                        path, value.Type, throwsOnNull: throwsOnNull, computedTime: MongoDatePartExpression.ComputedTimeOf(value));
 
         // An object is made again from its members.
         static MongoExpression ReadInKey(MongoExpression value, string path)
@@ -1519,6 +1522,12 @@ internal static partial class NativeGroupByBinder
         if (ReferenceEquals(keySelectorBody, selfParam) && grouping.Key is [var soleKeyPart])
         {
             result = ReadKeyPartAlias(soleKeyPart);
+            return true;
+        }
+
+        if (MongoExpressionTranslator.FindMemberOfMadeObject(grouping, keySelectorBody) is { FieldRef: not MongoDocumentConstructionExpression } madePart)
+        {
+            result = ReadKeyPartAlias(madePart);
             return true;
         }
 

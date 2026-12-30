@@ -29,6 +29,77 @@ public class NestedObjectAfterDistinctTests(TemporaryDatabaseFixture database) :
 {
     private static readonly Dictionary<string, Func<IQueryable<Row>, IEnumerable<object?>>> Queries = new()
     {
+        ["Made_where"] = q => q.Select(d => new { Address = new { City = d.Name } }).Distinct().Where(r => r.Address.City == "a"),
+        ["Made_order"] = q => q.Select(d => new { Address = new { City = d.Name } }).Distinct().OrderByDescending(r => r.Address.City).Take(1),
+        ["Made_group"] = q => q.Select(d => new { Address = new { City = d.Name } }).Distinct().GroupBy(r => r.Address.City).Select(g => new { g.Key, N = g.Count() }),
+        ["Made_max"] = q => new object?[] { q.Select(d => new { Address = new { Zip = d.Number } }).Distinct().Max(r => r.Address.Zip) },
+        ["Grouped_made_where"] = q => q.GroupBy(d => d.Name).Select(g => new { Address = new { City = g.Key } }).Distinct().Where(r => r.Address.City == "a"),
+        ["Grouped_made_order"] = q => q.GroupBy(d => d.Name).Select(g => new { Address = new { City = g.Key } }).Distinct().OrderByDescending(r => r.Address.City).Take(1),
+        ["Grouped_made_max"] = q => new object?[] { q.GroupBy(d => d.Name).Select(g => new { Address = new { Zip = g.Max(d => d.Number) } }).Distinct().Max(r => r.Address.Zip) },
+        ["Plain_where"] = q => q.Select(d => new { P = new { d.Name, d.Number, d.Rank, d.Day, d.Date, d.Converted, Next = d.Number + 1, Q = new { d.Name } } }).Distinct().Where(r => r.P.Name == "a"),
+        ["Plain_where_null"] = q => q.Select(d => new { P = new { d.Name, d.Number, d.Rank, d.Day, d.Date, d.Converted, Next = d.Number + 1, Q = new { d.Name } } }).Distinct().Where(r => r.P.Rank == null),
+        ["Plain_where_not_null"] = q => q.Select(d => new { P = new { d.Name, d.Number, d.Rank, d.Day, d.Date, d.Converted, Next = d.Number + 1, Q = new { d.Name } } }).Distinct().Where(r => r.P.Rank != 3),
+        ["Plain_where_rank"] = q => q.Select(d => new { P = new { d.Name, d.Number, d.Rank, d.Day, d.Date, d.Converted, Next = d.Number + 1, Q = new { d.Name } } }).Distinct().Where(r => r.P.Rank > 2),
+        ["Plain_where_two"] = q => q.Select(d => new { P = new { d.Name, d.Number, d.Rank, d.Day, d.Date, d.Converted, Next = d.Number + 1, Q = new { d.Name } } }).Distinct().Where(r => r.P.Name == "a" && r.P.Rank == 3),
+        ["Plain_where_enum"] = q => q.Select(d => new { P = new { d.Name, d.Number, d.Rank, d.Day, d.Date, d.Converted, Next = d.Number + 1, Q = new { d.Name } } }).Distinct().Where(r => r.P.Day == DayOfWeek.Friday),
+        ["Plain_where_converted"] = q => q.Select(d => new { P = new { d.Name, d.Number, d.Rank, d.Day, d.Date, d.Converted, Next = d.Number + 1, Q = new { d.Name } } }).Distinct().Where(r => r.P.Converted == 4),
+        ["Plain_where_deep"] = q => q.Select(d => new { P = new { d.Name, d.Number, d.Rank, d.Day, d.Date, d.Converted, Next = d.Number + 1, Q = new { d.Name } } }).Distinct().Where(r => r.P.Q.Name == "b"),
+        ["Plain_where_length"] = q => q.Select(d => new { P = new { d.Name, d.Number, d.Rank, d.Day, d.Date, d.Converted, Next = d.Number + 1, Q = new { d.Name } } }).Distinct().Where(r => r.P.Name.Length == 1),
+        ["Plain_where_starts"] = q => q.Select(d => new { P = new { d.Name, d.Number, d.Rank, d.Day, d.Date, d.Converted, Next = d.Number + 1, Q = new { d.Name } } }).Distinct().Where(r => r.P.Name.StartsWith("a")),
+        ["Plain_where_in"] = q => q.Select(d => new { P = new { d.Name, d.Number, d.Rank, d.Day, d.Date, d.Converted, Next = d.Number + 1, Q = new { d.Name } } }).Distinct().Where(r => new[] { "b", "c" }.Contains(r.P.Name)),
+        ["Plain_order"] = q => q.Select(d => new { P = new { d.Name, d.Number, d.Rank, d.Day, d.Date, d.Converted, Next = d.Number + 1, Q = new { d.Name } } }).Distinct().OrderByDescending(r => r.P.Name).ThenBy(r => r.P.Rank).Take(2),
+        ["Plain_order_deep"] = q => q.Select(d => new { P = new { d.Name, d.Number, d.Rank, d.Day, d.Date, d.Converted, Next = d.Number + 1, Q = new { d.Name } } }).Distinct().OrderBy(r => r.P.Q.Name).ThenByDescending(r => r.P.Day).Take(1),
+        ["Plain_group"] = q => q.Select(d => new { P = new { d.Name, d.Number, d.Rank, d.Day, d.Date, d.Converted, Next = d.Number + 1, Q = new { d.Name } } }).Distinct().GroupBy(r => r.P.Name).Select(g => new { g.Key, X = g.Count() }),
+        ["Plain_group_rank"] = q => q.Select(d => new { P = new { d.Name, d.Number, d.Rank, d.Day, d.Date, d.Converted, Next = d.Number + 1, Q = new { d.Name } } }).Distinct().GroupBy(r => r.P.Rank).Select(g => new { g.Key, X = g.Count() }),
+        ["Plain_group_two"] = q => q.Select(d => new { P = new { d.Name, d.Number, d.Rank, d.Day, d.Date, d.Converted, Next = d.Number + 1, Q = new { d.Name } } }).Distinct().GroupBy(r => new { r.P.Name, r.P.Rank }).Select(g => new { g.Key.Name, g.Key.Rank, X = g.Count() }),
+        ["Plain_group_max"] = q => q.Select(d => new { P = new { d.Name, d.Number, d.Rank, d.Day, d.Date, d.Converted, Next = d.Number + 1, Q = new { d.Name } } }).Distinct().GroupBy(r => r.P.Name).Select(g => new { g.Key, X = g.Max(r => r.P.Rank) }),
+        ["Plain_select"] = q => q.Select(d => new { P = new { d.Name, d.Number, d.Rank, d.Day, d.Date, d.Converted, Next = d.Number + 1, Q = new { d.Name } } }).Distinct().Select(r => new { r.P.Name, r.P.Rank }),
+        ["Plain_where_select"] = q => q.Select(d => new { P = new { d.Name, d.Number, d.Rank, d.Day, d.Date, d.Converted, Next = d.Number + 1, Q = new { d.Name } } }).Distinct().Where(r => r.P.Name != "b").Select(r => new { r.P.Rank }),
+        ["Plain_order_select"] = q => q.Select(d => new { P = new { d.Name, d.Number, d.Rank, d.Day, d.Date, d.Converted, Next = d.Number + 1, Q = new { d.Name } } }).Distinct().OrderBy(r => r.P.Name).Select(r => r.P.Q.Name),
+        ["Plain_max"] = q => new object?[] { q.Select(d => new { P = new { d.Name, d.Number, d.Rank, d.Day, d.Date, d.Converted, Next = d.Number + 1, Q = new { d.Name } } }).Distinct().Max(r => r.P.Rank) },
+        ["Plain_min_name"] = q => new object?[] { q.Select(d => new { P = new { d.Name, d.Number, d.Rank, d.Day, d.Date, d.Converted, Next = d.Number + 1, Q = new { d.Name } } }).Distinct().Min(r => r.P.Name) },
+        ["Plain_sum"] = q => new object?[] { q.Select(d => new { P = new { d.Name, d.Number, d.Rank, d.Day, d.Date, d.Converted, Next = d.Number + 1, Q = new { d.Name } } }).Distinct().Sum(r => r.P.Rank) },
+        ["Plain_count"] = q => new object?[] { q.Select(d => new { P = new { d.Name, d.Number, d.Rank, d.Day, d.Date, d.Converted, Next = d.Number + 1, Q = new { d.Name } } }).Distinct().Count(r => r.P.Name == "a") },
+        ["Plain_any"] = q => new object?[] { q.Select(d => new { P = new { d.Name, d.Number, d.Rank, d.Day, d.Date, d.Converted, Next = d.Number + 1, Q = new { d.Name } } }).Distinct().Any(r => r.P.Rank == null) },
+        ["Plain_all"] = q => new object?[] { q.Select(d => new { P = new { d.Name, d.Number, d.Rank, d.Day, d.Date, d.Converted, Next = d.Number + 1, Q = new { d.Name } } }).Distinct().All(r => r.P.Name == "a") },
+        ["Grouped_where"] = q => q.GroupBy(d => new { d.Name, d.Rank, d.Converted }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), Day = g.Max(d => d.Day), Q = new { g.Key.Name } } }).Distinct().Where(r => r.P.Name == "a"),
+        ["Grouped_where_null"] = q => q.GroupBy(d => new { d.Name, d.Rank, d.Converted }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), Day = g.Max(d => d.Day), Q = new { g.Key.Name } } }).Distinct().Where(r => r.P.Rank == null),
+        ["Grouped_where_not_null"] = q => q.GroupBy(d => new { d.Name, d.Rank, d.Converted }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), Day = g.Max(d => d.Day), Q = new { g.Key.Name } } }).Distinct().Where(r => r.P.Rank != 3),
+        ["Grouped_where_rank"] = q => q.GroupBy(d => new { d.Name, d.Rank, d.Converted }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), Day = g.Max(d => d.Day), Q = new { g.Key.Name } } }).Distinct().Where(r => r.P.Rank > 2),
+        ["Grouped_where_two"] = q => q.GroupBy(d => new { d.Name, d.Rank, d.Converted }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), Day = g.Max(d => d.Day), Q = new { g.Key.Name } } }).Distinct().Where(r => r.P.Name == "a" && r.P.Rank == 3),
+        ["Grouped_where_enum"] = q => q.GroupBy(d => new { d.Name, d.Rank, d.Converted }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), Day = g.Max(d => d.Day), Q = new { g.Key.Name } } }).Distinct().Where(r => r.P.Day == DayOfWeek.Friday),
+        ["Grouped_where_converted"] = q => q.GroupBy(d => new { d.Name, d.Rank, d.Converted }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), Day = g.Max(d => d.Day), Q = new { g.Key.Name } } }).Distinct().Where(r => r.P.Converted == 4),
+        ["Grouped_where_deep"] = q => q.GroupBy(d => new { d.Name, d.Rank, d.Converted }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), Day = g.Max(d => d.Day), Q = new { g.Key.Name } } }).Distinct().Where(r => r.P.Q.Name == "b"),
+        ["Grouped_where_length"] = q => q.GroupBy(d => new { d.Name, d.Rank, d.Converted }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), Day = g.Max(d => d.Day), Q = new { g.Key.Name } } }).Distinct().Where(r => r.P.Name.Length == 1),
+        ["Grouped_where_starts"] = q => q.GroupBy(d => new { d.Name, d.Rank, d.Converted }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), Day = g.Max(d => d.Day), Q = new { g.Key.Name } } }).Distinct().Where(r => r.P.Name.StartsWith("a")),
+        ["Grouped_where_in"] = q => q.GroupBy(d => new { d.Name, d.Rank, d.Converted }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), Day = g.Max(d => d.Day), Q = new { g.Key.Name } } }).Distinct().Where(r => new[] { "b", "c" }.Contains(r.P.Name)),
+        ["Grouped_order"] = q => q.GroupBy(d => new { d.Name, d.Rank, d.Converted }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), Day = g.Max(d => d.Day), Q = new { g.Key.Name } } }).Distinct().OrderByDescending(r => r.P.Name).ThenBy(r => r.P.Rank).Take(2),
+        ["Grouped_order_deep"] = q => q.GroupBy(d => new { d.Name, d.Rank, d.Converted }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), Day = g.Max(d => d.Day), Q = new { g.Key.Name } } }).Distinct().OrderBy(r => r.P.Q.Name).ThenByDescending(r => r.P.Day).Take(1),
+        ["Grouped_group"] = q => q.GroupBy(d => new { d.Name, d.Rank, d.Converted }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), Day = g.Max(d => d.Day), Q = new { g.Key.Name } } }).Distinct().GroupBy(r => r.P.Name).Select(g => new { g.Key, X = g.Count() }),
+        ["Grouped_group_rank"] = q => q.GroupBy(d => new { d.Name, d.Rank, d.Converted }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), Day = g.Max(d => d.Day), Q = new { g.Key.Name } } }).Distinct().GroupBy(r => r.P.Rank).Select(g => new { g.Key, X = g.Count() }),
+        ["Grouped_group_two"] = q => q.GroupBy(d => new { d.Name, d.Rank, d.Converted }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), Day = g.Max(d => d.Day), Q = new { g.Key.Name } } }).Distinct().GroupBy(r => new { r.P.Name, r.P.Rank }).Select(g => new { g.Key.Name, g.Key.Rank, X = g.Count() }),
+        ["Grouped_group_max"] = q => q.GroupBy(d => new { d.Name, d.Rank, d.Converted }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), Day = g.Max(d => d.Day), Q = new { g.Key.Name } } }).Distinct().GroupBy(r => r.P.Name).Select(g => new { g.Key, X = g.Max(r => r.P.Rank) }),
+        ["Grouped_select"] = q => q.GroupBy(d => new { d.Name, d.Rank, d.Converted }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), Day = g.Max(d => d.Day), Q = new { g.Key.Name } } }).Distinct().Select(r => new { r.P.Name, r.P.Rank }),
+        ["Grouped_where_select"] = q => q.GroupBy(d => new { d.Name, d.Rank, d.Converted }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), Day = g.Max(d => d.Day), Q = new { g.Key.Name } } }).Distinct().Where(r => r.P.Name != "b").Select(r => new { r.P.Rank }),
+        ["Grouped_order_select"] = q => q.GroupBy(d => new { d.Name, d.Rank, d.Converted }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), Day = g.Max(d => d.Day), Q = new { g.Key.Name } } }).Distinct().OrderBy(r => r.P.Name).Select(r => r.P.Q.Name),
+        ["Grouped_max"] = q => new object?[] { q.GroupBy(d => new { d.Name, d.Rank, d.Converted }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), Day = g.Max(d => d.Day), Q = new { g.Key.Name } } }).Distinct().Max(r => r.P.Rank) },
+        ["Grouped_min_name"] = q => new object?[] { q.GroupBy(d => new { d.Name, d.Rank, d.Converted }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), Day = g.Max(d => d.Day), Q = new { g.Key.Name } } }).Distinct().Min(r => r.P.Name) },
+        ["Grouped_sum"] = q => new object?[] { q.GroupBy(d => new { d.Name, d.Rank, d.Converted }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), Day = g.Max(d => d.Day), Q = new { g.Key.Name } } }).Distinct().Sum(r => r.P.Rank) },
+        ["Grouped_count"] = q => new object?[] { q.GroupBy(d => new { d.Name, d.Rank, d.Converted }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), Day = g.Max(d => d.Day), Q = new { g.Key.Name } } }).Distinct().Count(r => r.P.Name == "a") },
+        ["Grouped_any"] = q => new object?[] { q.GroupBy(d => new { d.Name, d.Rank, d.Converted }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), Day = g.Max(d => d.Day), Q = new { g.Key.Name } } }).Distinct().Any(r => r.P.Rank == null) },
+        ["Grouped_all"] = q => new object?[] { q.GroupBy(d => new { d.Name, d.Rank, d.Converted }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), Day = g.Max(d => d.Day), Q = new { g.Key.Name } } }).Distinct().All(r => r.P.Name == "a") },
+        ["Plain_where_computed"] = q => q.Select(d => new { P = new { d.Name, d.Number, d.Rank, d.Day, d.Date, d.Converted, Next = d.Number + 1, Q = new { d.Name } } }).Distinct().Where(r => r.P.Next == 2),
+        ["Plain_order_computed"] = q => q.Select(d => new { P = new { d.Name, d.Number, d.Rank, d.Day, d.Date, d.Converted, Next = d.Number + 1, Q = new { d.Name } } }).Distinct().OrderByDescending(r => r.P.Next).Take(1),
+        ["Plain_group_computed"] = q => q.Select(d => new { P = new { d.Name, d.Number, d.Rank, d.Day, d.Date, d.Converted, Next = d.Number + 1, Q = new { d.Name } } }).Distinct().GroupBy(r => r.P.Next).Select(g => new { g.Key, X = g.Count() }),
+        ["Plain_where_date"] = q => q.Select(d => new { P = new { d.Name, d.Number, d.Rank, d.Day, d.Date, d.Converted, Next = d.Number + 1, Q = new { d.Name } } }).Distinct().Where(r => r.P.Date.Year == 2020),
+        ["Grouped_where_count"] = q => q.GroupBy(d => new { d.Name, d.Rank, d.Converted }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), Day = g.Max(d => d.Day), Q = new { g.Key.Name } } }).Distinct().Where(r => r.P.N == 1),
+        ["Grouped_order_count"] = q => q.GroupBy(d => new { d.Name, d.Rank, d.Converted }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), Day = g.Max(d => d.Day), Q = new { g.Key.Name } } }).Distinct().OrderByDescending(r => r.P.N).ThenBy(r => r.P.Name).ThenBy(r => r.P.Rank).Take(1),
+        ["Grouped_max_count"] = q => new object?[] { q.GroupBy(d => new { d.Name, d.Rank, d.Converted }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), Day = g.Max(d => d.Day), Q = new { g.Key.Name } } }).Distinct().Max(r => r.P.N) },
+        ["Bare_key_where"] = q => q.GroupBy(d => new { d.Name, d.Rank }).Select(g => g.Key).Distinct().Where(k => k.Name == "a"),
+        ["Bare_key_order"] = q => q.GroupBy(d => new { d.Name, d.Rank }).Select(g => g.Key).Distinct().OrderByDescending(k => k.Name).ThenBy(k => k.Rank).Take(1),
+        ["Bare_key_where_no_distinct"] = q => q.GroupBy(d => new { d.Name, d.Rank }).Select(g => g.Key).Where(k => k.Name == "a"),
+        ["Grouped_concat"] = q => q.GroupBy(d => d.Name).Select(g => new { P = new { V = g.Key } }).Distinct().Concat(q.Select(d => new { P = new { V = d.Name } })),
+        ["Plain_concat"] = q => q.Select(d => new { P = new { V = d.Name } }).Distinct().Concat(q.Select(d => new { P = new { V = d.Name } })),
         ["Made_select"] = q => q.Select(d => new { Address = new { City = d.Name } }).Distinct().Select(r => new { r.Address.City }),
         ["Grouped_made_select"] = q => q.GroupBy(d => d.Name).Select(g => new { Address = new { City = g.Key } }).Distinct().Select(r => new { r.Address.City }),
         ["Grouped_nodist_where"] = q => q.GroupBy(d => d.Name).Select(g => new { Address = new { City = g.Key } }).Where(r => r.Address.City == "a"),
@@ -41,16 +112,9 @@ public class NestedObjectAfterDistinctTests(TemporaryDatabaseFixture database) :
         ["Cond_number_distinct"] = q => q.GroupBy(d => d.Id).Select(g => new { K = g.Count() > 1 ? g.Key : 0 }).Distinct()
     };
 
-    // Not translated yet (#530), or a Distinct over an object that the shaper makes (#474).
+    // A Distinct over an object that the shaper makes (#474).
     private static readonly Dictionary<string, Func<IQueryable<Row>, IEnumerable<object?>>> Refusals = new()
     {
-        ["Made_where"] = q => q.Select(d => new { Address = new { City = d.Name } }).Distinct().Where(r => r.Address.City == "a"),
-        ["Made_order"] = q => q.Select(d => new { Address = new { City = d.Name } }).Distinct().OrderByDescending(r => r.Address.City).Take(1),
-        ["Made_group"] = q => q.Select(d => new { Address = new { City = d.Name } }).Distinct().GroupBy(r => r.Address.City).Select(g => new { g.Key, N = g.Count() }),
-        ["Made_max"] = q => new object?[] { q.Select(d => new { Address = new { Zip = d.Number } }).Distinct().Max(r => r.Address.Zip) },
-        ["Grouped_made_where"] = q => q.GroupBy(d => d.Name).Select(g => new { Address = new { City = g.Key } }).Distinct().Where(r => r.Address.City == "a"),
-        ["Grouped_made_order"] = q => q.GroupBy(d => d.Name).Select(g => new { Address = new { City = g.Key } }).Distinct().OrderByDescending(r => r.Address.City).Take(1),
-        ["Grouped_made_max"] = q => new object?[] { q.GroupBy(d => d.Name).Select(g => new { Address = new { Zip = g.Max(d => d.Number) } }).Distinct().Max(r => r.Address.Zip) },
         ["Cond_key_distinct"] = q => q.GroupBy(d => new { d.Id, d.Name }).Select(g => new { K = g.Count() > 1 ? g.Key : null }).Distinct(),
         ["Cond_obj_distinct"] = q => q.GroupBy(d => d.Id).Select(g => new { K = g.Count() > 1 ? new { Id = g.Key } : null }).Distinct()
     };
@@ -95,9 +159,9 @@ public class NestedObjectAfterDistinctTests(TemporaryDatabaseFixture database) :
 
     private static List<Row> Rows =>
     [
-        new() { Id = 1, Name = "a", Number = 1, Address = new() { City = "x", Zip = 5 }, Other = new() { City = "b", Zip = 6 } },
-        new() { Id = 2, Name = "a", Number = 1, Address = new() { City = "x", Zip = 5 }, Other = new() { City = "a", Zip = 8 } },
-        new() { Id = 3, Name = "b", Number = 7, Address = new() { City = "a", Zip = 9 }, Other = new() { City = "x", Zip = 5 } }
+        new() { Id = 1, Rank = 3, Converted = 4, Day = DayOfWeek.Friday, Date = new(2020, 1, 2, 0, 0, 0, DateTimeKind.Utc), Name = "a", Number = 1, Address = new() { City = "x", Zip = 5 }, Other = new() { City = "b", Zip = 6 } },
+        new() { Id = 2, Converted = 4, Day = DayOfWeek.Monday, Date = new(2020, 1, 2, 0, 0, 0, DateTimeKind.Utc), Name = "a", Number = 1, Address = new() { City = "x", Zip = 5 }, Other = new() { City = "a", Zip = 8 } },
+        new() { Id = 3, Rank = 2, Converted = 5, Day = DayOfWeek.Friday, Date = new(2021, 1, 2, 0, 0, 0, DateTimeKind.Utc), Name = "b", Number = 7, Address = new() { City = "a", Zip = 9 }, Other = new() { City = "x", Zip = 5 } }
     ];
 
     public class Row
@@ -105,6 +169,10 @@ public class NestedObjectAfterDistinctTests(TemporaryDatabaseFixture database) :
         public int Id { get; set; }
         public string Name { get; set; } = "";
         public int Number { get; set; }
+        public int? Rank { get; set; }
+        public int Converted { get; set; }
+        public DayOfWeek Day { get; set; }
+        public DateTime Date { get; set; }
         public Address Address { get; set; } = null!;
         public Address Other { get; set; } = null!;
     }
@@ -123,6 +191,8 @@ public class NestedObjectAfterDistinctTests(TemporaryDatabaseFixture database) :
             => modelBuilder.Entity<Row>(b =>
             {
                 b.Property(r => r.Id).ValueGeneratedNever();
+                b.Property(r => r.Converted).HasConversion(v => v * 2, v => v / 2);
+                b.Property(r => r.Day).HasConversion<string>();
                 b.OwnsOne(r => r.Address, a =>
                 {
                     a.Property(x => x.City).HasElementName("c").HasConversion(v => "!" + v, v => v.Substring(1));
