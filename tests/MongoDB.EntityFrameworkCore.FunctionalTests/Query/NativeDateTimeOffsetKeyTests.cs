@@ -93,6 +93,11 @@ public class NativeDateTimeOffsetKeyTests(TemporaryDatabaseFixture database) : I
         Check((v, _) => v.Select(x => new { x.Group, Inner = new { x.At } }).Distinct());
         Check((v, _) => v.Select(x => x.Maybe ?? x.At).Distinct());
         Check((v, _) => v.Select(x => x.At).Distinct().Where(d => d == probe));
+        Check((v, _) => v.Select(x => new { x.Group, Inner = new { x.At } }).Distinct().Where(r => r.Inner.At == probe));
+        Check((v, _) => v.Select(x => new { Inner = new { x.At, N = x.Group + 1 } }).Distinct().Where(r => r.Inner.At == probe));
+        Check((v, _) => v.Select(x => new { Inner = new { x.Maybe, N = x.Group + 1 } }).Distinct().Where(r => r.Inner.Maybe == null));
+        Check((v, _) => v.Select(x => new { Inner = new { x.At, N = x.Group + 1 } }).Distinct().GroupBy(r => r.Inner.At).Select(g => new { g.Key, N = g.Count() }));
+        Check((v, _) => v.GroupBy(x => new { x.At, x.Group }).Select(g => g.Key).Where(k => k.At == probe));
         Check((v, _) => new[] { v.Select(x => x.At).Distinct().Count() });
         Check((v, _) => v.Select(x => x.Place).Distinct());
         Check((v, _) => new[] { v.Select(x => x.Place).Distinct().Count() });

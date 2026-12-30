@@ -87,6 +87,8 @@ public class MemberNamesByCaseTests(MemberNamesByCaseTests.Fixture fixture) : IC
     [Theory, MemberData(nameof(Cases))]
     public void Gives_what_LINQ_to_objects_gives(string name, MongoQueryProvider mode)
     {
+        Assert.SkipUnless(name != "List" || fixture.TestServer.SupportsSortArray, "Sorting the elements needs $sortArray (server 5.2+).");
+
         using var db = fixture.Create(mode);
         Assert.Equal(Rows(Fixture.Orders.AsQueryable()), Rows(db.Orders.AsNoTracking()));
 

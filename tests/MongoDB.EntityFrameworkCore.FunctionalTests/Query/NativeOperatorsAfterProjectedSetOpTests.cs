@@ -119,6 +119,7 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
 
     private static readonly Dictionary<string, Func<ISource, string>> Translated = new()
     {
+        ["nested twice"] = s => S(s.Rows.Select(x => new { x.Id, N = new { M = new { x.Value } } }).Concat(s.Others.Select(x => new { x.Id, N = new { M = new { x.Value } } })).Where(x => x.N.M.Value > 2)),
         ["owned object, filtered"] = s => S(s.Rows.AsNoTracking().Where(x => x.Own != null).Select(x => new { x.Id, N = x.Own })
             .Concat(s.Rows.Where(x => x.Own != null).Select(x => new { x.Id, N = x.Own })).Where(x => x.N!.Num == 4).AsEnumerable().Select(x => x.Id)),
         ["whole union grouped, then concat"] = s => S(s.Rows.Union(s.Rows).GroupBy(x => x.Value).Select(z => new { z.Key, N = z.Count() })
@@ -750,7 +751,6 @@ public class NativeOperatorsAfterProjectedSetOpTests(NativeOperatorsAfterProject
         ["grouped after: client leaf, second"] = s => S(s.Rows.Select(x => new { V = x.Value, W = 1 }).Concat(s.Others.Select(x => new { V = AddHundred(x.Value), W = 2 })).GroupBy(x => x.W).Select(g => new { g.Key, N = g.Count() })),
         ["grouped after: upper leaf"] = s => S(s.Rows.Select(x => new { V = x.Name!.ToUpper() }).Concat(s.Others.Select(x => new { V = x.Name!.ToUpper() })).GroupBy(x => x.V).Select(g => new { g.Key, N = g.Count() })),
         ["grouped after: upper key"] = s => S(s.Rows.Where(x => x.Name != null).Select(x => new { x.Name }).Concat(s.Others.Where(x => x.Name != null).Select(x => new { x.Name })).GroupBy(x => x.Name!.ToUpper()).Select(g => new { g.Key, N = g.Count() })),
-        ["nested twice"] = s => S(s.Rows.Select(x => new { x.Id, N = new { M = new { x.Value } } }).Concat(s.Others.Select(x => new { x.Id, N = new { M = new { x.Value } } })).Where(x => x.N.M.Value > 2)),
         ["nested mixed enums"] = s => S(s.Rows.Select(x => new { x.Id, N = new { K = x.Text } }).Concat(s.Rows.Select(x => new { x.Id, N = new { K = x.Kind } }))),
         ["nested mixed enums, union"] = s => S(s.Rows.Select(x => new { x.Id, N = new { K = x.Kind } }).Union(s.Rows.Select(x => new { x.Id, N = new { K = x.Text } }))),
         ["nested mixed enums, where"] = s => S(s.Rows.Select(x => new { x.Id, N = new { K = x.Kind } }).Concat(s.Rows.Select(x => new { x.Id, N = new { K = x.Text } })).Where(x => x.N.K == Kind.High)),
