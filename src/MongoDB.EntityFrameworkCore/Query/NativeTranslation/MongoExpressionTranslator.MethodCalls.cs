@@ -786,10 +786,21 @@ internal sealed partial class MongoExpressionTranslator
     /// </returns>
     private static MongoExpression? TextOf(MongoExpression value, Type type)
     {
-        if (type == typeof(object) && value is MongoConstantExpression { Value: { } boxed })
-            type = boxed.GetType();
+        // `EF.Property<object>(x, "When")`, or a value as an object, an interface or an Enum.
+        if (IsBoxType(type))
+        {
+            type = value switch
+            {
+                MongoConstantExpression { Value: { } boxed } => boxed.GetType(),
+                MongoFieldExpression field => field.Property.ClrType,
+                _ => type
+            };
+        }
 
         type = type.UnwrapNullableType();
+        if (type == typeof(DateTimeOffset))
+            return null;
+
         if (type != typeof(bool) && type != typeof(char) && !type.IsEnum)
             return new MongoConvertExpression(value, typeof(string));
 
@@ -821,9 +832,13 @@ internal sealed partial class MongoExpressionTranslator
         return MongoValueTextExpression.CanWrite(type) ? new MongoValueTextExpression(value, type) : null;
     }
 
+    // Any type but that of a value or a text: object, IFormattable, Enum.
+    internal static bool IsBoxType(Type type)
+        => !type.IsValueType && type != typeof(string);
+
     /// <summary>
     /// A captured value in a concatenation, as .NET's text: the server would write the stored form of a <see cref="bool"/>, an enum or a <see cref="char"/>, and also
-    /// of a date that is captured as an <see cref="object"/>. The server writes a number in its own format.
+    /// of a date that is captured as an <see cref="object"/> or an interface. The server writes a number in its own format.
     /// </summary>
     private sealed class BoxedTextSerializer : SerializerBase<object?>
     {

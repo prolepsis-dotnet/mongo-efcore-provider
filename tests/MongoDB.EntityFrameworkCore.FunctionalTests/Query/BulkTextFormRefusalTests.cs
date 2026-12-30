@@ -78,7 +78,9 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
     [
         "flags", "char", "date", "date format", "DateOnly", "TimeOnly", "concat flags", "concat char", "concat date", "concat captured date",
         "chosen date", "chosen other date", "coalesced date", "nested date", "chosen DateOnly", "chosen TimeOnly", "chosen DateTimeOffset", "chosen flags",
-        "chosen constant date", "string.Concat chosen date", "ToString of chosen date", "date as IFormattable", "ToUpper", "ToLower", "ToUpperInvariant", "ToLower concat"
+        "chosen constant date", "string.Concat chosen date", "ToString of chosen date", "date as IFormattable", "date as an object as IComparable", "DateTimeOffset as IFormattable", "date by name", "chosen date by name", "date by name as IFormattable", "DateOnly by name", "TimeOnly by name",
+        "DateTimeOffset by name",
+        "char by name", "flags by name", "ToString of date by name", "ToUpper", "ToLower", "ToUpperInvariant", "ToLower concat"
     ];
 
     private static Expression<Func<Item, string>> ValueFor(string name)
@@ -108,6 +110,17 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
             "string.Concat chosen date" => i => string.Concat(i.Name, "-", i.Flag ? (object)i.When : i.Name),
             "ToString of chosen date" => i => (i.Flag ? (object)i.When : i.Name).ToString()!,
             "date as IFormattable" => i => i.Name + (IFormattable)i.When,
+            "date as an object as IComparable" => i => i.Name + (i.Flag ? (IComparable)(object)i.When : i.Name),
+            "DateTimeOffset as IFormattable" => i => i.Name + (IFormattable)i.Moment,
+            "date by name" => i => i.Name + EF.Property<object>(i, "When"),
+            "chosen date by name" => i => i.Name + (i.Flag ? EF.Property<object>(i, "MaybeWhen") : i.Name),
+            "date by name as IFormattable" => i => i.Name + EF.Property<IFormattable>(i, "When"),
+            "DateOnly by name" => i => i.Name + EF.Property<object>(i, "Day"),
+            "TimeOnly by name" => i => i.Name + EF.Property<object>(i, "Time"),
+            "DateTimeOffset by name" => i => i.Name + EF.Property<object>(i, "Moment"),
+            "char by name" => i => i.Name + EF.Property<object>(i, "Letter"),
+            "flags by name" => i => i.Name + EF.Property<object>(i, "Marks"),
+            "ToString of date by name" => i => EF.Property<object>(i, "When").ToString()!,
             "ToUpper" => i => i.Name.ToUpper(),
             "ToLower" => i => i.Name.ToLower(),
             "ToUpperInvariant" => i => i.Name.ToUpperInvariant(),
@@ -211,6 +224,8 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
             () => db.Entities.Where(i => i.Name + (i.Flag ? (object)i.When : i.Name) != text).ExecuteDelete());
         Assert.ThrowsAny<InvalidOperationException>(
             () => db.Entities.Where(i => i.Name + ((object?)i.MaybeWhen ?? "none") != text).ExecuteDelete());
+        Assert.ThrowsAny<InvalidOperationException>(
+            () => db.Entities.Where(i => i.Name + EF.Property<object>(i, "When") != text).ExecuteDelete());
 
         Assert.Equal(1, raw.CountDocuments(FilterDefinition<BsonDocument>.Empty));
     }
@@ -237,9 +252,38 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
             Assert.Equal(0, db.Entities.Where(i => i.Name + value != expected).ExecuteDelete());
         }
 
+        IFormattable formattable = when;
+        Assert.Equal(1, SetOut(db.Entities, i => i.Name + formattable));
+        Assert.Equal("n" + formattable, raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Out"].AsString);
+        Assert.Equal(0, db.Entities.Where(i => i.Name + formattable != "n" + formattable).ExecuteDelete());
+        IComparable comparable = 'x';
+        Assert.Equal(0, db.Entities.Where(i => i.Name + (i.Flag ? comparable : i.Name) != "nx").ExecuteDelete());
+        ValueType valueType = when;
+        Assert.Equal(0, db.Entities.Where(i => i.Name + valueType != "n" + valueType).ExecuteDelete());
+        Enum marks = Marks.Red | Marks.Blue;
+        Assert.Equal(0, db.Entities.Where(i => i.Name + marks != "nRed, Blue").ExecuteDelete());
+        IFormattable number = 7;
+        Assert.Equal(0, db.Entities.Where(i => i.Name + number != "n7").ExecuteDelete());
+
         object? none = null;
         Assert.Equal(1, SetOut(db.Entities, i => i.Name + none));
         Assert.Equal("n", raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Out"].AsString);
+    }
+
+    // #535: the type of the property counts, not the one that EF.Property is asked for.
+    [Theory]
+    [MemberData(nameof(NativeModes))]
+    public void A_property_read_by_name_as_an_object_has_the_text_of_its_type(MongoQueryProvider mode)
+    {
+        using var db = Seed(mode, out var raw);
+
+        Assert.Equal(1, SetOut(db.Entities, i => i.Name + EF.Property<object>(i, "Kind")));
+        Assert.Equal("nB", raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Out"].AsString);
+        Assert.Equal("nTrue", db.Entities.Select(i => i.Name + EF.Property<object>(i, "Flag")).Single());
+        Assert.Equal(0, db.Entities.Where(i => i.Name + EF.Property<object>(i, "Flag") != "nTrue").ExecuteDelete());
+        Assert.Equal(0, db.Entities.Where(i => i.Name + EF.Property<object>(i, "Number") != "n7").ExecuteDelete());
+        Assert.Equal(0, db.Entities.Where(i => i.Name + EF.Property<object>(i, "Name") != "nn").ExecuteDelete());
+        Assert.Equal(1, db.Entities.Count(i => i.Name + EF.Property<object>(i, "MaybeKind") == "nB"));
     }
 
     // The name of the enum instead of its number would delete the row, and a number that isn't turned into text fails the update.

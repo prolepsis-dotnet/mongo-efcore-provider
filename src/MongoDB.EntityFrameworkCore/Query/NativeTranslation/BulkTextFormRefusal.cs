@@ -63,7 +63,7 @@ internal static class BulkTextFormRefusal
             {
                 if (Values(receiver).FirstOrDefault(Differs) is { } value)
                 {
-                    Found ??= $"ToString() over a {(Nullable.GetUnderlyingType(value.Type) ?? value.Type).Name} value";
+                    Found ??= $"ToString() over a {TypeOf(value).Name} value";
                 }
             }
             else if (node.Method.DeclaringType == typeof(string) && node.Method.Name == nameof(string.Concat) && ReadsRow(node))
@@ -90,7 +90,7 @@ internal static class BulkTextFormRefusal
         {
             foreach (var operand in operands.SelectMany(Values))
             {
-                var type = Nullable.GetUnderlyingType(operand.Type) ?? operand.Type;
+                var type = TypeOf(operand);
 
                 // A char read out of a string is already text on the server.
                 if (Differs(operand) && (type != typeof(char) || IsStoredMember(operand)) && (!type.IsEnum || ReadsRow(operand)))
@@ -102,14 +102,23 @@ internal static class BulkTextFormRefusal
 
         private bool Differs(Expression value)
         {
-            var type = Nullable.GetUnderlyingType(value.Type) ?? value.Type;
+            var type = TypeOf(value);
             if (type.IsEnum)
             {
                 return !IsStoredAsString(value) && !MongoValueTextExpression.CanWrite(type);
             }
 
             return type == typeof(char)
-                   || type == typeof(DateTime) || type == typeof(DateOnly) || type == typeof(TimeOnly);
+                   || type == typeof(DateTime) || type == typeof(DateTimeOffset) || type == typeof(DateOnly) || type == typeof(TimeOnly);
+        }
+
+        // `EF.Property<object>(x, "When")` has the type object, and the text of a DateTime (#535).
+        private Type TypeOf(Expression value)
+        {
+            var type = MongoExpressionTranslator.IsBoxType(value.Type) && TryGetMember(value, out var instance, out var name)
+                ? FindProperties(instance, name).FirstOrDefault()?.ClrType ?? value.Type
+                : value.Type;
+            return Nullable.GetUnderlyingType(type) ?? type;
         }
 
         private bool IsStoredMember(Expression value)
@@ -123,16 +132,18 @@ internal static class BulkTextFormRefusal
                 return false;
             }
 
-            var properties = AllTypes(model)
-                .Where(t => t.ClrType == instance.Type)
-                .Select(t => t.FindProperty(name))
-                .OfType<IReadOnlyProperty>()
-                .ToList();
-
+            var properties = FindProperties(instance, name);
             return properties.Count > 0
                    && properties.All(p => (p.FindTypeMapping()?.Converter?.ProviderClrType ?? p.GetProviderClrType()) == typeof(string)
                                           || p.GetBsonRepresentation()?.BsonType == BsonType.String);
         }
+
+        private List<IReadOnlyProperty> FindProperties(Expression instance, string name)
+            => AllTypes(model)
+                .Where(t => t.ClrType == instance.Type)
+                .Select(t => t.FindProperty(name))
+                .OfType<IReadOnlyProperty>()
+                .ToList();
 
         private static IEnumerable<IReadOnlyTypeBase> AllTypes(IReadOnlyModel model)
         {
@@ -160,8 +171,8 @@ internal static class BulkTextFormRefusal
 
         private static Expression Unbox(Expression expression)
         {
-            while (expression is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } convert
-                   && (convert.Type == typeof(object) || convert.Type == typeof(Enum)))
+            while (expression is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Method: null } convert
+                   && MongoExpressionTranslator.IsBoxType(convert.Type))
             {
                 expression = convert.Operand;
             }

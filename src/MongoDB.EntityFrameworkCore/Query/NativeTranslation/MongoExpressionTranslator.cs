@@ -2790,8 +2790,8 @@ internal sealed partial class MongoExpressionTranslator
         if (Visitors.MongoProjectionBindingExpressionVisitor.IsDateTimeOffsetValue(operand))
             return null;
 
-        if (operand is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Type: var boxedType } boxing
-            && boxedType == typeof(object))
+        if (operand is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Method: null, Type: var boxedType } boxing
+            && IsBoxType(boxedType))
             operand = boxing.Operand;
 
         if (operand is BinaryExpression { NodeType: ExpressionType.Add } nestedAdd && nestedAdd.Type == typeof(string))
@@ -2799,7 +2799,7 @@ internal sealed partial class MongoExpressionTranslator
 
         // `x.Flag ? (object)(int)x.Level : x.Name`: each branch has a type of its own, which only the expression says. The translated cast is the bare
         // field, whose type is still the enum.
-        if (operand.Type == typeof(object))
+        if (IsBoxType(operand.Type))
         {
             if (operand is ConditionalExpression conditional)
             {
@@ -2823,7 +2823,7 @@ internal sealed partial class MongoExpressionTranslator
         if (value is null)
             return null;
 
-        if (value is MongoParameterExpression { ForSerialization: null, ExplicitSerializer: null } boxed && operand.Type == typeof(object))
+        if (value is MongoParameterExpression { ForSerialization: null, ExplicitSerializer: null } boxed && IsBoxType(operand.Type))
         {
             value = new MongoParameterExpression(
                 boxed.Name, forSerialization: null, arrayElementIndex: boxed.ArrayElementIndex, valueType: boxed.ValueType,
