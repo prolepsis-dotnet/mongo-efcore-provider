@@ -495,19 +495,17 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
     }
 
     public static TheoryData<string> GroupByOverComplexValueShapes
-        => ["key", "anon_key_part", "grouped_select_complex", "grouped_first_complex"];
+        => ["grouped_select_complex", "grouped_first_complex"];
 
     [Theory]
     [MemberData(nameof(GroupByOverComplexValueShapes))]
     public void GroupBy_over_a_whole_complex_value_is_refused(string shape)
     {
-        // A whole complex value taking part in a grouping (the key, a key part, or read off the grouped elements in
-        // the result) is refused with the whole-value message naming GroupBy.
+        // A whole complex value read off the grouped elements in the result is refused with the whole-value message naming
+        // GroupBy. A key is grouped by its contents (GroupByWholeObjectTests).
         var collection = SeedCustomers(nameof(GroupBy_over_a_whole_complex_value_is_refused) + shape);
         AssertOperandRefused(m => Customers(collection, m, q => shape switch
         {
-            "key" => q.GroupBy(c => c.Address).Select(g => g.Count()).ToList().Select(x => x.ToString()),
-            "anon_key_part" => q.GroupBy(c => new { c.Name, c.Address }).Select(g => g.Count()).ToList().Select(x => x.ToString()),
             "grouped_select_complex" => q.GroupBy(c => c.Name).Select(g => new { g.Key, A = g.Select(x => x.Address) }).Distinct().ToList().Select(x => x.Key),
             _ => q.GroupBy(c => c.Name).Select(g => new { g.Key, A = g.First().Address }).ToList().Select(x => x.Key)
         }), "GroupBy");

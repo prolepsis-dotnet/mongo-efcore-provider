@@ -657,13 +657,19 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             // stored differently.
             MongoConditionalExpression { IfFalse: MongoElementRefExpression keyRef } when select is { IsDistinct: true, Grouping: not null }
                 => StoredField(select, keyRef),
-            MongoElementRefExpression { Path: var path } when select.Grouping is { } grouping
+            MongoElementRefExpression { Path: var path } element when select.Grouping is { } grouping
                 => ((path == "_id" && grouping.Key.Count == 1
                         ? grouping.Key[0]
                         : grouping.Key.FirstOrDefault(k => k.Name != null && path == "_id." + k.Name))
-                    ?.FieldRef ?? AccumulatedValue(grouping, path)) as MongoFieldExpression,
+                    ?.FieldRef ?? AccumulatedValue(grouping, path) ?? MemberOfKeyObject(element)) as MongoFieldExpression,
             _ => null
         };
+
+    // A member of a whole object in the key (`g.Key.Kind`) is stored there as in the object.
+    private static MongoFieldExpression? MemberOfKeyObject(MongoElementRefExpression element)
+        => element.ValueProperty is { } property && element.Path.StartsWith("_id.", StringComparison.Ordinal)
+            ? new MongoFieldExpression(property, element.Path)
+            : null;
 
     // What an accumulator collects or picks of each element (`$push`, `$first`), past the condition that leaves some out.
     private static MongoExpression? AccumulatedValue(MongoGrouping grouping, string outputField)

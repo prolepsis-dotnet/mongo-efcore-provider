@@ -197,7 +197,9 @@ internal static partial class MongoAggregationExpressionRenderer
     internal static BsonDocument? TryRenderOwnedContents(MongoOwnedValue value, string path)
         => TryRenderMemberContents(value.EntityType, "$" + path, value.IsCollection, canBeNull: false, NestedElementVariable(null));
 
-    // A key that EF Core made up: it says which object this is, not what it contains.
+    // A key that EF Core made up: it says which object this is, or whose, not what it contains. A type with a key of its own stores its foreign key.
     private static bool IsSynthesizedKey(IReadOnlyProperty property)
-        => property.IsShadowProperty() && property.IsStoredOwnedTypeKey();
+        => property.IsShadowProperty()
+           && (property.IsStoredOwnedTypeKey()
+               || property.DeclaringType is IReadOnlyEntityType entityType && entityType.FindOwnership()?.Properties.Contains(property) == true);
 }
