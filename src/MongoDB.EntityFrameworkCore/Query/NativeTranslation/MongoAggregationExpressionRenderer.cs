@@ -1390,14 +1390,14 @@ internal static partial class MongoAggregationExpressionRenderer
 
     /// <summary>As <see cref="MayBeNullBehindNonNullableType"/>, also for a nullable stored value (<c>x.Score.Value</c>), but not where a condition has checked it for null.</summary>
     internal static bool MayBeNullUnlessChecked(MongoExpression node)
-        => WalkNullBehindNonNullableType(node, [], new(Coalesces: true)).MayBeNull;
+        => WalkNullBehindNonNullableType(node, [], new(StoredFields: true)).MayBeNull;
 
     /// <summary>
     /// Whether a value that is read as a non-nullable type is null where an optional value is absent (<c>x.Name!.Length</c>), so that C# throws. Not where only a malformed
     /// document, without a required value, makes it null.
     /// </summary>
     internal static bool IsNullForAbsentValue(MongoExpression node)
-        => WalkNullBehindNonNullableType(node, [], new(Coalesces: true, OuterIsRow: true, RequiredFields: false)).MayBeNull;
+        => WalkNullBehindNonNullableType(node, [], new(OuterIsRow: true, RequiredFields: false)).MayBeNull;
 
     // Whether a value may be null behind its non-nullable type, and whether an operator between that null and the value
     // may absorb it into a non-null answer (Decline). One walker answers both so they can't cover different nodes: a
@@ -1409,10 +1409,11 @@ internal static partial class MongoAggregationExpressionRenderer
     }
 
     // What the walk counts as a possible null. MissingFields: a non-nullable property's field too, as in a malformed document that omits it (projection leaves only; see
-    // NonNullableValueRead.ThrowOnMalformedNull). StoredFields: a nullable stored value. Coalesces: a `??` whose two sides can be null.
+    // NonNullableValueRead.ThrowOnMalformedNull). StoredFields: a nullable stored value, a null constant or variable, and a `??` whose two sides can be null.
     // OuterIsRow: an outer field and a field are of the same document, as in the rows of a join, so that a check of one is a check of the other.
     // RequiredFields: a required value that only a malformed document lacks. Without them, one in an object that may be missing counts whatever its type.
-    private readonly record struct NullWalk(bool MissingFields = false, bool StoredFields = true, bool Coalesces = false, bool OuterIsRow = false, bool RequiredFields = true);
+    // Name at least one of them: `new()` leaves all of them false, without the defaults.
+    private readonly record struct NullWalk(bool MissingFields = false, bool StoredFields = true, bool OuterIsRow = false, bool RequiredFields = true);
 
     // nonNull: operands a conditional's test has proven non-null on the branch being inspected.
     private static NullBehindNonNullable WalkNullBehindNonNullableType(
@@ -1471,12 +1472,13 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoConditionalExpression conditional
                 => WalkNullBehindNonNullableType(conditional.IfTrue, [.. nonNull, .. ProvenNonNullWhen(conditional.Test, true)], counts)
                    | WalkNullBehindNonNullableType(conditional.IfFalse, [.. nonNull, .. ProvenNonNullWhen(conditional.Test, false)], counts),
-            // `x.Score ?? x.Rank`: a missing non-nullable fallback field (or an operator over one) is the leaf's
-            // malformed-document value. Only with MissingFields: group keys and accumulators are unchanged.
-            MongoCoalesceExpression coalesce when counts.MissingFields
-                => WalkNullBehindNonNullableType(coalesce.Right, nonNull, counts),
-            // `x.Score ?? x.Rank.Value` is null where both are.
-            MongoCoalesceExpression coalesce when counts.Coalesces && MayBeNullUnlessProven(coalesce.Left, nonNull, counts)
+            // `(x.Rank > 1 ? five : null).Value`, for a constant or a variable (#566).
+            MongoConstantExpression { Value: null } when counts.StoredFields => new(true, false),
+            MongoParameterExpression { ValueType: { } parameterType } when counts.StoredFields => new(IsNullableClrType(parameterType), false),
+            // `x.Score ?? x.Rank.Value` and `(x.Score ?? x.Other).Value` are null where both sides are. `x.Score ?? x.Rank`: a missing non-nullable
+            // fallback field (or an operator over one) is the leaf's malformed-document value, only with MissingFields.
+            // Group keys and accumulators are unchanged.
+            MongoCoalesceExpression coalesce when counts.MissingFields || counts.StoredFields && MayBeNullUnlessProven(coalesce.Left, nonNull, counts)
                 => WalkNullBehindNonNullableType(coalesce.Right, nonNull, counts),
             _ => default
         };

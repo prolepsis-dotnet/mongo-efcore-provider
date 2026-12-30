@@ -1520,8 +1520,13 @@ internal sealed partial class MongoExpressionTranslator
                     return new MongoBinaryExpression(
                         MongoBinaryOperator.NotEqual, nullableAlias, new MongoConstantExpression(null, forSerialization: null));
 
-                if (!TryResolveMember(Unwrap(hasValueReceiver), out var nullableProperty, out var nullablePath, out var hasValueIsOuter)
-                    || hasValueIsOuter)
+                if (!TryResolveMember(Unwrap(hasValueReceiver), out var nullableProperty, out var nullablePath, out var hasValueIsOuter))
+                {
+                    // A part of a date, as a nullable: `((int?)x.Sent.Value.Year).HasValue` (#566).
+                    return TranslateNode(Expression.NotEqual(hasValueReceiver, Expression.Constant(null, hasValueReceiver.Type)));
+                }
+
+                if (hasValueIsOuter)
                     return null;
 
                 return new MongoBinaryExpression(
@@ -2631,6 +2636,10 @@ internal sealed partial class MongoExpressionTranslator
         // What isn't a field of the $group's output: the size or a reduction of a set of values.
         if (node is MongoGroupValueExpression { Value: not MongoElementRefExpression } groupValue)
             return groupValue.Value;
+
+        // The Value of a computed nullable (`(x.Score + 1).Value`) is that nullable, as it is for a stored one (#566).
+        if (UnwrapNullableValue(node) is var nullable && nullable != node)
+            return TranslateOperand(nullable, allowNumericWidening);
 
         // Embedded-collection element count (owned b.Posts.Count, complex c.Addresses.Count / .Count() / .LongCount());
         // the renderer picks the dialect. Runs after TryResolveMember so a mapped scalar named "Count" wins.

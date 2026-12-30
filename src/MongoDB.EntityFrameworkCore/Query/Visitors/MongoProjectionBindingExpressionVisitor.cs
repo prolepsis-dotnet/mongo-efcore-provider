@@ -646,7 +646,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                // walk, which applies it to the bound receiver.
                MethodCallExpression call => !IsPropertyRead(call) && (IsClientMethod(call) || !IsOverriddenToString(call)),
                MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: { } receiver }
-                   when Nullable.GetUnderlyingType(receiver.Type) is not null => false,
+                   when Nullable.GetUnderlyingType(receiver.Type) is not null => IsClientComputedLeaf(receiver, acceptsConsumedToString),
                MemberExpression member => !IsPropertyRead(member),
                _ => false
            }

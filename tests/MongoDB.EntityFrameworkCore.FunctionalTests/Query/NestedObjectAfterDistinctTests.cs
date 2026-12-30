@@ -219,6 +219,10 @@ public class NestedObjectAfterDistinctTests(TemporaryDatabaseFixture database) :
         ["Alias_only_key_where"] = q => q.GroupBy(d => new { _v = d.Number }).Select(g => g.Key).Where(k => k._v == 1),
         ["Alias_only_key_max"] = q => new object?[] { q.GroupBy(d => new { _v = d.Number }).Select(g => g.Key).Max(k => k._v) },
         ["Alias_twice_where"] = q => q.GroupBy(d => new { n = d.Id, _v = new { n = d.Number, _v = new { n = d.Number + 5 } } }).Select(g => g.Key).Where(k => k._v._v.n == 6),
+        ["Alias_id_key_distinct_where"] = q => q.GroupBy(d => new { d.Id, _v = new { Id = d.Number } }).Select(g => g.Key).Distinct().Where(k => k._v.Id == 1),
+        ["Alias_id_key_distinct_max"] = q => new object?[] { q.GroupBy(d => new { d.Id, _v = new { Id = d.Number } }).Select(g => g.Key).Distinct().Max(k => k._v.Id) },
+        ["Alias_id_key_distinct_order"] = q => q.GroupBy(d => new { d.Id, _v = new { Id = d.Number } }).Select(g => g.Key).Distinct().OrderBy(k => k._v.Id).ThenByDescending(k => k.Id).Take(1),
+        ["Alias_id_flat_key_distinct_where"] = q => q.GroupBy(d => new { d.Id, _v = d.Number }).Select(g => g.Key).Distinct().Where(k => k._v == 1),
         ["Alias_distinct_where"] = q => q.Select(d => new { n = d.Id, _v = new { n = d.Number } }).Distinct().Where(r => r._v.n == 1),
         ["Alias_wrapped_key_where"] = q => q.GroupBy(d => new { n = d.Id, m = d.Number }).Select(g => new { _v = g.Key }).Where(r => r._v.m == 1),
         ["Alias_wrapped_key_order"] = q => q.GroupBy(d => new { n = d.Id, m = d.Number }).Select(g => new { _v = g.Key }).OrderBy(r => r._v.m).ThenByDescending(r => r._v.n).Take(1),
@@ -266,11 +270,7 @@ public class NestedObjectAfterDistinctTests(TemporaryDatabaseFixture database) :
         ["Order_by_object"] = q => q.Select(d => new { P = new { d.Name, d.Number } }).Distinct().OrderBy(r => r.P),
         ["Cond_key_distinct"] = q => q.GroupBy(d => new { d.Id, d.Name }).Select(g => new { K = g.Count() > 1 ? g.Key : null }).Distinct(),
         ["Cond_obj_distinct"] = q => q.GroupBy(d => d.Id).Select(g => new { K = g.Count() > 1 ? new { Id = g.Key } : null }).Distinct(),
-        // After such a Distinct a member of the key is refused whatever its name is. The rows of the set operations are not made alike.
-        ["Alias_id_key_distinct_where"] = q => q.GroupBy(d => new { d.Id, _v = new { Id = d.Number } }).Select(g => g.Key).Distinct().Where(k => k._v.Id == 1),
-        ["Alias_id_key_distinct_max"] = q => new object?[] { q.GroupBy(d => new { d.Id, _v = new { Id = d.Number } }).Select(g => g.Key).Distinct().Max(k => k._v.Id) },
-        ["Alias_id_key_distinct_order"] = q => q.GroupBy(d => new { d.Id, _v = new { Id = d.Number } }).Select(g => g.Key).Distinct().OrderBy(k => k._v.Id).ThenByDescending(k => k.Id).Take(1),
-        ["Alias_id_flat_key_distinct_where"] = q => q.GroupBy(d => new { d.Id, _v = d.Number }).Select(g => g.Key).Distinct().Where(k => k._v == 1),
+        // The rows of the set operations are not made alike.
         ["Alias_mixed_union_count"] = q => new object?[] { q.GroupBy(d => new { _v = d.Number }).Select(g => g.Key).Union(q.GroupBy(d => d.Number).Select(g => new { _v = g.Key })).Count() },
         ["Alias_mixed_union_rows"] = q => q.GroupBy(d => new { _v = d.Number }).Select(g => g.Key).Union(q.GroupBy(d => d.Number).Select(g => new { _v = g.Key })),
         ["Alias_mixed_concat_swapped"] = q => q.GroupBy(d => d.Number).Select(g => new { _v = g.Key }).Concat(q.GroupBy(d => new { _v = d.Number }).Select(g => g.Key)).Where(r => r._v == 1),

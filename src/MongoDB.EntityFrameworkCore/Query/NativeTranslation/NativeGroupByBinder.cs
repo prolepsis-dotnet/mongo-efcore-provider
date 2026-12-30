@@ -1624,7 +1624,9 @@ internal static partial class NativeGroupByBinder
         if (keyPart.Name == null)
             return false; // no flattened alias to read back (not reachable via TryBindDistinctFromProjection today)
 
-        if (selector != null)
+        // `Select(o => o.Score).Distinct().Sum(x => x.Value)` reduces the same values (#566).
+        if (selector != null
+            && !(selector.Body is MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: ParameterExpression row } && row.Type.IsNullableValueType()))
             return false;
 
         // A value-converted key would reduce the stored values and read the result back through a generic CLR serializer: Max over an

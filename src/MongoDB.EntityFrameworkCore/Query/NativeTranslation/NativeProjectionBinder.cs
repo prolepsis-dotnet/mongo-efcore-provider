@@ -1139,8 +1139,8 @@ internal static class NativeProjectionBinder
         => (Nullable.GetUnderlyingType(type) ?? type).IsEnum;
 
     /// <summary>
-    /// True for a numeric computed leaf the server evaluates whole: <c>-x</c> (Negate/NegateChecked over a numeric operand), or a widening numeric cast, or one to the nullable type, over such a negation or an
-    /// arithmetic (<c>+ - * / %</c>) <see cref="BinaryExpression"/>. Shared by the emit side (<c>TryTranslateLeafCore</c>) and the read side (<c>MongoProjectionBindingExpressionVisitor</c>)
+    /// True for a numeric computed leaf the server evaluates whole: <c>-x</c> (Negate/NegateChecked over a numeric operand), or a widening numeric cast, or one to or from the nullable type, over such a
+    /// negation or an arithmetic (<c>+ - * / %</c>) <see cref="BinaryExpression"/>, or the value of such a nullable. Shared by the emit side (<c>TryTranslateLeafCore</c>) and the read side (<c>MongoProjectionBindingExpressionVisitor</c>)
     /// so one can't admit a shape the other reads differently. A narrowing cast is excluded: it translates to <c>$toX</c>, whose semantics differ from C# truncation.
     /// </summary>
     internal static bool IsNumericComputedLeafShape(Expression leaf)
@@ -1149,9 +1149,13 @@ internal static class NativeProjectionBinder
             UnaryExpression { NodeType: ExpressionType.Negate or ExpressionType.NegateChecked } negate
                 => MongoExpressionTranslator.IsNumericType(negate.Type)
                    && MongoExpressionTranslator.IsNumericType(negate.Operand.Type),
+            // `(x.Score + 1).Value` (#566), and `(int)(x.Score + 1)` below: the server's value, whose null throws when it is read.
+            MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: { } nullable } when nullable.Type.IsNullableValueType()
+                => MongoExpressionTranslator.IsNumericType(leaf.Type) && (IsArithmeticLeafShape(nullable) || IsNumericComputedLeafShape(nullable)),
             UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } convert
                 => (MongoExpressionTranslator.IsWideningNumericConvert(
                         convert.Operand.Type.UnwrapNullableType(), convert.Type.UnwrapNullableType())
+                    || convert.Type == convert.Operand.Type.UnwrapNullableType()
                     // Not `(int?)(o.Score.Value + 1)`, which has to throw for a null.
                     || convert.Type == convert.Operand.Type.MakeNullable()
                     && !ExpressionSearch.Contains(convert.Operand, NativeJoinScopeProjectionBinder.ReadsValueOfNullable))
