@@ -626,7 +626,8 @@ Scope, joins, grouping:
   (`TryBindDistinctOfGroups`) and the rows can also be an operand of a set op, which a second grouping can't. It is declined if the reader casts a value
   in a way that can make two of them one (`(float)g.Key`, `MongoProjection.CastByReader`).
 - **A column of a `Distinct` keeps what its alias doesn't say** (`MongoGroupingKeyPart`): that its null is one C# throws for (`ReadsNullStrictly`: a joined document that
-  isn't there, `o.Score.Value`), so that a `GroupBy` of the rows doesn't make a group of 0 from it, and the property it is stored as (`StoredProperty`).
+  isn't there, `o.Score.Value`), so that a `GroupBy` of the rows doesn't make a group of 0 from it, the property it is stored as (`StoredProperty`), and that the reader casts it (`CastByReader`).
+  An operator that would hide such a null (a comparison, `$max` over whole rows, `Math.Max`) is declined; one that passes it on is read strictly.
 - **A null has to stay distinguishable.** A value read as non-nullable that the server can make null is flagged `ThrowsOnNull` and read strictly, as
   LINQ throws; where a filter or sort would answer instead of throwing, or where only an outer value is read strictly, it declines. A pushed list
   keeps a missing value as null.

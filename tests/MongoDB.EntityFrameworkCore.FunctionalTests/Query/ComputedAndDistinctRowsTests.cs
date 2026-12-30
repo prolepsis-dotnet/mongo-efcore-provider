@@ -180,6 +180,7 @@ public class ComputedAndDistinctRowsTests(ComputedAndDistinctRowsTests.Fixture f
         ["distinct rows: checked reference, Max"] = q => q.Select(o => (o.Customer != null ? o.Customer.Rank : 0) + 1).Distinct().GroupBy(x => 1).Select(g => new { M = g.Max(x => x), N = g.Count(x => x < 3) }),
         ["distinct rows: checked for null, joined"] = q => WithCustomer(q).Select(o => new { V = o.Score != null ? o.Score.Value + 1 : 0 }).Distinct().GroupBy(x => x.V < 1).Select(g => new { g.Key, N = g.Count() }),
         ["distinct rows: checked for null, coalesced"] = q => q.Select(o => new { V = o.CustomerId != null ? -(o.Score ?? o.CustomerId.Value) : 0 }).Distinct().GroupBy(x => x.V < 1).Select(g => new { g.Key, N = g.Count() }),
+        ["distinct rows: list of values of a nullable"] = q => q.Where(o => o.Score != null).Select(o => new { o.Rank, V = o.Score!.Value }).Distinct().GroupBy(x => x.Rank).Select(g => g.Select(x => new { x.V, W = x.V + 1 }).ToList()),
         ["distinct rows: Math.Max as the key"] = q => q.Select(o => o.Rank).Distinct().GroupBy(x => Math.Max(x, 2)).Select(g => new { g.Key, N = g.Count() }),
         ["distinct rows: Math.Max of a member as the key"] = q => q.Select(o => new { V = o.Rank }).Distinct().GroupBy(x => Math.Max(x.V, 2)).Select(g => new { g.Key, N = g.Count() }),
         ["distinct rows: distinct values of a group"] = q => q.Where(o => o.Score != null).Select(o => new { o.Rank, V = o.Score!.Value }).Distinct().GroupBy(x => x.Rank).Select(g => new { g.Key, N = g.Select(x => x.V).Distinct().Max() }),
@@ -341,6 +342,8 @@ public class ComputedAndDistinctRowsTests(ComputedAndDistinctRowsTests.Fixture f
         Throws(orders.Select(o => (o.Rank > 1 ? o.Customer!.Rank : -1) + 1).Distinct().GroupBy(x => x).Select(g => new { g.Key, N = g.Count() }));
         Throws(orders.Select(o => new { V = (o.Score ?? o.Customer!.Rank) + 1 }).Distinct().GroupBy(x => x.V).Select(g => new { g.Key, N = g.Count() }));
         Throws(orders.Select(o => Math.Abs(o.Rank > 1 ? o.Customer!.Rank : 0)).Distinct().GroupBy(x => x).Select(g => new { g.Key, N = g.Count() }));
+        Throws(orders.Select(o => new { o.Rank, V = o.Score!.Value }).Distinct().GroupBy(x => x.Rank).Select(g => g.Select(x => new { x.V }).ToList()));
+        Throws(orders.Select(o => new { o.Rank, V = o.Score!.Value }).Distinct().GroupBy(x => x.Rank).Select(g => g.Select(x => new { W = x.V + 1 }).ToList()));
         Throws(orders.Select(o => o.Name!.Length).Distinct().GroupBy(x => x).Select(g => new { g.Key, N = g.Count() }));
 
         static void Throws<T>(IQueryable<T> query)

@@ -1059,7 +1059,7 @@ internal static partial class NativeGroupByBinder
 
     private static bool TryTranslateElementValue(
         Expression body, GroupBindingScope scope,
-        [NotNullWhen(true)] out MongoExpression? value, [NotNullWhen(true)] out MongoArrayElementInfo? element)
+        [NotNullWhen(true)] out MongoExpression? value, [NotNullWhen(true)] out MongoArrayElementInfo? element, bool isMember = false)
     {
         value = null;
         element = null;
@@ -1069,7 +1069,7 @@ internal static partial class NativeGroupByBinder
             var memberValues = new List<(string, MongoExpression)>();
             foreach (var (name, member) in members)
             {
-                if (!TryTranslateElementValue(member, scope, out var memberValue, out _))
+                if (!TryTranslateElementValue(member, scope, out var memberValue, out _, isMember: true))
                     return false;
 
                 memberValues.Add((name, memberValue));
@@ -1113,8 +1113,11 @@ internal static partial class NativeGroupByBinder
 
         // As for a pushed list (TryBindPushAccumulator): a value that is null where C# has none.
         var isNonNullable = IsNonNullableValueType(body.Type);
+        // The null of a nullable property in an object reaches the reader, which throws for it, also through arithmetic: `new { V = x.Score.Value + 1 }`. A single value can be
+        // counted without being read.
+        var hidesNull = isMember && IsArithmeticOverFields(value) ? scope.Translator.ReadsRowValueUnguarded(body) : scope.Translator.ReadsRowValueStrictly(body);
         if ((isNonNullable || ConditionFinder.Contains(body)) && scope.Translator.MayReadAnUnmatchedJoinSide(body)
-            || isNonNullable && (scope.Translator.ReadsThroughOptionalObject(body) || scope.Translator.ReadsRowValueStrictly(body))
+            || isNonNullable && (scope.Translator.ReadsThroughOptionalObject(body) || hidesNull)
             || MongoAggregationExpressionRenderer.ReadsNullAsDefault(body.Type, value)
             || scope.Translator.MayMiscomputeAnUnmatchedJoinSide(body, value))
             return false;
@@ -1124,6 +1127,10 @@ internal static partial class NativeGroupByBinder
 
         return true;
     }
+
+    private static bool IsArithmeticOverFields(MongoExpression value)
+        => value is MongoFieldExpression or MongoConstantExpression or MongoParameterExpression
+           || value is MongoBinaryExpression { IsArithmetic: true } arithmetic && IsArithmeticOverFields(arithmetic.Left) && IsArithmeticOverFields(arithmetic.Right);
 
     // $push skips a missing value, which C# has as null.
     private static MongoExpression ReadNullSafe(MongoExpression value)
