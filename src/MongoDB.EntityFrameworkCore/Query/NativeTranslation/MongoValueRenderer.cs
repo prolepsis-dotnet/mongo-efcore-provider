@@ -140,9 +140,15 @@ internal static class MongoValueRenderer
     /// </summary>
     /// <exception cref="ArgumentException">The type has no BSON form.</exception>
     internal static BsonValue SerializeByType(object? value)
-        => value is not null && NeedsTypeSerializer(value.GetType())
-            ? BsonValueSerializer.SerializeNullAware(BsonSerializerFactory.CreateTypeSerializer(value.GetType()), value)
-            : BsonValue.Create(value);
+        => value switch
+        {
+            null => BsonNull.Value,
+            // BsonValue.Create makes it negative. A Decimal128 holds each of them, and has the same text.
+            ulong and > long.MaxValue and var large => new BsonDecimal128((decimal)large),
+            _ when NeedsTypeSerializer(value.GetType())
+                => BsonValueSerializer.SerializeNullAware(BsonSerializerFactory.CreateTypeSerializer(value.GetType()), value),
+            _ => BsonValue.Create(value)
+        };
 
     /// <summary>Whether <see cref="BsonValue.Create(object)"/> can't send a value of this type, but the type's serializer can.</summary>
     internal static bool NeedsTypeSerializer(Type type)
