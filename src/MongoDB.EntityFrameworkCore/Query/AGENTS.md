@@ -826,6 +826,10 @@ Rendering (null/missing/dialect semantics):
   - It is evaluated once per execution, and only if the parameter checks around it allow that (`o != null && x.Rank > 0 && x.Name == o.Name`, `ConditionsIn`).
   - These stay in the query: what EF's evaluatable-expression filter keeps (the clock, random values, `EF.Functions`), `EF.*`, the driver's own methods
     (`Mql`, `DateTime.Truncate`), and conversions to `object` or `Enum`, or of an enum operand, because translators look at the type below them.
+  - It runs again after navigation expansion, for an object of the client that a `Select` put in the row (`Select(x => new { f = filter, x.Id }).Where(p => p.f.City == "q")`): only
+    then is `p.f.City` read from the parameter. Only for what is computed from such a member (`onlyMembersOfValues`), and not of an entity or an owned type with a key of
+    its own, which are refused (#280), whatever the variable is declared as. EF Core would take `p.f == null ? null : p.f.City` for `p.f.City`, which throws for a null
+    object, so `CapturedObjectNullCheck` hides that check from it.
 - **A user-defined cast of a converted property to the type it is stored as reads the stored value** (`(string)x.Code == "a"`,
   `CastToStoredTypeSerializer`), as in EF's relational providers; the value goes through the converter's provider-type serializer. It is taken on
   trust that the operator agrees with the converter, so a framework conversion (`x.Quantity == 5m`, int to decimal) must not take this path.
