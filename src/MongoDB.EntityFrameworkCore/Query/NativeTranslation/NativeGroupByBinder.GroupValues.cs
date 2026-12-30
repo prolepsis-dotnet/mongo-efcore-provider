@@ -146,21 +146,44 @@ internal static partial class NativeGroupByBinder
         }
     }
 
-    /// <summary>Whether some groups may have no value at <paramref name="path"/>, a part of the key, because it is in an object that a document may not have.</summary>
+    /// <summary>
+    /// Whether some groups may have no value at <paramref name="path"/>, a required part of the key, because it is in an object that a document may not have
+    /// (<c>o.Address.Number</c>). It reads as the default of its type then, as without a <c>GroupBy</c>. That of a joined entity has to throw.
+    /// </summary>
     internal static bool MayLackKeyPart(MongoSelectDefinition select, string path)
         => select.Grouping?.Key.FirstOrDefault(p => path == (p.Name is null ? GroupIdFieldName : GroupIdFieldName + "." + p.Name))
-               is { ThrowsOnNull: false, FieldRef: MongoFieldExpression field }
-           && IsInOptionalObject(field);
+               is { ThrowsOnNull: false, FieldRef: MongoFieldExpression { Property: { IsNullable: false } property } }
+           && IsOptional(property.DeclaringType);
 
     /// <summary>
-    /// Whether a required value is in an owned object that the grouped entity may not have (<c>o.Address.Number</c>). It reads as the default of its type then, as
-    /// without a <c>GroupBy</c>. That of a joined entity is stored at another path, and has to throw.
+    /// The same for a value that is read from the elements of a group, which are of <paramref name="elementType"/>. That of a joined entity is stored at another path
+    /// than its own, and an element of another type than the one that has the object was cast to it, which has to throw too.
     /// </summary>
-    internal static bool IsInOptionalObject(MongoFieldExpression field)
-        => !field.Property.IsNullable
-           && field.Property.DeclaringType is IEntityType type
-           && IsOptional(type)
-           && field.ElementName == string.Join('.', [.. type.GetDocumentPath(), field.Property.GetElementName()]);
+    internal static bool MayElementLack(IEntityType elementType, MongoFieldExpression field)
+    {
+        if (field.Property.IsNullable || !IsOptional(field.Property.DeclaringType))
+            return false;
+
+        var path = new List<string> { field.Property.GetElementName() };
+        var type = field.Property.DeclaringType;
+        while (true)
+        {
+            switch (type)
+            {
+                // Reading a member of an optional complex value that isn't there throws.
+                case IComplexType { ComplexProperty: { IsNullable: false } complexProperty }:
+                    path.Insert(0, complexProperty.GetElementName());
+                    type = complexProperty.DeclaringType;
+                    break;
+                case IEntityType entityType when entityType.FindOwnership() is { IsUnique: true } ownership:
+                    path.Insert(0, entityType.GetContainingElementName()!);
+                    type = ownership.PrincipalEntityType;
+                    break;
+                default:
+                    return type is IEntityType root && root.IsAssignableFrom(elementType) && field.ElementName == string.Join('.', path);
+            }
+        }
+    }
 
     // Whether an object, or one that it is stored in, may be missing.
     private static bool IsOptional(ITypeBase type)

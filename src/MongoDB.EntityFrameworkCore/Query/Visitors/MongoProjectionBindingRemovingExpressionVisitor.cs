@@ -1177,7 +1177,8 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             MongoFieldExpression field when _elementDocument is not null
                 => BsonBinding.CreateGetPropertyValueAtPath(
                     _elementDocument, [..path, memberName], field.Property, memberType,
-                    nullReadsAsDefault: NativeGroupByBinder.IsInOptionalObject(field)),
+                    nullReadsAsDefault: NativeGroupByBinder.MayElementLack(
+                        _queryExpression.Select.GroupedRootType ?? _queryExpression.CollectionExpression.EntityType, field)),
             MongoFieldExpression field => ReadDocumentConstructionMember(construction, path[0], memberName, field, memberType),
             MongoDocumentConstructionExpression nested => BuildDocumentConstructionExpression(nested, [..path, memberName]),
             MongoElementRefExpression { ValueProperty: { } property } element when !StoredSerialization.HasDefaultKeySerialization(property)
@@ -1206,9 +1207,13 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     }
 
     // A composite _id leaves out a value that a document doesn't have (`o.Address.Number` without an Address). It reads as the default of its type, as the null does
-    // that a $group gives for it as the only key. The stages after the $group keep it missing: other readers take that as the default, but not a null.
+    // that a $group gives for it as the only key. The stages after the $group keep it missing: other readers take that as the default, but not a null. The first operand
+    // of a set operation reads the rows of the others.
     private Expression ReadMissingGroupValueAsDefault(string alias, Expression read)
-        => _queryExpression.Select.Route == NativeRoute.GroupBy && !ReadsUnprojectedDocuments && !read.Type.IsNullableType()
+        => (_queryExpression.Select.Route == NativeRoute.GroupBy
+            || _queryExpression.Select.SetOperations.Any(link => link.OperandsProjected && link.OperandSelect.Grouping is not null))
+           && !ReadsUnprojectedDocuments
+           && !read.Type.IsNullableType()
             ? Expression.Condition(
                 Expression.Call(IsElementAbsentMethodInfo, DocParameter, Expression.Constant(alias)), Expression.Default(read.Type), read)
             : read;

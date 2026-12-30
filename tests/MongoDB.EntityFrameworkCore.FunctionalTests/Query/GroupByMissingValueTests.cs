@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 
+using System.ComponentModel.DataAnnotations.Schema;
 using System.Globalization;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -84,6 +85,15 @@ public class GroupByMissingValueTests(GroupByMissingValueTests.Fixture fixture) 
         ["Enum_stored_as_text_after_a_join"] = q => q.Join(q, a => a.Id, b => b.Id, (a, b) => new { a, b })
             .GroupBy(r => new { r.a.Info!.Named, r.b.Kind }).Select(g => new { g.Key.Named, P = new { g.Key.Named }, N = g.Count() }),
         ["In_an_object_of_a_list"] = q => q.GroupBy(o => o.Kind).Select(g => new { g.Key, L = g.OrderBy(o => o.Id).Select(o => new { o.Id, o.Info!.W, o.Info.Named, o.Info.Place!.Lat }).ToList() }),
+        ["Enum_stored_as_text_in_a_second_GroupBy"] = q => q.GroupBy(o => new { o.Info!.Named, o.Kind }).Select(g => new { g.Key.Named, N = g.Count() })
+            .GroupBy(r => new { r.Named, r.N }).Select(g => new { g.Key.Named, g.Key, S = g.Sum(r => r.N) }),
+        ["Second_operand_of_Concat_after_a_constant"] = q => q.Select(o => new { W = 1, o.Kind })
+            .Concat(q.GroupBy(o => new { o.Info!.W, o.Kind }).Select(g => new { g.Key.W, g.Key.Kind })),
+        ["Second_operand_of_Concat_after_a_computed_value"] = q => q.Select(o => new { W = o.Id + 1, o.Kind })
+            .Concat(q.GroupBy(o => new { o.Info!.W, o.Kind }).Select(g => new { g.Key.W, g.Key.Kind })),
+        ["Complex_value_of_the_object"] = q => q.GroupBy(o => new { o.Info!.Spot.X, o.Info.Spot.Shade, o.Kind }).Select(g => new { g.Key.X, g.Key.Shade, N = g.Count() }),
+        ["Complex_value_of_the_object_as_the_key"] = q => q.GroupBy(o => o.Info!.Spot.Shade).Select(g => new { g.Key, N = g.Count() }),
+        ["Complex_value_of_the_object_in_a_list"] = q => q.GroupBy(o => o.Kind).Select(g => new { g.Key, L = g.OrderBy(o => o.Id).Select(o => new { o.Id, o.Info!.Spot.X, o.Info.Spot.Shade }).ToList() }),
         ["Second_select"] = q => q.GroupBy(o => new { o.Info!.W, o.Kind }).Select(g => new { g.Key.W, N = g.Count() }).Select(r => new { r.W })
     };
 
@@ -121,10 +131,21 @@ public class GroupByMissingValueTests(GroupByMissingValueTests.Fixture fixture) 
             () => rows.GroupBy(r => r.a.Kind).Select(g => new { g.Key, L = g.Select(r => new { r.a.Id, r.b.Info!.W }).ToList() }).ToList());
     }
 
+    [Fact]
+    public void Throws_for_the_items_of_a_list_that_are_cast_to_another_type()
+    {
+        using var db = fixture.Create();
+
+        Assert.Throws<InvalidOperationException>(
+            () => db.Orders.GroupBy(o => o.Kind).Select(g => new { g.Key, L = g.Select(o => new { ((ExpressOrder)o).Extra!.W }).ToList() }).ToList());
+    }
+
     private static string Text(IEnumerable<object?> rows)
         => string.Join("\n", rows.ToList().Select(r => JsonSerializer.Serialize(r)).Order(StringComparer.Ordinal));
 
     public enum Size { Small, Large }
+
+    public enum Shade { Light, Dark }
 
     public class Order
     {
@@ -148,6 +169,20 @@ public class GroupByMissingValueTests(GroupByMissingValueTests.Fixture fixture) 
         public int? H { get; set; }
         public string? S { get; set; }
         public Place? Place { get; set; }
+        public Spot Spot { get; set; } = new();
+    }
+
+    // Found by its attribute: an owned type's builder can't configure a complex property.
+    [ComplexType]
+    public class Spot
+    {
+        public int X { get; set; }
+        public Shade Shade { get; set; }
+    }
+
+    public class ExpressOrder : Order
+    {
+        public Info? Extra { get; set; }
     }
 
     public class Place
@@ -159,8 +194,12 @@ public class GroupByMissingValueTests(GroupByMissingValueTests.Fixture fixture) 
     {
         public DbSet<Order> Orders { get; set; } = null!;
 
+        protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+            => configurationBuilder.Properties<Shade>().HaveConversion<string>();
+
         protected override void OnModelCreating(ModelBuilder modelBuilder)
-            => modelBuilder.Entity<Order>(b =>
+        {
+            modelBuilder.Entity<Order>(b =>
             {
                 b.Property(o => o.Id).ValueGeneratedNever();
                 b.OwnsOne(o => o.Info, i =>
@@ -169,7 +208,14 @@ public class GroupByMissingValueTests(GroupByMissingValueTests.Fixture fixture) 
                     i.Property(x => x.Text).HasConversion(v => v.ToString(CultureInfo.InvariantCulture), v => int.Parse(v, CultureInfo.InvariantCulture));
                     i.OwnsOne(x => x.Place);
                 });
+                b.HasDiscriminator<string>("_t").HasValue<Order>("Order").HasValue<ExpressOrder>("ExpressOrder");
             });
+            modelBuilder.Entity<ExpressOrder>().OwnsOne(o => o.Extra, e =>
+            {
+                e.Ignore(x => x.Place);
+                e.Ignore(x => x.Spot);
+            });
+        }
     }
 
     public class Fixture : TemporaryDatabaseFixture
@@ -177,7 +223,7 @@ public class GroupByMissingValueTests(GroupByMissingValueTests.Fixture fixture) 
         private static Info Values(int n) => new()
         {
             W = n, L = n, D = n + 0.5, M = n + 0.25m, B = true, At = new DateTime(2020, 1, n, 0, 0, 0, DateTimeKind.Utc), G = new Guid(n, 0, 0, new byte[8]),
-            Size = Size.Large, Named = Size.Large, Text = n, H = n, S = "s" + n, Place = new() { Lat = n }
+            Size = Size.Large, Named = Size.Large, Text = n, H = n, S = "s" + n, Place = new() { Lat = n }, Spot = new() { X = n, Shade = Shade.Dark }
         };
 
         private static List<Order> Orders =>
