@@ -153,7 +153,37 @@ public class ContainsAfterJoinTests(ContainsAfterJoinTests.Fixture fixture) : IC
         ["greatest, null"] = s => s.Customers.Select(c => c.Orders.Max(o => (int?)o.Rank)).Contains(null),
         ["greatest, not null"] = s => s.Customers.Where(c => c.Rank > 0).Select(c => c.Orders.Max(o => (int?)o.Rank)).Contains(null),
         ["least"] = s => s.Customers.Select(c => c.Orders.Min(o => (int?)o.Rank)).Contains(2),
-        ["average"] = s => s.Customers.Select(c => c.Orders.Average(o => (double?)o.Rank)).Contains(5.0)
+        ["average"] = s => s.Customers.Select(c => c.Orders.Average(o => (double?)o.Rank)).Contains(5.0),
+        ["computed from a count"] = s => s.Customers.Select(c => c.Orders.Count + 1).Contains(2),
+        ["computed from a count, none"] = s => s.Customers.Select(c => c.Orders.Count + 1).Contains(3),
+        ["computed from a count, captured"] = s => s.Customers.Select(c => c.Orders.Count + 1).Contains(Two),
+        ["computed from a count and a member"] = s => s.Customers.Select(c => c.Orders.Count + c.Rank).Contains(4),
+        ["computed from a count and a member, none"] = s => s.Customers.Select(c => c.Orders.Count + c.Rank).Contains(1),
+        ["computed text"] = s => s.Customers.Select(c => c.Name + c.Orders.Count).Contains("Dee0"),
+        ["condition on a count"] = s => s.Customers.Select(c => c.Orders.Count > 0 ? c.Nick : "none").Contains("none"),
+        ["condition on a count, null"] = s => s.Customers.Select(c => c.Orders.Count > 0 ? c.Nick : "none").Contains(null),
+        ["condition on a count, captured null"] = s => s.Customers.Select(c => c.Orders.Count > 0 ? c.Nick : "none").Contains(Nothing),
+        ["condition on a count, not null"] = s => s.Customers.Select(c => c.Orders.Count > 0 ? c.Name : "none").Contains(null),
+        ["not a number"] = s => s.Customers.Select(c => c.Orders.Count > 0 ? double.NaN : 1.0).Contains(double.NaN),
+        ["any, true"] = s => s.Customers.Select(c => c.Orders.Any()).Contains(true),
+        ["any, false"] = s => s.Customers.Select(c => c.Orders.Any()).Contains(false),
+        ["any, not false"] = s => s.Customers.Where(c => c.Rank > 0).Select(c => c.Orders.Any()).Contains(false),
+        ["any with a condition"] = s => s.Customers.Select(c => c.Orders.Any(o => o.Rank > 100)).Contains(true),
+        ["name of the first"] = s => s.Customers.Select(c => c.Orders.OrderBy(o => o.Id).Select(o => o.Name).FirstOrDefault()).Contains("o2"),
+        ["name of the first, null"] = s => s.Customers.Select(c => c.Orders.OrderBy(o => o.Id).Select(o => o.Name).FirstOrDefault()).Contains(null),
+        ["count, filtered by it"] = s => s.Customers.Where(c => c.Orders.Count > 0).Select(c => c.Orders.Count).Contains(1),
+        ["count, filtered by it, none"] = s => s.Customers.Where(c => c.Orders.Count > 0).Select(c => c.Orders.Count).Contains(0),
+        ["count, sorted by it"] = s => s.Customers.OrderBy(c => c.Orders.Count).Take(1).Select(c => c.Orders.Count).Contains(0),
+        ["count, sorted by it, none"] = s => s.Customers.OrderBy(c => c.Orders.Count).Take(1).Select(c => c.Orders.Count).Contains(1),
+        ["count, then filtered"] = s => s.Customers.Select(c => c.Orders.Count).Where(n => n > 0).Contains(0),
+        ["count, then sorted"] = s => s.Customers.Select(c => c.Orders.Count).OrderBy(n => n).Take(1).Contains(1),
+        ["member of a row with a count"] = s => s.Customers.Select(c => new { c.Name, N = c.Orders.Count + 1 }).Where(r => r.Name != "Dee").Select(r => r.N).Contains(1),
+        ["computed from a count, Distinct"] = s => s.Customers.Select(c => c.Orders.Count + 1).Distinct().Contains(2),
+        ["computed from a count, Distinct, none"] = s => s.Customers.Select(c => c.Orders.Count + 1).Distinct().Contains(3),
+        ["computed from a count after a Concat"] = s => s.Customers.Where(c => c.Id == 4).Concat(s.Customers.Where(c => c.Id == 1)).Select(c => c.Orders.Count + 1).Contains(2),
+        ["computed from a GroupJoin"] = s => s.Customers.GroupJoin(s.Orders, c => (int?)c.Id, o => o.CustomerId, (c, os) => os.Count() + 1).Contains(2),
+        ["computed from an owned list"] = s => s.Orders.Select(o => o.Lines.Count + 1).Contains(3),
+        ["computed from an owned list, none"] = s => s.Orders.Select(o => o.Lines.Count + 1).Contains(4)
     };
 
     // Queries that return a line of an order with the order and a customer.
@@ -184,6 +214,7 @@ public class ContainsAfterJoinTests(ContainsAfterJoinTests.Fixture fixture) : IC
     };
 
     private static readonly string Wanted = "Cid";
+    private static readonly int Two = 2;
     private static readonly string WantedOrder = "o2";
     private static readonly string? Nothing = null;
     private static readonly DateTimeOffset? NoDate = null;
@@ -210,6 +241,16 @@ public class ContainsAfterJoinTests(ContainsAfterJoinTests.Fixture fixture) : IC
     [Fact]
     public void Finds_a_value_computed_from_a_joined_collection()
         => Check(CollectionValues.Select(value => (value.Key, value.Value, value.Value(Fixture.Objects))));
+
+    [Fact]
+    public void Finds_a_value_computed_from_a_collection_read_by_name()
+    {
+        using var db = fixture.Create(MongoQueryProvider.NativeOnly);
+        var counts = db.Set<Customer>().Select(c => EF.Property<List<Order>>(c, "Orders").Count + 1);
+
+        Assert.True(counts.Contains(2));
+        Assert.False(counts.Contains(3));
+    }
 
     [Theory]
     [MemberData(nameof(LineNames))]
