@@ -554,12 +554,34 @@ public class MongoAggregationExpressionRendererTests
     [InlineData(typeof(short))]
     [InlineData(typeof(uint))]
     [InlineData(typeof(float))]
-    public void Convert_node_to_a_target_MQL_cannot_express_is_not_renderable(Type target)
+    public void A_cast_to_a_target_MQL_cannot_express_has_no_operator(Type target)
+        // MQL has no $toShort/$toUInt/$toFloat (driver-LINQ throws for these too). The translator asks this for a cast, so it declines.
+        => Assert.Null(MongoConvertExpression.ToOperatorFor(target));
+
+    [Theory]
+    [InlineData(typeof(float))]
+    [InlineData(typeof(ulong))]
+    [InlineData(typeof(DayOfWeek))]
+    public void Convert_node_of_a_type_the_server_cannot_compute_with_is_not_renderable(Type type)
+        => Assert.False(MongoAggregationExpressionRenderer.CanRender(
+            new MongoConvertExpression(new MongoElementRefExpression("I", typeof(int)), type)));
+
+    [Theory]
+    [InlineData(typeof(byte), "$toInt")]
+    [InlineData(typeof(sbyte), "$toInt")]
+    [InlineData(typeof(short), "$toInt")]
+    [InlineData(typeof(short?), "$toInt")]
+    [InlineData(typeof(ushort), "$toInt")]
+    [InlineData(typeof(uint), "$toLong")]
+    [InlineData(typeof(uint?), "$toLong")]
+    public void Read_of_a_stored_small_or_unsigned_integer_renders_as_the_type_it_is_computed_with(Type type, string expectedOperator)
     {
-        // MQL has no $toShort/$toUInt/$toFloat (driver-LINQ throws for these too), so declining is correct.
-        Assert.Null(MongoConvertExpression.ToOperatorFor(target));
-        Assert.False(MongoAggregationExpressionRenderer.CanRender(
-            new MongoConvertExpression(new MongoElementRefExpression("I", typeof(int)), target)));
+        var node = new MongoConvertExpression(new MongoElementRefExpression("I", type), type);
+
+        Assert.True(MongoAggregationExpressionRenderer.CanRender(node));
+        Assert.Equal(
+            new BsonDocument(expectedOperator, "$I"),
+            MongoAggregationExpressionRenderer.Render(node, new PlaceholderTable()).AsBsonDocument);
     }
 
     [Fact]
