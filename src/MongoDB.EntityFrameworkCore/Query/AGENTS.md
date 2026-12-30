@@ -646,6 +646,8 @@ Scope, joins, grouping:
 - **A terminal `Contains` over one value is a filter on the rows as they are at that point** (`TryBindContains`): behind every `$lookup`, also one that only
   the value itself needs (`Select(c => c.Orders.Count).Contains(1)`, where `Joins` is empty), and behind deferred paging. Ahead of the `$lookup` it doesn't
   fail, it gives a wrong answer.
+  - Over a value computed from a list navigation it is `Any(x => x == value)` instead (`ContainsOverListValueRewriter`, before navigation expansion, which
+    puts a `Select` into a condition but not into a `Contains`). For such values `Any` translates all that `Contains` does, and more.
 - **`OfType` is a filter on the rows as they are at that point**: after paging that was deferred past a join it goes behind that paging
   (`AddPredicateAfterDeferredPaging`), and a join after it is placed after both (`MoveDeferredPagingAheadOfNextJoin`). On a joined entity it is refused, under
   `Native` too: what follows would read the row's own document, natively and through the driver.
