@@ -42,6 +42,10 @@ public class ComputedAndDistinctRowsTests(ComputedAndDistinctRowsTests.Fixture f
         public int Quantity { get; set; }
         public int AsText { get; set; }
         public int AsDouble { get; set; }
+        public Level? Level { get; set; }
+        public TimeSpan? Span { get; set; }
+        public double Weight { get; set; }
+        public float Ratio { get; set; }
         public int? CustomerId { get; set; }
         public Customer? Customer { get; set; }
         public DateTimeOffset Sent { get; set; }
@@ -62,6 +66,13 @@ public class ComputedAndDistinctRowsTests(ComputedAndDistinctRowsTests.Fixture f
         public int? Optional { get; set; }
     }
 
+    public enum Level
+    {
+        Low,
+        Middle,
+        High
+    }
+
     public record Row(string? Name, int Rank);
 
     private static readonly DateTimeOffset Noon = new(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
@@ -76,7 +87,7 @@ public class ComputedAndDistinctRowsTests(ComputedAndDistinctRowsTests.Fixture f
                 Id = 1, Name = "a", Code = "xyz", Rank = 1, Score = 1, Total = 1.5m, Quantity = 9, AsText = 9, Sent = Noon,
                 Lines = [new() { Name = "a", Quantity = 10, Optional = 100 }, new() { Name = "b", Quantity = 9 }]
             },
-            new() { Id = 2, Name = "b", Code = "x", Rank = 2, Quantity = 10, AsText = 10, Sent = Noon.ToOffset(TimeSpan.FromHours(2)) },
+            new() { Id = 2, Name = "b", Code = "x", Rank = 2, Total = 1.7m, Quantity = 10, AsText = 10, Sent = Noon.ToOffset(TimeSpan.FromHours(2)) },
             new() { Id = 3, Code = "xy", Rank = 2, Score = -4, Total = 7m, Quantity = 2, AsText = 2, Sent = Noon.AddDays(1), Lines = [new() { Name = "c", Quantity = 2, Optional = 20 }] },
             new() { Id = 4, Name = "a", Code = "xyz", Rank = 1, Score = 1, Quantity = 100, AsText = 100, Sent = Noon, Lines = [new() { Name = "d", Quantity = 100, Optional = 9 }] },
             new() { Id = 5, Rank = 3, Code = "", Total = -1m, Quantity = 9, AsText = 9, Sent = Noon.AddDays(2) }
@@ -86,6 +97,12 @@ public class ComputedAndDistinctRowsTests(ComputedAndDistinctRowsTests.Fixture f
         foreach (var order in orders)
         {
             order.AsDouble = order.Rank + 1;
+            order.Ratio = order.Id * order.Id / 2f;
+            order.Level = order.Id switch { 1 => Level.High, 3 => Level.Middle, _ => null };
+            // The text of a day sorts before that of 23 hours.
+            order.Span = order.Id switch { 1 => TimeSpan.FromDays(1), 3 => TimeSpan.FromHours(23), _ => null };
+            // The first two are one float.
+            order.Weight = order.Id switch { 1 => 0.1, 2 => 0.1 + 1e-12, _ => order.Id };
             order.Customer = order.Id is 1 or 3 ? new Customer { Id = order.Id, Rank = order.Id, AsText = order.Id == 1 ? 10 : 9 } : null;
             order.CustomerId = order.Customer?.Id;
         }
@@ -116,6 +133,13 @@ public class ComputedAndDistinctRowsTests(ComputedAndDistinctRowsTests.Fixture f
         ["computed: negated"] = q => q.Select(o => -o.Rank).Min(),
         ["computed: text"] = q => q.Select(o => o.Code.Substring(0, 0)).Max(),
         ["computed: position in a text"] = q => q.Select(o => o.Code.IndexOf("y")).Max(),
+        ["coalesced: enum"] = q => q.Select(o => o.Level ?? Level.Low).Max(),
+        ["coalesced: enum, Min"] = q => q.Select(o => o.Level ?? Level.High).Min(),
+        ["coalesced: enum in the selector"] = q => q.Max(o => o.Level ?? Level.Low),
+        ["coalesced: enum, Contains"] = q => q.Select(o => o.Level ?? Level.Low).Contains(Level.Middle),
+        ["coalesced: enum after Concat"] = q => q.Select(o => o.Level ?? Level.Low).Concat(q.Select(o => o.Level ?? Level.High)).Max(),
+        ["coalesced: first side of Concat"] = q => q.Select(o => o.Score ?? 0).Concat(q.Select(o => o.Rank)).Max(),
+        ["coalesced: second side of Union"] = q => q.Select(o => o.Rank).Union(q.Select(o => o.Score ?? 9)).Sum(),
         ["computed: bool, Contains"] = q => q.Select(o => o.Name == null).Contains(true),
 
         ["distinct rows: value"] = q => q.Select(o => o.Rank).Distinct().GroupBy(x => x).Select(g => new { g.Key, N = g.Count() }),
@@ -132,6 +156,21 @@ public class ComputedAndDistinctRowsTests(ComputedAndDistinctRowsTests.Fixture f
         ["distinct rows: object in an object"] = q => q.Select(o => new { o.Rank, N = new { o.Name } }).Distinct().GroupBy(x => x).Select(g => new { g.Key.Rank, g.Key.N.Name, C = g.Count() }),
         ["distinct rows: groups filtered"] = q => q.Select(o => new { o.Rank, o.Score }).Distinct().GroupBy(x => x).Where(g => g.Key.Rank > 1).Select(g => g.Key.Score),
 
+        ["distinct rows: reference"] = q => WithCustomer(q).Select(o => o.Customer!.Rank).Distinct().GroupBy(x => x).Select(g => new { g.Key, N = g.Count() }),
+        ["distinct rows: member of a reference"] = q => WithCustomer(q).Select(o => new { o.Rank, R = o.Customer!.Rank }).Distinct().GroupBy(x => x).Select(g => g.Key),
+        ["distinct rows: reference, aggregates"] = q => WithCustomer(q).Select(o => new { o.Rank, R = o.Customer!.Rank }).Distinct().GroupBy(x => x.Rank).Select(g => new { g.Key, A = g.Min(x => x.R), B = g.Average(x => x.R), C = g.Sum(x => x.R), L = g.Select(x => x.R).ToList() }),
+        ["distinct rows: reference, groups filtered"] = q => WithCustomer(q).Select(o => new { R = o.Customer!.Rank }).Distinct().GroupBy(x => x.R).Select(g => new { g.Key, N = g.Count() }).Where(x => x.Key > 1),
+        ["distinct rows: value of a nullable"] = q => q.Where(o => o.Score != null).Select(o => new { V = o.Score!.Value }).Distinct().GroupBy(x => x).Select(g => new { g.Key.V, N = g.Count() }),
+        ["distinct rows: value of a nullable, compared"] = q => q.Where(o => o.Score != null).Select(o => new { V = o.Score!.Value }).Distinct().GroupBy(x => x.V < 1).Select(g => new { g.Key, N = g.Count() }),
+        ["distinct rows: checked for null"] = q => q.Select(o => new { V = o.Score.HasValue ? o.Score.Value : 0 }).Distinct().GroupBy(x => x.V < 1).Select(g => new { g.Key, N = g.Count() }),
+        ["distinct rows: reference, stored as text"] = q => WithCustomer(q).Select(o => new { V = o.Customer!.AsText }).Distinct().GroupBy(x => x).Select(g => new { g.Key.V, S = g.Sum(x => x.V) }),
+        ["distinct rows: reference, stored as text, member"] = q => TextOfCustomer(q).GroupBy(x => x.V + 1).Select(g => new { g.Key, S = g.Sum(x => x.V) }),
+        ["distinct rows: reference, stored as text, Max"] = q => TextOfCustomer(q).GroupBy(x => 1).Select(g => g.Max(x => x.V)),
+        ["distinct rows: reference, stored as text, Sum"] = q => TextOfCustomer(q).Sum(x => x.V),
+        ["distinct rows: reference, stored as text, Where"] = q => TextOfCustomer(q).Where(x => x.V > 9),
+        ["distinct rows: reference, stored as text, Where less"] = q => TextOfCustomer(q).Where(x => x.V < 10),
+        ["sorted distinct rows: reference, stored as text"] = q => TextOfCustomer(q).OrderBy(x => x.V).Select(x => x.V),
+
         ["distinct groups: Union"] = q => Counts(q).Distinct().Union(Counts(q)),
         ["distinct groups: Concat"] = q => Counts(q).Distinct().Concat(Counts(q).Distinct()),
         ["distinct groups: Concat, second side"] = q => Counts(q).Concat(Counts(q.Where(o => o.Id > 1)).Distinct()),
@@ -141,6 +180,10 @@ public class ComputedAndDistinctRowsTests(ComputedAndDistinctRowsTests.Fixture f
         ["distinct groups: a part of the key"] = q => q.GroupBy(o => new { o.Rank, o.Name }).Select(g => new { g.Key.Rank }).Distinct(),
         ["distinct groups: a changed key"] = q => q.GroupBy(o => o.Rank).Select(g => new { K = g.Key % 2 }).Distinct(),
         ["distinct groups: a cast key"] = q => q.GroupBy(o => o.Total).Select(g => new { K = (int?)g.Key }).Distinct(),
+        ["distinct groups: a nullable key"] = q => q.GroupBy(o => o.Rank).Select(g => new { K = (int?)g.Key }).Distinct().Union(q.Select(o => new { K = o.Score })),
+        ["sorted distinct groups: float"] = q => q.GroupBy(o => o.Rank).Select(g => new { g.Key, S = g.Sum(o => o.Ratio) }).Distinct().OrderBy(x => x.S),
+        ["distinct groups: float, filtered"] = q => q.GroupBy(o => o.Rank).Select(g => new { g.Key, S = g.Sum(o => o.Ratio) }).Distinct().Where(x => x.S > 7),
+        ["distinct groups: float, Max"] = q => q.GroupBy(o => o.Rank).Select(g => new { g.Key, S = g.Sum(o => o.Ratio) }).Distinct().Max(x => x.S),
         ["distinct groups: dates"] = q => q.GroupBy(o => o.Sent).Select(g => new { D = g.Key.UtcDateTime, N = g.Count() }).Distinct(),
         ["distinct groups: grouped again"] = q => Counts(q).Distinct().GroupBy(x => x.A).Select(g => new { g.Key, N = g.Count() }),
         ["distinct groups: after a second GroupBy"] = q => Counts(q).GroupBy(x => x.A).Select(g => new { g.Key, N = g.Count() }).Distinct(),
@@ -171,10 +214,19 @@ public class ComputedAndDistinctRowsTests(ComputedAndDistinctRowsTests.Fixture f
         ["nullable member: bare"] = q => q.Select(o => (int?)(o.Rank + 1)).Concat(q.Select(o => o.Score))
     };
 
+    private static IQueryable<Order> WithCustomer(IQueryable<Order> q) => q.Where(o => o.Customer != null);
+
+    private static IQueryable<Value> TextOfCustomer(IQueryable<Order> q) => WithCustomer(q).Select(o => new Value { V = o.Customer!.AsText }).Distinct();
+
     private static IQueryable<Pair> Counts(IQueryable<Order> q) => q.GroupBy(o => o.Rank).Select(g => new Pair { Key = g.Key, A = g.Count() });
 
     private static IQueryable<Triple> Parts(IQueryable<Order> q)
         => q.GroupBy(o => new { o.Rank, o.Name }).Select(g => new Triple { Name = g.Key.Name, A = g.Count(), Rank = g.Key.Rank });
+
+    public record Value
+    {
+        public int V { get; set; }
+    }
 
     public record Pair
     {
@@ -238,6 +290,52 @@ public class ComputedAndDistinctRowsTests(ComputedAndDistinctRowsTests.Fixture f
                 .AsEnumerable().OrderBy(x => x.Id).ThenBy(x => x.S));
         Assert.Equal([2, 4, 5, 3, 1], orders.OrderBy(o => o.Customer!.AsText).ThenBy(o => o.Id).Select(o => o.Id).ToList());
         Assert.Equal(4, orders.Select(o => (int?)(o.Customer!.Rank + 1) ?? 0).Max());
+    }
+
+    // .NET throws for each: there is no customer, or no score. The null must not become a group of 0.
+    [Fact]
+    public void A_null_that_has_no_value_is_not_a_group_of_zero()
+    {
+        using var db = fixture.CreateContext();
+        var orders = db.Entities.AsNoTracking();
+        Throws(orders.Select(o => o.Customer!.Rank).Distinct().GroupBy(x => x).Select(g => new { g.Key, N = g.Count() }));
+        Throws(orders.Select(o => o.Customer!.Rank).Distinct().GroupBy(x => x + 1).Select(g => new { g.Key, N = g.Count() }));
+        Throws(orders.Select(o => new { R = o.Customer!.Rank }).Distinct().GroupBy(x => x).Select(g => new { g.Key.R, N = g.Count() }));
+        Throws(orders.Select(o => new { R = o.Customer!.Rank }).Distinct().GroupBy(x => x.R).Select(g => new { g.Key, N = g.Count() }));
+        Throws(orders.Select(o => new { o.Id, R = o.Customer!.Rank }).Distinct().GroupBy(x => x.Id).Select(g => new { g.Key, N = g.Min(x => x.R) }));
+        Throws(orders.Select(o => new { V = o.Customer!.AsText }).Distinct().GroupBy(x => x.V).Select(g => new { g.Key, N = g.Count() }));
+        Throws(orders.Select(o => new { V = o.Score!.Value }).Distinct().GroupBy(x => x).Select(g => new { g.Key.V, N = g.Count() }));
+        Throws(orders.Select(o => new { V = o.Score!.Value }).Distinct().GroupBy(x => x.V).Select(g => new { g.Key, N = g.Count() }));
+        Throws(orders.Select(o => new { V = o.Score!.Value + 1 }).Distinct().GroupBy(x => x.V).Select(g => new { g.Key, N = g.Count() }));
+        Throws(orders.Select(o => new { P = new { V = o.Score!.Value } }).Distinct().GroupBy(x => x.P.V).Select(g => new { g.Key, N = g.Count() }));
+        Throws(orders.Select(o => new { o.Id, V = o.Score!.Value }).Distinct().GroupBy(x => x.Id).Select(g => new { g.Key, N = g.Max(x => x.V) }));
+        Throws(orders.GroupBy(o => o.Score).Select(g => new { K = g.Key!.Value, N = g.Count() }).GroupBy(x => x.K).Select(g => new { g.Key, N = g.Count() }));
+        Throws(orders.Select(o => new { V = (int?)(o.Score!.Value + 1) }));
+
+        static void Throws<T>(IQueryable<T> query)
+            => Assert.Throws<InvalidOperationException>(() => query.ToList());
+    }
+
+    // The server would compare a null as less than every number, texts instead of times, and numbers that are one float.
+    [Fact]
+    public void What_the_server_would_compare_otherwise_is_refused()
+    {
+        using var db = fixture.CreateContext();
+        var orders = db.Entities.AsNoTracking();
+        Refused(() => orders.Select(o => new { R = o.Customer!.Rank }).Distinct().GroupBy(x => x.R < 3).Select(g => new { g.Key, N = g.Count() }).ToList());
+        Refused(() => orders.Select(o => new { o.Id, R = o.Customer!.Rank }).Distinct().GroupBy(x => x.Id).Select(g => new { g.Key, N = g.Sum(x => x.R > 0 ? 1 : 2) }).ToList());
+        Refused(() => orders.Select(o => new { o.Id, R = o.Customer!.Rank }).Distinct().GroupBy(x => x.Id).Select(g => new { g.Key, L = g.Select(x => new { x.R }).ToList() }).ToList());
+        Refused(() => orders.Select(o => o.Span ?? TimeSpan.Zero).Max());
+        Refused(() => orders.Max(o => o.Span ?? TimeSpan.Zero));
+        Refused(() => orders.Select(o => o.Rank > 1 ? TimeSpan.FromDays(10) : TimeSpan.FromDays(9)).Max());
+        Refused(() => orders.OrderBy(o => o.Rank > 1 ? TimeSpan.FromDays(10) : TimeSpan.FromDays(9)).Select(o => o.Id).ToList());
+        Refused(() => orders.GroupBy(o => o.Weight).Select(g => new { F = (float)g.Key }).Distinct().ToList());
+        Refused(() => orders.GroupBy(o => o.Weight).Select(g => new { P = new { F = (float)g.Key } }).Distinct().ToList());
+        Refused(() => orders.GroupBy(o => o.Id).Select(g => new { F = (float)g.Max(o => o.Weight) }).Distinct().ToList());
+        Refused(() => orders.GroupBy(o => o.Weight).Select(g => new { F = (float)g.Key }).Distinct().Union(orders.Select(o => new { F = o.Ratio })).ToList());
+
+        static void Refused(Func<object?> query)
+            => Assert.Throws<NativeTranslationNotSupportedException>(query);
     }
 
     // What a constructor makes of its arguments isn't known.

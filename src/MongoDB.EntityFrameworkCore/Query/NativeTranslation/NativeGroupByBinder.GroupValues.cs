@@ -396,6 +396,22 @@ internal static partial class NativeGroupByBinder
         return false;
     }
 
+    // `(float)g.Key`: the server has no such type, so the reader casts, and two values can become one.
+    private static bool IsRoundedByReader(Expression value)
+    {
+        while (value is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Operand: var operand })
+        {
+            if (value.Type.UnwrapNullableType() == typeof(float)
+                && Type.GetTypeCode(operand.Type.UnwrapNullableType()) is TypeCode.Double or TypeCode.Decimal or TypeCode.Int32 or TypeCode.UInt32
+                    or TypeCode.Int64 or TypeCode.UInt64)
+                return true;
+
+            value = operand;
+        }
+
+        return false;
+    }
+
     // Also an enum.
     private static bool IsWholeNumber(Type type)
         => Type.GetTypeCode(type.UnwrapNullableType()) is >= TypeCode.SByte and <= TypeCode.UInt64;
@@ -441,7 +457,10 @@ internal static partial class NativeGroupByBinder
         protected override Expression VisitMember(MemberExpression node)
         {
             if (!IsNonNullableValueType(node.Type) || !TryResolveKeyAccess(node, scope, out _, out var source))
+            {
+                _found |= !node.ReferencesParameter(scope.GroupingParameter) && scope.Translator.IsStrictlyReadRowValue(node);
                 return base.VisitMember(node);
+            }
 
             Visit(GroupNullableValueRewriter.Rewrite(source));
             return node;
@@ -461,6 +480,13 @@ internal static partial class NativeGroupByBinder
             }
 
             return base.VisitMethodCall(node);
+        }
+
+        // The row of a Distinct over single values.
+        protected override Expression VisitParameter(ParameterExpression node)
+        {
+            _found |= !ReferenceEquals(node, scope.GroupingParameter) && scope.Translator.IsStrictlyReadRowValue(node);
+            return node;
         }
 
         protected override Expression VisitUnary(UnaryExpression node)
@@ -1061,7 +1087,7 @@ internal static partial class NativeGroupByBinder
         // As for a pushed list (TryBindPushAccumulator): a value that is null where C# has none.
         var isNonNullable = IsNonNullableValueType(body.Type);
         if ((isNonNullable || ConditionFinder.Contains(body)) && scope.Translator.MayReadAnUnmatchedJoinSide(body)
-            || isNonNullable && scope.Translator.ReadsThroughOptionalObject(body)
+            || isNonNullable && (scope.Translator.ReadsThroughOptionalObject(body) || scope.Translator.ReadsRowValueStrictly(body))
             || MongoAggregationExpressionRenderer.ReadsNullAsDefault(body.Type, value)
             || scope.Translator.MayMiscomputeAnUnmatchedJoinSide(body, value))
             return false;

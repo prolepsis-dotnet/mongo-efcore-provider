@@ -57,9 +57,22 @@ internal sealed class MongoGrouping(
 /// flatten restores MISSING from it.
 /// </param>
 /// <param name="RowPath">Of a <c>Distinct</c>: <see cref="MongoProjection.RowPath"/> of the projection that the part comes from.</param>
+/// <param name="ReadsNullStrictly">
+/// Of a <c>Distinct</c>: the value has a non-nullable type, but is null where C# throws, because the document that it is in isn't there (<c>o.Customer.Rank</c>) or it is
+/// the value of a nullable one (<c>o.Score.Value</c>). A <c>GroupBy</c> of the rows must not take the null for a value.
+/// </param>
+/// <param name="ConvertedProperty">
+/// Of a <c>Distinct</c>: the property that the value has to be read through, where <paramref name="FieldRef"/> is not the property's field itself.
+/// </param>
 internal sealed record MongoGroupingKeyPart(
-    string? Name, MongoExpression FieldRef, bool ThrowsOnNull = false, bool MarksMissing = false, string? RowPath = null)
+    string? Name, MongoExpression FieldRef, bool ThrowsOnNull = false, bool MarksMissing = false, string? RowPath = null,
+    bool ReadsNullStrictly = false, Microsoft.EntityFrameworkCore.Metadata.IProperty? ConvertedProperty = null)
 {
+    /// <summary>The property that the value is stored as, if it is the value of one.</summary>
+    public Microsoft.EntityFrameworkCore.Metadata.IProperty? StoredProperty
+        => (FieldRef as MongoFieldExpression)?.Property ?? ConvertedProperty;
+
+
     /// <summary>The path in the row of a <c>Distinct</c> of the member that the part is for.</summary>
     public string? MemberPath
         => RowPath ?? Name;

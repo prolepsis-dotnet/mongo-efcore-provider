@@ -492,7 +492,10 @@ internal static class NativeCardinalityBinder
 
             // The server sorts every text after every number.
             if (op is MongoAggregateOperator.Min or MongoAggregateOperator.Max
-                && MongoExpressionTranslator.MixesCharForms(selector is null && bareSourceProjection is { } bare ? bare.Expression : operand))
+                && (selector is null && bareSourceProjection is { } bare ? bare.Expression : operand) is { } reduced
+                && (MongoExpressionTranslator.MixesCharForms(reduced)
+                    // Nor is the order of the texts that a TimeSpan is stored as that of the values.
+                    || StoredOrdering.IsTimeSpanText(reduced)))
                 return false;
 
             // Min/Max reduce the stored value, so an operand whose server ordering differs from the CLR one (a string-stored TimeSpan) declines (NativeAggregateReadBack).

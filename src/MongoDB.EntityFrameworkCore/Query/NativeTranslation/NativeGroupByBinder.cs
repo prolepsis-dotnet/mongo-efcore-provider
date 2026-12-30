@@ -196,6 +196,11 @@ internal static partial class NativeGroupByBinder
             throwsOnNull = true;
         }
 
+        // `Select(o => o.Customer.Rank).Distinct().GroupBy(x => x < 3)`: C# throws for an order without a customer. The key is read strictly (NullableCastFinder), but
+        // here no null is left to throw for.
+        if (IsPredicate(translated) ? translator.ReadsRowValueUnguarded(body) : AbsorbsNull(translated) && translator.ReadsRowValueStrictly(body))
+            return false;
+
         // An unmatched outer row of a left join has no value for the inner side, so its _id part is missing/null, read back as default(T) for a non-nullable key
         // (an order-less owner silently becomes a 0 group, or merges with a real one). Decline; a nullable spelling ((decimal?)o.Total) groups it under null and stays
         // native. A key containing a condition over that side declines too: the value is missing but its CLR type non-nullable, so the renderer's null guard
@@ -466,7 +471,11 @@ internal static partial class NativeGroupByBinder
 
             if (!IsWholeNumber(type))
                 return false;
+
+            mongoQ.Select.CastsGroupValuesOnRead = true;
         }
+
+        mongoQ.Select.CastsGroupValuesOnRead |= IsRoundedByReader(value);
 
         if (TryResolveKeyAccess(MongoExpressionTranslator.Unwrap(value), scope, out var keyPath, out var keySource))
         {
@@ -865,6 +874,11 @@ internal static partial class NativeGroupByBinder
             return true;
         }
 
+        // Of the rows of a Distinct. The null itself is read strictly (NullableCastFinder).
+        if (AbsorbsNull(operand) && translator.ReadsRowValueStrictly(operandBody)
+            || ConditionFinder.Contains(operandBody) && translator.ReadsRowValueUnguarded(operandBody))
+            return true;
+
         // `g.Max(a => ((Dog)a).Bark)`: a group without a Dog has no value, which must not be read as 0. Only a bare member is known to pass the null on.
         if (op is "$min" or "$max" or "$avg" && IsNonNullableValueType(resultType) && DowncastMemberFinder.Contains(operandBody))
         {
@@ -895,7 +909,7 @@ internal static partial class NativeGroupByBinder
 
     // Whether a non-nullable value can be missing because its document or the object it is in is not there.
     private static bool MayReadAMissingValue(Expression body, MongoGroupElementTranslator translator)
-        => translator.MayReadAnUnmatchedJoinSide(body) || translator.ReadsThroughOptionalObject(body);
+        => translator.MayReadAnUnmatchedJoinSide(body) || translator.ReadsThroughOptionalObject(body) || translator.ReadsRowValueStrictly(body);
 
     private static bool IsPredicate(MongoExpression value)
         => value is MongoBinaryExpression { IsArithmetic: false } or MongoUnaryExpression or MongoInExpression or MongoRegexExpression;
@@ -1385,7 +1399,13 @@ internal static partial class NativeGroupByBinder
                                || IsRequiredReferenceTypedFieldKey(projection.Expression);
 
             // ThrowsOnNull carries over: the deduped value is the same possibly-null value, read back from "_id.<alias>" by the flatten and by operators over the Distinct (DistinctAliasScope).
-            keyParts.Add(new MongoGroupingKeyPart(projection.Alias, projection.ServerExpression, projection.ThrowsOnNull, marksMissing, projection.RowPath));
+            keyParts.Add(new MongoGroupingKeyPart(projection.Alias, projection.ServerExpression, projection.ThrowsOnNull, marksMissing, projection.RowPath,
+                ReadsNullStrictly: projection.ThrowsWhenUnmatched || projection.Source is { } source && ReadsNullOfNullableAsValue(source, projection.Expression),
+                ConvertedProperty: projection.RenderedAs is not null
+                                   && MongoExpressionTranslator.TryGetBareFieldProperty(projection.Expression, out var readThrough)
+                                   && !StoredSerialization.HasDefaultKeySerialization(readThrough)
+                    ? readThrough
+                    : null));
             var isTimeOfDay = MongoDatePartExpression.IsTimeOfDay(projection.Expression);
             // The marker's $cond would lose that the value is a TimeOfDay.
             if (isTimeOfDay && marksMissing)
@@ -1424,6 +1444,12 @@ internal static partial class NativeGroupByBinder
         return true;
     }
 
+    /// <summary>Whether <paramref name="value"/>, translated from <paramref name="source"/>, is null where C# throws: <c>o.Score.Value + 1</c>.</summary>
+    internal static bool ReadsNullOfNullableAsValue(Expression source, MongoExpression value)
+        => IsNonNullableValueType(source.Type)
+           && MongoAggregationExpressionRenderer.MayBeNull(value)
+           && ExpressionSearch.Contains(source, NativeJoinScopeProjectionBinder.ReadsValueOfNullable);
+
     // GroupBy(..).Select(g => new { N = g.Count() }).Distinct(): the groups' rows are grouped again, by all of their values.
     private static bool TryBindDistinctOfGroups(MongoSelectDefinition select)
     {
@@ -1434,14 +1460,22 @@ internal static partial class NativeGroupByBinder
             || select.Projection.Count == 0)
             return false;
 
-        // With the whole key in them, the rows are distinct as they are.
-        if (select.Projection.Any(p => Reads(p.Expression, GroupIdFieldName))
-            || select.Grouping!.Key.All(
-                part => part.Name is not null && select.Projection.Any(p => Reads(p.Expression, GroupIdFieldName + "." + part.Name))))
-            return true;
+        // The values would be compared before the reader casts them.
+        if (select.CastsGroupValuesOnRead)
+            return false;
 
         // A list, or an object that isn't made of single values, would have to be read back from inside the key.
-        if (select.PriorStage != null || select.Projection.Any(p => !HasOnlyValues(p.Expression)))
+        var canGroupAgain = select.PriorStage == null && select.Projection.All(p => HasOnlyValues(p.Expression));
+
+        // With the whole key in them, the rows are distinct as they are. The operators after them can't compare every type of value by its alias, though, as they can the
+        // values of a second grouping.
+        if ((!canGroupAgain || select.Projection.All(p => IsComparableByAlias(p.Expression)))
+            && (select.Projection.Any(p => Reads(p.Expression, GroupIdFieldName))
+                || select.Grouping!.Key.All(
+                    part => part.Name is not null && select.Projection.Any(p => Reads(p.Expression, GroupIdFieldName + "." + part.Name)))))
+            return true;
+
+        if (!canGroupAgain)
             return false;
 
         var projections = select.Projection.ToList();
@@ -1469,6 +1503,11 @@ internal static partial class NativeGroupByBinder
             => value is MongoDocumentConstructionExpression made
                 ? made.Members.Any(m => Reads(m.Value, path))
                 : value is MongoElementRefExpression reference && reference.Path == path;
+
+        static bool IsComparableByAlias(MongoExpression value)
+            => value is MongoDocumentConstructionExpression made
+                ? made.Members.All(m => IsComparableByAlias(m.Value))
+                : MongoExpressionTranslator.IsRawComparableAliasType(value.Type.UnwrapNullableType());
 
         static bool HasOnlyValues(MongoExpression value)
             => value is MongoDocumentConstructionExpression made
@@ -1545,8 +1584,8 @@ internal static partial class NativeGroupByBinder
 
         // A field-backed key part reads as its field under the part's alias; a computed one as an element reference.
         static MongoExpression ReadKeyPartAlias(MongoGroupingKeyPart part)
-            => part.FieldRef is MongoFieldExpression field
-                ? new MongoFieldExpression(field.Property, part.Name!)
+            => part.StoredProperty is { } property
+                ? new MongoFieldExpression(property, part.Name!)
                 : new MongoElementRefExpression(
                     part.Name!, part.FieldRef.Type, computedTime: MongoDatePartExpression.ComputedTimeOf(part.FieldRef));
     }

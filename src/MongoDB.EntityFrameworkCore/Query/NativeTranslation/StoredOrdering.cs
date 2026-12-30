@@ -281,10 +281,10 @@ internal static class StoredOrdering
             return IsStoredAsTimeSpanText(property) && !IsDeclaredOrderPreserving(property);
         }
 
-        // A computed TimeSpan (`x.Flag ? x.Span : TimeSpan.Zero`); a TimeOfDay is ticks.
+        // A computed TimeSpan (`x.Flag ? x.Span : TimeSpan.Zero`), of which a constant is text too; a TimeOfDay is ticks.
         return value.Type.UnwrapNullableType() == typeof(TimeSpan)
                && !MongoDatePartExpression.IsTimeOfDay(value)
-               && value.Children.Any(IsTimeSpanText);
+               && (value is MongoConstantExpression or MongoParameterExpression || value.Children.Any(IsTimeSpanText));
     }
 
     /// <summary>

@@ -681,6 +681,10 @@ internal static class NativeJoinScopeProjectionBinder
         }
     }
 
+    /// <summary>Whether <paramref name="node"/> is <c>x.Score.Value</c> or <c>(int)x.Score</c>, which throws for a null.</summary>
+    internal static bool ReadsValueOfNullable(Expression node)
+        => TryMatchNullableRead(node, out _);
+
     // `x.Score.Value` or `(int)x.Score`, which throws for a null.
     private static bool TryMatchNullableRead(Expression node, [NotNullWhen(true)] out Expression? nullable)
     {
