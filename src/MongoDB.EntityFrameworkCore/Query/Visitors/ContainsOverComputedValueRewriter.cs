@@ -85,14 +85,14 @@ internal static class ContainsOverComputedValueRewriter
             && DivisionGuard.TryGuard(value, origin, out var guarded)
             && TryFilter(rows, Expression.Lambda(Expression.Equal(guarded, item), row), origin, model) is { } filtered)
         {
-            onlyIfNative = result is not null || reader.ReadsArgument || DivisionGuard.DividesByVariable(original);
+            onlyIfNative = result is not null || reader.ReadsArgument || reader.ReadsMember || DivisionGuard.DividesByVariable(original);
             return Expression.Call(QueryableMethods.AnyWithoutPredicate.MakeGenericMethod(row.Type), filtered);
         }
 
         // Without a condition the translator still can't read the member back from the object.
-        onlyIfNative = result is not null || reader.ReadsArgument;
+        onlyIfNative = result is not null || reader.ReadsArgument || reader.ReadsMember;
         return result is not null ? contains.Update(null, [result, item])
-            : reader.ReadsArgument ? contains.Update(null, [Select(rows, Expression.Lambda(value, row)), item])
+            : onlyIfNative ? contains.Update(null, [Select(rows, Expression.Lambda(value, row)), item])
             : query;
 
         static Expression Select(Expression source, LambdaExpression selector)
@@ -113,7 +113,7 @@ internal static class ContainsOverComputedValueRewriter
 
         var reader = new ConstructedMemberReader(model);
         var read = reader.Read(value, row, result.Body);
-        return reader.ReadsArgument
+        return reader.ReadsArgument || reader.ReadsMember
             ? Expression.Call(
                 join.Method.GetGenericMethodDefinition().MakeGenericMethod([.. join.Method.GetGenericArguments().SkipLast(1), value.Type]),
                 [.. join.Arguments.SkipLast(1), Expression.Quote(Expression.Lambda(read, result.Parameters))])
@@ -372,19 +372,61 @@ internal static class ContainsOverComputedValueRewriter
     /// <c>new Tuple&lt;string, int&gt;(c.Name, c.Orders.Count).Item2</c> are <c>c.Orders.Count</c>. A member of a record or another class holds the argument for
     /// the parameter with its name, as in <see cref="ConstructedRowMembers"/>.
     /// </summary>
-    private sealed class ConstructedMemberReader(IModel model) : ExpressionVisitor
+    internal sealed class ConstructedMemberReader(IModel model) : ExpressionVisitor
     {
         /// <summary>Whether a member was read from the argument of a constructor, which navigation expansion doesn't do.</summary>
         public bool ReadsArgument { get; private set; }
 
-        public Expression Read(Expression value, ParameterExpression row, Expression selected)
-            => Visit(ReplacingExpressionVisitor.Replace(row, selected, value));
+        /// <summary>
+        /// Whether one was read that <see cref="ConstructedRowMembers"/> gave its members. Navigation expansion does the same for it, but not over a <c>Distinct</c>.
+        /// </summary>
+        public bool ReadsMember { get; private set; }
 
-        protected override Expression VisitMember(MemberExpression node)
+        private ParameterExpression? _row;
+        private Expression? _selected;
+
+        // Not with EF's ReplacingExpressionVisitor: that reads the member of a construction itself, and nothing says then that it was an argument.
+        public Expression Read(Expression value, ParameterExpression row, Expression selected)
         {
-            var instance = Visit(node.Expression);
+            (_row, _selected) = (row, selected);
+            return Visit(value);
+        }
+
+        protected override Expression VisitParameter(ParameterExpression node)
+        {
+            if (node != _row)
+                return node;
+
+            _row = null;
+            var selected = Visit(_selected!);
+            _row = node;
+            return selected;
+        }
+
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+        {
+            var visited = base.VisitMethodCall(node);
+            return visited is MethodCallExpression call && call.TryGetEFPropertyArguments(out var instance, out var name)
+                   && FindMember(instance, m => m.Name == name) is { } value && value.Type == call.Type
+                ? value
+                : visited;
+        }
+
+        /// <summary>
+        /// Whether <paramref name="read"/> is the member that was given a value. One of an interface, or one that a derived class hides, can have its name and
+        /// another value: <c>((ICounted)r).Count</c>.
+        /// </summary>
+        public static bool IsSameMember(MemberInfo given, MemberInfo read)
+            => given.Name == read.Name && given.DeclaringType == read.DeclaringType;
+
+        // What a member was given, in an initializer or an anonymous type.
+        private Expression? FindMember(Expression? instance, Func<MemberInfo, bool> isMember)
+        {
+            while (instance is UnaryExpression { NodeType: ExpressionType.Convert, Method: null } cast)
+                instance = cast.Operand;
+
             if (instance is MemberInitExpression { Bindings: var bindings }
-                && bindings.OfType<MemberAssignment>().FirstOrDefault(b => b.Member.Name == node.Member.Name) is { } assignment)
+                && bindings.OfType<MemberAssignment>().FirstOrDefault(b => isMember(b.Member)) is { } assignment)
             {
                 return assignment.Expression;
             }
@@ -392,9 +434,21 @@ internal static class ContainsOverComputedValueRewriter
             var construction = instance is MemberInitExpression init ? init.NewExpression : instance as NewExpression;
             for (var i = 0; i < construction?.Members?.Count; i++)
             {
-                if (construction.Members[i].Name == node.Member.Name)
+                if (isMember(construction.Members[i]))
+                {
+                    ReadsMember |= !MongoElementSelectorRewriter.IsAnonymousType(construction.Type);
                     return construction.Arguments[i];
+                }
             }
+
+            return null;
+        }
+
+        protected override Expression VisitMember(MemberExpression node)
+        {
+            var instance = Visit(node.Expression);
+            if (FindMember(instance, m => IsSameMember(m, node.Member)) is { } value)
+                return value;
 
             if (FindArgument(instance, node.Member) is not { } argument)
                 return node.Update(instance);
@@ -412,10 +466,10 @@ internal static class ContainsOverComputedValueRewriter
                     var members = ConstructedRowMembers.RowTypeFinder.IsRowType(construction.Type, model)
                         ? ConstructedRowMembers.RowTypeFinder.MatchMembers(constructor)
                         : null;
-                    return members is not null && Array.FindIndex(members, m => m.Name == member.Name) is >= 0 and var position
+                    return members is not null && Array.FindIndex(members, m => IsSameMember(m, member)) is >= 0 and var position
                         ? construction.Arguments[position]
                         : null;
-                case NewExpression tuple:
+                case NewExpression tuple when typeof(ITuple).IsAssignableFrom(tuple.Type):
                     arguments = tuple.Arguments;
                     break;
                 case MethodCallExpression { Object: null, Method.Name: nameof(Tuple.Create) } create

@@ -470,7 +470,8 @@ internal sealed partial class MongoExpressionTranslator
 
     private static MongoGroupingKeyPart? FindDistinctKeyPart(MongoGrouping rows, Type rowType, IReadOnlyList<string> names)
     {
-        if (rows.HasConstructedRows)
+        // The one part of a row that is a single value has no member's name, although a member of the value can be called the same.
+        if (rows.HasConstructedRows || rows.Key is [{ IsRow: true }])
             return null;
 
         var path = KeyPartName(rows, rowType, names[0]);

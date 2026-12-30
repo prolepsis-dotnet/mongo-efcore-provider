@@ -83,6 +83,10 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 /// <param name="CastByReader">
 /// Of a grouped result: the value is cast only when it is read, and two of them can become one (<c>(float)g.Key</c>), so the server can't compare it.
 /// </param>
+/// <param name="IsRow">
+/// The value is the row itself, <c>Select(o => o.Date)</c> or <c>Select(g => g.Key)</c>, and <paramref name="Alias"/> no member of it. The value can have a member of that name,
+/// <c>Date</c> of a <c>DateTime</c>, which is then another value.
+/// </param>
 internal readonly record struct MongoProjection(
     string Alias,
     MongoExpression Expression,
@@ -99,7 +103,8 @@ internal readonly record struct MongoProjection(
     string? RowPath = null,
     bool ReadsOptionalReference = false,
     bool ReadAsOtherType = false,
-    bool CastByReader = false)
+    bool CastByReader = false,
+    bool IsRow = false)
 {
     /// <summary>The path in the row of the member that the value is for. Two objects of a row can have one name, so a member is looked up by this, not by the alias.</summary>
     public string MemberPath

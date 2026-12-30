@@ -101,9 +101,55 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
         public int CompareTo(Sortable? other) => Name.Length.CompareTo(other?.Name.Length);
     }
 
+    public sealed record OuterSortable(Sortable Inner) : IComparable<OuterSortable>
+    {
+        public int CompareTo(OuterSortable? other) => Inner.CompareTo(other?.Inner);
+    }
+
     public sealed record SortablePlace(string Country, string City) : IComparable<SortablePlace>
     {
         public int CompareTo(SortablePlace? other) => City.Length.CompareTo(other?.City.Length);
+    }
+
+    // The member has the name of a stored one, and another value.
+    public sealed record AgeRow(int Born)
+    {
+        public int Year => 2 * Born;
+    }
+
+    public sealed record SwappedRow(int Year, int Id);
+
+    public interface IAged
+    {
+        int Year { get; }
+    }
+
+    public sealed record AgedRow(int Born) : IAged
+    {
+        public int Year => 2 * Born;
+        public AgedRow Next() => new(Born + 1);
+        public static AgedRow Make(int born) => new(born);
+    }
+
+    // The member has the name of the parameter, and another type.
+    public sealed class Len(string name)
+    {
+        public int Name => name.Length;
+        public override string ToString() => Name.ToString();
+    }
+
+    public sealed class Optional
+    {
+        public Optional() { }
+        public Optional(string name) => Name = name;
+        public string? Name { get; }
+    }
+
+    public sealed record OuterRow(PlaceRow Place, int Id);
+
+    public sealed record OuterBox
+    {
+        public PlaceRow Place { get; set; } = null!;
     }
 
     // Two of them are never equal.
@@ -112,6 +158,52 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
         public string Name { get; } = name;
         public override string ToString() => Name;
     }
+
+    public readonly record struct Rated(int? Rank)
+    {
+        public static explicit operator int?(Rated rated) => rated.Rank;
+    }
+
+    public interface ICounted
+    {
+        int Count { get; }
+    }
+
+    // The member of the interface has the name of the record's own, and another value.
+    public sealed record Doubled(string Name, int Count) : ICounted
+    {
+        int ICounted.Count => 2 * Count;
+    }
+
+    // The member has the name of a tuple's, and another value.
+    public sealed record Labeled(string Name, int Year)
+    {
+        public string Item1 => "x" + Name;
+    }
+
+    public interface IHasName
+    {
+        string Name { get; }
+    }
+
+    public sealed record Masked(string Name) : IHasName, IComparable<Masked>
+    {
+        string IHasName.Name => "x";
+        public int CompareTo(Masked? other) => string.CompareOrdinal(Name, other?.Name);
+    }
+
+    // The compiler reads the member of the interface without a cast.
+    private static IQueryable<string> InterfaceNames<T>(IQueryable<T> rows)
+        where T : class, IHasName
+        => rows.OrderBy(r => r).Select(r => r.Name);
+
+    public class Named(string name)
+    {
+        public string Name { get; } = name;
+        public override string ToString() => Name;
+    }
+
+    public sealed class InheritsName(string name) : Named(name);
 
     private static readonly Dictionary<string, Func<IQueryable<Order>, object?>> Translated = new()
     {
@@ -178,6 +270,92 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
         ["distinct rows of a group"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).GroupBy(r => r.Country).Select(g => new { g.Key, C = g.Distinct().Count() }).ToList(),
         ["greatest member of a group"] = q => q.Select(o => new SortablePlace(o.Country, o.City)).GroupBy(r => r.Country).Select(g => new { g.Key, M = g.Max(r => r.City) }).ToList(),
 
+        ["Select of a member"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Select(r => r.Country).ToList(),
+        ["Select of a number"] = q => q.Select(o => new RankRow(o.Id, o.Rank)).Select(r => r.Rank).ToList(),
+        ["Select of members"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Select(r => new { r.Year, r.Country }).ToList(),
+        ["Select, computed"] = q => q.Select(o => new RankRow(o.Id, o.Rank)).Select(r => r.Rank + 1).ToList(),
+        ["Select, computed, other name"] = q => q.Select(o => new SwappedRow(o.Id, o.Year)).Select(r => new { A = r.Year + 100, B = r.Id }).ToList(),
+        ["Select, computed text"] = q => q.Select(o => new CountRow(o.City, o.Year)).Select(r => r.Key + "z").ToList(),
+        ["Select, ??"] = q => q.Select(o => new RankRow(o.Id, o.Rank)).Select(r => r.Rank ?? 5).ToList(),
+        ["Select, null check"] = q => q.Select(o => new RankRow(o.Id, o.Rank)).Select(r => r.Rank == null).ToList(),
+        ["Select of a member, Where"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Select(r => r.Country).Where(c => c != "US").ToList(),
+        ["Select of a member, Distinct, Count"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Select(r => r.Country).Distinct().Count(),
+        ["Select of another row"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Select(r => new CountRow(r.Country, r.Year + 1)).Select(r => new { r.Key, N = r.N + 1 }).ToList(),
+        ["Select of a member of a reference"] = q => q.Select(o => new CountRow(o.Owner!.Name, o.Owner!.Id)).Select(r => r.N + 1).ToList(),
+        ["Select of a member of an element"] = q => q.SelectMany(o => o.Lines).Select(l => new CountRow(l.Sku, l.Count)).Select(r => r.N + 1).ToList(),
+        ["Join on a member"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Join(q, r => r.Country, o => o.City, (r, o) => new { r.Year, o.Id }).ToList(),
+
+        ["tuple, member"] = q => q.Select(o => new Tuple<string, int?>(o.Country, o.Rank)).Select(t => t.Item2).ToList(),
+        ["tuple, computed"] = q => q.Select(o => new Tuple<string, int?>(o.Country, o.Rank)).Select(t => t.Item2 + 1).ToList(),
+        ["tuple, Where"] = q => q.Select(o => new Tuple<string, int?>(o.Country, o.Rank)).Where(t => t.Item2 == null).Select(t => t.Item1).ToList(),
+        ["Tuple.Create"] = q => q.Select(o => Tuple.Create(o.Country, o.Year)).Where(t => t.Item2 > 2020).Select(t => t.Item2 + 1).ToList(),
+        ["ValueTuple, member"] = q => q.Select(o => new ValueTuple<string, int>(o.Country, o.Year)).Select(t => t.Item2).ToList(),
+        ["ValueTuple, computed"] = q => q.Select(o => new ValueTuple<string, int>(o.Country, o.Year)).Select(t => t.Item2 + 1).ToList(),
+        ["ValueTuple.Create"] = q => q.Select(o => ValueTuple.Create(o.Country, o.Year)).Where(t => t.Item2 > 2020).Select(t => t.Item2 + 1).ToList(),
+        ["tuple in another"] = q => q.Select(o => new { T = new Tuple<string, int?>(o.Country, o.Rank) }).Distinct().Where(r => r.T.Item2 == null).ToList(),
+
+        // The constructor doesn't tell what the member is, so it runs before the member is read.
+        ["computed by the row, interface"] = q => q.Select(o => new AgedRow(o.Id)).Select(r => ((IAged)r).Year + 1).ToList(),
+        ["constructed without arguments too"] = q => q.Select(o => new { A = new Optional(o.Country), B = new Optional() }).ToList().Select(x => x.A.Name + x.B.Name),
+        ["constructed without arguments too, Select"] = q => q.Select(o => new { A = new Optional(o.Country), B = new Optional() }).Select(x => new { A = x.A.Name, B = x.B.Name }).ToList(),
+        ["Distinct, Select, First of some"] = q => q.Select(o => new PlaceRow(o.City, o.Year)).Distinct().Select(r => r.Country).First(c => c == "London"),
+        ["member of a row as an interface"] = q => q.Select(o => new AgedRow(o.Id)).Select(r => new { A = (r as IAged).Year + 1 }).ToList(),
+        ["rows compared in a Select"] = q => q.Select(o => new { A = new ByReference(o.City), B = new ByReference(o.Country) }).Select(x => new { x.A.Name, Same = x.A == x.B }).ToList(),
+        ["rows compared with Equals in a Select"] = q => q.Select(o => new { A = new ByReference(o.City), B = new ByReference(o.Country) }).Select(x => new { x.A.Name, Same = x.A.Equals(x.B) }).ToList(),
+        ["no such parameter, member"] = q => q.Select(o => new Renamed(o.Country)).Select(r => r.Name).ToList(),
+        ["no such parameter, computed"] = q => q.Select(o => new Renamed(o.City)).Select(r => new { A = r.Name + "z", B = r.Name.Length }).ToList(),
+        ["computed by the row"] = q => q.Select(o => new AgeRow(o.Id)).Select(r => r.Year).ToList(),
+        ["computed by the row, computed"] = q => q.Select(o => new AgeRow(o.Id)).Select(r => new { A = r.Year + 1, B = r.Born + 1 }).ToList(),
+
+        ["row in another"] = q => q.Select(o => new { R = new NameRow(o.Country), o.Id }).ToList(),
+        ["row in another, Where"] = q => q.Select(o => new { R = new NameRow(o.Country), o.Id }).Where(x => x.R.Name == "UK").ToList(),
+        ["row in another, null"] = q => q.Select(o => new { R = new RankRow(o.Id, o.Rank) }).Where(x => x.R.Rank == null).ToList(),
+        ["row in another, computed"] = q => q.Select(o => new { R = new PlaceRow(o.Country, o.Year + 1) }).Where(x => x.R.Year > 2021).ToList(),
+        ["row in another, GroupBy"] = q => q.Select(o => new { R = new PlaceRow(o.Country, o.Year) }).GroupBy(x => x.R.Country).Select(g => new { g.Key, N = g.Count() }).ToList(),
+        ["row in another, Select"] = q => q.Select(o => new { R = new PlaceRow(o.Country, o.Year) }).Select(x => new { x.R.Country }).ToList(),
+        ["row in another, Max"] = q => q.Select(o => new { R = new PlaceRow(o.Country, o.Year) }).Max(x => x.R.Year),
+        ["row in another, Count"] = q => q.Select(o => new { R = new PlaceRow(o.Country, o.Year) }).Count(x => x.R.Year > 2020),
+        ["row in another, OrderBy, Take"] = q => q.Select(o => new { R = new PlaceRow(o.City, o.Id) }).OrderBy(x => x.R.Year).Take(2).ToList(),
+        ["row in another, Distinct"] = q => q.Select(o => new { R = new PlaceRow(o.Country, o.Year) }).Distinct().ToList(),
+        ["row in another, Distinct, Where"] = q => q.Select(o => new { R = new PlaceRow(o.Country, o.Year + 1) }).Distinct().Where(x => x.R.Country == "US").ToList(),
+        ["row in another, Distinct, Max"] = q => q.Select(o => new { R = new PlaceRow(o.Country, o.Year) }).Distinct().Max(x => x.R.Year),
+        ["row in another, Concat, Where"] = q => q.Select(o => new { R = new PlaceRow(o.Country, o.Year) }).Concat(q.Select(o => new { R = new PlaceRow(o.City, o.Id) })).Where(x => x.R.Year > 3).ToList(),
+        ["row in another, Union"] = q => q.Select(o => new { R = new PlaceRow(o.Country, o.Year) }).Union(q.Select(o => new { R = new PlaceRow(o.City, o.Year) })).ToList(),
+        ["row in a named class"] = q => q.Select(o => new OuterBox { Place = new PlaceRow(o.Country, o.Year) }).Distinct().Where(x => x.Place.Year > 2020).ToList(),
+        ["row in a row"] = q => q.Select(o => new OuterRow(new PlaceRow(o.Country, o.Year), 1)).Distinct().ToList(),
+        ["row in a row, alone"] = q => q.Select(o => new OuterSortable(new Sortable(o.City))).Distinct().ToList(),
+        ["row in a row, alone, Select"] = q => q.Select(o => new OuterSortable(new Sortable(o.City))).Distinct().Select(x => new { x.Inner.Name }).ToList(),
+        ["row in a row in another"] = q => q.Select(o => new { R = new OuterRow(new PlaceRow(o.City, o.Id), o.Year) }).Distinct().Where(x => x.R.Place.Year > 2).ToList(),
+        ["row in a row, Where"] = q => q.Select(o => new OuterRow(new PlaceRow(o.City, o.Id), o.Year)).Where(x => x.Place.Year > 2 && x.Id > 2020).ToList(),
+        ["row in a row, Select"] = q => q.Select(o => new OuterRow(new PlaceRow(o.City, o.Id), o.Year)).Select(x => new { N = x.Place.Year + 1, x.Place.Country }).ToList(),
+        ["groups, row in another"] = q => q.GroupBy(o => o.Country).Select(g => new { R = new CountRow(g.Key, g.Count()) }).ToList(),
+        ["groups, row in another, Where"] = q => q.GroupBy(o => new { o.Country, o.Year }).Select(g => new { R = new CountRow(g.Key.Country, g.Count()) }).Where(x => x.R.N > 1).ToList(),
+        ["groups, row in another, OrderBy"] = q => q.GroupBy(o => o.Country).Select(g => new { R = new CountRow(g.Key, g.Count()) }).OrderBy(x => x.R.Key).Take(2).ToList(),
+        ["groups, row in another, Distinct, Max"] = q => q.GroupBy(o => o.Country).Select(g => new { R = new CountRow(g.Key, g.Count()) }).Distinct().Max(x => x.R.N),
+
+        ["rows compared as objects in a Select"] = q => q.Select(o => new { A = new ByReference(o.City), B = new ByReference(o.Country) }).Select(x => new { x.A.Name, Same = (object)x.A == (object)x.B }).ToList(),
+        ["records compared as objects in a Select"] = q => q.Select(o => new { A = new NameRow(o.City), B = new NameRow(o.Country) }).Select(x => new { x.A.Name, Same = (object)x.A == (object)x.B }).ToList(),
+        ["Distinct, member, Contains"] = q => q.Select(o => new NameRow(o.Country)).Distinct().Select(r => r.Name).Contains("UK"),
+        ["Distinct, member of a tuple, Contains"] = q => q.Select(o => new Tuple<string, int>(o.Country, o.Year)).Distinct().Select(r => r.Item2).Contains(2021),
+        ["Distinct, member beside a count, Contains"] = q => q.Select(o => new PlaceRow(o.Country, o.Lines.Count)).Distinct().Select(r => r.Country).Contains("UK"),
+        ["sorted by an inherited member"] = q => q.Select(o => new InheritsName(o.City)).OrderBy(r => r.Name).Take(2).ToList(),
+
+        // An object that the query constructs is never null.
+        ["row compared with null, after a Distinct"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Distinct().Where(r => r.Year > 2020).Select(r => new { r.Country, Ok = r != null }).ToList(),
+        ["row compared with null"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Select(r => new { r.Country, Ok = r != null && r.Year > 2020, Y = r == null ? 0 : r.Year }).ToList(),
+        ["row without such a parameter compared with null"] = q => q.Select(o => new Renamed(o.Country)).Select(r => new { r.Name, Ok = r != null }).ToList(),
+        ["row in another compared with null"] = q => q.Select(o => new { R = new PlaceRow(o.Country, o.Year) }).Select(x => new { x.R.Country, Ok = null == x.R }).ToList(),
+        ["anonymous object compared with null"] = q => q.Select(o => new { o.Country, o.Year }).Select(r => new { r.Country, Ok = r != null }).ToList(),
+        ["anonymous object compared with null, Union"] = q => q.Select(o => new { o.Country }).Select(r => new { r.Country, Ok = r != null }).Union(q.Select(o => new { Country = o.City, Ok = o.Year > 2021 })).ToList(),
+        ["row compared with null, Distinct"] = q => q.Select(o => new { o.Country }).Select(r => new { r.Country, Ok = r != null }).Distinct().ToList(),
+        ["converted row compared with null"] = q => q.Select(o => new Rated(o.Rank)).Select(r => new { None = (int?)r == null }).ToList(),
+        ["member of a row with a count, after a Where"] = q => q.Select(o => new PlaceRow(o.Country, o.Lines.Count + 1)).Where(r => r.Country != "UK").Select(r => r.Year).Contains(3),
+        ["member of a cast object, Contains"] = q => q.Select(o => new Line { Sku = o.Country, Count = o.Lines.Count + 1 }).Select(r => ((Line)(object)r).Count).Contains(3),
+        ["row of a join compared with null"] = q => q.Join(q, o => o.Id, p => p.Id, (o, p) => new { o.Country, p.Year }).Select(r => new { r.Country, Ok = r != null }).ToList(),
+        ["row of a left join, made after it, compared with null"] = q => (from o in q join p in q.Where(x => x.Year == 2021) on o.Id equals p.Id into ps from p in ps.DefaultIfEmpty() select new { o.Id, City = p == null ? null : p.City }).Select(r => new { r.City, None = r == null }).ToList(),
+        ["row of a join, Distinct, member, Contains"] = q => q.Join(q, o => o.Id, p => p.Id, (o, p) => new NameRow(p.City)).Distinct().Select(r => r.Name).Contains("NYC"),
+        ["initialized object compared with null"] = q => q.Select(o => new OuterBox { Place = new PlaceRow(o.Country, o.Year) }).Select(r => new { r.Place.Country, Ok = r != null }).ToList(),
+
         // These worked without the rule.
         ["rows"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).ToList(),
         ["Distinct"] = q => q.Select(o => new Renamed(o.Country)).Distinct().ToList(),
@@ -205,7 +383,21 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
         ["greatest row of a group"] = q => q.Select(o => new SortablePlace(o.Country, o.City)).GroupBy(r => r.Country).Select(g => new { g.Key, M = g.Max() }).ToList(),
         ["row in a group"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).GroupBy(r => r.Country).Select(g => new { g.Key, C = g.Contains(new PlaceRow("UK", 2021)) }).ToList(),
         ["sorted rows of a group"] = q => q.Select(o => new SortablePlace(o.Country, o.City)).GroupBy(r => r.Country).Select(g => g.OrderBy(r => r).First()).ToList(),
-        ["row in another"] = q => q.Select(o => new { R = new NameRow(o.Country), o.Id }).Where(x => x.R.Name == "UK").ToList(),
+        ["sorted by a row in a row"] = q => q.Select(o => new { R = new OuterSortable(new Sortable(o.City)) }).Where(x => x.R.Inner.Name != "").OrderBy(x => x.R).ToList(),
+        // A stored element has the name of the member, and is another value.
+        ["member of one row or another"] = q => q.Select(o => o.Year > 2020 ? new AgeRow(o.Id) : new AgeRow(0)).Select(r => new { A = r.Year + 1 }).ToList(),
+        ["member of the result of a method"] = q => q.Select(o => new { A = AgedRow.Make(o.Id).Year + 1 }).ToList(),
+        ["member of the result of its method"] = q => q.Select(o => new AgedRow(o.Id)).Select(r => new { A = r.Next().Year + 1 }).ToList(),
+        ["member of a row in an array"] = q => q.Select(o => new { A = new[] { new AgeRow(o.Id) }[0].Year + 1 }).ToList(),
+        ["sorted by a member of another type"] = q => q.Select(o => new Len(o.City)).OrderBy(r => r.Name).Take(2).ToList(),
+        ["joined by a row"] = q => q.Select(o => new ByReference(o.City)).Join(q.Select(o => new ByReference(o.City)), r => r, s => s, (r, s) => new { r.Name, B = s.Name }).ToList(),
+        ["row in another, compared"] = q => q.Select(o => new { R = new PlaceRow(o.Country, o.Year) }).Where(x => x.R == new PlaceRow("UK", 2021)).ToList(),
+        ["row in another, no such parameter"] = q => q.Select(o => new { R = new Renamed(o.Country) }).Where(x => x.R.Name == "UK").ToList(),
+        ["member of an interface, Contains"] = q => q.Select(o => new Doubled(o.Country, o.Lines.Count)).Select(r => r.Name + ((ICounted)r).Count).Contains("US4"),
+        ["member of an interface through a type parameter, Contains"] = q => InterfaceNames(q.Select(o => new Masked(o.Country))).Contains("US"),
+        ["member called as one of a tuple, Contains"] = q => q.Select(o => new Labeled(o.Country, o.Year)).Select(r => r.Item1).Contains("US"),
+        // The row is missing where the join matched nothing.
+        ["row of a left join compared with null"] = q => (from o in q join p in q.Where(x => x.Year == 2021).Select(x => new PlaceRow(x.City, x.Id)) on o.Id equals p.Year into ps from p in ps.DefaultIfEmpty() select new { o.Id, None = p == null }).ToList(),
         ["one row or another"] = q => q.Select(o => o.Year > 2020 ? new NameRow(o.Country) : new NameRow(o.City)).Distinct().Where(r => r.Name == "UK").ToList()
     };
 
@@ -221,8 +413,12 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
     [MemberData(nameof(TranslatedNames))]
     public void Rows_of_a_constructor_are_read_by_the_names_of_its_parameters(string name)
     {
-        using var db = fixture.CreateContext();
-        Assert.Equal(Text(Translated[name](Fixture.Orders().AsQueryable())), Text(Translated[name](db.Orders.AsNoTracking())));
+        var expected = Text(Translated[name](Fixture.Orders().AsQueryable()));
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
+        {
+            using var db = fixture.CreateContext(mode);
+            Assert.Equal(expected, Text(Translated[name](db.Orders.AsNoTracking())));
+        }
     }
 
     [Theory]

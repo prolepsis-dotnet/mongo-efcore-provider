@@ -233,6 +233,10 @@ internal static class NativeDateTimeKindReadBack
         }
     }
 
+    /// <summary>Whether a date that <paramref name="select"/> projects comes from a kind-sensitive property, also through an earlier grouping, or was constructed.</summary>
+    internal static bool IsKindSensitiveProjection(MongoSelectDefinition select, MongoExpression value)
+        => ReferencesKindSensitiveDate(value, select, ProjectionLevel(select));
+
     /// <summary>Whether a <c>$group</c> key part carries or derives from a kind-sensitive DateTime; used at bind time to read a composite key member by member rather than through its class map.</summary>
     internal static bool IsKindSensitiveKeyPart(MongoSelectDefinition select, MongoExpression fieldRef)
         => CarriesKindSensitiveDate(fieldRef, select, GroupInputLevel(select));

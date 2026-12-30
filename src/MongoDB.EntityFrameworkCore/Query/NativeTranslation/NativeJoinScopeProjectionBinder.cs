@@ -508,7 +508,7 @@ internal static class NativeJoinScopeProjectionBinder
         var rootCollections = new Dictionary<string, LookupExpression>();
         if (TryTranslateComplexValue(mongoQ, selector.Parameters[0], selector.Body, out var complexValue))
         {
-            mongoQ.Select.AddProjection(new MongoProjection(NativeProjectionBinder.SyntheticBareProjectionAlias, complexValue));
+            mongoQ.Select.AddProjection(new MongoProjection(NativeProjectionBinder.SyntheticBareProjectionAlias, complexValue, IsRow: true));
             FlagStructuralValues(mongoQ, readsWithinDocument: false);
         }
         else if (TryResolvePart(mongoQ, scope, selector.Parameters[0], selector.Body, out var part))
@@ -1020,7 +1020,7 @@ internal static class NativeJoinScopeProjectionBinder
         }
 
         mongoQ.Select.AddProjection(
-            CreateValueProjection(scope, NativeProjectionBinder.SyntheticBareProjectionAlias, conditional, leaf, throwsOnNull: read == NonNullableValueRead.ThrowOnNull));
+            CreateValueProjection(scope, NativeProjectionBinder.SyntheticBareProjectionAlias, conditional, leaf, throwsOnNull: read == NonNullableValueRead.ThrowOnNull) with { IsRow = true });
         ConfirmEntireChain(mongoQ, scope);
         return true;
     }
@@ -1101,7 +1101,7 @@ internal static class NativeJoinScopeProjectionBinder
 
         level = scope.Levels[index - 1];
         mongoQ.Select.AddProjection(new MongoProjection(
-            level.InnerPrefix, new MongoElementRefExpression(level.InnerPrefix, level.InnerEntityType.ClrType)));
+            level.InnerPrefix, new MongoElementRefExpression(level.InnerPrefix, level.InnerEntityType.ClrType), IsRow: true));
         ConfirmEntireChain(mongoQ, scope);
         return true;
     }
@@ -1116,7 +1116,7 @@ internal static class NativeJoinScopeProjectionBinder
             return false;
         }
 
-        mongoQ.Select.AddProjection(new MongoProjection(NativeProjectionBinder.SyntheticBareProjectionAlias, nullCheck));
+        mongoQ.Select.AddProjection(new MongoProjection(NativeProjectionBinder.SyntheticBareProjectionAlias, nullCheck, IsRow: true));
         ConfirmEntireChain(mongoQ, scope);
         return true;
     }

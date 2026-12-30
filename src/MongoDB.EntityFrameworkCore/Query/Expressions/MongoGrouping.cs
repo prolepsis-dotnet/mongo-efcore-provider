@@ -65,9 +65,11 @@ internal sealed class MongoGrouping(
 /// Of a <c>Distinct</c>: the property that the value has to be read through, where <paramref name="FieldRef"/> is not the property's field itself.
 /// </param>
 /// <param name="CastByReader">Of a <c>Distinct</c> of groups: <see cref="MongoProjection.CastByReader"/> of the projection that the part comes from.</param>
+/// <param name="IsRow">Of a <c>Distinct</c>: <see cref="MongoProjection.IsRow"/> of the projection that the part comes from.</param>
 internal sealed record MongoGroupingKeyPart(
     string? Name, MongoExpression FieldRef, bool ThrowsOnNull = false, bool MarksMissing = false, string? RowPath = null,
-    bool ReadsNullStrictly = false, Microsoft.EntityFrameworkCore.Metadata.IProperty? ConvertedProperty = null, bool CastByReader = false)
+    bool ReadsNullStrictly = false, Microsoft.EntityFrameworkCore.Metadata.IProperty? ConvertedProperty = null, bool CastByReader = false,
+    bool IsRow = false)
 {
     /// <summary>The property that the value is stored as, if it is the value of one.</summary>
     public Microsoft.EntityFrameworkCore.Metadata.IProperty? StoredProperty

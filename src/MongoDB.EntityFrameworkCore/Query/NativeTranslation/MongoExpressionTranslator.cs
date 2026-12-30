@@ -316,6 +316,15 @@ internal sealed partial class MongoExpressionTranslator
         {
             receiverExpr = constructedDate;
         }
+        else if (receiverType == typeof(DateTime)
+                 && ProjectedAliasScope is { IsSetOperation: false } rows
+                 && UnwrapNullableValue(receiver) is var groupedReceiver
+                 && rows.IsStoredAsUtc(groupedReceiver)
+                 && TryResolveProjectedAlias(rows, groupedReceiver, out var groupedDate))
+        {
+            // x.Last.Year after GroupBy(..).Select(g => new { g.Key, Last = g.Max(o => o.Date) }).
+            receiverExpr = groupedDate;
+        }
         else if (TryTranslateDateTimeMember(receiver, out var nestedDateTimeExpr))
         {
             receiverExpr = nestedDateTimeExpr;
