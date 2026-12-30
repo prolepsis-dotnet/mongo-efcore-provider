@@ -368,7 +368,7 @@ internal sealed partial class MongoExpressionTranslator
         }
         else if (receiverType == typeof(DateTime)
                  && TryResolveFlattenedAlias(UnwrapNullableValue(receiver), out var constructedDate)
-                 && constructedDate is { ThrowsOnNull: false, ComputedTime: MongoComputedTime.ConstructedDate })
+                 && constructedDate is { ThrowsOnNull: false, ComputedTime: MongoComputedTime.ConstructedDate or MongoComputedTime.ClockTime })
         {
             receiverExpr = constructedDate;
         }
@@ -2038,6 +2038,9 @@ internal sealed partial class MongoExpressionTranslator
             && leftOperand is not MongoConstantExpression { Value: null }
             && rightOperand is not MongoConstantExpression { Value: null })
             return null;
+
+        // `g.Key == time`, where the key is `x.At.DateTime` (#321): .NET compares two dates without looking at their kinds.
+        CompareAsClockTimes(left, ref leftOperand, right, ref rightOperand);
 
         // Char comparison (`x.FirstOrDefault() == 'S'`): C# widens both sides to int, so our side arrives as
         // $toInt over $substrCP, which throws on a non-numeral string. Unwrap it and re-express the constant side

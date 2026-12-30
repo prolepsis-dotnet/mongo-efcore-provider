@@ -46,6 +46,11 @@ internal sealed class MongoTimeZoneExpression(MongoExpression operand, MongoTime
     /// <summary>The time zone, as the server knows it (<c>ClientTimeZone</c>).</summary>
     public string TimeZone { get; } = timeZone;
 
+    /// <summary>
+    /// Whether this is the instant of a local <see cref="DateTime"/>, which .NET shows as <see cref="Operand"/>, and not of one in UTC.
+    /// </summary>
+    public bool IsLocalTime { get; init; }
+
     /// <inheritdoc />
     public override IEnumerable<MongoExpression> Children
         => [Operand];

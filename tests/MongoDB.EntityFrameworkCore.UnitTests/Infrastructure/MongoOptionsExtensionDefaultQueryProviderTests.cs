@@ -33,7 +33,7 @@ public sealed class ProcessWideQueryProviderStateCollection
     public const string Name = "Process-wide query-provider state";
 }
 
-[Collection(ProcessWideQueryProviderStateCollection.Name)]
+[XUnitCollection(ProcessWideQueryProviderStateCollection.Name)]
 public class MongoOptionsExtensionDefaultQueryProviderTests
 {
     [Fact]
