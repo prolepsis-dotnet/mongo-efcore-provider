@@ -579,6 +579,7 @@ internal static class NativeCorrelationMatcher
                 targetEntityType, targetEntityType.GetCollectionName(), localField, foreignField, alias, forceUnwind: false)
             {
                 IsCorrelatedArraySource = true,
+                ComparesInstants = MongoExpressionTranslator.IsStoredDateTimeOffset(innerProperty),
                 ExcludesNullLocalKey = excludesNull,
                 ElementFilters = filters ?? [],
                 ElementSort = elementSort ?? [],
@@ -599,7 +600,10 @@ internal static class NativeCorrelationMatcher
                 var excludesNull = guarded && outerProperty.IsNullable;
 
                 pairs.Add(new LookupKeyPair(
-                    localField, foreignField, outerProperty.IsNullable || innerProperty.IsNullable, excludesNull));
+                    localField, foreignField, outerProperty.IsNullable || innerProperty.IsNullable, excludesNull)
+                {
+                    ComparesInstants = MongoExpressionTranslator.IsStoredDateTimeOffset(innerProperty)
+                });
                 aliasParts.Add(foreignField.Replace('.', '_') + "_" + localField.Replace('.', '_') + (excludesNull ? "_nn" : ""));
             }
 

@@ -448,12 +448,12 @@ A query with such a comparison can still use an index on the property: it first 
 The `DateTimeOffset` values in a stored array are compared in the same way: `e.Times.Contains(value)`, `e.Times.Any(t => t > value)`, `e.Times[0] == value`. So is a value chosen from stored ones,
 such as `(e.Sent ?? e.Received) == value`.
 
-Unchanged:
+`GroupBy`, `Distinct`, `Union`, `Intersect`, `Except` and joins take the same instant with two offsets for one value too, also when it is in an object. The result has
+the first stored value, with its offset. `Include` still compares the offset of a key too, as EF Core does
+when it connects the entities.
 
-* Grouping, `Distinct`, set operations and joins on the value itself: the same instant with two offsets is two values. So are
-  `SequenceEqual`, `Intersect`, `Except` and `Distinct` over an array of them, and a comparison with a value of a dictionary.
-* Sorting, `Max` and `Min`. These go by the stored value: the millisecond, and then the local time. So instants that are less than a millisecond apart can be out of
-  order if their offsets differ. An exact order would have to be computed for every document, and could not use an index.
+Unchanged: sorting, `Max` and `Min`. These go by the stored value: the millisecond, and then the local time. So instants that are less than a millisecond apart can be
+out of order if their offsets differ. An exact order would have to be computed for every document, and could not use an index.
 
 #### Why
 
@@ -503,6 +503,41 @@ A query has to answer as it would over objects.
 #### Mitigations
 
 To keep the computation on the server, use `UseQueryProvider(MongoQueryProvider.DriverLinq)`.
+
+### The text of a `bool`, an enum or a `char` in a query is the .NET text
+
+#### Old behavior
+
+`ToString()` and string concatenation used the text of the stored form, so a filter matched nothing and a result had the wrong text, with no error:
+
+```csharp
+db.Items.Where(i => i.Flag.ToString() == "True")       // no rows: the text was "true"
+db.Items.Where(i => i.Name + i.Status == "aGreen")     // no rows: the text was "a1"
+db.Items.Select(i => i.Name + i.Letter)                // "a97" for the letter 'a'
+```
+
+#### New behavior
+
+The text of a `bool` is `True` or `False`, and that of an enum the name of the value. `ToString()` of a nullable without a value is `""`, not `null`.
+
+The server can't write the text of a `char` that is stored as a number (the default), of an enum with `[Flags]`, or of an enum over `uint` or `ulong`. A final
+`Select` computes it on the client, also over the elements of an owned collection. In a filter, a sort, a group key, an operator after the `Select`, or a
+`Select` over the elements of a complex collection or of a group, the query throws.
+
+A query that compared with the stored text, such as `i.Flag.ToString() == "true"`, no longer matches.
+
+With `MongoQueryProvider.DriverLinq` these conversions throw.
+
+A `bool`, an enum or a `char` that the query has as an `object`, such as `Select(i => new { V = (object)i.Status })` followed by an operator that makes text of
+`V`, still gives the text of the stored form.
+
+#### Why
+
+The results were wrong.
+
+#### Mitigations
+
+Compare the value itself (`i.Flag`, `i.Letter == 'a'`, `i.Marks.HasFlag(Marks.Red)`), or continue on the client after `AsEnumerable()`.
 
 ### An `Include` of a collection no longer ignores filters, ordering, paging and owned types
 
@@ -1101,22 +1136,25 @@ This applies to `ExecuteUpdate` and `ExecuteDelete` with the `Native` (default) 
 `ToString()` and string concatenation ran on the server, whose text for some types is not the .NET text. The update stored it, and a filter compared with it, with no error:
 
 ```csharp
-db.Items.ExecuteUpdate(u => u.SetProperty(i => i.Out, i => i.Flag.ToString()));             // stored "true", not "True"
-db.Items.ExecuteUpdate(u => u.SetProperty(i => i.Out, i => i.Name + i.Status));             // stored the number of the enum, not its name
+db.Items.ExecuteUpdate(u => u.SetProperty(i => i.Out, i => i.Name + i.Letter));             // stored the number of the char, not the char
 db.Items.ExecuteUpdate(u => u.SetProperty(i => i.Out, i => i.When.ToString("yyyy-MM-dd"))); // stored the text "yyyy-MM-dd"
-db.Items.Where(i => i.Flag.ToString() != "True").ExecuteDelete();                           // deleted every item
+db.Items.Where(i => i.Letter.ToString() != "a").ExecuteDelete();                            // deleted every item
 ```
 
 #### New behavior
 
 The operation throws `InvalidOperationException` before anything is written. This covers:
 
-* a `bool`, `char`, `DateTime`, `DateOnly` or `TimeOnly` value
-* an enum that is not stored as a string
-* `ToString()` of a nullable value, which gave `null` where .NET gives an empty string
+* a `char`, `DateTime`, `DateOnly` or `TimeOnly` value
+* an enum with `[Flags]`, or over `uint` or `ulong`, that is not stored as a string
 * `ToUpper`, `ToLower` and their `Invariant` forms in a value lambda, which changed only ASCII letters (`é` stayed `é` under `ToUpper`). In a filter they still work against a known value, as in `i.Name.ToUpper() == name` or `StartsWith`. Other forms, such as a comparison of two properties, throw
 
-Concatenation is covered also when the value in it is a variable or a constant, such as `i.Name + flag`.
+Concatenation is covered also when the date in it is a variable or a constant, such as `i.Name + date`, and when one of the values in a choice is such a value,
+such as `i.Name + (i.Flag ? (object)i.When : i.Name)`. So is `EF.Property<object>(i, "When")`, by
+the type of the property. A variable of type `object`, or of an interface such as `IFormattable`, is turned into text by .NET, so `i.Name + value` stores the
+.NET text of a date in it.
+
+A `bool` and any other enum are written as in .NET: `i.Flag.ToString()` stores `True`, and `i.Name + i.Status` the name of the status.
 
 A number is not covered. The server writes it in its own format, which each database does differently: `1e+16` where .NET writes `1E+16`, and a `float` as the `double` it is stored as, so `0.1f` is `0.10000000149011612`.
 
@@ -1126,7 +1164,7 @@ The stored data or the deleted documents were wrong.
 
 #### Mitigations
 
-Compare the value itself (`i.Flag == true`), turn a variable into text before concatenating it (`i.Name + flag.ToString()`), change the case of a value before the operation, or load the entities, change them and call `SaveChanges`.
+Compare the value itself (`i.Letter == 'a'`), turn a variable into text before concatenating it (`i.Name + date.ToString()`), change the case of a value before the operation, or load the entities, change them and call `SaveChanges`.
 
 ### A bulk update that would store a value in another form than its property throws
 

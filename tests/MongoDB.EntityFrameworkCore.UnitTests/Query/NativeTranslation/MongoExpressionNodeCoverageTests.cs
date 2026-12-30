@@ -187,6 +187,7 @@ public class MongoExpressionNodeCoverageTests
             new MongoTimeZoneExpression(new MongoClockExpression(), MongoTimeZoneOperation.ToClockTime, "Europe/London"),
             new MongoConcatExpression([headingField, new MongoConstantExpression("x", heading)]),
             new MongoStringIndexOfExpression(headingField, new MongoConstantExpression("x", heading)),
+            new MongoValueTextExpression(flagField, typeof(bool)),
             new MongoStringLengthExpression(headingField),
             new MongoInstantExpression(headingField),
             new MongoMathExpression(MongoMathFunction.Abs, [rankField], typeof(int)),
@@ -692,6 +693,15 @@ public class MongoExpressionNodeCoverageTests
         ["MongoComputedInExpression|PrefixRewriter.Rewrite"] = "rendered",
         ["MongoComputedInExpression|QL.IsQueryDialectRenderable"] = "false",
         ["MongoComputedInExpression|QL.Render"] = "rendered",
+
+        ["MongoValueTextExpression|Agg.CanRender"] = "true",
+        ["MongoValueTextExpression|Agg.Render"] = "rendered",
+        ["MongoValueTextExpression|AllFieldsDefaultSerialized"] = "true",
+        ["MongoValueTextExpression|AllFieldsDefaultSerialized(converted)"] = "false",
+        ["MongoValueTextExpression|Negator.TryNegate"] = "false",
+        ["MongoValueTextExpression|PrefixRewriter.Rewrite"] = "rendered",
+        ["MongoValueTextExpression|QL.IsQueryDialectRenderable"] = "false",
+        ["MongoValueTextExpression|QL.Render"] = "rendered",
 
         ["MongoConcatExpression|Agg.CanRender"] = "true",
         ["MongoConcatExpression|Agg.Render"] = "rendered",

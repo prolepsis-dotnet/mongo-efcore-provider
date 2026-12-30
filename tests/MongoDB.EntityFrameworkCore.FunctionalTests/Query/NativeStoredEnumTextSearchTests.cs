@@ -28,8 +28,8 @@ using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
-/// <c>x.Level.ToString().Contains("Med")</c> over an enum that EF's own converter stores as text searches the stored text. An enum that is stored in
-/// another way is refused, because what is stored isn't the text of <c>ToString()</c>.
+/// <c>x.Level.ToString().Contains("Med")</c> over an enum that EF's own converter stores as text searches the stored text. One that is stored as a number
+/// is given its text first (<see cref="NativeValueTextTests"/>). One that is stored in another way is refused.
 /// </summary>
 public class NativeStoredEnumTextSearchTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -129,7 +129,7 @@ public class NativeStoredEnumTextSearchTests(TemporaryDatabaseFixture database) 
     {
         var collection = Seed();
 
-        AssertRefused(collection, r => r.Number.ToString().Contains("Med"));
+        AssertSameRows(collection, r => r.Number.ToString().Contains("Med"));
         AssertRefused(collection, r => r.Custom.ToString().Contains("Med"));
         AssertRefused(collection, r => r.Represented.ToString().Contains("Med"));
         // The text of a missing value is "", and null is stored.

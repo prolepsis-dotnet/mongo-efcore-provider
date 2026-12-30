@@ -71,7 +71,9 @@ Gate and fallback:
   driver update or LINQ type. The refusals below still run before a native render (a deliberately conservative net).
   A checked narrowing cast is refused, because .NET throws for a value that doesn't fit.
   A bulk operation refuses text the server forms differently from .NET (`BulkTextFormRefusal`, #298), in the native render too:
-  `ToString()`/concatenation over `bool`, numeric enum, `char`, dates and empty nullables.
+  `ToString()`/concatenation over a stored `char`, an enum with flags and dates, in each value that a `?:` or `??` can choose (#535).
+  `EF.Property<object>(x, "When")` is given the property's own type before translation (`NamedPropertyTextRewriter`), for queries too: the text goes by the type of
+  the C# expression, never by that of the translated field, which has lost a cast such as `(int)x.Level`.
   The rest of this bullet is a guard from when the driver rendered these operations. Over a
   complex collection's elements (EF10) a bulk operation is still guarded by a POSITIVE list, not the query net's deny-list: every element read must be an
   atom the driver answers like the native null-element rule (`member ==/!= v` with `v` non-null and not a `false` bool; a bare non-nullable, default-serialized bool member
@@ -646,8 +648,17 @@ Scope, joins, grouping:
 - **A terminal `Contains` over one value is a filter on the rows as they are at that point** (`TryBindContains`): behind every `$lookup`, also one that only
   the value itself needs (`Select(c => c.Orders.Count).Contains(1)`, where `Joins` is empty), and behind deferred paging. Ahead of the `$lookup` it doesn't
   fail, it gives a wrong answer.
-  - Over a value computed from a list navigation it is `Any(x => x == value)` instead (`ContainsOverListValueRewriter`, before navigation expansion, which
-    puts a `Select` into a condition but not into a `Contains`). For such values `Any` translates all that `Contains` does, and more.
+  - Over a value computed from a list navigation, or a `DateTimeOffset` that `??` or `?:` chooses, it is a `Where` and `Any` instead
+    (`ContainsOverComputedValueRewriter`, before navigation expansion, which puts a `Select` into a condition but not into a `Contains`). The rewriter also
+    reads members of tuples, records and other objects from the arguments of their constructors.
+  - The condition must not fail or answer where the `Contains` wouldn't: the server can evaluate it for a row that an earlier filter leaves out, so a
+    division needs a divisor that can't be zero (`DivisionGuard`). It goes ahead of a filter by a reference, because a list can't be looked up after that.
+    Then no filter that moves with it may fail either. A quotient that is a `decimal` or `float` is left out: the server computes other digits.
+    Compare expressions with `AreSame`, because EF's comparer takes two parameters with one name for the same one.
+  - Where the driver could translate the query before (a constructor's member, a division), the default mode compiles the rewritten query as `NativeOnly` first,
+    and the original one if that is refused (`MongoQueryCompilationContext.TryNativeFirst`). Remove that with the fallback.
+  - `Min`, `Max`, `First` and `Single` of a list's `DateTimeOffset` are left out (`IsStoredDate`): a condition on them isn't translated either, and the driver LINQ
+    fallback would answer it wrongly. Once one is translated, it can be allowed there.
 - **`OfType` is a filter on the rows as they are at that point**: after paging that was deferred past a join it goes behind that paging
   (`AddPredicateAfterDeferredPaging`), and a join after it is placed after both (`MoveDeferredPagingAheadOfNextJoin`). On a joined entity it is refused, under
   `Native` too: what follows would read the row's own document, natively and through the driver.
@@ -770,6 +781,9 @@ Rendering (null/missing/dialect semantics):
       The term isn't serialized as the enum. A cast below `ToString()` (`((int)x.Level).ToString()`) gives other text, so it must not be stripped.
     - `CompareTo` and `string.Compare` of a `string` stored as an `ObjectId` (`IsStoredAsObjectIdText`) with a value, which is serialized as the property, or with
       another such property. The filter has a query-operator form, which paging by key needs for the index.
+  - **The text of a value** (`ToString()`, concatenation) is .NET's, not the stored form (#298): `TextOf` makes a `MongoValueTextExpression` (a `$switch` over the
+    names) for a `bool` or an enum, and has .NET write a constant or a captured value. It declines a stored `char`, an enum with flags and one over an unsigned
+    type: a final `Select` computes those on the client, and the bridge refuses them (`ThrowIfServerTextDiffers`). The format of numbers and dates is the server's.
   - **A conditional test that yields the stored value of a converted bool is refused** (EF-466), such as `(x.NFlag ?? false) ? a : b`
     (`RenderBoolean`, `CanRender`): `$cond` tests by truthiness. A bare converted bool is compared instead (see "Non-default-serialized bools" below). The bridge refuses a
     conditional whose test reads a non-preserving property.
@@ -1156,6 +1170,12 @@ Shapers and projections:
 - **A nested construction that is not all plain top-level fields is flattened** into the enclosing projection
   (`FlattenNestedConstructions`): each member becomes a leaf aliased by its LAST name; an all-plain nest stays a
   sub-document leaf. Two members sharing a last name collide in `seenAliases` and decline.
+  - The name of a flattened object is no alias, so it can be that of a leaf: in `new { A = new { B = new { x.N }, M = x.N + 1 }, B = new { K = x.N + 2 } }` the alias `B` is
+    `A.B`. So whatever finds a member of the row looks it up by its path, `MongoProjection.MemberPath`: an operator after a `Distinct` (`FindDistinctKeyPart`) or a set operation
+    (`MongoProjectedAliasScope`), whose operands must have the same path for an alias, and the shaper. By the last name alone it reads another object's value.
+  - A non-nullable member that is read from an optional reference (`new { P = new { o.Customer!.Rank } }`) is refused there (`MembersOfOptionalReference`): nothing in the object
+    says that the reference is missing.
+  - No operator after a projected `Distinct` resolves a member against the entity: `r.Address.City` is that of the row's `Address`, whatever the query put there.
 - **Mixed-projection alias agreement.** An array/owned-nav projection leaf's alias must equal the navigation's document
   path, or a fallback silently returns an empty collection. A member NAMED differently, or an element renamed with
   `HasElementName`, takes the path as alias plus a `DocumentPath` alias override. The same rule applies to a dotted scalar
@@ -1279,6 +1299,10 @@ Shapers and projections:
     `IsServerOrdered`: a `Guid`, `TimeSpan` or `DateTimeOffset` does not sort as in .NET.
   - **A `DateTimeOffset` in an array is compared by its instant** (`MongoInstantExpression`, #324), like a property. The range over the elements goes in an `$elemMatch`
     of its own (`NarrowByInstantRange`), because only that can use an index; it always matches at least what the exact test does, so both can be negated.
+    As a key (`InstantKeys`) the server compares the instant, and the first stored value goes on: `MongoGroupKeyValuesStage` puts it back into the `_id` of a `$group`, so
+    nothing that reads a key has to know; the set operations keep the first row, and a `$lookup` tests the range of the millisecond, which can use an index, before the exact instant (`ComparesInstants`; not for an `Include`, because
+    EF Core compares the offsets of keys when it connects entities). A value that isn't stored as the document counts as it is stored (`RenderInstantKeyAt`): old data, or a converted property whose
+    converter isn't known after an earlier stage.
     Sorting, `Max` and `Min` stay by the stored value, wrong only within a millisecond: an exact order can't use an index (the owner's decision, in `BREAKING-CHANGES.md`).
   - **Owned types are value objects wherever they can be, like complex types** (owner's rule, #407): `Distinct` and the set operators compare contents, also
     where LINQ to objects compares instances or a relational provider includes the key. A synthesized key never counts; a key property the user declared

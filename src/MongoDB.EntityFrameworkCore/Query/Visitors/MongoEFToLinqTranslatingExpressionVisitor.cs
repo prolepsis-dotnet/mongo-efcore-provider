@@ -867,6 +867,7 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
         // A sort key or aggregate over a property whose stored form orders differently (EF-337); see StoredFormRefusals.
         StoredForms.ThrowIfOrderingOrAggregateOverStoredOrdering(node);
         StoredForms.ThrowIfComputedFromStoredValue(node);
+        StoredForms.ThrowIfServerTextDiffers(node);
 
         // Calendar arithmetic (day/month/year) over a Local-kind DateTime property is evaluated by the server in UTC.
         if (QueryLimitations.IsCalendarAdd(node, out var addReceiver))
@@ -1595,6 +1596,7 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
     {
         StoredForms.ThrowIfRelationalComparisonOverStoredOrdering(node);
         StoredForms.ThrowIfComputedFromStoredValue(node);
+        StoredForms.ThrowIfServerTextDiffers(node);
         ThrowIfDateTimeOffsetConcatenation(node);
 
         if (node.NodeType is ExpressionType.Equal or ExpressionType.NotEqual)

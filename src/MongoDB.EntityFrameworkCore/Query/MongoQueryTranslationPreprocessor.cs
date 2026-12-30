@@ -49,16 +49,22 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
         query = new LocalCollectionFilterFoldingVisitor(QueryCompilationContext).Visit(query);
         query = new NullableConversionRewriter().Visit(query);
         query = new InterfaceMemberRewriter().Visit(query);
+        query = new NamedPropertyTextRewriter(QueryCompilationContext.Model).Visit(query);
         query = ParameterExpressionEvaluatingVisitor.Evaluate(query, QueryCompilationContext, Dependencies.EvaluatableExpressionFilter);
         query = InnerSelectHoistingVisitor.Hoist(query);
         query = GroupByResultSelectorRewriter.Rewrite(query);
-        if (QueryCompilationContext is MongoQueryCompilationContext { QueryProvider: not Infrastructure.MongoQueryProvider.DriverLinq })
+        if (QueryCompilationContext is MongoQueryCompilationContext { QueryProvider: not Infrastructure.MongoQueryProvider.DriverLinq } mongoContext)
         {
             // The driver misreads some of what follows a join after an OfType.
             query = OfTypeBeforeJoinRewriter.Rewrite(query, QueryCompilationContext.Model);
             query = ConstructedRowMembers.Add(query, QueryCompilationContext.Model);
             query = RedundantDistinctRemover.Remove(query);
-            query = ContainsOverListValueRewriter.Rewrite(query, QueryCompilationContext.Model);
+            if (!mongoContext.LeavesContainsToDriver)
+            {
+                query = ContainsOverComputedValueRewriter.Rewrite(query, QueryCompilationContext.Model, out var onlyIfNative);
+                if (onlyIfNative)
+                    mongoContext.TryNativeFirst();
+            }
         }
 #if EF11
         query = DefaultIfEmptyBeforeFirstRewriter.Rewrite(query);
@@ -94,6 +100,7 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
             query = CapturedObjectNullCheck.Restore(query);
         // Again, for the query filters that nav-expansion added.
         query = new InterfaceMemberRewriter().Visit(query);
+        query = new NamedPropertyTextRewriter(QueryCompilationContext.Model).Visit(query);
         // After the base implementation, which turns `x.Bytes.Length > 0` into `x.Bytes.Any()`.
         query = new ByteArrayLengthRewriter().Visit(query);
         query = new DerivedNavigationSubqueryRootRestorer().Visit(query);

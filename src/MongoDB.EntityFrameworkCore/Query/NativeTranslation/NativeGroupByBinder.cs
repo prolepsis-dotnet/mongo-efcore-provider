@@ -1086,7 +1086,9 @@ internal static partial class NativeGroupByBinder
             : selectorField;
 
         // C# counts a null value once, but $addToSet skips a missing one.
-        if (isSize && (selectorField.Property.IsNullable || MongoAggregationExpressionRenderer.MayBeNull(selectorField)))
+        if (isSize && MongoExpressionTranslator.IsStoredDateTimeOffset(selectorField.Property))
+            operand = new MongoInstantExpression(selectorField, isKey: true);
+        else if (isSize && (selectorField.Property.IsNullable || MongoAggregationExpressionRenderer.MayBeNull(selectorField)))
             operand = ReadNullSafe(operand);
 
         // A Where hop wraps the operand in $cond with "$$REMOVE" as else, so non-matching elements add nothing to the set.
@@ -1383,7 +1385,7 @@ internal static partial class NativeGroupByBinder
                                || IsRequiredReferenceTypedFieldKey(projection.Expression);
 
             // ThrowsOnNull carries over: the deduped value is the same possibly-null value, read back from "_id.<alias>" by the flatten and by operators over the Distinct (DistinctAliasScope).
-            keyParts.Add(new MongoGroupingKeyPart(projection.Alias, projection.ServerExpression, projection.ThrowsOnNull, marksMissing));
+            keyParts.Add(new MongoGroupingKeyPart(projection.Alias, projection.ServerExpression, projection.ThrowsOnNull, marksMissing, projection.RowPath));
             var isTimeOfDay = MongoDatePartExpression.IsTimeOfDay(projection.Expression);
             // The marker's $cond would lose that the value is a TimeOfDay.
             if (isTimeOfDay && marksMissing)
@@ -1402,7 +1404,8 @@ internal static partial class NativeGroupByBinder
                 ReadsValueOfNullable: projection.ReadsValueOfNullable,
                 ThrowsOnMalformedNull: !marksMissing && malformedRead == NonNullableValueRead.ThrowOnMalformedNull,
                 DefaultsOnMalformedMissing: marksMissing,
-                ThrowsWhenUnmatched: projection.ThrowsWhenUnmatched));
+                ThrowsWhenUnmatched: projection.ThrowsWhenUnmatched,
+                RowPath: projection.RowPath));
         }
 
         select.ClearProjections();
@@ -1443,16 +1446,9 @@ internal static partial class NativeGroupByBinder
         var keyParts = new List<MongoGroupingKeyPart>();
         foreach (var projection in projections)
         {
-            var property = ValuePropertyOf(projection.Expression, projection.Expression.Type);
             keyParts.Add(
                 new MongoGroupingKeyPart(
-                    projection.Alias,
-                    property is not null
-                        ? new MongoFieldExpression(property, projection.Alias)
-                        : new MongoElementRefExpression(
-                            projection.Alias, projection.Expression.Type, throwsOnNull: projection.ThrowsOnNull,
-                            computedTime: MongoDatePartExpression.ComputedTimeOf(projection.Expression)),
-                    projection.ThrowsOnNull));
+                    projection.Alias, ReadInRow(projection.Expression, projection.Alias, projection.ThrowsOnNull), projection.ThrowsOnNull));
             select.AddProjection(
                 new MongoProjection(
                     projection.Alias,
@@ -1469,6 +1465,16 @@ internal static partial class NativeGroupByBinder
             => value is MongoDocumentConstructionExpression made
                 ? made.Members.All(m => HasOnlyValues(m.Value))
                 : value.Type == typeof(string) || value.Type.IsValueType;
+
+        static MongoExpression ReadInRow(MongoExpression value, string path, bool throwsOnNull)
+            => value is MongoDocumentConstructionExpression made
+                ? new MongoDocumentConstructionExpression(
+                    made.OriginalExpression, made.Members.Select(m => (m.MemberName, ReadInRow(m.Value, path + "." + m.MemberName, throwsOnNull: false))).ToList(),
+                    made.ValuesOfNullable)
+                : ValuePropertyOf(value, value.Type) is { } property
+                    ? new MongoFieldExpression(property, path)
+                    : new MongoElementRefExpression(
+                        path, value.Type, throwsOnNull: throwsOnNull, computedTime: MongoDatePartExpression.ComputedTimeOf(value));
 
         // An object is made again from its members.
         static MongoExpression ReadInKey(MongoExpression value, string path)
@@ -1522,20 +1528,11 @@ internal static partial class NativeGroupByBinder
             return true;
         }
 
-        if (keySelectorBody is not MemberExpression { Expression: ParameterExpression param } member
-            || !ReferenceEquals(param, selfParam))
+        if (MongoExpressionTranslator.FindDistinctKeyPart(grouping, keySelectorBody, selfParam) is not { FieldRef: not MongoDocumentConstructionExpression } part)
             return false;
 
-        foreach (var part in grouping.Key)
-        {
-            if (part.Name != member.Member.Name)
-                continue;
-
-            result = ReadKeyPartAlias(part);
-            return true;
-        }
-
-        return false;
+        result = ReadKeyPartAlias(part);
+        return true;
 
         // A field-backed key part reads as its field under the part's alias; a computed one as an element reference.
         static MongoExpression ReadKeyPartAlias(MongoGroupingKeyPart part)
