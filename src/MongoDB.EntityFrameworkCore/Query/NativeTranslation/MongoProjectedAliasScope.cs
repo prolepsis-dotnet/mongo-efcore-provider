@@ -104,13 +104,9 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
         {
             alias = member.Member.Name;
 
-            // x.Country, where the rows are the whole keys: `Select(g => g.Key)`. Before the aliases, because a member can have the name of the row's: `_v`.
-            // The row of `Select(g => new { _v = g.Key })` has that one alias too, but not the type of the value under it.
-            if (Operands[0].Projection is [{ Alias: NativeProjectionBinder.SyntheticBareProjectionAlias } row]
-                && row.Expression.Type == Parameter.Type)
-            {
+            // x.Country, where the rows are the whole keys: `Select(g => g.Key)`. A member can have the name of the row's alias, so that isn't looked at.
+            if (Operands[0].Projection is [{ IsRow: true } row])
                 return TryGetMemberOf(row, alias, node.Type, out projection);
-            }
         }
         else
         {

@@ -104,6 +104,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             && (kind is not (MongoSetOperationKind.Intersect or MongoSetOperationKind.Except)
                 || !mongo2.Select.Projection.Any(p => mongo2.Select.ThrowsWhenUnmatched(p.Alias)))
             && ((ProjectionShapesMatch(mongo1.Select.Projection, mongo2.Select.Projection)
+                 && !OneIsAMemberOfItsRow(mongo1.Select, mongo2.Select)
                  && OperandSerializationsMatch(mongo1.Select, mongo2.Select)
                  && NewObjectsHaveOneMemberOrder(mongo1.Select, mongo2.Select))
                 // Aligned bare scalars already require default serialization on both sides (ReadsOnlyDefaultSerializedFields).
@@ -490,6 +491,17 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         }
 
         return true;
+    }
+
+    // Whether one operand's rows are single values, `Select(g => g.Key)`, and the other's have a value under the same alias as a member, `Select(g => new { _v = g.Key })`.
+    private static bool OneIsAMemberOfItsRow(MongoSelectDefinition select1, MongoSelectDefinition select2)
+    {
+        return Clash(select1, select2) || Clash(select2, select1);
+
+        static bool Clash(MongoSelectDefinition rows, MongoSelectDefinition other)
+            => rows.Projection is [{ IsRow: true } row]
+               && other is { IsBareProjection: false, Projection: [{ IsRow: false }] }
+               && row.Expression.Type.GetMember(row.Alias, BindingFlags.Public | BindingFlags.Instance).Length > 0;
     }
 
     // Each alias's values must be stored the same way on both operands: dedup and Intersect/Except compare stored BSON, and

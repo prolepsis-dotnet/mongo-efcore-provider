@@ -208,16 +208,22 @@ public class NestedObjectAfterDistinctTests(TemporaryDatabaseFixture database) :
         ["Alias_key_union"] = q => q.GroupBy(d => new { n = d.Id, _v = new { n = d.Number } }).Select(g => g.Key).Union(q.GroupBy(d => new { n = d.Id, _v = new { n = d.Number } }).Select(g => g.Key)).Where(k => k._v.n == 1),
         ["Alias_key_concat"] = q => q.GroupBy(d => new { n = d.Id, _v = new { n = d.Number } }).Select(g => g.Key).Concat(q.GroupBy(d => new { n = d.Id, _v = new { n = d.Number } }).Select(g => g.Key)).Where(k => k._v.n == 1),
         ["Alias_flat_key_where"] = q => q.GroupBy(d => new { n = d.Id, _v = d.Number }).Select(g => g.Key).Where(k => k._v == 1),
-        ["Alias_flat_key_order"] = q => q.GroupBy(d => new { n = d.Id, _v = d.Number }).Select(g => g.Key).OrderByDescending(k => k._v).ThenBy(k => k.n).Take(1),
+        ["Alias_flat_key_order"] = q => q.GroupBy(d => new { n = d.Id, _v = d.Number }).Select(g => g.Key).OrderBy(k => k._v).ThenByDescending(k => k.n).Take(1),
         ["Alias_flat_key_max"] = q => new object?[] { q.GroupBy(d => new { n = d.Id, _v = d.Number }).Select(g => g.Key).Max(k => k._v) },
         ["Alias_only_key_where"] = q => q.GroupBy(d => new { _v = d.Number }).Select(g => g.Key).Where(k => k._v == 1),
         ["Alias_only_key_max"] = q => new object?[] { q.GroupBy(d => new { _v = d.Number }).Select(g => g.Key).Max(k => k._v) },
         ["Alias_twice_where"] = q => q.GroupBy(d => new { n = d.Id, _v = new { n = d.Number, _v = new { n = d.Number + 5 } } }).Select(g => g.Key).Where(k => k._v._v.n == 6),
         ["Alias_distinct_where"] = q => q.Select(d => new { n = d.Id, _v = new { n = d.Number } }).Distinct().Where(r => r._v.n == 1),
         ["Alias_wrapped_key_where"] = q => q.GroupBy(d => new { n = d.Id, m = d.Number }).Select(g => new { _v = g.Key }).Where(r => r._v.m == 1),
-        ["Alias_wrapped_key_order"] = q => q.GroupBy(d => new { n = d.Id, m = d.Number }).Select(g => new { _v = g.Key }).OrderByDescending(r => r._v.n).Take(1),
+        ["Alias_wrapped_key_order"] = q => q.GroupBy(d => new { n = d.Id, m = d.Number }).Select(g => new { _v = g.Key }).OrderBy(r => r._v.m).ThenByDescending(r => r._v.n).Take(1),
         ["Alias_wrapped_value_where"] = q => q.GroupBy(d => d.Number).Select(g => new { _v = g.Key }).Where(r => r._v == 1),
-        ["Alias_wrapped_value_max"] = q => new object?[] { q.GroupBy(d => d.Number).Select(g => new { _v = g.Key }).Max(r => r._v) }
+        ["Alias_wrapped_value_max"] = q => new object?[] { q.GroupBy(d => d.Number).Select(g => new { _v = g.Key }).Max(r => r._v) },
+        ["Alias_wrapped_own_type_count"] = q => new object?[] { q.GroupBy(d => new Node { n = d.Id, _v = new Node { n = d.Number } }).Select(g => new Node { _v = g.Key }).Count(r => r._v!.n == 1) },
+        ["Alias_wrapped_own_type_flat"] = q => q.GroupBy(d => new Node { n = d.Number }).Select(g => new Node { _v = g.Key }).Where(r => r._v!.n == 1),
+        ["Alias_own_type_key_count"] = q => new object?[] { q.GroupBy(d => new Node { n = d.Id, _v = new Node { n = d.Number } }).Select(g => g.Key).Count(k => k._v!.n == 1) },
+        ["Key_cast_to_base_count"] = q => new object?[] { q.GroupBy(d => new DerivedKey { N = d.Number }).Select(g => (BaseKey)g.Key).Count(k => k.N == 1) },
+        ["Key_cast_to_base_max"] = q => new object?[] { q.GroupBy(d => new DerivedKey { N = d.Number }).Select(g => (BaseKey)g.Key).Max(k => k.N) },
+        ["Alias_key_rank_null"] = q => q.GroupBy(d => new { d.Id, _v = d.Rank }).Select(g => g.Key).Where(k => k._v == null)
     };
 
     // A Distinct over an object that the shaper makes (#474), and a third step after a GroupBy (#280, #469).
@@ -247,7 +253,15 @@ public class NestedObjectAfterDistinctTests(TemporaryDatabaseFixture database) :
         ["Grouped_group_max"] = q => q.GroupBy(d => new { d.Name, d.Rank, d.Converted, d.Day }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), g.Key.Day, Q = new { Deep = g.Key.Name } } }).Distinct().GroupBy(r => r.P.Name).Select(g => new { g.Key, X = g.Max(r => r.P.Rank) }),
         ["Grouped_concat"] = q => q.GroupBy(d => d.Name).Select(g => new { P = new { V = g.Key } }).Distinct().Concat(q.Select(d => new { P = new { V = d.Name } })),
         ["Cond_key_distinct"] = q => q.GroupBy(d => new { d.Id, d.Name }).Select(g => new { K = g.Count() > 1 ? g.Key : null }).Distinct(),
-        ["Cond_obj_distinct"] = q => q.GroupBy(d => d.Id).Select(g => new { K = g.Count() > 1 ? new { Id = g.Key } : null }).Distinct()
+        ["Cond_obj_distinct"] = q => q.GroupBy(d => d.Id).Select(g => new { K = g.Count() > 1 ? new { Id = g.Key } : null }).Distinct(),
+        // After such a Distinct a member of the key is refused whatever its name is. The rows of the set operations are not made alike.
+        ["Alias_id_key_distinct_where"] = q => q.GroupBy(d => new { d.Id, _v = new { Id = d.Number } }).Select(g => g.Key).Distinct().Where(k => k._v.Id == 1),
+        ["Alias_id_key_distinct_max"] = q => new object?[] { q.GroupBy(d => new { d.Id, _v = new { Id = d.Number } }).Select(g => g.Key).Distinct().Max(k => k._v.Id) },
+        ["Alias_id_key_distinct_order"] = q => q.GroupBy(d => new { d.Id, _v = new { Id = d.Number } }).Select(g => g.Key).Distinct().OrderBy(k => k._v.Id).ThenByDescending(k => k.Id).Take(1),
+        ["Alias_id_flat_key_distinct_where"] = q => q.GroupBy(d => new { d.Id, _v = d.Number }).Select(g => g.Key).Distinct().Where(k => k._v == 1),
+        ["Alias_mixed_union_count"] = q => new object?[] { q.GroupBy(d => new { _v = d.Number }).Select(g => g.Key).Union(q.GroupBy(d => d.Number).Select(g => new { _v = g.Key })).Count() },
+        ["Alias_mixed_union_rows"] = q => q.GroupBy(d => new { _v = d.Number }).Select(g => g.Key).Union(q.GroupBy(d => d.Number).Select(g => new { _v = g.Key })),
+        ["Alias_mixed_concat_swapped"] = q => q.GroupBy(d => d.Number).Select(g => new { _v = g.Key }).Concat(q.GroupBy(d => new { _v = d.Number }).Select(g => g.Key)).Where(r => r._v == 1)
     };
 
     public static TheoryData<string> Names => new(Queries.Keys);
@@ -313,6 +327,19 @@ public class NestedObjectAfterDistinctTests(TemporaryDatabaseFixture database) :
         public string City { get; set; } = "";
         public int Zip { get; set; }
     }
+
+    public record Node
+    {
+        public int n { get; set; }
+        public Node? _v { get; set; }
+    }
+
+    public record BaseKey
+    {
+        public int N { get; set; }
+    }
+
+    public record DerivedKey : BaseKey;
 
     public record Place
     {

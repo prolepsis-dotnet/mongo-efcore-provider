@@ -76,6 +76,10 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 /// The member of the row that the value is for, <c>P.Name</c> for <c>new { P = new { x.Name, .. } }</c>, whose members are projected one by one under their own
 /// names; <see langword="null"/> where only the alias is known.
 /// </param>
+/// <param name="IsRow">
+/// The value is the row itself, <c>Select(g => g.Key)</c>, and <paramref name="Alias"/> no member of it. The row can have a member of that name, which is then inside
+/// the value. Set for the rows of a <c>GroupBy</c>.
+/// </param>
 internal readonly record struct MongoProjection(
     string Alias,
     MongoExpression Expression,
@@ -89,7 +93,8 @@ internal readonly record struct MongoProjection(
     bool InsideProjectedDocument = false,
     bool IsOwnerKey = false,
     bool ReadsValueOfNullable = false,
-    string? RowPath = null)
+    string? RowPath = null,
+    bool IsRow = false)
 {
     /// <summary>The path in the row of the member that the value is for. Two objects of a row can have one name, so a member is looked up by this, not by the alias.</summary>
     public string MemberPath
