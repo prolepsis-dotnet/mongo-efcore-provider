@@ -408,6 +408,13 @@ internal static partial class NativeGroupByBinder
         return false;
     }
 
+    // Whether a member of the result, or of an object in it, has a source and a value that satisfy the predicate.
+    private static bool AnyMember(Expression source, MongoExpression value, Func<Expression, MongoExpression, bool> predicate)
+        => value is MongoDocumentConstructionExpression made
+            ? source.TryGetProjectionMembers(out var members, allowPositionalConstructorArguments: true)
+              && members.Any(m => made.Members.FirstOrDefault(v => v.MemberName == m.MemberName).Value is { } member && AnyMember(m.Value, member, predicate))
+            : predicate(source, value);
+
     // `(float)g.Key`: the server has no such type, so the reader casts, and two values can become one.
     private static bool IsRoundedByReader(Expression value)
     {
@@ -484,7 +491,10 @@ internal static partial class NativeGroupByBinder
             if (IsNonNullableValueType(node.Type)
                 && node.Method.Name is nameof(Queryable.Min) or nameof(Queryable.Max) or nameof(Queryable.Average))
             {
-                var argument = node.Arguments is [MethodCallExpression { Method.Name: nameof(Queryable.Select), Arguments: [_, var projection] }] ? projection
+                var values = node.Arguments is [MethodCallExpression { Method.Name: nameof(Queryable.Distinct), Arguments: [var repeated] }]
+                    ? repeated
+                    : node.Arguments[0];
+                var argument = node.Arguments.Count == 1 && values is MethodCallExpression { Method.Name: nameof(Queryable.Select), Arguments: [_, var projection] } ? projection
                     : node.Arguments is [_, var reduced] ? reduced
                     : null;
                 if (argument?.UnwrapLambdaFromQuote() is { } selector)

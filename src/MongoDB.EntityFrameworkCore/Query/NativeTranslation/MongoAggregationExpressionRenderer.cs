@@ -1388,6 +1388,10 @@ internal static partial class MongoAggregationExpressionRenderer
     internal static bool MayBeNullBehindNonNullableType(MongoExpression node)
         => WalkNullBehindNonNullableType(node, [], dateParts: true, storedFields: false).MayBeNull;
 
+    /// <summary>As <see cref="MayBeNullBehindNonNullableType"/>, also for a nullable stored value (<c>x.Score.Value</c>), but not where a condition has checked it for null.</summary>
+    internal static bool MayBeNullUnlessChecked(MongoExpression node)
+        => WalkNullBehindNonNullableType(node, [], dateParts: true) is { MayBeNull: true };
+
     // Whether a value may be null behind its non-nullable type, and whether an operator between that null and the value
     // may absorb it into a non-null answer (Decline). One walker answers both so they can't cover different nodes: a
     // node one saw and the other didn't would classify a hidden Math.Max as ThrowOnNull (a silent wrong value).

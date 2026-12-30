@@ -281,10 +281,18 @@ internal static class StoredOrdering
             return IsStoredAsTimeSpanText(property) && !IsDeclaredOrderPreserving(property);
         }
 
-        // A computed TimeSpan (`x.Flag ? x.Span : TimeSpan.Zero`), of which a constant is text too; a TimeOfDay is ticks.
-        return value.Type.UnwrapNullableType() == typeof(TimeSpan)
-               && !MongoDatePartExpression.IsTimeOfDay(value)
-               && (value is MongoConstantExpression or MongoParameterExpression || value.Children.Any(IsTimeSpanText));
+        // A TimeOfDay is ticks; any other computed TimeSpan (`x.Flag ? x.Span : TimeSpan.Zero`) is text, as are a constant and what an earlier stage made. The type of a
+        // condition can be that of a captured value, which isn't known.
+        return !MongoDatePartExpression.IsTimeOfDay(value)
+               && value switch
+               {
+                   MongoConditionalExpression conditional => IsTimeSpanText(conditional.IfTrue) || IsTimeSpanText(conditional.IfFalse),
+                   MongoCoalesceExpression coalesce => IsTimeSpanText(coalesce.Left) || IsTimeSpanText(coalesce.Right),
+                   MongoParameterExpression parameter => (parameter.ValueType ?? parameter.Type).UnwrapNullableType() == typeof(TimeSpan),
+                   MongoElementRefExpression { Path: MongoElementRefExpression.RemoveSentinelPath } => false,
+                   _ => value.Type.UnwrapNullableType() == typeof(TimeSpan)
+                        && (value is MongoConstantExpression or MongoElementRefExpression || value.Children.Any(IsTimeSpanText))
+               };
     }
 
     /// <summary>

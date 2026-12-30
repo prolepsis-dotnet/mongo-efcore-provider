@@ -1395,9 +1395,6 @@ internal sealed class MongoSelectDefinition
     /// </summary>
     internal bool HasDistinctOfOwnedValues { get; set; }
 
-    /// <summary>A value of the groups is cast only when it is read, and two of them can become one: <c>GroupBy(o => o.Weight).Select(g => (float)g.Key)</c>.</summary>
-    internal bool CastsGroupValuesOnRead { get; set; }
-
     /// <summary>
     /// An operand of a set operation of whole entities has joins of its own. The driver-LINQ bridge and the shaper know only those of the outermost
     /// query, so there is no fallback.

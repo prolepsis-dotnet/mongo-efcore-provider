@@ -624,7 +624,7 @@ Scope, joins, grouping:
 - **A grouping, or the rows of a projected set op, can be grouped once more** (`PriorStage`); a third level declines.
   A `Distinct` of groups is such a second grouping, unless the rows have the whole key in them: they are distinct already, so it adds nothing
   (`TryBindDistinctOfGroups`) and the rows can also be an operand of a set op, which a second grouping can't. It is declined if the reader casts a value
-  in a way that can make two of them one (`(float)g.Key`, `CastsGroupValuesOnRead`).
+  in a way that can make two of them one (`(float)g.Key`, `MongoProjection.CastByReader`).
 - **A column of a `Distinct` keeps what its alias doesn't say** (`MongoGroupingKeyPart`): that its null is one C# throws for (`ReadsNullStrictly`: a joined document that
   isn't there, `o.Score.Value`), so that a `GroupBy` of the rows doesn't make a group of 0 from it, and the property it is stored as (`StoredProperty`).
 - **A null has to stay distinguishable.** A value read as non-nullable that the server can make null is flagged `ThrowsOnNull` and read strictly, as

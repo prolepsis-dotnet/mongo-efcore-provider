@@ -99,7 +99,10 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         if (IsProjectedOperandSelect(mongo1)
             && TryFindBakedInLeaves(source1, mongo1, out var bakedInLeaves)
             && IsProjectedOperandSelect(mongo2)
-            && (kind == MongoSetOperationKind.Concat || !HoldsAGroupedList(mongo1.Select) && !HoldsAGroupedList(mongo2.Select))
+            && (kind == MongoSetOperationKind.Concat
+                || !HoldsAGroupedList(mongo1.Select) && !HoldsAGroupedList(mongo2.Select)
+                // The server would compare the values before the reader casts them.
+                && !mongo1.Select.Projection.Concat(mongo2.Select.Projection).Any(p => p.CastByReader))
             // A row of the second operand that C# can't read, because the reference isn't there, would not be in the result, and so not throw.
             && (kind is not (MongoSetOperationKind.Intersect or MongoSetOperationKind.Except)
                 || !mongo2.Select.Projection.Any(p => mongo2.Select.ThrowsWhenUnmatched(p.Alias)))

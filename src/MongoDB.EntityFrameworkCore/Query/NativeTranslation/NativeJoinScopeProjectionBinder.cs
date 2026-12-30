@@ -750,7 +750,9 @@ internal static class NativeJoinScopeProjectionBinder
 
         // The value itself can be null too in `x.Score.Value`. Only reading it back throws: an aggregate skips it, as it does the null of a missing document.
         return ReferenceEquals(rendered, value) && (throwsOnNull || !TryMatchNullableRead(leafBody, out _))
-            ? new MongoProjection(alias, value, ThrowsOnNull: throwsOnNull)
+            ? new MongoProjection(
+                alias, value, ThrowsOnNull: throwsOnNull,
+                ReadsOptionalReference: leafBody.Type.IsValueType && !leafBody.Type.IsNullableValueType() && LevelsRead(scope, value).Any())
             : new MongoProjection(alias, value, RenderedAs: rendered, ThrowsWhenUnmatched: true);
     }
 
