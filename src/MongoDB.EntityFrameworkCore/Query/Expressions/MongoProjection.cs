@@ -72,6 +72,10 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 /// <param name="IsOwnerKey">
 /// The key that the shaper of an owned object needs, and no value of the query's: two rows that differ only here are equal.
 /// </param>
+/// <param name="RowPath">
+/// The member of the row that the value is for, <c>P.Name</c> for <c>new { P = new { x.Name, .. } }</c>, whose members are projected one by one under their own
+/// names; <see langword="null"/> where only the alias is known.
+/// </param>
 internal readonly record struct MongoProjection(
     string Alias,
     MongoExpression Expression,
@@ -84,8 +88,13 @@ internal readonly record struct MongoProjection(
     bool ThrowsWhenUnmatched = false,
     bool InsideProjectedDocument = false,
     bool IsOwnerKey = false,
-    bool ReadsValueOfNullable = false)
+    bool ReadsValueOfNullable = false,
+    string? RowPath = null)
 {
+    /// <summary>The path in the row of the member that the value is for. Two objects of a row can have one name, so a member is looked up by this, not by the alias.</summary>
+    public string MemberPath
+        => RowPath ?? Alias;
+
     /// <summary>The expression the server evaluates.</summary>
     public MongoExpression ServerExpression
         => RenderedAs ?? Expression;

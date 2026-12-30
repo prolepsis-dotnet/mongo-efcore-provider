@@ -187,6 +187,7 @@ internal static class NativeJoinScopeProjectionBinder
             {
                 var translatedNestedMembers = new List<(string, MongoExpression)>();
                 var seenNestedMembers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var membersOfOptionalReference = new List<string>();
                 var declined = false;
 
                 foreach (var (nestedMemberName, nestedValue) in nestedMembers)
@@ -203,11 +204,15 @@ internal static class NativeJoinScopeProjectionBinder
                     }
 
                     translatedNestedMembers.Add((nestedMemberName, nestedLeaf));
+                    if (CreateValueProjection(scope, nestedMemberName, nestedValue, nestedLeaf).ThrowsWhenUnmatched)
+                        membersOfOptionalReference.Add(nestedMemberName);
                 }
 
                 if (declined
                         ? !TryStageClientMember(mongoQ, scope, rootParam, alias, leafBody, staged, seenAliases, clientMembers)
-                        : !TryStage(alias, new MongoDocumentConstructionExpression(leafBody, translatedNestedMembers)))
+                        : !TryStage(
+                            alias,
+                            new MongoDocumentConstructionExpression(leafBody, translatedNestedMembers) { MembersOfOptionalReference = membersOfOptionalReference }))
                 {
                     return false;
                 }

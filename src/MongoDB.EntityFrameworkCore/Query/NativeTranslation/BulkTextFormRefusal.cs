@@ -61,10 +61,9 @@ internal static class BulkTextFormRefusal
             // A value the client has is turned into text by .NET before the query runs.
             if (node.Method.Name == nameof(ToString) && node.Object is { } receiver && ReadsRow(receiver))
             {
-                receiver = Unbox(receiver);
-                if (Differs(receiver))
+                if (Values(receiver).FirstOrDefault(Differs) is { } value)
                 {
-                    Found ??= $"ToString() over a {(Nullable.GetUnderlyingType(receiver.Type) ?? receiver.Type).Name} value";
+                    Found ??= $"ToString() over a {TypeOf(value).Name} value";
                 }
             }
             else if (node.Method.DeclaringType == typeof(string) && node.Method.Name == nameof(string.Concat) && ReadsRow(node))
@@ -89,9 +88,9 @@ internal static class BulkTextFormRefusal
         // client has are sent as .NET's text.
         private void CheckConcatenated(IEnumerable<Expression> operands)
         {
-            foreach (var operand in operands.Select(Unbox))
+            foreach (var operand in operands.SelectMany(Values))
             {
-                var type = Nullable.GetUnderlyingType(operand.Type) ?? operand.Type;
+                var type = TypeOf(operand);
 
                 // A char read out of a string is already text on the server.
                 if (Differs(operand) && (type != typeof(char) || IsStoredMember(operand)) && (!type.IsEnum || ReadsRow(operand)))
@@ -103,15 +102,25 @@ internal static class BulkTextFormRefusal
 
         private bool Differs(Expression value)
         {
-            var type = Nullable.GetUnderlyingType(value.Type) ?? value.Type;
+            // NamedPropertyTextRewriter couldn't tell which property it is.
+            if (value is MethodCallExpression call && call.Method.IsEFPropertyMethod() && MongoExpressionTranslator.IsBoxType(call.Type)
+                && TypesOfNamedProperty(call, model) is var types && (types.Count != 1 || types[0] != call.Type))
+            {
+                return true;
+            }
+
+            var type = TypeOf(value);
             if (type.IsEnum)
             {
                 return !IsStoredAsString(value) && !MongoValueTextExpression.CanWrite(type);
             }
 
             return type == typeof(char)
-                   || type == typeof(DateTime) || type == typeof(DateOnly) || type == typeof(TimeOnly);
+                   || type == typeof(DateTime) || type == typeof(DateTimeOffset) || type == typeof(DateOnly) || type == typeof(TimeOnly);
         }
+
+        private static Type TypeOf(Expression value)
+            => Nullable.GetUnderlyingType(value.Type) ?? value.Type;
 
         private bool IsStoredMember(Expression value)
             => ReadsRow(value) && TryGetMember(value, out _, out _);
@@ -124,41 +133,53 @@ internal static class BulkTextFormRefusal
                 return false;
             }
 
-            var properties = AllTypes(model)
-                .Where(t => t.ClrType == instance.Type)
-                .Select(t => t.FindProperty(name))
-                .OfType<IReadOnlyProperty>()
-                .ToList();
-
+            var properties = FindProperties(model, instance, name).ToList();
             return properties.Count > 0
                    && properties.All(p => (p.FindTypeMapping()?.Converter?.ProviderClrType ?? p.GetProviderClrType()) == typeof(string)
                                           || p.GetBsonRepresentation()?.BsonType == BsonType.String);
         }
 
-        private static IEnumerable<IReadOnlyTypeBase> AllTypes(IReadOnlyModel model)
-        {
-            var pending = new Stack<IReadOnlyTypeBase>(model.GetEntityTypes());
-            while (pending.TryPop(out var type))
+        // `x.Flag ? (object)x.When : x.Name` and `(object)x.When ?? "none"` have the type object, so each value that can be chosen counts (#535).
+        private static IEnumerable<Expression> Values(Expression expression)
+            => Unbox(expression) switch
             {
-                yield return type;
-#if !EF8 && !EF9
-                foreach (var complexProperty in type.GetComplexProperties())
-                {
-                    pending.Push(complexProperty.ComplexType);
-                }
-#endif
-            }
-        }
+                ConditionalExpression conditional => Values(conditional.IfTrue).Concat(Values(conditional.IfFalse)),
+                BinaryExpression { NodeType: ExpressionType.Coalesce } coalesce => Values(coalesce.Left).Concat(Values(coalesce.Right)),
+                var value => [value]
+            };
 
         private static Expression Unbox(Expression expression)
         {
-            while (expression is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } convert
-                   && (convert.Type == typeof(object) || convert.Type == typeof(Enum)))
+            while (expression is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Method: null } convert
+                   && MongoExpressionTranslator.IsBoxType(convert.Type))
             {
                 expression = convert.Operand;
             }
 
             return expression;
+        }
+    }
+
+    /// <summary>The types that the property read by <paramref name="call"/>, an <c>EF.Property</c>, has in the model: more than one if a CLR type is mapped more than once.</summary>
+    internal static IReadOnlyList<Type> TypesOfNamedProperty(MethodCallExpression call, IReadOnlyModel model)
+        => TryGetMember(call, out var instance, out var name) ? FindProperties(model, instance, name).Select(p => p.ClrType).Distinct().ToList() : [];
+
+    private static IEnumerable<IReadOnlyProperty> FindProperties(IReadOnlyModel model, Expression instance, string name)
+        => AllTypes(model)
+            .Where(t => t.ClrType == instance.Type)
+            .Select(t => t.FindProperty(name))
+            .OfType<IReadOnlyProperty>();
+
+    private static IEnumerable<IReadOnlyTypeBase> AllTypes(IReadOnlyModel model)
+    {
+        var pending = new Stack<IReadOnlyTypeBase>(model.GetEntityTypes());
+        while (pending.TryPop(out var type))
+        {
+            yield return type;
+            foreach (var complexProperty in type.GetComplexProperties())
+            {
+                pending.Push(complexProperty.ComplexType);
+            }
         }
     }
 
