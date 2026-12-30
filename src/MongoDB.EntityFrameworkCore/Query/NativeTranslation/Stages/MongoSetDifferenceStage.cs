@@ -26,14 +26,19 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation.Stages;
 internal sealed class MongoSetDifferenceStage : MongoPipelineStage
 {
     public MongoSetDifferenceStage(
-        MongoSetOperationKind kind, IReadOnlyList<MongoPipelineStage> operandStages, string operandCollectionName)
+        MongoSetOperationKind kind, IReadOnlyList<MongoPipelineStage> operandStages, string operandCollectionName,
+        IReadOnlyList<MongoProjection>? by = null)
     {
         Kind = kind;
         OperandStages = operandStages;
         OperandCollectionName = operandCollectionName;
+        By = by;
     }
 
     public MongoSetOperationKind Kind { get; }
     public IReadOnlyList<MongoPipelineStage> OperandStages { get; }
     public string OperandCollectionName { get; }
+
+    /// <summary>The values that make two rows equal, if that isn't the whole document; as in <see cref="MongoGroupByRootStage"/>.</summary>
+    public IReadOnlyList<MongoProjection>? By { get; }
 }
