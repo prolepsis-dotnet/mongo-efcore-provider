@@ -82,7 +82,44 @@ public class GroupByNullableValueTests(TemporaryDatabaseFixture database) : ICla
         ["Coalesce_with_a_value"] = q => q.GroupBy(d => d.Score).Select(g => new { V = g.Key ?? g.Max(d => d.Score)!.Value }),
         ["Cast_to_another_type"] = q => q.GroupBy(d => d.Score).Select(g => new { V = (double)g.Key! / 2 }),
         ["Cast_to_long_computed"] = q => q.GroupBy(d => d.Score).Select(g => new { V = (long)g.Key! + 1 }),
-        ["Value_of_a_sum"] = q => q.GroupBy(d => d.Score).Select(g => new { (g.Key + 1)!.Value })
+        ["Value_of_a_sum"] = q => q.GroupBy(d => d.Score).Select(g => new { (g.Key + 1)!.Value }),
+        ["Key_of_values"] = q => q.GroupBy(d => d.Score!.Value).Select(g => new { g.Key, X = g.Count() }),
+        ["Key_of_casts"] = q => q.GroupBy(d => (int)d.Score!).Select(g => new { g.Key, X = g.Count() }),
+        ["Bare_key_of_values"] = q => q.GroupBy(d => d.Score!.Value).Select(g => (object)g.Key),
+        ["Key_of_computed_values"] = q => q.GroupBy(d => d.Score!.Value * 2).Select(g => new { V = g.Key + 1 }),
+        ["Key_with_a_value"] = q => q.GroupBy(d => new { S = d.Score!.Value, d.Name }).Select(g => new { g.Key.S, X = g.Count() }),
+        ["Whole_key_with_a_value"] = q => q.GroupBy(d => new { S = d.Score!.Value, d.Name }).Select(g => new { g.Key, X = g.Count() }),
+        ["Bare_whole_key_with_a_value"] = q => q.GroupBy(d => new { S = d.Score!.Value, d.Name }).Select(g => g.Key),
+        ["Nested_key_of_values"] = q => q.GroupBy(d => d.Score!.Value).Select(g => new { P = new { g.Key } }),
+        ["Nested_key_of_values_computed"] = q => q.GroupBy(d => d.Score!.Value).Select(g => new { P = new { V = g.Key + 1 } }),
+        ["Nested_value_computed"] = q => q.GroupBy(d => d.Score).Select(g => new { P = new { V = g.Key!.Value + 1 } }),
+        ["Key_of_long_values"] = q => q.GroupBy(d => (long)d.Score!).Select(g => new { g.Key, X = g.Count() }),
+        ["Key_of_dates"] = q => q.GroupBy(d => d.Date!.Value).Select(g => new { g.Key }),
+        ["Key_of_years"] = q => q.GroupBy(d => d.Date!.Value.Year).Select(g => new { g.Key }),
+        ["Key_of_enums"] = q => q.GroupBy(d => d.Color!.Value).Select(g => new { g.Key }),
+        ["Key_of_bools"] = q => q.GroupBy(d => d.Flag!.Value).Select(g => new { g.Key }),
+        ["Key_of_guarded_values"] = q => q.GroupBy(d => d.Score == null ? -1 : d.Score.Value).Select(g => new { g.Key, X = g.Count() }),
+        ["Key_of_coalesced_values"] = q => q.GroupBy(d => d.Score ?? -1).Select(g => new { g.Key, X = g.Count() }),
+        ["Key_of_values_then_order"] = q => q.GroupBy(d => d.Score!.Value).Select(g => new { g.Key, X = g.Count() }).OrderBy(r => r.Key).Take(9),
+        ["Key_of_values_then_distinct"] = q => q.GroupBy(d => new { S = d.Score!.Value, d.Name }).Select(g => new { g.Key.S }).Distinct(),
+        ["Key_of_values_then_concat"] = q => q.GroupBy(d => d.Score!.Value).Select(g => new { V = g.Key }).Concat(q.Select(d => new { V = d.Number })),
+        ["Key_of_values_in_order"] = q => q.GroupBy(d => d.Score!.Value).OrderBy(g => g.Key).Select(g => new { g.Key }).Take(9),
+        ["Max_of_values"] = q => q.GroupBy(d => d.Id).Select(g => new { V = g.Max(d => d.Score!.Value) }),
+        ["Min_of_casts"] = q => q.GroupBy(d => d.Id).Select(g => new { V = g.Min(d => (int)d.Score!) }),
+        ["Average_of_values"] = q => q.GroupBy(d => d.Id).Select(g => new { V = g.Average(d => d.Score!.Value) }),
+        ["Max_of_values_computed"] = q => q.GroupBy(d => d.Id).Select(g => new { V = g.Max(d => d.Score!.Value) - 1 }),
+        ["Nested_max_of_values"] = q => q.GroupBy(d => d.Id).Select(g => new { P = new { V = g.Max(d => d.Score!.Value) } }),
+        ["Max_of_dates"] = q => q.GroupBy(d => d.Id).Select(g => new { V = g.Max(d => d.Date!.Value) }),
+        ["Max_of_a_select"] = q => q.GroupBy(d => d.Id).Select(g => new { V = g.Select(d => d.Score!.Value).Max() }),
+        ["Max_of_guarded_values"] = q => q.GroupBy(d => d.Id).Select(g => new { V = g.Max(d => d.Score == null ? -1 : d.Score.Value) }),
+        ["Conditional_whole_key_with_a_value"] = q => q.GroupBy(d => new { S = d.Score!.Value, d.Name }).Select(g => new { K = g.Count() > 0 ? g.Key : null }),
+        ["Conditional_whole_key_with_an_id"] = q => q.GroupBy(d => new { d.Id, d.Name }).Select(g => new { K = g.Count() > 0 ? g.Key : null }),
+        ["Conditional_whole_key_not_taken"] = q => q.GroupBy(d => new { d.Id, d.Name }).Select(g => new { K = g.Count() > 1 ? g.Key : null, X = g.Count() }),
+        ["Conditional_whole_key_converted"] = q => q.GroupBy(d => new { d.Converted, d.Name }).Select(g => new { K = g.Count() > 1 ? null : g.Key }),
+        ["Conditional_whole_key_nullable"] = q => q.GroupBy(d => new { d.Id, d.Score, d.Date }).Select(g => new { K = g.Count() > 0 ? g.Key : null, M = g.Max(d => d.Number) }),
+        ["Conditional_bare_whole_key"] = q => q.GroupBy(d => new { d.Id, d.Name }).Select(g => g.Key.Id > 1 ? g.Key : null),
+        ["Conditional_part_of_key"] = q => q.GroupBy(d => new { P = new { d.Id, d.Converted }, d.Name }).Select(g => new { K = g.Count() > 0 ? g.Key.P : null }),
+        ["Conditional_object_with_key"] = q => q.GroupBy(d => new { d.Id, d.Converted }).Select(g => new { K = g.Count() > 0 ? new { g.Key, X = g.Count() } : null })
     };
 
     // A null isn't noticed in the rows of these: a later operator on the server reads it.
@@ -153,6 +190,11 @@ public class GroupByNullableValueTests(TemporaryDatabaseFixture database) : ICla
         {
             return NoValue;
         }
+        catch (FormatException e) when (e.Message.Contains("BsonType 'Null'"))
+        {
+            // A whole key is read by the class map of its type.
+            return NoValue;
+        }
     }
 
     public enum Color { None, Red }
@@ -162,6 +204,7 @@ public class GroupByNullableValueTests(TemporaryDatabaseFixture database) : ICla
         public int Id { get; set; }
         public string Name { get; set; } = "";
         public int Number { get; set; }
+        public int Converted { get; set; }
         public int? Score { get; set; }
         public DateTime? Date { get; set; }
         public Color? Color { get; set; }
@@ -172,12 +215,12 @@ public class GroupByNullableValueTests(TemporaryDatabaseFixture database) : ICla
     {
         List<Row> rows =
         [
-            new() { Id = 1, Name = "a", Number = 1, Score = 4, Date = Day(2020, 1), Color = Color.Red, Flag = true },
-            new() { Id = 2, Name = "a", Number = 2, Score = 4, Date = Day(2021, 1), Color = Color.None, Flag = false },
-            new() { Id = 3, Name = "b", Number = 3, Score = 5, Date = Day(2021, 5), Color = Color.Red, Flag = true }
+            new() { Id = 1, Name = "a", Number = 1, Converted = 1, Score = 4, Date = Day(2020, 1), Color = Color.Red, Flag = true },
+            new() { Id = 2, Name = "a", Number = 2, Converted = 2, Score = 4, Date = Day(2021, 1), Color = Color.None, Flag = false },
+            new() { Id = 3, Name = "b", Number = 3, Converted = 3, Score = 5, Date = Day(2021, 5), Color = Color.Red, Flag = true }
         ];
         if (withNulls)
-            rows.Add(new() { Id = 4, Name = "b", Number = 4 });
+            rows.Add(new() { Id = 4, Name = "b", Number = 4, Converted = 4 });
 
         return rows;
 
@@ -216,6 +259,7 @@ public class GroupByNullableValueTests(TemporaryDatabaseFixture database) : ICla
             {
                 b.ToCollection(collection);
                 b.Property(r => r.Id).ValueGeneratedNever();
+                b.Property(r => r.Converted).HasConversion(v => v * 2, v => v / 2);
             });
     }
 }

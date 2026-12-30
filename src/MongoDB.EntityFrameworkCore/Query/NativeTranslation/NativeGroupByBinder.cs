@@ -288,7 +288,7 @@ internal static partial class NativeGroupByBinder
                 continue;
             }
 
-            flatten.Add(new MongoProjection(memberName, memberValue, ThrowsOnNull: throwsOnNull, ReadsValueOfNullable: ReadsValueOfNullable(valueExpr)));
+            flatten.Add(new MongoProjection(memberName, memberValue, ThrowsOnNull: throwsOnNull, ReadsValueOfNullable: ReadsValueOfNullable(valueExpr, scope)));
         }
 
         // An ordered First sorts the group's documents before the $group, which changes what every other order-sensitive accumulator sees: it is admitted only as
@@ -412,7 +412,9 @@ internal static partial class NativeGroupByBinder
             var alias = nextClientRead();
             if (!TryBindGroupMemberValue(mongoQ, node, alias, scope, accumulators, nextOutputField, out var read, out var throws)
                 || throws
-                || read is not MongoElementRefExpression)
+                // A key that is made of its members is read member by member.
+                || read is not (MongoElementRefExpression or MongoDocumentConstructionExpression)
+                || read is MongoDocumentConstructionExpression && !TryResolveKeyAccess(MongoExpressionTranslator.Unwrap(node), scope, out _, out _))
                 return false;
 
             projections.Add(new MongoProjection(alias, read));
@@ -451,7 +453,7 @@ internal static partial class NativeGroupByBinder
             if (TryTranslateGroupComputation(mongoQ, AsServerNumber(value), scope, accumulators, nextOutputField, out result, out throwsOnNull))
             {
                 // A construction reads its member as this type before it casts, and so sees the null.
-                if (result is MongoConvertExpression number && (type.IsNullableType() || ReadsValueOfNullable(value)))
+                if (result is MongoConvertExpression number && (type.IsNullableType() || ReadsValueOfNullable(value, scope)))
                     result = new MongoConvertExpression(number.Operand, number.Type.MakeNullable());
 
                 return true;
@@ -535,6 +537,17 @@ internal static partial class NativeGroupByBinder
                     mongoQ, nestedValue, accumulatorOutputField: null, scope, accumulators, nextOutputField, out var translated, out var throwsOnNull)
                 || throwsOnNull)
                 return false;
+
+            // A null is seen if the member is read as a nullable before it is made what it is declared as.
+            if (IsNonNullableValueType(translated.Type) && ReadsValueOfNullable(nestedValue, scope))
+                translated = translated switch
+                {
+                    MongoElementRefExpression { OwnedValue: null, ComplexValue: null } read => new MongoElementRefExpression(
+                        read.Path, read.Type.MakeNullable(), read.NullSafe, read.ValueProperty, read.ThrowsOnNull, computedTime: read.ComputedTime),
+                    MongoBinaryExpression { IsArithmetic: true } when MongoConvertExpression.ToOperatorFor(translated.Type) is not null
+                        => new MongoConvertExpression(translated, translated.Type.MakeNullable()),
+                    _ => translated
+                };
 
             translatedMembers.Add((nestedMemberName, translated));
         }
