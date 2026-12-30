@@ -319,7 +319,7 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
 
         // Answers, and answers right, or is refused. A string or another type of number is converted.
         var ex = Record.Exception(run);
-        if (IsRefusedOverExactOrConvertedStorage(query))
+        if (IsRefusedOverExactOrConvertedStorage(query, storage))
         {
             Assert.IsType<NativeTranslationNotSupportedException>(ex);
             return;
@@ -329,12 +329,10 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
         Assert.Equal(oracle, Normalize(run()));
     }
 
-    private static bool IsRefusedOverExactOrConvertedStorage(string query)
-        => NotNative.Contains(query);
-
-    // A set operation needs both sides stored alike, and GetValueOrDefault has no native translation.
-    private static readonly HashSet<string> NotNative =
-        ["Concat_second_source_Max", "Max_GetValueOrDefault"];
+    // A set operation doesn't convert text, and GetValueOrDefault has no native translation.
+    private static bool IsRefusedOverExactOrConvertedStorage(string query, Storage storage)
+        => query == "Max_GetValueOrDefault"
+           || query == "Concat_second_source_Max" && storage is (Storage.StringRepresentation or Storage.StringConverter);
 
     protected void Equality_over_any_storage_keeps_workingCore(string query, Storage storage)
     {
