@@ -268,13 +268,15 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
 
     /// <summary>
     /// Whether the <c>DateTime</c> that <paramref name="node"/> reads is stored as a date and read back as the UTC time that the server computes with. The
-    /// row holds a value of the group, which doesn't tell its property, so this looks at what the key or the aggregate was made from.
+    /// row holds a value of the group, which doesn't tell its property, so this looks at what the key or the aggregate was made from. Not for a value of a
+    /// nullable, <c>g.Max(o => o.Sent!.Value)</c>: a part of its null would be read as 0.
     /// </summary>
     public bool IsStoredAsUtc(Expression node)
         => TryGetProjection(node, out var projection)
            && HasDefaultStorage(projection.Alias)
            && Operands.All(operand => ProjectionOf(operand, projection.Alias).Expression is var value
-                                      && !NativeDateTimeKindReadBack.ReferencesKindSensitiveProperty(AccumulatorOf(operand, value)?.Operand ?? ValueOf(operand, value)));
+                                      && !NativeDateTimeKindReadBack.IsKindSensitiveProjection(operand, value)
+                                      && (node.Type.IsNullableType() || !(AccumulatorOf(operand, value)?.Operand ?? ValueOf(operand, value)).Type.IsNullableType()));
 
     /// <summary>The types of the values under <paramref name="alias"/>, which is read as <paramref name="readType"/>, one for each operand.</summary>
     public IEnumerable<Type> Types(string alias, Type readType)
