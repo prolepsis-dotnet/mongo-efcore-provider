@@ -75,6 +75,7 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         public TimeOnly Time { get; set; }
         public int Number { get; set; }
         public int? MaybeNumber { get; set; }
+        public ulong Total { get; set; }
         public Guid Key { get; set; }
         public List<Part> Parts { get; set; } = [];
         public Part First { get; set; } = new();
@@ -180,7 +181,7 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
             _id = ObjectId.GenerateNewId(), Name = "n", Flag = true, Kind = Kind.B, MaybeKind = Kind.B, Marks = Marks.Red | Marks.Blue, NamedKind = Kind.B, RepresentedKind = Kind.A,
             Letter = 'a', Ratio = 1.1f, When = new DateTime(2024, 3, 15, 13, 45, 0, DateTimeKind.Utc),
             MaybeWhen = new DateTime(2024, 3, 15, 13, 45, 0, DateTimeKind.Utc), Moment = new DateTimeOffset(2024, 3, 15, 13, 45, 0, TimeSpan.Zero), Day = new DateOnly(2024, 3, 15),
-            Time = new TimeOnly(13, 45), Number = 7, Key = new Guid("11111111-2222-3333-4444-555555555555"),
+            Time = new TimeOnly(13, 45), Number = 7, Total = 7, Key = new Guid("11111111-2222-3333-4444-555555555555"),
             Parts = [new Part { Name = "p" }], Detail = new Detail { Number = 3, Kind = Kind.B }
         });
         db.SaveChanges();
@@ -346,6 +347,46 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         using var db = Seed(MongoQueryProvider.DriverLinq, out _);
 
         Assert.Equal("n1", db.Entities.AsNoTracking().Select(i => new { i.Number, Text = i.Name + ((IComparable?)i.Parts.Count ?? i.Name) }).Single().Text);
+    }
+
+    // #543: the driver's BsonValue has no unsigned number, and made it -1.
+    [Theory]
+    [MemberData(nameof(NativeModes))]
+    public void A_captured_whole_number_keeps_its_value(MongoQueryProvider mode)
+    {
+        using var db = Seed(mode, out var raw);
+
+        ulong large = ulong.MaxValue, next = long.MaxValue + 1UL, small = 5;
+        foreach (var number in new ulong[] { large, next, long.MaxValue, small })
+        {
+            object boxed = number;
+            Assert.Equal(0, db.Entities.Where(i => i.Name + number != "n" + number).ExecuteDelete());
+            Assert.Equal(0, db.Entities.Where(i => i.Name + boxed != "n" + number).ExecuteDelete());
+            Assert.Equal(0, db.Entities.Where(i => i.Name + (i.Flag ? boxed : i.Name) != "n" + number).ExecuteDelete());
+            Assert.Equal(1, SetOut(db.Entities, i => i.Name + number));
+            Assert.Equal("n" + number, raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Out"].AsString);
+            Assert.Equal("n" + number, db.Entities.Select(i => i.Name + number).Single());
+        }
+
+        Assert.Equal(0, db.Entities.Where(i => i.Name + ulong.MaxValue != "n18446744073709551615").ExecuteDelete());
+        var unsigned = uint.MaxValue;
+        Assert.Equal(0, db.Entities.Where(i => i.Name + unsigned != "n4294967295").ExecuteDelete());
+
+    }
+
+    // #543
+    [Theory]
+    [MemberData(nameof(NativeModes))]
+    public void A_captured_ulong_is_not_negative_in_a_computation(MongoQueryProvider mode)
+    {
+        using var db = Seed(mode, out _);
+
+        ulong large = ulong.MaxValue, next = long.MaxValue + 1UL, small = 5;
+        Assert.Equal(0, db.Entities.Where(i => i.Total + 1 > large).ExecuteDelete());
+        Assert.Equal(1, db.Entities.Count(i => i.Total % ulong.MaxValue == 7));
+        Assert.Equal(1, db.Entities.Count(i => i.Total % large == 7));
+        Assert.Equal(large, db.Entities.Select(i => i.Flag ? large : small).Single());
+        Assert.Equal(next + 7, db.Entities.Select(i => next + i.Total).Single());
     }
 
     // The name of the enum instead of its number would delete the row, and a number that isn't turned into text fails the update.
