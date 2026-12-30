@@ -66,7 +66,7 @@ Weapons.
 
         AssertMql(
             """
-Weapons.
+Weapons.{ "$project" : { "_v" : { "$switch" : { "branches" : [{ "case" : { "$eq" : ["$IsAutomatic", true] }, "then" : { "$literal" : "True" } }, { "case" : { "$eq" : ["$IsAutomatic", false] }, "then" : { "$literal" : "False" } }], "default" : null } }, "_id" : 0 } }
 """);
     }
 
@@ -76,7 +76,7 @@ Weapons.
 
         AssertMql(
             """
-Factions.{ "$match" : { "_t" : { "$eq" : "LocustHorde" } } }
+Factions.{ "$match" : { "_t" : { "$eq" : "LocustHorde" } } }, { "$project" : { "_v" : { "$ifNull" : [{ "$switch" : { "branches" : [{ "case" : { "$eq" : ["$Eradicated", true] }, "then" : { "$literal" : "True" } }, { "case" : { "$eq" : ["$Eradicated", false] }, "then" : { "$literal" : "False" } }], "default" : null } }, { "$literal" : "" }] }, "_id" : 0 } }
 """);
     }
 
@@ -87,7 +87,7 @@ Factions.{ "$match" : { "_t" : { "$eq" : "LocustHorde" } } }
 
         AssertMql(
             """
-Factions.{ "$match" : { "_t" : { "$eq" : "LocustHorde" } } }
+Factions.{ "$match" : { "_t" : { "$eq" : "LocustHorde" } } }, { "$project" : { "_v" : { "$ifNull" : [{ "$cond" : { "if" : { "$or" : [{ "$eq" : ["$Eradicated", true] }, { "$eq" : [{ "$eq" : ["$CommanderName", { "$literal" : "Unknown" }] }, true] }] }, "then" : { "$literal" : "True" }, "else" : { "$cond" : { "if" : { "$or" : [{ "$eq" : [{ "$ifNull" : ["$Eradicated", null] }, null] }, { "$eq" : [{ "$eq" : ["$CommanderName", { "$literal" : "Unknown" }] }, null] }] }, "then" : { "$literal" : null }, "else" : { "$literal" : "False" } } } } }, { "$literal" : "" }] }, "_id" : 0 } }
 """);
     }
 #endif
@@ -111,7 +111,7 @@ Gears.
 
         AssertMql(
             """
-Weapons.
+Weapons.{ "$project" : { "_v" : { "$ifNull" : [{ "$switch" : { "branches" : [{ "case" : { "$eq" : ["$AmmunitionType", 1] }, "then" : { "$literal" : "Cartridge" } }, { "case" : { "$eq" : ["$AmmunitionType", 2] }, "then" : { "$literal" : "Shell" } }], "default" : { "$toString" : "$AmmunitionType" } } }, { "$literal" : "" }] }, "_id" : 0 } }
 """);
     }
 #endif
@@ -133,7 +133,10 @@ Missions.{ "$match" : { "Difficulty" : { "$regularExpression" : { "pattern" : "M
     {
         await base.ToString_nullable_enum_contains(async);
 
-        AssertMql();
+        AssertMql(
+            """
+Weapons.{ "$match" : { "$expr" : { "$regexMatch" : { "input" : { "$ifNull" : [{ "$switch" : { "branches" : [{ "case" : { "$eq" : ["$AmmunitionType", 1] }, "then" : { "$literal" : "Cartridge" } }, { "case" : { "$eq" : ["$AmmunitionType", 2] }, "then" : { "$literal" : "Shell" } }], "default" : { "$toString" : "$AmmunitionType" } } }, { "$literal" : "" }] }, "regex" : { "$regularExpression" : { "pattern" : "Cart", "options" : "s" } } } } } }, { "$project" : { "Name" : "$Name", "_id" : 0 } }
+""");
     }
 #endif
 
