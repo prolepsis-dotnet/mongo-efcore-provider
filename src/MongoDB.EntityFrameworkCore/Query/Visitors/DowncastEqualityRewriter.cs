@@ -19,8 +19,10 @@ using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure; // IsEFPropertyMethod()
 using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Query;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.Query.Visitors;
@@ -30,13 +32,21 @@ namespace MongoDB.EntityFrameworkCore.Query.Visitors;
 /// <c>a is Dog &amp;&amp; a == dog || !(a is Dog) &amp;&amp; dog == null</c>. The cast gives null for an animal that is not a dog, and entities are compared by
 /// their keys, which don't say so (#320). The same for <c>Equals</c>, and for <c>dogs.Contains(a as Dog)</c>.
 /// </summary>
-internal sealed class DowncastEqualityRewriter(IReadOnlyModel model) : ExpressionVisitor
+/// <param name="context">The query being compiled.</param>
+/// <param name="hasParameters">
+/// Whether captured values have become query parameters: after navigation expansion, for the query filters it adds and the casts it takes out of a <c>Select</c>.
+/// Whether such a value is null is then a parameter of its own.
+/// </param>
+internal sealed class DowncastEqualityRewriter(QueryCompilationContext context, bool hasParameters) : ExpressionVisitor
 {
     private static readonly MethodInfo EnumerableContains = typeof(Enumerable).GetMethods()
         .Single(m => m.Name == nameof(Enumerable.Contains) && m.GetParameters().Length == 2);
 
+    private int _parameters;
+
     protected override Expression VisitBinary(BinaryExpression node)
-        => node is { NodeType: ExpressionType.Equal or ExpressionType.NotEqual, Method: null }
+        // An entity type can have an `==` of its own, as a record does. Entities are compared by their keys all the same.
+        => node is { NodeType: ExpressionType.Equal or ExpressionType.NotEqual, Method: null or { Name: "op_Equality" or "op_Inequality" } }
            && TryRewriteEquality(node.Left, node.Right, node.NodeType == ExpressionType.NotEqual, out var result)
             ? result
             : base.VisitBinary(node);
@@ -64,8 +74,8 @@ internal sealed class DowncastEqualityRewriter(IReadOnlyModel model) : Expressio
     private bool TryRewriteEquality(Expression left, Expression right, bool isNotEqual, [NotNullWhen(true)] out Expression? result)
     {
         result = null;
-        left = WithoutBox(left);
-        right = WithoutBox(right);
+        left = WithoutUpcast(left);
+        right = WithoutUpcast(right);
         if (!TryGetCast(left, out var row, out var type))
         {
             if (!TryGetCast(right, out row, out type))
@@ -74,26 +84,27 @@ internal sealed class DowncastEqualityRewriter(IReadOnlyModel model) : Expressio
         }
 
         // `(a as Dog) == null` is a type test of its own (TryTranslateDowncastNullCheck). Of two rows, either can be null.
-        if (right is ConstantExpression { Value: null } || BulkTextFormRefusal.ReadsRow(right)
-            || !right.Type.IsAssignableFrom(row.Type) && !row.Type.IsAssignableFrom(right.Type))
+        if (right is ConstantExpression { Value: null } || BulkTextFormRefusal.ReadsRow(right) || !CanBeCompared(row.Type, type, right.Type))
             return false;
 
-        var isEqual = Expression.Equal(row, right);
+        // The value of a variable that is typed as an interface (`IPet pet`) is sent as the entity that it is, if it is one of this hierarchy.
+        var value = !hasParameters && right.Type.IsInterface ? Expression.TypeAs(right, row.Type) : right;
+        // Not with the `==` that the type may have.
+        var isEqual = isNotEqual ? Expression.ReferenceNotEqual(row, value) : Expression.ReferenceEqual(row, value);
         if (type.IsAssignableFrom(row.Type))
         {
-            result = isNotEqual ? Expression.NotEqual(row, right) : isEqual;
+            result = isEqual;
             return true;
         }
 
         var isType = Expression.TypeIs(row, type);
-        var isNull = right is ConstantExpression or MemberInitExpression or NewExpression ? null : Expression.Equal(right, Expression.Constant(null, right.Type));
-        result = isNotEqual
-            ? Expression.OrElse(Expression.Not(isType), Expression.NotEqual(row, right))
-            : Expression.AndAlso(isType, isEqual);
-        if (isNull is not null)
+        result = isNotEqual ? Expression.OrElse(Expression.Not(isType), isEqual) : Expression.AndAlso(isType, isEqual);
+        if (right is not (ConstantExpression or MemberInitExpression or NewExpression))
         {
+            var unmarked = WithoutMarker(right);
+            var isNull = AsParameter(Expression.ReferenceEqual(unmarked, Expression.Constant(null, unmarked.Type)));
             result = isNotEqual
-                ? Expression.AndAlso(result, Expression.OrElse(isType, Expression.NotEqual(isNull.Left, isNull.Right)))
+                ? Expression.AndAlso(result, Expression.OrElse(isType, Expression.Not(isNull)))
                 : Expression.OrElse(result, Expression.AndAlso(Expression.Not(isType), isNull));
         }
 
@@ -103,12 +114,33 @@ internal sealed class DowncastEqualityRewriter(IReadOnlyModel model) : Expressio
     private bool TryRewriteContains(Expression list, Expression item, [NotNullWhen(true)] out Expression? result)
     {
         result = null;
-        if (!TryGetCast(WithoutBox(item), out var row, out var type) || BulkTextFormRefusal.ReadsRow(list)
-            || !typeof(IEnumerable<>).MakeGenericType(row.Type).IsAssignableFrom(list.Type) && !typeof(IEnumerable<>).MakeGenericType(type).IsAssignableFrom(list.Type))
+        if (!TryGetCast(WithoutUpcast(item), out var row, out var type) || BulkTextFormRefusal.ReadsRow(list))
             return false;
 
-        // A list of dogs is an IEnumerable<Animal>, so the row needs no cast.
-        var contains = Expression.Call(EnumerableContains.MakeGenericMethod(row.Type), list, row);
+        // `new[] { dog, other }.Contains(a as Dog)`: its items are values of their own.
+        if (WithoutUpcast(list) is NewArrayExpression { NodeType: ExpressionType.NewArrayInit, Expressions: { Count: > 0 } items })
+        {
+            foreach (var value in items)
+            {
+                Expression? isItem;
+                if (WithoutUpcast(value) is ConstantExpression { Value: null })
+                    isItem = type.IsAssignableFrom(row.Type) ? Expression.Constant(false) : Expression.Not(Expression.TypeIs(row, type));
+                else if (!TryRewriteEquality(item, value, isNotEqual: false, out isItem))
+                    return false;
+
+                result = result is null ? isItem : Expression.OrElse(result, isItem);
+            }
+
+            return result is not null;
+        }
+
+        // A list of dogs is an IEnumerable<Animal>, so the row needs no cast. A list of animals may be asked for a row that is typed as a dog.
+        var itemType = IsListOf(row.Type) ? row.Type : row.Type.IsAssignableTo(type) && IsListOf(type) ? type : null;
+        if (itemType is null)
+            return false;
+
+        var contains = Expression.Call(
+            EnumerableContains.MakeGenericMethod(itemType), list, itemType == row.Type ? row : Expression.Convert(row, itemType));
         if (type.IsAssignableFrom(row.Type))
         {
             result = contains;
@@ -120,23 +152,51 @@ internal sealed class DowncastEqualityRewriter(IReadOnlyModel model) : Expressio
             Expression.AndAlso(isType, contains),
             Expression.AndAlso(
                 Expression.Not(isType),
-                Expression.Call(EnumerableContains.MakeGenericMethod(row.Type), list, Expression.Constant(null, row.Type))));
+                AsParameter(Expression.Call(EnumerableContains.MakeGenericMethod(itemType), list, Expression.Constant(null, itemType)))));
         return true;
+
+        bool IsListOf(Type item)
+            => typeof(IEnumerable<>).MakeGenericType(item).IsAssignableFrom(list.Type);
     }
 
-    // `a as Dog`, of a row or of a reference of it, which can be read more than once.
+    // `a as Dog`, of a row or of a reference of it, which can be read more than once. A cast of a cast has the narrower type.
     private bool TryGetCast(Expression node, [NotNullWhen(true)] out Expression? row, [NotNullWhen(true)] out Type? type)
     {
         (row, type) = (null, null);
-        if (node is not UnaryExpression { NodeType: ExpressionType.TypeAs } cast
-            || model.FindEntityType(cast.Type) is not { } entityType || entityType.IsOwned()
-            || model.FindEntityType(cast.Operand.Type) is not { } rowType || rowType.GetRootType() != entityType.GetRootType()
-            || !IsReference(cast.Operand))
+        if (node is not UnaryExpression { NodeType: ExpressionType.TypeAs } cast)
             return false;
 
-        (row, type) = (cast.Operand, cast.Type);
+        var (operand, castType) = (cast.Operand, cast.Type);
+        while (operand is UnaryExpression { NodeType: ExpressionType.TypeAs } inner)
+        {
+            if (inner.Type.IsAssignableTo(castType))
+                castType = inner.Type;
+            else if (!castType.IsAssignableTo(inner.Type))
+                return false;
+
+            operand = inner.Operand;
+        }
+
+        if (context.Model.FindEntityType(castType) is not { } entityType || entityType.IsOwned()
+            || context.Model.FindEntityType(operand.Type) is not { } rowType || rowType.GetRootType() != entityType.GetRootType()
+            || !IsReference(operand))
+            return false;
+
+        (row, type) = (operand, castType);
         return true;
     }
+
+    private Expression AsParameter(Expression test)
+        => hasParameters
+            ? context.RegisterRuntimeParameter(
+                NativeQueryParameter.CreateSyntheticName("downcast", _parameters++),
+                Expression.Lambda(
+                    NativeQueryParameter.ReplaceQueryParameters(test, QueryCompilationContext.QueryContextParameter), QueryCompilationContext.QueryContextParameter))
+            : test;
+
+    // An interface that the cast type implements can hold the value too. A value of a sibling type is never equal, and C# has no comparison for it.
+    private static bool CanBeCompared(Type rowType, Type castType, Type valueType)
+        => valueType.IsAssignableFrom(rowType) || rowType.IsAssignableFrom(valueType) || valueType.IsInterface && valueType.IsAssignableFrom(castType);
 
     private static bool IsReference(Expression node)
         => node switch
@@ -144,9 +204,23 @@ internal sealed class DowncastEqualityRewriter(IReadOnlyModel model) : Expressio
             ParameterExpression => true,
             MemberExpression { Expression: { } instance } => IsReference(instance),
             MethodCallExpression call when call.Method.IsEFPropertyMethod() => IsReference(call.Arguments[0]),
+            UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.TypeAs, Method: null } cast => IsReference(cast.Operand),
             _ => false
         };
 
-    private static Expression WithoutBox(Expression node)
-        => node is UnaryExpression { NodeType: ExpressionType.Convert, Method: null } cast && cast.Type == typeof(object) ? cast.Operand : node;
+    // A cast that can't fail and changes nothing: `(Animal)(a as Dog)`, or the box of an argument of object.Equals.
+    private static Expression WithoutUpcast(Expression node)
+    {
+        while (node is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.TypeAs, Method: null } cast && !cast.Operand.Type.IsValueType
+               && cast.Type != cast.Operand.Type && cast.Type.IsAssignableFrom(cast.Operand.Type))
+            node = cast.Operand;
+
+        return node;
+    }
+
+    // EF.Constant(dog) and EF.Parameter(dog) say how the entity is sent, which is nothing to a test for null.
+    private static Expression WithoutMarker(Expression value)
+        => value is MethodCallExpression { Method.Name: "Constant" or "Parameter", Arguments: [var marked] } call && call.Method.DeclaringType == typeof(EF)
+            ? marked
+            : value;
 }

@@ -50,7 +50,7 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
         query = new NullableConversionRewriter().Visit(query);
         query = new InterfaceMemberRewriter().Visit(query);
         query = new NamedPropertyTextRewriter(QueryCompilationContext.Model).Visit(query);
-        query = new DowncastEqualityRewriter(QueryCompilationContext.Model).Visit(query);
+        query = new DowncastEqualityRewriter(QueryCompilationContext, hasParameters: false).Visit(query);
         query = ParameterExpressionEvaluatingVisitor.Evaluate(query, QueryCompilationContext, Dependencies.EvaluatableExpressionFilter);
         query = InnerSelectHoistingVisitor.Hoist(query);
         query = GroupByResultSelectorRewriter.Rewrite(query);
@@ -102,6 +102,7 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
         // Again, for the query filters that nav-expansion added.
         query = new InterfaceMemberRewriter().Visit(query);
         query = new NamedPropertyTextRewriter(QueryCompilationContext.Model).Visit(query);
+        query = new DowncastEqualityRewriter(QueryCompilationContext, hasParameters: true).Visit(query);
         // After the base implementation, which turns `x.Bytes.Length > 0` into `x.Bytes.Any()`.
         query = new ByteArrayLengthRewriter().Visit(query);
         query = new DerivedNavigationSubqueryRootRestorer().Visit(query);
