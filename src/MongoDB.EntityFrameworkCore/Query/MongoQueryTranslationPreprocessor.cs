@@ -58,7 +58,7 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
             query = OfTypeBeforeJoinRewriter.Rewrite(query, QueryCompilationContext.Model);
             query = ConstructedRowMembers.Add(query, QueryCompilationContext.Model);
             query = RedundantDistinctRemover.Remove(query);
-            query = ContainsOverListValueRewriter.Rewrite(query, QueryCompilationContext.Model);
+            query = ContainsOverComputedValueRewriter.Rewrite(query, QueryCompilationContext.Model);
         }
 #if EF11
         query = DefaultIfEmptyBeforeFirstRewriter.Rewrite(query);

@@ -82,7 +82,7 @@ internal sealed class ConstructedRowMembers : ExpressionVisitor
             ? call.Arguments[^1].UnwrapLambdaFromQuote()
             : null;
 
-    private sealed class RowTypeFinder(IReadOnlyModel model) : ExpressionVisitor
+    internal sealed class RowTypeFinder(IReadOnlyModel model) : ExpressionVisitor
     {
         private readonly Dictionary<Type, Dictionary<ConstructorInfo, MemberInfo[]?>> _constructors = [];
         private readonly HashSet<Type> _read = [];
@@ -97,7 +97,7 @@ internal sealed class ConstructedRowMembers : ExpressionVisitor
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
             if (RowSelector(node) is { Body: NewExpression { Constructor: { } constructor, Members: null, Arguments.Count: > 0 } row }
-                && IsRowType(row.Type))
+                && IsRowType(row.Type, model))
             {
                 if (!_constructors.TryGetValue(row.Type, out var constructors))
                     _constructors.Add(row.Type, constructors = []);
@@ -156,7 +156,7 @@ internal sealed class ConstructedRowMembers : ExpressionVisitor
                    || !RowOperators.Contains(call.Method.Name) && call.Method.Name != nameof(Queryable.GroupBy) && FollowsSetOperation(call.Arguments[0]));
 
         // A tuple is known to hold its arguments, and a type of the core library, such as a date, is a value of its own.
-        private bool IsRowType(Type type)
+        internal static bool IsRowType(Type type, IReadOnlyModel model)
             => type.Assembly != typeof(object).Assembly && !typeof(ITuple).IsAssignableFrom(type) && !model.FindEntityTypes(type).Any();
 
         private static MemberInfo[]? MatchMembers(ConstructorInfo constructor)
@@ -166,7 +166,7 @@ internal sealed class ConstructedRowMembers : ExpressionVisitor
             return members.Length == parameters.Length ? members : null;
         }
 
-        private static MemberInfo? MatchMember(Type type, ParameterInfo parameter)
+        internal static MemberInfo? MatchMember(Type type, ParameterInfo parameter)
         {
             var matches = type.GetMembers(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
                 .Where(m => string.Equals(m.Name, parameter.Name, StringComparison.OrdinalIgnoreCase)
