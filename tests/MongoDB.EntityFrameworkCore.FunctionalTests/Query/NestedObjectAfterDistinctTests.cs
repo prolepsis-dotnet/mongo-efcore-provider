@@ -97,7 +97,7 @@ public class NestedObjectAfterDistinctTests(TemporaryDatabaseFixture database) :
         ["Bare_key_where_no_distinct"] = q => q.GroupBy(d => new { d.Name, d.Rank }).Select(g => g.Key).Where(k => k.Name == "a"),
         ["Plain_concat"] = q => q.Select(d => new { P = new { V = d.Name } }).Distinct().Concat(q.Select(d => new { P = new { V = d.Name } })),
         ["Year_beside_date"] = q => q.Select(d => new { P = new { d.Date, Next = d.Number + 1 }, Year = d.Number }).Distinct().Where(r => r.P.Date.Year == 2020),
-        ["Year_beside_date_order"] = q => q.Select(d => new { P = new { d.Date, Next = d.Number + 1 }, Year = -d.Number }).Distinct().OrderBy(r => r.P.Date.Year).ThenBy(r => r.P.Next).Take(1),
+        ["Year_beside_date_order"] = q => q.Select(d => new { P = new { d.Date, Next = d.Number + 1 }, Year = -d.Number }).Distinct().OrderBy(r => r.P.Date.Year).ThenBy(r => r.P.Next).ThenBy(r => r.P.Date).Take(1),
         ["Length_beside_name"] = q => q.Select(d => new { P = new { d.Name, Next = d.Number + 1 }, Length = d.Number + 5 }).Distinct().Where(r => r.P.Name.Length == 1),
         ["City_beside_address"] = q => q.Select(d => new { P = new { A = d.Address, Next = d.Number + 1 }, City = d.Name }).Distinct().Where(r => r.P.A.City == "a"),
         ["Flat_clash_where"] = q => q.Select(d => new { Address = new { City = d.Name, Next = d.Number + 1 } }).Distinct().Where(r => r.Address.City == "a"),
@@ -223,7 +223,20 @@ public class NestedObjectAfterDistinctTests(TemporaryDatabaseFixture database) :
         ["Alias_own_type_key_count"] = q => new object?[] { q.GroupBy(d => new Node { n = d.Id, _v = new Node { n = d.Number } }).Select(g => g.Key).Count(k => k._v!.n == 1) },
         ["Key_cast_to_base_count"] = q => new object?[] { q.GroupBy(d => new DerivedKey { N = d.Number }).Select(g => (BaseKey)g.Key).Count(k => k.N == 1) },
         ["Key_cast_to_base_max"] = q => new object?[] { q.GroupBy(d => new DerivedKey { N = d.Number }).Select(g => (BaseKey)g.Key).Max(k => k.N) },
-        ["Alias_key_rank_null"] = q => q.GroupBy(d => new { d.Id, _v = d.Rank }).Select(g => g.Key).Where(k => k._v == null)
+        ["Alias_key_rank_null"] = q => q.GroupBy(d => new { d.Id, _v = d.Rank }).Select(g => g.Key).Where(k => k._v == null),
+        // The value of a row has a member with the name of the element: the Date of a DateTime.
+        ["Date_distinct_where"] = q => Boxed(q.Select(d => d.Date).Distinct().Where(x => x.Date == new DateTime(2020, 1, 2, 0, 0, 0, DateTimeKind.Utc))),
+        ["Date_distinct_after"] = q => Boxed(q.Select(d => d.Date).Distinct().Where(x => x.Date > new DateTime(2020, 1, 2, 0, 0, 0, DateTimeKind.Utc))),
+        ["Date_distinct_count"] = q => new object?[] { q.Select(d => d.Date).Distinct().Count(x => x.Date == new DateTime(2020, 1, 2, 0, 0, 0, DateTimeKind.Utc)) },
+        ["Date_distinct_order"] = q => Boxed(q.Select(d => d.Date).Distinct().OrderBy(x => x.Date).ThenByDescending(x => x).Take(1)),
+        ["Date_distinct_select"] = q => q.Select(d => d.Date).Distinct().Select(x => new { V = x.Date }),
+        ["Date_wrapped_distinct_where"] = q => Boxed(q.Select(d => new { d.Date }).Distinct().Select(r => r.Date).Where(x => x.Date == new DateTime(2020, 1, 2, 0, 0, 0, DateTimeKind.Utc))),
+        ["Date_member_distinct_where"] = q => q.Select(d => new { d.Date }).Distinct().Where(r => r.Date == new DateTime(2020, 1, 2, 0, 0, 0, DateTimeKind.Utc)),
+        ["Date_union_where"] = q => Boxed(q.Select(d => d.Date).Union(q.Select(d => d.Date)).Where(x => x.Date == new DateTime(2020, 1, 2, 0, 0, 0, DateTimeKind.Utc))),
+        ["Date_concat_where"] = q => Boxed(q.Select(d => d.Date).Concat(q.Select(d => d.Date)).Where(x => x.Date == new DateTime(2020, 1, 2, 0, 0, 0, DateTimeKind.Utc))),
+        ["Date_concat_count"] = q => new object?[] { q.Select(d => d.Date).Concat(q.Select(d => d.Date)).Count(x => x.Date == new DateTime(2020, 1, 2, 0, 0, 0, DateTimeKind.Utc)) },
+        ["Date_join_distinct_where"] = q => Boxed(q.Join(q, a => a.Id, b => b.Id, (a, b) => new { A = a, B = b }).Select(x => x.B.Date).Distinct().Where(x => x.Date == new DateTime(2020, 1, 2, 0, 0, 0, DateTimeKind.Utc))),
+        ["Length_distinct_where"] = q => q.Select(d => d.Length).Distinct().Where(x => x.Length == 1)
     };
 
     // A Distinct over an object that the shaper makes (#474), and a third step after a GroupBy (#280, #469).
@@ -261,7 +274,9 @@ public class NestedObjectAfterDistinctTests(TemporaryDatabaseFixture database) :
         ["Alias_id_flat_key_distinct_where"] = q => q.GroupBy(d => new { d.Id, _v = d.Number }).Select(g => g.Key).Distinct().Where(k => k._v == 1),
         ["Alias_mixed_union_count"] = q => new object?[] { q.GroupBy(d => new { _v = d.Number }).Select(g => g.Key).Union(q.GroupBy(d => d.Number).Select(g => new { _v = g.Key })).Count() },
         ["Alias_mixed_union_rows"] = q => q.GroupBy(d => new { _v = d.Number }).Select(g => g.Key).Union(q.GroupBy(d => d.Number).Select(g => new { _v = g.Key })),
-        ["Alias_mixed_concat_swapped"] = q => q.GroupBy(d => d.Number).Select(g => new { _v = g.Key }).Concat(q.GroupBy(d => new { _v = d.Number }).Select(g => g.Key)).Where(r => r._v == 1)
+        ["Alias_mixed_concat_swapped"] = q => q.GroupBy(d => d.Number).Select(g => new { _v = g.Key }).Concat(q.GroupBy(d => new { _v = d.Number }).Select(g => g.Key)).Where(r => r._v == 1),
+        ["Alias_one_object_or_another_where"] = q => q.Join(q, a => a.Id, b => b.Id, (a, b) => new { A = a, B = b }).Select(x => x.B.Name == "a" ? new { _v = x.A.Number } : new { _v = 0 }).Distinct().Where(r => r._v == 1),
+        ["Alias_one_object_or_another_union"] = q => new object?[] { q.Join(q, a => a.Id, b => b.Id, (a, b) => new { A = a, B = b }).Select(x => x.B.Name == "a" ? new { _v = x.A.Number } : new { _v = 0 }).Union(q.Select(d => new { _v = d.Number })).Count() }
     };
 
     public static TheoryData<string> Names => new(Queries.Keys);
@@ -299,13 +314,15 @@ public class NestedObjectAfterDistinctTests(TemporaryDatabaseFixture database) :
         return db;
     }
 
+    private static IEnumerable<object?> Boxed(IQueryable<DateTime> rows) => rows.ToList().Cast<object?>();
+
     private static string Text(IEnumerable<object?> rows)
         => string.Join("\n", rows.ToList().Select(r => JsonSerializer.Serialize(r)).Order(StringComparer.Ordinal));
 
     private static List<Row> Rows =>
     [
         new() { Id = 1, Rank = 3, Converted = 4, Day = DayOfWeek.Friday, Date = new(2020, 1, 2, 0, 0, 0, DateTimeKind.Utc), Name = "a", Number = 1, Address = new() { City = "x", Zip = 5 }, Other = new() { City = "b", Zip = 6 } },
-        new() { Id = 2, Converted = 4, Day = DayOfWeek.Monday, Date = new(2020, 1, 2, 0, 0, 0, DateTimeKind.Utc), Name = "a", Number = 1, Address = new() { City = "x", Zip = 5 }, Other = new() { City = "a", Zip = 8 } },
+        new() { Id = 2, Converted = 4, Day = DayOfWeek.Monday, Length = "ab", Date = new(2020, 1, 2, 5, 0, 0, DateTimeKind.Utc), Name = "a", Number = 1, Address = new() { City = "x", Zip = 5 }, Other = new() { City = "a", Zip = 8 } },
         new() { Id = 3, Rank = 2, Converted = 5, Day = DayOfWeek.Friday, Date = new(2021, 1, 2, 0, 0, 0, DateTimeKind.Utc), Name = "b", Number = 7, Address = new() { City = "a", Zip = 9 }, Other = new() { City = "x", Zip = 5 } }
     ];
 
@@ -318,6 +335,7 @@ public class NestedObjectAfterDistinctTests(TemporaryDatabaseFixture database) :
         public int Converted { get; set; }
         public DayOfWeek Day { get; set; }
         public DateTime Date { get; set; }
+        public string Length { get; set; } = "x";
         public Address Address { get; set; } = null!;
         public Address Other { get; set; } = null!;
     }

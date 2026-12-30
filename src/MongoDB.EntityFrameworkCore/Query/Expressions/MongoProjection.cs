@@ -77,8 +77,8 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 /// names; <see langword="null"/> where only the alias is known.
 /// </param>
 /// <param name="IsRow">
-/// The value is the row itself, <c>Select(g => g.Key)</c>, and <paramref name="Alias"/> no member of it. The row can have a member of that name, which is then inside
-/// the value. Set for the rows of a <c>GroupBy</c>.
+/// The value is the row itself, <c>Select(o => o.Date)</c> or <c>Select(g => g.Key)</c>, and <paramref name="Alias"/> no member of it. The value can have a member of that name,
+/// <c>Date</c> of a <c>DateTime</c>, which is then another value.
 /// </param>
 internal readonly record struct MongoProjection(
     string Alias,

@@ -398,8 +398,10 @@ internal static class NativeSelectManyBinder
         if (projections.Count == 0)
             projections.Add(new MongoProjection(NativeProjectionBinder.ClientEvaluatedSentinelAlias, new MongoConstantExpression(true, null)));
 
+        // A value that the client computes from more than one is none of them.
+        var isRow = isBareBody && projections.Count == 1 && clientMembers.Count == 0;
         foreach (var p in projections)
-            mongoQ.Select.AddProjection(p);
+            mongoQ.Select.AddProjection(isRow ? p with { IsRow = true } : p);
         foreach (var (memberName, reads) in clientMembers)
             mongoQ.Select.AddJoinedClientMember(memberName, reads);
         if (isBareBody)

@@ -500,7 +500,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
 
         static bool Clash(MongoSelectDefinition rows, MongoSelectDefinition other)
             => rows.Projection is [{ IsRow: true } row]
-               && other is { IsBareProjection: false, Projection: [{ IsRow: false }] }
+               && other.Projection is [{ IsRow: false }]
                && row.Expression.Type.GetMember(row.Alias, BindingFlags.Public | BindingFlags.Instance).Length > 0;
     }
 
