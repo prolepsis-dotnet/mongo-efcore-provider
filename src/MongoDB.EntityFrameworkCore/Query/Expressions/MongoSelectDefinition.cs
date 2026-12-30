@@ -503,7 +503,7 @@ internal sealed class MongoSelectDefinition
     /// <summary>
     /// Looks up the <see cref="MongoDocumentConstructionExpression"/> the emit side staged into
     /// <see cref="Projection"/> for <paramref name="memberName"/> (its own name, not the alias) whose original type is
-    /// <paramref name="expectedType"/>.
+    /// <paramref name="expectedType"/>. With <paramref name="memberPath"/>, the member's whole path, not that of an object with the same name elsewhere in the row.
     /// </summary>
     /// <remarks>
     /// The single lookup shared by the plain-root, join-scope (<c>BindResultMember</c>) and GroupBy
@@ -513,7 +513,7 @@ internal sealed class MongoSelectDefinition
     /// in <see cref="Projection"/>.
     /// </remarks>
     internal bool TryGetDocumentConstructionProjection(
-        string? memberName, Type expectedType, [NotNullWhen(true)] out MongoDocumentConstructionExpression? construction)
+        string? memberName, Type expectedType, [NotNullWhen(true)] out MongoDocumentConstructionExpression? construction, string? memberPath = null)
     {
         construction = null;
 
@@ -528,7 +528,8 @@ internal sealed class MongoSelectDefinition
         {
             if (projection.Alias == alias
                 && projection.Expression is MongoDocumentConstructionExpression candidate
-                && candidate.OriginalExpression.Type == expectedType)
+                && candidate.OriginalExpression.Type == expectedType
+                && (memberPath is null || projection.RowPath is null || projection.RowPath == memberPath))
             {
                 construction = candidate;
                 return true;
@@ -605,6 +606,23 @@ internal sealed class MongoSelectDefinition
 
         owner = this;
         return null;
+    }
+
+    /// <summary>
+    /// Whether the member at <paramref name="path"/> of an object that is made under an output is one of its
+    /// <see cref="MongoDocumentConstructionExpression.ValuesOfNullable"/>, here or, as for <see cref="FindThrowOnNullProjection"/>, in a projected set-op operand.
+    /// </summary>
+    internal bool ConstructsValueOfNullable(string[] path)
+    {
+        return _projections.Any(p => p.Alias == path[0] && IsValueOfNullable(p.Expression, 1))
+               || _setOperations.Any(link => link.OperandsProjected && link.OperandSelect.ConstructsValueOfNullable(path));
+
+        bool IsValueOfNullable(MongoExpression value, int index)
+            => value is MongoDocumentConstructionExpression made
+               && index < path.Length
+               && (index == path.Length - 1
+                   ? made.ValuesOfNullable.Contains(path[index])
+                   : IsValueOfNullable(made.Members.FirstOrDefault(m => m.MemberName == path[index]).Value, index + 1));
     }
 
     /// <summary>

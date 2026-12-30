@@ -87,6 +87,7 @@ internal static class MongoFieldPrefixRewriter
             // The predicate is relative to the array's element.
             MongoArrayAnyExpression any => any.With(RewriteArray(any.Array, prefix), any.Item is null ? null : Rewrite(any.Item, prefix)),
             MongoConvertExpression c => new MongoConvertExpression(Rewrite(c.Operand, prefix), c.Type) { ReadsOperandsAlike = c.ReadsOperandsAlike },
+            MongoValueTextExpression text => new MongoValueTextExpression(Rewrite(text.Operand, prefix), text.ValueType),
             MongoNumericTypeBracketExpression b => new MongoNumericTypeBracketExpression(
                 (MongoFieldExpression)Rewrite(b.Field, prefix)),
             MongoConditionalExpression c2 => new MongoConditionalExpression(
@@ -100,7 +101,7 @@ internal static class MongoFieldPrefixRewriter
             MongoStringIndexOfExpression io => new MongoStringIndexOfExpression(
                 Rewrite(io.Haystack, prefix), Rewrite(io.Needle, prefix),
                 io.Start is null ? null : Rewrite(io.Start, prefix)),
-            MongoInstantExpression instant => new MongoInstantExpression(Rewrite(instant.Operand, prefix)),
+            MongoInstantExpression instant => new MongoInstantExpression(Rewrite(instant.Operand, prefix), instant.IsKey),
             MongoStringLengthExpression sl => new MongoStringLengthExpression(Rewrite(sl.Operand, prefix), sl.IsBinary),
             MongoMathExpression m => new MongoMathExpression(
                 m.Function, m.Operands.Select(o => Rewrite(o, prefix)).ToList(), m.Type),

@@ -281,7 +281,7 @@ public class NativeTextTranslationTests(TemporaryDatabaseFixture database) : ICl
         Assert.Equal(1, db.Entities.Where(i => i.Ratio.ToString() == "0.5").ExecuteDelete());
     }
 
-    // The server has no .NET format strings, and a nullable null would be written where .NET gives an empty string.
+    // The server has no .NET format strings, and doesn't write a nullable number that isn't a whole one.
     [Theory]
     [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.NativeOnly)]

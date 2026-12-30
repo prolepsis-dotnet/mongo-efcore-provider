@@ -31,8 +31,8 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// behavior for operand types whose <c>$toString</c> may not match .NET's <c>ToString()</c>.
 /// </summary>
 /// <remarks>
-/// int/long/double/decimal/Guid match the in-memory oracle. bool and DateTime don't (<c>$toString</c> gives
-/// <c>"true"</c> and ISO-8601); that divergence is accepted and the server's rendering is asserted
+/// int/long/double/decimal/Guid match the in-memory oracle, and so do bool and enums (<see cref="NativeValueTextTests"/>). DateTime doesn't
+/// (<c>$toString</c> gives ISO-8601); that divergence is accepted and the server's rendering is asserted
 /// (<see cref="AssertConcatAcceptedDivergence"/>). See <c>MongoExpressionTranslator.TranslateConcatOperand</c>.
 /// </remarks>
 public class NativeStringConcatTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
@@ -98,10 +98,10 @@ public class NativeStringConcatTests(TemporaryDatabaseFixture database) : IClass
     }
 
     [Fact]
-    public void Concat_bool_operand_renders_lowercase_not_like_the_in_memory_oracle()
+    public void Concat_bool_operand_matches_the_in_memory_oracle()
     {
-        var collection = Seed(nameof(Concat_bool_operand_renders_lowercase_not_like_the_in_memory_oracle));
-        AssertConcatAcceptedDivergence(collection, x => x.Tag + x.B, "true");
+        var collection = Seed(nameof(Concat_bool_operand_matches_the_in_memory_oracle));
+        AssertConcatMatchesOracle(collection, x => x.Tag + x.B);
     }
 
     // `selector` must be Expression<Func<...>>, not Func: a Func binds Select to Enumerable.Select, silently
@@ -118,7 +118,7 @@ public class NativeStringConcatTests(TemporaryDatabaseFixture database) : IClass
         Assert.Equal(oracle, native.Entities.AsNoTracking().Select(selector).ToList());
     }
 
-    // bool/DateTime: must go native under NativeOnly, give the server's rendering, and differ from the CLR
+    // DateTime: must go native under NativeOnly, give the server's rendering, and differ from the CLR
     // oracle (so the check isn't vacuous).
     private static void AssertConcatAcceptedDivergence(
         TestCollection<Row> collection, Expression<Func<Row, string>> selector, string expected)

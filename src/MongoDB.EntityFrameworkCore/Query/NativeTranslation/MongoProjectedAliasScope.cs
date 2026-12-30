@@ -111,31 +111,43 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
 
         foreach (var candidate in Operands[0].Projection)
         {
-            if (candidate.Alias == alias)
+            if (candidate.MemberPath == alias || candidate.RowPath is null && candidate.Alias == alias)
             {
                 projection = candidate;
                 return true;
             }
         }
 
-        return false;
+        // x.Country, where the rows are the whole keys: `Select(g => g.Key)`.
+        return Operands[0].Projection is [{ Alias: NativeProjectionBinder.SyntheticBareProjectionAlias } row]
+               && TryGetMemberOf(row, alias, node.Type, out projection);
     }
 
-    // x.I.N, where the Select made `I = new { N = g.Count() }`, or x.Key.Country, where it kept a whole constructed key.
+    // x.I.N, where the Select made `I = new { N = g.Count() }`, which it can have projected as `N` alone, or x.Key.Country, where it kept a whole constructed key.
     private bool TryGetNestedProjection(Expression node, out MongoProjection projection)
     {
         projection = default;
-        if (node is not MemberExpression { Expression: MemberExpression owner, Member.Name: var name }
-            || !TryGetProjection(owner, out var ownerProjection))
+        if (MongoExpressionTranslator.MemberNamesFrom(node, Parameter) is { } names)
         {
-            return false;
+            var path = string.Join('.', names);
+            projection = Operands[0].Projection.FirstOrDefault(p => p.RowPath == path);
+            if (projection.Expression is not null)
+                return true;
         }
 
+        return node is MemberExpression { Expression: MemberExpression owner, Member.Name: var name }
+               && TryGetProjection(owner, out var ownerProjection)
+               && TryGetMemberOf(ownerProjection, name, node.Type, out projection);
+    }
+
+    private bool TryGetMemberOf(MongoProjection ownerProjection, string name, Type type, out MongoProjection projection)
+    {
+        projection = default;
         MongoExpression? value = ownerProjection.Expression switch
         {
             MongoDocumentConstructionExpression { OriginalExpression: not NewExpression { Members: null } } construction
                 => construction.Members.FirstOrDefault(m => m.MemberName == name).Value,
-            MongoElementRefExpression reference => ReadKeyMember(Operands[0], reference, name, node.Type),
+            MongoElementRefExpression reference => ReadKeyMember(Operands[0], reference, name, type),
             _ => null
         };
 
@@ -335,6 +347,7 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
                 => accumulator.Operand is null || accumulator.Operator == "$sum" || Recurse(accumulator.Operand),
             MongoBinaryExpression { IsArithmetic: true } arithmetic => Recurse(arithmetic.Left) && Recurse(arithmetic.Right),
             MongoConvertExpression convert => Recurse(convert.Operand),
+            MongoValueTextExpression text => Recurse(text.Operand),
             MongoMathExpression math => math.Operands.All(Recurse),
             MongoStringLengthExpression length => Recurse(length.Operand),
             MongoClockExpression or MongoClockOffsetExpression => true,

@@ -337,14 +337,13 @@ public class NativeClientEvaluatedProjectionTests(TemporaryDatabaseFixture datab
         Assert.Equal("a" + SomeKey, soldiers.Select(s => new { s.Home, C = "a" + s.Squad.Code.ToString() }).Single().C);
     }
 
-    // The server can't apply the call, and Distinct needs its result there, so this is refused.
+    // Distinct needs the text on the server.
     [Fact]
-    public void ToString_of_a_null_value_under_Distinct_is_refused()
+    public void ToString_of_a_null_value_under_Distinct_is_empty()
     {
         using var db = CreateSquadContext(MongoQueryProvider.NativeOnly);
 
-        Assert.Throws<NativeTranslationNotSupportedException>(
-            () => db.Soldiers.AsNoTracking().Select(s => new { s.Home, A = s.Active.ToString() }).Distinct().Single());
+        Assert.Equal("", db.Soldiers.AsNoTracking().Select(s => new { s.Home, A = s.Active.ToString() }).Distinct().Single().A);
     }
 
     // The current date and time is the server's (#281), so what the server can't compute from it is refused, not evaluated here.

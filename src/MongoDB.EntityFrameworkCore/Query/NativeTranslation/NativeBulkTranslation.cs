@@ -134,6 +134,8 @@ internal sealed class NativeBulkTranslation
                     && (!translator.TryTranslateValue(body, out value) || MongoExpressionTranslator.ComparesUnlikeClient(value)))
                 {
                     declined = $"the value of the setter for '{setter.Property.Name}' ({ExpressionShapePrinter.Print(body)}) is not natively representable";
+                    if (BulkTextFormRefusal.Find([setter.ValueExpression], entityType.Model) is { } conversion)
+                        declined += ". " + BulkTextFormRefusal.Message(conversion);
                     return null;
                 }
 

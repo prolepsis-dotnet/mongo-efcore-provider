@@ -179,7 +179,7 @@ internal static class NativeProjectionBinder
         {
             _isWrappedBody = true;
             _hasClientEvaluatedLeaf |= _selector.Body is MemberInitExpression { NewExpression.Arguments.Count: > 0 };
-            foreach (var (memberName, member) in FlattenNestedConstructions(_translator, members))
+            foreach (var (memberName, rowPath, member) in FlattenNestedConstructions(_translator, members))
             {
                 var memberValue = NativeCaseMapping.PeelCaseMapping(member, includeDateTimeToString: true);
                 _hasCaseMappingLeaf |= !ReferenceEquals(memberValue, member);
@@ -217,7 +217,7 @@ internal static class NativeProjectionBinder
                     return false;
                 }
 
-                if (!TryStageLeaf(alias, leaf, memberValue, throwsOnNull, isArrayLeaf, isOwnedNavEntityLeaf))
+                if (!TryStageLeaf(alias, leaf, memberValue, throwsOnNull, isArrayLeaf, isOwnedNavEntityLeaf, rowPath))
                     return false;
                 // The nav-entity leaf always registers a DocumentPath override, even though its alias equals the member name: the late-fallback strip it triggers supplies the retained _id.
                 if (alias != memberName || isOwnedNavEntityLeaf)
@@ -480,7 +480,7 @@ internal static class NativeProjectionBinder
         // Claims the alias (false on a case-insensitive collision) and stages one leaf, keeping _leafIsArray/_leafIsOwnedNavEntity index-aligned with _projections and folding it into the has*Leaf flags.
         private bool TryStageLeaf(
             string alias, MongoExpression leaf, Expression value, bool throwsOnNull,
-            bool isArrayLeaf = false, bool isOwnedNavEntityLeaf = false)
+            bool isArrayLeaf = false, bool isOwnedNavEntityLeaf = false, string? rowPath = null)
         {
             if (!_seenAliases.Add(alias))
             {
@@ -504,7 +504,7 @@ internal static class NativeProjectionBinder
                            && _leafIsOwnedNavEntity[sharedIndex]);
             }
 
-            _projections.Add(new MongoProjection(alias, leaf, value, throwsOnNull));
+            _projections.Add(new MongoProjection(alias, leaf, value, throwsOnNull, RowPath: rowPath));
             if (isArrayLeaf)
             {
                 NoteOwnedArrayUse(leaf, value);
@@ -1317,23 +1317,24 @@ internal static class NativeProjectionBinder
     /// Replaces a nested construction that <see cref="TryGetDocumentConstructionLeaf"/> rejects (a computed member, whole-entity member, deeper nest) by its own members, recursively, so each
     /// becomes a leaf of the enclosing projection; an all-plain nest stays a sub-document leaf. No read-side change: the shaper walks the nested <c>new</c> entering each member and the alias is
     /// the LAST member name, so flattening is purely emit-side. Two members sharing a last name at different levels collide in <c>seenAliases</c> and decline the projection (the read side would
-    /// rename one). A <c>MemberInit</c> with constructor arguments is not flattened (<c>TryGetProjectionMembers</c> declines it).
+    /// rename one). The name of a replaced object can be that of a leaf, so each leaf has its path in the row (<see cref="MongoProjection.RowPath"/>). A <c>MemberInit</c> with constructor arguments is not flattened (<c>TryGetProjectionMembers</c> declines it).
     /// </summary>
-    private static IReadOnlyList<(string MemberName, Expression Value)> FlattenNestedConstructions(
-        MongoExpressionTranslator translator, IReadOnlyList<(string MemberName, Expression Value)> members, int depth = 0)
+    private static IReadOnlyList<(string MemberName, string RowPath, Expression Value)> FlattenNestedConstructions(
+        MongoExpressionTranslator translator, IReadOnlyList<(string MemberName, Expression Value)> members, string? ownerPath = null, int depth = 0)
     {
-        var flat = new List<(string, Expression)>(members.Count);
+        var flat = new List<(string, string, Expression)>(members.Count);
         foreach (var (name, value) in members)
         {
+            var path = ownerPath is null ? name : ownerPath + "." + name;
             if (depth < 8
                 && value.TryGetProjectionMembers(out var nested)
                 && !TryGetDocumentConstructionLeaf(translator, value, out _))
             {
-                flat.AddRange(FlattenNestedConstructions(translator, nested, depth + 1));
+                flat.AddRange(FlattenNestedConstructions(translator, nested, path, depth + 1));
                 continue;
             }
 
-            flat.Add((name, value));
+            flat.Add((name, path, value));
         }
 
         return flat;
@@ -1635,7 +1636,7 @@ internal static class NativeProjectionBinder
             // A ternary over constructions its type's class map reads differently (HasMisreadDocumentConstructionBranch).
             && !IsMisreadWholeValueLeaf(value)
             && (value is MongoSizeExpression or MongoFilteredSizeExpression or MongoArrayReduceExpression or MongoMappedArrayReduceExpression
-                    or MongoConvertExpression
+                    or MongoConvertExpression or MongoValueTextExpression
                     or MongoConditionalExpression or MongoDatePartExpression or MongoDateTimeOffsetLocalExpression
                     or MongoElementRefExpression or MongoDateAddExpression or MongoCoalesceExpression or MongoClockExpression
                     or MongoTimeZoneExpression
@@ -2504,7 +2505,7 @@ internal static class NativeProjectionBinder
 
             // Gate 1b: arithmetic/cast/concat; the subtree check matters (`b.Posts.Count * 2` has an arithmetic top node and the rewrite doesn't reach a nested count).
             case MongoConvertExpression
-                or MongoConcatExpression
+                or MongoConcatExpression or MongoValueTextExpression
                 or MongoBinaryExpression
                 {
                     Operator: MongoBinaryOperator.Add or MongoBinaryOperator.Subtract
@@ -2648,7 +2649,8 @@ internal static class NativeProjectionBinder
         {
             MongoBinaryExpression or MongoUnaryExpression or MongoConvertExpression or MongoConditionalExpression or MongoCoalesceExpression
                 or MongoMathExpression or MongoDatePartExpression or MongoTimeZoneExpression or MongoDateTimeOffsetLocalExpression
-                or MongoConcatExpression or MongoTrimExpression or MongoSubstringExpression or MongoReplaceExpression or MongoStringCompareExpression
+                or MongoConcatExpression or MongoValueTextExpression or MongoTrimExpression or MongoSubstringExpression or MongoReplaceExpression
+                or MongoStringCompareExpression
                 or MongoStringFirstOrLastExpression or MongoStringLengthExpression or MongoStringIndexOfExpression or MongoRegexExpression
                 or MongoInExpression { Values: MongoConstantExpression }
                 => expression.Children.All(child => IsArrayFreeComputedSubtree(child, allowSizes)),
