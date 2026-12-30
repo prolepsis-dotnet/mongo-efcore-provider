@@ -48,7 +48,20 @@ public class GroupByNumberCastTests(TemporaryDatabaseFixture database) : IClassF
         ["Sum_decimal"] = q => q.GroupBy(d => d.Name).Select(g => new { V = (long)g.Sum(d => d.Decimal) }),
         ["Sum_of_cast"] = q => q.GroupBy(d => d.Name).Select(g => new { V = g.Sum(d => (int)d.Double) }),
         ["List_of_cast"] = q => q.GroupBy(d => d.Name).Select(g => new { g.Key, V = g.OrderBy(d => d.Id).Select(d => (int)d.Double).ToList() }),
-        ["Key_as_nullable_int"] = q => q.GroupBy(d => d.Double).Select(g => new { V = (int?)g.Key })
+        ["Key_as_nullable_int"] = q => q.GroupBy(d => d.Double).Select(g => new { V = (int?)g.Key }),
+        ["Nested_max"] = q => q.GroupBy(d => d.Name).Select(g => new { P = new { V = (int)g.Max(d => d.Double) } }),
+        ["Nested_average"] = q => q.GroupBy(d => d.Name).Select(g => new { g.Key, P = new { V = (int)g.Average(d => d.Long) } }),
+        ["Nested_sum_decimal"] = q => q.GroupBy(d => d.Name).Select(g => new { P = new { V = (long)g.Sum(d => d.Decimal) } }),
+        ["Nested_twice"] = q => q.GroupBy(d => d.Name).Select(g => new { P = new { Q = new { V = (int)g.Sum(d => d.Double) } } }),
+        ["Nested_nullable"] = q => q.GroupBy(d => d.Name).Select(g => new { P = new { V = (int?)g.Max(d => d.Optional) } }),
+        ["Nested_key_decimal"] = q => q.GroupBy(d => d.Decimal).Select(g => new { P = new { V = (int)g.Key, W = g.Count() } }),
+        ["Bare_average"] = q => q.GroupBy(d => d.Name).Select(g => (object)(int)g.Average(d => d.Double)),
+        ["Result_selector"] = q => q.GroupBy(d => d.Name, (k, g) => new { k, V = (int)g.Average(d => d.Double) }),
+        ["Then_where"] = q => q.GroupBy(d => d.Name).Select(g => new { V = (int)g.Average(d => d.Double) }).Where(r => r.V == 4),
+        ["Then_order"] = q => q.GroupBy(d => d.Name).Select(g => new { V = (int)g.Sum(d => d.Double) }).OrderBy(r => r.V).Take(1),
+        ["Cast_back"] = q => q.GroupBy(d => d.Double).Select(g => new { V = (double)(int)g.Key }),
+        ["Array"] = q => q.GroupBy(d => d.Name).Select(g => new { V = new[] { (int)g.Max(d => d.Double), (int)g.Min(d => d.Double) } }),
+        ["Distinct"] = q => q.GroupBy(d => d.Double).Select(g => new { V = (int)g.Key }).Distinct()
     };
 
     public static TheoryData<string> Names => new(Queries.Keys);
