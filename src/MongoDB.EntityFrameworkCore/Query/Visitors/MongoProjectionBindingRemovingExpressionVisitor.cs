@@ -1178,10 +1178,11 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                 => BsonBinding.CreateGetPropertyValueAtPath(_elementDocument, [..path, memberName], field.Property, memberType),
             MongoFieldExpression field => ReadDocumentConstructionMember(construction, path[0], memberName, field, memberType),
             MongoDocumentConstructionExpression nested => BuildDocumentConstructionExpression(nested, [..path, memberName]),
-            MongoElementRefExpression { ValueProperty: { } property } when !StoredSerialization.HasDefaultKeySerialization(property)
+            MongoElementRefExpression { ValueProperty: { } property } element when !StoredSerialization.HasDefaultKeySerialization(property)
                 => BsonBinding.CreateGetPropertyValueAtPath(
                     _elementDocument ?? DocParameter, [..path, memberName], property, memberType,
-                    _elementDocument is null && ReadsNullOfAnOperand(string.Join(".", [..path, memberName]), memberType)),
+                    _elementDocument is null
+                    && (ReadsNullOfAnOperand(string.Join(".", [..path, memberName]), memberType) || _queryExpression.Select.MayLackKeyPart(element.Path))),
             _ => ReadDocumentConstructionMemberGeneric(construction, path, memberName, value.Type)
         };
 
@@ -1459,12 +1460,13 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             }
 
             if (projection.Alias == alias
-                && projection.Expression is MongoElementRefExpression { ValueProperty: { } property }
+                && projection.Expression is MongoElementRefExpression { ValueProperty: { } property } value
                 && !StoredSerialization.HasDefaultKeySerialization(property))
             {
                 // A group has null for the rows without the document that the property is in, also if the property is required there.
                 read = BsonBinding.CreateGetScalarProjectionValueExpression(
-                        DocParameter, alias, property, type, type.IsNullableType() || ReadsNullOfAnOperand(alias, type))
+                        DocParameter, alias, property, type,
+                        type.IsNullableType() || ReadsNullOfAnOperand(alias, type) || _queryExpression.Select.MayLackKeyPart(value.Path))
                     .ConvertIfRequired(type);
                 return true;
             }
