@@ -646,6 +646,8 @@ Scope, joins, grouping:
 - **A terminal `Contains` over one value is a filter on the rows as they are at that point** (`TryBindContains`): behind every `$lookup`, also one that only
   the value itself needs (`Select(c => c.Orders.Count).Contains(1)`, where `Joins` is empty), and behind deferred paging. Ahead of the `$lookup` it doesn't
   fail, it gives a wrong answer.
+  - Over a value computed from a list navigation it is `Any(x => x == value)` instead (`ContainsOverListValueRewriter`, before navigation expansion, which
+    puts a `Select` into a condition but not into a `Contains`). For such values `Any` translates all that `Contains` does, and more.
 - **`OfType` is a filter on the rows as they are at that point**: after paging that was deferred past a join it goes behind that paging
   (`AddPredicateAfterDeferredPaging`), and a join after it is placed after both (`MoveDeferredPagingAheadOfNextJoin`). On a joined entity it is refused, under
   `Native` too: what follows would read the row's own document, natively and through the driver.
@@ -669,9 +671,18 @@ Scope, joins, grouping:
   `Select` leaves such values to the shaper altogether, and a set operation projects them after all (`ProjectJoinedConstants`).
   Operands must store each alias the same way
   (`OperandSerializationsMatch`), also in the members of a constructed object. The server also compares the order of the fields, so the lowerer writes each
-  operand in the first one's order (`InOrderOf`); an object in a key can't be reordered and declines (`NewObjectsHaveOneMemberOrder`). A missing member is read as null like the others, except where C# reads a non-nullable type:
+  operand in the first one's order (`InOrderOf`); an object in a key can't be reordered and declines (`NewObjectsHaveOneMemberOrder`). An
+  operand's new object is a `$mergeObjects`, because the server otherwise takes it apart into the paths of its members, and one of its two engines puts those
+  before the other fields: rows that are equal then didn't match (`RenderProject`). A missing member is read as null like the others, except where C# reads a non-nullable type:
   that has to throw. A null of source2 behind one declines. A `Distinct` keeps a missing required member apart from a null one, but not under a joined
   or owned document, which is missing in ordinary data (`WithNullUnderMissingParent`).
+  - An `int` or `long` that the operands store as different types of number is converted to its own type in each operand that doesn't store it so
+    (`ReadNumbersAlike`, #280), also in a new object and in all operands of an earlier link; later operators then see a computed number. Not if all store it alike, so that a
+    filter after them can compare the stored value. It replaces the projections before the checks, and puts them back if one declines. Text, a converter of the
+    model's own, and a `double` or `decimal` stored as the other still decline (#476).
+    The shaper reads such a number by its own type (`AnOperandConvertsNumber`), never through source1's property, which says nothing about the other rows: they can hold
+    a number too large for its converter, or a null. A null behind a non-nullable type throws, also in a new object or a group key. Only a row that is read can throw: a missing number that `Intersect`, a filter
+    or an aggregate leaves out does not, as with numbers that are stored alike. A cast that the query itself has doesn't change how the rows are read.
   An operand with lookups that projects a whole entity declines (`HoldsAnEntity`): the root holds the joined documents, and a joined entity is under its
   join's alias, so both would be compared wrongly, also where only a `Count` follows. A read flag of one operand's projection counts for the rows of all
   (`FindThrowOnNullProjection`, `ThrowsWhenUnmatched`).
