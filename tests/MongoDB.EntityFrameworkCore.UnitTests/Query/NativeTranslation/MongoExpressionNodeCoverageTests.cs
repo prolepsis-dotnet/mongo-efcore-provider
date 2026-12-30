@@ -188,6 +188,7 @@ public class MongoExpressionNodeCoverageTests
             new MongoConcatExpression([headingField, new MongoConstantExpression("x", heading)]),
             new MongoStringIndexOfExpression(headingField, new MongoConstantExpression("x", heading)),
             new MongoStringLengthExpression(headingField),
+            new MongoInstantExpression(headingField),
             new MongoMathExpression(MongoMathFunction.Abs, [rankField], typeof(int)),
             new MongoTrimExpression(headingField, MongoTrimSide.Both, chars: null),
             new MongoSubstringExpression(headingField, new MongoConstantExpression(1, null), length: null),
@@ -1013,6 +1014,16 @@ public class MongoExpressionNodeCoverageTests
         ["MongoStringLengthExpression|QL.IsQueryDialectRenderable"] = "false",
         ["MongoStringLengthExpression|QL.Render"] = "rendered",
 
+        // The instant of a stored DateTimeOffset, computed from its elements; no query-dialect form, no negator arm.
+        ["MongoInstantExpression|Agg.CanRender"] = "true",
+        ["MongoInstantExpression|Agg.Render"] = "rendered",
+        ["MongoInstantExpression|AllFieldsDefaultSerialized"] = "true",
+        ["MongoInstantExpression|AllFieldsDefaultSerialized(converted)"] = "false",
+        ["MongoInstantExpression|Negator.TryNegate"] = "false",
+        ["MongoInstantExpression|PrefixRewriter.Rewrite"] = "rendered",
+        ["MongoInstantExpression|QL.IsQueryDialectRenderable"] = "false",
+        ["MongoInstantExpression|QL.Render"] = "rendered",
+
         // Math/MathF operators over raw BSON; no query-dialect form (QL.Render's default arm wraps in $expr), no
         // negator arm.
         ["MongoMappedArrayReduceExpression|Agg.CanRender"] = "true",
@@ -1063,10 +1074,11 @@ public class MongoExpressionNodeCoverageTests
         ["MongoReplaceExpression|QL.Render"] = "rendered",
 
         // $cmp over raw BSON; no query-dialect form (QL.Render wraps in $expr), no negator arm.
+        // Safe over converted operands by construction: it answers a number, and that its operands are stored alike is checked when it is built.
         ["MongoStringCompareExpression|Agg.CanRender"] = "true",
         ["MongoStringCompareExpression|Agg.Render"] = "rendered",
         ["MongoStringCompareExpression|AllFieldsDefaultSerialized"] = "true",
-        ["MongoStringCompareExpression|AllFieldsDefaultSerialized(converted)"] = "false",
+        ["MongoStringCompareExpression|AllFieldsDefaultSerialized(converted)"] = "true",
         ["MongoStringCompareExpression|Negator.TryNegate"] = "false",
         ["MongoStringCompareExpression|PrefixRewriter.Rewrite"] = "rendered",
         ["MongoStringCompareExpression|QL.IsQueryDialectRenderable"] = "false",

@@ -1090,7 +1090,7 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
 
         AssertMql(
             """
-Customers.{ "$sort" : { "City" : 1 } }, { "$limit" : 3 }, { "$project" : { "_ctorArg0" : "$_id", "_ctorArg1" : "$City", "_id" : 0 } }
+Customers.{ "$sort" : { "City" : 1 } }, { "$limit" : 3 }, { "$project" : { "Id" : "$_id", "City" : "$City", "_id" : 0 } }
 """);
     }
 
@@ -1855,11 +1855,12 @@ Customers.{ "$project" : { "_c" : { "$literal" : true }, "_id" : 0 } }
 
     public override async Task Select_bool_closure_with_order_by_property_with_cast_to_nullable(bool async)
     {
-        // Fails: Server-side projection conflict with cast-to-nullable EF-X014
-        await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
-            () => base.Select_bool_closure_with_order_by_property_with_cast_to_nullable(async));
+        await base.Select_bool_closure_with_order_by_property_with_cast_to_nullable(async);
 
-        AssertMql();
+        AssertMql(
+            """
+Customers.{ "$set" : { "__sort0" : { "$literal" : false } } }, { "$sort" : { "__sort0" : 1 } }, { "$unset" : ["__sort0"] }, { "$project" : { "_c" : { "$literal" : true }, "_id" : 0 } }
+""");
     }
 
     public override async Task Reverse_without_explicit_ordering(bool async)

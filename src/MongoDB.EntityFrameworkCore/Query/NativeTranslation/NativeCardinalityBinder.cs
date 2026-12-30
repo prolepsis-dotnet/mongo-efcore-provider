@@ -150,20 +150,27 @@ internal static class NativeCardinalityBinder
             if (select.IsProjectedSetOpOutput)
                 return TryBindContainsAsAny(mongoQ, sourceShaper, item);
 
-            // Joins.Count == 0: a joined field would be matched in PipelineOps, BEFORE its $lookup. An ARRAY-typed field is excluded too: a {field: value}
-            // match also matches element-wise (`Select(r => r.Tags).Contains(null)` would match a Tags array CONTAINING a null), whereas LINQ compares whole arrays.
-            if (mongoQ.Joins.Count != 0 || IsArrayTyped(sourceShaper.Type))
+            // An ARRAY-typed field is excluded: a {field: value} match also matches element-wise (`Select(r => r.Tags).Contains(null)` would match a Tags
+            // array CONTAINING a null), whereas LINQ compares whole arrays.
+            if (IsArrayTyped(sourceShaper.Type))
                 return false;
 
-            var source = bareSource.Expression;
+            // A value of the first entity of a join is an ordinary field: its scope's root is the document itself.
+            var source = bareSource.Expression is MongoOuterFieldExpression root && root.Type == root.Property.ClrType
+                ? new MongoFieldExpression(root.Property, root.ElementName)
+                : bareSource.Expression;
             MongoExpression? itemNode;
-            if (source is MongoFieldExpression field)
+            // `Select(o => (long)o.Rank).Contains(value)`: the value may not fit the member's type, so it is compared as the wider one.
+            if (source is MongoFieldExpression field
+                && !(StoredSerialization.HasDefaultKeySerialization(field.Property)
+                     && MongoExpressionTranslator.IsWideningNumericConvert(
+                         field.Property.ClrType.UnwrapNullableType(), sourceShaper.Type.UnwrapNullableType())))
             {
                 if (IsArrayTyped(field.Property.ClrType) || !TryTranslateContainsItem(item, field.Property, out itemNode))
                     return false;
             }
             // `Select(r => r.Name + "!").Contains("b!")`: the value is computed again in the $match, ahead of the $project.
-            else if (select.Grouping != null || select.HasTerminalOperator && !select.IsProjectionOfSetOpOutput
+            else if (select.Grouping != null || select.HasTerminalOperator && !select.IsProjectionOfSetOpOutput && !select.IsUnwindTerminalOnly
                      || !MongoExpressionTranslator.IsComputedElement(source, sourceShaper.Type)
                      || ReadsDateTimeOffset(source)
                      || MongoExpressionTranslator.TranslateComputedItem(item, sourceShaper.Type) is not { } computedItem)
@@ -179,7 +186,18 @@ internal static class NativeCardinalityBinder
                 return false;
 
             // Committed only after TryBindAggregate succeeded (no mutate-then-decline); appends at the TAIL, so an earlier Take/Skip still runs first.
-            select.AddPredicateConjunct(new MongoBinaryExpression(MongoBinaryOperator.Equal, source, itemNode));
+            var isItem = (source is MongoFieldExpression date ? MongoExpressionTranslator.EqualsStoredInstant(date, item) : null)
+                         ?? new MongoBinaryExpression(MongoBinaryOperator.Equal, source, itemNode);
+            if (mongoQ.Joins.Count == 0 && mongoQ.GetPendingLookups().Count == 0)
+            {
+                select.AddPredicateConjunct(isItem);
+                return true;
+            }
+
+            // After every join, also for a value of the root: a join can leave out the row that has it. And after paging that was moved behind the joins.
+            // Without a join there is a $lookup if the value is computed from a related collection (`Select(c => c.Orders.Count)`).
+            select.MarkJoinInnerAccessConfirmed();
+            select.AddPredicateAfterDeferredPaging(isItem);
             return true;
         }
 
@@ -421,7 +439,7 @@ internal static class NativeCardinalityBinder
                 // read side uses (incl. projected set-op operands), so the null-behind-non-nullable guard below sees the flag through the reference.
                 operand = new MongoElementRefExpression(
                     bareSource.Alias, bareSource.Expression.Type,
-                    throwsOnNull: select.FindThrowOnNullProjection(bareSource.Alias, out _) is not null,
+                    throwsOnNull: select.FindThrowOnNullProjection(bareSource.Alias, out _) is { ThrowsOnNull: true },
                     computedTime: MongoDatePartExpression.ComputedTimeOf(bareSource.Expression));
                 if (convertsStoredNumber)
                     operand = new MongoConvertExpression(operand, bareSource.Expression.Type);
@@ -471,6 +489,11 @@ internal static class NativeCardinalityBinder
                 }
             }
 
+            // The server sorts every text after every number.
+            if (op is MongoAggregateOperator.Min or MongoAggregateOperator.Max
+                && MongoExpressionTranslator.MixesCharForms(selector is null && bareSourceProjection is { } bare ? bare.Expression : operand))
+                return false;
+
             // Min/Max reduce the stored value, so an operand whose server ordering differs from the CLR one (a string-stored TimeSpan) declines (NativeAggregateReadBack).
             if (op is MongoAggregateOperator.Min or MongoAggregateOperator.Max
                 && NativeAggregateReadBack.FindOperandProperty(select, operand) is { } orderedProperty
@@ -516,7 +539,8 @@ internal static class NativeCardinalityBinder
                 && !isPostSetOpAggregate
                 && NativeJoinScopeTranslator.TryRewriteJoined(mongoQ, predicate.Parameters[0], predicate.Body, out var joinedPredicate))
             {
-                if (select.HasPaging && !mongoQ.AreAllJoinsRowCountPreserving()
+                // A condition on the root alone is recorded behind the paging, and stays behind it wherever that goes.
+                if (joinedPredicate.ReadsJoined && select.HasPaging && !mongoQ.AreAllJoinsRowCountPreserving()
                     || !joinedPredicate.Translator.TryTranslate(Expression.Not(joinedPredicate.Body), out var negatedJoined))
                 {
                     return false;

@@ -181,7 +181,7 @@ internal sealed class MongoPipelineFactory
             else if (stage is MongoSetDifferenceStage setDiff)
                 template.AddRange(RenderSetDifference(setDiff, renderer, placeholders).Select(StageSlot.Rendered));
             else if (stage is MongoVectorSearchStage vectorSearch)
-                template.Add(StageSlot.Deferred(CreateVectorSearchBuilder(vectorSearch.Search, renderer, placeholders)));
+                template.Add(StageSlot.Deferred(CreateVectorSearchBuilder(vectorSearch.Search, placeholders)));
             else if (stage is MongoUnwindStage { ClientFiltered: true })
                 continue;
             else if (stage is MongoUnwindStage { AtMostOneMatch: true } singleMatch)
@@ -294,12 +294,11 @@ internal sealed class MongoPipelineFactory
     /// </remarks>
     private static Func<MongoNativeBuildContext, BsonDocument> CreateVectorSearchBuilder(
         MongoVectorSearch search,
-        MongoQueryLanguageRenderer renderer,
         PlaceholderTable placeholders)
     {
         var preFilterTemplate = search.PreFilter is null
             ? null
-            : (BsonDocument)renderer.Render(search.PreFilter, placeholders);
+            : (BsonDocument)new MongoQueryLanguageRenderer { IsVectorSearchFilter = true }.Render(search.PreFilter, placeholders);
 
         return context =>
         {
@@ -525,7 +524,7 @@ internal sealed class MongoPipelineFactory
                     owner = owner[name].AsBsonDocument;
                 }
 
-                owner.Add(names[^1], RenderCompositeKeyPart(part.FieldRef, placeholders));
+                owner.Add(names[^1], TryRenderKeyObject(part) ?? RenderCompositeKeyPart(part.FieldRef, placeholders));
                 if (part.MarksMissing)
                 {
                     // `$type` answers "missing" only for MISSING (an explicit null is "null"); see MarksMissing.
@@ -541,7 +540,7 @@ internal sealed class MongoPipelineFactory
         {
             // A constant/parameter key part is $literal-wrapped: a "$"-prefixed string as _id (or an _id sub-field)
             // would otherwise be read as a field path and silently group by that field.
-            id = MongoAggregationExpressionRenderer.RenderBranch(grouping.Key[0].FieldRef, placeholders);
+            id = TryRenderKeyObject(grouping.Key[0]) ?? MongoAggregationExpressionRenderer.RenderBranch(grouping.Key[0].FieldRef, placeholders);
         }
 
         var group = new BsonDocument { { "_id", id } };
@@ -556,6 +555,13 @@ internal sealed class MongoPipelineFactory
 
         return new BsonDocument("$group", group);
     }
+
+    // A whole object in the key, by its mapped members, or null if it isn't there.
+    private static BsonDocument? TryRenderKeyObject(MongoGroupingKeyPart part)
+        => part.FieldRef is MongoElementRefExpression { OwnedValue: { } value, Path: var path }
+            ? MongoAggregationExpressionRenderer.TryRenderOwnedContents(value, path)
+              ?? throw new NativeTranslationNotSupportedException("The members of an object in the key can't be compared.")
+            : null;
 
     // A composite _id omits a sub-key whose value is missing, so later reads of "_id.<Name>" (HAVING, flatten $project, projection
     // ternaries) would see missing, not null: $eq: [missing, null] is false and a missing and a null part would form two groups
@@ -999,12 +1005,47 @@ internal sealed class MongoPipelineFactory
         {
             var element = doc.GetElement(i);
             var newValue = SubstituteValue(element.Value, parameterValues);
-            if (!ReferenceEquals(newValue, element.Value))
+            if (ReferenceEquals(newValue, element.Value))
+                continue;
+
+            if (MongoQueryLanguageRenderer.StrictOperator(element.Name) is { } strict && IsNullParameter(element.Value, parameterValues))
+            {
+                doc.RemoveAt(i--);
+                doc[strict] = newValue;
+            }
+            else
+            {
                 doc[i] = newValue;
+            }
         }
 
         return doc;
     }
+
+    /// <summary>Whether <paramref name="sentinel"/> stands for a parameter whose value is null in this execution.</summary>
+    /// <remarks>
+    /// The .NET value, and not what it is stored as. A range that is to match null has <see cref="BsonNull"/> as its ends
+    /// (<c>x.Sent == sent</c> over a <see cref="DateTimeOffset"/>), and a converter can store a value as null.
+    /// </remarks>
+    private bool IsNullParameter(BsonValue sentinel, IReadOnlyDictionary<string, object?> parameterValues)
+    {
+        if (!PlaceholderTable.TryGetPlaceholderIndex(sentinel, out var index))
+            return false;
+
+        var entry = _placeholders.Entries[index];
+        var value = parameterValues[entry.Name];
+        return (entry.ArrayElementIndex is { } elementIndex ? ElementOf(value, elementIndex, entry.Name, index) : value) is null;
+    }
+
+    private static object? ElementOf(object? value, int elementIndex, string name, int index)
+        => value switch
+        {
+            System.Collections.IList list => list[elementIndex],
+            System.Runtime.CompilerServices.ITuple tuple => tuple[elementIndex],
+            _ => throw new InvalidOperationException(
+                $"MongoPipelineFactory.Build: parameter '{name}' (placeholder index {index}) "
+                + $"was expected to be an array/list or tuple but was '{value?.GetType().Name ?? "null"}'.")
+        };
 
     private BsonValue SubstituteValue(
         BsonValue value,
@@ -1012,7 +1053,12 @@ internal sealed class MongoPipelineFactory
     {
         // Test for sentinel BEFORE recursing — a sentinel is a one-element BsonDocument.
         if (PlaceholderTable.TryGetPlaceholderIndex(value, out var index))
-            return SerializeParameter(index, parameterValues);
+        {
+            var parameterValue = SerializeParameter(index, parameterValues);
+            return _placeholders.Entries[index].ArrayEquality is { } comparison
+                ? MongoQueryLanguageRenderer.ArrayEqualityOperators(comparison, parameterValue)
+                : parameterValue;
+        }
 
         return value switch
         {
@@ -1105,16 +1151,7 @@ internal sealed class MongoPipelineFactory
         // or an element of a funcletized Tuple (MongoExpressionTranslator.TryDecomposeTupleOperand): the value is
         // the whole list/tuple, so extract the element per execution.
         if (arrayElementIndex is int elementIndex)
-        {
-            rawValue = rawValue switch
-            {
-                System.Collections.IList list => list[elementIndex],
-                System.Runtime.CompilerServices.ITuple tuple => tuple[elementIndex],
-                _ => throw new InvalidOperationException(
-                    $"MongoPipelineFactory.Build: parameter '{name}' (placeholder index {index}) "
-                    + $"was expected to be an array/list or tuple but was '{rawValue?.GetType().Name ?? "null"}'.")
-            };
-        }
+            rawValue = ElementOf(rawValue, elementIndex, name, index);
 
         // Parameterized string.Compare/CompareTo: the operators depend on whether the value is null.
         if (stringComparison is { } relation)

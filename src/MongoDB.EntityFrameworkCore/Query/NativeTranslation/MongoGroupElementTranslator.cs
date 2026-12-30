@@ -18,8 +18,10 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Linq.Expressions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Query;
+using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
 
 namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
@@ -204,7 +206,9 @@ internal sealed class MongoGroupElementTranslator
             MongoConvertExpression convert => PropagatesMissingAsNull(convert.Operand),
             MongoMathExpression math => IsNullPropagatingMathFunction(math.Function) && math.Operands.All(PropagatesMissingAsNull),
             MongoDatePartExpression datePart => PropagatesMissingAsNull(datePart.Operand),
-            MongoConstructedDateExpression constructed => constructed.Parts.All(PropagatesMissingAsNull),
+            // The check of a stored number fails for a missing one.
+            MongoConstructedDateExpression constructed
+                => constructed.Parts.All(part => PropagatesMissingAsNull(part) && !MongoConstructedDateExpression.IsStoredNumber(part)),
             MongoTimeZoneExpression timeZone => PropagatesMissingAsNull(timeZone.Operand),
             MongoCoalesceExpression coalesce => PropagatesMissingAsNull(coalesce.Left) && PropagatesMissingAsNull(coalesce.Right),
             MongoTrimExpression trim => PropagatesMissingAsNull(trim.Source) && (trim.Chars is null || PropagatesMissingAsNull(trim.Chars)),
@@ -281,6 +285,50 @@ internal sealed class MongoGroupElementTranslator
         return true;
     }
 
+    /// <summary>
+    /// A whole owned object or complex value of a grouped row (<c>x.Address</c>, <c>l.Size</c>), which only a group key may hold: it is grouped by its contents.
+    /// Not an owned type with a key of its own, which says which object it is.
+    /// </summary>
+    internal bool TryTranslateObject(Expression body, [NotNullWhen(true)] out MongoElementRefExpression? result)
+    {
+        result = null;
+        while (body is IncludeExpression include)
+            body = include.EntityExpression;
+
+        if (ElementEntityType is null && _joinScope is null || !body.TryGetMemberOrEFProperty(out _, out _))
+            return false;
+
+        // A member that is stored as a field says where the object is, and what its type is.
+        foreach (var member in body.Type.GetProperties().Where(p => p.CanRead && p.GetIndexParameters().Length == 0 && p.GetMethod is { IsStatic: false }))
+        {
+            if (!TryTranslateField(Expression.Property(body, member), out var field)
+                || field.ElementName.LastIndexOf('.') is not (> 0 and var end)
+                || field.Property.DeclaringType is not { } type
+                || type.ClrType != body.Type)
+                continue;
+
+            if (type is not IComplexType
+                && !(type is IEntityType entityType && entityType.IsOwned() && !entityType.IsDocumentRoot()
+                     && entityType.FindPrimaryKey()?.Properties.All(p => p.IsShadowProperty()) != false
+                     && !HoldsKeyOfItsOwn(entityType)))
+                return false;
+
+            var value = new MongoOwnedValue(type, IsCollection: false);
+            if (MongoAggregationExpressionRenderer.TryRenderOwnedContents(value, field.ElementName[..end]) is null)
+                return false;
+
+            result = new MongoElementRefExpression(field.ElementName[..end], body.Type, ownedValue: value);
+            return true;
+        }
+
+        return false;
+    }
+
+    // Whether an owned type, or one inside it, has another key than the one it gets from its owner.
+    private static bool HoldsKeyOfItsOwn(IEntityType entityType)
+        => entityType.FindPrimaryKey()?.Properties.All(p => p.IsOwnedTypeKey()) == false
+           || entityType.GetNavigations().Any(n => n.IsEmbedded() && HoldsKeyOfItsOwn(n.TargetEntityType));
+
     /// <summary>A <c>TimeOfDay</c> of a grouped row, which only a group key may hold (<see cref="MongoDatePartExpression.IsTimeOfDay"/>).</summary>
     internal bool TryTranslateTimeOfDay(Expression body, [NotNullWhen(true)] out MongoExpression? result)
     {
@@ -317,6 +365,8 @@ internal sealed class MongoGroupElementTranslator
 
         if (_joinScope == null)
         {
+            // `g.Sum(r => r.Items.Count(x => x.Price > r.Rank))`: the accumulators and the key are computed for each document, so the row is its root.
+            _rootTranslator.RowParam = ElementEntityType is null ? null : FindRowParameter(body);
             return (valueMode
                        ? _rootTranslator.TryTranslateValue(body, out result)
                        : _rootTranslator.TryTranslate(body, out result))
@@ -343,18 +393,22 @@ internal sealed class MongoGroupElementTranslator
                && (valueMode ? row.TryTranslateValue(out result) : row.Translator.TryTranslate(row.Body, out result));
     }
 
+    // On EF8 and EF9 a query parameter is a ParameterExpression too.
+    private static ParameterExpression? FindRowParameter(Expression body)
+        => FreeParameters.Of(body).Where(p => !NativeQueryParameter.TryGetQueryParameterName(p, out _)).ToList() is [var row] ? row : null;
+
     private bool TryTranslateOverReferencedCollections(Expression body, bool valueMode, [NotNullWhen(true)] out MongoExpression? result)
     {
         result = null;
         return _referencedRows is { Select.PendingGroupLookups: { } lookups }
-               && FreeParameters.Of(body).Where(p => !NativeQueryParameter.TryGetQueryParameterName(p, out _)).ToList() is [var element]
+               && FindRowParameter(body) is { } element
                && element.Type == RootClrType
                && NativeReferencedCollectionBinder.TryTranslateGrouped(_referencedRows, element, body, valueMode, lookups, out result);
     }
 
     /// <summary>The documents of a grouped row of a join or a <c>SelectMany</c>, for <see cref="TryRewriteRow"/>.</summary>
     internal MongoExpressionTranslator.JoinedScope[]? TryGetRowScopes()
-        => _joinedRows is null ? null : NativeJoinScopeTranslator.TryGetJoinedScopes(_joinedRows);
+        => _joinedRows is null ? null : NativeJoinScopeTranslator.TryGetGroupedRowScopes(_joinedRows);
 
     private bool ReadsUnwoundRows => _joinedRows is { Select.UnwindSources.Count: > 0 };
 
