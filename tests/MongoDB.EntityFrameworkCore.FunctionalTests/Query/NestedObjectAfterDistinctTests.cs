@@ -194,7 +194,30 @@ public class NestedObjectAfterDistinctTests(TemporaryDatabaseFixture database) :
         ["Value_named_as_owned_null"] = q => q.Select(d => new { A = d.Number, Address = d.Rank }).Distinct().Where(r => r.Address == null),
         ["Value_named_as_owned_not_null"] = q => q.Select(d => new { A = d.Number, Address = d.Rank }).Distinct().Where(r => r.Address != null),
         ["Value_named_as_owned_order"] = q => q.Select(d => new { A = d.Number, Address = d.Rank }).Distinct().OrderByDescending(r => r.Address).Take(1),
-        ["Cond_number_distinct"] = q => q.GroupBy(d => d.Id).Select(g => new { K = g.Count() > 1 ? g.Key : 0 }).Distinct()
+        ["Cond_number_distinct"] = q => q.GroupBy(d => d.Id).Select(g => new { K = g.Count() > 1 ? g.Key : 0 }).Distinct(),
+        // A member with the name that the provider gives to a row that is a single value.
+        ["Alias_key_where"] = q => q.GroupBy(d => new { n = d.Id, _v = new { n = d.Number } }).Select(g => g.Key).Where(k => k._v.n == 1),
+        ["Alias_key_where_both"] = q => q.GroupBy(d => new { n = d.Id, _v = new { n = d.Number } }).Select(g => g.Key).Where(k => k.n == 2 && k._v.n == 1),
+        ["Alias_key_where_outer"] = q => q.GroupBy(d => new { n = d.Id, _v = new { n = d.Number } }).Select(g => g.Key).Where(k => k.n == 1),
+        ["Alias_key_count"] = q => new object?[] { q.GroupBy(d => new { n = d.Id, _v = new { n = d.Number } }).Select(g => g.Key).Count(k => k._v.n == 1) },
+        ["Alias_key_any"] = q => new object?[] { q.GroupBy(d => new { n = d.Id, _v = new { n = d.Number } }).Select(g => g.Key).Any(k => k._v.n == 3) },
+        ["Alias_key_order"] = q => q.GroupBy(d => new { n = d.Id, _v = new { n = d.Number } }).Select(g => g.Key).OrderBy(k => k._v.n).ThenByDescending(k => k.n).Take(1),
+        ["Alias_key_max"] = q => new object?[] { q.GroupBy(d => new { n = d.Id, _v = new { n = d.Number } }).Select(g => g.Key).Max(k => k._v.n) },
+        ["Alias_key_group"] = q => q.GroupBy(d => new { n = d.Id, _v = new { n = d.Number } }).Select(g => g.Key).GroupBy(k => k._v.n).Select(g => new { g.Key, X = g.Count() }),
+        ["Alias_key_select"] = q => q.GroupBy(d => new { n = d.Id, _v = new { n = d.Number } }).Select(g => g.Key).Where(k => k.n > 1).Select(k => new { k._v.n }),
+        ["Alias_key_union"] = q => q.GroupBy(d => new { n = d.Id, _v = new { n = d.Number } }).Select(g => g.Key).Union(q.GroupBy(d => new { n = d.Id, _v = new { n = d.Number } }).Select(g => g.Key)).Where(k => k._v.n == 1),
+        ["Alias_key_concat"] = q => q.GroupBy(d => new { n = d.Id, _v = new { n = d.Number } }).Select(g => g.Key).Concat(q.GroupBy(d => new { n = d.Id, _v = new { n = d.Number } }).Select(g => g.Key)).Where(k => k._v.n == 1),
+        ["Alias_flat_key_where"] = q => q.GroupBy(d => new { n = d.Id, _v = d.Number }).Select(g => g.Key).Where(k => k._v == 1),
+        ["Alias_flat_key_order"] = q => q.GroupBy(d => new { n = d.Id, _v = d.Number }).Select(g => g.Key).OrderByDescending(k => k._v).ThenBy(k => k.n).Take(1),
+        ["Alias_flat_key_max"] = q => new object?[] { q.GroupBy(d => new { n = d.Id, _v = d.Number }).Select(g => g.Key).Max(k => k._v) },
+        ["Alias_only_key_where"] = q => q.GroupBy(d => new { _v = d.Number }).Select(g => g.Key).Where(k => k._v == 1),
+        ["Alias_only_key_max"] = q => new object?[] { q.GroupBy(d => new { _v = d.Number }).Select(g => g.Key).Max(k => k._v) },
+        ["Alias_twice_where"] = q => q.GroupBy(d => new { n = d.Id, _v = new { n = d.Number, _v = new { n = d.Number + 5 } } }).Select(g => g.Key).Where(k => k._v._v.n == 6),
+        ["Alias_distinct_where"] = q => q.Select(d => new { n = d.Id, _v = new { n = d.Number } }).Distinct().Where(r => r._v.n == 1),
+        ["Alias_wrapped_key_where"] = q => q.GroupBy(d => new { n = d.Id, m = d.Number }).Select(g => new { _v = g.Key }).Where(r => r._v.m == 1),
+        ["Alias_wrapped_key_order"] = q => q.GroupBy(d => new { n = d.Id, m = d.Number }).Select(g => new { _v = g.Key }).OrderByDescending(r => r._v.n).Take(1),
+        ["Alias_wrapped_value_where"] = q => q.GroupBy(d => d.Number).Select(g => new { _v = g.Key }).Where(r => r._v == 1),
+        ["Alias_wrapped_value_max"] = q => new object?[] { q.GroupBy(d => d.Number).Select(g => new { _v = g.Key }).Max(r => r._v) }
     };
 
     // A Distinct over an object that the shaper makes (#474), and a third step after a GroupBy (#280, #469).
