@@ -119,8 +119,12 @@ Weapons.
 #if EF9 || (EF10 || EF11)
     public override async Task ToString_enum_contains(bool async)
     {
-        // Fails: ToString() of an enum is refused: the stored value is the number, not the name #280
-        await SpecFails.TranslationFailedAsync(() => base.ToString_enum_contains(async));
+        await base.ToString_enum_contains(async);
+
+        AssertMql(
+            """
+Missions.{ "$match" : { "Difficulty" : { "$regularExpression" : { "pattern" : "Med", "options" : "s" } } } }, { "$project" : { "CodeName" : "$CodeName", "_id" : 0 } }
+""");
     }
 #endif
 

@@ -259,6 +259,19 @@ internal sealed partial class MongoExpressionTranslator
 
     // The receiver or term of a string test. A receiver is never a bare field or element ref (those resolve earlier), so the regex it feeds
     // always renders via $expr/$regexMatch (see MongoQueryLanguageRenderer.IsQueryDialectRegex).
+    private bool TryGetStoredEnumText(Expression node, [NotNullWhen(true)] out Expression? storedEnum)
+    {
+        storedEnum = node is MethodCallExpression { Method.Name: nameof(ToString), Object: { } receiver, Arguments.Count: 0 } ? receiver : null;
+        return storedEnum is not null
+               && TryResolveMember(storedEnum, out var property, out _, out _)
+               && StoredOrdering.IsEnumStoredAsToString(property)
+               && StoredOrdering.IsStoredAsToString(property, storedEnum);
+    }
+
+    private static bool IsStoredEnumText(MongoExpression node)
+        => (node as MongoFieldExpression)?.Property is { } property && StoredOrdering.IsEnumStoredAsToString(property)
+           || (node as MongoOuterFieldExpression)?.Property is { } outerProperty && StoredOrdering.IsEnumStoredAsToString(outerProperty);
+
     private MongoExpression? TryTranslateComputedString(Expression receiver)
         => TryTranslateValue(receiver, out var computed)
            && computed.Type == typeof(string)
@@ -711,9 +724,12 @@ internal sealed partial class MongoExpressionTranslator
                 or MongoDatePartExpression or MongoDateTimeOffsetLocalExpression or MongoDateAddExpression or MongoTimeZoneExpression
                 or MongoConstructedDateExpression
                 or MongoClockOffsetExpression or MongoConcatExpression or MongoStringIndexOfExpression or MongoStringLengthExpression
-                or MongoTrimExpression or MongoSubstringExpression or MongoReplaceExpression or MongoStringCompareExpression
-                or MongoStringFirstOrLastExpression or MongoRegexExpression or MongoMappedArrayReduceExpression
+                or MongoTrimExpression or MongoSubstringExpression or MongoReplaceExpression
+                or MongoStringFirstOrLastExpression or MongoMappedArrayReduceExpression
                 => expr.Children.All(AllFieldsDefaultSerialized),
+            MongoRegexExpression regex => (IsStoredEnumText(regex.Field) || AllFieldsDefaultSerialized(regex.Field)) && AllFieldsDefaultSerialized(regex.Term),
+            // A number. Whether its operands are stored alike was checked where it was built.
+            MongoStringCompareExpression => true,
             // The predicate of a filter compares its fields with values serialized as they are.
             MongoArrayExpression array => (array.Element.IsStoredDocument || array.Element.IsDefaultSerialized)
                 && (array.Source is null || array.Operation == MongoArrayOperation.Map || AllFieldsDefaultSerialized(array.Source))
@@ -721,6 +737,7 @@ internal sealed partial class MongoExpressionTranslator
             MongoArrayItemExpression item => item.Value.IsDefaultSerialized,
             MongoArrayAggregateExpression aggregate => !aggregate.ReturnsElement || aggregate.Array.Element.IsDefaultSerialized,
             MongoCurrentElementExpression current => current.Element.IsDefaultSerialized,
+            MongoInstantExpression instant => AllFieldsDefaultSerialized(instant.Operand),
             MongoConstantExpression or MongoParameterExpression or MongoClockExpression or MongoElementRefExpression => true,
             // A bool or a count, however the fields it is about are stored. What it compares them with is serialized as they are, and
             // anything computed from them was checked when the node was built.
@@ -1140,7 +1157,9 @@ internal sealed partial class MongoExpressionTranslator
                 // A NullSafe field is a complex element scope, which always renders in the aggregation dialect, where `$in` of a
                 // null item is exactly `list.Contains(null)`; the query dialect's `{ field: null }` is not (it matches a missing field).
                 var arrayFieldExpr = ScopeField(arrayProperty, arrayFieldPath);
-                var itemNode = TranslateArrayContainsItem(Unwrap(containsItem), arrayProperty, allowNull: arrayFieldExpr.NullSafe || IsVectorSearchFilter);
+                var isInstant = arrayProperty.ClrType.TryGetEnumerableElementType()!.UnwrapNullableType() == typeof(DateTimeOffset);
+                var itemNode = isInstant && !IsVectorSearchFilter ? null
+                    : TranslateArrayContainsItem(Unwrap(containsItem), arrayProperty, allowNull: arrayFieldExpr.NullSafe || IsVectorSearchFilter);
                 if (itemNode is null)
                     return TranslateArrayContains(call); // a null item; or e.g. a value-converted array, or a type mismatch — decline.
 
@@ -1274,15 +1293,17 @@ internal sealed partial class MongoExpressionTranslator
                 IProperty? property = null;
                 var receiverIsOuter = false;
 
-                if (TryResolveMember(Unwrap(receiver), out var receiverProperty, out var fieldPath, out receiverIsOuter))
+                // `x.Level.ToString().Contains("Med")`, where the enum is stored as that text. The term is text too, so it isn't serialized as the enum.
+                var isStoredEnumText = TryGetStoredEnumText(Unwrap(receiver), out var storedEnum);
+                if (TryResolveMember(isStoredEnumText ? storedEnum! : Unwrap(receiver), out var receiverProperty, out var fieldPath, out receiverIsOuter))
                 {
-                    if (!IsRegexSearchableString(receiverProperty))
+                    if (!isStoredEnumText && !IsRegexSearchableString(receiverProperty))
                         return null;
 
                     // In an element scope (innerPrefix null) an outer receiver is read from the document root
                     // (`prefixes.Any(p => x.Name.StartsWith(p))`), so it renders only via $expr. The SelectMany/join two-scope
                     // translators (non-null innerPrefix) resolve it to the correct root path as an ordinary field.
-                    property = receiverProperty;
+                    property = isStoredEnumText ? null : receiverProperty;
                     fieldNode = receiverIsOuter && _innerPrefix is null
                         ? OuterField(receiverProperty, fieldPath!, receiver)
                         : ScopeField(receiverProperty, fieldPath!);
@@ -2114,7 +2135,7 @@ internal sealed partial class MongoExpressionTranslator
             || !IsSimpleValue(value)
             || !TryResolveMember(Unwrap(receiver), out var property, out var path, out var isOuter)
             || isOuter
-            || !StoredOrdering.IsStoredAsToString(property))
+            || !StoredOrdering.IsStoredAsToString(property, receiver))
         {
             return null;
         }

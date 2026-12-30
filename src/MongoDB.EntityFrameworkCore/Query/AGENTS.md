@@ -643,6 +643,9 @@ Scope, joins, grouping:
     unconfirmed, because the driver makes the pipeline from the query as written.
 - **A `Distinct` over the root of a join or a chain compares the root alone**: it `$unset`s the documents of every join before it (`MongoDistinctOp.ExcludeFields`),
   and runs after all of them, also when no operator read them. A join that can drop rows is refused after it.
+- **A terminal `Contains` over one value is a filter on the rows as they are at that point** (`TryBindContains`): behind every `$lookup`, also one that only
+  the value itself needs (`Select(c => c.Orders.Count).Contains(1)`, where `Joins` is empty), and behind deferred paging. Ahead of the `$lookup` it doesn't
+  fail, it gives a wrong answer.
 - **`OfType` is a filter on the rows as they are at that point**: after paging that was deferred past a join it goes behind that paging
   (`AddPredicateAfterDeferredPaging`), and a join after it is placed after both (`MoveDeferredPagingAheadOfNextJoin`). On a joined entity it is refused, under
   `Native` too: what follows would read the row's own document, natively and through the driver.
@@ -748,6 +751,11 @@ Rendering (null/missing/dialect semantics):
     require `AllFieldsDefaultSerialized`, and `IsRegexSearchableString` (Contains/StartsWith/EndsWith/Like/case-folded
     equality) declines any converter. Reading the property and equality stay exact. Not covered: properties of EF complex types
     (`FindMappedProperties` only sees entity types; the ordering checks share the gap).
+    Two exceptions, where the stored form is the text or sorts as it does (#280):
+    - `x.Level.ToString().Contains("Med")`, also `StartsWith` and `EndsWith`, where EF's own converter stores the enum as text (`IsEnumStoredAsToString`).
+      The term isn't serialized as the enum. A cast below `ToString()` (`((int)x.Level).ToString()`) gives other text, so it must not be stripped.
+    - `CompareTo` and `string.Compare` of a `string` stored as an `ObjectId` (`IsStoredAsObjectIdText`) with a value, which is serialized as the property, or with
+      another such property. The filter has a query-operator form, which paging by key needs for the index.
   - **A conditional test that yields the stored value of a converted bool is refused** (EF-466), such as `(x.NFlag ?? false) ? a : b`
     (`RenderBoolean`, `CanRender`): `$cond` tests by truthiness. A bare converted bool is compared instead (see "Non-default-serialized bools" below). The bridge refuses a
     conditional whose test reads a non-preserving property.
@@ -823,6 +831,10 @@ Rendering (null/missing/dialect semantics):
   - It is evaluated once per execution, and only if the parameter checks around it allow that (`o != null && x.Rank > 0 && x.Name == o.Name`, `ConditionsIn`).
   - These stay in the query: what EF's evaluatable-expression filter keeps (the clock, random values, `EF.Functions`), `EF.*`, the driver's own methods
     (`Mql`, `DateTime.Truncate`), and conversions to `object` or `Enum`, or of an enum operand, because translators look at the type below them.
+  - It runs again after navigation expansion, for an object of the client that a `Select` put in the row (`Select(x => new { f = filter, x.Id }).Where(p => p.f.City == "q")`): only
+    then is `p.f.City` read from the parameter. Only for what is computed from such a member (`onlyMembersOfValues`), and not of an entity or an owned type with a key of
+    its own, which are refused (#280), whatever the variable is declared as. EF Core would take `p.f == null ? null : p.f.City` for `p.f.City`, which throws for a null
+    object, so `CapturedObjectNullCheck` hides that check from it.
 - **A user-defined cast of a converted property to the type it is stored as reads the stored value** (`(string)x.Code == "a"`,
   `CastToStoredTypeSerializer`), as in EF's relational providers; the value goes through the converter's provider-type serializer. It is taken on
   trust that the operator agrees with the converter, so a framework conversion (`x.Quantity == 5m`, int to decimal) must not take this path.
@@ -1049,7 +1061,11 @@ Shapers and projections:
   member, two branches of a conditional read the last value bound. The reader is strict (`refusesUnresolvedLeaves`), so a value it can't find in a document
   goes to the driver (`Native`) or is refused (`NativeOnly`). A count of a list inside a bare computed value is computed by the server, so only if the query
   runs natively (`allowSizes`).
-  A member of a row that a constructor makes (`Select(o => new Row(o.Name)).Distinct()`) isn't known to be the argument, whatever its name, so an operator
+  By convention, a member that matches a constructor parameter by name holds its argument: `ConstructedRowMembers` gives the `new Row(o.Name)` its members before
+  navigation expansion, and it is then translated as an anonymous type is. Only for a type that a set operation takes, or of which an operator reads a member,
+  and whose every constructor in the query matches. Rows that are taken whole (`OrderBy(r => r)`, `r == other`, `GroupBy(x => x.R)`, `g.Max()`) aren't marked, because the type decides how they
+  compare, nor are those before a `Select` after a set operation, which only the driver translates.
+  A member of any other row that a constructor makes (`Select(o => new Row(o.Name)).Distinct()`) isn't known to be the argument, whatever its name, so an operator
   that reads one is refused (`MongoGrouping.HasConstructedRows`, #400), as it is over a join. A tuple or an anonymous type is known to hold its values.
   A `Distinct` that a later `Distinct`, `Max` or `Min` makes redundant is left out before navigation expansion (`RedundantDistinctRemover`), with only `Select` and
   `Where` in between, unless one of their lambdas can tell equal rows apart (a `decimal` or `double` as text, a member of a `DateTimeOffset`). Only where the
@@ -1241,6 +1257,9 @@ Shapers and projections:
     list still has the defect.
   - **Values are serialized by the array's ITEM serializer** (`TranslateElementValue`), and relational operators, `Max` and `Min` need
     `IsServerOrdered`: a `Guid`, `TimeSpan` or `DateTimeOffset` does not sort as in .NET.
+  - **A `DateTimeOffset` in an array is compared by its instant** (`MongoInstantExpression`, #324), like a property. The range over the elements goes in an `$elemMatch`
+    of its own (`NarrowByInstantRange`), because only that can use an index; it always matches at least what the exact test does, so both can be negated.
+    Sorting, `Max` and `Min` stay by the stored value, wrong only within a millisecond: an exact order can't use an index (the owner's decision, in `BREAKING-CHANGES.md`).
   - **Owned types are value objects wherever they can be, like complex types** (owner's rule, #407): `Distinct` and the set operators compare contents, also
     where LINQ to objects compares instances or a relational provider includes the key. A synthesized key never counts; a key property the user declared
     does, unless it isn't stored (an `int` that takes the place of the position, `IsOwnedTypeKey`). Never compare the stored documents: an unmapped element, their order, or missing instead

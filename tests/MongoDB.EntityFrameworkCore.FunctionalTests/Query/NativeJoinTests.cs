@@ -948,6 +948,9 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     [InlineData("ConstructorComputed")]
     [InlineData("ConstructorOverLeftJoin")]
     [InlineData("ConstructorConverted")]
+    [InlineData("ConstructorThenWhere")]
+    [InlineData("ConstructorThenOrderBy")]
+    [InlineData("ConstructorUnion")]
     public void Operators_after_a_projected_Distinct_over_a_join_match_objects(string shape)
     {
         var seed = shape == "ChainedReferenceNavigations" ? SeedOwnersOrdersAndLines() : SeedOwnersWithRepeatedAndUnmatchedOrders();
@@ -962,11 +965,8 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         Assert.Equal(expected, actual);
     }
 
-    // A member of the constructed object can't be traced back to an argument, and an entity can lose its owned data in a Distinct.
+    // An entity can lose its owned data in a Distinct.
     [Theory]
-    [InlineData("ConstructorThenWhere")]
-    [InlineData("ConstructorThenOrderBy")]
-    [InlineData("ConstructorUnion")]
     [InlineData("ConstructorOverEntity")]
     public void Constructor_and_Distinct_over_a_join_that_are_refused(string shape)
     {
