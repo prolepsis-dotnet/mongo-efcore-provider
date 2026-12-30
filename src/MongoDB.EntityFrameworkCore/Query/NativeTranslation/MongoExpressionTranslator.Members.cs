@@ -678,6 +678,12 @@ internal sealed partial class MongoExpressionTranslator
 
         hopNames.Reverse();
 
+        // `new { Address = new { City = x.Name } }`: an object that the rows of a Distinct were made with isn't the entity's of that name (#530).
+        if (!isOuter && DistinctAliasScope?.Key.Any(
+                part => part.Name == hopNames[0]
+                        && part.FieldRef is MongoDocumentConstructionExpression or MongoElementRefExpression { OwnedValue: null, ComplexValue: null }) == true)
+            return false;
+
         if (derivedType is not null && MayReadSiblingElement(derivedType, hopNames[0]))
             return false;
 
