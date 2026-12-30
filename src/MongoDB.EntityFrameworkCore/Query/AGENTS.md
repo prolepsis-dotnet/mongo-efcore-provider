@@ -646,8 +646,17 @@ Scope, joins, grouping:
 - **A terminal `Contains` over one value is a filter on the rows as they are at that point** (`TryBindContains`): behind every `$lookup`, also one that only
   the value itself needs (`Select(c => c.Orders.Count).Contains(1)`, where `Joins` is empty), and behind deferred paging. Ahead of the `$lookup` it doesn't
   fail, it gives a wrong answer.
-  - Over a value computed from a list navigation it is `Any(x => x == value)` instead (`ContainsOverListValueRewriter`, before navigation expansion, which
-    puts a `Select` into a condition but not into a `Contains`). For such values `Any` translates all that `Contains` does, and more.
+  - Over a value computed from a list navigation, or a `DateTimeOffset` that `??` or `?:` chooses, it is a `Where` and `Any` instead
+    (`ContainsOverComputedValueRewriter`, before navigation expansion, which puts a `Select` into a condition but not into a `Contains`). The rewriter also
+    reads members of tuples, records and other objects from the arguments of their constructors.
+  - The condition must not fail or answer where the `Contains` wouldn't: the server can evaluate it for a row that an earlier filter leaves out, so a
+    division needs a divisor that can't be zero (`DivisionGuard`). It goes ahead of a filter by a reference, because a list can't be looked up after that.
+    Then no filter that moves with it may fail either. A quotient that is a `decimal` or `float` is left out: the server computes other digits.
+    Compare expressions with `AreSame`, because EF's comparer takes two parameters with one name for the same one.
+  - Where the driver could translate the query before (a constructor's member, a division), the default mode compiles the rewritten query as `NativeOnly` first,
+    and the original one if that is refused (`MongoQueryCompilationContext.TryNativeFirst`). Remove that with the fallback.
+  - `Min`, `Max`, `First` and `Single` of a list's `DateTimeOffset` are left out (`IsStoredDate`): a condition on them isn't translated either, and the driver LINQ
+    fallback would answer it wrongly. Once one is translated, it can be allowed there.
 - **`OfType` is a filter on the rows as they are at that point**: after paging that was deferred past a join it goes behind that paging
   (`AddPredicateAfterDeferredPaging`), and a join after it is placed after both (`MoveDeferredPagingAheadOfNextJoin`). On a joined entity it is refused, under
   `Native` too: what follows would read the row's own document, natively and through the driver.
