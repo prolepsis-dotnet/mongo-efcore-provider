@@ -238,6 +238,19 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
                || operand.SetOperations.Any(link => link.OperandsProjected && CanGiveNull(link.OperandSelect));
     }
 
+    /// <summary>
+    /// Whether <paramref name="select"/> is a set operation over projections and one of its operands converts the whole number under <paramref name="alias"/>
+    /// to its own type. Every operand then gives a number of that type, or a null, however the first one stores it.
+    /// </summary>
+    public static bool AnOperandConvertsNumber(MongoSelectDefinition select, string alias)
+    {
+        return select is { SetOperation.OperandsProjected: true, GroupsSetOperation: false } && Converts(select);
+
+        bool Converts(MongoSelectDefinition operand)
+            => ProjectionOf(operand, alias).Expression is MongoConvertExpression { ReadsOperandsAlike: true }
+               || operand.SetOperations.Any(link => link.OperandsProjected && Converts(link.OperandSelect));
+    }
+
     /// <summary>Whether every operand stores the value under <paramref name="alias"/> in its type's default form.</summary>
     public bool HasDefaultStorage(string alias)
         => Operands.All(operand => ProjectionOf(operand, alias).Expression is { } expression
