@@ -572,7 +572,7 @@ internal sealed class MongoSelectDefinition
     }
 
     /// <summary>
-    /// The staged output under <paramref name="alias"/> with <see cref="MongoProjection.ThrowsOnNull"/> set, in
+    /// The staged output under <paramref name="alias"/> with <see cref="MongoProjection.ThrowsOnNull"/> or <see cref="MongoProjection.ReadsValueOfNullable"/> set, in
     /// <see cref="Projection"/> or a projected set-op operand: combined rows are all read through this select's shaper,
     /// so an operand's null-propagated leaf must throw on null there too. The read side's only source for the flag.
     /// <paramref name="owner"/> is the select that stages it.
@@ -581,7 +581,7 @@ internal sealed class MongoSelectDefinition
     {
         foreach (var projection in _projections)
         {
-            if (projection.ThrowsOnNull && projection.Alias == alias)
+            if ((projection.ThrowsOnNull || projection.ReadsValueOfNullable) && projection.Alias == alias)
             {
                 owner = this;
                 return projection;

@@ -364,7 +364,10 @@ internal static partial class NativeGroupByBinder
     // and so is `g.Key.Value.Year`: the translator knows a member of a date by its receiver.
     private sealed class GroupNullableValueRewriter : ExpressionVisitor
     {
-        internal static readonly GroupNullableValueRewriter Instance = new();
+        private static readonly GroupNullableValueRewriter Instance = new();
+
+        internal static Expression Rewrite(Expression node)
+            => Instance.Visit(node);
 
         protected override Expression VisitMember(MemberExpression node)
             => IsNullableValue(node) ? Expression.Convert(Visit(node.Expression!), node.Type)
@@ -373,6 +376,36 @@ internal static partial class NativeGroupByBinder
 
         private static bool IsNullableValue(MemberExpression node)
             => node is { Member.Name: nameof(Nullable<int>.Value), Expression: { } nullable } && Nullable.GetUnderlyingType(nullable.Type) is not null;
+
+        protected override Expression VisitLambda<T>(Expression<T> node)
+            => node;
+    }
+
+    /// <summary>
+    /// Whether a member of the result is a value that is made from the value of a nullable key or aggregate (<c>(int)g.Key + 1</c>), and so can only be null for a
+    /// group where that throws.
+    /// </summary>
+    private static bool ReadsValueOfNullable(Expression member)
+        => IsNonNullableValueType(NativeSlotPopulator.UnwrapBoxingToObjectType(member)) && NullableCastFinder.Finds(GroupNullableValueRewriter.Rewrite(member));
+
+    private sealed class NullableCastFinder : ExpressionVisitor
+    {
+        private bool _found;
+
+        internal static bool Finds(Expression node)
+        {
+            var finder = new NullableCastFinder();
+            finder.Visit(node);
+            return finder._found;
+        }
+
+        protected override Expression VisitUnary(UnaryExpression node)
+        {
+            _found |= node.NodeType is ExpressionType.Convert or ExpressionType.ConvertChecked
+                      && Nullable.GetUnderlyingType(node.Operand.Type) is not null
+                      && IsNonNullableValueType(node.Type);
+            return base.VisitUnary(node);
+        }
 
         protected override Expression VisitLambda<T>(Expression<T> node)
             => node;
@@ -391,17 +424,11 @@ internal static partial class NativeGroupByBinder
         private GroupElementList? _elements;
         // The reads that have to throw for a group, where the value of the result is read.
         private readonly HashSet<Expression> _throwingReads = new(ReferenceEqualityComparer.Instance);
-        // The nullable reads that are cast to a value.
-        private readonly HashSet<Expression> _castReads = new(ReferenceEqualityComparer.Instance);
-
-        /// <summary>Whether the value is null for a group where a cast of a key or an aggregate throws. Where it isn't, because an operator makes a value of the null, the cast is not seen.</summary>
-        internal bool IsNullWhereACastThrows { get; private set; }
 
         /// <summary><see langword="false"/> if something else reads the group, or an aggregate that has to throw for a group is only compared or sorted by.</summary>
         internal bool TryRewrite(Expression body, [NotNullWhen(true)] out Expression? result)
         {
-            result = Visit(GroupNullableValueRewriter.Instance.Visit(body));
-            IsNullWhereACastThrows = _castReads.Count > 0 && !SwallowsNullFinder.Finds(result, _castReads);
+            result = Visit(GroupNullableValueRewriter.Rewrite(body));
             if (!_failed && !result.ReferencesParameter(_scope.GroupingParameter) && !SwallowsNullFinder.Finds(result, _throwingReads))
             {
                 _elements?.Complete(accumulators);
@@ -439,9 +466,6 @@ internal static partial class NativeGroupByBinder
             var operand = Visit(node.Operand);
             if (node.NodeType == ExpressionType.Convert && Nullable.GetUnderlyingType(node.Type) == node.Operand.Type)
                 _throwingReads.Remove(operand);
-            else if (node.NodeType is ExpressionType.Convert or ExpressionType.ConvertChecked && Nullable.GetUnderlyingType(node.Operand.Type) == node.Type
-                     && operand is MongoGroupValueExpression)
-                _castReads.Add(operand);
 
             return node.Update(operand);
         }
@@ -1245,7 +1269,7 @@ internal static partial class NativeGroupByBinder
     /// <summary>Translates a member of the result that computes with keys and aggregates (<c>g.Sum(..) / g.Count()</c>, <c>g.Key + "!"</c>).</summary>
     private static bool TryTranslateGroupComputation(
         MongoQueryExpression mongoQ, Expression value, GroupBindingScope scope, List<MongoGroupAccumulator> accumulators,
-        Func<string> nextOutputField, bool isResultMember, [NotNullWhen(true)] out MongoExpression? result, out bool throwsOnNull)
+        Func<string> nextOutputField, [NotNullWhen(true)] out MongoExpression? result, out bool throwsOnNull)
     {
         result = null;
         throwsOnNull = false;
@@ -1276,8 +1300,6 @@ internal static partial class NativeGroupByBinder
         // Only the value itself is read strictly: a string, say, would be built from the null.
         if (rewriter.HasThrowingReads && !throwsOnNull)
             return false;
-
-        throwsOnNull |= isResultMember && rewriter.IsNullWhereACastThrows && IsNonNullableValueType(type);
 
         accumulators.AddRange(added);
         result = translated;
