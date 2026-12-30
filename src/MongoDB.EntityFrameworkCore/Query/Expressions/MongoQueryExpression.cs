@@ -92,7 +92,7 @@ internal sealed partial class MongoQueryExpression : Expression
     public int AddToProjection(Expression expression, string? alias = null, bool reuseUnderOtherAlias = true)
     {
         var existingIndex = _projection.FindIndex(pe => pe.Expression.Equals(expression)
-                                                       && (reuseUnderOtherAlias || string.Equals(pe.Alias, alias, StringComparison.OrdinalIgnoreCase)));
+                                                       && (reuseUnderOtherAlias || string.Equals(pe.Alias, alias, StringComparison.Ordinal)));
         if (existingIndex != -1)
         {
             return existingIndex;
@@ -100,9 +100,10 @@ internal sealed partial class MongoQueryExpression : Expression
 
         var baseAlias = alias ?? (expression as IAccessExpression)?.Name;
 
+        // The names of elements are case-sensitive: `new { a = g.Key, A = g.Count() }` is read from `a` and `A`, as the $project writes them.
         var currentAlias = baseAlias;
         var counter = 0;
-        while (_projection.Any(pe => string.Equals(pe.Alias, currentAlias, StringComparison.OrdinalIgnoreCase)))
+        while (_projection.Any(pe => string.Equals(pe.Alias, currentAlias, StringComparison.Ordinal)))
         {
             currentAlias = $"{baseAlias}{counter++}";
         }
