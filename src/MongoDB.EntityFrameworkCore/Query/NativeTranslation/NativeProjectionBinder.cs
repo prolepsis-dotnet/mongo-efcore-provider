@@ -1636,7 +1636,7 @@ internal static class NativeProjectionBinder
             // A ternary over constructions its type's class map reads differently (HasMisreadDocumentConstructionBranch).
             && !IsMisreadWholeValueLeaf(value)
             && (value is MongoSizeExpression or MongoFilteredSizeExpression or MongoArrayReduceExpression or MongoMappedArrayReduceExpression
-                    or MongoConvertExpression
+                    or MongoConvertExpression or MongoValueTextExpression
                     or MongoConditionalExpression or MongoDatePartExpression or MongoDateTimeOffsetLocalExpression
                     or MongoElementRefExpression or MongoDateAddExpression or MongoCoalesceExpression or MongoClockExpression
                     or MongoTimeZoneExpression
@@ -2505,7 +2505,7 @@ internal static class NativeProjectionBinder
 
             // Gate 1b: arithmetic/cast/concat; the subtree check matters (`b.Posts.Count * 2` has an arithmetic top node and the rewrite doesn't reach a nested count).
             case MongoConvertExpression
-                or MongoConcatExpression
+                or MongoConcatExpression or MongoValueTextExpression
                 or MongoBinaryExpression
                 {
                     Operator: MongoBinaryOperator.Add or MongoBinaryOperator.Subtract
@@ -2649,7 +2649,8 @@ internal static class NativeProjectionBinder
         {
             MongoBinaryExpression or MongoUnaryExpression or MongoConvertExpression or MongoConditionalExpression or MongoCoalesceExpression
                 or MongoMathExpression or MongoDatePartExpression or MongoTimeZoneExpression or MongoDateTimeOffsetLocalExpression
-                or MongoConcatExpression or MongoTrimExpression or MongoSubstringExpression or MongoReplaceExpression or MongoStringCompareExpression
+                or MongoConcatExpression or MongoValueTextExpression or MongoTrimExpression or MongoSubstringExpression or MongoReplaceExpression
+                or MongoStringCompareExpression
                 or MongoStringFirstOrLastExpression or MongoStringLengthExpression or MongoStringIndexOfExpression or MongoRegexExpression
                 or MongoInExpression { Values: MongoConstantExpression }
                 => expression.Children.All(child => IsArrayFreeComputedSubtree(child, allowSizes)),

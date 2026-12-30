@@ -778,6 +778,10 @@ internal static class NativeJoinScopeProjectionBinder
                 var converted = NullWhenUnmatched(scope, convert.Operand, presentPrefix, underOperator: true);
                 return ReferenceEquals(converted, convert.Operand) ? value : new MongoConvertExpression(converted, convert.Type);
 
+            case MongoValueTextExpression text:
+                var named = NullWhenUnmatched(scope, text.Operand, presentPrefix, underOperator: true);
+                return ReferenceEquals(named, text.Operand) ? value : new MongoValueTextExpression(named, text.ValueType);
+
             case MongoConditionalExpression conditional:
                 var check = conditional.Test as MongoLookupNullCheckExpression;
                 var ifTrue = NullWhenUnmatched(
@@ -824,7 +828,7 @@ internal static class NativeJoinScopeProjectionBinder
         {
             MongoFieldExpression field => LevelOf(scope, field.ElementName),
             MongoElementRefExpression element => LevelOf(scope, element.Path),
-            MongoMathExpression or MongoBinaryExpression { IsArithmetic: true } or MongoConvertExpression
+            MongoMathExpression or MongoBinaryExpression { IsArithmetic: true } or MongoConvertExpression or MongoValueTextExpression
                 or MongoDatePartExpression or MongoDateAddExpression or MongoDateTimeOffsetLocalExpression
                 => value.Children.SelectMany(child => LevelsRead(scope, child)).Distinct(),
             _ => []

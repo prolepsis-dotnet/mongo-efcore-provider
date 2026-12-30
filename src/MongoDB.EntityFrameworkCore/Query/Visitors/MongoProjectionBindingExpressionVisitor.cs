@@ -604,7 +604,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                or MongoCoalesceExpression
                // `x.S.Length.ToString()` ($toString, null for a null S): re-applying ToString over the alias would read
                // the null as a 0 length and answer "0".
-               or MongoConvertExpression
+               or MongoConvertExpression or MongoValueTextExpression
                // A translate-time fold of a computed node (`x.S.ToLower() == "Seattle"` is false): the alias holds
                // the folded value, not the receiver the client form would read.
                or MongoConstantExpression

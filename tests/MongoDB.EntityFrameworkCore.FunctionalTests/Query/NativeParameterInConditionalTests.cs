@@ -198,15 +198,17 @@ public class NativeParameterInConditionalTests(TemporaryDatabaseFixture database
         Same(x => x.I > 0 ? x.Dto : dto);
     }
 
-    // Only the captured character: a stored char in a concatenation is still written as its number (#298).
+    // The server can't write a stored char as text, so a choice between the two is refused: it would write the number in the rows that use it (#298).
     [Fact]
-    public void A_captured_character_beside_a_stored_one_is_text_in_a_concatenation()
+    public void A_captured_character_is_text_in_a_concatenation_but_not_beside_a_stored_one()
     {
         using var db = Seed(CreateRows(), MongoQueryProvider.NativeOnly);
         var ch = 'n';
 
-        Assert.Equal([3], db.Entities.Where(x => x.S + (x.I > 0 ? x.C : ch) == "n").Select(x => x.Id).ToList());
-        Assert.Equal([2], db.Entities.Where(x => x.S + (x.NC ?? ch) == "abn").Select(x => x.Id).ToList());
+        Assert.Equal([3], db.Entities.Where(x => x.S + (x.I > 0 ? 'q' : ch) == "n").Select(x => x.Id).ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(
+            () => db.Entities.Where(x => x.S + (x.I > 0 ? x.C : ch) == "n").Select(x => x.Id).ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(() => db.Entities.Where(x => x.S + (x.NC ?? ch) == "abn").Select(x => x.Id).ToList());
     }
 
     [Fact]

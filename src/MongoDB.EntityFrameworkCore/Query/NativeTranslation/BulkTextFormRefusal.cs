@@ -24,15 +24,15 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Query;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
+using MongoDB.EntityFrameworkCore.Query.Expressions;
 
 namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 /// <summary>
 /// Finds where <c>ExecuteUpdate</c>/<c>ExecuteDelete</c> would turn a value into text, with <c>ToString()</c> or string concatenation,
-/// on a server whose text for it is not .NET's (#298): <c>true</c> for <c>True</c>, the number for an enum name or a <c>char</c>, an ISO
-/// form for a date, stored ticks for a <c>TimeOnly</c>, and null for the empty text of an empty nullable. A query that only reads shows
-/// the wrong text; a bulk write stores it, or deletes the wrong documents. A number is not refused: each database formats numbers its
-/// own way.
+/// on a server whose text for it is not .NET's (#298): the number for a <c>char</c> or the names of an enum with flags, an ISO form for a
+/// date, and stored ticks for a <c>TimeOnly</c>. A query that only reads shows the wrong text; a bulk write stores it, or deletes the wrong
+/// documents. A number is not refused: each database formats numbers its own way. Nor is what <see cref="MongoValueTextExpression"/> writes.
 /// </summary>
 internal static class BulkTextFormRefusal
 {
@@ -62,13 +62,9 @@ internal static class BulkTextFormRefusal
             if (node.Method.Name == nameof(ToString) && node.Object is { } receiver && ReadsRow(receiver))
             {
                 receiver = Unbox(receiver);
-                if (Nullable.GetUnderlyingType(receiver.Type) is { } underlying)
+                if (Differs(receiver))
                 {
-                    Found ??= $"ToString() over a nullable {underlying.Name}";
-                }
-                else if (Differs(receiver))
-                {
-                    Found ??= $"ToString() over a {receiver.Type.Name} value";
+                    Found ??= $"ToString() over a {(Nullable.GetUnderlyingType(receiver.Type) ?? receiver.Type).Name} value";
                 }
             }
             else if (node.Method.DeclaringType == typeof(string) && node.Method.Name == nameof(string.Concat) && ReadsRow(node))
@@ -89,15 +85,16 @@ internal static class BulkTextFormRefusal
             return base.VisitBinary(node);
         }
 
-        // Concatenation runs on the server as a whole, so a captured value or a constant in it is turned into text there too.
+        // Concatenation runs on the server as a whole, so a captured date or a constant one is turned into text there too. Other values that the
+        // client has are sent as .NET's text.
         private void CheckConcatenated(IEnumerable<Expression> operands)
         {
             foreach (var operand in operands.Select(Unbox))
             {
                 var type = Nullable.GetUnderlyingType(operand.Type) ?? operand.Type;
 
-                // A char the client has, or one read out of a string, is already text on the server.
-                if (Differs(operand) && (type != typeof(char) || IsStoredMember(operand)))
+                // A char read out of a string is already text on the server.
+                if (Differs(operand) && (type != typeof(char) || IsStoredMember(operand)) && (!type.IsEnum || ReadsRow(operand)))
                 {
                     Found ??= $"String concatenation with a {type.Name} value";
                 }
@@ -109,10 +106,10 @@ internal static class BulkTextFormRefusal
             var type = Nullable.GetUnderlyingType(value.Type) ?? value.Type;
             if (type.IsEnum)
             {
-                return !IsStoredAsString(value);
+                return !IsStoredAsString(value) && !MongoValueTextExpression.CanWrite(type);
             }
 
-            return type == typeof(bool) || type == typeof(char)
+            return type == typeof(char)
                    || type == typeof(DateTime) || type == typeof(DateOnly) || type == typeof(TimeOnly);
         }
 

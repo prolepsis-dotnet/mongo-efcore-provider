@@ -776,18 +776,52 @@ internal sealed partial class MongoExpressionTranslator
             };
     }
 
-    // The text of a character in a concatenation. Each branch of a choice on its own: a stored char is still written as its number (#298).
-    private static MongoExpression CharToText(MongoExpression value)
-        => AsCharString(value)
-           ?? value switch
-           {
-               MongoConditionalExpression conditional
-                   => new MongoConditionalExpression(conditional.Test, CharToText(conditional.IfTrue), CharToText(conditional.IfFalse)),
-               MongoCoalesceExpression coalesce => new MongoCoalesceExpression(CharToText(coalesce.Left), CharToText(coalesce.Right)),
-               _ => new MongoConvertExpression(value, typeof(string))
-           };
+    /// <summary>
+    /// The text of a value of <paramref name="type"/>, the type that it has in the query, null for a null. <c>$toString</c> writes the stored form, which is another text than .NET's for a
+    /// <see cref="bool"/>, an enum and a <see cref="char"/> (#298). The format of a number or a date is the server's own, which is accepted.
+    /// </summary>
+    /// <returns>
+    /// <see langword="null"/> if the server can't write the text: that of a stored <see cref="char"/>, or of an enum with flags. A final <c>Select</c>
+    /// computes those on the client.
+    /// </returns>
+    private static MongoExpression? TextOf(MongoExpression value, Type type)
+    {
+        if (type == typeof(object) && value is MongoConstantExpression { Value: { } boxed })
+            type = boxed.GetType();
 
-    /// <summary>A captured <see cref="object"/> in a concatenation, which may turn out to be a <see cref="char"/>.</summary>
+        type = type.UnwrapNullableType();
+        if (type != typeof(bool) && type != typeof(char) && !type.IsEnum)
+            return new MongoConvertExpression(value, typeof(string));
+
+        switch (value)
+        {
+            case MongoConstantExpression { Value: null }:
+                return value;
+            // The client has these, so .NET writes them.
+            case MongoConstantExpression { ForSerialization: null, Value: { } constant }:
+                return new MongoConstantExpression((type.IsEnum ? Enum.ToObject(type, constant) : constant).ToString(), forSerialization: null);
+            case MongoParameterExpression { ForSerialization: null, ExplicitSerializer: null } parameter:
+                return new MongoParameterExpression(
+                    parameter.Name, forSerialization: null, arrayElementIndex: parameter.ArrayElementIndex, valueType: parameter.ValueType,
+                    runtimeEvaluator: parameter.RuntimeEvaluator, explicitSerializer: BoxedTextSerializer.Instance);
+            // Each branch on its own: one may be a value that the client has.
+            case MongoConditionalExpression conditional:
+                return TextOf(conditional.IfTrue, type) is { } ifTrue && TextOf(conditional.IfFalse, type) is { } ifFalse
+                    ? new MongoConditionalExpression(conditional.Test, ifTrue, ifFalse)
+                    : null;
+            case MongoCoalesceExpression coalesce:
+                return TextOf(coalesce.Left, type) is { } left && TextOf(coalesce.Right, type) is { } right
+                    ? new MongoCoalesceExpression(left, right)
+                    : null;
+        }
+
+        if (type == typeof(char))
+            return IsCharAsString(value) ? value : null;
+
+        return MongoValueTextExpression.CanWrite(type) ? new MongoValueTextExpression(value, type) : null;
+    }
+
+    /// <summary>A captured value in a concatenation: .NET's text for a <see cref="bool"/>, an enum or a <see cref="char"/>, which the server would write in its stored form.</summary>
     private sealed class BoxedTextSerializer : SerializerBase<object?>
     {
         public static readonly BoxedTextSerializer Instance = new();
@@ -795,7 +829,7 @@ internal sealed partial class MongoExpressionTranslator
         public override void Serialize(
             Bson.Serialization.BsonSerializationContext context, Bson.Serialization.BsonSerializationArgs args, object? value)
             => Bson.Serialization.Serializers.BsonValueSerializer.Instance.Serialize(
-                context, args, value is char character ? new BsonString(character.ToString()) : MongoValueRenderer.SerializeByType(value));
+                context, args, value is bool or char or Enum ? new BsonString(value.ToString()) : MongoValueRenderer.SerializeByType(value));
     }
 
     // IndexOf(string|char[, int]) -> $indexOfCP (code points); StringComparison and count overloads fall through.
@@ -1171,7 +1205,7 @@ internal sealed partial class MongoExpressionTranslator
     /// </summary>
     /// <param name="expression">The value.</param>
     /// <param name="orConcatenatesOtherText">
-    /// Whether to include a concatenation of what the server writes differently (an enum, a bool, a date), which is accepted as a value of its own.
+    /// Whether to include a concatenation of a value that isn't text, a character or a whole number. As a value of its own the server writes it.
     /// </param>
     internal static bool BelongsOnClientInSelect(Expression expression, bool orConcatenatesOtherText = false)
     {
@@ -1186,7 +1220,8 @@ internal sealed partial class MongoExpressionTranslator
 
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
-            Found |= TryMatchServerTextToString(node, out var receiver) && !IsIntegerType(receiver.Type)
+            Found |= TryMatchServerTextToString(node, out var receiver) && !IsIntegerType(receiver.Type) && !receiver.Type.UnwrapNullableType().IsEnum
+                     && receiver.Type.UnwrapNullableType() != typeof(bool)
                      || orConcatenatesOtherText
                      && node.Method.DeclaringType == typeof(string)
                      && node.Method.Name == nameof(string.Concat)
@@ -1216,8 +1251,9 @@ internal sealed partial class MongoExpressionTranslator
             => node;
     }
 
-    // Numbers and Guids. A server's format for a number is its own (`1e+16`, and a float as the double it is stored as), which is accepted.
-    // Its text for a bool, an enum, a char or a date is another value altogether. A Guid needs MongoDB 8.0; an older server rejects it.
+    // Numbers, Guids, bools and enums (see TextOf). A server's format for a number is its own (`1e+16`, and a float as the double it is stored
+    // as), which is accepted, but not beside .NET's for the same type: a final Select has the client write it, and that takes no nullable one.
+    // Not dates, whose text depends on the culture, nor a char, which has none on the server. A Guid needs MongoDB 8.0; an older server rejects it.
     private static bool TryMatchServerTextToString(Expression node, [NotNullWhen(true)] out Expression? receiver)
     {
         receiver = null;
@@ -1227,9 +1263,9 @@ internal sealed partial class MongoExpressionTranslator
         // Unsigned types are admitted: their default serializers store them exactly (overflow is rejected at
         // SaveChanges, not wrapped), so $toString never sees a wrapped negative (NativeComputedReceiverRegexTests).
         // A non-default serialization declines at the call site (AllFieldsDefaultSerialized).
-        // IsIntegerType unwraps Nullable<T>, so a nullable receiver is declined explicitly.
-        var type = obj.Type;
-        if (type.IsNullableValueType() || !(IsNumericType(type) || type == typeof(Guid)))
+        var type = obj.Type.UnwrapNullableType();
+        if (!(IsIntegerType(type) || type == typeof(bool) || type.IsEnum
+              || !obj.Type.IsNullableValueType() && (IsNumericType(type) || type == typeof(Guid))))
             return false;
 
         receiver = obj;
