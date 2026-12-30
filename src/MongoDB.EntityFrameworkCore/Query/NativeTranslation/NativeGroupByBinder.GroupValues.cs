@@ -240,9 +240,7 @@ internal static partial class NativeGroupByBinder
 
         if (construction is NewExpression { Members: null, Constructor: { } constructor })
         {
-            var parameters = constructor.GetParameters();
-            var index = Array.FindIndex(
-                parameters, p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase) && p.ParameterType == type);
+            var index = FindParameter(constructor, name, type);
             if (index < 0)
                 return false;
 
@@ -260,6 +258,20 @@ internal static partial class NativeGroupByBinder
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// The position of the parameter that gives the property <paramref name="name"/> its value, or -1. The names may differ by case, but one that is the
+    /// same goes first: <c>record Row(int a, int A)</c>.
+    /// </summary>
+    internal static int FindParameter(System.Reflection.ConstructorInfo constructor, string name, Type? type = null)
+    {
+        var parameters = constructor.GetParameters();
+        var index = Find(StringComparison.Ordinal);
+        return index >= 0 ? index : Find(StringComparison.OrdinalIgnoreCase);
+
+        int Find(StringComparison comparison)
+            => Array.FindIndex(parameters, p => string.Equals(p.Name, name, comparison) && (type is null || p.ParameterType == type));
     }
 
     /// <summary>
@@ -1303,7 +1315,10 @@ internal static partial class NativeGroupByBinder
                         if (!TryTranslateGroupSortKey(mongoQ, keySelector, scope, accumulators, () => $"_orderAgg{orderCount++}", out var key))
                             return false;
 
-                        orderings.Add(new MongoOrdering(key, ascending));
+                        // Only the first of two sorts by the same value counts, and a $sort can't have a field twice.
+                        var ordering = new MongoOrdering(key, ascending, MongoOrdering.CastMergesValues(keySelector.Body));
+                        if (!orderings.Any(ordering.IsDecidedBy))
+                            orderings.Add(ordering);
                     }
 
                     // The last of adjacent sorts decides.

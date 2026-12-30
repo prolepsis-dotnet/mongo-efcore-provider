@@ -151,7 +151,7 @@ internal static class NativeSlotPopulator
                 if (postGroupKey is MongoElementRefExpression { NullSafe: true } nullSafeKey)
                     postGroupKey = new MongoElementRefExpression(nullSafeKey.Path, nullSafeKey.Type);
 
-                var postGroupOrdering = new MongoOrdering(postGroupKey, postGroupAscending);
+                var postGroupOrdering = new MongoOrdering(postGroupKey, postGroupAscending, MongoOrdering.CastMergesValues(postGroupKeySelector.Body));
                 if (methodDefinition == QueryableMethods.OrderBy || methodDefinition == QueryableMethods.OrderByDescending)
                     mongoQ.Select.StartOrReplaceSort(postGroupOrdering);
                 else
@@ -802,8 +802,7 @@ internal static class NativeSlotPopulator
         // `new T(...).Prop` only when NewExpression.Members is set. Translate the matching ctor argument directly (parameter name = property name, ignoring case).
         else if (keySelector.Body is MemberExpression { Expression: NewExpression { Members: null } ctorExpr, Member: PropertyInfo prop }
                  && ctorExpr.Constructor is { } ctor
-                 && Array.FindIndex(
-                     ctor.GetParameters(), p => string.Equals(p.Name, prop.Name, StringComparison.OrdinalIgnoreCase)) is var argIndex
+                 && NativeGroupByBinder.FindParameter(ctor, prop.Name) is var argIndex
                  && argIndex >= 0
                  && argIndex < ctorExpr.Arguments.Count
                  && TryTranslateSortKeyExpression(translator, ctorExpr.Arguments[argIndex], out var ctorSortKey)
