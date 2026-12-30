@@ -73,10 +73,27 @@ internal sealed partial class MongoExpressionTranslator
             comparison = MapComparisonOperator(Mirror(nodeType))!.Value;
 
         _comparesStoredInstant = true;
+        result = CompareInstant(field, comparison, other);
+        return true;
+    }
 
+    /// <summary>
+    /// Whether the <see cref="DateTimeOffset"/> stored in <paramref name="field"/> is the same instant as <paramref name="value"/>, or
+    /// <see langword="null"/> if it is stored in another way, or the value is a null literal or not known before the query runs.
+    /// </summary>
+    internal static MongoBinaryExpression? EqualsStoredInstant(MongoFieldExpression field, Expression value)
+        => field.Property.ClrType.UnwrapNullableType() == typeof(DateTimeOffset)
+           && StoredSerialization.HasDefaultKeySerialization(field.Property)
+           && UnwrapNullableRelabel(value) is not ConstantExpression { Value: null } and var other
+           && RuntimeClock.IsClosed(other)
+            ? CompareInstant(new StoredOffset(field.Property, field.ElementName, field.NullSafe, field), MongoBinaryOperator.Equal, other)
+            : null;
+
+    private static MongoBinaryExpression CompareInstant(StoredOffset field, MongoBinaryOperator comparison, Expression other)
+    {
         var exactValue = new MongoBinaryExpression(comparison, Instant(field), DateTimeOffsetBound(other, DateTimeOffsetBoundKind.Instant));
         // The owner's value read beside an element has no range: a range is a query-dialect test of the document it is in.
-        result = comparison == MongoBinaryOperator.NotEqual || field.Range is not { } stored
+        return comparison == MongoBinaryOperator.NotEqual || field.Range is not { } stored
             ? exactValue
             : And(
                 And(
@@ -85,7 +102,6 @@ internal sealed partial class MongoExpressionTranslator
                     new MongoBinaryExpression(
                         MongoBinaryOperator.LessThanOrEqual, stored, DateTimeOffsetBound(other, UpperBound(comparison)))),
                 exactValue);
-        return true;
     }
 
     // `x.Sent.DateTime`, `.Date` and `.TimeOfDay` of a stored DateTimeOffset are its clock time, which the stored Ticks hold exactly, so they compare

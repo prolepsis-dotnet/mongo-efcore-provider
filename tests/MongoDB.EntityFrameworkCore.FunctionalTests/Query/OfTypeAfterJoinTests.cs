@@ -185,8 +185,6 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
         => (rows, mode) switch
         {
             ("not joined, paged", _) => [],
-            // The value that Contains looks for can't be compared after a join, with or without an OfType.
-            (not ("outer, paged" or "outer of two, paged"), MongoQueryProvider.NativeOnly) => ["Contains"],
             (not ("outer, paged" or "outer of two, paged"), _) => [],
             // Paging after two joins is not translated.
             ("outer of two, paged", MongoQueryProvider.Native) =>
@@ -200,7 +198,7 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
             _ =>
             [
                 .. ReadsReferenceInOperator, "Count, filtered", "Where", "Select itself", "sorted", "sorted, First", "paged", "Include, sorted",
-                "Include, filtered", "Contains", "Distinct"
+                "Include, filtered", "Distinct"
             ]
         };
 
