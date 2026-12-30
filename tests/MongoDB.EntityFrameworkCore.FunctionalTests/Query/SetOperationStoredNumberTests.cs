@@ -46,6 +46,7 @@ public class SetOperationStoredNumberTests(SetOperationStoredNumberTests.Fixture
         public int Doubled { get; set; }
         public int? Optional { get; set; }
         public int? OptionalAsLong { get; set; }
+        public int? OptionalAsDouble { get; set; }
         public long Big { get; set; }
         public long BigAsDecimal { get; set; }
         public long BigAsDouble { get; set; }
@@ -76,7 +77,7 @@ public class SetOperationStoredNumberTests(SetOperationStoredNumberTests.Fixture
         => Enumerable.Range(1, 4).Select(i => new Reading
         {
             Id = i, Name = "n" + i % 2, Plain = i, AsLong = i + 1, AsDouble = i + 2, AsDecimal = 5 - i, AsText = i, Doubled = i,
-            Optional = i == 2 ? null : i, OptionalAsLong = i == 3 ? null : i,
+            Optional = i == 2 ? null : i, OptionalAsLong = i == 3 ? null : i, OptionalAsDouble = i == 1 ? null : i,
             Big = i == 4 ? 5_000_000_000 : i, BigAsDecimal = i == 1 ? 5_000_000_000 : i, BigAsDouble = i + 1, BigAsInt = i + 1,
             OptionalBigAsInt = i == 2 ? null : i + 1, AsShort = i + 1,
             Weight = i / 2.0, WeightAsDecimal = i / 4.0,
@@ -156,6 +157,8 @@ public class SetOperationStoredNumberTests(SetOperationStoredNumberTests.Fixture
         Add("a cast to nullable, nullable as Int64", x => (int?)x.AsDouble, x => x.OptionalAsLong);
         Add("nullable, a cast to nullable", x => x.Optional, x => (int?)x.AsDouble);
         Add("a cast to nullable in a row", x => new { x.Name, V = (int?)x.AsDouble }, x => new { x.Name, V = x.Optional });
+        Add("both stored as Double, a cast to nullable, nullable", x => (int?)x.AsDouble, x => x.OptionalAsDouble);
+        Add("both stored as Double, a cast to nullable in a row", x => new { x.Name, V = (int?)x.AsDouble }, x => new { x.Name, V = x.OptionalAsDouble });
         Add("nested nullables", x => new { x.Name, N = new { V = x.Optional } }, x => new { x.Name, N = new { V = x.OptionalAsLong } });
         Add("a constant", x => x.AsDouble, x => 4);
         Add("a computed number", x => x.AsLong, x => x.Plain + 1);
@@ -293,7 +296,24 @@ public class SetOperationStoredNumberTests(SetOperationStoredNumberTests.Fixture
     {
         using var db = fixture.CreateContext(missing: true);
 
-        Assert.ThrowsAny<InvalidOperationException>(() => QueriesOfAMissingNumber[name](db.Entities.AsNoTracking()));
+        var exception = Assert.ThrowsAny<InvalidOperationException>(() => QueriesOfAMissingNumber[name](db.Entities.AsNoTracking()));
+
+        Assert.IsNotType<NativeTranslationNotSupportedException>(exception);
+    }
+
+    // Nothing is converted for the set operation here, so a missing number is read as it is without one.
+    [Fact]
+    public void A_cast_in_the_query_does_not_change_how_a_missing_number_is_read()
+    {
+        using var db = fixture.CreateContext(missing: true);
+        var weights = db.Entities.Where(x => x.Id == 1);
+
+        Assert.Equal([1, 7], db.Entities.Where(x => x.Id == 1).Select(x => x.Plain).Concat(weights.Select(x => (int)x.Weight)).ToList().Order());
+        Assert.Equal([0, 7], db.Entities.Where(x => x.Id == 4).Select(x => x.Plain).Concat(weights.Select(x => (int)x.Weight)).ToList().Order());
+        Assert.Equal(
+            [new { V = 0, N = 4 }, new { V = 7, N = 0 }],
+            db.Entities.GroupBy(x => x.Size.Width).Select(g => new { V = g.Key, N = g.Count() })
+                .Concat(weights.Select(x => new { V = (int)x.Weight, N = 0 })).ToList().OrderBy(x => x.V));
     }
 
     private static object? Rows(object? result)
@@ -324,9 +344,10 @@ public class SetOperationStoredNumberTests(SetOperationStoredNumberTests.Fixture
                 var collection = OpenCollection<Reading>("incomplete");
                 Raw(collection).InsertMany(
                 [
-                    new BsonDocument { { "_id", 1 }, { "Plain", 1 }, { "AsDouble", 1.0 }, { "Optional", 1 }, { "OptionalAsLong", 1L } },
+                    new BsonDocument { { "_id", 1 }, { "Plain", 1 }, { "AsDouble", 1.0 }, { "Optional", 1 }, { "OptionalAsLong", 1L }, { "Weight", 7.0 } },
                     new BsonDocument { { "_id", 2 }, { "Plain", 2 } },
-                    new BsonDocument { { "_id", 3 }, { "Plain", 3 }, { "Optional", BsonNull.Value }, { "OptionalAsLong", BsonNull.Value } }
+                    new BsonDocument { { "_id", 3 }, { "Plain", 3 }, { "Optional", BsonNull.Value }, { "OptionalAsLong", BsonNull.Value } },
+                    new BsonDocument { { "_id", 4 }, { "AsDouble", 4.0 } }
                 ]);
                 return collection;
             });
@@ -354,6 +375,7 @@ public class SetOperationStoredNumberTests(SetOperationStoredNumberTests.Fixture
                     reading.Property(e => e.BigAsDecimal).HasBsonRepresentation(BsonType.Decimal128);
                     reading.Property(e => e.BigAsDouble).HasBsonRepresentation(BsonType.Double);
                     reading.Property(e => e.BigAsInt).HasConversion<int>();
+                    reading.Property(e => e.OptionalAsDouble).HasBsonRepresentation(BsonType.Double);
                     reading.Property(e => e.OptionalBigAsInt).HasConversion<int?>();
                     reading.Property(e => e.AsShort).HasConversion<short>();
                     reading.Property(e => e.WeightAsDecimal).HasBsonRepresentation(BsonType.Decimal128);

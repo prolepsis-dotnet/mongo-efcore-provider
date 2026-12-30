@@ -311,8 +311,12 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                         if (TryResolveFieldAccess(castLeaf.Operand).Property is { } relabelProperty
                             && NativeProjectionBinder.IsClientRelabelCast(castLeaf, relabelProperty))
                         {
-                            var storedRead = BsonBinding.CreateGetValueExpression(
-                                DocParameter, projection.Alias, relabelProperty, relabelProperty.ClrType);
+                            // Another operand's null isn't the default of a required property.
+                            var storedRead = ReadsNullOfAnOperand(projection.Alias, projectionBindingExpression.Type)
+                                ? BsonBinding.CreateGetScalarProjectionValueExpression(
+                                    DocParameter, projection.Alias, relabelProperty, relabelProperty.ClrType.MakeNullable(), true)
+                                : BsonBinding.CreateGetValueExpression(
+                                    DocParameter, projection.Alias, relabelProperty, relabelProperty.ClrType);
                             return Expression.Convert(storedRead, projectionBindingExpression.Type);
                         }
 
@@ -1257,7 +1261,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         read = null;
         var alias = string.Join(".", path);
         if (ReadsUnprojectedDocuments
-            || type.UnwrapNullableType() is var numberType && numberType != typeof(int) && numberType != typeof(long)
+            || !type.IsValueType
             || !MongoProjectedAliasScope.AnOperandConvertsNumber(_queryExpression.Select, alias)
             || IsDefaultOnEmptyCorrelatedReducerLeaf(alias, type))
         {

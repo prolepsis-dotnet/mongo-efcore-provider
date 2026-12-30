@@ -681,7 +681,8 @@ Scope, joins, grouping:
     filter after them can compare the stored value. It replaces the projections before the checks, and puts them back if one declines. Text, a converter of the
     model's own, and a `double` or `decimal` stored as the other still decline (#476).
     The shaper reads such a number by its own type (`AnOperandConvertsNumber`), never through source1's property, which says nothing about the other rows: they can hold
-    a number too large for its converter, or a null. A null behind a non-nullable type throws, also in a new object or a group key.
+    a number too large for its converter, or a null. A null behind a non-nullable type throws, also in a new object or a group key. Only a row that is read can throw: a missing number that `Intersect`, a filter
+    or an aggregate leaves out does not, as with numbers that are stored alike. A cast that the query itself has doesn't change how the rows are read.
   An operand with lookups that projects a whole entity declines (`HoldsAnEntity`): the root holds the joined documents, and a joined entity is under its
   join's alias, so both would be compared wrongly, also where only a `Count` follows. A read flag of one operand's projection counts for the rows of all
   (`FindThrowOnNullProjection`, `ThrowsWhenUnmatched`).

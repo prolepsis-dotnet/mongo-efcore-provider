@@ -243,8 +243,7 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
         return select is { SetOperation.OperandsProjected: true, GroupsSetOperation: false } && Converts(select);
 
         bool Converts(MongoSelectDefinition operand)
-            => ProjectionOf(operand, alias).Expression is MongoConvertExpression { Type: var type }
-               && (type.UnwrapNullableType() == typeof(int) || type.UnwrapNullableType() == typeof(long))
+            => ProjectionOf(operand, alias).Expression is MongoConvertExpression { ReadsOperandsAlike: true }
                || operand.SetOperations.Any(link => link.OperandsProjected && Converts(link.OperandSelect));
     }
 

@@ -702,7 +702,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             => property.ClrType.UnwrapNullableType() is var type && (type == typeof(int) || type == typeof(long))
                && value.Type.UnwrapNullableType() == type
                && StoredOrdering.StoresClrValue(property)
-                ? new MongoConvertExpression(WithoutProperty(value), value.Type)
+                ? new MongoConvertExpression(WithoutProperty(value), value.Type) { ReadsOperandsAlike = true }
                 : null;
 
         // A key or an accumulated value names its property for those that read it as it is stored.
