@@ -139,13 +139,6 @@ internal sealed class NativeBulkTranslation
                     return null;
                 }
 
-                // The value has the form in which it is compared, and it is an instant that has to be stored.
-                if (MongoDatePartExpression.IsClockTime(value) && MongoClockTimes.HoldsSentValue(value))
-                {
-                    declined = $"the value of the setter for '{setter.Property.Name}' is a date without a time zone in some documents and a value of the query in others";
-                    return null;
-                }
-
                 if (property != null && !TryKeepInRange(property, ref value))
                 {
                     declined = $"the value of the setter for '{setter.Property.Name}' is computed, and the server can't check that it fits "

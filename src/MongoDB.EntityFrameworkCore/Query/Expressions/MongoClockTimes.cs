@@ -25,12 +25,13 @@ using MongoDB.EntityFrameworkCore.Serializers;
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
 /// <summary>
-/// What may stand beside a <see cref="MongoComputedTime.ClockTime"/> (<c>x.At.DateTime</c>): .NET compares what two dates show, whatever their kinds, but the server
-/// is sent a value as an instant, converted from local time.
+/// Compares a <see cref="MongoComputedTime.ClockTime"/> (<c>x.At.DateTime</c>) with another date. .NET compares what the two show, whatever their kinds, but a value is
+/// sent to the server as an instant, converted from local time.
 /// </summary>
 /// <remarks>
-/// Only what <see cref="AsClockTime"/> knows is accepted, and the renderer refuses the rest (<see cref="IsMisreadBy"/>). If one value is moved and another is
-/// missed, a bulk delete takes the wrong documents, and only on a computer that isn't on UTC. So a new kind of node must be refused until it is listed here.
+/// A value is changed only inside the one comparison that needs it, and only if everything on both sides is known (<see cref="AsClockTime"/>). Otherwise the comparison is
+/// left as it is. A changed value that gets anywhere else (a key, a tuple, a list, a setter) is compared there with one that isn't changed, and a bulk delete then
+/// takes the wrong documents, only on a computer that isn't on UTC.
 /// </remarks>
 internal static class MongoClockTimes
 {
@@ -99,64 +100,45 @@ internal static class MongoClockTimes
         }
     }
 
-    /// <summary>
-    /// Whether <paramref name="node"/> compares or combines a clock time with a date that <see cref="AsClockTime"/> didn't make one of, or can't.
-    /// </summary>
-    internal static bool IsMisreadBy(MongoExpression node)
-    {
-        return node switch
-        {
-            MongoBinaryExpression { IsComparison: true } comparison => Differ(comparison.Left, comparison.Right),
-            MongoConditionalExpression conditional => Differ(conditional.IfTrue, conditional.IfFalse),
-            MongoCoalesceExpression coalesce => Differ(coalesce.Left, coalesce.Right),
-            MongoComputedInExpression computedIn => MongoDatePartExpression.IsClockTime(computedIn.Needle)
-                                                    && (!IsAlike(computedIn.Needle) || IsListOfOtherDates(computedIn.Values)),
-            MongoArrayAnyExpression { Item: { } item } any => any.Array.Element.IsClockTime
-                ? !IsAlike(item)
-                : MongoDatePartExpression.IsClockTime(item) && any.Array.AnyNode(MayHoldOtherDate),
-            MongoArrayExpression { Element.IsClockTime: true } array
-                => array.Items?.Any(item => !IsAlike(item)) == true
-                   || array.Second is { Element.IsClockTime: false } second && second.AnyNode(MayHoldOtherDate)
-                   || array is { Operation: not MongoArrayOperation.Map, Source: { Element.IsClockTime: false } source } && source.AnyNode(MayHoldOtherDate),
-            _ => false
-        };
-
-        static bool Differ(MongoExpression a, MongoExpression b)
-            => (MongoDatePartExpression.IsClockTime(a) || MongoDatePartExpression.IsClockTime(b)) && !(IsAlike(a) && IsAlike(b));
-
-        static bool IsAlike(MongoExpression date)
-            => ReferenceEquals(AsClockTime(date), date);
-    }
+    /// <summary>Whether a clock time is a possible result of <paramref name="date"/>.</summary>
+    internal static bool HoldsClockTime(MongoExpression date)
+        => MongoDatePartExpression.IsClockTime(date)
+           || date switch
+           {
+               MongoConditionalExpression conditional => HoldsClockTime(conditional.IfTrue) || HoldsClockTime(conditional.IfFalse),
+               MongoCoalesceExpression coalesce => HoldsClockTime(coalesce.Left) || HoldsClockTime(coalesce.Right),
+               MongoDateAddExpression moved => HoldsClockTime(moved.StartDate),
+               MongoDatePartExpression { Part: MongoDatePart.Date } day => HoldsClockTime(day.Operand),
+               _ => false
+           };
 
     /// <summary>
-    /// Whether a value of the query, or of the clock, is a possible result of <paramref name="date"/>. Its form for a comparison with a clock time isn't the one it is stored in.
+    /// What a conditional or coalesce of <paramref name="left"/> and <paramref name="right"/> is. Not a clock time if one is a value, which is an instant until it is compared.
     /// </summary>
-    internal static bool HoldsSentValue(MongoExpression date)
-        => date switch
-        {
-            MongoConditionalExpression conditional => HoldsSentValue(conditional.IfTrue) || HoldsSentValue(conditional.IfFalse),
-            MongoCoalesceExpression coalesce => HoldsSentValue(coalesce.Left) || HoldsSentValue(coalesce.Right),
-            MongoDateAddExpression moved => HoldsSentValue(moved.StartDate),
-            MongoDatePartExpression { Part: MongoDatePart.Date } day => HoldsSentValue(day.Operand),
-            MongoConstantExpression { Value: null } => false,
-            MongoConstantExpression or MongoParameterExpression or MongoClockExpression or MongoTimeZoneExpression => true,
-            MongoArrayItemExpression or MongoArrayAggregateExpression or MongoArrayReduceExpression or MongoCurrentElementExpression
-                => date.AnyNode(n => n is MongoConstantExpression { Value: DateTime or BsonDateTime } or MongoClockExpression or MongoTimeZoneExpression
-                                         or MongoParameterExpression { IsClockTime: true } or MongoArrayExpression { Argument: MongoParameterExpression, Operation: MongoArrayOperation.Values }),
-            _ => false
-        };
+    internal static MongoComputedTime Combine(MongoExpression left, MongoExpression right)
+        => !MongoDatePartExpression.IsClockTime(left) && !MongoDatePartExpression.IsClockTime(right) || !IsReadAlike(left) || !IsReadAlike(right)
+            ? MongoComputedTime.None
+            : IsClockTimeOrNull(left) && IsClockTimeOrNull(right)
+                ? MongoComputedTime.ClockTime
+                : MongoComputedTime.ClockTimeOrStoredDate;
 
-    /// <summary>Whether a stored date is a possible result of <paramref name="date"/>, which is or stands beside a clock time.</summary>
-    internal static bool MayBeStoredDate(MongoExpression date)
+    private static bool IsClockTimeOrNull(MongoExpression date)
+        => IsNull(date) || MongoDatePartExpression.ComputedTimeOf(date) is MongoComputedTime.ClockTime or MongoComputedTime.ConstructedDate;
+
+    private static bool IsNull(MongoExpression date)
+        => date is MongoConstantExpression { Value: null } or MongoElementRefExpression { Path: MongoElementRefExpression.RemoveSentinelPath };
+
+    // Whether every result is a clock time, a stored date, or null.
+    private static bool IsReadAlike(MongoExpression date)
         => date switch
         {
-            MongoConditionalExpression conditional => MayBeStoredDate(conditional.IfTrue) || MayBeStoredDate(conditional.IfFalse),
-            MongoCoalesceExpression coalesce => MayBeStoredDate(coalesce.Left) || MayBeStoredDate(coalesce.Right),
-            MongoDateAddExpression moved => MayBeStoredDate(moved.StartDate),
-            MongoDatePartExpression { Part: MongoDatePart.Date } day => MayBeStoredDate(day.Operand),
-            MongoConstantExpression or MongoParameterExpression or MongoClockExpression or MongoTimeZoneExpression
-                or MongoElementRefExpression { Path: MongoElementRefExpression.RemoveSentinelPath } => false,
-            _ => MongoDatePartExpression.ComputedTimeOf(date) is not (MongoComputedTime.ClockTime or MongoComputedTime.ConstructedDate)
+            _ when IsNull(date) => true,
+            MongoConditionalExpression conditional => IsReadAlike(conditional.IfTrue) && IsReadAlike(conditional.IfFalse),
+            MongoCoalesceExpression coalesce => IsReadAlike(coalesce.Left) && IsReadAlike(coalesce.Right),
+            MongoDateAddExpression moved => IsReadAlike(moved.StartDate),
+            MongoDatePartExpression { Part: MongoDatePart.Date } day => IsReadAlike(day.Operand),
+            MongoConstantExpression or MongoParameterExpression or MongoClockExpression or MongoTimeZoneExpression => false,
+            _ => AsClockTime(date) is not null
         };
 
     /// <summary>
@@ -177,11 +159,6 @@ internal static class MongoClockTimes
             MongoArrayReduceExpression { Element.ComputedTime: MongoComputedTime.Unknown } => true,
             _ => false
         };
-
-    private static bool IsListOfOtherDates(MongoExpression values)
-        => values is MongoParameterExpression { IsClockTime: false }
-           || values is MongoConstantExpression { Value: IEnumerable list and not (string or BsonValue) } && list.OfType<DateTime>().Any(d => d.Kind != DateTimeKind.Utc)
-           || values is MongoArrayExpression { Element.IsClockTime: false } array && array.AnyNode(MayHoldOtherDate);
 
     private static bool IsDates(object? value)
         => value is DateTime or BsonDateTime

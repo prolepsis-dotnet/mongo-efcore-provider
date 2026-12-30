@@ -504,19 +504,13 @@ A value compared with `.DateTime` or `.Date` later in the query (after `Distinct
 db.Events.Select(e => e.At.DateTime).Distinct().Where(d => d == new DateTime(2024, 7, 1, 10, 0, 0)); // found nothing on a machine at UTC+1
 ```
 
-A few combinations can't be translated so that they are right in every time zone, and are now refused by the native translator. They were right on a machine in UTC only:
-
-* `.DateTime` or `.Date` beside a property with `HasDateTimeKind(DateTimeKind.Local)`: `e.Paid ? e.At.DateTime : e.LocalTime`
-* `.DateTime` or `.Date` beside a value that was selected or computed earlier in the query: `Select(e => new { e.At.DateTime, Value = value }).Distinct().Where(e => e.DateTime == e.Value)`
-* a setter of `ExecuteUpdate` that chooses between `.DateTime` or `.Date` and a value: `e.Paid ? e.At.DateTime : value`
-
 #### Why
 
 The previous results were wrong, and the driver LINQ fallback is being removed.
 
 #### Mitigations
 
-To compare to the millisecond, give a range. For a refused combination, use the value itself instead of a selected one, or evaluate that part of the query on the client.
+To compare to the millisecond, give a range.
 
 ### A selected value that the server can't compute now has the result it has in C#
 

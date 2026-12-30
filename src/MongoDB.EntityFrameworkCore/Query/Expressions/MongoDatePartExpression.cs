@@ -71,8 +71,8 @@ internal enum MongoComputedTime
     ClockTimeOrStoredDate,
 
     /// <summary>
-    /// The elements of an array that may be values sent as instants (<c>x.Paid ? time : x.When</c>). They are read as stored dates are, but can't stand beside a
-    /// <see cref="ClockTime"/>.
+    /// The elements of an array that may be values sent as instants (<c>x.Paid ? time : x.When</c>). They are read as stored dates are, but a
+    /// comparison with a <see cref="ClockTime"/> can't change them.
     /// </summary>
     Unknown
 }
@@ -120,8 +120,8 @@ internal sealed class MongoDatePartExpression(MongoExpression operand, MongoDate
             MongoCoalesceExpression coalesce
                 when ComputedTimeOf(coalesce.Left) == MongoComputedTime.ConstructedDate
                      || ComputedTimeOf(coalesce.Right) == MongoComputedTime.ConstructedDate => MongoComputedTime.ConstructedDate,
-            MongoConditionalExpression conditional => ClockTimeOf(conditional.IfTrue, conditional.IfFalse),
-            MongoCoalesceExpression coalesce => ClockTimeOf(coalesce.Left, coalesce.Right),
+            MongoConditionalExpression conditional => MongoClockTimes.Combine(conditional.IfTrue, conditional.IfFalse),
+            MongoCoalesceExpression coalesce => MongoClockTimes.Combine(coalesce.Left, coalesce.Right),
             _ => MongoComputedTime.None
         };
 
@@ -135,11 +135,6 @@ internal sealed class MongoDatePartExpression(MongoExpression operand, MongoDate
     /// </summary>
     internal static bool IsClockTime(MongoExpression node)
         => ComputedTimeOf(node) is MongoComputedTime.ConstructedDate or MongoComputedTime.ClockTime or MongoComputedTime.ClockTimeOrStoredDate;
-
-    private static MongoComputedTime ClockTimeOf(MongoExpression left, MongoExpression right)
-        => !IsClockTime(left) && !IsClockTime(right) ? MongoComputedTime.None
-            : MongoClockTimes.MayBeStoredDate(left) || MongoClockTimes.MayBeStoredDate(right) ? MongoComputedTime.ClockTimeOrStoredDate
-            : MongoComputedTime.ClockTime;
 
     /// <inheritdoc />
     public override IEnumerable<MongoExpression> Children

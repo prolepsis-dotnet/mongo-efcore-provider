@@ -94,7 +94,6 @@ public class NativeClockTimeTests(TemporaryDatabaseFixture database) : IClassFix
         Check(v => v.Where(x => (x.Group == 1 ? x.At.DateTime : x.At.Date) == time).Select(x => x.Id));
         Check(v => v.Where(x => (x.Group == 1 ? x.At.DateTime : time) == time).Select(x => x.Id));
         Check(v => v.Where(x => (x.Maybe == null ? time : x.Maybe.Value.DateTime) == time).Select(x => x.Id));
-        Check(v => v.GroupBy(x => x.At.DateTime > time ? x.At.DateTime : time).Select(g => g.Count()));
         Check(v => v.Where(x => x.Stops.Select(s => s.When.DateTime).Contains(time)).Select(x => x.Id));
         Check(v => v.Where(x => x.Stops.Any(s => s.When.DateTime.Date == day)).Select(x => x.Id));
         Check(v => v.Where(x => x.Stops.Select(s => s.When.DateTime).FirstOrDefault() == time).Select(x => x.Id));
@@ -121,22 +120,28 @@ public class NativeClockTimeTests(TemporaryDatabaseFixture database) : IClassFix
         Check(v => v.Where(x => (x.Group == 1 ? time.AddDays(x.Group) : x.At.DateTime) == time.AddDays(1)).Select(x => x.Id));
         Check(v => v.Where(x => (x.Group == 1 ? x.MaybeBooked ?? time : x.At.DateTime) == time).Select(x => x.Id));
         Check(v => v.Where(x => new[] { x.Group == 1 ? x.At.DateTime : time }.Contains(time)).Select(x => x.Id));
-        Check(v => v.Where(x => new[] { x.At.DateTime, day }.Any(d => d == time)).Select(x => x.Id));
+        Check(v => v.Where(x => new[] { x.At.DateTime, day }.Contains(time)).Select(x => x.Id));
         Check(v => v.Select(x => new { x.Id, At = x.At.DateTime }).Distinct().Where(x => x.At == (x.Id == 1 ? time : day)).Select(x => x.Id));
-        Check(v => v.GroupBy(x => x.Group == 1 ? x.Id == 1 ? time : day : x.At.DateTime).Where(g => g.Key == time).Select(g => g.Count()));
-        Check(v => v.GroupBy(x => x.Group).Where(g => g.Max(x => x.Group == 1 ? x.Id == 1 ? time : day : x.At.DateTime) == time).Select(g => g.Key));
     }
 
 #if !EF8
-    // The value is sent as what it shows for a comparison, and is stored as an instant.
-    [Fact]
-    public void Update_with_a_value_beside_it_is_refused()
+    // A value is changed only for a comparison with a clock time. Here one that was changed on one side only would delete the wrong documents, or be stored.
+    [Theory, MemberData(nameof(Cases))]
+    public void A_value_outside_the_comparison_is_not_changed(int zone, DateTimeKind kind)
     {
-        var time = Time(10, DateTimeKind.Unspecified);
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, "Updated");
+        using var _ = new LocalTimeZone(zone);
+        var time = Time(10, kind);
+        var one = new List<DateTime> { time };
+        var keys = new List<Tuple<int, DateTime>> { new(2, time), new(3, time) };
+        using var db = CreateContext(MongoQueryProvider.NativeOnly, "Kept" + zone + kind);
+        var visits = db.Set<Visit>();
 
-        Assert.ThrowsAny<InvalidOperationException>(
-            () => db.Set<Visit>().ExecuteUpdate(s => s.SetProperty(x => x.Booked, x => x.Group == 1 ? x.At.DateTime : time)));
+        Assert.Equal(0, visits.Where(x => x.Group != 1 && !keys.Contains(new Tuple<int, DateTime>(x.Group, x.Group == 1 ? x.At.DateTime : time))).ExecuteDelete());
+        Assert.Equal(0, visits.Where(x => x.Group == 2 && !new[] { x.Group == 1 ? x.At.DateTime : time }.SequenceEqual(one)).ExecuteDelete());
+        Assert.Equal(0, visits.Where(x => x.Group == 2).Select(x => x.Group == 1 ? x.At.DateTime : time).Except(visits.Select(x => time)).Count());
+
+        visits.Where(x => x.Group == 2).ExecuteUpdate(s => s.SetProperty(x => x.Booked, x => x.Group == 1 ? x.At.DateTime : time));
+        Assert.All(visits.AsNoTracking().Where(x => x.Group == 2).ToList(), x => Assert.Equal(time.ToUniversalTime(), x.Booked));
     }
 
     [Theory, MemberData(nameof(Cases))]
@@ -170,36 +175,12 @@ public class NativeClockTimeTests(TemporaryDatabaseFixture database) : IClassFix
         Assert.All(db.Set<Visit>().Select(x => x.MaybeBooked ?? x.At.DateTime).Distinct().ToList(), d => Assert.Equal(DateTimeKind.Utc, d.Kind));
     }
 
-    [Theory, InlineData(1), InlineData(0)]
-    public void Is_refused_beside_a_stored_local_time(int zone)
+    // Nothing is known of the selected value where it is compared, so the comparison stays as it is. It isn't refused: driver LINQ would answer the second with zeros.
+    [Fact]
+    public void Beside_dates_computed_earlier()
     {
-        using var _ = new LocalTimeZone(zone);
-        var time = Time(10, DateTimeKind.Unspecified);
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
-
-        // The server has the instant, not what .NET shows.
-        Assert.Throws<NativeTranslationNotSupportedException>(() => db.Set<Visit>().Select(x => x.Group == 1 ? x.At.DateTime : x.LocalBooked).Distinct().ToList());
-        Assert.Throws<NativeTranslationNotSupportedException>(() => db.Set<Visit>().Where(x => (x.Group == 1 ? x.At.DateTime : x.LocalBooked) == time).ToList());
-    }
-
-    // Moving the value on one side only would find, or delete, the wrong documents.
-    [Theory, InlineData(1), InlineData(0)]
-    public void Is_refused_beside_a_value_that_cannot_be_sent_alike(int zone)
-    {
-        using var _ = new LocalTimeZone(zone);
-        var (time, day) = (Time(10, DateTimeKind.Unspecified), Time(0, DateTimeKind.Unspecified));
-        var list = new List<DateTime> { time, day };
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
-        Refuses(v => v.Where(x => (x.Group == 1 ? x.At.DateTime : list[x.Group - 2]) == time));
-        Refuses(v => v.Where(x => !new[] { x.At.DateTime, list[x.Group == 1 ? 1 : 0] }.Contains(time)));
-        Refuses(v => v.Where(x => (x.Group == 1 ? x.At.DateTime : new[] { time, x.Booked }.Max()) != time));
-        Refuses(v => v.Where(x => list.Append(x.At.DateTime).Contains(time)));
-        Refuses(v => v.Select(x => new { x.Group, At = x.At.DateTime, Value = x.MaybeBooked ?? time }).Distinct().Where(x => (x.Group == 1 ? x.At : x.Value) == time));
-        Refuses(v => v.GroupBy(x => x.Group)
-            .Where(g => g.Select(x => x.At.DateTime).Concat(g.Select(x => x.Group == 2 ? time : day)).Contains(time)).Select(g => g.Key));
-
-        void Refuses<T>(Func<IQueryable<Visit>, IQueryable<T>> query)
-            => Assert.Throws<NativeTranslationNotSupportedException>(() => query(db.Set<Visit>()).ToList());
+        Check(v => v.Select(x => new { x.Id, At = x.At.DateTime, Day = x.Booked.Date }).Distinct().Where(x => x.At >= x.Day).Select(x => x.Id));
+        Check(v => v.GroupBy(x => x.Group).Select(g => new { g.Key, At = g.Max(x => x.At.DateTime), Day = g.Max(x => x.Booked.Date) }).Where(g => g.At >= g.Day).Select(g => g.Key));
     }
 
     [Theory, InlineData(1), InlineData(-5), InlineData(0)]

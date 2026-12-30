@@ -29,9 +29,6 @@ internal static partial class MongoAggregationExpressionRenderer
 {
     private static BsonValue RenderArray(MongoArrayExpression array, PlaceholderTable placeholders, string? elementVariable)
     {
-        if (MongoClockTimes.IsMisreadBy(array))
-            throw new NativeTranslationNotSupportedException("A list with dates without a time zone can only be combined with stored dates and with values that are sent alike.");
-
         switch (array.Operation)
         {
             case MongoArrayOperation.Path or MongoArrayOperation.ItemMember:
@@ -307,8 +304,7 @@ internal static partial class MongoAggregationExpressionRenderer
     }
 
     private static bool CanRenderArray(MongoArrayExpression array)
-        => !MongoClockTimes.IsMisreadBy(array)
-           && (array.Item is null || CanRender(array.Item))
+        => (array.Item is null || CanRender(array.Item))
            && (array.Source is null || CanRenderArray(array.Source))
            && (array.Second is null || CanRenderArray(array.Second))
            && (array.Items is null || array.Items.All(CanRender))
