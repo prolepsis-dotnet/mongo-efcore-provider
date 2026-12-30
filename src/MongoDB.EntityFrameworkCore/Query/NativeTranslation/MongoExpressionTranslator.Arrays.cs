@@ -517,6 +517,19 @@ internal sealed partial class MongoExpressionTranslator
         if (!array.IsOrdered || !array.Element.IsDefaultSerialized)
             return null;
 
+        if (IsStoredDateTimeOffset(array.Element) && right is not ConstantExpression { Value: null })
+        {
+            MongoExpression? instants = RuntimeClock.IsClosed(right)
+                ? DateTimeOffsetBound(right, DateTimeOffsetBoundKind.SequenceInstants, rawElementType: typeof(long?))
+                : TranslateOtherArray(right, array.Element) is { IsOrdered: true } otherDates ? ToInstants(otherDates) : null;
+            _comparesStoredInstant = true;
+            return instants is not null
+                   && new MongoBinaryExpression(op, ToInstants(array), instants) is var instantComparison
+                   && MongoAggregationExpressionRenderer.CanRender(instantComparison)
+                ? instantComparison
+                : null;
+        }
+
         // A captured list may be null, which no array equals.
         MongoExpression? other = right is ConstantExpression { Value: null } ? new MongoConstantExpression(null, forSerialization: null)
             : NativeQueryParameter.TryGetQueryParameterName(right, out var name)
@@ -531,6 +544,9 @@ internal sealed partial class MongoExpressionTranslator
             ? comparison
             : null;
     }
+
+    private static MongoArrayExpression ToInstants(MongoArrayExpression dates)
+        => dates.Map(new MongoInstantExpression(new MongoCurrentElementExpression(dates.Element)), ForComputed(typeof(long?)));
 
     private static bool IsComputedArray(Expression node)
         => node is MethodCallExpression call

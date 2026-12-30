@@ -448,12 +448,11 @@ A query with such a comparison can still use an index on the property: it first 
 The `DateTimeOffset` values in a stored array are compared in the same way: `e.Times.Contains(value)`, `e.Times.Any(t => t > value)`, `e.Times[0] == value`. So is a value chosen from stored ones,
 such as `(e.Sent ?? e.Received) == value`.
 
-Unchanged:
+`GroupBy`, `Distinct`, `Union`, `Intersect`, `Except` and joins take the same instant with two offsets for one value too, also when it is in an object. The result has
+the first stored value, with its offset. A join on such a value looks for the stored `DateTime`, so the index that serves it is on `At.DateTime`, and not on `At`.
 
-* Grouping, `Distinct`, set operations and joins on the value itself: the same instant with two offsets is two values. So are
-  `SequenceEqual`, `Intersect`, `Except` and `Distinct` over an array of them, and a comparison with a value of a dictionary.
-* Sorting, `Max` and `Min`. These go by the stored value: the millisecond, and then the local time. So instants that are less than a millisecond apart can be out of
-  order if their offsets differ. An exact order would have to be computed for every document, and could not use an index.
+Unchanged: sorting, `Max` and `Min`. These go by the stored value: the millisecond, and then the local time. So instants that are less than a millisecond apart can be
+out of order if their offsets differ. An exact order would have to be computed for every document, and could not use an index.
 
 #### Why
 

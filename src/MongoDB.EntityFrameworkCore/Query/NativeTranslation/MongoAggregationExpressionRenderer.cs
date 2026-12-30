@@ -469,15 +469,16 @@ internal static partial class MongoAggregationExpressionRenderer
     {
         var date = Render(node.Operand, placeholders, elementVariable);
         return date is BsonString path
-            ? Instant(path.Value)
-            : new BsonDocument("$let", new BsonDocument { { "vars", new BsonDocument("date", date) }, { "in", Instant("$$date") } });
-
-        static BsonDocument Instant(string date)
-            => new("$subtract", new BsonArray
-            {
-                date + ".Ticks", new BsonDocument("$multiply", new BsonArray { date + ".Offset", TimeSpan.TicksPerMinute })
-            });
+            ? RenderInstantAt(path.Value)
+            : new BsonDocument("$let", new BsonDocument { { "vars", new BsonDocument("date", date) }, { "in", RenderInstantAt("$$date") } });
     }
+
+    /// <summary>The exact instant of the <see cref="DateTimeOffset"/> stored at the path, or null if there is none.</summary>
+    internal static BsonDocument RenderInstantAt(string path)
+        => new("$subtract", new BsonArray
+        {
+            path + ".Ticks", new BsonDocument("$multiply", new BsonArray { path + ".Offset", TimeSpan.TicksPerMinute })
+        });
 
     private static BsonValue RenderLength(MongoStringLengthExpression node, PlaceholderTable placeholders, string? elementVariable)
     {

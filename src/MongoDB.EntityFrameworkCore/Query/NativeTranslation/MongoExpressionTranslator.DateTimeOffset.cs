@@ -156,7 +156,10 @@ internal sealed partial class MongoExpressionTranslator
         if (node.Type.UnwrapNullableType() != typeof(DateTimeOffset) || RuntimeClock.IsClosed(node))
             return null;
 
-        var value = TranslateArrayValue(node) ?? TranslateReferencedElementReduction(node) ?? TranslateOperand(node);
+        // An entry of a dictionary is a field to the query dialect only, so it is read by its path.
+        var value = TryResolveDictionaryEntry(Unwrap(node), out var entry)
+            ? new MongoElementRefExpression(entry.Path, typeof(DateTimeOffset?))
+            : TranslateArrayValue(node) ?? TranslateReferencedElementReduction(node) ?? TranslateOperand(node);
         return value is not null
                && IsStoredDateTimeOffsetValue(value)
                && MongoAggregationExpressionRenderer.CanRender(value)
@@ -165,26 +168,27 @@ internal sealed partial class MongoExpressionTranslator
     }
 
     // Whether the value is a stored document in the default form on the server. A date computed from one, such as `x.Sent.AddDays(1)`, isn't.
-    private static bool IsStoredDateTimeOffsetValue(MongoExpression value)
+    internal static bool IsStoredDateTimeOffsetValue(MongoExpression value)
         => value switch
         {
             MongoCoalesceExpression coalesce => IsStoredDateTimeOffsetValue(coalesce.Left) && IsStoredDateTimeOffsetValue(coalesce.Right),
             MongoConditionalExpression conditional
                 => IsStoredDateTimeOffsetValue(conditional.IfTrue) && IsStoredDateTimeOffsetValue(conditional.IfFalse),
             MongoConstantExpression or MongoParameterExpression => true,
-            MongoFieldExpression field => IsStoredDateTimeOffset(field.Property),
-            MongoOuterFieldExpression field => IsStoredDateTimeOffset(field.Property),
+            MongoFieldExpression { Property: { } property } => IsStoredDateTimeOffset(property),
+            MongoOuterFieldExpression { Property: { } property } => IsStoredDateTimeOffset(property),
             // The member of the first or last element by a key.
             MongoMappedArrayReduceExpression { IsElementSelection: true, ResultExpression: { } member } => IsStoredDateTimeOffsetValue(member),
             // A value of an earlier stage.
-            MongoElementRefExpression { ValueProperty: null } => value.Type.UnwrapNullableType() == typeof(DateTimeOffset),
+            MongoElementRefExpression { ValueProperty: var property }
+                => value.Type.UnwrapNullableType() == typeof(DateTimeOffset) && (property is null || IsStoredDateTimeOffset(property)),
             _ => StoredElement(value) is { } element && IsStoredDateTimeOffset(element)
         };
 
-    private static bool IsStoredDateTimeOffset(IProperty property)
+    internal static bool IsStoredDateTimeOffset(IProperty property)
         => property.ClrType.UnwrapNullableType() == typeof(DateTimeOffset) && StoredSerialization.HasDefaultKeySerialization(property);
 
-    private static bool IsStoredDateTimeOffset(MongoArrayElementInfo element)
+    internal static bool IsStoredDateTimeOffset(MongoArrayElementInfo element)
         => element is { StructuralType: null, IsDefaultSerialized: true } && element.ClrType.UnwrapNullableType() == typeof(DateTimeOffset);
 
     // `x.Times.Contains(value)`. The array is mapped to its instants, unless it is a stored one and the value is known before the query runs: then a
@@ -212,7 +216,7 @@ internal sealed partial class MongoExpressionTranslator
             return null;
 
         _comparesStoredInstant = true;
-        return MongoArrayAnyExpression.Contains(array.Map(new MongoInstantExpression(element), ForComputed(typeof(long?))), instant);
+        return MongoArrayAnyExpression.Contains(ToInstants(array), instant);
     }
 
     /// <summary>
@@ -576,6 +580,7 @@ internal sealed partial class MongoExpressionTranslator
         Lowest,
         Highest,
         ListInstants,
+        SequenceInstants,
         ListLower,
         ListUpper,
         ClockTicks,
@@ -629,6 +634,10 @@ internal sealed partial class MongoExpressionTranslator
                     clockTimes.Add(ClockTicksOf(element));
                 return clockTimes;
 
+            // A list that is compared as a whole, and that no array equals if it is null.
+            case DateTimeOffsetBoundKind.SequenceInstants when value is null:
+                return BsonNull.Value;
+
             case DateTimeOffsetBoundKind.ClockTime:
                 return (object?)ClockTimeOf(value) ?? BsonNull.Value;
 
@@ -662,6 +671,15 @@ internal sealed partial class MongoExpressionTranslator
                         values.Add(item);
                     else
                         hasNull = true;
+                }
+
+                // In the order of the list, for a sequence.
+                if (kind == DateTimeOffsetBoundKind.SequenceInstants)
+                {
+                    var sequence = new List<long?>();
+                    foreach (var element in (IEnumerable)value!)
+                        sequence.Add(element is DateTimeOffset at ? at.UtcTicks : null);
+                    return sequence;
                 }
 
                 if (kind == DateTimeOffsetBoundKind.ListInstants)

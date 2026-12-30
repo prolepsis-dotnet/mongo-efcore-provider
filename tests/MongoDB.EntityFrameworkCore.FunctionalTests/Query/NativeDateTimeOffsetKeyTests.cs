@@ -1,0 +1,266 @@
+/* Copyright 2023-present MongoDB Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using MongoDB.Bson;
+using MongoDB.Driver;
+using MongoDB.EntityFrameworkCore.Extensions;
+using MongoDB.EntityFrameworkCore.Infrastructure;
+
+namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
+
+/// <summary>
+/// Where the server decides which <see cref="DateTimeOffset"/> values are equal, for a group, a distinct value, a set operation or a join, it goes by
+/// the instant (#324). Each query is also run in memory. The results are compared by instant, and every date in them has to be a stored one, with
+/// its offset.
+/// </summary>
+public class NativeDateTimeOffsetKeyTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
+{
+    private static readonly JsonSerializerOptions Json = new() { Converters = { new InstantConverter() } };
+
+    private static DateTimeOffset At(int minutes, int offset, long ticks = 0)
+        => new DateTimeOffset(2024, 3, 15, 18, 30, 0, TimeSpan.Zero).AddMinutes(minutes).AddTicks(ticks).ToOffset(TimeSpan.FromHours(offset));
+
+    private static Visit CreateVisit(int id, DateTimeOffset? at)
+    {
+        var value = at ?? At(600, 1);
+        return new Visit
+        {
+            Id = id, At = value, Maybe = at, Group = id % 2, Place = new Place { Name = "p", Since = value, Until = at },
+            Times = at is { } time ? [time, At(0, id), At(id % 2 * 60, 0)] : [], Others = [value.ToOffset(TimeSpan.FromHours(2)), At(0, 3), At(60, 1)]
+        };
+    }
+
+    // 1 and 4 are one instant, and so are 2 and 8. 6 is a tick later than 1, and 3 two ticks. 5 and 7 have none.
+    private static List<Visit> Visits()
+        =>
+        [
+            CreateVisit(1, At(0, 5)), CreateVisit(2, At(60, 0)), CreateVisit(3, At(0, 0, ticks: 2)), CreateVisit(4, At(0, 0)),
+            CreateVisit(5, null), CreateVisit(6, At(0, 5, ticks: 1)), CreateVisit(7, null), CreateVisit(8, At(60, 7))
+        ];
+
+    private static List<Plan> Plans()
+        =>
+        [
+            new Plan { Id = 1, At = At(0, -3), Maybe = At(0, 1), Group = 1, Place = new Place { Name = "p", Since = At(0, -3), Until = At(0, 4) } },
+            new Plan { Id = 2, At = At(60, 0), Maybe = null, Group = 0, Place = new Place { Name = "p", Since = At(60, 4) } },
+            new Plan { Id = 3, At = At(5000, 0), Maybe = At(60, 3), Group = 1, Place = new Place { Name = "q", Since = At(0, 0) } }
+        ];
+
+    [Fact]
+    public void GroupBy()
+    {
+        var probe = At(0, 9);
+        Check((v, _) => v.GroupBy(x => x.At).Select(g => new { g.Key, N = g.Count() }));
+        Check((v, _) => v.GroupBy(x => x.Maybe).Select(g => new { g.Key, N = g.Count() }));
+        Check((v, _) => v.GroupBy(x => new { x.At, x.Group }).Select(g => new { g.Key.At, g.Key.Group, N = g.Count() }));
+        Check((v, _) => v.GroupBy(x => new { x.Maybe, x.At }).Select(g => new { g.Key, Sum = g.Sum(x => x.Id) }));
+        Check((v, _) => v.GroupBy(x => x.Maybe ?? x.At).Select(g => new { g.Key, N = g.Count() }));
+        Check((v, _) => v.GroupBy(x => x.Place.Since).Select(g => new { g.Key, N = g.Count() }));
+        Check((v, _) => v.GroupBy(x => x.At).Where(g => g.Count() > 1).Select(g => g.Key));
+        Check((v, _) => v.GroupBy(x => x.At).Where(g => g.Key == probe).Select(g => g.Count()));
+        Check((v, _) => v.GroupBy(x => x.At).Select(g => new { g.Key, N = g.Count() }).Where(r => r.Key > probe));
+        Check((v, _) => v.GroupBy(x => x.At).Select(g => new { g.Key, First = g.OrderBy(x => x.Id).First().Id }));
+        Check((v, _) => v.GroupBy(x => x.Group == 0 ? "even" : "odd").Select(g => new { g.Key, N = g.Count() }));
+        Check((v, _) => v.GroupBy(x => 1).Select(g => new { N = g.Select(x => x.At).Distinct().Count() }));
+        Check((v, _) => v.GroupBy(x => 1).Select(g => new { N = g.Select(x => x.Maybe).Distinct().Count() }));
+        Check((v, _) => v.GroupBy(x => x.Place).Select(g => new { g.Key.Name, g.Key.Since, N = g.Count() }));
+    }
+
+    [Fact]
+    public void Distinct()
+    {
+        var probe = At(0, 9);
+        Check((v, _) => v.Select(x => x.At).Distinct());
+        Check((v, _) => v.Select(x => x.Maybe).Distinct());
+        Check((v, _) => v.Select(x => new { x.At, x.Group }).Distinct());
+        Check((v, _) => v.Select(x => new { x.Group, Inner = new { x.At } }).Distinct());
+        Check((v, _) => v.Select(x => x.Maybe ?? x.At).Distinct());
+        Check((v, _) => v.Select(x => x.At).Distinct().Where(d => d == probe));
+        Check((v, _) => new[] { v.Select(x => x.At).Distinct().Count() });
+        Check((v, _) => v.Select(x => x.Place).Distinct());
+        Check((v, _) => new[] { v.Select(x => x.Place).Distinct().Count() });
+    }
+
+    [Fact]
+    public void Set_operations()
+    {
+        Check((v, p) => v.Select(x => x.At).Union(p.Select(y => y.At)));
+        Check((v, p) => v.Select(x => x.At).Intersect(p.Select(y => y.At)));
+        Check((v, p) => v.Select(x => x.At).Except(p.Select(y => y.At)));
+        Check((v, p) => v.Select(x => x.At).Concat(p.Select(y => y.At)).Distinct());
+        Check((v, p) => v.Select(x => x.Maybe).Union(p.Select(y => y.Maybe)));
+        Check((v, p) => v.Select(x => x.Maybe).Except(p.Select(y => y.Maybe)));
+        Check((v, p) => v.Select(x => new { x.At, x.Group }).Union(p.Select(y => new { y.At, y.Group })));
+        Check((v, p) => v.Select(x => new { x.At, x.Group }).Except(p.Select(y => new { y.At, y.Group })));
+        Check((v, p) => v.Select(x => x.At).Except(p.Select(y => y.At)).Union(p.Select(y => y.At)));
+        Check((v, p) => v.Select(x => x.At).Union(p.Select(y => y.At).Except(v.Where(x => x.Id == 1).Select(x => x.At))));
+        Check((v, p) => v.GroupBy(x => x.At).Select(g => g.Key).Union(p.Select(y => y.At)));
+        Check((v, _) => v.Where(x => x.Id < 4).Select(x => x.Place).Union(v.Where(x => x.Id > 2).Select(x => x.Place)));
+    }
+
+    [Fact]
+    public void Joins()
+    {
+        Check((v, p) => v.Join(p, x => x.At, y => y.At, (x, y) => new { V = x.Id, P = y.Id }));
+        Check((v, p) => v.Join(p, x => x.Maybe, y => y.Maybe, (x, y) => new { V = x.Id, P = y.Id }));
+        Check((v, p) => v.Join(p, x => new { x.At, x.Group }, y => new { y.At, y.Group }, (x, y) => new { V = x.Id, P = y.Id }));
+        Check((v, p) => v.Join(p.Where(y => y.Id < 3), x => x.At, y => y.At, (x, y) => new { V = x.Id, P = y.Id }));
+        Check((v, p) => v.GroupJoin(p, x => x.At, y => y.At, (x, g) => new { x.Id, N = g.Count() }));
+    }
+
+    [Fact]
+    public void Operators_over_an_array()
+    {
+        var list = new List<DateTimeOffset> { At(0, 9), At(60, 3) };
+        var one = new List<DateTimeOffset> { At(0, 9) };
+        Check((v, _) => v.Select(x => new { x.Id, N = x.Times.Distinct().Count() }));
+        Check((v, _) => v.Select(x => new { x.Id, N = x.Times.Union(x.Others).Count() }));
+        Check((v, _) => v.Select(x => new { x.Id, N = x.Times.Intersect(x.Others).Count() }));
+        Check((v, _) => v.Select(x => new { x.Id, N = x.Times.Except(x.Others).Count() }));
+        Check((v, _) => v.Where(x => x.Times.Intersect(list).Any()).Select(x => x.Id));
+        Check((v, _) => v.Where(x => x.Times.Except(list).Any()).Select(x => x.Id));
+        Check((v, _) => v.Where(x => x.Times.SequenceEqual(x.Others)).Select(x => x.Id));
+        Check((v, _) => v.Where(x => x.Times.Take(1).SequenceEqual(one)).Select(x => x.Id));
+    }
+
+    [Fact]
+    public void The_offset_stays_when_no_other_value_is_the_same_instant()
+    {
+        using var db = CreateContext();
+        var offsets = db.Visits.Where(x => x.Id == 6).GroupBy(x => x.At).Select(g => g.Key).ToList().Select(d => d.Offset);
+        Assert.Equal([TimeSpan.FromHours(5)], offsets);
+        offsets = db.Visits.Where(x => x.Id == 6).Select(x => x.At).Union(db.Plans.Where(p => p.Id == 1).Select(p => p.At)).ToList()
+            .Select(d => d.Offset).Order();
+        Assert.Equal([TimeSpan.FromHours(-3), TimeSpan.FromHours(5)], offsets);
+    }
+
+    private void Check<T>(
+        Func<IQueryable<Visit>, IQueryable<Plan>, IEnumerable<T>> query, [CallerArgumentExpression(nameof(query))] string? text = null)
+    {
+        var expected = Text(query(Visits().AsQueryable(), Plans().AsQueryable()));
+        using var db = CreateContext();
+        var results = query(db.Visits.AsNoTracking(), db.Plans.AsNoTracking()).ToList();
+
+        var actual = Text(results);
+        Assert.True(expected == actual, $"{text}: expected {expected}, got {actual}");
+
+        var stored = Visits().SelectMany(v => new[] { v.At, v.Place.Since }).Concat(Plans().SelectMany(p => new[] { p.At, p.Maybe ?? p.At, p.Place.Since, p.Place.Until ?? p.At }))
+            .Select(d => d.ToString("O")).ToHashSet();
+        InstantConverter.Dates.Value = [];
+        _ = Text(results);
+        Assert.All(InstantConverter.Dates.Value!, date => Assert.Contains(date, stored));
+        InstantConverter.Dates.Value = null;
+
+        static string Text(IEnumerable<T> rows)
+            => string.Join(" ", rows.ToList().Select(r => JsonSerializer.Serialize(r, Json)).Order(StringComparer.Ordinal));
+    }
+
+    private Db CreateContext()
+    {
+        var options = new DbContextOptionsBuilder<Db>()
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
+            .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
+        new MongoDbContextOptionsBuilder(options).UseQueryProvider(MongoQueryProvider.NativeOnly);
+
+        var db = new Db(options.Options);
+        if (!db.Visits.Any())
+        {
+            db.AddRange(Visits());
+            db.AddRange(Plans());
+            db.SaveChanges();
+            db.ChangeTracker.Clear();
+        }
+
+        return db;
+    }
+
+    private sealed class InstantConverter : JsonConverter<DateTimeOffset>
+    {
+        public static readonly AsyncLocal<List<string>?> Dates = new();
+
+        public override DateTimeOffset Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+            => throw new NotSupportedException();
+
+        public override void Write(Utf8JsonWriter writer, DateTimeOffset value, JsonSerializerOptions options)
+        {
+            Dates.Value?.Add(value.ToString("O"));
+            writer.WriteStringValue(value.UtcDateTime.ToString("O"));
+        }
+    }
+
+    public class Visit
+    {
+        public int Id { get; set; }
+        public DateTimeOffset At { get; set; }
+        public DateTimeOffset? Maybe { get; set; }
+        public int Group { get; set; }
+        public Place Place { get; set; } = null!;
+        public List<DateTimeOffset> Times { get; set; } = [];
+        public List<DateTimeOffset> Others { get; set; } = [];
+    }
+
+    public class Plan
+    {
+        public int Id { get; set; }
+        public DateTimeOffset At { get; set; }
+        public DateTimeOffset? Maybe { get; set; }
+        public int Group { get; set; }
+        public Place Place { get; set; } = null!;
+    }
+
+    // Equal by its contents, as an owned object is to the provider.
+    public class Place : IEquatable<Place>
+    {
+        public string Name { get; set; } = "";
+        public DateTimeOffset Since { get; set; }
+        public DateTimeOffset? Until { get; set; }
+
+        public bool Equals(Place? other)
+            => other is not null && Name == other.Name && Since == other.Since && Until == other.Until;
+
+        public override bool Equals(object? obj)
+            => Equals(obj as Place);
+
+        public override int GetHashCode()
+            => HashCode.Combine(Name, Since, Until);
+    }
+
+    private sealed class Db(DbContextOptions<Db> options) : DbContext(options)
+    {
+        public DbSet<Visit> Visits { get; set; } = null!;
+        public DbSet<Plan> Plans { get; set; } = null!;
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<Visit>(b =>
+            {
+                b.ToCollection("visits");
+                b.Property(x => x.Id).ValueGeneratedNever();
+                b.OwnsOne(x => x.Place);
+            });
+            modelBuilder.Entity<Plan>(b =>
+            {
+                b.ToCollection("plans");
+                b.Property(x => x.Id).ValueGeneratedNever();
+                b.OwnsOne(x => x.Place);
+            });
+        }
+    }
+}

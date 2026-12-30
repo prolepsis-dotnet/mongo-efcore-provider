@@ -175,7 +175,7 @@ internal sealed class MongoSelectLowerer
         AppendSetOpChainStages(select, (select.PriorStage ?? select).Projection, stages, sortFields);
 
         // Post-set-op ops act on the combined result.
-        AppendSelectOpStages(select.TrailingOps, stages, sortFields);
+        AppendSelectOpStages(select.TrailingOps, stages, sortFields, setOp.OperandsProjected ? (select.PriorStage ?? select).Projection : null);
 
         // The joins of this query are onto the combined entities, so they follow the combine, which compares whole documents. Lookups of an operand
         // are its own (AppendEntityOperandStages).
@@ -280,6 +280,15 @@ internal sealed class MongoSelectLowerer
         }
     }
 
+    private static void AddGroupStage(MongoGrouping grouping, List<MongoPipelineStage> stages)
+    {
+        stages.Add(new MongoGroupStage(grouping));
+        if (grouping.Key.Any(part => InstantKeys.HasInstant(part.FieldRef)))
+        {
+            stages.Add(new MongoGroupKeyValuesStage(grouping));
+        }
+    }
+
     // The keyed $group, the operators on its groups, the flatten $project and the operators on the rows that gives.
     private static void AppendGroupingStages(
         MongoSelectDefinition select,
@@ -292,7 +301,7 @@ internal sealed class MongoSelectLowerer
             AppendSortStages(groupFirstSort, stages, sortFields);
         }
 
-        stages.Add(new MongoGroupStage(select.Grouping!));
+        AddGroupStage(select.Grouping!, stages);
 
         // Before the flatten $project, which may drop an aggregate that the Select doesn't project. $limit: 0 is normalized later
         // by MongoPipelineFactory.NormalizePagingStages.
@@ -308,7 +317,7 @@ internal sealed class MongoSelectLowerer
             stages.Add(new MongoProjectStage(select.Projection));
         }
 
-        AppendSelectOpStages(select.PostGroupOps, stages, sortFields);
+        AppendSelectOpStages(select.PostGroupOps, stages, sortFields, select.Projection);
     }
 
     // The terminal scalar aggregate (Count/Sum/Min/Max/Average/Any/All) and the unordered Last()/LastOrDefault() collapse.
@@ -501,14 +510,14 @@ internal sealed class MongoSelectLowerer
     {
         if (operand.Grouping is { } grouping)
         {
-            stages.Add(new MongoGroupStage(grouping));
+            AddGroupStage(grouping, stages);
             AppendSelectOpStages(operand.GroupOps, stages, sortFields);
         }
 
         stages.Add(new MongoProjectStage(
             [.. InOrderOf(firstOperand, operand.EmittedProjection).Select(p => WithNullUnderMissingParent(operand, p))], missingAsNull: true,
             [.. operand.PresentUnwoundDocuments]));
-        AppendSelectOpStages(operand.PostGroupOps, stages, sortFields);
+        AppendSelectOpStages(operand.PostGroupOps, stages, sortFields, operand.EmittedProjection);
     }
 
     private static IEnumerable<MongoProjection> InOrderOf(IReadOnlyList<MongoProjection>? firstOperand, IReadOnlyList<MongoProjection> projections)
@@ -560,19 +569,22 @@ internal sealed class MongoSelectLowerer
     {
         foreach (var link in select.SetOperations)
         {
+            var rows = link.OperandsProjected ? firstOperand : null;
+            var rowValues = rows is null ? null : InstantKeys.RowValues(rows);
+
             // Ops recorded between the previous link and this one act on the result combined so far.
-            AppendSelectOpStages(link.PrecedingOps, stages, sortFields);
+            AppendSelectOpStages(link.PrecedingOps, stages, sortFields, rows);
 
             var operandStages = AppendSetOpOperandStages(link, firstOperand, sortFields);
 
             if (link.Kind is MongoSetOperationKind.Intersect or MongoSetOperationKind.Except)
             {
-                stages.Add(new MongoSetDifferenceStage(link.Kind, operandStages, link.OperandCollectionName));
+                stages.Add(new MongoSetDifferenceStage(link.Kind, operandStages, link.OperandCollectionName, rowValues));
             }
             else
             {
                 stages.Add(new MongoUnionWithStage(
-                    operandStages, link.OperandCollectionName, dedup: link.Kind == MongoSetOperationKind.Union));
+                    operandStages, link.OperandCollectionName, dedup: link.Kind == MongoSetOperationKind.Union, rowValues));
             }
         }
     }
@@ -611,7 +623,7 @@ internal sealed class MongoSelectLowerer
         }
 
         AppendSetOpChainStages(link.OperandSelect, firstOperand, operandStages, sortFields);
-        AppendSelectOpStages(link.OperandSelect.TrailingOps, operandStages, sortFields);
+        AppendSelectOpStages(link.OperandSelect.TrailingOps, operandStages, sortFields, link.OperandsProjected ? firstOperand : null);
 
         if (link.RenamedFrom is var (from, to))
         {
@@ -621,10 +633,12 @@ internal sealed class MongoSelectLowerer
         return operandStages;
     }
 
+    // rows: the projection that gave the rows, if one did.
     private static void AppendSelectOpStages(
         IReadOnlyList<MongoSelectOp> ops,
         List<MongoPipelineStage> stages,
-        SyntheticSortFieldAllocator sortFields)
+        SyntheticSortFieldAllocator sortFields,
+        IReadOnlyList<MongoProjection>? rows = null)
     {
         foreach (var op in ops)
         {
@@ -650,9 +664,10 @@ internal sealed class MongoSelectLowerer
                     stages.Add(new MongoUnsetStage(exclude));
                 }
 
-                stages.Add(new MongoGroupByRootStage(distinctOp.By));
+                var by = distinctOp.By ?? (rows is null ? null : InstantKeys.RowValues(rows));
+                stages.Add(new MongoGroupByRootStage(by));
                 stages.Add(
-                    new MongoReplaceRootStage(distinctOp.By is null ? "_id" : MongoGroupByRootStage.FirstField, mergeOwnerKeySentinels: false));
+                    new MongoReplaceRootStage(by is null ? "_id" : MongoGroupByRootStage.FirstField, mergeOwnerKeySentinels: false));
                 continue;
             }
 

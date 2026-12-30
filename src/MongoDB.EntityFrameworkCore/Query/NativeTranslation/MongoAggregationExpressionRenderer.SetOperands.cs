@@ -43,6 +43,62 @@ internal static partial class MongoAggregationExpressionRenderer
             : rendered;
     }
 
+    // The server's set operators compare the stored documents. With a DateTimeOffset in the elements they are compared by a key instead, with the
+    // instant (InstantKeys), and the first of the elements that are equal stays. Null if there is none.
+    private static BsonDocument? TryRenderSetOperatorByInstant(MongoArrayExpression array, PlaceholderTable placeholders, string? elementVariable)
+    {
+        var variable = NestedElementVariable(elementVariable);
+        if (TryRenderElementKey(array.Source!.Element, "$$" + variable, variable) is not { } key)
+        {
+            return null;
+        }
+
+        var elements = RenderSetOperand(array.Source!, placeholders, elementVariable);
+        if (array.Second is { } second)
+        {
+            var others = RenderSetOperand(second, placeholders, elementVariable);
+            elements = array.Operation == MongoArrayOperation.Union
+                ? new BsonDocument("$concatArrays", new BsonArray { elements, others })
+                : new BsonDocument("$filter", new BsonDocument
+                {
+                    { "input", elements },
+                    { "as", variable },
+                    {
+                        "cond", NotIf(
+                            array.Operation == MongoArrayOperation.Except,
+                            new BsonDocument("$in", new BsonArray { key, KeysOf(others) }))
+                    }
+                });
+        }
+
+        return new BsonDocument("$reduce", new BsonDocument
+        {
+            { "input", elements },
+            { "initialValue", new BsonArray() },
+            {
+                "in", new BsonDocument("$cond", new BsonArray
+                {
+                    new BsonDocument("$in", new BsonArray { TryRenderElementKey(array.Source!.Element, "$$this", variable)!, KeysOf("$$value") }),
+                    "$$value",
+                    new BsonDocument("$concatArrays", new BsonArray { "$$value", new BsonArray { "$$this" } })
+                })
+            }
+        });
+
+        // In a scope of its own: the filter's element has the same name.
+        BsonDocument KeysOf(BsonValue values)
+        {
+            var nested = NestedElementVariable(variable);
+            return RenderMap(values, nested, TryRenderElementKey(array.Source!.Element, "$$" + nested, nested)!);
+        }
+    }
+
+    private static BsonDocument? TryRenderElementKey(MongoArrayElementInfo element, string path, string variable)
+        => MongoExpressionTranslator.IsStoredDateTimeOffset(element) ? RenderInstantAt(path)
+            : element is { StructuralType: { } type, ComparesContents: true } && InstantKeys.HasInstant(type)
+                ? TryRenderItemContents(type, path, variable, byInstant: true)
+                : null;
+
     // An element of `array` made from the mapped members of the documents in it, or null if it holds none.
     private static BsonDocument? TryRenderElementContents(MongoArrayExpression array, string path, string variable)
     {
@@ -77,8 +133,8 @@ internal static partial class MongoAggregationExpressionRenderer
         => new("$map", new BsonDocument { { "input", input }, { "as", variable }, { "in", result } });
 
     // One item of a list. A complex collection can hold nulls.
-    private static BsonDocument? TryRenderItemContents(ITypeBase type, string path, string variable)
-        => TryRenderContents(type, path, variable) is { } contents
+    private static BsonDocument? TryRenderItemContents(ITypeBase type, string path, string variable, bool byInstant = false)
+        => TryRenderContents(type, path, variable, byInstant) is { } contents
             ? type is IComplexType ? NullOr(path, contents) : contents
             : null;
 
@@ -89,7 +145,8 @@ internal static partial class MongoAggregationExpressionRenderer
         });
 
     // The mapped members of the document at `path`, or null if one can't be written as a field.
-    private static BsonDocument? TryRenderContents(ITypeBase type, string path, string variable)
+    // byInstant: with the instant of each DateTimeOffset, to compare the contents and not to read them (InstantKeys).
+    private static BsonDocument? TryRenderContents(ITypeBase type, string path, string variable, bool byInstant = false)
     {
         var contents = new BsonDocument();
         var keyParts = new BsonDocument();
@@ -112,7 +169,8 @@ internal static partial class MongoAggregationExpressionRenderer
                 var isKeyPart = property.IsCompositeKeyPart();
                 var field = $"{path}.{(isKeyPart ? "_id." : "")}{name}";
                 // A missing value that can't be null is read as a default, or refused, so it stays missing.
-                (isKeyPart ? keyParts : contents)[name] = property.IsNullable ? IfNull(field, BsonNull.Value) : field;
+                (isKeyPart ? keyParts : contents)[name] = byInstant && MongoExpressionTranslator.IsStoredDateTimeOffset(property) ? RenderInstantAt(field)
+                    : property.IsNullable ? IfNull(field, BsonNull.Value) : field;
             }
 
             foreach (var complexProperty in declaringType.GetComplexProperties())
@@ -155,7 +213,7 @@ internal static partial class MongoAggregationExpressionRenderer
                 return false;
             }
 
-            if (TryRenderMemberContents(memberType, $"{path}.{name}", isCollection, canBeNull, variable) is not { } member)
+            if (TryRenderMemberContents(memberType, $"{path}.{name}", isCollection, canBeNull, variable, byInstant) is not { } member)
             {
                 return false;
             }
@@ -171,15 +229,16 @@ internal static partial class MongoAggregationExpressionRenderer
         }
     }
 
-    private static BsonDocument? TryRenderMemberContents(ITypeBase type, string field, bool isCollection, bool canBeNull, string variable)
+    private static BsonDocument? TryRenderMemberContents(
+        ITypeBase type, string field, bool isCollection, bool canBeNull, string variable, bool byInstant = false)
     {
         if (!isCollection)
         {
-            return TryRenderContents(type, field, variable) is { } contents ? NullOr(field, contents) : null;
+            return TryRenderContents(type, field, variable, byInstant) is { } contents ? NullOr(field, contents) : null;
         }
 
         var nestedVariable = NestedElementVariable(variable);
-        if (TryRenderItemContents(type, "$$" + nestedVariable, nestedVariable) is not { } item)
+        if (TryRenderItemContents(type, "$$" + nestedVariable, nestedVariable, byInstant) is not { } item)
         {
             return null;
         }
@@ -194,8 +253,8 @@ internal static partial class MongoAggregationExpressionRenderer
     /// What a whole owned object, or a list of them, contains, in a form that is equal when the contents are. <see langword="null"/> if a member can't be
     /// written as a field.
     /// </summary>
-    internal static BsonDocument? TryRenderOwnedContents(MongoOwnedValue value, string path)
-        => TryRenderMemberContents(value.EntityType, "$" + path, value.IsCollection, canBeNull: false, NestedElementVariable(null));
+    internal static BsonDocument? TryRenderOwnedContents(MongoOwnedValue value, string path, bool byInstant = false)
+        => TryRenderMemberContents(value.EntityType, "$" + path, value.IsCollection, canBeNull: false, NestedElementVariable(null), byInstant);
 
     // A key that EF Core made up: it says which object this is, or whose, not what it contains. A type with a key of its own stores its foreign key.
     private static bool IsSynthesizedKey(IReadOnlyProperty property)
