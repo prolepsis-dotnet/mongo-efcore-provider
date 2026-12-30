@@ -54,6 +54,9 @@ internal sealed class ConstructedRowNullCheckRemover : ExpressionVisitor
             {
                 switch (call.Method.Name)
                 {
+                    // The last lambda of a SelectMany without a result selector gives a collection.
+                    case nameof(Queryable.SelectMany) when call.Arguments.Count == 2:
+                        return null;
                     case nameof(Queryable.Select) or nameof(Queryable.Join) or nameof(Queryable.GroupJoin) or nameof(Queryable.SelectMany) or "LeftJoin" or "RightJoin"
                         when call.Arguments[^1].NodeType == ExpressionType.Quote:
                         return call.Arguments[^1].UnwrapLambdaFromQuote().Body is var body && IsConstruction(body) ? body : null;

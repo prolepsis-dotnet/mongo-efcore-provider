@@ -466,10 +466,10 @@ internal static class ContainsOverComputedValueRewriter
                     var members = ConstructedRowMembers.RowTypeFinder.IsRowType(construction.Type, model)
                         ? ConstructedRowMembers.RowTypeFinder.MatchMembers(constructor)
                         : null;
-                    return members is not null && Array.FindIndex(members, m => m.Name == member.Name) is >= 0 and var position
+                    return members is not null && Array.FindIndex(members, m => IsSameMember(m, member)) is >= 0 and var position
                         ? construction.Arguments[position]
                         : null;
-                case NewExpression tuple:
+                case NewExpression tuple when typeof(ITuple).IsAssignableFrom(tuple.Type):
                     arguments = tuple.Arguments;
                     break;
                 case MethodCallExpression { Object: null, Method.Name: nameof(Tuple.Create) } create

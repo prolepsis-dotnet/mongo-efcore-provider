@@ -175,6 +175,28 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
         int ICounted.Count => 2 * Count;
     }
 
+    // The member has the name of a tuple's, and another value.
+    public sealed record Labeled(string Name, int Year)
+    {
+        public string Item1 => "x" + Name;
+    }
+
+    public interface IHasName
+    {
+        string Name { get; }
+    }
+
+    public sealed record Masked(string Name) : IHasName, IComparable<Masked>
+    {
+        string IHasName.Name => "x";
+        public int CompareTo(Masked? other) => string.CompareOrdinal(Name, other?.Name);
+    }
+
+    // The compiler reads the member of the interface without a cast.
+    private static IQueryable<string> InterfaceNames<T>(IQueryable<T> rows)
+        where T : class, IHasName
+        => rows.OrderBy(r => r).Select(r => r.Name);
+
     public class Named(string name)
     {
         public string Name { get; } = name;
@@ -372,6 +394,8 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
         ["row in another, compared"] = q => q.Select(o => new { R = new PlaceRow(o.Country, o.Year) }).Where(x => x.R == new PlaceRow("UK", 2021)).ToList(),
         ["row in another, no such parameter"] = q => q.Select(o => new { R = new Renamed(o.Country) }).Where(x => x.R.Name == "UK").ToList(),
         ["member of an interface, Contains"] = q => q.Select(o => new Doubled(o.Country, o.Lines.Count)).Select(r => r.Name + ((ICounted)r).Count).Contains("US4"),
+        ["member of an interface through a type parameter, Contains"] = q => InterfaceNames(q.Select(o => new Masked(o.Country))).Contains("US"),
+        ["member called as one of a tuple, Contains"] = q => q.Select(o => new Labeled(o.Country, o.Year)).Select(r => r.Item1).Contains("US"),
         // The row is missing where the join matched nothing.
         ["row of a left join compared with null"] = q => (from o in q join p in q.Where(x => x.Year == 2021).Select(x => new PlaceRow(x.City, x.Id)) on o.Id equals p.Year into ps from p in ps.DefaultIfEmpty() select new { o.Id, None = p == null }).ToList(),
         ["one row or another"] = q => q.Select(o => o.Year > 2020 ? new NameRow(o.Country) : new NameRow(o.City)).Distinct().Where(r => r.Name == "UK").ToList()
