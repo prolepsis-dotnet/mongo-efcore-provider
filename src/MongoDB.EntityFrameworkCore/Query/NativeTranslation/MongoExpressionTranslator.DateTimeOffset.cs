@@ -64,6 +64,11 @@ internal sealed partial class MongoExpressionTranslator
             return true;
         }
 
+        var leftItem = leftField == null ? TryTranslateItemInstant(left) : null;
+        var rightItem = rightField == null ? TryTranslateItemInstant(right) : null;
+        if (leftItem != null || rightItem != null)
+            return TryTranslateItemInstantComparison(left, right, comparison, nodeType, leftField, leftItem, rightField, rightItem, out result);
+
         var other = leftField != null ? right : left;
         // A null literal tests for presence, which the general arms do.
         if ((leftField ?? rightField) is not { } field || other is ConstantExpression { Value: null } || !RuntimeClock.IsClosed(other))
@@ -102,6 +107,136 @@ internal sealed partial class MongoExpressionTranslator
                     new MongoBinaryExpression(
                         MongoBinaryOperator.LessThanOrEqual, stored, DateTimeOffsetBound(other, UpperBound(comparison)))),
                 exactValue);
+    }
+
+    // At least one side is an element or item of an array, or a value computed from stored ones.
+    private bool TryTranslateItemInstantComparison(
+        Expression left, Expression right, MongoBinaryOperator comparison, ExpressionType nodeType, StoredOffset? leftField, MongoExpression? leftItem,
+        StoredOffset? rightField, MongoExpression? rightItem, out MongoBinaryExpression? result)
+    {
+        result = null;
+        var leftInstant = leftItem ?? (leftField == null ? null : Instant(leftField));
+        var rightInstant = rightItem ?? (rightField == null ? null : Instant(rightField));
+        if (leftInstant != null && rightInstant != null)
+        {
+            _comparesStoredInstant = true;
+            result = new MongoBinaryExpression(comparison, leftInstant, rightInstant);
+            return true;
+        }
+
+        var other = leftInstant != null ? right : left;
+        // A null literal tests for presence, which the general arms do.
+        if (other is ConstantExpression { Value: null } || !RuntimeClock.IsClosed(other))
+            return false;
+
+        if (leftInstant == null)
+            comparison = MapComparisonOperator(Mirror(nodeType))!.Value;
+
+        _comparesStoredInstant = true;
+        var instant = (leftInstant ?? rightInstant)!;
+        var exact = new MongoBinaryExpression(comparison, instant, DateTimeOffsetBound(other, DateTimeOffsetBoundKind.Instant));
+        result = comparison == MongoBinaryOperator.NotEqual || instant is not MongoInstantExpression { Operand: MongoCurrentElementExpression element }
+            ? exact
+            : And(
+                And(
+                    new MongoBinaryExpression(
+                        MongoBinaryOperator.GreaterThanOrEqual, element, DateTimeOffsetBound(other, LowerBound(comparison))),
+                    new MongoBinaryExpression(
+                        MongoBinaryOperator.LessThanOrEqual, element, DateTimeOffsetBound(other, UpperBound(comparison)))),
+                exact);
+        return true;
+    }
+
+    /// <summary>
+    /// The instant of a <see cref="DateTimeOffset"/> that <paramref name="node"/> reads from an array, or computes in the form that it is stored
+    /// in (<c>x.Sent ?? x.Received</c>), or <see langword="null"/> if it isn't one.
+    /// </summary>
+    private MongoInstantExpression? TryTranslateItemInstant(Expression node)
+    {
+        if (node.Type.UnwrapNullableType() != typeof(DateTimeOffset) || RuntimeClock.IsClosed(node))
+            return null;
+
+        var value = TranslateArrayValue(node) ?? TranslateReferencedElementReduction(node) ?? TranslateOperand(node);
+        return value is not null
+               && IsStoredDateTimeOffsetValue(value)
+               && MongoAggregationExpressionRenderer.CanRender(value)
+            ? new MongoInstantExpression(value)
+            : null;
+    }
+
+    // Whether the value is a stored document in the default form on the server. A date computed from one, such as `x.Sent.AddDays(1)`, isn't.
+    private static bool IsStoredDateTimeOffsetValue(MongoExpression value)
+        => value switch
+        {
+            MongoCoalesceExpression coalesce => IsStoredDateTimeOffsetValue(coalesce.Left) && IsStoredDateTimeOffsetValue(coalesce.Right),
+            MongoConditionalExpression conditional
+                => IsStoredDateTimeOffsetValue(conditional.IfTrue) && IsStoredDateTimeOffsetValue(conditional.IfFalse),
+            MongoConstantExpression or MongoParameterExpression => true,
+            MongoFieldExpression field => IsStoredDateTimeOffset(field.Property),
+            MongoOuterFieldExpression field => IsStoredDateTimeOffset(field.Property),
+            // The member of the first or last element by a key.
+            MongoMappedArrayReduceExpression { IsElementSelection: true, ResultExpression: { } member } => IsStoredDateTimeOffsetValue(member),
+            // A value of an earlier stage.
+            MongoElementRefExpression { ValueProperty: null } => value.Type.UnwrapNullableType() == typeof(DateTimeOffset),
+            _ => StoredElement(value) is { } element && IsStoredDateTimeOffset(element)
+        };
+
+    private static bool IsStoredDateTimeOffset(IProperty property)
+        => property.ClrType.UnwrapNullableType() == typeof(DateTimeOffset) && StoredSerialization.HasDefaultKeySerialization(property);
+
+    private static bool IsStoredDateTimeOffset(MongoArrayElementInfo element)
+        => element is { StructuralType: null, IsDefaultSerialized: true } && element.ClrType.UnwrapNullableType() == typeof(DateTimeOffset);
+
+    // `x.Times.Contains(value)`. The array is mapped to its instants, unless it is a stored one and the value is known before the query runs: then a
+    // range over the elements goes first. Null, to decline, for a value that is neither known nor stored.
+    private MongoExpression? TranslateDateTimeOffsetArrayContains(MongoArrayExpression array, Expression item)
+    {
+        var element = new MongoCurrentElementExpression(array.Element);
+        if (RuntimeClock.IsClosed(item))
+        {
+            return NarrowByInstantRange(
+                array,
+                And(
+                    And(
+                        new MongoBinaryExpression(
+                            MongoBinaryOperator.GreaterThanOrEqual, element, DateTimeOffsetBound(item, DateTimeOffsetBoundKind.Lowest)),
+                        new MongoBinaryExpression(
+                            MongoBinaryOperator.LessThanOrEqual, element, DateTimeOffsetBound(item, DateTimeOffsetBoundKind.Highest))),
+                    new MongoBinaryExpression(
+                        MongoBinaryOperator.Equal, new MongoInstantExpression(element),
+                        DateTimeOffsetBound(item, DateTimeOffsetBoundKind.Instant))));
+        }
+
+        var instant = TryResolveStoredDateTimeOffset(item) is { } field ? Instant(field) : (MongoExpression?)TryTranslateItemInstant(item);
+        if (instant == null)
+            return null;
+
+        _comparesStoredInstant = true;
+        return MongoArrayAnyExpression.Contains(array.Map(new MongoInstantExpression(element), ForComputed(typeof(long?))), instant);
+    }
+
+    /// <summary>
+    /// <c>array.Any(predicate)</c>. Each range of instants in the conjunction of <paramref name="predicate"/> is also tested on its own, in an
+    /// <c>$elemMatch</c>, which can use an index: the exact test of an instant can't.
+    /// </summary>
+    private MongoExpression NarrowByInstantRange(MongoArrayExpression array, MongoExpression predicate)
+    {
+        MongoExpression result = MongoArrayAnyExpression.Any(array, predicate);
+        if (predicate.AnyNode(n => n is MongoInstantExpression))
+            _comparesStoredInstant = true;
+
+        if (array is not { Operation: MongoArrayOperation.Path, IsOuter: false })
+            return result;
+
+        foreach (var range in InstantRanges(predicate))
+            result = And(MongoArrayAnyExpression.Any(array, range), result);
+
+        return result;
+
+        static IEnumerable<MongoExpression> InstantRanges(MongoExpression node)
+            => node is not MongoBinaryExpression { Operator: MongoBinaryOperator.AndAlso } and ? []
+                : IsStoredInstantRange(and.Left) && IsStoredInstantRange(and.Right) ? [and]
+                : [.. InstantRanges(and.Left), .. InstantRanges(and.Right)];
     }
 
     // `x.Sent.DateTime`, `.Date` and `.TimeOfDay` of a stored DateTimeOffset are its clock time, which the stored Ticks hold exactly, so they compare
@@ -307,11 +442,29 @@ internal sealed partial class MongoExpressionTranslator
             return true;
         }
 
-        if (item.Type.UnwrapNullableType() != typeof(DateTimeOffset)
-            || TryResolveStoredDateTimeOffset(UnwrapNullableRelabel(item)) is not { } field
-            || !RuntimeClock.IsClosed(collection))
-        {
+        if (item.Type.UnwrapNullableType() != typeof(DateTimeOffset) || !RuntimeClock.IsClosed(collection))
             return false;
+
+        if (TryResolveStoredDateTimeOffset(UnwrapNullableRelabel(item)) is not { } field)
+        {
+            if (TryTranslateItemInstant(UnwrapNullableRelabel(item)) is not { } itemInstant)
+                return false;
+
+            _comparesStoredInstant = true;
+            var listedInstant = new MongoComputedInExpression(
+                itemInstant,
+                DateTimeOffsetBound(collection, DateTimeOffsetBoundKind.ListInstants, rawElementType: typeof(long?)),
+                negated: false);
+            result = itemInstant.Operand is not MongoCurrentElementExpression element
+                ? listedInstant
+                : And(
+                    And(
+                        new MongoBinaryExpression(
+                            MongoBinaryOperator.GreaterThanOrEqual, element, DateTimeOffsetBound(collection, DateTimeOffsetBoundKind.ListLower)),
+                        new MongoBinaryExpression(
+                            MongoBinaryOperator.LessThanOrEqual, element, DateTimeOffsetBound(collection, DateTimeOffsetBoundKind.ListUpper))),
+                    listedInstant);
+            return true;
         }
 
         _comparesStoredInstant = true;
@@ -393,10 +546,15 @@ internal sealed partial class MongoExpressionTranslator
         => node is MongoBinaryExpression
         {
             IsComparison: true,
-            Left: MongoFieldExpression field,
+            Left: var value,
             Right: MongoParameterExpression { RuntimeEvaluator: not null }
         }
-           && field.Property.ClrType.UnwrapNullableType() == typeof(DateTimeOffset);
+           && value switch
+           {
+               MongoFieldExpression field => field.Property.ClrType.UnwrapNullableType() == typeof(DateTimeOffset),
+               MongoCurrentElementExpression { Element: var element } => IsStoredDateTimeOffset(element),
+               _ => false
+           };
 
     // The instant, or a clock time in ticks, as built here: from the stored Ticks, or a DateTime's time of day.
     private static bool IsStoredInstant(MongoExpression node)
@@ -406,6 +564,7 @@ internal sealed partial class MongoExpressionTranslator
             MongoOuterFieldExpression { ElementName: var path } => path.EndsWith(".Ticks", StringComparison.Ordinal),
             MongoBinaryExpression { Operator: MongoBinaryOperator.Subtract or MongoBinaryOperator.Modulo, Left: var left } => IsStoredInstant(left),
             MongoDatePartExpression { Part: MongoDatePart.TimeOfDay } => true,
+            MongoInstantExpression => true,
             _ => false
         };
 

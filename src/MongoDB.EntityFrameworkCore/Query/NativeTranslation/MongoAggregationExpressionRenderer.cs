@@ -85,6 +85,7 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoArrayAggregateExpression aggregate
                 => new BsonDocument(aggregate.OperatorName, RenderSoleOperand(aggregate.Array, placeholders, elementVariable)),
             MongoArrayAnyExpression any => RenderArrayAny(any, placeholders, elementVariable),
+            MongoInstantExpression instant => RenderInstant(instant, placeholders, elementVariable),
             MongoConstantExpression or MongoParameterExpression => MongoValueRenderer.RenderValue(node, placeholders),
             // $and short-circuits, so a following $toX never sees a non-number.
             MongoNumericTypeBracketExpression bracket
@@ -239,6 +240,7 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoStringIndexOfExpression indexOf => CanRender(indexOf.Haystack) && CanRender(indexOf.Needle)
                 && (indexOf.Start is null || CanRender(indexOf.Start)),
             MongoStringLengthExpression length => CanRender(length.Operand),
+            MongoInstantExpression instant => CanRender(instant.Operand),
             MongoMathExpression math => math.Operands.All(CanRender),
             MongoTrimExpression trim => CanRender(trim.Source) && (trim.Chars is null || CanRender(trim.Chars)),
             MongoSubstringExpression s => CanRender(s.Source) && CanRender(s.Start) && (s.Length is null || CanRender(s.Length)),
@@ -460,6 +462,21 @@ internal static partial class MongoAggregationExpressionRenderer
             });
         return NullPropagating(
             new BsonDocument("$substrCP", new BsonArray { source, start, length }), (node.Source, source));
+    }
+
+    // $subtract and $multiply are null for a null or missing operand, and so is an element of a document that isn't there.
+    private static BsonValue RenderInstant(MongoInstantExpression node, PlaceholderTable placeholders, string? elementVariable)
+    {
+        var date = Render(node.Operand, placeholders, elementVariable);
+        return date is BsonString path
+            ? Instant(path.Value)
+            : new BsonDocument("$let", new BsonDocument { { "vars", new BsonDocument("date", date) }, { "in", Instant("$$date") } });
+
+        static BsonDocument Instant(string date)
+            => new("$subtract", new BsonArray
+            {
+                date + ".Ticks", new BsonDocument("$multiply", new BsonArray { date + ".Offset", TimeSpan.TicksPerMinute })
+            });
     }
 
     private static BsonValue RenderLength(MongoStringLengthExpression node, PlaceholderTable placeholders, string? elementVariable)
@@ -1294,6 +1311,7 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoStringLengthExpression length => MayBeNull(length.Operand),
             MongoStringIndexOfExpression indexOf => MayBeNull(indexOf.Haystack) || MayBeNull(indexOf.Needle),
             MongoConcatExpression => false,
+            MongoInstantExpression => true,
             // An item the array doesn't have is null, whatever its CLR type.
             MongoArrayItemExpression arrayItem => arrayItem.DefaultValue is null,
             MongoArrayAggregateExpression aggregate => aggregate.IsNullWhenEmpty,
