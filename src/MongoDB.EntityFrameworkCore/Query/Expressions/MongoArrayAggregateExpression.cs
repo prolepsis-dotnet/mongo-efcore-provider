@@ -47,6 +47,10 @@ internal sealed class MongoArrayAggregateExpression : MongoExpression
     public bool IsNullWhenEmpty
         => OperatorName is "$max" or "$min" or "$avg";
 
+    /// <summary>The text whose parts are counted, if any: the number of parts of a null text is null, as its length is.</summary>
+    public MongoExpression? CountedText
+        => OperatorName == SizeOperator ? Array.SplitText : null;
+
     /// <inheritdoc />
     public override IEnumerable<MongoExpression> Children
         => [Array];

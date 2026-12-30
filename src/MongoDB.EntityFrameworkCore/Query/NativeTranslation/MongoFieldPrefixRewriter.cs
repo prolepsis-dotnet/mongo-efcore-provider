@@ -152,6 +152,7 @@ internal static class MongoFieldPrefixRewriter
             MongoArrayOperation.Concat or MongoArrayOperation.Union or MongoArrayOperation.Intersect or MongoArrayOperation.Except
                 or MongoArrayOperation.DefaultIfEmpty
                 => array.With(RewriteArray(array.Source!, prefix), second: RewriteArray(array.Second!, prefix)),
+            MongoArrayOperation.Split => MongoArrayExpression.ForSplit(Rewrite(array.Argument!, prefix), array.Separator!, array.Element),
             MongoArrayOperation.Values
                 => array.Items is null ? array : MongoArrayExpression.ForItems(array.Items.Select(i => Rewrite(i, prefix)).ToList(), array.Element),
             _ => throw new NativeTranslationNotSupportedException($"Cannot prefix-rewrite the array operation '{array.Operation}'.")

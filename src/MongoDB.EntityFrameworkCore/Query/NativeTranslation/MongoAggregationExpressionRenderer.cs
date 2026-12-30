@@ -82,8 +82,7 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoCurrentElementExpression => "$$" + (elementVariable ?? "CURRENT"),
             MongoArrayExpression array => RenderArray(array, placeholders, elementVariable),
             MongoArrayItemExpression arrayItem => RenderArrayItem(arrayItem, placeholders, elementVariable),
-            MongoArrayAggregateExpression aggregate
-                => new BsonDocument(aggregate.OperatorName, RenderSoleOperand(aggregate.Array, placeholders, elementVariable)),
+            MongoArrayAggregateExpression aggregate => RenderArrayAggregate(aggregate, placeholders, elementVariable),
             MongoArrayAnyExpression any => RenderArrayAny(any, placeholders, elementVariable),
             MongoInstantExpression instant => RenderInstant(instant, placeholders, elementVariable),
             MongoConstantExpression or MongoParameterExpression => MongoValueRenderer.RenderValue(node, placeholders),
@@ -1282,6 +1281,7 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoConstructedDateExpression constructed => constructed.Parts.Any(MayReadMissing),
             MongoConditionalExpression conditional => MayReadMissing(conditional.IfTrue) || MayReadMissing(conditional.IfFalse),
             MongoCoalesceExpression coalesce => MayReadMissing(coalesce.Right),
+            MongoArrayAggregateExpression { CountedText: { } text } => MayReadMissing(text),
             _ => false
         };
 
@@ -1356,7 +1356,7 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoInstantExpression => true,
             // An item the array doesn't have is null, whatever its CLR type.
             MongoArrayItemExpression arrayItem => arrayItem.DefaultValue is null,
-            MongoArrayAggregateExpression aggregate => aggregate.IsNullWhenEmpty,
+            MongoArrayAggregateExpression aggregate => aggregate.IsNullWhenEmpty || aggregate.CountedText is { } text && MayBeNull(text),
             // Select(x => x.Size.Width).Distinct() has a null for each x without a Size.
             MongoCurrentElementExpression current => IsNullableClrType(current.Type) || current.Element.MayBeNull,
             // The looked-up array can be empty.
