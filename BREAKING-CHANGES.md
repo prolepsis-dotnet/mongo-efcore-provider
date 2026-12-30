@@ -1149,7 +1149,10 @@ The operation throws `InvalidOperationException` before anything is written. Thi
 * an enum with `[Flags]`, or over `uint` or `ulong`, that is not stored as a string
 * `ToUpper`, `ToLower` and their `Invariant` forms in a value lambda, which changed only ASCII letters (`é` stayed `é` under `ToUpper`). In a filter they still work against a known value, as in `i.Name.ToUpper() == name` or `StartsWith`. Other forms, such as a comparison of two properties, throw
 
-Concatenation is covered also when the date in it is a variable or a constant, such as `i.Name + date`.
+Concatenation is covered also when the date in it is a variable or a constant, such as `i.Name + date`, and when one of the values in a choice is such a value,
+such as `i.Name + (i.Flag ? (object)i.When : i.Name)`. So is `EF.Property<object>(i, "When")`, by
+the type of the property. A variable of type `object`, or of an interface such as `IFormattable`, is turned into text by .NET, so `i.Name + value` stores the
+.NET text of a date in it.
 
 A `bool` and any other enum are written as in .NET: `i.Flag.ToString()` stores `True`, and `i.Name + i.Status` the name of the status.
 
