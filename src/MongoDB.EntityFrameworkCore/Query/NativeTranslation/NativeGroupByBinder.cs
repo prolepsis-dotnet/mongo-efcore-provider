@@ -288,7 +288,7 @@ internal static partial class NativeGroupByBinder
                 continue;
             }
 
-            flatten.Add(new MongoProjection(memberName, memberValue, ThrowsOnNull: throwsOnNull));
+            flatten.Add(new MongoProjection(memberName, memberValue, ThrowsOnNull: throwsOnNull, ReadsValueOfNullable: ReadsValueOfNullable(valueExpr)));
         }
 
         // An ordered First sorts the group's documents before the $group, which changes what every other order-sensitive accumulator sees: it is admitted only as
@@ -429,7 +429,7 @@ internal static partial class NativeGroupByBinder
     {
         result = null;
         throwsOnNull = false;
-        value = GroupNullableValueRewriter.Instance.Visit(value);
+        value = GroupNullableValueRewriter.Rewrite(value);
 
         if (TryResolveKeyAccess(MongoExpressionTranslator.Unwrap(value), scope, out var keyPath, out var keySource))
         {
@@ -445,10 +445,7 @@ internal static partial class NativeGroupByBinder
             }
             else
             {
-                throwsOnNull = FindKeyPart(keyPath, scope) is { ThrowsOnNull: true } || ReadsValueOfOptionalKeyObject(keyPath, keySource.Type, scope)
-                               // `(int)g.Key`. A member of a nested construction converts the null itself, and throws then.
-                               || isResultMember && Nullable.GetUnderlyingType(keySource.Type) is not null
-                               && IsNonNullableValueType(NativeSlotPopulator.UnwrapBoxingToObjectType(value));
+                throwsOnNull = FindKeyPart(keyPath, scope) is { ThrowsOnNull: true } || ReadsValueOfOptionalKeyObject(keyPath, keySource.Type, scope);
             }
 
             result = ReadKeyMember(mongoQ.Select, keyPath, keySource, scope);
@@ -463,11 +460,7 @@ internal static partial class NativeGroupByBinder
             accumulators.Add(acc);
             result = flattenRead;
             // An accumulator whose all-null group must throw rather than read 0 is flagged like a throwing key read.
-            var valueType = NativeSlotPopulator.UnwrapBoxingToObjectType(value);
-            throwsOnNull = MongoAggregationExpressionRenderer.ReadsNullAsDefault(valueType, flattenRead)
-                           // `(int)g.Max(o => o.Score)`, as for a key. A sum is never null.
-                           || isResultMember && acc.Operator != "$sum" && IsNonNullableValueType(valueType)
-                           && Nullable.GetUnderlyingType(MongoExpressionTranslator.Unwrap(value).Type) is not null;
+            throwsOnNull = MongoAggregationExpressionRenderer.ReadsNullAsDefault(NativeSlotPopulator.UnwrapBoxingToObjectType(value), flattenRead);
             return true;
         }
 
@@ -483,7 +476,7 @@ internal static partial class NativeGroupByBinder
             return true;
         }
 
-        return TryTranslateGroupComputation(mongoQ, value, scope, accumulators, nextOutputField, isResultMember, out result, out throwsOnNull);
+        return TryTranslateGroupComputation(mongoQ, value, scope, accumulators, nextOutputField, out result, out throwsOnNull);
     }
 
     // A nested construction as a member value: each member goes through the same key/accumulator/computed dispatch (TryBindGroupMemberValue), recursing for deeper
@@ -1365,6 +1358,7 @@ internal static partial class NativeGroupByBinder
                         keyRef)
                     : keyRef,
                 ThrowsOnNull: projection.ThrowsOnNull,
+                ReadsValueOfNullable: projection.ReadsValueOfNullable,
                 ThrowsOnMalformedNull: !marksMissing && malformedRead == NonNullableValueRead.ThrowOnMalformedNull,
                 DefaultsOnMalformedMissing: marksMissing,
                 ThrowsWhenUnmatched: projection.ThrowsWhenUnmatched));
@@ -1420,7 +1414,8 @@ internal static partial class NativeGroupByBinder
                     new MongoElementRefExpression(
                         "_id." + projection.Alias, projection.Expression.Type, valueProperty: property,
                         computedTime: MongoDatePartExpression.ComputedTimeOf(projection.Expression)),
-                    ThrowsOnNull: projection.ThrowsOnNull));
+                    ThrowsOnNull: projection.ThrowsOnNull,
+                    ReadsValueOfNullable: projection.ReadsValueOfNullable));
         }
 
         select.Grouping = new MongoGrouping(keyParts, []);
