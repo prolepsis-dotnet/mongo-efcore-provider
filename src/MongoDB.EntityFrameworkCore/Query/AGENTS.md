@@ -1226,6 +1226,9 @@ Shapers and projections:
   contributes no value (its `null` in `$in` would match a document with no discriminator). A `GetType()` test against a
   type outside the hierarchy folds to false (EF-202: driver-LINQ answers every row). It tests the root row or either side of a
   join (`pathPrefix`), never an array element.
+- **A cast entity compared with a value** (`(a as Dog) == dog`, `!=`, `Equals`, `dogs.Contains(a as Dog)`, #320) compares the type as well as the key:
+  `DowncastEqualityRewriter` writes it as `a is Dog && a == dog || !(a is Dog) && dog == null` before parameters are extracted, so in every mode. It leaves alone
+  `(a as Dog) == null` (a type test, `TryTranslateDowncastNullCheck`), a comparison of two rows, and `(Dog)a == dog`, for which .NET throws.
 - **Members of a derived type resolve on the type the row is narrowed to** (`MemberOwnerType.Narrow`): by the parameter's own type
   after `OfType<TDerived>`, or by the cast in `((Derived)e).Member` / `(e as Derived).Member`. Always narrow before `FindProperty` /
   `FindNavigation`: resolving on the base type finds nothing, and a join built without its navigation is an inner join that loses rows.
