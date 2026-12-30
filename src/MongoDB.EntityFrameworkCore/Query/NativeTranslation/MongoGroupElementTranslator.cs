@@ -434,7 +434,13 @@ internal sealed class MongoGroupElementTranslator
     private bool TryEnterPriorRows(Expression body)
     {
         if (_priorRows == null)
+        {
+            // `Select(o => o.Rank).Distinct().GroupBy(x => x % 2)`: the parameter is the value itself.
+            if (_rootTranslator.DistinctAliasScope is { Key: [{ IsRow: true }] })
+                _rootTranslator.SelfParam = FindRowParameter(body);
+
             return true;
+        }
 
         var parameters = FreeParameters.Of(body);
         _rootTranslator.ProjectedAliasScope = new MongoProjectedAliasScope(parameters.Count == 1 ? parameters[0] : null, _priorRows) { IsGrouped = true };
