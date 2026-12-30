@@ -478,6 +478,10 @@ internal sealed partial class MongoExpressionTranslator
         {
             if (rows.Key.FirstOrDefault(p => p.MemberPath == path) is { } part)
             {
+                // The server has the value before the cast.
+                if (part.CastByReader)
+                    return null;
+
                 foreach (var name in names.Skip(i))
                 {
                     if (part.FieldRef is not MongoDocumentConstructionExpression made
@@ -490,7 +494,8 @@ internal sealed partial class MongoExpressionTranslator
                         part.Name + "." + name, value, part.ThrowsOnNull,
                         ReadsNullStrictly: part.ReadsNullStrictly
                                            || made.SourceOf(name) is { } source
-                                           && NativeGroupByBinder.ReadsNullOfNullableAsValue(source, value));
+                                           && (NativeGroupByBinder.ReadsNullOfNullableAsValue(source, value)
+                                               || source.Type.IsValueType && !source.Type.IsNullableValueType() && MongoAggregationExpressionRenderer.IsNullForAbsentValue(value)));
                 }
 
                 return part;
@@ -618,8 +623,11 @@ internal sealed partial class MongoExpressionTranslator
         if (projection.Expression is MongoDocumentConstructionExpression)
             return false;
 
-        // `(float)g.Key` in an operand of a set operation: the element holds the value before the cast.
-        if (scope.IsSetOperation && scope.Operands.Any(operand => operand.Projection.Any(p => p.CastByReader && p.Alias == projection.Alias)))
+        // `(float)g.Key` in an operand of a set operation, also in an object there: the element holds the value before the cast.
+        if (scope.IsSetOperation
+            && scope.Operands.Any(
+                operand => operand.Projection.Any(
+                    p => p.CastByReader && (p.Alias == projection.Alias || projection.Alias.StartsWith(p.Alias + ".", StringComparison.Ordinal)))))
             return false;
 
         // A strict grouped accumulator (NativeGroupByBinder, #73): a comparison would silently drop the null group that reading this output must

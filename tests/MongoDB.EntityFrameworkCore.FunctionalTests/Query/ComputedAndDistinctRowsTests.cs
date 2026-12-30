@@ -175,6 +175,13 @@ public class ComputedAndDistinctRowsTests(ComputedAndDistinctRowsTests.Fixture f
         ["distinct rows: checked for null first"] = q => q.Select(o => new { V = o.Score == null ? 0 : o.Score.Value }).Distinct().GroupBy(x => x.V < 1).Select(g => new { g.Key, N = g.Count() }),
         ["distinct rows: checked for null, in a condition"] = q => q.Select(o => new { V = o.Score == null ? 0 : o.Score.Value }).Distinct().GroupBy(x => 1).Select(g => new { g.Key, N = g.Sum(x => x.V > 0 ? 1 : 2) }),
         ["distinct rows: checked reference"] = q => q.Select(o => new { V = o.Customer != null ? o.Customer.Rank + 1 : 0 }).Distinct().GroupBy(x => x.V < 3).Select(g => new { g.Key, N = g.Count() }),
+        ["distinct rows: checked reference and another test"] = q => q.Select(o => new { V = o.Customer != null && o.Rank > 1 ? o.Customer.Rank + 1 : 0 }).Distinct().GroupBy(x => x.V < 3).Select(g => new { g.Key, N = g.Count() }),
+        ["distinct rows: checked reference in an operator"] = q => q.Select(o => (o.Customer != null ? o.Customer.Rank : 0) + 1).Distinct().GroupBy(x => x < 3).Select(g => new { g.Key, N = g.Count() }),
+        ["distinct rows: checked reference, Max"] = q => q.Select(o => (o.Customer != null ? o.Customer.Rank : 0) + 1).Distinct().GroupBy(x => 1).Select(g => new { M = g.Max(x => x), N = g.Count(x => x < 3) }),
+        ["distinct rows: checked for null, joined"] = q => WithCustomer(q).Select(o => new { V = o.Score != null ? o.Score.Value + 1 : 0 }).Distinct().GroupBy(x => x.V < 1).Select(g => new { g.Key, N = g.Count() }),
+        ["distinct rows: checked for null, coalesced"] = q => q.Select(o => new { V = o.CustomerId != null ? -(o.Score ?? o.CustomerId.Value) : 0 }).Distinct().GroupBy(x => x.V < 1).Select(g => new { g.Key, N = g.Count() }),
+        ["distinct rows: Math.Max as the key"] = q => q.Select(o => o.Rank).Distinct().GroupBy(x => Math.Max(x, 2)).Select(g => new { g.Key, N = g.Count() }),
+        ["distinct rows: Math.Max of a member as the key"] = q => q.Select(o => new { V = o.Rank }).Distinct().GroupBy(x => Math.Max(x.V, 2)).Select(g => new { g.Key, N = g.Count() }),
         ["distinct rows: distinct values of a group"] = q => q.Where(o => o.Score != null).Select(o => new { o.Rank, V = o.Score!.Value }).Distinct().GroupBy(x => x.Rank).Select(g => new { g.Key, N = g.Select(x => x.V).Distinct().Max() }),
 
         ["distinct groups: Union"] = q => Counts(q).Distinct().Union(Counts(q)),
@@ -331,6 +338,10 @@ public class ComputedAndDistinctRowsTests(ComputedAndDistinctRowsTests.Fixture f
         Throws(orders.Select(o => new { V = -o.Customer!.Rank }).Distinct().GroupBy(x => x.V).Select(g => new { g.Key, N = g.Count() }));
         Throws(orders.Select(o => new { V = Math.Abs(o.Customer!.Rank) }).Distinct().GroupBy(x => x.V).Select(g => new { g.Key, N = g.Count() }));
         Throws(orders.Select(o => new { o.Id, V = o.Customer!.Rank + 1 }).Distinct().GroupBy(x => x.Id).Select(g => new { g.Key, N = g.Max(x => x.V) }));
+        Throws(orders.Select(o => (o.Rank > 1 ? o.Customer!.Rank : -1) + 1).Distinct().GroupBy(x => x).Select(g => new { g.Key, N = g.Count() }));
+        Throws(orders.Select(o => new { V = (o.Score ?? o.Customer!.Rank) + 1 }).Distinct().GroupBy(x => x.V).Select(g => new { g.Key, N = g.Count() }));
+        Throws(orders.Select(o => Math.Abs(o.Rank > 1 ? o.Customer!.Rank : 0)).Distinct().GroupBy(x => x).Select(g => new { g.Key, N = g.Count() }));
+        Throws(orders.Select(o => o.Name!.Length).Distinct().GroupBy(x => x).Select(g => new { g.Key, N = g.Count() }));
 
         static void Throws<T>(IQueryable<T> query)
             => Assert.Throws<InvalidOperationException>(() => query.ToList());
@@ -366,6 +377,19 @@ public class ComputedAndDistinctRowsTests(ComputedAndDistinctRowsTests.Fixture f
         Refused(() => orders.GroupBy(o => o.Weight).Select(g => new { P = new { F = (float)g.Key } }).Distinct().ToList());
         Refused(() => orders.GroupBy(o => o.Id).Select(g => new { F = (float)g.Max(o => o.Weight) }).Distinct().ToList());
         Refused(() => orders.GroupBy(o => o.Weight).Select(g => new { F = (float)g.Key }).Distinct().Union(orders.Select(o => new { F = o.Ratio })).ToList());
+        Refused(() => orders.GroupBy(o => o.Weight).Select(g => new { P = new { F = (float)g.Key } }).Concat(orders.GroupBy(o => o.Weight).Select(g => new { P = new { F = (float)g.Key } })).GroupBy(x => x.P.F).Select(g => g.Count()).ToList());
+        Refused(() => orders.GroupBy(o => o.Rank).Select(g => new { g.Key, F = (float)g.Max(o => o.Weight) }).Distinct().Where(x => x.F == 0.1f).ToList());
+        Refused(() => orders.GroupBy(o => o.Total).Select(g => new { D = (double?)g.Key }).Distinct().ToList());
+
+        // A null that .NET throws for would be less than every number, or left out.
+        Refused(() => orders.Select(o => o.Name!.Length).Distinct().GroupBy(x => x < 3).Select(g => new { g.Key, N = g.Count() }).ToList());
+        Refused(() => orders.Select(o => new { V = o.Name!.Length }).Distinct().GroupBy(x => x.V < 3).Select(g => new { g.Key, N = g.Count() }).ToList());
+        Refused(() => orders.Select(o => o.Rank > 1 ? o.Customer!.Rank : 0).Distinct().GroupBy(x => 1).Select(g => g.Sum(x => x > 0 ? 1 : 2)).ToList());
+        Refused(() => orders.Select(o => o.Customer!.Rank).Distinct().GroupBy(x => 1).Select(g => g.Count(x => x < 3)).ToList());
+        Refused(() => orders.Select(o => o.Customer!.Rank).Distinct().GroupBy(x => 1).Select(g => g.Max(x => x)).ToList());
+        Refused(() => orders.Select(o => o.Score ?? o.CustomerId!.Value).Max());
+        Refused(() => orders.Select(o => o.Score ?? o.CustomerId!.Value).Sum());
+        Refused(() => orders.Select(o => o.Score ?? o.CustomerId!.Value).Contains(99));
 
         static void Refused(Func<object?> query)
             => Assert.Throws<NativeTranslationNotSupportedException>(query);

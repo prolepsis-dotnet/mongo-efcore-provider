@@ -123,8 +123,14 @@ internal static class NativeCardinalityBinder
         while (sourceShaper is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } convert)
             sourceShaper = convert.Operand;
 
-        // `Select(o => o.Score ?? 0)`: the server computes the whole value, which the shaper reads by its alias.
-        return sourceShaper is ProjectionBindingExpression or NativeComputedLeafExpression ? projection : null;
+        // `Select(o => o.Score ?? 0)`: the server computes the whole value, which the shaper reads by its alias. Not one that can be null where C# throws: the operator would
+        // leave it out, or take it for less than every number. (The null of a function of a text, ThrowsOnNull, is left out as EF does.)
+        return sourceShaper is ProjectionBindingExpression
+               || sourceShaper is NativeComputedLeafExpression
+               && projection is { ThrowsWhenUnmatched: false, ReadsOptionalReference: false }
+               && !(projection.Source is { } source && NativeGroupByBinder.ReadsNullOfNullableAsValue(source, projection.Expression))
+            ? projection
+            : null;
     }
 
     /// <summary>

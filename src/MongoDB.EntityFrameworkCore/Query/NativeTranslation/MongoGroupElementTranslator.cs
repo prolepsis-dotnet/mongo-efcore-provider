@@ -176,7 +176,15 @@ internal sealed class MongoGroupElementTranslator
         => ReadsRowValueStrictly(body)
            && ExpressionSearch.Contains(
                body, node => IsStrictlyReadRowValue(node)
-                             && !(TryTranslateValue(node, out var value) && MongoAggregationExpressionRenderer.MayBeNull(value)));
+                             && !(TryTranslateValue(node, out var value)
+                                  && value is not MongoElementRefExpression { ThrowsOnNull: true }
+                                  && MongoAggregationExpressionRenderer.MayBeNull(value)));
+
+    /// <summary>
+    /// Whether <paramref name="body"/> reads such a value that is the whole row, <c>Select(o =&gt; o.Customer.Rank).Distinct()</c>. <c>$max</c> and <c>$sum</c> leave its null out.
+    /// </summary>
+    internal bool ReadsBareRowStrictly(Expression body)
+        => _rootTranslator.DistinctAliasScope is not null && ExpressionSearch.Contains(body, node => node is ParameterExpression && IsStrictlyReadRowValue(node));
 
     private sealed class OptionalObjectFinder(NativeJoinScopeTranslator.JoinedBody row) : ExpressionVisitor
     {

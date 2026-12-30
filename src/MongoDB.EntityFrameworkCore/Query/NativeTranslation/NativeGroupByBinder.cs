@@ -877,7 +877,8 @@ internal static partial class NativeGroupByBinder
         }
 
         // Of the rows of a Distinct. The null itself is read strictly (NullableCastFinder).
-        if (AbsorbsNull(operand) && translator.ReadsRowValueStrictly(operandBody)
+        if (translator.ReadsBareRowStrictly(operandBody)
+            || AbsorbsNull(operand) && translator.ReadsRowValueStrictly(operandBody)
             || ConditionFinder.Contains(operandBody) && translator.ReadsRowValueUnguarded(operandBody))
             return true;
 
@@ -995,7 +996,9 @@ internal static partial class NativeGroupByBinder
             || !MongoAggregationExpressionRenderer.CanRender(translated)
             // A condition that may read an unmatched left-outer join side: EF's null semantics make `x.Total < 15` false for an unmatched row, but $expr orders null
             // below every value, so the $cond counts it. Declined structurally for every condition over that side.
-            || scope.Translator.MayReadAnUnmatchedJoinSide(predicate.Body))
+            || scope.Translator.MayReadAnUnmatchedJoinSide(predicate.Body)
+            // Nor one that C# throws for, in a row of a Distinct.
+            || scope.Translator.ReadsRowValueUnguarded(predicate.Body))
             return false;
 
         result = translated;
@@ -1403,7 +1406,8 @@ internal static partial class NativeGroupByBinder
 
             // ThrowsOnNull carries over: the deduped value is the same possibly-null value, read back from "_id.<alias>" by the flatten and by operators over the Distinct (DistinctAliasScope).
             keyParts.Add(new MongoGroupingKeyPart(projection.Alias, projection.ServerExpression, projection.ThrowsOnNull, marksMissing, projection.RowPath,
-                ReadsNullStrictly: projection.ThrowsWhenUnmatched || projection.ReadsOptionalReference || projection.Source is { } source && ReadsNullOfNullableAsValue(source, projection.Expression),
+                ReadsNullStrictly: projection.ThrowsWhenUnmatched || projection.ReadsOptionalReference || projection.Source is { } source && ReadsNullOfNullableAsValue(source, projection.Expression)
+                                   || projection.ThrowsOnNull && MongoAggregationExpressionRenderer.IsNullForAbsentValue(projection.Expression),
                 ConvertedProperty: projection.RenderedAs is not null
                                    && MongoExpressionTranslator.TryGetBareFieldProperty(projection.Expression, out var readThrough)
                                    && (!StoredSerialization.HasDefaultKeySerialization(readThrough) || StoredOrdering.IsStoredAsTimeSpanText(readThrough))
@@ -1484,7 +1488,8 @@ internal static partial class NativeGroupByBinder
         {
             keyParts.Add(
                 new MongoGroupingKeyPart(
-                    projection.Alias, ReadInRow(projection.Expression, projection.Alias, projection.ThrowsOnNull), projection.ThrowsOnNull));
+                    projection.Alias, ReadInRow(projection.Expression, projection.Alias, projection.ThrowsOnNull), projection.ThrowsOnNull,
+                    CastByReader: projection.CastByReader));
             select.AddProjection(
                 new MongoProjection(
                     projection.Alias,

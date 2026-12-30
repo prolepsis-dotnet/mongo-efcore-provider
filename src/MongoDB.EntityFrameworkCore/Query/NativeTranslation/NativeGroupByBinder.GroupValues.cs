@@ -419,13 +419,14 @@ internal static partial class NativeGroupByBinder
     private static bool IsCastByReader(Expression source, MongoExpression value)
         => IsRoundedByReader(source) || value is MongoElementRefExpression && IsTruncated(source);
 
-    // `(float)g.Key`: the server has no such type, so the reader casts, and two values can become one. Not said of whole numbers, which are exact up to 2^24.
+    // `(float)g.Key`: the server has no such type, so the reader casts, and two values can become one. So it does a decimal to a double. Not said of whole numbers, which are exact up to 2^24.
     private static bool IsRoundedByReader(Expression value)
     {
         while (value is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Operand: var operand })
         {
-            if (value.Type.UnwrapNullableType() == typeof(float)
-                && Type.GetTypeCode(operand.Type.UnwrapNullableType()) is TypeCode.Double or TypeCode.Decimal)
+            var from = operand.Type.UnwrapNullableType();
+            if (value.Type.UnwrapNullableType() is var to
+                && (to == typeof(float) && (from == typeof(double) || from == typeof(decimal)) || to == typeof(double) && from == typeof(decimal)))
                 return true;
 
             value = operand;
@@ -492,6 +493,7 @@ internal static partial class NativeGroupByBinder
         {
             // `g.Max(o => ..)` and `g.Select(o => ..).Max()`. A sum of nothing is 0.
             if (IsNonNullableValueType(node.Type)
+                && (node.Method.DeclaringType == typeof(Queryable) || node.Method.DeclaringType == typeof(Enumerable))
                 && node.Method.Name is nameof(Queryable.Min) or nameof(Queryable.Max) or nameof(Queryable.Average))
             {
                 var values = node.Arguments is [MethodCallExpression { Method.Name: nameof(Queryable.Distinct), Arguments: [var repeated] }]
