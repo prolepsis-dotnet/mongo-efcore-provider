@@ -22,6 +22,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Infrastructure;
+using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -203,6 +204,51 @@ public class NativeJoinScopeMissingScalarTests(TemporaryDatabaseFixture database
         {
             Assert.Equal(expected, Run(prefix, mode, q => run(q.OrderBy(o => o.Id)), 10, 12, 15));
         }
+    }
+
+    // Orders 10 and 11 have a customer, 12 has none. A value that can be null can be read from a nested object after a Distinct.
+    private static readonly Dictionary<string, (Func<IQueryable<Order>, string> Run, string Expected)> NestedShapes = new()
+    {
+        ["max"] = (q => Show(q.Select(o => new { P = new { o.Customer!.RegionId } }).Distinct().Max(r => r.P.RegionId)), "1"),
+        ["is_null"] = (q => q.Select(o => new { o.Id, P = new { o.Customer!.RegionId } }).Distinct().Count(r => r.P.RegionId == null).ToString(), "2"),
+        ["where"] = (q => Join(q.Select(o => new { o.Id, P = new { o.Customer!.RegionId, o.Customer.Rank } }).Distinct().Where(r => r.P.RegionId == 1).AsEnumerable().Select(r => r.Id)), "10"),
+        ["sort"] = (q => Join(q.Select(o => new { o.Id, P = new { o.Customer!.RegionId } }).Distinct().OrderByDescending(r => r.P.RegionId).ThenBy(r => r.Id).AsEnumerable().Select(r => r.Id)), "10,11,12"),
+        ["group"] = (q => Join(q.Select(o => new { o.Id, P = new { o.Customer!.RegionId } }).Distinct().GroupBy(r => r.P.RegionId).Select(g => new { g.Key, N = g.Count() }).AsEnumerable()
+            .OrderBy(g => g.N).Select(g => $"{Show(g.Key)}:{g.N}")), "1:1,null:2"),
+    };
+
+    public static TheoryData<string> NestedShapeNames => [.. NestedShapes.Keys];
+
+    [Theory]
+    [MemberData(nameof(NestedShapeNames))]
+    public void Member_of_a_nested_object_after_Distinct(string shape)
+    {
+        var (run, expected) = NestedShapes[shape];
+
+        Assert.Equal(expected, Run(Seed(), MongoQueryProvider.NativeOnly, run, 10, 11, 12));
+    }
+
+    // It is missing for order 12, which these would read as 0 or leave out (#530).
+    private static readonly Dictionary<string, Func<IQueryable<Order>, string>> RefusedNestedShapes = new()
+    {
+        ["min"] = q => q.Select(o => new { P = new { o.Customer!.Rank } }).Distinct().Min(r => r.P.Rank).ToString(),
+        ["sort"] = q => Join(q.Select(o => new { o.Id, P = new { o.Customer!.Rank } }).Distinct().OrderBy(r => r.P.Rank).AsEnumerable().Select(r => r.Id)),
+        ["where"] = q => Join(q.Select(o => new { o.Id, P = new { o.Customer!.Rank } }).Distinct().Where(r => r.P.Rank > 5).AsEnumerable().Select(r => r.Id)),
+        ["not_flag"] = q => q.Select(o => new { o.Id, P = new { o.Customer!.Flag } }).Distinct().Count(r => !r.P.Flag).ToString(),
+        ["group"] = q => Join(q.Select(o => new { o.Id, P = new { o.Customer!.Rank } }).Distinct().GroupBy(r => r.P.Rank).Select(g => new { g.Key, N = g.Count() }).AsEnumerable().Select(g => $"{g.Key}:{g.N}")),
+        ["group_composite"] = q => Join(q.Select(o => new { o.Id, P = new { o.Customer!.Rank } }).Distinct().GroupBy(r => new { r.P.Rank, r.Id }).Select(g => new { g.Key.Rank, N = g.Count() }).AsEnumerable().Select(g => $"{g.Rank}:{g.N}")),
+    };
+
+    public static TheoryData<string> RefusedNestedShapeNames => [.. RefusedNestedShapes.Keys];
+
+    [Theory]
+    [MemberData(nameof(RefusedNestedShapeNames))]
+    public void Non_nullable_member_of_a_nested_object_after_Distinct_is_refused(string shape)
+    {
+        var prefix = Seed();
+        using var db = CreateContext(prefix, MongoQueryProvider.NativeOnly);
+
+        Assert.Throws<NativeTranslationNotSupportedException>(() => RefusedNestedShapes[shape](db.Orders.Where(o => o.Id <= 12)));
     }
 
     // As in EF Core's relational providers, where a collection is a subquery.

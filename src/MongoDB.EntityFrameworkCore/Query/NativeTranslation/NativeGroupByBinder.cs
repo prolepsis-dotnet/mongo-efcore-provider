@@ -1526,7 +1526,6 @@ internal static partial class NativeGroupByBinder
             return true;
         }
 
-        // An object that the query makes has no order.
         if (MongoExpressionTranslator.FindDistinctKeyPart(grouping, keySelectorBody, selfParam) is not { FieldRef: not MongoDocumentConstructionExpression } part)
             return false;
 

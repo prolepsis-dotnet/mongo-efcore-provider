@@ -211,6 +211,8 @@ public class NestedObjectAfterDistinctTests(TemporaryDatabaseFixture database) :
         ["Made_named_is_null_concat"] = q => q.Select(d => new { P = new Place { City = d.Name, Zip = d.Number + 1 } }).Concat(q.Select(d => new { P = new Place { City = d.Name, Zip = d.Number + 1 } })).Where(r => r.P == null),
         ["Deep_named_is_null_concat"] = q => q.Select(d => new { P = new { Address = new Place { City = d.Name, Zip = d.Number + 1 }, N = d.Number + 2 } }).Concat(q.Select(d => new { P = new { Address = new Place { City = d.Name, Zip = d.Number + 1 }, N = d.Number + 2 } })).Where(r => r.P.Address == null),
         ["Constant_where_concat"] = q => q.Select(d => new { Address = new { City = "a", N = d.Number + 1 } }).Concat(q.Select(d => new { Address = new { City = "a", N = d.Number + 1 } })).Where(r => r.Address.City == "a"),
+        // .NET throws: an anonymous object can't be compared.
+        ["Order_by_object"] = q => q.Select(d => new { P = new { d.Name, d.Number } }).Distinct().OrderBy(r => r.P),
         // Because of the converted member of the key, and with the driver too.
         ["Key_year_where"] = q => q.GroupBy(d => new { d.Id, d.Converted, d.Day, d.Date, P = new { d.Name } }).Select(g => g.Key).Where(k => k.Date.Year == 2020),
         ["Grouped_group"] = q => q.GroupBy(d => new { d.Name, d.Rank, d.Converted, d.Day }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), g.Key.Day, Q = new { Deep = g.Key.Name } } }).Distinct().GroupBy(r => r.P.Name).Select(g => new { g.Key, X = g.Count() }),

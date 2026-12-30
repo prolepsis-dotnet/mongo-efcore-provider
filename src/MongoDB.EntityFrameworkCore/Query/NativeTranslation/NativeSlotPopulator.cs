@@ -722,6 +722,13 @@ internal static class NativeSlotPopulator
                 return;
             }
 
+            if (MongoExpressionTranslator.FindDistinctKeyPart(distinctGrouping, keySelector.Body, keySelector.Parameters[0])
+                is { FieldRef: MongoDocumentConstructionExpression })
+            {
+                mongoQ.Select.MarkNotNativelyRepresentable("A sort key is an object that the query makes, which has no order.");
+                return;
+            }
+
             translator.DistinctAliasScope = distinctGrouping;
         }
 

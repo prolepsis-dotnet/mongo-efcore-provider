@@ -480,8 +480,10 @@ internal sealed partial class MongoExpressionTranslator
             {
                 foreach (var name in names.Skip(i))
                 {
-                    if (part.FieldRef is not MongoDocumentConstructionExpression { Members: var members }
-                        || members.FirstOrDefault(m => m.MemberName == name).Value is not { } value)
+                    if (part.FieldRef is not MongoDocumentConstructionExpression made
+                        || made.Members.FirstOrDefault(m => m.MemberName == name).Value is not { } value
+                        // Where the reference isn't there, the operator would take the missing value for a 0, or leave it out, where C# throws.
+                        || made.MembersOfOptionalReference.Contains(name))
                         return null;
 
                     part = new MongoGroupingKeyPart(part.Name + "." + name, value, part.ThrowsOnNull);
