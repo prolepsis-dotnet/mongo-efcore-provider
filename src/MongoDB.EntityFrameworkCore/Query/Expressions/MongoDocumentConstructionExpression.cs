@@ -33,10 +33,12 @@ internal sealed class MongoDocumentConstructionExpression : MongoExpression
 {
     public MongoDocumentConstructionExpression(
         Expression originalExpression,
-        IReadOnlyList<(string MemberName, MongoExpression Value)> members)
+        IReadOnlyList<(string MemberName, MongoExpression Value)> members,
+        IReadOnlyCollection<string>? valuesOfNullable = null)
     {
         OriginalExpression = originalExpression;
         Members = members;
+        ValuesOfNullable = valuesOfNullable ?? [];
     }
 
     /// <summary>The original construction, used to rebuild the CLR object once member values are read back.</summary>
@@ -44,6 +46,12 @@ internal sealed class MongoDocumentConstructionExpression : MongoExpression
 
     /// <summary>Member names paired with their translated values, in declaration order.</summary>
     public IReadOnlyList<(string MemberName, MongoExpression Value)> Members { get; }
+
+    /// <summary>
+    /// The members that are read from the value of a nullable, as for <see cref="MongoProjection.ReadsValueOfNullable"/>: a null throws rather than being read as the
+    /// default. Only the read side looks at them.
+    /// </summary>
+    public IReadOnlyCollection<string> ValuesOfNullable { get; }
 
     /// <summary>The type that C# reads a member as, which can be non-nullable where its value can be null (<c>x.Score.Value</c>).</summary>
     public Type TypeOfMember(string memberName)

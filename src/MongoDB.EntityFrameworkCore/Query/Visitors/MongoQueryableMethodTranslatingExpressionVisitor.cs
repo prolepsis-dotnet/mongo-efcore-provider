@@ -2728,7 +2728,9 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         [return: NotNullIfNotNull(nameof(node))]
         public override Expression? Visit(Expression? node)
             => node is not null && reads.TryGetValue(node, out var alias)
-                ? BindProjectionByAlias(mongoQueryExpression, alias, node)
+                ? TryBindDocumentConstruction(mongoQueryExpression, alias, node, out var construction)
+                    ? construction
+                    : BindProjectionByAlias(mongoQueryExpression, alias, node)
                 : MongoProjectionBindingExpressionVisitor.TryBindQueryParameter(node) ?? base.Visit(node);
 
         // A change of case is null for a null, and so is a step or a literal after it, as in the Select of any other query.

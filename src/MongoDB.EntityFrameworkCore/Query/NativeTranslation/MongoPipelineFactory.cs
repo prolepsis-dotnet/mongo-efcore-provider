@@ -387,6 +387,17 @@ internal sealed class MongoPipelineFactory
         // (Select(x => 8)) must be $literal-wrapped, or a 0/false constant aborts the aggregate.
         var body = RenderFields(stage.Projections, placeholders, stage.MissingAsNull ? stage.PresentDocuments : null);
 
+        // The rows of a set operation are compared as documents, with the order of their fields. The server takes a new object apart into the paths of its
+        // members, and one of its two engines puts those first ({ N, Name } for { Name, N: { V } }). It can't do that to the value of an expression.
+        if (stage.MissingAsNull)
+        {
+            foreach (var projection in stage.Projections)
+            {
+                if (projection.ServerExpression is MongoDocumentConstructionExpression && body.TryGetValue(projection.Alias, out var made))
+                    body[projection.Alias] = new BsonDocument("$mergeObjects", new BsonArray { made });
+            }
+        }
+
         // Suppress the default _id unless the projection deliberately emits an "_id" output field.
         if (!body.Contains("_id"))
         {
