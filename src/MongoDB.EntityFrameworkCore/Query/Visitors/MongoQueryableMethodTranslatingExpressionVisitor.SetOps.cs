@@ -95,6 +95,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         var alignBareScalarAliases = false;
         ProjectJoinedConstants(source1.ShaperExpression, mongo1.Select);
         ProjectJoinedConstants(source2.ShaperExpression, mongo2.Select);
+        var storedNumbers = IsProjectedOperandSelect(mongo1) && IsProjectedOperandSelect(mongo2) ? ReadNumbersAlike(mongo1.Select, mongo2.Select) : [];
         if (IsProjectedOperandSelect(mongo1)
             && TryFindBakedInLeaves(source1, mongo1, out var bakedInLeaves)
             && IsProjectedOperandSelect(mongo2)
@@ -135,6 +136,9 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             AppendSetOperationLink(mongo1, mongo2, kind, renamedFrom);
             return source1;
         }
+
+        foreach (var (select, stored) in storedNumbers)
+            select.RestoreProjection(stored);
 
         // Out of scope. Union/Concat fall back gracefully. Intersect/Except have no driver-LINQ fallback, so
         // return null to hard-fail cleanly in every mode.
@@ -454,6 +458,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
     private static bool ReadsOnlyDefaultSerializedFields(MongoSelectDefinition select)
         => select.Projection.All(p => MongoExpressionTranslator.AllFieldsDefaultSerialized(p.Expression))
            && (select.Grouping is not { } grouping
+               // Converted to its own type as it is read from there (ReadNumbersAlike).
+               || select.Projection.All(p => p.Expression is MongoConvertExpression)
                || (grouping.Key.All(k => MongoExpressionTranslator.AllFieldsDefaultSerialized(k.FieldRef))
                    && grouping.Accumulators.All(
                        a => a.Operand is null || MongoExpressionTranslator.AllFieldsDefaultSerialized(a.Operand))));
@@ -614,6 +620,100 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             select.ReplaceProjectionExpression(index, text);
 
         return true;
+    }
+
+    // Whole numbers that the operands store as different types of number (one as it is, another as a Double) are converted to their own type, wherever one
+    // isn't stored as that. What follows then sees computed numbers. Returns what it replaced, for a query that is declined after all.
+    private static IReadOnlyList<(MongoSelectDefinition Select, MongoProjection Stored)> ReadNumbersAlike(
+        MongoSelectDefinition select1, MongoSelectDefinition select2)
+    {
+        var (operands1, operands2) = (MongoProjectedAliasScope.For(parameter: null, select1).Operands, MongoProjectedAliasScope.For(parameter: null, select2).Operands);
+        List<(MongoSelectDefinition Select, MongoProjection Stored)> replaced = [];
+        for (var index1 = 0; index1 < select1.Projection.Count; index1++)
+        {
+            // Bare scalars are paired whatever their aliases are.
+            var isBare = select1.Projection.Count == 1 && select2.Projection.Count == 1;
+            var (alias1, alias2) = (select1.Projection[index1].Alias, isBare ? select2.Projection[0].Alias : select1.Projection[index1].Alias);
+            var values = operands1.Select(o => (Select: o, Index: IndexOf(o, alias1)))
+                .Concat(operands2.Select(o => (Select: o, Index: IndexOf(o, alias2)))).ToList();
+            if (values.Any(v => v.Index < 0))
+                continue;
+
+            var projections = values.Select(v => v.Select.Projection[v.Index]).ToList();
+            if (projections.Any(p => p is { Expression: MongoDocumentConstructionExpression, RenderedAs: not null })
+                || ReadAlike(values.Select((v, i) => (v.Select, projections[i].Expression)).ToList(), mustBeDefault: alias1 != alias2) is not { } alike)
+                continue;
+
+            for (var i = 0; i < values.Count; i++)
+            {
+                var (select, index) = values[i];
+                if (ReferenceEquals(alike[i], projections[i].Expression))
+                    continue;
+
+                replaced.Add((select, projections[i]));
+                select.ReplaceProjectionExpression(
+                    index, alike[i], projections[i].RenderedAs is { } rendered ? new MongoConvertExpression(rendered, alike[i].Type) : null);
+            }
+        }
+
+        return replaced;
+
+        static int IndexOf(MongoSelectDefinition select, string alias)
+            => select.Projection.ToList().FindIndex(p => p.Alias == alias);
+
+        // The values as they are to be read, or null if there is nothing to convert or one can't be.
+        static IReadOnlyList<MongoExpression>? ReadAlike(IReadOnlyList<(MongoSelectDefinition Select, MongoExpression Value)> values, bool mustBeDefault)
+        {
+            if (values.All(v => v.Value is MongoDocumentConstructionExpression))
+                return ReadMembersAlike(values);
+
+            var fields = values.Select(v => StoredField(v.Select, v.Value)).ToList();
+            if (fields.All(IsStoredAsItself) || !mustBeDefault && fields.All(f => StoredSerializationsMatch(fields[0], f)))
+                return null;
+
+            var converted = values.Select((v, i) => IsStoredAsItself(fields[i]) ? v.Value : AsOwnType(v.Value, fields[i]!.Property)).ToList();
+            return converted.Contains(null) ? null : converted.OfType<MongoExpression>().ToList();
+        }
+
+        static IReadOnlyList<MongoExpression>? ReadMembersAlike(IReadOnlyList<(MongoSelectDefinition Select, MongoExpression Value)> values)
+        {
+            var made = values.Select(v => (MongoDocumentConstructionExpression)v.Value).ToList();
+            var members = made.Select(m => m.Members.ToList()).ToList();
+            var isChanged = false;
+            foreach (var name in made[0].Members.Select(m => m.MemberName))
+            {
+                var indexes = members.Select(m => m.FindIndex(member => member.MemberName == name)).ToList();
+                if (indexes.Any(i => i < 0)
+                    || ReadAlike(values.Select((v, i) => (v.Select, members[i][indexes[i]].Value)).ToList(), mustBeDefault: false) is not { } alike)
+                    continue;
+
+                isChanged = true;
+                for (var i = 0; i < members.Count; i++)
+                    members[i][indexes[i]] = (name, alike[i]);
+            }
+
+            return isChanged ? made.Select((m, i) => new MongoDocumentConstructionExpression(m.OriginalExpression, members[i])).ToList() : null;
+        }
+
+        static bool IsStoredAsItself(MongoFieldExpression? field)
+            => field is null || StoredSerialization.HasDefaultKeySerialization(field.Property);
+
+        static MongoExpression? AsOwnType(MongoExpression value, IProperty property)
+            => property.ClrType.UnwrapNullableType() is var type && (type == typeof(int) || type == typeof(long))
+               && value.Type.UnwrapNullableType() == type
+               && StoredOrdering.StoresClrValue(property)
+                ? new MongoConvertExpression(WithoutProperty(value), value.Type) { ReadsOperandsAlike = true }
+                : null;
+
+        // A key or an accumulated value names its property for those that read it as it is stored.
+        static MongoExpression WithoutProperty(MongoExpression value)
+            => value switch
+            {
+                MongoElementRefExpression element => new MongoElementRefExpression(element.Path, element.Type, element.NullSafe, throwsOnNull: element.ThrowsOnNull),
+                MongoConditionalExpression conditional => new MongoConditionalExpression(
+                    conditional.Test, WithoutProperty(conditional.IfTrue), WithoutProperty(conditional.IfFalse)),
+                _ => value
+            };
     }
 
     // The value that a projected Distinct or GroupBy operand reads back from its key.
