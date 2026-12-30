@@ -159,6 +159,14 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
         public override string ToString() => Name;
     }
 
+    public class Named(string name)
+    {
+        public string Name { get; } = name;
+        public override string ToString() => Name;
+    }
+
+    public sealed class InheritsName(string name) : Named(name);
+
     private static readonly Dictionary<string, Func<IQueryable<Order>, object?>> Translated = new()
     {
         ["Concat"] = q => q.Select(o => new NameRow(o.Country)).Concat(q.Select(o => new NameRow(o.City))).ToList(),
@@ -287,6 +295,22 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
         ["groups, row in another, OrderBy"] = q => q.GroupBy(o => o.Country).Select(g => new { R = new CountRow(g.Key, g.Count()) }).OrderBy(x => x.R.Key).Take(2).ToList(),
         ["groups, row in another, Distinct, Max"] = q => q.GroupBy(o => o.Country).Select(g => new { R = new CountRow(g.Key, g.Count()) }).Distinct().Max(x => x.R.N),
 
+        ["rows compared as objects in a Select"] = q => q.Select(o => new { A = new ByReference(o.City), B = new ByReference(o.Country) }).Select(x => new { x.A.Name, Same = (object)x.A == (object)x.B }).ToList(),
+        ["records compared as objects in a Select"] = q => q.Select(o => new { A = new NameRow(o.City), B = new NameRow(o.Country) }).Select(x => new { x.A.Name, Same = (object)x.A == (object)x.B }).ToList(),
+        ["Distinct, member, Contains"] = q => q.Select(o => new NameRow(o.Country)).Distinct().Select(r => r.Name).Contains("UK"),
+        ["Distinct, member of a tuple, Contains"] = q => q.Select(o => new Tuple<string, int>(o.Country, o.Year)).Distinct().Select(r => r.Item2).Contains(2021),
+        ["Distinct, member beside a count, Contains"] = q => q.Select(o => new PlaceRow(o.Country, o.Lines.Count)).Distinct().Select(r => r.Country).Contains("UK"),
+        ["sorted by an inherited member"] = q => q.Select(o => new InheritsName(o.City)).OrderBy(r => r.Name).Take(2).ToList(),
+
+        // An object that the query constructs is never null.
+        ["row compared with null, after a Distinct"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Distinct().Where(r => r.Year > 2020).Select(r => new { r.Country, Ok = r != null }).ToList(),
+        ["row compared with null"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Select(r => new { r.Country, Ok = r != null && r.Year > 2020, Y = r == null ? 0 : r.Year }).ToList(),
+        ["row without such a parameter compared with null"] = q => q.Select(o => new Renamed(o.Country)).Select(r => new { r.Name, Ok = r != null }).ToList(),
+        ["row in another compared with null"] = q => q.Select(o => new { R = new PlaceRow(o.Country, o.Year) }).Select(x => new { x.R.Country, Ok = null == x.R }).ToList(),
+        ["anonymous object compared with null"] = q => q.Select(o => new { o.Country, o.Year }).Select(r => new { r.Country, Ok = r != null }).ToList(),
+        ["anonymous object compared with null, Union"] = q => q.Select(o => new { o.Country }).Select(r => new { r.Country, Ok = r != null }).Union(q.Select(o => new { Country = o.City, Ok = o.Year > 2021 })).ToList(),
+        ["initialized object compared with null"] = q => q.Select(o => new OuterBox { Place = new PlaceRow(o.Country, o.Year) }).Select(r => new { r.Place.Country, Ok = r != null }).ToList(),
+
         // These worked without the rule.
         ["rows"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).ToList(),
         ["Distinct"] = q => q.Select(o => new Renamed(o.Country)).Distinct().ToList(),
@@ -339,8 +363,12 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
     [MemberData(nameof(TranslatedNames))]
     public void Rows_of_a_constructor_are_read_by_the_names_of_its_parameters(string name)
     {
-        using var db = fixture.CreateContext();
-        Assert.Equal(Text(Translated[name](Fixture.Orders().AsQueryable())), Text(Translated[name](db.Orders.AsNoTracking())));
+        var expected = Text(Translated[name](Fixture.Orders().AsQueryable()));
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
+        {
+            using var db = fixture.CreateContext(mode);
+            Assert.Equal(expected, Text(Translated[name](db.Orders.AsNoTracking())));
+        }
     }
 
     [Theory]

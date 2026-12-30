@@ -49,6 +49,7 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
     public class Collar
     {
         public string Color { get; set; } = null!;
+        public decimal Price { get; set; }
         public List<Charm> Charms { get; set; } = [];
     }
 
@@ -128,6 +129,9 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
         ["project: is"] = (z => z.Animals.Select(a => a is Dog), "True,False,True,False,False"),
         ["project: is a leaf type"] = (z => z.Animals.Select(a => a is Puppy), "False,False,True,False,False"),
         ["project: is not"] = (z => z.Animals.Select(a => !(a is Dog)), "False,True,False,True,True"),
+        ["project: converted owned member through as"] = (z => z.Animals.Where(a => a.Id == 1).Select(a => new { P = (a as Dog)!.Collar!.Price }), "{ P = 12.5 }"),
+        ["project: converted owned member through as, bare"] = (z => z.Animals.Where(a => a.Id == 1).Select(a => (a as Dog)!.Collar!.Price), "12.5"),
+        ["project: converted owned member through as, by the client"] = (z => z.Animals.Where(a => a.Id == 1).Select(a => new { P = (a as Dog)!.Collar!.Price, N = a.Name.PadLeft(2) }), "{ P = 12.5, N =  a }"),
         ["project: is beside a member"] = (z => z.Animals.Select(a => new { a.Id, D = a is Dog }), "{ Id = 1, D = True },{ Id = 2, D = False },{ Id = 3, D = True },{ Id = 4, D = False },{ Id = 5, D = False }"),
         ["project: distinct is"] = (z => z.Animals.Select(a => a is Dog).Distinct().AsEnumerable().OrderBy(d => d), "False,True"),
         ["project: conditional on is"] = (z => z.Animals.Select(a => a is Dog ? ((Dog)a).Bark : -1), "5,-1,0,-1,-1"),
@@ -342,7 +346,11 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
             modelBuilder.Entity<Dog>(b =>
             {
                 b.HasOne(d => d.Kennel).WithMany().HasForeignKey(d => d.KennelId);
-                b.OwnsOne(d => d.Collar, c => c.OwnsMany(x => x.Charms));
+                b.OwnsOne(d => d.Collar, c =>
+                {
+                    c.OwnsMany(x => x.Charms);
+                    c.Property(x => x.Price).HasConversion(p => p * 100, p => p / 100);
+                });
                 b.OwnsMany(d => d.Tags);
             });
             modelBuilder.Entity<Puppy>();
@@ -368,7 +376,7 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
                 "{ _id: 1, Name: 'x' }",
                 "{ _id: 2, Name: 'y' }");
             Insert("animals",
-                "{ _id: 1, _t: 'Dog', Name: 'a', Bark: 5, Trick: 'sit', KennelId: 1, BirthplaceId: 2, Collar: { Color: 'red', Charms: [{ Text: 'c1' }] }, Tags: [{ Text: 't1' }, { Text: 't2' }] }",
+                "{ _id: 1, _t: 'Dog', Name: 'a', Bark: 5, Trick: 'sit', KennelId: 1, BirthplaceId: 2, Collar: { Color: 'red', Price: NumberDecimal('1250'), Charms: [{ Text: 'c1' }] }, Tags: [{ Text: 't1' }, { Text: 't2' }] }",
                 "{ _id: 2, _t: 'Cat', Name: 'b', Mood: 'calm', Lives: 9, HomeId: 2, BirthplaceId: 1 }",
                 "{ _id: 3, _t: 'Puppy', Name: 'c', Bark: 0, Trick: null, KennelId: null, BirthplaceId: null, Weeks: 4, Tags: [] }",
                 "{ _id: 4, _t: 'Animal', Name: 'd' }",

@@ -804,22 +804,17 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
     /// constructor, a method or a conditional, is not: a stored element with its name is another value.
     /// </summary>
     internal static bool IsMemberOfDocument(MemberExpression member)
-        => member.Expression switch
-        {
-            null => true,
-            var source => source.RemoveConvert() switch
-            {
-                MemberExpression outer => IsMemberOfDocument(outer),
-                UnaryExpression { NodeType: ExpressionType.TypeAs, Operand: var operand } => IsDocumentSource(operand.RemoveConvert()),
-                var other => IsDocumentSource(other)
-            }
-        };
+        => member.Expression is null || IsDocumentSource(member.Expression);
 
-    // A shaper, a reference to a document or a row; and `EF.Property(row, "Address")`.
-    private static bool IsDocumentSource(Expression source)
-        => source is ParameterExpression || source.NodeType == ExpressionType.Extension
-           || source is MemberExpression member && IsMemberOfDocument(member)
-           || source is MethodCallExpression call && call.TryGetEFPropertyArguments(out var owner, out _) && IsDocumentSource(owner.RemoveConvert());
+    // A shaper, a reference to a document or a row; and `EF.Property(row as Dog, "Collar")`.
+    private static bool IsDocumentSource(Expression expression)
+        => MemberOwnerType.StripCasts(expression) switch
+        {
+            ParameterExpression or { NodeType: ExpressionType.Extension } => true,
+            MemberExpression member => IsMemberOfDocument(member),
+            MethodCallExpression call => call.TryGetEFPropertyArguments(out var owner, out _) && IsDocumentSource(owner),
+            _ => false
+        };
 
     private static bool IsConstruction(Expression expression)
         => expression.RemoveConvert() switch

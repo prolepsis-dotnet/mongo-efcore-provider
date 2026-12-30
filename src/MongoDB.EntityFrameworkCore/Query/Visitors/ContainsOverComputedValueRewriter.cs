@@ -377,8 +377,26 @@ internal static class ContainsOverComputedValueRewriter
         /// <summary>Whether a member was read from the argument of a constructor, which navigation expansion doesn't do.</summary>
         public bool ReadsArgument { get; private set; }
 
+        private ParameterExpression? _row;
+        private Expression? _selected;
+
+        // Not with EF's ReplacingExpressionVisitor: that reads the member of a construction itself, and nothing says then that it was an argument.
         public Expression Read(Expression value, ParameterExpression row, Expression selected)
-            => Visit(ReplacingExpressionVisitor.Replace(row, selected, value));
+        {
+            (_row, _selected) = (row, selected);
+            return Visit(value);
+        }
+
+        protected override Expression VisitParameter(ParameterExpression node)
+        {
+            if (node != _row)
+                return node;
+
+            _row = null;
+            var selected = Visit(_selected!);
+            _row = node;
+            return selected;
+        }
 
         protected override Expression VisitMember(MemberExpression node)
         {
@@ -393,7 +411,11 @@ internal static class ContainsOverComputedValueRewriter
             for (var i = 0; i < construction?.Members?.Count; i++)
             {
                 if (construction.Members[i].Name == node.Member.Name)
+                {
+                    // ConstructedRowMembers gave a record or a tuple its members.
+                    ReadsArgument |= !MongoElementSelectorRewriter.IsAnonymousType(construction.Type);
                     return construction.Arguments[i];
+                }
             }
 
             if (FindArgument(instance, node.Member) is not { } argument)

@@ -796,11 +796,11 @@ internal static class NativeSlotPopulator
             record(new MongoOrdering(rootKey, ascending));
         }
         // Sort key through a positional-ctor DTO Select: nav-expansion composes `x => new CustomerListItem(x.CustomerID, x.City).City` before the Select; EF folds
-        // `new T(...).Prop` only when NewExpression.Members is set. Translate the matching ctor argument directly (as in ConstructedRowMembers).
+        // `new T(...).Prop` only when NewExpression.Members is set. Translate the matching ctor argument directly (the name, ignoring case, and the type of the property).
         else if (keySelector.Body is MemberExpression { Expression: NewExpression { Members: null } ctorExpr, Member: PropertyInfo prop }
                  && ctorExpr.Constructor is { } ctor
                  && Array.FindIndex(
-                     ctor.GetParameters(), p => ConstructedRowMembers.RowTypeFinder.MatchMember(ctorExpr.Type, p)?.Name == prop.Name) is var argIndex
+                     ctor.GetParameters(), p => string.Equals(p.Name, prop.Name, StringComparison.OrdinalIgnoreCase) && p.ParameterType == prop.PropertyType) is var argIndex
                  && argIndex >= 0
                  && argIndex < ctorExpr.Arguments.Count
                  && TryTranslateSortKeyExpression(translator, ctorExpr.Arguments[argIndex], out var ctorSortKey)
