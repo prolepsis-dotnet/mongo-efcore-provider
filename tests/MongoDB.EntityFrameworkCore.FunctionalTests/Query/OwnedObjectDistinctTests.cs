@@ -144,6 +144,10 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
         ["union, filters"] = (q, s) => s.Union(q.Where(o => o.Id < 3).Select(o => o.Home), q.Where(o => o.Id > 4).Select(o => o.Home), Text).AsEnumerable().Select(Text),
         ["union, list, filters"] = (q, s) => s.Union(q.Where(o => o.Id < 3).Select(o => o.Lines), q.Where(o => o.Id > 4).Select(o => o.Lines), Text).AsEnumerable().Select(Text),
         ["concat, parameter names"] = (q, s) => q.Select(o => new { o.Title, o.Lines }).Concat(q.Select(x => new { x.Title, x.Lines })).AsEnumerable().Select(r => r.Title + Text(r.Lines)),
+        ["distinct of a constructor, where"] = (q, s) => s.Distinct(q.Select(o => new Pair(o.Address, o.Lines)), p => Text(p.Address) + Text(p.Lines)).Where(p => p.Address != null && p.Address.City == "x").AsEnumerable().Select(p => Text(p.Address) + Text(p.Lines)),
+        ["distinct of a constructor, sort"] = (q, s) => string.Join(";", s.Distinct(q.Select(o => new Holder(o.Home)), p => Text(p.Address)).OrderBy(p => p.Address.City).ThenBy(p => p.Address.Zip).AsEnumerable().Select(p => Text(p.Address))),
+        ["union of a constructor"] = (q, s) => s.Union(q.Select(o => new Holder(o.Home)), q.Select(o => new Holder(o.Home)), p => Text(p.Address)).AsEnumerable().Select(p => Text(p.Address)),
+        ["concat of a constructor, where"] = (q, s) => q.Select(o => new Holder(o.Home)).Concat(q.Select(o => new Holder(o.Home))).Where(p => p.Address.City == "x").AsEnumerable().Select(p => Text(p.Address)),
         ["concat, one side paged"] = (q, s) => q.OrderBy(o => o.Id).Take(2).Select(o => o.Home).Concat(q.Select(o => o.Home)).AsEnumerable().Select(Text),
         ["concat, other side paged"] = (q, s) => q.Select(o => o.Home).Concat(q.OrderByDescending(o => o.Id).Take(2).Select(o => o.Home)).AsEnumerable().Select(Text),
         ["union, both paged"] = (q, s) => s.Union(q.OrderBy(o => o.Id).Take(2).Select(o => o.Home), q.OrderByDescending(o => o.Id).Take(3).Select(o => o.Home), Text).AsEnumerable().Select(Text),
@@ -544,10 +548,6 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
         var orders = db.Orders.AsNoTracking();
 
         Refuses(orders.Select(o => new { o.Home, Skus = o.Lines.Select(l => l.Sku).ToList() }).Distinct());
-
-        // What the constructor does with its arguments isn't known.
-        Refuses(orders.Select(o => new Pair(o.Address, o.Lines)).Distinct().Where(p => p.Address!.City == "x"));
-        Refuses(orders.Select(o => new Holder(o.Home)).Distinct().OrderBy(p => p.Address.City));
 
         // Values that are made in another way on each side. The driver returns nulls for the first.
         Refuses(orders.Select(o => new { K = "a", o.Home }).Union(orders.Select(o => new { K = "b", o.Home })));

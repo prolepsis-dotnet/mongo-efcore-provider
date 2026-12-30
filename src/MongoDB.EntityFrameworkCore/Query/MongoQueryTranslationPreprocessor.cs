@@ -56,6 +56,7 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
         {
             // The driver misreads some of what follows a join after an OfType.
             query = OfTypeBeforeJoinRewriter.Rewrite(query, QueryCompilationContext.Model);
+            query = ConstructedRowMembers.Add(query, QueryCompilationContext.Model);
             query = RedundantDistinctRemover.Remove(query);
         }
 #if EF11
