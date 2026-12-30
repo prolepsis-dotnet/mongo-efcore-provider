@@ -581,7 +581,11 @@ internal sealed partial class MongoExpressionTranslator
         {
             if (acc.OutputField == me.Member.Name)
             {
-                fieldRef = new MongoElementRefExpression(acc.OutputField, me.Type);
+                fieldRef = new MongoElementRefExpression(
+                    acc.OutputField, me.Type,
+                    computedTime: acc is { Operator: "$min" or "$max" or "$first", Operand: { } accumulated }
+                        ? MongoDatePartExpression.ComputedTimeOf(accumulated)
+                        : MongoComputedTime.None);
                 return true;
             }
         }

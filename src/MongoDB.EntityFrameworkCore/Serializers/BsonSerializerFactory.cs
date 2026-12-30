@@ -532,25 +532,12 @@ public sealed class BsonSerializerFactory
     /// </summary>
     internal static IBsonSerializer CreateDateTimeSerializer(Type type, DateTimeKind kind)
     {
-        IBsonSerializer<DateTime> serializer = kind switch
-        {
-            DateTimeKind.Local => DateTimeSerializer.LocalInstance,
-            DateTimeKind.Utc => DateTimeSerializer.UtcInstance,
-            _ => ClockTimeSerializer.Instance
-        };
+        if (kind == DateTimeKind.Unspecified)
+            return ClockTimeSerializer.For(type, kind);
+
+        IBsonSerializer<DateTime> serializer = kind == DateTimeKind.Local ? DateTimeSerializer.LocalInstance : DateTimeSerializer.UtcInstance;
 
         return type == typeof(DateTime?) ? new NullableSerializer<DateTime>(serializer) : serializer;
-    }
-
-    private sealed class ClockTimeSerializer : StructSerializerBase<DateTime>
-    {
-        public static readonly ClockTimeSerializer Instance = new();
-
-        public override DateTime Deserialize(BsonDeserializationContext context, BsonDeserializationArgs args)
-            => DateTime.SpecifyKind(DateTimeSerializer.UtcInstance.Deserialize(context, args), DateTimeKind.Unspecified);
-
-        public override void Serialize(BsonSerializationContext context, BsonSerializationArgs args, DateTime value)
-            => DateTimeSerializer.UtcInstance.Serialize(context, args, DateTime.SpecifyKind(value, DateTimeKind.Utc));
     }
 
     private static IBsonSerializer GetNullableSerializer(Type elementType, IReadOnlyProperty? property)

@@ -27,6 +27,11 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 /// </remarks>
 internal sealed class MongoClockExpression : MongoExpression
 {
+    /// <summary>
+    /// The time zone in which .NET shows this instant (<c>DateTime.Now</c>), or <see langword="null"/> for UTC. Beside a clock time that is what counts.
+    /// </summary>
+    public string? ShownIn { get; init; }
+
     /// <inheritdoc />
     public override IEnumerable<MongoExpression> Children
         => [];
