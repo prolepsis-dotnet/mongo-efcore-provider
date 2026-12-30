@@ -119,6 +119,8 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
     {
         using var db = fixture.Create(mode);
         Assert.Null(Assert.Single(db.Incomplete.GroupBy(o => new { L = (Level?)o.Level }).Select(g => g.Key).ToList()).L);
+        Assert.Null(Assert.Single(db.Incomplete.GroupBy(o => new { o.Code }).Select(g => g.Key).ToList()).Code);
+        Assert.Null(Assert.Single(db.Incomplete.GroupBy(o => new { o.Code }).Select(g => g.Key.Code).ToList()));
     }
 
     private static (Func<Db, IEnumerable<object?>>, Func<List<Order>, IEnumerable<object?>>) Select(
@@ -169,6 +171,7 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
     {
         public int Id { get; set; }
         public Level Level { get; set; }
+        public string Code { get; set; } = "";
     }
 
     public class Db(DbContextOptions<Db> options) : DbContext(options)
@@ -186,7 +189,11 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
                 b.HasOne(o => o.Customer).WithMany().HasForeignKey(o => o.CustomerId);
                 b.HasOne(o => o.Other).WithMany().HasForeignKey(o => o.OtherId);
             });
-            modelBuilder.Entity<Incomplete>().Property(o => o.Level).HasConversion<string>();
+            modelBuilder.Entity<Incomplete>(b =>
+            {
+                b.Property(o => o.Level).HasConversion<string>();
+                b.Property(o => o.Code).HasConversion(v => "#" + v, v => v.Substring(1));
+            });
             modelBuilder.Entity<Customer>(b =>
             {
                 b.Property(c => c.Id).ValueGeneratedNever();

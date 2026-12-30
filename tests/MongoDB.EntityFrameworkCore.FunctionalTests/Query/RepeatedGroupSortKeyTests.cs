@@ -41,6 +41,10 @@ public class RepeatedGroupSortKeyTests(RepeatedGroupSortKeyTests.Fixture fixture
         ["Nested_with_a_page"] = q => q.GroupBy(o => o.Rank).Select(g => new { P = g.Key, N = g.Count() })
             .Select(r => new { L = r.P, V = new { A = r.P, r.N } }).OrderByDescending(r => r.V.N).ThenBy(r => r.L).ThenBy(r => r.V.A).Take(2),
         ["Behind_a_cast"] = q => q.GroupBy(o => o.Rank).Select(g => new { P = g.Key, N = g.Count() }).Select(r => new { L = r.P, M = (int?)r.P, r.N }).OrderByDescending(r => r.M).ThenBy(r => r.L),
+
+        // This cast changes the value, so both keys count.
+        ["Behind_a_cast_to_a_whole_number"] = q => q.GroupBy(o => o.Price).OrderBy(g => (int)g.Key).ThenByDescending(g => g.Key).Select(g => g.Key).AsEnumerable().Cast<object?>(),
+        ["Behind_a_cast_to_a_whole_number_after_the_Select"] = q => q.GroupBy(o => o.Price).Select(g => new { P = g.Key }).OrderByDescending(r => (int)r.P).ThenBy(r => r.P),
     };
 
     public static TheoryData<string, MongoQueryProvider> Cases
@@ -70,6 +74,7 @@ public class RepeatedGroupSortKeyTests(RepeatedGroupSortKeyTests.Fixture fixture
         public int Id { get; set; }
         public int Rank { get; set; }
         public string Name { get; set; } = "";
+        public double Price { get; set; }
     }
 
     public class Db(DbContextOptions<Db> options) : DbContext(options)
@@ -81,8 +86,8 @@ public class RepeatedGroupSortKeyTests(RepeatedGroupSortKeyTests.Fixture fixture
     {
         public static List<Order> Orders =>
         [
-            new() { Id = 1, Rank = 2, Name = "a" }, new() { Id = 2, Rank = 1, Name = "b" }, new() { Id = 3, Rank = 2, Name = "b" },
-            new() { Id = 4, Rank = 3, Name = "a" }, new() { Id = 5, Rank = 2, Name = "a" }, new() { Id = 6, Rank = 1, Name = "a" }
+            new() { Id = 1, Rank = 2, Name = "a", Price = 1.7 }, new() { Id = 2, Rank = 1, Name = "b", Price = 2.5 }, new() { Id = 3, Rank = 2, Name = "b", Price = 1.2 },
+            new() { Id = 4, Rank = 3, Name = "a", Price = 2.1 }, new() { Id = 5, Rank = 2, Name = "a", Price = 1.4 }, new() { Id = 6, Rank = 1, Name = "a", Price = 1.7 }
         ];
 
         public override async ValueTask InitializeAsync()

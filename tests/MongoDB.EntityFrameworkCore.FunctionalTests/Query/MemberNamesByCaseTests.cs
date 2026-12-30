@@ -51,6 +51,15 @@ public class MemberNamesByCaseTests(MemberNamesByCaseTests.Fixture fixture) : IC
         ["Beside_a_numbered_name"] = q => q.GroupBy(o => o.Rank).Select(g => new { a = g.Key, A = g.Count(), A0 = g.Sum(o => o.Id) }),
         ["Beside_a_numbered_name_ahead"] = q => q.GroupBy(o => o.Rank).Select(g => new { A0 = g.Sum(o => o.Id), a = g.Key, A = g.Count() }),
 
+        // Constructors, whose parameters may differ from the properties by case
+        ["Record_key"] = q => q.GroupBy(o => new Pair(o.Rank, o.Id % 2)).Select(g => new { X = g.Key.a, Y = g.Key.A, N = g.Count() }),
+        ["Record_key_swapped"] = q => q.GroupBy(o => new Swapped(o.Rank, o.Id % 2)).Select(g => new { X = g.Key.a, Y = g.Key.A, N = g.Count() }),
+        ["Record_key_whole"] = q => q.GroupBy(o => new Pair(o.Rank, o.Id % 2)).Select(g => g.Key),
+        ["Record_key_filtered"] = q => q.GroupBy(o => new Pair(o.Rank, o.Id % 2)).Where(g => g.Key.A == 0).Select(g => new { g.Key.a, N = g.Count() }),
+        ["Record_key_sorted"] = q => q.GroupBy(o => new Pair(o.Rank, o.Id % 2)).OrderByDescending(g => g.Key.A).ThenBy(g => g.Key.a).Select(g => new { X = g.Key.a, Y = g.Key.A }),
+        ["Record_rows_sorted"] = q => q.Select(o => new Pair(o.Rank, -o.Id)).OrderBy(r => r.A),
+        ["Class_key_with_other_parameter_names"] = q => q.GroupBy(o => new Named(o.Rank, o.Id % 2)).Select(g => new { g.Key.First, g.Key.Second }),
+
         // Without a GroupBy
         ["Members"] = q => q.Select(o => new { a = o.Name, A = o.Score }),
         ["Computed_values"] = q => q.Select(o => new { a = o.Rank + 1, A = o.Rank + 2 }),
@@ -84,7 +93,7 @@ public class MemberNamesByCaseTests(MemberNamesByCaseTests.Fixture fixture) : IC
         List<string> Rows(IQueryable<Order> orders)
         {
             var rows = Queries[name](orders).Select(Text);
-            return name is "Sorted" or "Paged" ? rows.ToList() : rows.Order(StringComparer.Ordinal).ToList();
+            return name.EndsWith("orted", StringComparison.Ordinal) || name == "Paged" ? rows.ToList() : rows.Order(StringComparer.Ordinal).ToList();
         }
     }
 
@@ -96,6 +105,18 @@ public class MemberNamesByCaseTests(MemberNamesByCaseTests.Fixture fixture) : IC
             IEnumerable list => "[" + string.Join(", ", list.Cast<object?>().Select(Text)) + "]",
             _ => "{ " + string.Join(", ", value.GetType().GetProperties().Select(p => p.Name + " = " + Text(p.GetValue(value)))) + " }"
         };
+
+    public record Pair(int a, int A);
+
+    public record Swapped(int A, int a);
+
+    public class Named(int first, int second)
+    {
+        public int First { get; } = first;
+        public int Second { get; } = second;
+        public override bool Equals(object? other) => other is Named n && (n.First, n.Second) == (First, Second);
+        public override int GetHashCode() => (First, Second).GetHashCode();
+    }
 
     public class Totals
     {
