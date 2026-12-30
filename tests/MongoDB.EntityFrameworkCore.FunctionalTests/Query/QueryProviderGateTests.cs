@@ -141,17 +141,17 @@ public class QueryProviderGateTests(TemporaryDatabaseFixture database)
     {
         var (collection, logs) = SeedCustomers(nameof(Native_mode_falls_back_for_unrepresentable_query));
 
-        // A Split(...)[0] in a filter has no native translation (driver-LINQ has one). There is no fallback log event, so prove the
+        // A Split(...)[0] with options in a filter has no native translation (driver-LINQ has one). There is no fallback log event, so prove the
         // fallback is real by asserting NativeOnly rejects the same query; otherwise, once the native translator
         // learns the shape, this test would silently stop exercising the fallback.
         using (var nativeOnly = CreateContext(collection, [], MongoQueryProvider.NativeOnly))
         {
             Assert.Throws<NativeTranslationNotSupportedException>(() => nativeOnly.Entities
-                .Where(c => c.Score > 15 && c.Name.Split('r', StringSplitOptions.None)[0] == "Ca").Select(c => c.Name).ToList());
+                .Where(c => c.Score > 15 && c.Name.Split('r', StringSplitOptions.RemoveEmptyEntries)[0] == "Ca").Select(c => c.Name).ToList());
         }
 
         using var db = CreateContext(collection, logs, MongoQueryProvider.Native);
-        var names = db.Entities.Where(c => c.Score > 15 && c.Name.Split('r', StringSplitOptions.None)[0] == "Ca").Select(c => c.Name).ToList();
+        var names = db.Entities.Where(c => c.Score > 15 && c.Name.Split('r', StringSplitOptions.RemoveEmptyEntries)[0] == "Ca").Select(c => c.Name).ToList();
 
         Assert.Equal(["Carol"], names);
     }
