@@ -118,24 +118,28 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
             }
         }
 
-        return false;
+        // x.Country, where the rows are the whole keys: `Select(g => g.Key)`.
+        return Operands[0].Projection is [{ Alias: NativeProjectionBinder.SyntheticBareProjectionAlias } row]
+               && TryGetMemberOf(row, alias, node.Type, out projection);
     }
 
     // x.I.N, where the Select made `I = new { N = g.Count() }`, or x.Key.Country, where it kept a whole constructed key.
     private bool TryGetNestedProjection(Expression node, out MongoProjection projection)
     {
         projection = default;
-        if (node is not MemberExpression { Expression: MemberExpression owner, Member.Name: var name }
-            || !TryGetProjection(owner, out var ownerProjection))
-        {
-            return false;
-        }
+        return node is MemberExpression { Expression: MemberExpression owner, Member.Name: var name }
+               && TryGetProjection(owner, out var ownerProjection)
+               && TryGetMemberOf(ownerProjection, name, node.Type, out projection);
+    }
 
+    private bool TryGetMemberOf(MongoProjection ownerProjection, string name, Type type, out MongoProjection projection)
+    {
+        projection = default;
         MongoExpression? value = ownerProjection.Expression switch
         {
             MongoDocumentConstructionExpression { OriginalExpression: not NewExpression { Members: null } } construction
                 => construction.Members.FirstOrDefault(m => m.MemberName == name).Value,
-            MongoElementRefExpression reference => ReadKeyMember(Operands[0], reference, name, node.Type),
+            MongoElementRefExpression reference => ReadKeyMember(Operands[0], reference, name, type),
             _ => null
         };
 
