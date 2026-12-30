@@ -402,7 +402,7 @@ internal sealed class MongoSelectDefinition
         return null;
     }
 
-    /// <summary>Puts back a projection <see cref="TryNarrowArrayProjection"/> replaced.</summary>
+    /// <summary>Puts back a projection that was replaced (<see cref="TryNarrowArrayProjection"/>, <see cref="ReplaceProjectionExpression(int, MongoExpression)"/>).</summary>
     internal void RestoreProjection(MongoProjection original)
     {
         var index = _projections.FindIndex(p => p.Alias == original.Alias);
@@ -414,7 +414,14 @@ internal sealed class MongoSelectDefinition
 
     /// <summary>Changes what the projection at <paramref name="index"/> evaluates, and keeps the rest of it.</summary>
     internal void ReplaceProjectionExpression(int index, MongoExpression expression)
-        => _projections[index] = _projections[index] with { Expression = expression };
+        => ReplaceProjectionExpression(index, expression, _projections[index].RenderedAs);
+
+    /// <summary>
+    /// Changes what the projection at <paramref name="index"/> evaluates, also on the server where that differs
+    /// (<see cref="MongoProjection.RenderedAs"/>), and keeps the rest of it.
+    /// </summary>
+    internal void ReplaceProjectionExpression(int index, MongoExpression expression, MongoExpression? renderedAs)
+        => _projections[index] = _projections[index] with { Expression = expression, RenderedAs = renderedAs };
 
     /// <summary>
     /// Renames the single projection of a bare scalar set-op operand to the first operand's alias (<c>CanAlignBareScalarAliases</c>). An operand
@@ -598,6 +605,23 @@ internal sealed class MongoSelectDefinition
 
         owner = this;
         return null;
+    }
+
+    /// <summary>
+    /// Whether the member at <paramref name="path"/> of an object that is made under an output is one of its
+    /// <see cref="MongoDocumentConstructionExpression.ValuesOfNullable"/>, here or, as for <see cref="FindThrowOnNullProjection"/>, in a projected set-op operand.
+    /// </summary>
+    internal bool ConstructsValueOfNullable(string[] path)
+    {
+        return _projections.Any(p => p.Alias == path[0] && IsValueOfNullable(p.Expression, 1))
+               || _setOperations.Any(link => link.OperandsProjected && link.OperandSelect.ConstructsValueOfNullable(path));
+
+        bool IsValueOfNullable(MongoExpression value, int index)
+            => value is MongoDocumentConstructionExpression made
+               && index < path.Length
+               && (index == path.Length - 1
+                   ? made.ValuesOfNullable.Contains(path[index])
+                   : IsValueOfNullable(made.Members.FirstOrDefault(m => m.MemberName == path[index]).Value, index + 1));
     }
 
     /// <summary>

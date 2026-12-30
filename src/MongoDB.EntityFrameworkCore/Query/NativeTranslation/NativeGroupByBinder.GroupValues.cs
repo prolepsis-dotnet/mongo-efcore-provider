@@ -421,21 +421,46 @@ internal static partial class NativeGroupByBinder
     }
 
     /// <summary>
-    /// Whether a member of the result is a value that is made from the value of a nullable key or aggregate (<c>(int)g.Key + 1</c>), and so can only be null for a
-    /// group where that throws.
+    /// Whether a member of the result is a value that is made from the value of a nullable key or aggregate (<c>(int)g.Key + 1</c>), or from a key or aggregate that
+    /// is made from one (<c>GroupBy(o => o.Score.Value)</c>, <c>g.Max(o => o.Score.Value)</c>), and so can only be null for a group where that throws.
     /// </summary>
-    private static bool ReadsValueOfNullable(Expression member)
-        => IsNonNullableValueType(NativeSlotPopulator.UnwrapBoxingToObjectType(member)) && NullableCastFinder.Finds(GroupNullableValueRewriter.Rewrite(member));
+    private static bool ReadsValueOfNullable(Expression member, GroupBindingScope scope)
+        => IsNonNullableValueType(NativeSlotPopulator.UnwrapBoxingToObjectType(member)) && NullableCastFinder.Finds(GroupNullableValueRewriter.Rewrite(member), scope);
 
-    private sealed class NullableCastFinder : ExpressionVisitor
+    private sealed class NullableCastFinder(GroupBindingScope scope) : ExpressionVisitor
     {
         private bool _found;
 
-        internal static bool Finds(Expression node)
+        internal static bool Finds(Expression node, GroupBindingScope scope)
         {
-            var finder = new NullableCastFinder();
+            var finder = new NullableCastFinder(scope);
             finder.Visit(node);
             return finder._found;
+        }
+
+        protected override Expression VisitMember(MemberExpression node)
+        {
+            if (!IsNonNullableValueType(node.Type) || !TryResolveKeyAccess(node, scope, out _, out var source))
+                return base.VisitMember(node);
+
+            Visit(GroupNullableValueRewriter.Rewrite(source));
+            return node;
+        }
+
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+        {
+            // `g.Max(o => ..)` and `g.Select(o => ..).Max()`. A sum of nothing is 0.
+            if (IsNonNullableValueType(node.Type)
+                && node.Method.Name is nameof(Queryable.Min) or nameof(Queryable.Max) or nameof(Queryable.Average))
+            {
+                var argument = node.Arguments is [MethodCallExpression { Method.Name: nameof(Queryable.Select), Arguments: [_, var projection] }] ? projection
+                    : node.Arguments is [_, var reduced] ? reduced
+                    : null;
+                if (argument?.UnwrapLambdaFromQuote() is { } selector)
+                    Visit(GroupNullableValueRewriter.Rewrite(selector.Body));
+            }
+
+            return base.VisitMethodCall(node);
         }
 
         protected override Expression VisitUnary(UnaryExpression node)

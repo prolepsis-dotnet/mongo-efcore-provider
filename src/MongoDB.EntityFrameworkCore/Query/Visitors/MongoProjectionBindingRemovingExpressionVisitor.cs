@@ -239,6 +239,11 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             case NativeComputedLeafExpression computedLeaf:
                 {
                     var computedProjection = GetProjection(computedLeaf.Binding);
+                    if (TryCreateConvertedNumberRead([computedProjection.Alias!], computedLeaf.Type, out var computedNumberRead))
+                    {
+                        return computedNumberRead;
+                    }
+
                     return TryCreateThrowOnNullAliasRead(computedProjection.Alias!, computedLeaf.Type, out var throwingComputedRead)
                         ? throwingComputedRead
                         : TryCreateThrowOnMalformedNullAliasRead(computedProjection.Alias!, computedLeaf.Type, out var strictComputedRead)
@@ -261,6 +266,11 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                     if (projection.Expression is MongoDocumentConstructionExpression construction)
                     {
                         return BuildDocumentConstructionExpression(construction, projection.Alias);
+                    }
+
+                    if (TryCreateConvertedNumberRead([projection.Alias], projectionBindingExpression.Type, out var convertedNumberRead))
+                    {
+                        return convertedNumberRead;
                     }
 
                     // A null-propagated scalar behind a non-nullable type (`x.S.Length + 5`, possibly over an unmatched
@@ -301,8 +311,12 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                         if (TryResolveFieldAccess(castLeaf.Operand).Property is { } relabelProperty
                             && NativeProjectionBinder.IsClientRelabelCast(castLeaf, relabelProperty))
                         {
-                            var storedRead = BsonBinding.CreateGetValueExpression(
-                                DocParameter, projection.Alias, relabelProperty, relabelProperty.ClrType);
+                            // Another operand's null isn't the default of a required property.
+                            var storedRead = ReadsNullOfAnOperand(projection.Alias, projectionBindingExpression.Type)
+                                ? BsonBinding.CreateGetScalarProjectionValueExpression(
+                                    DocParameter, projection.Alias, relabelProperty, relabelProperty.ClrType.MakeNullable(), true)
+                                : BsonBinding.CreateGetValueExpression(
+                                    DocParameter, projection.Alias, relabelProperty, relabelProperty.ClrType);
                             return Expression.Convert(storedRead, projectionBindingExpression.Type);
                         }
 
@@ -1173,10 +1187,17 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         MongoDocumentConstructionExpression construction, string[] path, string memberName, MongoExpression value,
         Type memberType)
     {
+        if (_elementDocument is null && TryCreateConvertedNumberRead([..path, memberName], memberType, out var convertedNumberRead))
+        {
+            return convertedNumberRead;
+        }
+
         // A plain field uses its own IProperty/serializer (only at depth 1, so `path[0]` is the alias); a nested construction
         // recurses. Anything else (accumulator output, g.Key reference, constant) reads at the value's own translated type,
         // then converts: reading at a declared `object` type (Odata_groupby_empty_key's `Value`) would yield a raw
         // Decimal128 instead of a decimal.
+        var readsValueOfNullable = !memberType.IsNullableType() && _elementDocument is null
+                                   && _queryExpression.Select.ConstructsValueOfNullable([..path, memberName]);
         Expression read = value switch
         {
             MongoArrayExpression list => BuildGroupList([..path, memberName], list.Element, memberType),
@@ -1185,14 +1206,17 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                     _elementDocument, [..path, memberName], field.Property, memberType,
                     nullReadsAsDefault: NativeGroupByBinder.MayElementLack(
                         _queryExpression.Select.GroupedRootType ?? _queryExpression.CollectionExpression.EntityType, field)),
-            MongoFieldExpression field => ReadDocumentConstructionMember(construction, path[0], memberName, field, memberType),
+            MongoFieldExpression field => ReadDocumentConstructionMember(
+                construction, path[0], memberName, field, readsValueOfNullable ? memberType.MakeNullable() : memberType),
             MongoDocumentConstructionExpression nested => BuildDocumentConstructionExpression(nested, [..path, memberName]),
             MongoElementRefExpression { ValueProperty: { } property } element when !StoredSerialization.HasDefaultKeySerialization(property)
                 => BsonBinding.CreateGetPropertyValueAtPath(
-                    _elementDocument ?? DocParameter, [..path, memberName], property, PropertyReadType(property, memberType),
+                    _elementDocument ?? DocParameter, [..path, memberName], property,
+                    PropertyReadType(property, readsValueOfNullable ? memberType.MakeNullable() : memberType),
                     _elementDocument is null
                     && (ReadsNullOfAnOperand(string.Join(".", [..path, memberName]), memberType) || NativeGroupByBinder.MayLackKeyPart(_queryExpression.Select, element.Path))),
-            _ => ReadDocumentConstructionMemberGeneric(construction, path, memberName, value.Type)
+            _ => ReadDocumentConstructionMemberGeneric(
+                construction, path, memberName, readsValueOfNullable ? value.Type.MakeNullable() : value.Type)
         };
 
         return read.ConvertIfRequired(memberType);
@@ -1237,6 +1261,33 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Reads a whole number that an operand of a set operation converts to its own type (<c>ReadNumbersAlike</c>). The first operand's property says
+    /// nothing about it: not how it is stored, how large it can be, or whether it can be null. A null behind a non-nullable type throws.
+    /// </summary>
+    private bool TryCreateConvertedNumberRead(string[] path, Type type, [NotNullWhen(true)] out Expression? read)
+    {
+        read = null;
+        var alias = string.Join(".", path);
+        if (ReadsUnprojectedDocuments
+            || !type.IsValueType
+            || !MongoProjectedAliasScope.AnOperandConvertsNumber(_queryExpression.Select, alias)
+            || IsDefaultOnEmptyCorrelatedReducerLeaf(alias, type))
+        {
+            return false;
+        }
+
+        read = path.Length == 1
+            ? CreateAliasRead(alias, type.MakeNullable())
+            : BsonBinding.CreateGetElementValueAtPath(DocParameter, path, type.MakeNullable());
+        if (!type.IsNullableType())
+        {
+            read = Expression.Property(read, nameof(Nullable<int>.Value));
+        }
+
+        return true;
     }
 
     /// <summary>

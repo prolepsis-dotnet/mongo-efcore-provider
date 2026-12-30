@@ -288,7 +288,7 @@ internal static partial class NativeGroupByBinder
                 continue;
             }
 
-            flatten.Add(new MongoProjection(memberName, memberValue, ThrowsOnNull: throwsOnNull, ReadsValueOfNullable: ReadsValueOfNullable(valueExpr)));
+            flatten.Add(new MongoProjection(memberName, memberValue, ThrowsOnNull: throwsOnNull, ReadsValueOfNullable: ReadsValueOfNullable(valueExpr, scope)));
         }
 
         // An ordered First sorts the group's documents before the $group, which changes what every other order-sensitive accumulator sees: it is admitted only as
@@ -352,7 +352,8 @@ internal static partial class NativeGroupByBinder
             return new MongoElementRefExpression(path, source.Type);
 
         return new MongoDocumentConstructionExpression(
-            source, members.Select(m => (m.MemberName, ReadKeyMember(select, path + "." + m.MemberName, m.Value, scope))).ToList());
+            source, members.Select(m => (m.MemberName, ReadKeyMember(select, path + "." + m.MemberName, m.Value, scope))).ToList(),
+            members.Where(m => ReadsValueOfNullable(m.Value, scope)).Select(m => m.MemberName).ToList());
     }
 
     // A conditional over constructions that can't be read back whole (a class map reads `Id` from `_id`): the shaper evaluates it. Its test is projected
@@ -404,6 +405,10 @@ internal static partial class NativeGroupByBinder
                 case UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Operand: var number } when IsTruncated(node):
                     return TryStage(number);
 
+                // `(object)g.Key`: read as what it is.
+                case UnaryExpression { NodeType: ExpressionType.Convert, Operand: { Type.IsValueType: false } value } when node.Type.IsAssignableFrom(value.Type):
+                    return TryStage(value);
+
                 // It throws for a null, and only in that branch.
                 case MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: { } nullable } when Nullable.GetUnderlyingType(nullable.Type) is not null:
                     return TryStage(nullable);
@@ -412,10 +417,12 @@ internal static partial class NativeGroupByBinder
             var alias = nextClientRead();
             if (!TryBindGroupMemberValue(mongoQ, node, alias, scope, accumulators, nextOutputField, out var read, out var throws)
                 || throws
-                || read is not MongoElementRefExpression)
+                // A key that is made of its members is read member by member.
+                || read is not (MongoElementRefExpression or MongoDocumentConstructionExpression)
+                || read is MongoDocumentConstructionExpression && !TryResolveKeyAccess(MongoExpressionTranslator.Unwrap(node), scope, out _, out _))
                 return false;
 
-            projections.Add(new MongoProjection(alias, read));
+            projections.Add(new MongoProjection(alias, read, ReadsValueOfNullable: ReadsValueOfNullable(node, scope)));
             staged.TryAdd(node, alias);
             return true;
         }
@@ -451,7 +458,7 @@ internal static partial class NativeGroupByBinder
             if (TryTranslateGroupComputation(mongoQ, AsServerNumber(value), scope, accumulators, nextOutputField, out result, out throwsOnNull))
             {
                 // A construction reads its member as this type before it casts, and so sees the null.
-                if (result is MongoConvertExpression number && (type.IsNullableType() || ReadsValueOfNullable(value)))
+                if (result is MongoConvertExpression number && type.IsNullableType())
                     result = new MongoConvertExpression(number.Operand, number.Type.MakeNullable());
 
                 return true;
@@ -528,6 +535,7 @@ internal static partial class NativeGroupByBinder
             return false;
 
         var translatedMembers = new List<(string, MongoExpression)>();
+        var valuesOfNullable = new List<string>();
         foreach (var (nestedMemberName, nestedValue) in nestedMembers)
         {
             // A nested member is read by the construction's class map, which cannot make a null group throw.
@@ -536,10 +544,13 @@ internal static partial class NativeGroupByBinder
                 || throwsOnNull)
                 return false;
 
+            if (ReadsValueOfNullable(nestedValue, scope))
+                valuesOfNullable.Add(nestedMemberName);
+
             translatedMembers.Add((nestedMemberName, translated));
         }
 
-        result = new MongoDocumentConstructionExpression(expr, translatedMembers);
+        result = new MongoDocumentConstructionExpression(expr, translatedMembers, valuesOfNullable);
         return true;
     }
 
@@ -1416,11 +1427,15 @@ internal static partial class NativeGroupByBinder
         if (select.PriorStage != null
             || select is { SetOperation: not null, GroupsSetOperation: false }
             || select.HasClientCaseMappingProjectionLeaf
-            || select.Projection.Count == 0
-            // An object or a list would have to be read back from inside the key.
-            || select.Projection.Any(p => p.Expression is MongoDocumentConstructionExpression
-                                          || p.Expression.Type != typeof(string) && !p.Expression.Type.IsValueType))
+            // The shaper makes the values that would be compared.
+            || select.HasClientConditionalProjectionLeaf
+            || select.Projection.Count == 0)
             return false;
+
+        // A list, or an object that isn't made of single values, would have to be read back from inside the key. With the whole key in them, the rows are distinct as
+        // they are.
+        if (select.Projection.Any(p => !HasOnlyValues(p.Expression)))
+            return select.Projection.Any(p => p.Expression is MongoElementRefExpression { Path: GroupIdFieldName });
 
         var projections = select.Projection.ToList();
         select.MoveRowsToPriorStage();
@@ -1441,9 +1456,7 @@ internal static partial class NativeGroupByBinder
             select.AddProjection(
                 new MongoProjection(
                     projection.Alias,
-                    new MongoElementRefExpression(
-                        "_id." + projection.Alias, projection.Expression.Type, valueProperty: property,
-                        computedTime: MongoDatePartExpression.ComputedTimeOf(projection.Expression)),
+                    ReadInKey(projection.Expression, "_id." + projection.Alias),
                     ThrowsOnNull: projection.ThrowsOnNull,
                     ReadsValueOfNullable: projection.ReadsValueOfNullable));
         }
@@ -1451,6 +1464,19 @@ internal static partial class NativeGroupByBinder
         select.Grouping = new MongoGrouping(keyParts, []);
         select.IsDistinct = true;
         return true;
+
+        static bool HasOnlyValues(MongoExpression value)
+            => value is MongoDocumentConstructionExpression made
+                ? made.Members.All(m => HasOnlyValues(m.Value))
+                : value.Type == typeof(string) || value.Type.IsValueType;
+
+        // An object is made again from its members.
+        static MongoExpression ReadInKey(MongoExpression value, string path)
+            => value is MongoDocumentConstructionExpression made
+                ? new MongoDocumentConstructionExpression(
+                    made.OriginalExpression, made.Members.Select(m => (m.MemberName, ReadInKey(m.Value, path + "." + m.MemberName))).ToList(), made.ValuesOfNullable)
+                : new MongoElementRefExpression(
+                    path, value.Type, valueProperty: ValuePropertyOf(value, value.Type), computedTime: MongoDatePartExpression.ComputedTimeOf(value));
     }
 
     /// <summary>
