@@ -87,6 +87,7 @@ internal static class MongoFieldPrefixRewriter
             // The predicate is relative to the array's element.
             MongoArrayAnyExpression any => any.With(RewriteArray(any.Array, prefix), any.Item is null ? null : Rewrite(any.Item, prefix)),
             MongoConvertExpression c => new MongoConvertExpression(Rewrite(c.Operand, prefix), c.Type),
+            MongoValueTextExpression text => new MongoValueTextExpression(Rewrite(text.Operand, prefix), text.ValueType),
             MongoNumericTypeBracketExpression b => new MongoNumericTypeBracketExpression(
                 (MongoFieldExpression)Rewrite(b.Field, prefix)),
             MongoConditionalExpression c2 => new MongoConditionalExpression(

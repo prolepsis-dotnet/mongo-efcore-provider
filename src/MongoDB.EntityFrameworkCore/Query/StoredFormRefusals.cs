@@ -23,6 +23,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Query;
+using MongoDB.EntityFrameworkCore.Query.Expressions;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 using MongoDB.EntityFrameworkCore.Query.Visitors;
 using static MongoDB.EntityFrameworkCore.Query.Visitors.MongoEFToLinqTranslatingExpressionVisitor;
@@ -146,6 +147,7 @@ internal sealed class StoredFormRefusals(IModel model, bool readStoredForm)
             if (!_mayRunOnClient)
             {
                 refusals.ThrowIfComputedFromStoredValue(node);
+                refusals.ThrowIfServerTextDiffers(node);
             }
         }
 
@@ -522,6 +524,52 @@ internal sealed class StoredFormRefusals(IModel model, bool readStoredForm)
 
         return !(Nullable.GetUnderlyingType(method.DeclaringType ?? typeof(object)) != null
                  && method.Name is nameof(Nullable<int>.GetValueOrDefault));
+    }
+
+    /// <summary>
+    /// Throws for <c>ToString()</c> or a concatenation of a <see cref="bool"/>, an enum or a stored <see cref="char"/>: the driver writes the stored
+    /// form (<c>true</c>, <c>1</c>, <c>120</c>), which .NET doesn't (#298). The native translator writes .NET's text or declines.
+    /// </summary>
+    internal void ThrowIfServerTextDiffers(Expression node)
+    {
+        var values = node switch
+        {
+            MethodCallExpression { Method.Name: nameof(ToString), Object: { } receiver, Arguments.Count: 0 } => [receiver],
+            BinaryExpression { NodeType: ExpressionType.Add } add when add.Type == typeof(string) => [add.Left, add.Right],
+            MethodCallExpression { Method: { IsStatic: true, Name: nameof(string.Concat) } method } call when method.DeclaringType == typeof(string)
+                => call.Arguments.SelectMany(a => a is NewArrayExpression array ? (IEnumerable<Expression>)array.Expressions : [a]),
+            _ => Enumerable.Empty<Expression>()
+        };
+
+        foreach (var value in values.Select(Unbox))
+        {
+            var type = value.Type.UnwrapNullableType();
+
+            // The native translator writes these, so they aren't why it declined.
+            if (_explainsNativeRefusal && MongoValueTextExpression.CanWrite(type))
+            {
+                continue;
+            }
+
+            if (type == typeof(bool)
+                || type.IsEnum && !IsStoredAsToStringRead(value)
+                || type == typeof(char) && TryFindDirectProperties(value) is { Count: > 0 })
+            {
+                throw new NotSupportedException(QueryLimitations.ServerTextDiffers(type));
+            }
+        }
+
+        // Not a cast that gives another text, such as `(int)x.Level`.
+        static Expression Unbox(Expression value)
+        {
+            while (value is UnaryExpression { NodeType: ExpressionType.Convert } convert
+                   && (!convert.Type.IsValueType || convert.Type.UnwrapNullableType() == convert.Operand.Type.UnwrapNullableType()))
+            {
+                value = convert.Operand;
+            }
+
+            return value;
+        }
     }
 
     // A bare property read (x.P / EF.Property) whose stored value is exactly its ToString().

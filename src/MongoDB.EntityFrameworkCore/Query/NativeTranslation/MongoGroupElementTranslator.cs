@@ -203,7 +203,7 @@ internal sealed class MongoGroupElementTranslator
                 or MongoBinaryOperator.Divide or MongoBinaryOperator.IntegerDivide or MongoBinaryOperator.LongDivide
                 or MongoBinaryOperator.Modulo
             } arithmetic => PropagatesMissingAsNull(arithmetic.Left) && PropagatesMissingAsNull(arithmetic.Right),
-            MongoConvertExpression convert => PropagatesMissingAsNull(convert.Operand),
+            MongoConvertExpression or MongoValueTextExpression => node.Children.All(PropagatesMissingAsNull),
             MongoMathExpression math => IsNullPropagatingMathFunction(math.Function) && math.Operands.All(PropagatesMissingAsNull),
             MongoDatePartExpression datePart => PropagatesMissingAsNull(datePart.Operand),
             // The check of a stored number fails for a missing one.

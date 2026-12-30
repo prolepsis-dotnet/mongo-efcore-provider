@@ -171,6 +171,7 @@ internal static partial class MongoAggregationExpressionRenderer
                 => new BsonDocument(construction.Members.Select(
                     m => new BsonElement(m.MemberName, RenderBranch(m.Value, placeholders, elementVariable)))),
             // $concat answers null if any operand is null or missing; C# (and EF) concatenation reads null as "".
+            MongoValueTextExpression text => RenderValueText(text, placeholders, elementVariable),
             MongoConcatExpression concat
                 => new BsonDocument("$concat",
                     new BsonArray(concat.Operands.Select(o => ConcatOperandMayBeNull(o)
@@ -249,6 +250,7 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoStringFirstOrLastExpression firstOrLast => CanRender(firstOrLast.Source),
             MongoQuantifierExpression quantifier => CanRender(quantifier.ArrayPath) && CanRender(quantifier.ElementPredicate),
             MongoConcatExpression concat => concat.Operands.All(CanRender),
+            MongoValueTextExpression text => CanRender(text.Operand),
             // Relies on RenderRegexAsExpr's switch staying exhaustive; a new MongoRegexKind must be added to both.
             // Like renders only via $regexMatch with a constant/parameter term (RenderLiteralRegexAsExpr); any other
             // term must decline here rather than crash there.
@@ -497,6 +499,28 @@ internal static partial class MongoAggregationExpressionRenderer
             args.Add(Render(node.Start, placeholders, elementVariable));
 
         return NullPropagating(new BsonDocument("$indexOfCP", args), (node.Needle, needle));
+    }
+
+    // The operand is null in neither case, so a null or missing one falls to the default, where $toString of it is null.
+    private static BsonValue RenderValueText(MongoValueTextExpression node, PlaceholderTable placeholders, string? elementVariable)
+    {
+        var operand = RenderOperand(node.Operand, placeholders, elementVariable);
+        return operand is BsonString path
+            ? Text(path.Value)
+            : new BsonDocument("$let", new BsonDocument { { "vars", new BsonDocument("value", operand) }, { "in", Text("$$value") } });
+
+        BsonValue Text(string value)
+        {
+            var branches = new BsonArray(node.Texts.Select(text => new BsonDocument
+            {
+                { "case", new BsonDocument("$eq", new BsonArray { value, text.Stored }) },
+                { "then", new BsonDocument("$literal", text.Text) }
+            }));
+            var other = node.ValueType == typeof(bool) ? (BsonValue)BsonNull.Value : new BsonDocument("$toString", value);
+
+            // $switch needs a branch, and an enum may have no names.
+            return branches.Count == 0 ? other : new BsonDocument("$switch", new BsonDocument { { "branches", branches }, { "default", other } });
+        }
     }
 
     // Narrower than MayBeNull for two shapes that can't be null: $toString of a non-null constant, and string.Join's
