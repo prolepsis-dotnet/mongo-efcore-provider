@@ -1908,7 +1908,7 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
         var constantValue = TryEvaluateToConstant(item);
         if (constantValue != null)
         {
-            var parameter = Expression.Parameter(elementType, "__x");
+            var parameter = Expression.Parameter(elementType, "x");
             var predicate = CreateEntityEqualityExpression(parameter, constantValue, properties, entityType.IsOwned());
             var lambda = Expression.Lambda(predicate, parameter);
 

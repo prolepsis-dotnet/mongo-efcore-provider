@@ -455,7 +455,7 @@ internal sealed partial class MongoExpressionTranslator
     {
         if (documentType is IEntityType)
         {
-            var element = Expression.Parameter(documentType.ClrType, "__e");
+            var element = Expression.Parameter(documentType.ClrType, "e");
             return new MongoExpressionTranslator(documentType) { ElementParam = element, ReadsMissingAsNull = true }
                 .TryTranslateOwnedEntityEquality(element, value, isNotEqual: false, out var equality)
                 ? equality
