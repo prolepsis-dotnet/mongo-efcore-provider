@@ -13,17 +13,47 @@
  * limitations under the License.
  */
 
+using System;
+using System.Linq.Expressions;
+
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
 /// <summary>A single ordering key: selector plus direction.</summary>
-internal readonly record struct MongoOrdering(MongoExpression KeySelector, bool Ascending)
+/// <param name="KeySelector">The key.</param>
+/// <param name="Ascending">The direction.</param>
+/// <param name="MergesValues">
+/// Whether the query casts the key so that different values can become the same (<see cref="CastMergesValues"/>). The <c>$sort</c> doesn't have the cast.
+/// </param>
+internal readonly record struct MongoOrdering(MongoExpression KeySelector, bool Ascending, bool MergesValues = false)
 {
     /// <summary>
-    /// Whether both keys are the same element of the row, so that the second one never changes the order and can't be in the <c>$sort</c> too. The type can
-    /// differ, by a cast that the <c>$sort</c> doesn't see. Computed keys are never the same.
+    /// Whether <paramref name="key"/> casts a number to a floating-point type that can't hold all of its digits: two values of a <see cref="long"/> can be
+    /// the same <see cref="double"/>.
     /// </summary>
-    public bool HasSameElementAs(MongoOrdering other)
-        => (KeySelector, other.KeySelector) switch
+    public static bool CastMergesValues(Expression key)
+    {
+        for (; key is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } cast; key = cast.Operand)
+        {
+            var from = Type.GetTypeCode(cast.Operand.Type.UnwrapNullableType());
+            var merges = Type.GetTypeCode(cast.Type.UnwrapNullableType()) switch
+            {
+                TypeCode.Double => from is TypeCode.Int64 or TypeCode.UInt64 or TypeCode.Decimal,
+                TypeCode.Single => from is TypeCode.Int32 or TypeCode.UInt32 or TypeCode.Int64 or TypeCode.UInt64 or TypeCode.Decimal or TypeCode.Double,
+                _ => false
+            };
+            if (merges)
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="earlier"/> is the same element of the row, so that this key never changes the order and can't be in the <c>$sort</c> too.
+    /// Computed keys are never the same, and neither is one after a cast that merges values, which this key puts in order.
+    /// </summary>
+    public bool IsDecidedBy(MongoOrdering earlier)
+        => !earlier.MergesValues && (KeySelector, earlier.KeySelector) switch
         {
             (MongoFieldExpression a, MongoFieldExpression b) => a.ElementName == b.ElementName,
             (MongoElementRefExpression a, MongoElementRefExpression b) => a.Path == b.Path

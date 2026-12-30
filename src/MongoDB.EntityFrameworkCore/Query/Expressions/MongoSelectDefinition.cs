@@ -233,7 +233,7 @@ internal sealed class MongoSelectDefinition
         var ops = ActiveOps;
         if (ops.Count > 0 && ops[^1] is MongoSortOp sort)
         {
-            if (sort.Orderings.Any(next.HasSameElementAs))
+            if (sort.Orderings.Any(next.IsDecidedBy))
             {
                 return;
             }

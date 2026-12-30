@@ -69,6 +69,27 @@ public class RepeatedGroupSortKeyTests(RepeatedGroupSortKeyTests.Fixture fixture
         Assert.Equal(Queries[name](Fixture.Orders.AsQueryable()).ToList(), Queries[name](db.Orders).ToList());
     }
 
+    // Three pairs of these values are the same double, and the second key decides their order. The $sort can't have both keys, so the query has to fail.
+    [Theory]
+    [InlineData(MongoQueryProvider.NativeOnly)]
+    [InlineData(MongoQueryProvider.Native)]
+    public void A_cast_that_loses_digits_does_not_drop_the_second_key(MongoQueryProvider mode)
+    {
+        using var db = fixture.Create(mode);
+        Assert.Throws<InvalidOperationException>(
+            () => db.Orders.GroupBy(o => o.Id + (1L << 53)).OrderBy(g => (double)g.Key).ThenByDescending(g => g.Key).Select(g => g.Key).ToList());
+        Assert.Throws<InvalidOperationException>(
+            () => db.Orders.GroupBy(o => o.Id + (1L << 53)).Select(g => new { g.Key }).OrderBy(r => (double)r.Key).ThenByDescending(r => r.Key).ToList());
+        Assert.Throws<InvalidOperationException>(
+            () => db.Orders.GroupBy(o => o.Id + (1L << 53)).Select(g => new { P = g.Key }).Select(r => new { L = (double)r.P, M = r.P })
+                .OrderBy(r => r.L).ThenByDescending(r => r.M).ToList());
+
+        // The other way round, the first key leaves nothing to decide.
+        Assert.Equal(
+            Fixture.Orders.Select(o => o.Id + (1L << 53)).OrderDescending(),
+            db.Orders.GroupBy(o => o.Id + (1L << 53)).OrderByDescending(g => g.Key).ThenBy(g => (double)g.Key).Select(g => g.Key).ToList());
+    }
+
     public class Order
     {
         public int Id { get; set; }

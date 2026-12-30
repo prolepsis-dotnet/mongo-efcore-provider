@@ -151,7 +151,7 @@ internal static class NativeSlotPopulator
                 if (postGroupKey is MongoElementRefExpression { NullSafe: true } nullSafeKey)
                     postGroupKey = new MongoElementRefExpression(nullSafeKey.Path, nullSafeKey.Type);
 
-                var postGroupOrdering = new MongoOrdering(postGroupKey, postGroupAscending);
+                var postGroupOrdering = new MongoOrdering(postGroupKey, postGroupAscending, MongoOrdering.CastMergesValues(postGroupKeySelector.Body));
                 if (methodDefinition == QueryableMethods.OrderBy || methodDefinition == QueryableMethods.OrderByDescending)
                     mongoQ.Select.StartOrReplaceSort(postGroupOrdering);
                 else

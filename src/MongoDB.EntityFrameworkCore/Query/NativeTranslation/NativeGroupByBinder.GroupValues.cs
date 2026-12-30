@@ -1290,8 +1290,8 @@ internal static partial class NativeGroupByBinder
                             return false;
 
                         // Only the first of two sorts by the same value counts, and a $sort can't have a field twice.
-                        var ordering = new MongoOrdering(key, ascending);
-                        if (!orderings.Any(ordering.HasSameElementAs))
+                        var ordering = new MongoOrdering(key, ascending, MongoOrdering.CastMergesValues(keySelector.Body));
+                        if (!orderings.Any(ordering.IsDecidedBy))
                             orderings.Add(ordering);
                     }
 
