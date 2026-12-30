@@ -751,6 +751,11 @@ Rendering (null/missing/dialect semantics):
     require `AllFieldsDefaultSerialized`, and `IsRegexSearchableString` (Contains/StartsWith/EndsWith/Like/case-folded
     equality) declines any converter. Reading the property and equality stay exact. Not covered: properties of EF complex types
     (`FindMappedProperties` only sees entity types; the ordering checks share the gap).
+    Two exceptions, where the stored form is the text or sorts as it does (#280):
+    - `x.Level.ToString().Contains("Med")`, also `StartsWith` and `EndsWith`, where EF's own converter stores the enum as text (`IsEnumStoredAsToString`).
+      The term isn't serialized as the enum. A cast below `ToString()` (`((int)x.Level).ToString()`) gives other text, so it must not be stripped.
+    - `CompareTo` and `string.Compare` of a `string` stored as an `ObjectId` (`IsStoredAsObjectIdText`) with a value, which is serialized as the property, or with
+      another such property. The filter has a query-operator form, which paging by key needs for the index.
   - **A conditional test that yields the stored value of a converted bool is refused** (EF-466), such as `(x.NFlag ?? false) ? a : b`
     (`RenderBoolean`, `CanRender`): `$cond` tests by truthiness. A bare converted bool is compared instead (see "Non-default-serialized bools" below). The bridge refuses a
     conditional whose test reads a non-preserving property.

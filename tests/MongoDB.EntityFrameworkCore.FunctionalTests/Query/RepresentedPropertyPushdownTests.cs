@@ -457,10 +457,9 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
            from storage in Enum.GetValues<EnumStorage>()
            select new object[] { query, storage };
 
-    // Enum stored as a string is refused; string.Compare/CompareTo are not translated (IsFoldSafe).
+    // Enum stored as a string is refused.
     private static bool IsDeclinedTaggedCase(string query, EnumStorage storage)
-        => query.Contains("Compare", StringComparison.Ordinal)
-           || (storage == EnumStorage.EnumAsString && query.Contains("enum", StringComparison.Ordinal));
+        => storage == EnumStorage.EnumAsString && query.Contains("enum", StringComparison.Ordinal);
 
     protected void Order_sensitive_query_over_ObjectId_or_enum_representationCore(string query, EnumStorage storage)
     {

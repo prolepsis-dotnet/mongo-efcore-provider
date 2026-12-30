@@ -16,6 +16,7 @@
 using System;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
+using Microsoft.EntityFrameworkCore.Metadata;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
 
 namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
@@ -81,16 +82,38 @@ internal sealed partial class MongoExpressionTranslator
         if (!isString)
             return false;
 
-        var left = TranslateOperand(a);
-        var right = left is null ? null : TranslateOperand(b);
-        if (right is null || !AllFieldsDefaultSerialized(left!) || !AllFieldsDefaultSerialized(right))
-            return false;
+        if (TranslateObjectIdTextOperands(a, b) is not var (left, right))
+        {
+            left = TranslateOperand(a);
+            right = left is null ? null : TranslateOperand(b);
+            if (right is null || !AllFieldsDefaultSerialized(left!) || !AllFieldsDefaultSerialized(right))
+                return false;
+        }
 
         result = new MongoBinaryExpression(
-            MapComparisonOperator(op)!.Value, new MongoStringCompareExpression(left!, right),
+            MapComparisonOperator(op)!.Value, new MongoStringCompareExpression(left!, right!),
             new MongoConstantExpression(k, forSerialization: null));
         return true;
     }
+
+    // A string that is stored as an ObjectId, compared with a value or with another one. The value is serialized as the property is, so one that isn't
+    // a valid ObjectId throws when the query runs.
+    private (MongoExpression? Left, MongoExpression? Right)? TranslateObjectIdTextOperands(Expression a, Expression b)
+    {
+        var left = TranslateObjectIdText(a, out var leftProperty);
+        var right = TranslateObjectIdText(b, out var rightProperty);
+        if (left is null && right is null)
+            return null;
+
+        left ??= IsSimpleValue(Unwrap(a)) ? TranslateValue(Unwrap(a), rightProperty) : null;
+        right ??= IsSimpleValue(Unwrap(b)) ? TranslateValue(Unwrap(b), leftProperty) : null;
+        return left is null || right is null ? null : (left, right);
+    }
+
+    private MongoExpression? TranslateObjectIdText(Expression node, out IProperty? property)
+        => TryResolveMember(Unwrap(node), out property, out _, out _) && StoredOrdering.IsStoredAsObjectIdText(property)
+            ? TranslateOperand(node)
+            : null;
 
     private static bool IsCompareCall(Expression node, [NotNullWhen(true)] out Expression? a, [NotNullWhen(true)] out Expression? b, out bool isString)
     {
