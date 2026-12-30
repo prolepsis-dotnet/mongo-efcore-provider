@@ -47,6 +47,13 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         public string Name { get; set; } = "";
     }
 
+    private class Detail
+    {
+        public int Number { get; set; }
+        public Kind Kind { get; set; }
+        public DateTime When { get; set; }
+    }
+
     private class Item
     {
         public ObjectId _id { get; set; }
@@ -72,6 +79,7 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         public List<Part> Parts { get; set; } = [];
         public Part First { get; set; } = new();
         public Part Second { get; set; } = new();
+        public Detail Detail { get; set; } = new();
     }
 
     private static readonly Action<ModelBuilder> ConfigureModel = mb =>
@@ -79,6 +87,7 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         mb.Entity<Item>().Property(e => e.NamedKind).HasConversion<string>();
         mb.Entity<Item>().Property(e => e.RepresentedKind).HasBsonRepresentation(BsonType.String);
         mb.Entity<Item>().OwnsMany(e => e.Parts);
+        mb.Entity<Item>().ComplexProperty(e => e.Detail);
         // One CLR type, and a property of that name with another type in each.
         mb.Entity<Item>().OwnsOne(e => e.First, b => b.Property<string?>("Extra"));
         mb.Entity<Item>().OwnsOne(e => e.Second, b => b.Property<DateOnly>("Extra"));
@@ -92,7 +101,7 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         "chosen date", "chosen other date", "coalesced date", "nested date", "chosen DateOnly", "chosen TimeOnly", "chosen DateTimeOffset", "chosen flags",
         "chosen constant date", "string.Concat chosen date", "ToString of chosen date", "date as IFormattable", "date as an object as IComparable", "DateTimeOffset as IFormattable", "date by name", "chosen date by name", "date by name as IFormattable", "DateOnly by name", "TimeOnly by name",
         "DateTimeOffset by name",
-        "char by name", "flags by name", "ambiguous date by name", "ToString of date by name", "ToUpper", "ToLower", "ToUpperInvariant", "ToLower concat"
+        "char by name", "flags by name", "ambiguous date by name", "complex date by name", "ToString of date by name", "ToUpper", "ToLower", "ToUpperInvariant", "ToLower concat"
     ];
 
     private static Expression<Func<Item, string>> ValueFor(string name)
@@ -133,6 +142,7 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
             "char by name" => i => i.Name + EF.Property<object>(i, "Letter"),
             "flags by name" => i => i.Name + EF.Property<object>(i, "Marks"),
             "ambiguous date by name" => i => i.Name + EF.Property<object>(i.Second, "Extra"),
+            "complex date by name" => i => i.Name + EF.Property<object>(i.Detail, "When"),
             "ToString of date by name" => i => EF.Property<object>(i, "When").ToString()!,
             "ToUpper" => i => i.Name.ToUpper(),
             "ToLower" => i => i.Name.ToLower(),
@@ -171,7 +181,7 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
             Letter = 'a', Ratio = 1.1f, When = new DateTime(2024, 3, 15, 13, 45, 0, DateTimeKind.Utc),
             MaybeWhen = new DateTime(2024, 3, 15, 13, 45, 0, DateTimeKind.Utc), Moment = new DateTimeOffset(2024, 3, 15, 13, 45, 0, TimeSpan.Zero), Day = new DateOnly(2024, 3, 15),
             Time = new TimeOnly(13, 45), Number = 7, Key = new Guid("11111111-2222-3333-4444-555555555555"),
-            Parts = [new Part { Name = "p" }]
+            Parts = [new Part { Name = "p" }], Detail = new Detail { Number = 3, Kind = Kind.B }
         });
         db.SaveChanges();
         raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
@@ -298,6 +308,13 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         Assert.Equal(0, db.Entities.Where(i => i.Name + EF.Property<object>(i, "Number") != "n7").ExecuteDelete());
         Assert.Equal(0, db.Entities.Where(i => i.Name + EF.Property<object>(i, "Name") != "nn").ExecuteDelete());
         Assert.Equal(1, db.Entities.Count(i => i.Name + EF.Property<object>(i, "MaybeKind") == "nB"));
+        // A nullable one as an interface, or as an Enum.
+        Assert.Equal("nB", db.Entities.Select(i => i.Name + EF.Property<Enum>(i, "MaybeKind")).Single());
+        Assert.Equal(0, db.Entities.Where(i => i.Name + EF.Property<Enum>(i, "MaybeKind") != "nB").ExecuteDelete());
+        Assert.Equal(0, db.Entities.Where(i => i.Name + EF.Property<IComparable>(i, "MaybeNumber") != "n").ExecuteDelete());
+        // Of a complex property.
+        Assert.Equal(0, db.Entities.Where(i => i.Name + EF.Property<object>(i.Detail, "Number") != "n3").ExecuteDelete());
+        Assert.Equal(0, db.Entities.Where(i => i.Name + EF.Property<object>(i.Detail, "Kind") != "nB").ExecuteDelete());
         // Of the outer row.
         Assert.Equal(0, db.Entities.Where(i => !i.Parts.Any(p => p.Name + EF.Property<object>(i, "Kind") == "pB")).ExecuteDelete());
         Assert.Equal(0, db.Entities.Where(i => !i.Parts.Any(p => p.Name + EF.Property<object>(i, "Flag") == "pTrue")).ExecuteDelete());
@@ -317,10 +334,18 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         Assert.Equal(0, db.Entities.Where(i => i.Name + (object)(object)(int)i.Kind != "n1").ExecuteDelete());
         Assert.Equal(0, db.Entities.Where(i => i.Name + (i.Flag ? (object)(object)(int)i.Kind : i.Name) != "n1").ExecuteDelete());
         Assert.Equal(0, db.Entities.Where(i => i.Name + (object)(object)(i.Number == 7) != "nTrue").ExecuteDelete());
-        Assert.Equal(1, SetOut(db.Entities, i => i.Name + (ValueType)(object)(int)i.Kind));
+        Assert.Equal(1, SetOut(db.Entities, i => i.Name + (object)(object)(int)i.Kind));
         Assert.Equal("n1", raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Out"].AsString);
         // The client computes it.
         Assert.Equal("n" + when, db.Entities.Select(i => i.Name + (IComparable)i.When).Single());
+    }
+
+    [Fact]
+    public void An_interface_in_a_choice_is_still_computed_with_driver_LINQ()
+    {
+        using var db = Seed(MongoQueryProvider.DriverLinq, out _);
+
+        Assert.Equal("n1", db.Entities.AsNoTracking().Select(i => new { i.Number, Text = i.Name + ((IComparable?)i.Parts.Count ?? i.Name) }).Single().Text);
     }
 
     // The name of the enum instead of its number would delete the row, and a number that isn't turned into text fails the update.

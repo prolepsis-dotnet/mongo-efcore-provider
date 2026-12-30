@@ -176,12 +176,10 @@ internal static class BulkTextFormRefusal
         while (pending.TryPop(out var type))
         {
             yield return type;
-#if !EF8 && !EF9
             foreach (var complexProperty in type.GetComplexProperties())
             {
                 pending.Push(complexProperty.ComplexType);
             }
-#endif
         }
     }
 

@@ -2783,7 +2783,8 @@ internal sealed partial class MongoExpressionTranslator
     }
 
     // Non-string operands become their text (TextOf), after stripping the boxing convert of C#'s string + object overload.
-    private MongoExpression? TranslateConcatOperand(Expression operand, bool allowNumericWidening)
+    // A cast to an interface is stripped only in a choice of that type, for a value beside a captured one.
+    private MongoExpression? TranslateConcatOperand(Expression operand, bool allowNumericWidening, bool inInterfaceChoice = false)
     {
         // $toString over a stored DateTimeOffset renders its {DateTime, Ticks, Offset} sub-document as BSON JSON
         // (EF-217). Shared with the driver-LINQ bridge, which throws for the same operand.
@@ -2792,7 +2793,7 @@ internal sealed partial class MongoExpressionTranslator
 
         var hasInterfaceCast = false;
         while (operand is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Method: null, Type: var boxedType } boxing
-               && IsBoxType(boxedType))
+               && (boxedType == typeof(object) || inInterfaceChoice && IsBoxType(boxedType)))
         {
             hasInterfaceCast |= boxedType != typeof(object);
             operand = boxing.Operand;
@@ -2808,21 +2809,22 @@ internal sealed partial class MongoExpressionTranslator
 
         // `x.Flag ? (object)(int)x.Level : x.Name`: each branch has a type of its own, which only the expression says. The translated cast is the bare
         // field, whose type is still the enum.
-        if (IsBoxType(operand.Type))
+        if (operand.Type == typeof(object) || IsBoxType(operand.Type) && HasCapturedChoice(operand))
         {
+            var isInterface = operand.Type != typeof(object);
             if (operand is ConditionalExpression conditional)
             {
                 return TryTranslate(conditional.Test, out var test)
-                       && TranslateConcatOperand(conditional.IfTrue, allowNumericWidening) is { } ifTrue
-                       && TranslateConcatOperand(conditional.IfFalse, allowNumericWidening) is { } ifFalse
+                       && TranslateConcatOperand(conditional.IfTrue, allowNumericWidening, isInterface) is { } ifTrue
+                       && TranslateConcatOperand(conditional.IfFalse, allowNumericWidening, isInterface) is { } ifFalse
                     ? new MongoConditionalExpression(test, ifTrue, ifFalse)
                     : null;
             }
 
             if (operand is BinaryExpression { NodeType: ExpressionType.Coalesce, Conversion: null } coalesce)
             {
-                return TranslateConcatOperand(coalesce.Left, allowNumericWidening) is { } left
-                       && TranslateConcatOperand(coalesce.Right, allowNumericWidening) is { } right
+                return TranslateConcatOperand(coalesce.Left, allowNumericWidening, isInterface) is { } left
+                       && TranslateConcatOperand(coalesce.Right, allowNumericWidening, isInterface) is { } right
                     ? new MongoCoalesceExpression(left, right)
                     : null;
             }
@@ -2842,6 +2844,14 @@ internal sealed partial class MongoExpressionTranslator
         // Decide from the original expression's CLR type: an untyped constant/parameter node reports object and
         // would get a needless $toString.
         return operand.Type == typeof(string) ? value : TextOf(value, operand.Type);
+
+        static bool HasCapturedChoice(Expression value)
+            => value switch
+            {
+                ConditionalExpression choice => HasCapturedChoice(choice.IfTrue) || HasCapturedChoice(choice.IfFalse),
+                BinaryExpression { NodeType: ExpressionType.Coalesce } choice => HasCapturedChoice(choice.Left) || HasCapturedChoice(choice.Right),
+                _ => !BulkTextFormRefusal.ReadsRow(value)
+            };
     }
 
     // A `(T?)null` branch compiles to Convert(Constant(null, object), T?), which TranslateOperand's Convert handling

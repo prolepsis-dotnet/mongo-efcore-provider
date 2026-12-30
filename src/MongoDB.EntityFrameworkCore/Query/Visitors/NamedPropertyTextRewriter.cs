@@ -34,42 +34,45 @@ internal sealed class NamedPropertyTextRewriter(IReadOnlyModel model) : Expressi
     protected override Expression VisitBinary(BinaryExpression node)
         => base.VisitBinary(
             node.NodeType == ExpressionType.Add && node.Type == typeof(string)
-                ? node.Update(WithPropertyType(node.Left), node.Conversion, WithPropertyType(node.Right))
+                ? node.Update(WithPropertyType(node.Left, typeof(object)), node.Conversion, WithPropertyType(node.Right, typeof(object)))
                 : node);
 
     protected override Expression VisitMethodCall(MethodCallExpression node)
     {
         if (node is { Method.Name: nameof(ToString), Object: { } receiver })
-            node = node.Update(WithPropertyType(receiver), node.Arguments);
+            node = node.Update(WithPropertyType(receiver, node.Method.DeclaringType == typeof(object) ? typeof(object) : receiver.Type), node.Arguments);
         else if (node.Method.DeclaringType == typeof(string) && node.Method.Name == nameof(string.Concat))
         {
             node = node.Update(
                 null,
                 node.Arguments.Select(
                     a => a is NewArrayExpression { NodeType: ExpressionType.NewArrayInit } array
-                        ? array.Update(array.Expressions.Select(WithPropertyType))
-                        : WithPropertyType(a)));
+                        ? array.Update(array.Expressions.Select(e => WithPropertyType(e, typeof(object))))
+                        : WithPropertyType(a, typeof(object))));
         }
 
         return base.VisitMethodCall(node);
     }
 
-    // The values that a `?:` or a `??` can choose, too.
-    private Expression WithPropertyType(Expression value)
+    // The values that a `?:` or a `??` can choose, too. The result has the given type, which the place of the value allows, if it is changed.
+    private Expression WithPropertyType(Expression value, Type resultType)
     {
         switch (value)
         {
+            // One cast is enough: `(object)EF.Property<IComparable>(x, "Number")` becomes `(object)EF.Property<int>(x, "Number")`.
             case UnaryExpression { NodeType: ExpressionType.Convert, Method: null } cast when MongoExpressionTranslator.IsBoxType(cast.Type):
-                return cast.Update(WithPropertyType(cast.Operand));
+                var operand = WithPropertyType(cast.Operand, cast.Type);
+                return operand == cast.Operand ? cast : operand.Type == cast.Type ? operand : cast.Update(operand);
             case ConditionalExpression conditional:
-                return conditional.Update(conditional.Test, WithPropertyType(conditional.IfTrue), WithPropertyType(conditional.IfFalse));
+                return conditional.Update(
+                    conditional.Test, WithPropertyType(conditional.IfTrue, conditional.Type), WithPropertyType(conditional.IfFalse, conditional.Type));
             case BinaryExpression { NodeType: ExpressionType.Coalesce, Conversion: null } coalesce:
-                return coalesce.Update(WithPropertyType(coalesce.Left), null, WithPropertyType(coalesce.Right));
+                return coalesce.Update(WithPropertyType(coalesce.Left, coalesce.Left.Type), null, WithPropertyType(coalesce.Right, coalesce.Right.Type));
             case MethodCallExpression call when call.Method.IsEFPropertyMethod() && MongoExpressionTranslator.IsBoxType(call.Type):
-                var types = BulkTextFormRefusal.TypesOfNamedProperty(call, model);
-                return types is [var type] && type != call.Type && call.Type.IsAssignableFrom(type)
+                return BulkTextFormRefusal.TypesOfNamedProperty(call, model) is [var type] && type != call.Type
+                       && call.Type.IsAssignableFrom(Nullable.GetUnderlyingType(type) ?? type)
                     ? Expression.Convert(
-                        Expression.Call(call.Method.GetGenericMethodDefinition().MakeGenericMethod(type), call.Arguments), call.Type)
+                        Expression.Call(call.Method.GetGenericMethodDefinition().MakeGenericMethod(type), call.Arguments), resultType)
                     : call;
             default:
                 return value;
