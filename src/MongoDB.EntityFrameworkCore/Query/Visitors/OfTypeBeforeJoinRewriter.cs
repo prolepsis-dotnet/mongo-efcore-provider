@@ -117,7 +117,7 @@ internal sealed class OfTypeBeforeJoinRewriter : ExpressionVisitor
            || definition == QueryableMethods.ThenBy || definition == QueryableMethods.ThenByDescending;
 
     // These apply to the whole query, wherever they are in it.
-    private static bool IsQueryOption(MethodInfo method)
+    internal static bool IsQueryOption(MethodInfo method)
         => method.DeclaringType == typeof(EntityFrameworkQueryableExtensions)
            && method.Name is nameof(EntityFrameworkQueryableExtensions.AsNoTracking)
                or nameof(EntityFrameworkQueryableExtensions.AsNoTrackingWithIdentityResolution)
@@ -127,7 +127,7 @@ internal sealed class OfTypeBeforeJoinRewriter : ExpressionVisitor
                or nameof(EntityFrameworkQueryableExtensions.TagWith)
                or nameof(EntityFrameworkQueryableExtensions.TagWithCallSite);
 
-    private static Expression? TryNarrowLambda(Expression argument, Type type)
+    internal static Expression? TryNarrowLambda(Expression argument, Type type)
     {
         var lambda = argument.UnwrapLambdaFromQuote();
         var row = Expression.Parameter(type, lambda.Parameters[0].Name);
@@ -228,7 +228,7 @@ internal sealed class OfTypeBeforeJoinRewriter : ExpressionVisitor
         private bool IsReference(Type type)
             => model.FindEntityTypes(type).Any(e => !e.IsOwned());
 
-        private static IEnumerable<LambdaExpression> GetQueryFilters(IReadOnlyEntityType entityType)
+        internal static IEnumerable<LambdaExpression> GetQueryFilters(IReadOnlyEntityType entityType)
 #if EF10 || EF11
             => entityType.GetDeclaredQueryFilters().Select(f => f.Expression).OfType<LambdaExpression>();
 #else
