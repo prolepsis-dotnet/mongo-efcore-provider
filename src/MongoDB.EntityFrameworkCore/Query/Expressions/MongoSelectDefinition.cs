@@ -225,16 +225,15 @@ internal sealed class MongoSelectDefinition
     /// <summary>
     /// ThenBy: extends the tail sort; if the preceding key failed to translate (select already Fallback) the tail isn't
     /// a sort, so start a fresh one rather than throw. A bare-field key already in the sort is dropped, since it would
-    /// render a duplicate <c>$sort</c> field name (CSHARP-5690; mirrors <c>ElideRedundantOrderings</c>). Computed keys
-    /// are never elided.
+    /// render a duplicate <c>$sort</c> field name (CSHARP-5690; mirrors <c>ElideRedundantOrderings</c>), and so is a value of
+    /// a group (<c>OrderBy(g =&gt; g.Key).ThenBy(g =&gt; g.Key)</c>). Computed keys are never elided.
     /// </summary>
     public void AppendThenBy(MongoOrdering next)
     {
         var ops = ActiveOps;
         if (ops.Count > 0 && ops[^1] is MongoSortOp sort)
         {
-            if (next.KeySelector is MongoFieldExpression nextField
-                && sort.Orderings.Any(o => o.KeySelector is MongoFieldExpression f && f.ElementName == nextField.ElementName))
+            if (sort.Orderings.Any(next.HasSameElementAs))
             {
                 return;
             }

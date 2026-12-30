@@ -16,4 +16,23 @@
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
 /// <summary>A single ordering key: selector plus direction.</summary>
-internal readonly record struct MongoOrdering(MongoExpression KeySelector, bool Ascending);
+internal readonly record struct MongoOrdering(MongoExpression KeySelector, bool Ascending)
+{
+    /// <summary>
+    /// Whether both keys are the same element of the row, so that the second one never changes the order and can't be in the <c>$sort</c> too. The type can
+    /// differ, by a cast that the <c>$sort</c> doesn't see. Computed keys are never the same.
+    /// </summary>
+    public bool HasSameElementAs(MongoOrdering other)
+        => (KeySelector, other.KeySelector) switch
+        {
+            (MongoFieldExpression a, MongoFieldExpression b) => a.ElementName == b.ElementName,
+            (MongoElementRefExpression a, MongoElementRefExpression b) => a.Path == b.Path
+                && a.NullSafe == b.NullSafe
+                && a.ThrowsOnNull == b.ThrowsOnNull
+                && a.ComputedTime == b.ComputedTime
+                && a.ValueProperty == b.ValueProperty
+                && a.ComplexValue == b.ComplexValue
+                && a.OwnedValue == b.OwnedValue,
+            _ => false
+        };
+}

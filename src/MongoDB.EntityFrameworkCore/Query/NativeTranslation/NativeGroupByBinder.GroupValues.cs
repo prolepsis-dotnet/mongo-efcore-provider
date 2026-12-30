@@ -1277,7 +1277,10 @@ internal static partial class NativeGroupByBinder
                         if (!TryTranslateGroupSortKey(mongoQ, keySelector, scope, accumulators, () => $"_orderAgg{orderCount++}", out var key))
                             return false;
 
-                        orderings.Add(new MongoOrdering(key, ascending));
+                        // Only the first of two sorts by the same value counts, and a $sort can't have a field twice.
+                        var ordering = new MongoOrdering(key, ascending);
+                        if (!orderings.Any(ordering.HasSameElementAs))
+                            orderings.Add(ordering);
                     }
 
                     // The last of adjacent sorts decides.
