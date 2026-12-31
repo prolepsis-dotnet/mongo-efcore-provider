@@ -89,6 +89,29 @@ internal static class MemberOwnerType
     }
 
     /// <summary>
+    /// Whether one of the casts in <paramref name="receiver"/> is to a type that the one <see cref="Of"/> answers doesn't have
+    /// (<c>(Animal)(Dog)a as Cat</c>), so that one type doesn't say what the casts do.
+    /// </summary>
+    public static bool CastsToAnotherType(Expression receiver)
+    {
+        var type = Of(receiver);
+        while (receiver is UnaryExpression
+               {
+                   NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked or ExpressionType.TypeAs
+               } cast)
+        {
+            if (!cast.Type.IsAssignableFrom(type))
+            {
+                return true;
+            }
+
+            receiver = cast.Operand;
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// The entity type a member of <paramref name="receiver"/> is looked up on, given that its innermost operand is a
     /// <paramref name="scope"/>: the mapped type a downcast (<c>((Dog)a).Bark</c>, <c>(a as Dog)!.Bark</c>) or an <c>OfType</c> narrows to, else
     /// <paramref name="scope"/> itself. A row that is not a <c>Dog</c> has no such element, so the member reads as missing there.

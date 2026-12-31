@@ -1302,6 +1302,14 @@ Shapers and projections:
   A value of a wider type is read as the cast type first (`animal as Dog`, null for a cat), and the items of a list too, so the value's own type counts.
   In the driver fallback `v.Animal is Dog` reads the model's discriminators (`VisitTypeBinary`): the driver asks its own registry for a joined row's, which depends on what
   ran before in the process. So run a test of a reference alone, in a new process.
+  - **A reference** (`v.Animal == dog`, `animals.Contains(v.Animal)`) is compared by key with a captured entity of any type of the hierarchy (`IsOfHierarchy`). For
+    `(Dog)v.Animal == dog` the type is tested too (`TryTranslateDocumentCast`): .NET throws for a cat, which equals no dog here. The same cast on the row itself
+    (`(Dog)a == dog`) is refused, unless the predicate also reads a reference. `(v.Animal as Puppy) is Dog` tests both types (`TryTranslateTypeIsOfCast`).
+  - What the client evaluates in a final `Select` compares instances, so it is false for a captured entity (#613). So an entity's key is compared on the server
+    also when it has a converter (`MongoBinaryExpression.ComparesEntityKey`), unlike other converted values (`ComparesUnlikeClient`).
+  - A captured entity whose key is null is still an entity, so it isn't equal to a missing reference, whose key also reads as null: a list leaves it out, and a
+    single one is compared with `MinKey`, which no document has as its key (`MongoParameterExpression.IsEntityKey`). A null property of an owned object is a value.
+  - After a `SelectMany` a reference is a join without a navigation (`TryTranslateJoinFromUnwoundRows`), which has to narrow its `$lookup` to a derived type itself.
 - **Members of a derived type resolve on the type the row is narrowed to** (`MemberOwnerType.Narrow`): by the parameter's own type
   after `OfType<TDerived>`, or by the cast in `((Derived)e).Member` / `(e as Derived).Member`. Always narrow before `FindProperty` /
   `FindNavigation`: resolving on the base type finds nothing, and a join built without its navigation is an inner join that loses rows.

@@ -2380,6 +2380,7 @@ internal sealed partial class MongoExpressionTranslator
         => value switch
         {
             MongoFilteredSizeExpression or MongoElemMatchExpression or MongoQuantifierExpression => false,
+            MongoBinaryExpression { ComparesEntityKey: true } => false,
             MongoMappedArrayReduceExpression reduction => reduction.ResultExpression is { } selected && ComparesUnlikeClient(selected),
             MongoArrayAggregateExpression aggregate => ArrayComparesUnlikeClient(aggregate.Array, returnsElements: false),
             MongoArrayAnyExpression any => ArrayComparesUnlikeClient(any.Array, returnsElements: false) || any.Item is { } item && ComparesUnlikeClient(item),

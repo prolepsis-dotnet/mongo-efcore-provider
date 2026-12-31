@@ -108,6 +108,12 @@ internal sealed class MongoParameterExpression : MongoExpression
     /// </summary>
     public bool IsClockTime { get; init; }
 
+    /// <summary>
+    /// Whether the value is the key of an entity that a query compares, captured or constructed (<c>new Badge { Id = id }</c>): with a null key it is
+    /// still an entity, so it isn't equal to a missing one. Not set for a property of an owned object, where null is a value like any other.
+    /// </summary>
+    public bool IsEntityKey { get; init; }
+
     /// <inheritdoc />
     public override IEnumerable<MongoExpression> Children
         => [];
