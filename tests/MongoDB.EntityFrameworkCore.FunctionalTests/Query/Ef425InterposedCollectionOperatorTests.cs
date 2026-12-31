@@ -55,9 +55,6 @@ public class Ef425InterposedCollectionOperatorTests(TemporaryDatabaseFixture dat
 
     private static readonly Action<ModelBuilder> BlogModel = mb => mb.Entity<Blog>().OwnsMany(b => b.Posts);
 
-    private static readonly MongoQueryProvider[] AllModes =
-        [MongoQueryProvider.Native, MongoQueryProvider.NativeOnly];
-
     private static SingleEntityDbContext<Blog> CreateContext(TestCollection<Blog> collection, MongoQueryProvider mode)
         => SingleEntityDbContext.Create(
             collection,
@@ -107,15 +104,12 @@ public class Ef425InterposedCollectionOperatorTests(TemporaryDatabaseFixture dat
         string operatorName,
         Func<IQueryable<Blog>, IQueryable<object>> query)
     {
-        foreach (var mode in AllModes)
-        {
-            using var db = CreateContext(collection, mode);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
 
-            var ex = Assert.Throws<InvalidOperationException>(() => query(db.Entities.AsNoTracking()).ToList());
+        var ex = Assert.Throws<InvalidOperationException>(() => query(db.Entities.AsNoTracking()).ToList());
 
-            Assert.Contains("could not be translated", ex.Message);
-            Assert.Contains(operatorName, ex.Message);
-        }
+        Assert.Contains("could not be translated", ex.Message);
+        Assert.Contains(operatorName, ex.Message);
     }
 
     /// <summary>
@@ -127,14 +121,11 @@ public class Ef425InterposedCollectionOperatorTests(TemporaryDatabaseFixture dat
         string[] expected,
         bool ordered = true)
     {
-        foreach (var mode in AllModes)
-        {
-            using var db = CreateContext(collection, mode);
-            Assert.Equal(
-                expected,
-                query(db.Entities.AsNoTracking().OrderBy(b => b.Title)).ToList()
-                    .Select(l => string.Join(",", ordered ? l : l.Order(StringComparer.Ordinal))));
-        }
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        Assert.Equal(
+            expected,
+            query(db.Entities.AsNoTracking().OrderBy(b => b.Title)).ToList()
+                .Select(l => string.Join(",", ordered ? l : l.Order(StringComparer.Ordinal))));
     }
 
     [Fact]
@@ -216,18 +207,15 @@ public class Ef425InterposedCollectionOperatorTests(TemporaryDatabaseFixture dat
         // fix would pass this while the shapes above silently returned wrong data. Native as a bare body (#122).
         var collection = Seed(nameof(Owned_collection_Select_with_no_interposed_operator_still_works));
 
-        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native})
-        {
-            using var db = CreateContext(collection, mode);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
 
-            var rows = db.Entities.AsNoTracking()
-                .OrderBy(b => b.Title)
-                .Select(b => b.Posts.Select(p => p.Heading).ToList())
-                .ToList();
+        var rows = db.Entities.AsNoTracking()
+            .OrderBy(b => b.Title)
+            .Select(b => b.Posts.Select(p => p.Heading).ToList())
+            .ToList();
 
-            Assert.Equal(2, rows.Count);
-            Assert.Empty(rows[0]);                                  // "empty"
-            Assert.Equal(new[] { "a", "b", "b" }, rows[1].ToArray());       // "two"
-        }
+        Assert.Equal(2, rows.Count);
+        Assert.Empty(rows[0]);                                  // "empty"
+        Assert.Equal(new[] { "a", "b", "b" }, rows[1].ToArray());       // "two"
     }
 }

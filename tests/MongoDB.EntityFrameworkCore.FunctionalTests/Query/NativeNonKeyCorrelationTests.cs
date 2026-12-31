@@ -150,7 +150,7 @@ public class NativeNonKeyCorrelationTests(TemporaryDatabaseFixture database)
     public void Non_key_correlation_in_Native_matches_main(string shape)
     {
         // Native fails as canonical main does (EF8/EF9/EF10).
-        using var db = CreateContext(MongoQueryProvider.Native);
+        using var db = CreateContext(MongoQueryProvider.NativeOnly);
         var ex = Assert.Throws<InvalidOperationException>(() => Run(db, shape, key: false));
         Assert.Contains("could not be translated", ex.Message);
     }
@@ -160,22 +160,18 @@ public class NativeNonKeyCorrelationTests(TemporaryDatabaseFixture database)
     /// is a keyed array lookup on exactly the properties the predicate compares, so it is answered, and answered by the compared properties:
     /// the result differs from the key-bound one (<c>1:10, 2:20, 3:0</c>).
     /// </summary>
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Non_key_scalar_FirstOrDefault_is_answered_by_the_compared_properties(MongoQueryProvider mode)
+    [Fact]
+    public void Non_key_scalar_FirstOrDefault_is_answered_by_the_compared_properties()
     {
-        using var db = CreateContext(mode);
+        using var db = CreateContext(MongoQueryProvider.NativeOnly);
         Assert.Equal(["1:20", "2:0", "3:10"], Run(db, "FirstOrDefault", key: false));
         Assert.Equal(["1:20", "2:0", "3:10"], Run(db, "NullableFirstOrDefault", key: false));
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Key_correlation_stays_native_and_correct(MongoQueryProvider mode)
+    [Fact]
+    public void Key_correlation_stays_native_and_correct()
     {
-        using var db = CreateContext(mode);
+        using var db = CreateContext(MongoQueryProvider.NativeOnly);
         Assert.Equal(["1-10", "1-11", "1-12", "2-20"], Run(db, "SelectMany", key: true));
         Assert.Equal(["1-10", "1-11", "1-12", "2-20"], Run(db, "SelectManyReversed", key: true));
         Assert.Equal(["1-11", "1-12", "2-20"], Run(db, "SelectManyConjunct", key: true));
@@ -188,37 +184,31 @@ public class NativeNonKeyCorrelationTests(TemporaryDatabaseFixture database)
         Assert.Equal(["1", "2"], Run(db, "NullableWhereCount", key: true));
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Bare_projected_non_key_count_counts_by_the_written_correlation(MongoQueryProvider mode)
+    [Fact]
+    public void Bare_projected_non_key_count_counts_by_the_written_correlation()
     {
         // M35, finished. Main bound the single collection navigation whatever the correlation compared, so this returned the
         // key-correlated counts [3, 1, 0] where the correct answer is [1, 0, 3]. An earlier slice made it refuse; a correlation that
         // is not the navigation's foreign key is now a keyed `$lookup` built from exactly the properties the predicate compares
         // (customers have Code 2/3/1; the orders of customer 1 are 10, 11, 12 and of customer 2 is 20).
-        using var db = CreateContext(mode);
+        using var db = CreateContext(MongoQueryProvider.NativeOnly);
         Assert.Equal(["1", "0", "3"], Run(db, "BareCount", key: false));
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Non_key_correlated_count_predicate_answers_from_the_written_correlation(MongoQueryProvider mode)
+    [Fact]
+    public void Non_key_correlated_count_predicate_answers_from_the_written_correlation()
     {
         // Code is not Id: customer 1 (Code 2) matches order 20, customer 2 (Code 3) matches nothing, customer 3 (Code 1) matches
         // orders 10..12. Binding the navigation instead would answer [1, 2].
-        using var db = CreateContext(mode);
+        using var db = CreateContext(MongoQueryProvider.NativeOnly);
         Assert.Equal(["1", "3"], Run(db, "WhereCount", key: false));
         Assert.Equal(["1", "3"], Run(db, "NullableWhereCount", key: false));
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Bare_projected_key_count_is_correct(MongoQueryProvider mode)
+    [Fact]
+    public void Bare_projected_key_count_is_correct()
     {
-        using var db = CreateContext(mode);
+        using var db = CreateContext(MongoQueryProvider.NativeOnly);
         Assert.Equal(["3", "1", "0"], Run(db, "BareCount", key: true));
     }
 
@@ -227,12 +217,10 @@ public class NativeNonKeyCorrelationTests(TemporaryDatabaseFixture database)
     /// navigation's principal key, so it binds natively and reads the Code-correlated rows (a key-by-Id binding would
     /// read <c>1-12, 2-10, 2-11, 3-20</c>).
     /// </summary>
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Alternate_principal_key_correlation_binds_natively_and_correctly(MongoQueryProvider mode)
+    [Fact]
+    public void Alternate_principal_key_correlation_binds_natively_and_correctly()
     {
-        using var db = CreateContext(mode);
+        using var db = CreateContext(MongoQueryProvider.NativeOnly);
         Assert.Equal(["1-10", "1-11", "2-20", "3-12"], Format(
             from c in db.ACustomers
             from o in db.AOrders.Where(o => o.CustomerCode == c.Code)

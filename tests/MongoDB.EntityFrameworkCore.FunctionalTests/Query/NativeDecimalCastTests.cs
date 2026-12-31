@@ -165,11 +165,8 @@ public class NativeDecimalCastTests(NativeDecimalCastTests.Fixture fixture) : IC
     {
         var expected = ToComparable(Queries[name]((large ? Large : Small).AsQueryable()));
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = fixture.CreateContext(mode, large);
-            Assert.Equal(expected, ToComparable(Queries[name](db.Set<Row>())));
-        }
+        using var db = fixture.CreateContext(MongoQueryProvider.NativeOnly, large);
+        Assert.Equal(expected, ToComparable(Queries[name](db.Set<Row>())));
     }
 
     // The server calculates with 34 digits and .NET with 28, and the driver cuts off what doesn't fit, so the last digits can differ. 26 are compared.

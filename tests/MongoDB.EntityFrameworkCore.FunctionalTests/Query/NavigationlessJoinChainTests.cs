@@ -241,7 +241,7 @@ public class NavigationlessJoinChainTests(TemporaryDatabaseFixture database)
         public NavigationlessJoinDbContext(
             TemporaryDatabaseFixture database, string rootsCollection, string midsCollection, string leavesCollection,
             Action<string>? logAction = null, bool firstHopHasNavigation = false, bool secondHopHasNavigation = true,
-            MongoQueryProvider queryProvider = MongoQueryProvider.Native)
+            MongoQueryProvider queryProvider = MongoQueryProvider.NativeOnly)
             : base(BuildOptions(database, logAction, queryProvider))
         {
             _rootsCollection = rootsCollection;

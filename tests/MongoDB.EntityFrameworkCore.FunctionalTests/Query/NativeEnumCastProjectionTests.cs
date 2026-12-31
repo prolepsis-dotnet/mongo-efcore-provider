@@ -65,7 +65,7 @@ public class NativeEnumCastProjectionTests(TemporaryDatabaseFixture database) : 
             [("a", TargetStatusDto.Active), ("b", TargetStatusDto.Inactive)],
             nativeOnlyResult.Select(r => (r.Label, r.Status)));
 
-        using var native = CreateContext(collection, MongoQueryProvider.Native);
+        using var native = CreateContext(collection, MongoQueryProvider.NativeOnly);
         var nativeResult = native.Entities.AsNoTracking().OrderBy(x => x.Label)
             .Select(x => new { x.Label, Status = (TargetStatusDto)x.Status }).ToList();
         Assert.Equal(

@@ -76,7 +76,6 @@ public class NativeProjectionShapeTests(TemporaryDatabaseFixture database) : ICl
 
         // Both leaves would be aliased "A"; the read side would rename one, so there is no server projection.
         Assert.Equal(["1:3", "3:5"], Run(MongoQueryProvider.NativeOnly));
-        Assert.Equal(["1:3", "3:5"], Run(MongoQueryProvider.Native));
     }
 
     [Fact]

@@ -258,7 +258,7 @@ public class DefaultStorageOrderingTests(TemporaryDatabaseFixture database) : IC
         var rows = Spans.Select((v, i) => new Row<TimeSpan> { Key = i, Value = v }).ToArray();
         var collection = database.NewCollection<Row<TimeSpan>>("Fallback" + name);
         collection.Seed(rows);
-        using var db = CreateContext(collection, MongoQueryProvider.Native);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
 
         var expected = SpanShapes[name](rows.AsQueryable());
         string actual;
@@ -274,13 +274,11 @@ public class DefaultStorageOrderingTests(TemporaryDatabaseFixture database) : IC
         Assert.Equal(expected, actual);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void The_refusal_names_the_property_and_the_numeric_storage(MongoQueryProvider provider)
+    [Fact]
+    public void The_refusal_names_the_property_and_the_numeric_storage()
     {
-        var collection = database.NewCollection<Row<TimeSpan>>("Message" + provider);
-        using var db = CreateContext(collection, provider);
+        var collection = database.NewCollection<Row<TimeSpan>>("Message");
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
 
         var exception = Assert.ThrowsAny<Exception>(() => db.Entities.OrderBy(x => x.Value).ToList());
 
@@ -290,14 +288,12 @@ public class DefaultStorageOrderingTests(TemporaryDatabaseFixture database) : IC
 
     // Stored as ticks, the server still cannot compute from a TimeSpan, so only client evaluation is offered.
     [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly, "Sum")]
-    [InlineData(MongoQueryProvider.Native, "Sum")]
-    [InlineData(MongoQueryProvider.NativeOnly, "Member")]
-    [InlineData(MongoQueryProvider.Native, "Member")]
-    public void The_refusal_of_a_computation_offers_only_client_evaluation(MongoQueryProvider provider, string name)
+    [InlineData("Sum")]
+    [InlineData("Member")]
+    public void The_refusal_of_a_computation_offers_only_client_evaluation(string name)
     {
-        var collection = database.NewCollection<Row<TimeSpan>>("Computed" + name + provider);
-        using var db = CreateContext(collection, provider);
+        var collection = database.NewCollection<Row<TimeSpan>>("Computed" + name);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
 
         var exception = Assert.ThrowsAny<Exception>(() => name == "Sum"
             ? db.Entities.Sum(x => x.Value.Ticks).ToString()

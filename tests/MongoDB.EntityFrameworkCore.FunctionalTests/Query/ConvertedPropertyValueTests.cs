@@ -190,24 +190,16 @@ public class ConvertedPropertyValueTests(TemporaryDatabaseFixture database) : IC
         var (query, expected) = Cases[name];
         var collection = "Items" + Cases.Keys.ToList().IndexOf(name);
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var context = CreateContext(collection, mode);
-            if (mode == MongoQueryProvider.NativeOnly)
-            {
-                Seed(context);
-            }
+        using var context = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        Seed(context);
 
-            Assert.Equal(expected, string.Join(",", query(context.Items.AsNoTracking()).AsEnumerable().Select(x => x.Id.Value).Order()));
-        }
+        Assert.Equal(expected, string.Join(",", query(context.Items.AsNoTracking()).AsEnumerable().Select(x => x.Id.Value).Order()));
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void A_cast_to_the_stored_type_is_projected(MongoQueryProvider mode)
+    [Fact]
+    public void A_cast_to_the_stored_type_is_projected()
     {
-        using var context = CreateContext("CastProjection" + mode, mode);
+        using var context = CreateContext("CastProjection", MongoQueryProvider.NativeOnly);
         Seed(context);
         var items = context.Items.AsNoTracking();
 
@@ -219,12 +211,10 @@ public class ConvertedPropertyValueTests(TemporaryDatabaseFixture database) : IC
         Assert.Equal([2, 3, 4], items.Select(x => (int)x.Id + 1).ToList().Order());
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void A_cast_to_the_stored_type_is_sorted_and_aggregated(MongoQueryProvider mode)
+    [Fact]
+    public void A_cast_to_the_stored_type_is_sorted_and_aggregated()
     {
-        using var context = CreateContext("CastSort" + mode, mode);
+        using var context = CreateContext("CastSort", MongoQueryProvider.NativeOnly);
         Seed(context);
         var items = context.Items.AsNoTracking();
 

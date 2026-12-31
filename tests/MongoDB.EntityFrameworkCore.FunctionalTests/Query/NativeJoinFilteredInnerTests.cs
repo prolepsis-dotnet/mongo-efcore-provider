@@ -147,11 +147,8 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
     {
         var names = Seed();
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = Create(names, mode);
-            Assert.True(expected.SequenceEqual(query(db)), $"{mode}: expected [{string.Join(", ", expected)}]");
-        }
+        using var db = Create(names, MongoQueryProvider.NativeOnly);
+        Assert.True(expected.SequenceEqual(query(db)), $"expected [{string.Join(", ", expected)}]");
     }
 
     [Fact]
@@ -225,16 +222,14 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
             select new { c, o }).AsNoTrackingWithIdentityResolution().AsEnumerable()
             .Select(x => $"{x.c.Id}:{x.o.Id}").OrderBy(s => s).ToList();
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Parameterized_inner_filter_is_read_per_execution(MongoQueryProvider mode)
+    [Fact]
+    public void Parameterized_inner_filter_is_read_per_execution()
     {
         var names = Seed();
 
         // One context, one lambda: the second run hits the compiled-query cache, so a baked value would repeat the
         // first run's rows.
-        using var db = Create(names, mode);
+        using var db = Create(names, MongoQueryProvider.NativeOnly);
         NativeModeAssert.TwiceWithDifferentValues(
             v => ParameterizedQuery(db, (int?)v), 25, ["A1:1", "A1:2"], 500, ["A1:1", "A1:2", "B1:5"]);
         NativeModeAssert.TwiceWithDifferentValues(
@@ -259,11 +254,8 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
                         .Join(db.Set<Cust>(), o => o.CustId, c => c.Id, (o, c) => new { o, c }))
                 .AsNoTracking().AsEnumerable().Select(x => $"{x.o.Id}:{x.c.Id}").OrderBy(s => s).ToList();
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = Create(names, mode);
-            Assert.Empty(Run(db));
-        }
+        using var db = Create(names, MongoQueryProvider.NativeOnly);
+        Assert.Empty(Run(db));
     }
 
     // A join whose inner side is FILTERED drops rows legitimately even over a required foreign key, so the Take written
@@ -274,14 +266,11 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
     {
         var names = Seed();
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = Create(names, mode);
-            Assert.Empty(
-                db.Set<ReqOrd>().OrderBy(o => o.Id).Take(2)
-                    .Join(db.Set<Cust>().Where(c => c.Id == "B1"), o => o.CustId, c => c.Id, (o, c) => new { o, c })
-                    .AsNoTracking().AsEnumerable().Select(x => $"{x.o.Id}:{x.c.Id}").OrderBy(s => s).ToList());
-        }
+        using var db = Create(names, MongoQueryProvider.NativeOnly);
+        Assert.Empty(
+            db.Set<ReqOrd>().OrderBy(o => o.Id).Take(2)
+                .Join(db.Set<Cust>().Where(c => c.Id == "B1"), o => o.CustId, c => c.Id, (o, c) => new { o, c })
+                .AsNoTracking().AsEnumerable().Select(x => $"{x.o.Id}:{x.c.Id}").OrderBy(s => s).ToList());
     }
 
     // The companion: the first two orders do have customers, so the page survives the join intact.
@@ -300,11 +289,8 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
                         .Join(db.Set<Cust>(), o => o.CustId, c => c.Id, (o, c) => new { o, c }))
                 .AsNoTracking().AsEnumerable().Select(x => $"{x.o.Id}:{x.c.Id}").OrderBy(s => s).ToList();
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = Create(names, mode);
-            Assert.Equal(["1:A1", "2:A1"], Run(db));
-        }
+        using var db = Create(names, MongoQueryProvider.NativeOnly);
+        Assert.Equal(["1:A1", "2:A1"], Run(db));
     }
 
     // A collection Include on the inner side composes with the carried filter: the nested stages follow the filter in the

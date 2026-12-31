@@ -143,7 +143,7 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
         public IMongoCollection<BsonDocument> Raw { get; }
             = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
 
-        public SingleEntityDbContext<Route> Context(MongoQueryProvider mode = MongoQueryProvider.Native)
+        public SingleEntityDbContext<Route> Context(MongoQueryProvider mode = MongoQueryProvider.NativeOnly)
             => SingleEntityDbContext.Create(collection, Configure, null, b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
@@ -535,11 +535,8 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
     /// <summary>The query is translated natively and returns <paramref name="expected"/>.</summary>
     private static void ServedQuery(Store store, Func<SingleEntityDbContext<Route>, IEnumerable<string>> query, string[] expected)
     {
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = store.Context(mode);
-            Assert.Equal(expected, query(db).Order(StringComparer.Ordinal));
-        }
+        using var db = store.Context(MongoQueryProvider.NativeOnly);
+        Assert.Equal(expected, query(db).Order(StringComparer.Ordinal));
     }
 
     /// <summary>The query has no native translation, and is refused.</summary>
@@ -848,7 +845,7 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
 
     // ── Model-level query filters ───────────────────────────────────────────────────────────────
 
-    private SingleEntityDbContext<Route> FilteredContext(Store store, Expression<Func<Route, bool>> filter, MongoQueryProvider mode = MongoQueryProvider.Native)
+    private SingleEntityDbContext<Route> FilteredContext(Store store, Expression<Func<Route, bool>> filter, MongoQueryProvider mode = MongoQueryProvider.NativeOnly)
         => SingleEntityDbContext.Create(
             store.Collection,
             mb => { Configure(mb); mb.Entity<Route>().HasQueryFilter(filter); }, null, b =>
@@ -1001,7 +998,7 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
             }
 
             var update = New();
-            using (var db = Ctx(update, MongoQueryProvider.Native))
+            using (var db = Ctx(update, MongoQueryProvider.NativeOnly))
             {
                 Assert.Equal(expected.Length, db.Entities.Where(predicate).ExecuteUpdate(s => s.SetProperty(r => r.Rank, 1)));
             }
@@ -1013,7 +1010,7 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
                 raw.Find(FilterDefinition<BsonDocument>.Empty).ToList().Select(d => d.Contains("Opt") ? d["Opt"].ToJson() : "<missing>").Order(StringComparer.Ordinal));
 
             var delete = New();
-            using (var db = Ctx(delete, MongoQueryProvider.Native))
+            using (var db = Ctx(delete, MongoQueryProvider.NativeOnly))
             {
                 Assert.Equal(expected.Length, db.Entities.Where(predicate).ExecuteDelete());
             }

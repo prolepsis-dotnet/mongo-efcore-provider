@@ -49,14 +49,12 @@ public class OwnedInverseNavigationTests(TemporaryDatabaseFixture database)
         public Branch Branch { get; set; } = null!;
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Insert_and_query_with_inverse_navigation_between_owned_types(MongoQueryProvider mode)
+    [Fact]
+    public void Insert_and_query_with_inverse_navigation_between_owned_types()
     {
-        var collection = database.NewCollection<Shop>(values: mode);
+        var collection = database.NewCollection<Shop>(values: MongoQueryProvider.NativeOnly);
 
-        using (var db = CreateContext(collection, mode))
+        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly))
         {
             db.Entities.Add(new Shop
             {
@@ -66,7 +64,7 @@ public class OwnedInverseNavigationTests(TemporaryDatabaseFixture database)
             db.SaveChanges();
         }
 
-        using (var db = CreateContext(collection, mode))
+        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly))
         {
             var shop = db.Entities.Single();
             Assert.Equal("s1", shop.Name);
@@ -94,16 +92,14 @@ public class OwnedInverseNavigationTests(TemporaryDatabaseFixture database)
         public Section Section { get; set; } = null!;
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Insert_and_query_with_inverse_navigation_from_owned_collection(MongoQueryProvider mode)
+    [Fact]
+    public void Insert_and_query_with_inverse_navigation_from_owned_collection()
     {
-        var collection = database.NewCollection<Depot>(values: mode);
+        var collection = database.NewCollection<Depot>(values: MongoQueryProvider.NativeOnly);
         Action<DbContextOptionsBuilder> options = b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
+            new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
         };
         Action<ModelBuilder> model = mb => mb.Entity<Depot>().OwnsOne(
             d => d.Section, s => s.OwnsMany(x => x.Bins, bin => bin.WithOwner(x => x.Section)));

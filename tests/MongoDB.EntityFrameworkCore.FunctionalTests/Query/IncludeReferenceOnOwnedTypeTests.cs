@@ -97,7 +97,7 @@ public class IncludeReferenceOnOwnedTypeTests(TemporaryDatabaseFixture database)
     private string Seed()
     {
         var suffix = "_" + Guid.NewGuid().ToString("N")[..12];
-        using var db = new OwnerContext(database, suffix, MongoQueryProvider.Native);
+        using var db = new OwnerContext(database, suffix, MongoQueryProvider.NativeOnly);
         db.AddRange(
             new Region { Id = 1, Name = "north" },
             new Region { Id = 2, Name = "south" },
@@ -132,28 +132,25 @@ public class IncludeReferenceOnOwnedTypeTests(TemporaryDatabaseFixture database)
         string[] expected, Func<OwnerContext, IQueryable<Owner>> query, MongoQueryProvider[] mustLoad)
     {
         var suffix = Seed();
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
+        foreach (var tracking in new[] { QueryTrackingBehavior.TrackAll, QueryTrackingBehavior.NoTracking })
         {
-            foreach (var tracking in new[] { QueryTrackingBehavior.TrackAll, QueryTrackingBehavior.NoTracking })
+            using var db = new OwnerContext(database, suffix, MongoQueryProvider.NativeOnly);
+            string[]? rows = null;
+            var failure = Record.Exception(() => rows = query(db).AsTracking(tracking).ToList().Select(Describe).ToArray());
+            if (failure is null)
             {
-                using var db = new OwnerContext(database, suffix, mode);
-                string[]? rows = null;
-                var failure = Record.Exception(() => rows = query(db).AsTracking(tracking).ToList().Select(Describe).ToArray());
-                if (failure is null)
-                {
-                    Assert.True(expected.SequenceEqual(rows!), $"{mode}, {tracking}:\n{string.Join("\n", rows!)}");
-                }
-                else
-                {
-                    Assert.True(
-                        !mustLoad.Contains(mode) && failure is NativeTranslationNotSupportedException or InvalidOperationException,
-                        $"{mode}, {tracking}: {failure}");
-                }
+                Assert.True(expected.SequenceEqual(rows!), $"{tracking}:\n{string.Join("\n", rows!)}");
+            }
+            else
+            {
+                Assert.True(
+                    !mustLoad.Contains(MongoQueryProvider.NativeOnly) && failure is NativeTranslationNotSupportedException or InvalidOperationException,
+                    $"{tracking}: {failure}");
             }
         }
     }
 
-    private static readonly MongoQueryProvider[] FallbackModes = [MongoQueryProvider.Native];
+    private static readonly MongoQueryProvider[] FallbackModes = [MongoQueryProvider.NativeOnly];
 
     [Fact]
     public void Include_through_the_owned_reference()
@@ -204,5 +201,5 @@ public class IncludeReferenceOnOwnedTypeTests(TemporaryDatabaseFixture database)
         => AssertLoadedOrRefused(
             ["ann|Oslo:-|b1:-|mon:-,tue:-", .. AllWithRegion[1..]],
             db => db.Owners.Include(o => o.Address).OrderBy(o => o.Id),
-            [MongoQueryProvider.Native, MongoQueryProvider.NativeOnly]);
+            [MongoQueryProvider.NativeOnly]);
 }

@@ -38,8 +38,6 @@ public class BulkOperationsWithoutDriverTests(TemporaryDatabaseFixture database)
         public string? Label { get; set; }
     }
 
-    public static TheoryData<MongoQueryProvider> NativeModes => new() { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly };
-
     private SingleEntityDbContext<Item> Seed(MongoQueryProvider mode, out IMongoCollection<BsonDocument> raw)
     {
         var collection = database.NewCollection<Item>(values: [Guid.NewGuid().ToString("N")]);
@@ -58,11 +56,10 @@ public class BulkOperationsWithoutDriverTests(TemporaryDatabaseFixture database)
         => raw.Find(FilterDefinition<BsonDocument>.Empty).Single();
 
     // Split with TrimEntries has no native translation, so these used to be rendered by the driver as a whole.
-    [Theory]
-    [MemberData(nameof(NativeModes))]
-    public void A_bulk_operation_without_a_native_translation_is_refused_and_writes_nothing(MongoQueryProvider mode)
+    [Fact]
+    public void A_bulk_operation_without_a_native_translation_is_refused_and_writes_nothing()
     {
-        using var db = Seed(mode, out var raw);
+        using var db = Seed(MongoQueryProvider.NativeOnly, out var raw);
         var items = db.Entities.Where(i => i.Name.Split(' ', StringSplitOptions.TrimEntries)[0] == "a");
         var before = Stored(raw);
 
@@ -79,11 +76,10 @@ public class BulkOperationsWithoutDriverTests(TemporaryDatabaseFixture database)
         Assert.Equal(before, Stored(raw));
     }
 
-    [Theory]
-    [MemberData(nameof(NativeModes))]
-    public void A_null_in_a_concatenation_adds_nothing(MongoQueryProvider mode)
+    [Fact]
+    public void A_null_in_a_concatenation_adds_nothing()
     {
-        using var db = Seed(mode, out var raw);
+        using var db = Seed(MongoQueryProvider.NativeOnly, out var raw);
 
         db.Entities.ExecuteUpdate(s => s.SetProperty(i => i.Label, i => i.Name + i.Nickname));
         Assert.Equal("a b", Stored(raw)["Label"].AsString);

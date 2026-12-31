@@ -319,7 +319,7 @@ public partial class ComplexTypeDowncastTests(TemporaryDatabaseFixture database)
     {
         var seed = FleetSeed();
         var collection = Collection(nameof(Bulk_operations_reading_a_derived_collection_through_a_downcast_are_refused_before_any_write), seed);
-        using (var db = new FleetContext(Options<FleetContext>(MongoQueryProvider.Native), collection))
+        using (var db = new FleetContext(Options<FleetContext>(MongoQueryProvider.NativeOnly), collection))
         {
             const string read = "a read of the collection other than as the source of";
             // RED (5547cfa2): deleted b, d-nullarr AND d-nullelem (C#: d-nullelem's Detours is not null).
@@ -349,7 +349,7 @@ public partial class ComplexTypeDowncastTests(TemporaryDatabaseFixture database)
         // element's City is missing on the server, not equal to "Oslo" (C#'s `null == "Oslo"` is false too).
         var seed = FleetSeed();
         var collection = Collection(nameof(Bulk_update_with_an_allowed_element_predicate_through_a_downcast), seed);
-        using (var db = new FleetContext(Options<FleetContext>(MongoQueryProvider.Native), collection))
+        using (var db = new FleetContext(Options<FleetContext>(MongoQueryProvider.NativeOnly), collection))
         {
             Assert.Equal(1, db.Fleet.Where(x => ((Derived)x).Stops.Any(s => s.City == "Oslo")).ExecuteUpdate(s => s.SetProperty(x => x.Rank, 9)));
         }

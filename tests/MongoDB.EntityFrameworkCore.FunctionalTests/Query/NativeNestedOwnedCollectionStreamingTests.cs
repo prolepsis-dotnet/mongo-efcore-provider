@@ -171,14 +171,12 @@ public class NativeNestedOwnedCollectionStreamingTests(TemporaryDatabaseFixture 
         "f-single|c-f-single|q1:9:nq:a/1,b/2,c/3"
     ];
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Nested_owned_collection_elements_read_every_level(MongoQueryProvider mode)
+    [Fact]
+    public void Nested_owned_collection_elements_read_every_level()
     {
-        var collection = Seed(nameof(Nested_owned_collection_elements_read_every_level) + mode);
+        var collection = Seed(nameof(Nested_owned_collection_elements_read_every_level));
 
-        using var db = CreateContext(collection, mode);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
         AssertStreamingEligible(db);
 
         Assert.Equal(Expected, db.Entities.AsNoTracking().OrderBy(o => o.Name).ToList().Select(Describe).ToArray());

@@ -55,7 +55,7 @@ public class Ef382ArrayContainsTests(TemporaryDatabaseFixture database) : IClass
     {
         var collection = Seed(nameof(Array_field_contains_constant_goes_native_and_returns_correct_rows));
 
-        using var native = CreateContext(collection, MongoQueryProvider.Native);
+        using var native = CreateContext(collection, MongoQueryProvider.NativeOnly);
         var nativeLabels = native.Entities
             .Where(e => e.Tags.Contains("keep"))
             .OrderBy(e => e.Label)
@@ -117,13 +117,10 @@ public class Ef382ArrayContainsTests(TemporaryDatabaseFixture database) : IClass
         var code = Guid.Parse("11111111-1111-1111-1111-111111111111");
         var other = CodeB;
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(collection, mode);
-            Assert.Equal(["A", "C"], db.Entities.Where(e => e.Codes.Contains(code)).OrderBy(e => e.Label).Select(e => e.Label).ToList());
-            Assert.Equal(["B"], db.Entities.Where(e => !e.Codes.Contains(code)).OrderBy(e => e.Label).Select(e => e.Label).ToList());
-            Assert.Equal(["A", "B"], db.Entities.Where(e => e.Codes.Contains(other)).OrderBy(e => e.Label).Select(e => e.Label).ToList());
-        }
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        Assert.Equal(["A", "C"], db.Entities.Where(e => e.Codes.Contains(code)).OrderBy(e => e.Label).Select(e => e.Label).ToList());
+        Assert.Equal(["B"], db.Entities.Where(e => !e.Codes.Contains(code)).OrderBy(e => e.Label).Select(e => e.Label).ToList());
+        Assert.Equal(["A", "B"], db.Entities.Where(e => e.Codes.Contains(other)).OrderBy(e => e.Label).Select(e => e.Label).ToList());
     }
 
     [Fact]
@@ -132,11 +129,8 @@ public class Ef382ArrayContainsTests(TemporaryDatabaseFixture database) : IClass
         var collection = Seed(nameof(Array_field_contains_a_captured_string_goes_native));
         var tag = "keep";
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(collection, mode);
-            Assert.Equal(["A", "C"], db.Entities.Where(e => e.Tags.Contains(tag)).OrderBy(e => e.Label).Select(e => e.Label).ToList());
-        }
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        Assert.Equal(["A", "C"], db.Entities.Where(e => e.Tags.Contains(tag)).OrderBy(e => e.Label).Select(e => e.Label).ToList());
     }
 
     [Fact]
@@ -318,7 +312,7 @@ public class Ef382ArrayContainsTests(TemporaryDatabaseFixture database) : IClass
                    optionsBuilderAction: b =>
                    {
                        b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                       new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.Native);
+                       new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
                    }))
         {
             expected = db.Entities.AsNoTracking().ToList()
@@ -351,16 +345,13 @@ public class Ef382ArrayContainsTests(TemporaryDatabaseFixture database) : IClass
     {
         var collection = Seed(nameof(Array_contains_as_a_computed_sort_key_is_native));
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(collection, mode);
-            Assert.Equal(
-                ["B", "A", "C"],
-                db.Entities.OrderBy(e => e.Tags.Contains("keep")).ThenBy(e => e.Label).Select(e => e.Label).ToList());
-            Assert.Equal(
-                ["A", "C", "B"],
-                db.Entities.OrderByDescending(e => e.Tags.Contains("keep")).ThenBy(e => e.Label).Select(e => e.Label).ToList());
-        }
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        Assert.Equal(
+            ["B", "A", "C"],
+            db.Entities.OrderBy(e => e.Tags.Contains("keep")).ThenBy(e => e.Label).Select(e => e.Label).ToList());
+        Assert.Equal(
+            ["A", "C", "B"],
+            db.Entities.OrderByDescending(e => e.Tags.Contains("keep")).ThenBy(e => e.Label).Select(e => e.Label).ToList());
     }
 
     [Fact]
@@ -383,21 +374,18 @@ public class Ef382ArrayContainsTests(TemporaryDatabaseFixture database) : IClass
             }
         ]);
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateQuantifierContext(mongoCollection, mode);
-            var counts = db.Entities
-                .OrderBy(o => o.Title)
-                .Select(o => new {o.Title, N = o.Posts.Count(p => p.Tags.Contains("keep"))})
-                .ToList();
-            Assert.Equal([("mixed", 1), ("noneKeep", 0)], counts.Select(c => (c.Title, c.N)));
+        using var db = CreateQuantifierContext(mongoCollection, MongoQueryProvider.NativeOnly);
+        var counts = db.Entities
+            .OrderBy(o => o.Title)
+            .Select(o => new {o.Title, N = o.Posts.Count(p => p.Tags.Contains("keep"))})
+            .ToList();
+        Assert.Equal([("mixed", 1), ("noneKeep", 0)], counts.Select(c => (c.Title, c.N)));
 
-            var negated = db.Entities
-                .OrderBy(o => o.Title)
-                .Select(o => new {o.Title, N = o.Posts.Count(p => !p.Tags.Contains("keep"))})
-                .ToList();
-            Assert.Equal([("mixed", 1), ("noneKeep", 2)], negated.Select(c => (c.Title, c.N)));
-        }
+        var negated = db.Entities
+            .OrderBy(o => o.Title)
+            .Select(o => new {o.Title, N = o.Posts.Count(p => !p.Tags.Contains("keep"))})
+            .ToList();
+        Assert.Equal([("mixed", 1), ("noneKeep", 2)], negated.Select(c => (c.Title, c.N)));
     }
 
     // #40: a captured non-nullable item inside an owned collection's element predicate ($elemMatch, the query dialect, with a
@@ -439,22 +427,19 @@ public class Ef382ArrayContainsTests(TemporaryDatabaseFixture database) : IClass
 
         foreach (var wanted in new[] { 5, 7, 99 })
         {
-            foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-            {
-                using var db = CreateQuantifierContext(mongoCollection, mode);
-                Assert.Equal(
-                    [.. data.Where(o => o.Posts.Any(p => p.Scores.Contains(wanted))).Select(o => o.Title).Order()],
-                    db.Entities.Where(o => o.Posts.Any(p => p.Scores.Contains(wanted))).OrderBy(o => o.Title).Select(o => o.Title).ToList());
-                Assert.Equal(
-                    [.. data.Where(o => o.Posts.All(p => !p.Scores.Contains(wanted))).Select(o => o.Title).Order()],
-                    db.Entities.Where(o => o.Posts.All(p => !p.Scores.Contains(wanted))).OrderBy(o => o.Title).Select(o => o.Title).ToList());
-                Assert.Equal(
-                    [.. data.OrderBy(o => o.Title, StringComparer.Ordinal).Select(o => o.Posts.Count(p => p.Scores.Contains(wanted)))],
-                    db.Entities.OrderBy(o => o.Title).Select(o => o.Posts.Count(p => p.Scores.Contains(wanted))).ToList());
-                Assert.Equal(
-                    [.. data.OrderBy(o => o.Title, StringComparer.Ordinal).Select(o => o.Posts.Count(p => !p.Scores.Contains(wanted)))],
-                    db.Entities.OrderBy(o => o.Title).Select(o => o.Posts.Count(p => !p.Scores.Contains(wanted))).ToList());
-            }
+            using var db = CreateQuantifierContext(mongoCollection, MongoQueryProvider.NativeOnly);
+            Assert.Equal(
+                [.. data.Where(o => o.Posts.Any(p => p.Scores.Contains(wanted))).Select(o => o.Title).Order()],
+                db.Entities.Where(o => o.Posts.Any(p => p.Scores.Contains(wanted))).OrderBy(o => o.Title).Select(o => o.Title).ToList());
+            Assert.Equal(
+                [.. data.Where(o => o.Posts.All(p => !p.Scores.Contains(wanted))).Select(o => o.Title).Order()],
+                db.Entities.Where(o => o.Posts.All(p => !p.Scores.Contains(wanted))).OrderBy(o => o.Title).Select(o => o.Title).ToList());
+            Assert.Equal(
+                [.. data.OrderBy(o => o.Title, StringComparer.Ordinal).Select(o => o.Posts.Count(p => p.Scores.Contains(wanted)))],
+                db.Entities.OrderBy(o => o.Title).Select(o => o.Posts.Count(p => p.Scores.Contains(wanted))).ToList());
+            Assert.Equal(
+                [.. data.OrderBy(o => o.Title, StringComparer.Ordinal).Select(o => o.Posts.Count(p => !p.Scores.Contains(wanted)))],
+                db.Entities.OrderBy(o => o.Title).Select(o => o.Posts.Count(p => !p.Scores.Contains(wanted))).ToList());
         }
 
         using var constants = CreateQuantifierContext(mongoCollection, MongoQueryProvider.NativeOnly);

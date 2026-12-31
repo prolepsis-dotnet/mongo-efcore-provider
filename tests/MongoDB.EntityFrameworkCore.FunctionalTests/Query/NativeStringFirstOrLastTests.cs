@@ -129,7 +129,7 @@ public class NativeStringFirstOrLastTests(TemporaryDatabaseFixture database) : I
             .OrderBy(x => x, StringComparer.Ordinal).ToList();
         Assert.Equal(expected, nativeOnlyResult);
 
-        using var native = CreateNullableContext(collection, MongoQueryProvider.Native);
+        using var native = CreateNullableContext(collection, MongoQueryProvider.NativeOnly);
         var nativeResult = native.Entities.AsNoTracking().Where(predicate).Select(x => x.Label).ToList()
             .OrderBy(x => x, StringComparer.Ordinal).ToList();
         Assert.Equal(expected, nativeResult);
@@ -211,7 +211,7 @@ public class NativeStringFirstOrLastTests(TemporaryDatabaseFixture database) : I
     // `predicate` must be an Expression; a Func would silently filter client-side and bypass translation.
     private static void AssertWhereMatchesOracle(TestCollection<Row> collection, Expression<Func<Row, bool>> predicate)
     {
-        using var oracleDb = CreateContext(collection, MongoQueryProvider.Native);
+        using var oracleDb = CreateContext(collection, MongoQueryProvider.NativeOnly);
         var oracle = oracleDb.Entities.AsNoTracking().ToList().Where(predicate.Compile()).Select(x => x.Label)
             .OrderBy(x => x, StringComparer.Ordinal).ToList();
 
@@ -221,7 +221,7 @@ public class NativeStringFirstOrLastTests(TemporaryDatabaseFixture database) : I
             .OrderBy(x => x, StringComparer.Ordinal).ToList();
         Assert.Equal(oracle, nativeOnlyResult);
 
-        using var native = CreateContext(collection, MongoQueryProvider.Native);
+        using var native = CreateContext(collection, MongoQueryProvider.NativeOnly);
         var nativeResult = native.Entities.AsNoTracking().Where(predicate).Select(x => x.Label).ToList()
             .OrderBy(x => x, StringComparer.Ordinal).ToList();
         Assert.Equal(oracle, nativeResult);

@@ -79,7 +79,6 @@ public class MaxAndMinOverNoRowsTests(MaxAndMinOverNoRowsTests.Fixture fixture) 
         foreach (var name in names)
         {
             cases.Add(name, MongoQueryProvider.NativeOnly);
-            cases.Add(name, MongoQueryProvider.Native);
         }
 
         return cases;
@@ -107,12 +106,10 @@ public class MaxAndMinOverNoRowsTests(MaxAndMinOverNoRowsTests.Fixture fixture) 
         Assert.Contains("no elements", Assert.Throws<InvalidOperationException>(() => Refused[name](db.Orders)).Message);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public async Task Text_is_null_in_an_async_query_too(MongoQueryProvider mode)
+    [Fact]
+    public async Task Text_is_null_in_an_async_query_too()
     {
-        await using var db = fixture.Create(mode);
+        await using var db = fixture.Create(MongoQueryProvider.NativeOnly);
         Assert.Null(await db.Orders.Where(o => o.Id > 100).MaxAsync(o => o.Name));
         Assert.Null(await db.Orders.Where(o => o.Id > 100).Select(o => o.Name).MinAsync());
         await Assert.ThrowsAsync<InvalidOperationException>(() => db.Orders.Where(o => o.Id > 100).MaxAsync(o => o.Rank));

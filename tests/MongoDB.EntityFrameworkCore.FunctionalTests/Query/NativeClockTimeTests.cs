@@ -229,12 +229,9 @@ public class NativeClockTimeTests(TemporaryDatabaseFixture database) : IClassFix
     private void Check<T>(Func<IQueryable<Visit>, IEnumerable<T>> query, [CallerArgumentExpression(nameof(query))] string text = "")
     {
         var expected = Show(query(Visits().AsQueryable()));
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(mode);
-            var actual = Show(query(db.Set<Visit>()));
-            Assert.True(expected == actual, $"{mode}: {text}\nExpected: {expected}\nActual:   {actual}");
-        }
+        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        var actual = Show(query(db.Set<Visit>()));
+        Assert.True(expected == actual, $"{text}\nExpected: {expected}\nActual:   {actual}");
     }
 
     private static string Show<T>(IEnumerable<T> results)

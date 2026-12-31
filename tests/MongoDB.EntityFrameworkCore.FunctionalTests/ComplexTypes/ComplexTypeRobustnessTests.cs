@@ -33,7 +33,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 [XUnitCollection("QueryTests")]
 public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
-    private static readonly MongoQueryProvider[] AllModes = [MongoQueryProvider.NativeOnly, MongoQueryProvider.Native];
+    private static readonly MongoQueryProvider[] AllModes = [MongoQueryProvider.NativeOnly];
 
     private TestCollection<T> Collection<T>([CallerMemberName] string name = "")
         => database.NewCollection<T>(TemporaryDatabaseFixtureBase.CreateCollectionName(name) + Guid.NewGuid().ToString("N")[..8]);
@@ -1326,7 +1326,7 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
         var (predicate, expected) = LeafPredicates[name];
         var refused = RefusedLeafPredicates.Contains(name);
         MongoQueryProvider[] modes = refused ? [MongoQueryProvider.NativeOnly]
-            : NativeLeafPredicates.Contains(name) ? [MongoQueryProvider.NativeOnly, MongoQueryProvider.Native]
+            : NativeLeafPredicates.Contains(name) ? [MongoQueryProvider.NativeOnly]
             : [.. AllModes];
 
         var complexOutcomes = modes.Select(m => $"{m}={Outcome(() => Query(collection, ConfigureTyped, m,
@@ -1354,15 +1354,13 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
         Assert.Equal(modes.Select(m => $"{m}={outcome}").ToArray(), complexOutcomes.ToArray());
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void A_relational_comparison_of_a_TimeSpan_leaf_stored_as_text_is_refused(MongoQueryProvider mode)
+    [Fact]
+    public void A_relational_comparison_of_a_TimeSpan_leaf_stored_as_text_is_refused()
     {
         var collection = SeedTyped();
 
         var exception = Assert.ThrowsAny<Exception>(
-            () => Query(collection, ConfigureTyped, mode,
+            () => Query(collection, ConfigureTyped, MongoQueryProvider.NativeOnly,
                 q => q.Where(r => r.Leaves.Scalars.Span > TimeSpan.Zero).Select(r => r.Name)));
 
         Assert.Contains("a TimeSpan is stored as text", exception.Message);

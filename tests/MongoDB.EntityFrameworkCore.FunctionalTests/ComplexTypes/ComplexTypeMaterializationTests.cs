@@ -318,7 +318,7 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
 
     // Every mode's outcome as one line, so a failure reports both at once.
     private static string Outcomes(Func<MongoQueryProvider, List<string>> run)
-        => string.Join(" || ", new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native }.Select(mode =>
+        => string.Join(" || ", new[] { MongoQueryProvider.NativeOnly }.Select(mode =>
         {
             try
             {
@@ -335,14 +335,11 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
     private static void AssertOperandRefused(Func<MongoQueryProvider, List<string>> run, string operatorName)
     {
         var outcomes = Outcomes(run).Split(" || ");
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            var outcome = outcomes.Single(o => o.StartsWith(mode + ":"));
-            Assert.True(
-                outcome.StartsWith($"{mode}: NotSupportedException: ")
-                && outcome.Contains($"cannot be the operand of '{operatorName}'"),
-                $"{mode}: expected the whole-value NotSupportedException for '{operatorName}', got: {outcome}");
-        }
+        var outcome = outcomes.Single(o => o.StartsWith(":"));
+        Assert.True(
+            outcome.StartsWith("NotSupportedException: ")
+            && outcome.Contains($"cannot be the operand of '{operatorName}'"),
+            $"expected the whole-value NotSupportedException for '{operatorName}', got: {outcome}");
     }
 
     public record PairRecord(string Name, MAddress Address);
@@ -429,7 +426,6 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
                  })
         {
             Assert.Equal(["Ann|Paris", "Bob|London", "Cid|Rome"], run(MongoQueryProvider.NativeOnly));
-            Assert.Equal(["Ann|Paris", "Bob|London", "Cid|Rome"], run(MongoQueryProvider.Native));
         }
     }
 
@@ -518,13 +514,10 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         // the ENTITY (a complex LEAF key) and reads only the key, so no complex value reaches translation.
         // And an element selector that is never read is dropped by EF: Count answers correctly.
         var collection = SeedCustomers(nameof(GroupBy_whose_complex_value_EF_erases_behaves_like_its_scalar_analogue));
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            Assert.Equal(["London", "Paris", "Rome"], Customers(collection, mode,
-                q => q.Select(c => c.Address).GroupBy(a => a.City).Select(g => g.Key).ToList()).Order());
-            Assert.Equal(["Ann", "Bob", "Cid"], Customers(collection, mode,
-                q => q.Select(c => new { c.Name, c.Rank }).GroupBy(a => a.Name).Select(g => g.Key).ToList()).Order());
-        }
+        Assert.Equal(["London", "Paris", "Rome"], Customers(collection, MongoQueryProvider.NativeOnly,
+            q => q.Select(c => c.Address).GroupBy(a => a.City).Select(g => g.Key).ToList()).Order());
+        Assert.Equal(["Ann", "Bob", "Cid"], Customers(collection, MongoQueryProvider.NativeOnly,
+            q => q.Select(c => new { c.Name, c.Rank }).GroupBy(a => a.Name).Select(g => g.Key).ToList()).Order());
 
         // The GroupBy(key, resultSelector) overload is a Select over the groups: a complex value in it is refused as there.
         AssertOperandRefused(m => Customers(collection, m, q => q.GroupBy(c => c.Rank, (k, g) => new { k, A = g.Select(x => x.Address) })
@@ -710,12 +703,9 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
 
         foreach (var (name, read) in reads)
         {
-            foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-            {
-                var ex = Assert.ThrowsAny<Exception>(() => read(mode));
-                Assert.True(ex is TException, $"{name} [{mode}]: expected {typeof(TException).Name}, got {ex.GetType().Name}: {ex.Message}");
-                Assert.True(ex.Message.Contains(message), $"{name} [{mode}]: '{ex.Message}' does not contain '{message}'");
-            }
+            var ex = Assert.ThrowsAny<Exception>(() => read(MongoQueryProvider.NativeOnly));
+            Assert.True(ex is TException, $"{name}: expected {typeof(TException).Name}, got {ex.GetType().Name}: {ex.Message}");
+            Assert.True(ex.Message.Contains(message), $"{name}: '{ex.Message}' does not contain '{message}'");
         }
     }
 
@@ -745,11 +735,8 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
 
         var collection = SeedOne(nameof(Required_struct_complex_property_missing_or_null_throws_instead_of_reading_a_default_struct) + "p",
             Customer(GoodAddress(), null));
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            var ex = Assert.Throws<InvalidOperationException>(() => Customers(collection, mode, q => q.Select(c => c.Pin).ToList().Select(Fmt)));
-            Assert.Contains("Document element 'Pin' is missing for required complex property 'MCustomer.Pin'", ex.Message);
-        }
+        var ex = Assert.Throws<InvalidOperationException>(() => Customers(collection, MongoQueryProvider.NativeOnly, q => q.Select(c => c.Pin).ToList().Select(Fmt)));
+        Assert.Contains("Document element 'Pin' is missing for required complex property 'MCustomer.Pin'", ex.Message);
     }
 
     [Fact]
@@ -1130,11 +1117,8 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
                 }
             }
         });
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            var ex = Assert.Throws<InvalidOperationException>(() => Run(broken, mode, q => q.ToList().Select(o => o.Name), Configure));
-            Assert.Contains("Document element 'Origin' is missing for required complex property", ex.Message);
-        }
+        var ex = Assert.Throws<InvalidOperationException>(() => Run(broken, MongoQueryProvider.NativeOnly, q => q.ToList().Select(o => o.Name), Configure));
+        Assert.Contains("Document element 'Origin' is missing for required complex property", ex.Message);
     }
 
     public class Person
@@ -1482,11 +1466,8 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         var collection = database.NewCollection<OptionalHolder>(Unique(nameof(Optional_complex_property_present_but_missing_required_leaves_throws)));
         Raw(collection).InsertOne(new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Name", "x" }, { "Address", new BsonDocument() } });
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            var ex = Assert.Throws<InvalidOperationException>(() => Run(collection, mode, q => q.ToList().Select(h => h.Name), ConfigureOptional));
-            Assert.Contains("Document element is missing for required non-nullable property", ex.Message);
-        }
+        var ex = Assert.Throws<InvalidOperationException>(() => Run(collection, MongoQueryProvider.NativeOnly, q => q.ToList().Select(h => h.Name), ConfigureOptional));
+        Assert.Contains("Document element is missing for required non-nullable property", ex.Message);
     }
 
     [Fact]
@@ -1497,12 +1478,9 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         var collection = database.NewCollection<OptionalHolder>(Unique(nameof(Required_complex_value_under_a_missing_optional_parent_throws_when_projected_whole)));
         Raw(collection).InsertOne(new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Name", "x" } });
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            var ex = Assert.Throws<InvalidOperationException>(
-                () => Run(collection, mode, q => q.Select(h => h.Address!.Location).ToList().Select(Fmt), ConfigureOptional));
-            Assert.Contains("Document element 'Location' is missing for required complex property", ex.Message);
-        }
+        var ex = Assert.Throws<InvalidOperationException>(
+            () => Run(collection, MongoQueryProvider.NativeOnly, q => q.Select(h => h.Address!.Location).ToList().Select(Fmt), ConfigureOptional));
+        Assert.Contains("Document element 'Location' is missing for required complex property", ex.Message);
     }
 
 #if !EF8 && !EF9
@@ -1546,15 +1524,12 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
             new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Name", "missing" } }
         ]);
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            Assert.Equal(["<null>", "<null>", "i"],
-                Run(collection, mode, q => q.OrderBy(p => p.Name).Select(p => p.Outer!.Inner).ToList()
-                    .Select(i => i == null ? "<null>" : i.Label), ConfigureOptParent));
-            Assert.Equal(["<null>", "<null>", "a"],
-                Run(collection, mode, q => q.OrderBy(p => p.Name).Select(p => p.Outer!.Items).ToList()
-                    .Select(l => l == null ? "<null>" : string.Join(",", l.Select(x => x.Label))), ConfigureOptParent));
-        }
+        Assert.Equal(["<null>", "<null>", "i"],
+            Run(collection, MongoQueryProvider.NativeOnly, q => q.OrderBy(p => p.Name).Select(p => p.Outer!.Inner).ToList()
+                .Select(i => i == null ? "<null>" : i.Label), ConfigureOptParent));
+        Assert.Equal(["<null>", "<null>", "a"],
+            Run(collection, MongoQueryProvider.NativeOnly, q => q.OrderBy(p => p.Name).Select(p => p.Outer!.Items).ToList()
+                .Select(l => l == null ? "<null>" : string.Join(",", l.Select(x => x.Label))), ConfigureOptParent));
     }
 #endif
 
@@ -1717,14 +1692,11 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         NativeModeAssert.NativeAndExpected(
             m => Run(collection, m, q => q.Select(h => h.Details).ToList().Select(d => d.Value), Configure), ["v"]);
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
+        foreach (var tracking in new[] { QueryTrackingBehavior.TrackAll, QueryTrackingBehavior.NoTrackingWithIdentityResolution })
         {
-            foreach (var tracking in new[] { QueryTrackingBehavior.TrackAll, QueryTrackingBehavior.NoTrackingWithIdentityResolution })
-            {
-                var ex = Assert.ThrowsAny<SystemException>(
-                    () => Run(collection, mode, q => q.ToList().Select(h => h.Details.Value), Configure, tracking));
-                Assert.True(ex is IndexOutOfRangeException or ArgumentOutOfRangeException, ex.ToString());
-            }
+            var ex = Assert.ThrowsAny<SystemException>(
+                () => Run(collection, MongoQueryProvider.NativeOnly, q => q.ToList().Select(h => h.Details.Value), Configure, tracking));
+            Assert.True(ex is IndexOutOfRangeException or ArgumentOutOfRangeException, ex.ToString());
         }
     }
 #endif

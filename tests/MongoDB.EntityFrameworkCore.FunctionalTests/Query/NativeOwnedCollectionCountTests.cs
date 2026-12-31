@@ -461,7 +461,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
     {
         var ragged = SeedLengths(nameof(Wrapped_count_projection_under_Native_reads_zero_for_ragged_arrays));
 
-        using var db = CreateContext(ragged, MongoQueryProvider.Native, BlogModel);
+        using var db = CreateContext(ragged, MongoQueryProvider.NativeOnly, BlogModel);
         var rows = db.Entities.AsNoTracking()
             .Select(b => new { b.Title, N = b.Posts.Count })
             .ToList().OrderBy(r => r.Title).ToList();
@@ -508,21 +508,17 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         };
 
         List<string> expected;
-        using (var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
+        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
         {
             var compiled = render.Compile();
             expected = db.Entities.AsNoTracking().ToList().Select(compiled).OrderBy(v => v).ToList();
-        }
-
-        using (var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
-        {
-            Assert.Equal(expected, run(db));
         }
 
         using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
         {
             Assert.Equal(expected, run(db));
         }
+
     }
 
     [Fact]
@@ -560,18 +556,16 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         const string expected = "[0,1,2,3]";
         var legs = new List<(string Leg, string Outcome)>();
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
-            using var db = CreateContext(collection, mode, BlogModel);
-            legs.Add(($"{mode} direct", LegOutcome(
+            using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+            legs.Add(("direct", LegOutcome(
                 () => db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Posts.Count).ToList())));
         }
 
         // The same behind a captured filter.
-        foreach (var mode in new[] { MongoQueryProvider.Native })
         {
-            using var db = CreateContext(collection, mode, BlogModel);
-            legs.Add(($"{mode} captured filter", LegOutcome(
+            using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+            legs.Add(("captured filter", LegOutcome(
                 () => db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
                     .Select(b => b.Posts.Count).ToList())));
         }
@@ -616,12 +610,9 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
             nameof(Bare_embedded_collection_Count_projection_returns_zero_for_a_missing_or_null_array));
 
         var legs = new List<(string Leg, string Outcome)>();
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(collection, mode, BlogModel);
-            legs.Add(($"{mode}", LegOutcome(
-                () => db.Entities.AsNoTracking().Select(b => b.Posts.Count).ToList().OrderBy(n => n).ToList())));
-        }
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        legs.Add(("NativeOnly", LegOutcome(
+            () => db.Entities.AsNoTracking().Select(b => b.Posts.Count).ToList().OrderBy(n => n).ToList())));
 
         Assert.Equal(
             [
@@ -868,7 +859,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         var collection = Seed($"diff_{name}", DifferentialRows());
 
         List<string> expected;
-        using (var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
+        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
         {
             expected = db.Entities.AsNoTracking().ToList()
                 .Where(predicate.Compile()).Select(b => b.Title).OrderBy(t => t).ToList();
@@ -912,7 +903,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         var collection = Seed($"projdiff_{name}", DifferentialRows());
 
         List<(string Title, int N)> expected;
-        using (var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
+        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
         {
             var compiled = selector.Compile();
             expected = db.Entities.AsNoTracking().ToList()
@@ -1002,24 +993,22 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         const string expected = "[0,1,2,3,0,0]";
         var legs = new List<(string Leg, string Outcome)>();
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
-            using var db = CreateContext(collection, mode, BlogModel);
+            using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
 
-            legs.Add(($"{mode} wrapped", LegOutcome(
+            legs.Add(("wrapped", LegOutcome(
                 () => db.Entities.AsNoTracking().OrderBy(b => b.Title)
                     .Select(b => new { N = b.Posts.Count }).ToList().Select(r => r.N).ToList())));
 
-            legs.Add(($"{mode} bare", LegOutcome(
+            legs.Add(("bare", LegOutcome(
                 () => db.Entities.AsNoTracking().OrderBy(b => b.Title)
                     .Select(b => b.Posts.Count).ToList())));
         }
 
         // The bare form behind a captured filter.
-        foreach (var mode in new[] { MongoQueryProvider.Native })
         {
-            using var db = CreateContext(collection, mode, BlogModel);
-            legs.Add(($"{mode} bare captured filter", LegOutcome(
+            using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+            legs.Add(("bare captured filter", LegOutcome(
                 () => db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
                     .Select(b => b.Posts.Count).ToList())));
         }

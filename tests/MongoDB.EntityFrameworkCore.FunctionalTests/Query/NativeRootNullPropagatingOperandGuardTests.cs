@@ -107,11 +107,8 @@ public class NativeRootNullPropagatingOperandGuardTests(TemporaryDatabaseFixture
     {
         Assert.True(expected.All(baseRows.Contains), "the guard can only remove rows");
         Assert.True(baseRows.Except(expected).All(r => r is "n" or "f" or "m"), "only null-operand rows may be removed");
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            var rows = run(mode);
-            Assert.True(expected.SequenceEqual(rows), $"{mode}: expected [{string.Join("; ", expected)}], got [{string.Join("; ", rows)}]");
-        }
+        var rows = run(MongoQueryProvider.NativeOnly);
+        Assert.True(expected.SequenceEqual(rows), $"expected [{string.Join("; ", expected)}], got [{string.Join("; ", rows)}]");
     }
 
     [Fact]

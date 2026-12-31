@@ -326,10 +326,10 @@ public class NativeClientEvaluatedProjectionTests(TemporaryDatabaseFixture datab
     }
 
     // What the driver's join reads stays as it was: it applies the call to the value it reads.
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly)]
-    public void ToString_of_a_referenced_value_beside_an_owned_object(MongoQueryProvider mode)
+    [Fact]
+    public void ToString_of_a_referenced_value_beside_an_owned_object()
     {
-        using var db = CreateSquadContext(mode);
+        using var db = CreateSquadContext(MongoQueryProvider.NativeOnly);
         var soldiers = db.Soldiers.AsNoTracking();
 
         Assert.Equal(SomeKey.ToString(), soldiers.Select(s => new { s.Home, C = s.Squad.Code.ToString() }).Single().C);

@@ -108,13 +108,13 @@ public class NativeStringConcatTests(TemporaryDatabaseFixture database) : IClass
     // evaluating client-side and never exercising the native $concat path.
     private static void AssertConcatMatchesOracle(TestCollection<Row> collection, Expression<Func<Row, string>> selector)
     {
-        using var oracleDb = CreateContext(collection, MongoQueryProvider.Native);
+        using var oracleDb = CreateContext(collection, MongoQueryProvider.NativeOnly);
         var oracle = oracleDb.Entities.AsNoTracking().ToList().Select(selector.Compile()).ToList();
 
         using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
         Assert.Equal(oracle, nativeOnly.Entities.AsNoTracking().Select(selector).ToList());
 
-        using var native = CreateContext(collection, MongoQueryProvider.Native);
+        using var native = CreateContext(collection, MongoQueryProvider.NativeOnly);
         Assert.Equal(oracle, native.Entities.AsNoTracking().Select(selector).ToList());
     }
 
@@ -123,7 +123,7 @@ public class NativeStringConcatTests(TemporaryDatabaseFixture database) : IClass
     private static void AssertConcatAcceptedDivergence(
         TestCollection<Row> collection, Expression<Func<Row, string>> selector, string expected)
     {
-        using var oracleDb = CreateContext(collection, MongoQueryProvider.Native);
+        using var oracleDb = CreateContext(collection, MongoQueryProvider.NativeOnly);
         var oracle = oracleDb.Entities.AsNoTracking().ToList().Select(selector.Compile()).ToList();
 
         using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);

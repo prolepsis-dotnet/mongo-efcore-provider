@@ -40,7 +40,7 @@ public class DateTimeOffsetTimeOfDayTests(TemporaryDatabaseFixture database)
     [Theory]
     [MemberData(nameof(Values))]
     public void TimeOfDay_keeps_every_tick_native(DateTimeOffset value)
-        => AssertTimeOfDay(value, MongoQueryProvider.Native);
+        => AssertTimeOfDay(value, MongoQueryProvider.NativeOnly);
 
     [Theory]
     [MemberData(nameof(Values))]

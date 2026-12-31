@@ -49,100 +49,87 @@ public class NativeGroupByKeyCaseMappingTests(TemporaryDatabaseFixture database)
         public int C { get; set; }
     }
 
-    public static TheoryData<string> AllModes
-        => [nameof(MongoQueryProvider.Native), nameof(MongoQueryProvider.NativeOnly)];
-
     private static readonly string[] UpperKeyCounts = ["<null>:2", "ABC:1", "ÉCOLE:1"];
 
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void KeyValuePair_over_a_case_mapped_key(string mode)
-        => AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new KeyValuePair<string, int>(g.Key!.ToUpper(), g.Count()))
+    [Fact]
+    public void KeyValuePair_over_a_case_mapped_key()
+        => AssertGroups(nameof(MongoQueryProvider.NativeOnly), q => q.GroupBy(x => x.S).Select(g => new KeyValuePair<string, int>(g.Key!.ToUpper(), g.Count()))
                 .AsEnumerable().Select(x => Show(x.Key) + ":" + x.Value),
             UpperKeyCounts, Everywhere);
 
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Anonymous_type_and_member_init_dto_over_a_case_mapped_key(string mode)
+    [Fact]
+    public void Anonymous_type_and_member_init_dto_over_a_case_mapped_key()
     {
-        AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToUpper(), C = g.Count() })
+        AssertGroups(nameof(MongoQueryProvider.NativeOnly), q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToUpper(), C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.C),
             UpperKeyCounts, Everywhere);
-        AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new GroupDto { K = g.Key!.ToUpper(), C = g.Count() })
+        AssertGroups(nameof(MongoQueryProvider.NativeOnly), q => q.GroupBy(x => x.S).Select(g => new GroupDto { K = g.Key!.ToUpper(), C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.C),
             UpperKeyCounts, Everywhere);
     }
 
     // Only nullable members: read off anything but the $group output (whole documents), each would silently be null.
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Only_nullable_members_beside_a_case_mapped_key(string mode)
-        => AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToUpper(), M = g.Max(x => x.S) })
+    [Fact]
+    public void Only_nullable_members_beside_a_case_mapped_key()
+        => AssertGroups(nameof(MongoQueryProvider.NativeOnly), q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToUpper(), M = g.Max(x => x.S) })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + Show(x.M)),
             ["<null>:<null>", "ABC:Abc", "ÉCOLE:école"], Everywhere);
 
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Other_case_mappings_over_a_key(string mode)
+    [Fact]
+    public void Other_case_mappings_over_a_key()
     {
-        AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToLower(), C = g.Count() })
+        AssertGroups(nameof(MongoQueryProvider.NativeOnly), q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToLower(), C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.C),
             ["<null>:2", "abc:1", "école:1"], Everywhere);
-        AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToUpperInvariant(), C = g.Count() })
+        AssertGroups(nameof(MongoQueryProvider.NativeOnly), q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToUpperInvariant(), C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.C),
             UpperKeyCounts, Everywhere);
-        AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToLowerInvariant(), C = g.Count() })
+        AssertGroups(nameof(MongoQueryProvider.NativeOnly), q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToLowerInvariant(), C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.C),
             ["<null>:2", "abc:1", "école:1"], Everywhere);
-        AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToLower().ToUpper(), R = g.Key, C = g.Count() })
+        AssertGroups(nameof(MongoQueryProvider.NativeOnly), q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToLower().ToUpper(), R = g.Key, C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + Show(x.R) + ":" + x.C),
             ["<null>:<null>:2", "ABC:Abc:1", "ÉCOLE:école:1"], Everywhere);
     }
 
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Case_mapped_composite_key_member(string mode)
-        => AssertGroups(mode, q => q.GroupBy(x => new { A = x.S, x.N }).Select(g => new { K = g.Key.A!.ToUpper(), g.Key.N, C = g.Count() })
+    [Fact]
+    public void Case_mapped_composite_key_member()
+        => AssertGroups(nameof(MongoQueryProvider.NativeOnly), q => q.GroupBy(x => new { A = x.S, x.N }).Select(g => new { K = g.Key.A!.ToUpper(), g.Key.N, C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.N + ":" + x.C),
             ["<null>:2:2", "ABC:1:1", "ÉCOLE:1:1"], Everywhere);
 
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Case_mapped_aggregate_result(string mode)
+    [Fact]
+    public void Case_mapped_aggregate_result()
     {
-        AssertGroups(mode, q => q.GroupBy(x => x.N).Select(g => new { g.Key, M = g.Max(x => x.S)!.ToUpper() })
+        AssertGroups(nameof(MongoQueryProvider.NativeOnly), q => q.GroupBy(x => x.N).Select(g => new { g.Key, M = g.Max(x => x.S)!.ToUpper() })
                 .AsEnumerable().Select(x => x.Key + ":" + Show(x.M)),
             ["1:ÉCOLE", "2:<null>"], Everywhere);
-        AssertGroups(mode, q => q.GroupBy(x => x.N).Select(g => g.Min(x => x.S)!.ToLower())
+        AssertGroups(nameof(MongoQueryProvider.NativeOnly), q => q.GroupBy(x => x.N).Select(g => g.Min(x => x.S)!.ToLower())
                 .AsEnumerable().Select(Show),
             ["<null>", "abc"], Everywhere);
     }
 
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Element_selector_overload(string mode)
-        => AssertGroups(mode, q => q.GroupBy(x => x.S, x => x.N).Select(g => new { K = g.Key!.ToUpper(), T = g.Sum() })
+    [Fact]
+    public void Element_selector_overload()
+        => AssertGroups(nameof(MongoQueryProvider.NativeOnly), q => q.GroupBy(x => x.S, x => x.N).Select(g => new { K = g.Key!.ToUpper(), T = g.Sum() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.T),
             ["<null>:4", "ABC:1", "ÉCOLE:1"], Everywhere);
 
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Result_selector_overload(string mode)
-        => AssertGroups(mode, q => q.GroupBy(x => x.S, (k, g) => new { K = k!.ToUpper(), C = g.Count() })
+    [Fact]
+    public void Result_selector_overload()
+        => AssertGroups(nameof(MongoQueryProvider.NativeOnly), q => q.GroupBy(x => x.S, (k, g) => new { K = k!.ToUpper(), C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.C),
             UpperKeyCounts, Everywhere);
 
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void After_a_Where(string mode)
-        => AssertGroups(mode, q => q.Where(x => x.Label != "value").GroupBy(x => x.S).Select(g => new { K = g.Key!.ToUpper(), C = g.Count() })
+    [Fact]
+    public void After_a_Where()
+        => AssertGroups(nameof(MongoQueryProvider.NativeOnly), q => q.Where(x => x.Label != "value").GroupBy(x => x.S).Select(g => new { K = g.Key!.ToUpper(), C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.C),
             ["<null>:2", "ÉCOLE:1"], Everywhere);
 
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Bare_mapped_key(string mode)
-        => AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => g.Key!.ToUpper()).AsEnumerable().Select(Show),
+    [Fact]
+    public void Bare_mapped_key()
+        => AssertGroups(nameof(MongoQueryProvider.NativeOnly), q => q.GroupBy(x => x.S).Select(g => g.Key!.ToUpper()).AsEnumerable().Select(Show),
             ["<null>", "ABC", "ÉCOLE"], Everywhere);
 
     // Refused: nothing can read the mapped value server-side.
@@ -232,23 +219,21 @@ public class NativeGroupByKeyCaseMappingTests(TemporaryDatabaseFixture database)
     }
 
     // Ungrouped case mappings.
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Ungrouped_case_mapping_is_unaffected(string mode)
+    [Fact]
+    public void Ungrouped_case_mapping_is_unaffected()
     {
-        AssertGroups(mode, q => q.Select(x => x.S!.ToUpper()).AsEnumerable().Select(Show),
+        AssertGroups(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => x.S!.ToUpper()).AsEnumerable().Select(Show),
             ["<null>", "<null>", "ABC", "ÉCOLE"], Everywhere);
-        AssertGroups(mode, q => q.Select(x => new { U = x.S!.ToLower(), x.N }).AsEnumerable().Select(x => Show(x.U) + ":" + x.N),
+        AssertGroups(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { U = x.S!.ToLower(), x.N }).AsEnumerable().Select(x => Show(x.U) + ":" + x.N),
             ["<null>:2", "<null>:2", "abc:1", "école:1"], Everywhere);
-        AssertGroups(mode, q => q.Where(x => x.S!.ToUpper() == "ÉCOLE").AsEnumerable().Select(x => x.Label),
+        AssertGroups(nameof(MongoQueryProvider.NativeOnly), q => q.Where(x => x.S!.ToUpper() == "ÉCOLE").AsEnumerable().Select(x => x.Label),
             ["accent"], Everywhere);
     }
 
     // Controls: no case mapping.
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Unmapped_key_control(string mode)
-        => AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new { K = g.Key, C = g.Count() })
+    [Fact]
+    public void Unmapped_key_control()
+        => AssertGroups(nameof(MongoQueryProvider.NativeOnly), q => q.GroupBy(x => x.S).Select(g => new { K = g.Key, C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.C),
             ["<null>:2", "Abc:1", "école:1"], Everywhere);
 

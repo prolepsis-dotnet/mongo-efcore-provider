@@ -152,15 +152,14 @@ public class MissingReferenceBoolTests(TemporaryDatabaseFixture database) : ICla
             x => JoinedRows(x).OrderBy(i => !i.Product?.Active).ThenBy(i => i.Name, StringComparer.Ordinal).Select(i => (object?)i.Name)),
     };
 
-    public static TheoryData<string, MongoQueryProvider> Cases
+    public static TheoryData<string> Cases
     {
         get
         {
-            var cases = new TheoryData<string, MongoQueryProvider>();
+            var cases = new TheoryData<string>();
             foreach (var shape in Shapes.Keys)
             {
-                cases.Add(shape, MongoQueryProvider.NativeOnly);
-                cases.Add(shape, MongoQueryProvider.Native);
+                cases.Add(shape);
             }
 
             return cases;
@@ -168,9 +167,9 @@ public class MissingReferenceBoolTests(TemporaryDatabaseFixture database) : ICla
     }
 
     [Theory, MemberData(nameof(Cases))]
-    public void Matches_the_query_over_objects(string shape, MongoQueryProvider mode)
+    public void Matches_the_query_over_objects(string shape)
     {
-        using var db = Setup(mode);
+        using var db = Setup(MongoQueryProvider.NativeOnly);
         var (query, expected) = Shapes[shape];
         Assert.Equal(expected(Objects()), query(db).ToList());
     }
@@ -178,13 +177,10 @@ public class MissingReferenceBoolTests(TemporaryDatabaseFixture database) : ICla
     [Fact]
     public void A_condition_that_is_null_throws_when_read_as_a_bool()
     {
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = Setup(mode);
-            Throws(() => db.Orders.Select(o => !o.Customer!.Active || o.Total > 3).ToList());
-            Throws(() => db.Orders.Select(o => new { V = !o.Customer!.Active || o.Total > 3 }).ToList());
-            Throws(() => db.Orders.Select(o => new { o.Id, W = new { V = !(o.Customer!.Active && o.Total > 3) } }).ToList());
-        }
+        using var db = Setup(MongoQueryProvider.NativeOnly);
+        Throws(() => db.Orders.Select(o => !o.Customer!.Active || o.Total > 3).ToList());
+        Throws(() => db.Orders.Select(o => new { V = !o.Customer!.Active || o.Total > 3 }).ToList());
+        Throws(() => db.Orders.Select(o => new { o.Id, W = new { V = !(o.Customer!.Active && o.Total > 3) } }).ToList());
 
         static void Throws(Func<object> query)
             => Assert.IsNotType<NativeTranslationNotSupportedException>(Assert.Throws<InvalidOperationException>(query));

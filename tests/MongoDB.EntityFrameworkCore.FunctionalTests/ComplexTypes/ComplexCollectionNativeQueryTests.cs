@@ -1223,12 +1223,9 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
             new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Name", "empty" }, { "Items", new BsonArray() } }
         ]);
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            Assert.Equal(["has"], Run(collection, mode, Configure, q => q.AsNoTracking().Where(c => c.Items.Any(i => i.Label == "l")).Select(c => c.Name).ToList()));
-            var whole = Run(collection, mode, Configure, q => q.AsNoTracking().OrderBy(c => c.Name).ToList().Select(c => c.Name + ":" + c.Items.Length + ":" + string.Join(",", c.Items.Select(i => i.Label))).ToList());
-            Assert.Equal(["empty:0:", "has:2:l,m", "other:1:z"], whole);
-        }
+        Assert.Equal(["has"], Run(collection, MongoQueryProvider.NativeOnly, Configure, q => q.AsNoTracking().Where(c => c.Items.Any(i => i.Label == "l")).Select(c => c.Name).ToList()));
+        var whole = Run(collection, MongoQueryProvider.NativeOnly, Configure, q => q.AsNoTracking().OrderBy(c => c.Name).ToList().Select(c => c.Name + ":" + c.Items.Length + ":" + string.Join(",", c.Items.Select(i => i.Label))).ToList());
+        Assert.Equal(["empty:0:", "has:2:l,m", "other:1:z"], whole);
     }
 
     // ── Bulk operations (smoke) ─────────────────────────────────────────────────────────────────────────────────

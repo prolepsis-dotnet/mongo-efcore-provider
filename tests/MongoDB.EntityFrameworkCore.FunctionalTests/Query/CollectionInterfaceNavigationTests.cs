@@ -123,7 +123,7 @@ public class CollectionInterfaceNavigationTests(TemporaryDatabaseFixture databas
     private static string Show(IEnumerable<Colour> colours) => $"[{string.Join(",", colours.Select(c => c.Name))}]";
 
     public static readonly TheoryData<MongoQueryProvider, QueryTrackingBehavior> Modes = new(
-        from mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native }
+        from mode in new[] { MongoQueryProvider.NativeOnly }
         from tracking in new[] { QueryTrackingBehavior.TrackAll, QueryTrackingBehavior.NoTracking }
         select (mode, tracking));
 

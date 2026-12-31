@@ -275,11 +275,8 @@ public class NativeEnumFlagsTests(TemporaryDatabaseFixture database) : IClassFix
 
         var expected = Run(Rows.AsQueryable());
         var collection = Seed();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = Create(collection, mode);
-            Assert.Equal(expected, Run(db.Entities.AsNoTracking()));
-        }
+        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        Assert.Equal(expected, Run(db.Entities.AsNoTracking()));
     }
 
     [Fact]
@@ -302,11 +299,8 @@ public class NativeEnumFlagsTests(TemporaryDatabaseFixture database) : IClassFix
         void AssertSame<T>(Func<IQueryable<Row>, IQueryable<T>> query)
         {
             var expected = query(Rows.AsQueryable().OrderBy(r => r.Id)).ToList();
-            foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-            {
-                using var db = Create(collection, mode);
-                Assert.Equal(expected, query(db.Entities.AsNoTracking().OrderBy(r => r.Id)).ToList());
-            }
+            using var db = Create(collection, MongoQueryProvider.NativeOnly);
+            Assert.Equal(expected, query(db.Entities.AsNoTracking().OrderBy(r => r.Id)).ToList());
         }
     }
 
@@ -342,17 +336,15 @@ public class NativeEnumFlagsTests(TemporaryDatabaseFixture database) : IClassFix
     }
 
     // Enum.HasFlag throws for a null flag. In a query no value has it, as for the relational providers.
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void No_value_has_a_null_flag(MongoQueryProvider mode)
+    [Fact]
+    public void No_value_has_a_null_flag()
     {
         if (!database.TestServer.SupportsBitwiseOperators)
         {
             return;
         }
 
-        using var db = Create(Seed(), mode);
+        using var db = Create(Seed(), MongoQueryProvider.NativeOnly);
         var entities = db.Entities.AsNoTracking();
         F? nothing = null;
 
@@ -409,13 +401,11 @@ public class NativeEnumFlagsTests(TemporaryDatabaseFixture database) : IClassFix
                 db.Entities.AsNoTracking().Where(predicate).AsEnumerable().Select(r => r.Id).Order());
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void An_enum_stored_as_a_string_is_refused_on_the_server(MongoQueryProvider mode)
+    [Fact]
+    public void An_enum_stored_as_a_string_is_refused_on_the_server()
     {
         var collection = Seed();
-        using var db = Create(collection, mode);
+        using var db = Create(collection, MongoQueryProvider.NativeOnly);
         var messages = new List<string>
         {
             Assert.ThrowsAny<Exception>(() => db.Entities.Where(r => r.Text.HasFlag(F.B)).ToList()).Message,
@@ -431,7 +421,7 @@ public class NativeEnumFlagsTests(TemporaryDatabaseFixture database) : IClassFix
         Assert.Equal(rows.AsEnumerable().Select(r => r.Text.HasFlag(F.B)), rows.Select(r => new { V = r.Text.HasFlag(F.B) }).ToList().Select(r => r.V));
 
         // The default mode names the property. NativeOnly has only its general message.
-        var expected = mode == MongoQueryProvider.Native ? "Text" : "NativeOnly";
+        var expected = "NativeOnly";
         Assert.All(messages, m => Assert.Contains(expected, m));
     }
 
@@ -439,11 +429,8 @@ public class NativeEnumFlagsTests(TemporaryDatabaseFixture database) : IClassFix
     {
         var expected = Rows.AsQueryable().Where(predicate).Select(r => r.Id).Order().ToList();
         var collection = Seed();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = Create(collection, mode);
-            Assert.Equal(expected, db.Entities.AsNoTracking().Where(predicate).AsEnumerable().Select(r => r.Id).Order());
-        }
+        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        Assert.Equal(expected, db.Entities.AsNoTracking().Where(predicate).AsEnumerable().Select(r => r.Id).Order());
 
         var logs = new List<string>();
         using var logged = Create(collection, MongoQueryProvider.NativeOnly, logs);

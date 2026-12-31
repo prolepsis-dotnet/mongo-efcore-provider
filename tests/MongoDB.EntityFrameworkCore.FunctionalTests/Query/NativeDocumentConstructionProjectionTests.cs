@@ -199,7 +199,7 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
             Assert.Equal(3, nativeOnlyRow.Rank);
         }
 
-        using (var native = CreateContext(collection, MongoQueryProvider.Native))
+        using (var native = CreateContext(collection, MongoQueryProvider.NativeOnly))
         {
             var results = native.Entities.AsNoTracking()
                 .Where(b => b.Title.StartsWith(titlePrefix))
@@ -222,22 +222,19 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     {
         var collection = SeedBooks(nameof(Document_construction_leaf_with_computed_member_is_flattened_and_reads_correct_values));
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(collection, mode);
-            var results = db.Entities.AsNoTracking()
-                .Select(b => new { Copy = new BookCopy { Id = b.Id, Title = b.Title, Author = b.Title.Length.ToString() } })
-                .OrderBy(r => r.Copy.Title)
-                .ToList();
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        var results = db.Entities.AsNoTracking()
+            .Select(b => new { Copy = new BookCopy { Id = b.Id, Title = b.Title, Author = b.Title.Length.ToString() } })
+            .OrderBy(r => r.Copy.Title)
+            .ToList();
 
-            Assert.Equal(2, results.Count);
-            Assert.Equal("Alpha", results[0].Copy.Title);
-            Assert.Equal("5", results[0].Copy.Author);
-            Assert.NotEqual(default, results[0].Copy.Id);
-            Assert.Equal("Beta", results[1].Copy.Title);
-            Assert.Equal("4", results[1].Copy.Author);
-            Assert.NotEqual(default, results[1].Copy.Id);
-        }
+        Assert.Equal(2, results.Count);
+        Assert.Equal("Alpha", results[0].Copy.Title);
+        Assert.Equal("5", results[0].Copy.Author);
+        Assert.NotEqual(default, results[0].Copy.Id);
+        Assert.Equal("Beta", results[1].Copy.Title);
+        Assert.Equal("4", results[1].Copy.Author);
+        Assert.NotEqual(default, results[1].Copy.Id);
     }
 
     // A ternary whose branches are client-only constructions: only the test is projected (a bool leaf) and the

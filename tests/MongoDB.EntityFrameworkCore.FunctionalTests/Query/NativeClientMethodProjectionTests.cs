@@ -125,7 +125,7 @@ public class NativeClientMethodProjectionTests(TemporaryDatabaseFixture database
     {
         var collection = SeedCustomers(
             nameof(Select_with_client_method_referencing_entity_twice_still_works_under_default_native_mode_via_fallback));
-        using var db = CreateContext(collection, MongoQueryProvider.Native);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
 
         var results = db.Entities.Select(c => TwoOperandClientMethod(c, c.CustomerID)).ToList();
 

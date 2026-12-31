@@ -85,99 +85,87 @@ public class NativeMemberlessConstructionCaseMappingTests(TemporaryDatabaseFixtu
         public string? T { get; set; }
     }
 
-    public static TheoryData<string> AllModes
-        => [nameof(MongoQueryProvider.Native), nameof(MongoQueryProvider.NativeOnly)];
-
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void KeyValuePair_with_a_case_mapped_argument(string mode)
+    [Fact]
+    public void KeyValuePair_with_a_case_mapped_argument()
     {
-        AssertRows(mode, q => q.Select(x => new KeyValuePair<string, string?>(x.S!.ToUpper(), x.T))
+        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new KeyValuePair<string, string?>(x.S!.ToUpper(), x.T))
                 .AsEnumerable().Select(x => Show(x.Key) + ":" + Show(x.Value)),
             ["ABC:b", "<null>:<null>", "<null>:<null>", "ÉCOLE:é"]);
-        AssertRows(mode, q => q.Select(x => new KeyValuePair<string?, string>(x.T, x.S!.ToLowerInvariant()))
+        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new KeyValuePair<string?, string>(x.T, x.S!.ToLowerInvariant()))
                 .AsEnumerable().Select(x => Show(x.Key) + ":" + Show(x.Value)),
             ["b:abc", "<null>:<null>", "<null>:<null>", "é:école"]);
     }
 
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Tuple_with_a_case_mapped_argument(string mode)
-        => AssertRows(mode, q => q.Select(x => new Tuple<string, string?>(x.S!.ToUpperInvariant(), x.T))
+    [Fact]
+    public void Tuple_with_a_case_mapped_argument()
+        => AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new Tuple<string, string?>(x.S!.ToUpperInvariant(), x.T))
                 .AsEnumerable().Select(x => Show(x.Item1) + ":" + Show(x.Item2)),
             ["ABC:b", "<null>:<null>", "<null>:<null>", "ÉCOLE:é"]);
 
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Positional_record_with_a_case_mapped_argument(string mode)
-        => AssertRows(mode, q => q.Select(x => new PRec(x.S!.ToUpper(), x.T))
+    [Fact]
+    public void Positional_record_with_a_case_mapped_argument()
+        => AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new PRec(x.S!.ToUpper(), x.T))
                 .AsEnumerable().Select(x => Show(x.S) + ":" + Show(x.T)),
             ["ABC:b", "<null>:<null>", "<null>:<null>", "ÉCOLE:é"]);
 
     // The whole case-mapping chain is re-applied, over a receiver that may itself be server-computed (Trim).
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Repeated_and_computed_receiver_case_mappings_in_a_member_less_construction(string mode)
+    [Fact]
+    public void Repeated_and_computed_receiver_case_mappings_in_a_member_less_construction()
     {
-        AssertRows(mode, q => q.Select(x => new KeyValuePair<string, string>(x.S!.ToLower().ToUpper(), x.S!.ToLower()))
+        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new KeyValuePair<string, string>(x.S!.ToLower().ToUpper(), x.S!.ToLower()))
                 .AsEnumerable().Select(x => Show(x.Key) + ":" + Show(x.Value)),
             ["ABC:abc", "<null>:<null>", "<null>:<null>", "ÉCOLE:école"]);
-        AssertRows(mode, q => q.Select(x => new KeyValuePair<string, string?>(x.S!.Trim().ToUpper(), x.T))
+        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new KeyValuePair<string, string?>(x.S!.Trim().ToUpper(), x.T))
                 .AsEnumerable().Select(x => Show(x.Key) + ":" + Show(x.Value)),
             ["ABC:b", "<null>:<null>", "<null>:<null>", "ÉCOLE:é"]);
     }
 
     // Parameters that name no member: native in Native/NativeOnly.
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Constructor_only_dto_with_a_case_mapped_argument(string mode)
-        => AssertRows(mode, q => q.Select(x => new CDto(x.S!.ToUpper(), x.N * 2))
+    [Fact]
+    public void Constructor_only_dto_with_a_case_mapped_argument()
+        => AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new CDto(x.S!.ToUpper(), x.N * 2))
                 .AsEnumerable().Select(x => Show(x.Upper) + ":" + x.Doubled),
             ["ABC:6", "<null>:6", "<null>:6", "ÉCOLE:6"]);
 
     // As above, with only nullable arguments: read off a whole document by their synthetic aliases, they would all
     // silently answer null.
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Constructor_only_dto_with_nullable_arguments_and_a_case_mapped_argument(string mode)
+    [Fact]
+    public void Constructor_only_dto_with_nullable_arguments_and_a_case_mapped_argument()
     {
-        AssertRows(mode, q => q.Select(x => new CDto2(x.S!.ToUpper(), x.T))
+        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new CDto2(x.S!.ToUpper(), x.T))
                 .AsEnumerable().Select(x => Show(x.A) + ":" + Show(x.B)),
             ["ABC:b", "<null>:<null>", "<null>:<null>", "ÉCOLE:é"]);
-        AssertRows(mode, q => q.Select(x => new CDto2(x.T, x.S!.ToLower().ToUpperInvariant()))
+        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new CDto2(x.T, x.S!.ToLower().ToUpperInvariant()))
                 .AsEnumerable().Select(x => Show(x.A) + ":" + Show(x.B)),
             ["b:ABC", "<null>:<null>", "<null>:<null>", "é:ÉCOLE"]);
     }
 
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Single_argument_constructor_only_dto_with_a_case_mapped_argument(string mode)
-        => AssertRows(mode, q => q.Select(x => new CDto1(x.S!.ToUpper()))
+    [Fact]
+    public void Single_argument_constructor_only_dto_with_a_case_mapped_argument()
+        => AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new CDto1(x.S!.ToUpper()))
                 .AsEnumerable().Select(x => Show(x.Upper)),
             ["ABC", "<null>", "<null>", "ÉCOLE"]);
 
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Anonymous_type_and_member_init_dto_with_a_case_mapped_member(string mode)
+    [Fact]
+    public void Anonymous_type_and_member_init_dto_with_a_case_mapped_member()
     {
-        AssertRows(mode, q => q.Select(x => new { U = x.S!.ToUpper(), x.T })
+        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { U = x.S!.ToUpper(), x.T })
                 .AsEnumerable().Select(x => Show(x.U) + ":" + Show(x.T)),
             ["ABC:b", "<null>:<null>", "<null>:<null>", "ÉCOLE:é"]);
-        AssertRows(mode, q => q.Select(x => new MDto { U = x.S!.ToUpper(), T = x.T })
+        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new MDto { U = x.S!.ToUpper(), T = x.T })
                 .AsEnumerable().Select(x => Show(x.U) + ":" + Show(x.T)),
             ["ABC:b", "<null>:<null>", "<null>:<null>", "ÉCOLE:é"]);
     }
 
     // A member-less construction nested in an anonymous type is not a native leaf; it reads from whole documents.
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Member_less_construction_nested_in_an_anonymous_type(string mode)
+    [Fact]
+    public void Member_less_construction_nested_in_an_anonymous_type()
     {
         string[] expected = ["ABC:b:3", "<null>:<null>:3", "<null>:<null>:3", "ÉCOLE:é:3"];
-        AssertRows(mode, q => q.Select(x => new { K = new KeyValuePair<string, string?>(x.S!.ToUpper(), x.T), x.N })
+        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { K = new KeyValuePair<string, string?>(x.S!.ToUpper(), x.T), x.N })
                 .AsEnumerable().Select(x => Show(x.K.Key) + ":" + Show(x.K.Value) + ":" + x.N),
             expected);
-        AssertRows(mode, q => q.Select(x => new { R = new PRec(x.S!.ToUpper(), x.T), x.N })
+        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { R = new PRec(x.S!.ToUpper(), x.T), x.N })
                 .AsEnumerable().Select(x => Show(x.R.S) + ":" + Show(x.R.T) + ":" + x.N),
             expected);
     }

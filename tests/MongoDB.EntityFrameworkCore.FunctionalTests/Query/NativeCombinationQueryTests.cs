@@ -115,7 +115,7 @@ public class NativeCombinationQueryTests(TemporaryDatabaseFixture database)
         var nativeOnly = RunAscDesc(MongoQueryProvider.NativeOnly);
         Assert.Equal(expected, nativeOnly);
 
-        var native = RunAscDesc(MongoQueryProvider.Native);
+        var native = RunAscDesc(MongoQueryProvider.NativeOnly);
         Assert.Equal(expected, native);
     }
 
@@ -151,7 +151,7 @@ public class NativeCombinationQueryTests(TemporaryDatabaseFixture database)
         var nativeOnly = RunDescAsc(MongoQueryProvider.NativeOnly);
         Assert.Equal(expected, nativeOnly);
 
-        var native = RunDescAsc(MongoQueryProvider.Native);
+        var native = RunDescAsc(MongoQueryProvider.NativeOnly);
         Assert.Equal(expected, native);
     }
 }

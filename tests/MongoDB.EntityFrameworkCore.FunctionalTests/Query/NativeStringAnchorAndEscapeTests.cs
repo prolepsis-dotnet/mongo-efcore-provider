@@ -113,7 +113,7 @@ public class NativeStringAnchorAndEscapeTests(TemporaryDatabaseFixture database)
             ("match", "report.pdf"), ("lf", "report.pdf\n"), ("crlf", "report.pdf\r\n"), ("other", "report.txt"));
         var suffix = ".pdf";
 
-        using var context = CreateContext(collection, MongoQueryProvider.Native);
+        using var context = CreateContext(collection, MongoQueryProvider.NativeOnly);
         var deleted = context.Entities.Where(x => x.S.EndsWith(suffix)).ExecuteDelete();
 
         Assert.Equal(1, deleted);
@@ -127,7 +127,7 @@ public class NativeStringAnchorAndEscapeTests(TemporaryDatabaseFixture database)
             nameof(ExecuteUpdate_EndsWith_does_not_match_before_a_trailing_newline),
             ("match", "report.pdf"), ("lf", "report.pdf\n"), ("other", "report.txt"));
 
-        using var context = CreateContext(collection, MongoQueryProvider.Native);
+        using var context = CreateContext(collection, MongoQueryProvider.NativeOnly);
         var updated = context.Entities.Where(x => x.S.EndsWith(".pdf")).ExecuteUpdate(s => s.SetProperty(x => x.Label, "hit"));
 
         Assert.Equal(1, updated);
@@ -142,7 +142,7 @@ public class NativeStringAnchorAndEscapeTests(TemporaryDatabaseFixture database)
             ("upper", "REPORT.PDF"), ("lower", "report.pdf"), ("lf", "report.PDF\n"), ("other", "report.txt"));
         var suffix = ".pdf";
 
-        using var context = CreateContext(collection, MongoQueryProvider.Native);
+        using var context = CreateContext(collection, MongoQueryProvider.NativeOnly);
         context.Entities.Where(x => x.S.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)).ExecuteDelete();
 
         Assert.Equal(["lf", "other"], Labels(collection));
@@ -156,7 +156,7 @@ public class NativeStringAnchorAndEscapeTests(TemporaryDatabaseFixture database)
             ("match", "head.*[x]\0"), ("decoy", "headQQQQQ\0"), ("decoy2", "head.*[x]"));
         var suffix = ".*[x]\0";
 
-        using var context = CreateContext(collection, MongoQueryProvider.Native);
+        using var context = CreateContext(collection, MongoQueryProvider.NativeOnly);
         context.Entities.Where(x => x.S.EndsWith(suffix)).ExecuteDelete();
 
         Assert.Equal(["decoy", "decoy2"], Labels(collection));
@@ -177,7 +177,7 @@ public class NativeStringAnchorAndEscapeTests(TemporaryDatabaseFixture database)
 
         // NativeOnly refuses a non-entity projection, so Native it is (these go through the driver bridge).
         {
-            using var context = CreateContext(collection, MongoQueryProvider.Native);
+            using var context = CreateContext(collection, MongoQueryProvider.NativeOnly);
             var ends = context.Entities.AsNoTracking().OrderBy(x => x.Label).Select(x => x.S.EndsWith(".pdf")).ToList();
             Assert.Equal([false, true, false], ends); // lf, match, other
         }
@@ -219,7 +219,7 @@ public class NativeStringAnchorAndEscapeTests(TemporaryDatabaseFixture database)
 
         // NativeOnly refuses a non-entity projection, so Native it is (these go through the driver bridge).
         {
-            using var context = CreateContext(collection, MongoQueryProvider.Native);
+            using var context = CreateContext(collection, MongoQueryProvider.NativeOnly);
             var projected = context.Entities.AsNoTracking().Where(x => x.Label == "lf" || x.Label == "exact").OrderBy(x => x.Label)
                 .Select(x => x.S.EndsWith(term, StringComparison.OrdinalIgnoreCase)).ToList();
             Assert.Equal([true, false], projected); // "exact" ends with the term; "lf" has a trailing newline
@@ -245,20 +245,17 @@ public class NativeStringAnchorAndEscapeTests(TemporaryDatabaseFixture database)
         System.Linq.Expressions.Expression<Func<Row, bool>> predicate,
         params string[] expectedLabels)
     {
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var context = SingleEntityDbContext.Create(
-                collection,
-                optionsBuilderAction: b =>
-                {
-                    b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                    new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
-                });
+        using var context = SingleEntityDbContext.Create(
+            collection,
+            optionsBuilderAction: b =>
+            {
+                b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
+                new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
+            });
 
-            var actual = context.Entities.AsNoTracking().Where(predicate).Select(x => x.Label).ToList()
-                .OrderBy(x => x, StringComparer.Ordinal).ToList();
-            Assert.Equal(expectedLabels.OrderBy(x => x, StringComparer.Ordinal).ToList(), actual);
-        }
+        var actual = context.Entities.AsNoTracking().Where(predicate).Select(x => x.Label).ToList()
+            .OrderBy(x => x, StringComparer.Ordinal).ToList();
+        Assert.Equal(expectedLabels.OrderBy(x => x, StringComparer.Ordinal).ToList(), actual);
     }
 
     private TestCollection<Row> Seed(string name, params (string Label, string S)[] rows)

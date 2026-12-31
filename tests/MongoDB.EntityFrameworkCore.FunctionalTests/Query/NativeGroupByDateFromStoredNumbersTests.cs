@@ -69,7 +69,7 @@ public class NativeGroupByDateFromStoredNumbersTests(TemporaryDatabaseFixture da
     {
         var collection = NewCollection(name, Periods());
 
-        foreach (var mode in translated ? new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native } : [MongoQueryProvider.NativeOnly])
+        foreach (var mode in translated ? new[] { MongoQueryProvider.NativeOnly } : [MongoQueryProvider.NativeOnly])
         {
             using var db = CreateContext(collection, mode);
             if (translated)
@@ -104,12 +104,9 @@ public class NativeGroupByDateFromStoredNumbersTests(TemporaryDatabaseFixture da
         var collection = NewCollection(name, periods);
         Assert.ThrowsAny<Exception>(() => Rows(query(periods.AsQueryable())));
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(collection, mode);
-            Assert.Throws<MongoCommandException>(() => Rows(query(db.Entities)));
-            Assert.Equal(Rows(query(periods.Where(p => p.Id != 3).AsQueryable())), Rows(query(db.Entities.Where(p => p.Id != 3))));
-        }
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        Assert.Throws<MongoCommandException>(() => Rows(query(db.Entities)));
+        Assert.Equal(Rows(query(periods.Where(p => p.Id != 3).AsQueryable())), Rows(query(db.Entities.Where(p => p.Id != 3))));
     }
 
     [Theory]

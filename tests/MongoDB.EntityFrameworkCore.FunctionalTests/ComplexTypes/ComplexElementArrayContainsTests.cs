@@ -313,7 +313,7 @@ public class ComplexElementArrayContainsTests(TemporaryDatabaseFixture database)
         {
             var rows = Expected(withNullElements: true, expected);
             Assert.True(rows.SequenceEqual(Run(collection, MongoQueryProvider.NativeOnly, query, label)), $"NativeOnly: {label}");
-            Assert.True(rows.SequenceEqual(Run(collection, MongoQueryProvider.Native, query, label)), $"Native: {label}");
+            Assert.True(rows.SequenceEqual(Run(collection, MongoQueryProvider.NativeOnly, query, label)), $"Native: {label}");
         }
     }
 
@@ -326,7 +326,7 @@ public class ComplexElementArrayContainsTests(TemporaryDatabaseFixture database)
         {
             var rows = Expected(withNullElements: false, expected);
             Assert.True(rows.SequenceEqual(Run(collection, MongoQueryProvider.NativeOnly, query, label)), $"NativeOnly: {label}");
-            Assert.True(rows.SequenceEqual(Run(collection, MongoQueryProvider.Native, query, label)), $"Native: {label}");
+            Assert.True(rows.SequenceEqual(Run(collection, MongoQueryProvider.NativeOnly, query, label)), $"Native: {label}");
         }
     }
 
@@ -338,11 +338,8 @@ public class ComplexElementArrayContainsTests(TemporaryDatabaseFixture database)
 
         foreach (var (label, query, expected) in ArrayOperatorCases())
         {
-            foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-            {
-                Assert.True(Expected(withNullElements: true, expected).SequenceEqual(Run(withNull, mode, query, label)), $"{mode}: {label}");
-                Assert.True(Expected(withNullElements: false, expected).SequenceEqual(Run(clean, mode, query, label)), $"{mode}, clean data: {label}");
-            }
+            Assert.True(Expected(withNullElements: true, expected).SequenceEqual(Run(withNull, MongoQueryProvider.NativeOnly, query, label)), $"{label}");
+            Assert.True(Expected(withNullElements: false, expected).SequenceEqual(Run(clean, MongoQueryProvider.NativeOnly, query, label)), $"clean data: {label}");
         }
     }
 
@@ -352,13 +349,10 @@ public class ComplexElementArrayContainsTests(TemporaryDatabaseFixture database)
         var collection = Seed(nameof(Contains_in_a_projection_over_an_element_primitive_collection_matches_in_memory_LINQ), withNullElements: true);
         var oracle = Oracle(withNullElements: true).OrderBy(h => h.Name, StringComparer.Ordinal).ToList();
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = Context(collection, mode);
+        using var db = Context(collection, MongoQueryProvider.NativeOnly);
 
-            Project(mode, "Count", oracle.Select(h => h.Many.Count(m => V(m).Nums.Contains(5))),
-                () => db.Entities.OrderBy(h => h.Name).Select(h => h.Many.Count(m => m.Nums.Contains(5))).ToList());
-        }
+        Project(MongoQueryProvider.NativeOnly, "Count", oracle.Select(h => h.Many.Count(m => V(m).Nums.Contains(5))),
+            () => db.Entities.OrderBy(h => h.Name).Select(h => h.Many.Count(m => m.Nums.Contains(5))).ToList());
     }
 
     private static void Project<T>(MongoQueryProvider mode, string label, IEnumerable<T> expected, Func<List<T>> run)
@@ -379,22 +373,19 @@ public class ComplexElementArrayContainsTests(TemporaryDatabaseFixture database)
         var collection = Seed(nameof(A_cached_plan_reads_the_parameter_per_execution), withNullElements: true);
         var oracle = Oracle(withNullElements: true);
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
+        using var db = Context(collection, MongoQueryProvider.NativeOnly);
+        foreach (var n in new[] { 5, 7, 8, 99, 5 })
         {
-            using var db = Context(collection, mode);
-            foreach (var n in new[] { 5, 7, 8, 99, 5 })
-            {
-                Assert.Equal(
-                    [.. oracle.Where(h => h.Many.Any(m => V(m).Nums.Contains(n))).Select(h => h.Name).OrderBy(x => x, StringComparer.Ordinal)],
-                    db.Entities.Where(h => h.Many.Any(m => m.Nums.Contains(n))).OrderBy(h => h.Name).Select(h => h.Name).ToList());
-            }
+            Assert.Equal(
+                [.. oracle.Where(h => h.Many.Any(m => V(m).Nums.Contains(n))).Select(h => h.Name).OrderBy(x => x, StringComparer.Ordinal)],
+                db.Entities.Where(h => h.Many.Any(m => m.Nums.Contains(n))).OrderBy(h => h.Name).Select(h => h.Name).ToList());
+        }
 
-            foreach (var tag in new[] { "x", "z", null, "$y", "nope" })
-            {
-                Assert.Equal(
-                    [.. oracle.Where(h => h.Many.Any(m => V(m).Tags.Contains(tag!))).Select(h => h.Name).OrderBy(x => x, StringComparer.Ordinal)],
-                    db.Entities.Where(h => h.Many.Any(m => m.Tags.Contains(tag!))).OrderBy(h => h.Name).Select(h => h.Name).ToList());
-            }
+        foreach (var tag in new[] { "x", "z", null, "$y", "nope" })
+        {
+            Assert.Equal(
+                [.. oracle.Where(h => h.Many.Any(m => V(m).Tags.Contains(tag!))).Select(h => h.Name).OrderBy(x => x, StringComparer.Ordinal)],
+                db.Entities.Where(h => h.Many.Any(m => m.Tags.Contains(tag!))).OrderBy(h => h.Name).Select(h => h.Name).ToList());
         }
     }
 
@@ -405,11 +396,8 @@ public class ComplexElementArrayContainsTests(TemporaryDatabaseFixture database)
         var oracle = Oracle(withNullElements: true).OrderBy(h => h.Top.Contains(5)).ThenBy(h => h.Name, StringComparer.Ordinal)
             .Select(h => h.Name).ToList();
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = Context(collection, mode);
-            Assert.Equal(oracle, db.Entities.OrderBy(h => h.Top.Contains(5)).ThenBy(h => h.Name).Select(h => h.Name).ToList());
-        }
+        using var db = Context(collection, MongoQueryProvider.NativeOnly);
+        Assert.Equal(oracle, db.Entities.OrderBy(h => h.Top.Contains(5)).ThenBy(h => h.Name).Select(h => h.Name).ToList());
     }
 }
 #endif

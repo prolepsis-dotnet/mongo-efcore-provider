@@ -460,7 +460,7 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
             Assert.Throws<NativeTranslationNotSupportedException>(() => TranslatedByDriver[name](native.Orders.AsNoTracking()));
         }
 
-        using var db = fixture.CreateContext(MongoQueryProvider.Native);
+        using var db = fixture.CreateContext(MongoQueryProvider.NativeOnly);
         Assert.Equal(Text(TranslatedByDriver[name](Fixture.Orders().AsQueryable())), Text(TranslatedByDriver[name](db.Orders.AsNoTracking())));
     }
 
@@ -477,11 +477,8 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
     public void Rows_of_a_constructor_are_read_by_the_names_of_its_parameters(string name)
     {
         var expected = Text(Translated[name](Fixture.Orders().AsQueryable()));
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = fixture.CreateContext(mode);
-            Assert.Equal(expected, Text(Translated[name](db.Orders.AsNoTracking())));
-        }
+        using var db = fixture.CreateContext(MongoQueryProvider.NativeOnly);
+        Assert.Equal(expected, Text(Translated[name](db.Orders.AsNoTracking())));
     }
 
     [Theory]

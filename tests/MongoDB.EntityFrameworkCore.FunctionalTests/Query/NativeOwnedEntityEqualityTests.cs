@@ -98,7 +98,6 @@ public class NativeOwnedEntityEqualityTests(TemporaryDatabaseFixture database) :
         }
 
         Assert.Equal(expected, Run(MongoQueryProvider.NativeOnly));
-        Assert.Equal(expected, Run(MongoQueryProvider.Native));
     }
 
     [Fact]

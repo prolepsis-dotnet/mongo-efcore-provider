@@ -58,7 +58,7 @@ public class NativeStreamingCompositeKeyTests(TemporaryDatabaseFixture database)
     private TestCollection<Invoice> SeedInvoices([CallerMemberName] string? name = null)
     {
         var collection = database.NewCollection<Invoice>(name);
-        using var seed = CreateContext(collection, MongoQueryProvider.Native, InvoiceModel);
+        using var seed = CreateContext(collection, MongoQueryProvider.NativeOnly, InvoiceModel);
         seed.Entities.AddRange(
             new Invoice { Region = "eu", Number = 1, Customer = "ann", Total = 10m, City = "Oslo" },
             new Invoice { Region = "eu", Number = 2, Customer = "bob", Total = null },
@@ -141,10 +141,7 @@ public class NativeStreamingCompositeKeyTests(TemporaryDatabaseFixture database)
         var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
         raw.InsertOne(new BsonDocument { { "_id", new BsonDocument { { "Region", "xx" } } }, { "Customer", "dan" } });
 
-        foreach (var mode in new[] { MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(collection, mode, InvoiceModel);
-            Assert.Throws<InvalidOperationException>(() => db.Entities.AsNoTracking().Where(i => i.Customer == "dan").ToList());
-        }
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, InvoiceModel);
+        Assert.Throws<InvalidOperationException>(() => db.Entities.AsNoTracking().Where(i => i.Customer == "dan").ToList());
     }
 }

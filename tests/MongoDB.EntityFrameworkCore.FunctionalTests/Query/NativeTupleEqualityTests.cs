@@ -149,13 +149,11 @@ public class NativeTupleEqualityTests(TemporaryDatabaseFixture database) : IClas
         Assert.Equal(["abc", "def"], result);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Tuple_with_guid_equals_twice_with_different_values(MongoQueryProvider mode)
+    [Fact]
+    public void Tuple_with_guid_equals_twice_with_different_values()
     {
-        var collection = Seed(nameof(Tuple_with_guid_equals_twice_with_different_values) + mode);
-        using var db = CreateContext(collection, mode);
+        var collection = Seed(nameof(Tuple_with_guid_equals_twice_with_different_values));
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
 
         NativeModeAssert.TwiceWithDifferentValues(
             p =>
@@ -168,13 +166,11 @@ public class NativeTupleEqualityTests(TemporaryDatabaseFixture database) : IClas
             G2, ["def"]);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Whole_tuple_parameter_twice_with_different_values(MongoQueryProvider mode)
+    [Fact]
+    public void Whole_tuple_parameter_twice_with_different_values()
     {
-        var collection = Seed(nameof(Whole_tuple_parameter_twice_with_different_values) + mode);
-        using var db = CreateContext(collection, mode);
+        var collection = Seed(nameof(Whole_tuple_parameter_twice_with_different_values));
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
 
         NativeModeAssert.TwiceWithDifferentValues(
             p =>

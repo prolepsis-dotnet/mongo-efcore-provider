@@ -231,7 +231,6 @@ internal static class CompositionAssert
     public static void Native(Func<MongoQueryProvider, List<string>> run, params string[] expected)
     {
         Assert.Equal(expected, run(MongoQueryProvider.NativeOnly));
-        Assert.Equal(expected, run(MongoQueryProvider.Native));
     }
 
     /// <summary>The query has no native translation, and is refused.</summary>

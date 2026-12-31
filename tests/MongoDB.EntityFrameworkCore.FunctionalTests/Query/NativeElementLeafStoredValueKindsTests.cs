@@ -315,12 +315,11 @@ public class NativeElementLeafStoredValueKindsTests(TemporaryDatabaseFixture dat
     /// the matching <c>Enumerable</c> operators): the same values as the operators over the stored (or, tracked, the tracked) elements.
     /// </summary>
     [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly, true)]
-    [InlineData(MongoQueryProvider.NativeOnly, false)]
-    [InlineData(MongoQueryProvider.Native, true)]
-    public void Owned_collection_operators_in_selector(MongoQueryProvider mode, bool tracked)
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Owned_collection_operators_in_selector(bool tracked)
     {
-        using var db = CreateContext(nameof(Owned_collection_operators_in_selector) + mode + tracked, out var owner, mode);
+        using var db = CreateContext(nameof(Owned_collection_operators_in_selector) + tracked, out var owner, MongoQueryProvider.NativeOnly);
 
         var tattoo = db.Items.Single(i => i.OwnerId == owner && i.Rank == 2);
         tattoo.Pieces.Add(new Piece { Name = "p4" });
@@ -380,11 +379,11 @@ public class NativeElementLeafStoredValueKindsTests(TemporaryDatabaseFixture dat
     /// fallback, so they give the same rows in every query mode.
     /// </summary>
     [Theory]
-    [InlineData(MongoQueryProvider.Native, true)]
-    [InlineData(MongoQueryProvider.Native, false)]
-    public void Owned_members_in_selector_in_every_query_mode(MongoQueryProvider mode, bool tracked)
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Owned_members_in_selector_in_every_query_mode(bool tracked)
     {
-        using var db = CreateContext(nameof(Owned_members_in_selector_in_every_query_mode) + mode + tracked, out var owner, mode);
+        using var db = CreateContext(nameof(Owned_members_in_selector_in_every_query_mode) + tracked, out var owner, MongoQueryProvider.NativeOnly);
 
         var tattoo = db.Items.Single(i => i.OwnerId == owner && i.Rank == 2);
         tattoo.Detail.Label = "Unsaved label";

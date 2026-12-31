@@ -172,7 +172,7 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     public void Intersect_disjoint_operands_yields_empty()
     {
         var collection = SeedCollection(nameof(Intersect_disjoint_operands_yields_empty));
-        using var db = Make(collection, MongoQueryProvider.Native);
+        using var db = Make(collection, MongoQueryProvider.NativeOnly);
         var result = db.Entities.Where(i => i.Value <= 2).Intersect(db.Entities.Where(i => i.Value >= 4)).ToList();
         Assert.Empty(result);
     }
@@ -181,7 +181,7 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     public void Except_disjoint_operands_yields_all_of_first()
     {
         var collection = SeedCollection(nameof(Except_disjoint_operands_yields_all_of_first));
-        using var db = Make(collection, MongoQueryProvider.Native);
+        using var db = Make(collection, MongoQueryProvider.NativeOnly);
         var result = db.Entities.Where(i => i.Value <= 2).Except(db.Entities.Where(i => i.Value >= 4)).ToList();
         Assert.Equal([1, 2], result.Select(i => i.Value).OrderBy(v => v));
     }
@@ -190,7 +190,7 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     public void Intersect_full_overlap_yields_deduped_first()
     {
         var collection = SeedCollection(nameof(Intersect_full_overlap_yields_deduped_first));
-        using var db = Make(collection, MongoQueryProvider.Native);
+        using var db = Make(collection, MongoQueryProvider.NativeOnly);
         var result = db.Entities.Where(i => i.Value >= 1).Intersect(db.Entities.Where(i => i.Value >= 1)).ToList();
         Assert.Equal([1, 2, 3, 4, 5], result.Select(i => i.Value).OrderBy(v => v));
     }
@@ -199,7 +199,7 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     public void Except_whole_second_operand_yields_empty()
     {
         var collection = SeedCollection(nameof(Except_whole_second_operand_yields_empty));
-        using var db = Make(collection, MongoQueryProvider.Native);
+        using var db = Make(collection, MongoQueryProvider.NativeOnly);
         var result = db.Entities.Where(i => i.Value <= 3).Except(db.Entities.Where(i => i.Value >= 1)).ToList();
         Assert.Empty(result);
     }
@@ -215,13 +215,11 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     }
 
     // A bare projected operand is admitted like a wrapped one (array-leaf dedup-key hazard: HasArrayProjectionLeaf).
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Bare_scalar_operand_intersect_goes_native(MongoQueryProvider mode)
+    [Fact]
+    public void Bare_scalar_operand_intersect_goes_native()
     {
-        var collection = SeedCollection(nameof(Bare_scalar_operand_intersect_goes_native) + mode);
-        using var db = Make(collection, mode);
+        var collection = SeedCollection(nameof(Bare_scalar_operand_intersect_goes_native));
+        using var db = Make(collection, MongoQueryProvider.NativeOnly);
         var result = db.Entities.Where(i => i.Value <= 3).Select(i => i.Value)
             .Intersect(db.Entities.Where(i => i.Value >= 3).Select(i => i.Value)).ToList();
         Assert.Equal([3], result.OrderBy(v => v));
@@ -342,7 +340,7 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
         };
         var collection = SeedTaggyCollection(
             nameof(Intersect_with_real_element_named_underscore_a_is_not_corrupted_by_the_source_tag), items);
-        using var db = MakeTaggy(collection, MongoQueryProvider.Native);
+        using var db = MakeTaggy(collection, MongoQueryProvider.NativeOnly);
 
         var result = db.Entities.Where(i => i.Value <= 2).Intersect(db.Entities.Where(i => i.Value >= 2)).ToList();
 
@@ -1038,7 +1036,7 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     public void Distinct_operand_union_under_Native_returns_the_deduplicated_names()
     {
         var collection = SeedCollection(nameof(Distinct_operand_union_under_Native_returns_the_deduplicated_names));
-        using var nativeDb = Make(collection, MongoQueryProvider.Native);
+        using var nativeDb = Make(collection, MongoQueryProvider.NativeOnly);
 
         List<string> Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).Select(i => new { i.Name }).Distinct()
@@ -1085,7 +1083,7 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     public void GroupBy_select_operand_union_under_Native_returns_the_combined_groups()
     {
         var collection = SeedCollection(nameof(GroupBy_select_operand_union_under_Native_returns_the_combined_groups));
-        using var nativeDb = Make(collection, MongoQueryProvider.Native);
+        using var nativeDb = Make(collection, MongoQueryProvider.NativeOnly);
 
         List<(int Key, int Count)> Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).GroupBy(i => i.Value)
@@ -1283,13 +1281,11 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
         Assert.Equal([2, 3, 4, 5], native);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Where_after_trailing_projection_on_intersect_goes_native_via_ef_predicate_pushdown(MongoQueryProvider mode)
+    [Fact]
+    public void Where_after_trailing_projection_on_intersect_goes_native_via_ef_predicate_pushdown()
     {
-        var collection = SeedCollection(nameof(Where_after_trailing_projection_on_intersect_goes_native_via_ef_predicate_pushdown) + mode);
-        using var db = Make(collection, mode);
+        var collection = SeedCollection(nameof(Where_after_trailing_projection_on_intersect_goes_native_via_ef_predicate_pushdown));
+        using var db = Make(collection, MongoQueryProvider.NativeOnly);
         var result = db.Entities.Where(i => i.Value <= 3).Intersect(db.Entities.Where(i => i.Value >= 3))
             .Select(i => new { N = i.Value }).Where(x => x.N >= 2).ToList();
         var single = Assert.Single(result);
@@ -1425,7 +1421,7 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
             Assert.Equal(5, namesOnly.Count);
         }
 
-        using var nativeDb = Make(collection, MongoQueryProvider.Native);
+        using var nativeDb = Make(collection, MongoQueryProvider.NativeOnly);
         Assert.Equal(5, nativeDb.Entities.Select(i => i.Name)
             .Union(nativeDb.Entities.Select(i => i.Name)).ToList().Count);
     }
@@ -1572,39 +1568,33 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
         Assert.Equal(new[] { "Five", "Four", "One", "Three", "Two" }, native);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Distinct_after_projected_operand_intersect_goes_native(MongoQueryProvider mode)
+    [Fact]
+    public void Distinct_after_projected_operand_intersect_goes_native()
     {
-        var collection = SeedCollection(nameof(Distinct_after_projected_operand_intersect_goes_native) + mode);
-        using var db = Make(collection, mode);
+        var collection = SeedCollection(nameof(Distinct_after_projected_operand_intersect_goes_native));
+        using var db = Make(collection, MongoQueryProvider.NativeOnly);
         var names = db.Entities.Where(i => i.Value <= 3).Select(i => new { i.Name })
             .Intersect(db.Entities.Where(i => i.Value >= 3).Select(i => new { i.Name }))
             .Distinct().ToList().Select(x => x.Name).OrderBy(n => n);
         Assert.Equal(["Three"], names);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Distinct_after_projected_operand_except_goes_native(MongoQueryProvider mode)
+    [Fact]
+    public void Distinct_after_projected_operand_except_goes_native()
     {
-        var collection = SeedCollection(nameof(Distinct_after_projected_operand_except_goes_native) + mode);
-        using var db = Make(collection, mode);
+        var collection = SeedCollection(nameof(Distinct_after_projected_operand_except_goes_native));
+        using var db = Make(collection, MongoQueryProvider.NativeOnly);
         var names = db.Entities.Where(i => i.Value <= 3).Select(i => new { i.Name })
             .Except(db.Entities.Where(i => i.Value >= 3).Select(i => new { i.Name }))
             .Distinct().ToList().Select(x => x.Name).OrderBy(n => n);
         Assert.Equal(["One", "Two"], names);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Second_select_after_projected_operand_union_goes_native(MongoQueryProvider mode)
+    [Fact]
+    public void Second_select_after_projected_operand_union_goes_native()
     {
-        var collection = SeedCollection(nameof(Second_select_after_projected_operand_union_goes_native) + mode);
-        using var db = Make(collection, mode);
+        var collection = SeedCollection(nameof(Second_select_after_projected_operand_union_goes_native));
+        using var db = Make(collection, MongoQueryProvider.NativeOnly);
 
         var values = db.Entities.Where(i => i.Value <= 3).Select(i => new { i.Name, i.Value })
             .Union(db.Entities.Where(i => i.Value >= 3).Select(i => new { i.Name, i.Value }))
@@ -1615,13 +1605,11 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
             values.Select(x => x.Value).Order());
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Where_after_projected_operand_intersect_goes_native(MongoQueryProvider mode)
+    [Fact]
+    public void Where_after_projected_operand_intersect_goes_native()
     {
-        var collection = SeedCollection(nameof(Where_after_projected_operand_intersect_goes_native) + mode);
-        using var db = Make(collection, mode);
+        var collection = SeedCollection(nameof(Where_after_projected_operand_intersect_goes_native));
+        using var db = Make(collection, MongoQueryProvider.NativeOnly);
         var row = Assert.Single(
             db.Entities.Where(i => i.Value <= 4).Select(i => new { i.Name, i.Value })
                 .Intersect(db.Entities.Where(i => i.Value >= 3).Select(i => new { i.Name, i.Value }))
@@ -1978,13 +1966,11 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
         Assert.Equal(2, Assert.Single(result).Value);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void GroupBy_after_Union_goes_native(MongoQueryProvider mode)
+    [Fact]
+    public void GroupBy_after_Union_goes_native()
     {
-        var collection = SeedCollection(nameof(GroupBy_after_Union_goes_native) + mode);
-        using var db = Make(collection, mode);
+        var collection = SeedCollection(nameof(GroupBy_after_Union_goes_native));
+        using var db = Make(collection, MongoQueryProvider.NativeOnly);
 
         var result = db.Entities
             .Where(i => i.Value <= 3)
@@ -2000,15 +1986,13 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
         Assert.Equal(["Five", "Four", "One", "Three", "Two"], result.Select(r => r.Key).ToArray());
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Union_then_GroupBy_OrderBy_Skip_Select_goes_native(MongoQueryProvider mode)
+    [Fact]
+    public void Union_then_GroupBy_OrderBy_Skip_Select_goes_native()
     {
         // GroupBy after a Union plus OrderBy/Skip on the bare GroupBy result before the terminal Select. Ordered
         // Five, Four, One, Three, Two; Skip(1) drops "Five".
-        var collection = SeedCollection(nameof(Union_then_GroupBy_OrderBy_Skip_Select_goes_native) + mode);
-        using var db = Make(collection, mode);
+        var collection = SeedCollection(nameof(Union_then_GroupBy_OrderBy_Skip_Select_goes_native));
+        using var db = Make(collection, MongoQueryProvider.NativeOnly);
 
         var result = db.Entities
             .Where(i => i.Value <= 3)
@@ -2043,15 +2027,13 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     // A Grouping-bearing source1 has its $group/$project snapshotted into PriorStage when an outer GroupBy composes
     // after the set op. The lowerer must emit source1's own $group/$project before $unionWith and the outer $group
     // after it (the reverse failed with "Document element '...' is missing but required").
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void GroupBy_after_Union_of_projected_Distinct_operand_returns_correct_groups(MongoQueryProvider mode)
+    [Fact]
+    public void GroupBy_after_Union_of_projected_Distinct_operand_returns_correct_groups()
     {
         // Operand 1 is a projected Distinct ({1,2,3} -> 3 names); operand 2 is a plain projection ({3,4,5}).
         // Union dedups the shared "Three", so GroupBy(Name) yields 5 groups of 1.
-        var collection = SeedCollection(nameof(GroupBy_after_Union_of_projected_Distinct_operand_returns_correct_groups) + mode);
-        using var db = Make(collection, mode);
+        var collection = SeedCollection(nameof(GroupBy_after_Union_of_projected_Distinct_operand_returns_correct_groups));
+        using var db = Make(collection, MongoQueryProvider.NativeOnly);
 
         var result = db.Entities.Where(i => i.Value <= 3).Select(i => new { i.Name }).Distinct()
             .Union(db.Entities.Where(i => i.Value >= 3).Select(i => new { i.Name }))
@@ -2067,15 +2049,13 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
             result);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void GroupBy_after_Concat_of_projected_Distinct_operand_counts_the_duplicate(MongoQueryProvider mode)
+    [Fact]
+    public void GroupBy_after_Concat_of_projected_Distinct_operand_counts_the_duplicate()
     {
         // Concat keeps the "Three" from both operands, so its group has 2 rows. Grouping by a different
         // member than the Distinct also proves the outer $group runs over the combined, flattened rows.
-        var collection = SeedCollection(nameof(GroupBy_after_Concat_of_projected_Distinct_operand_counts_the_duplicate) + mode);
-        using var db = Make(collection, mode);
+        var collection = SeedCollection(nameof(GroupBy_after_Concat_of_projected_Distinct_operand_counts_the_duplicate));
+        using var db = Make(collection, MongoQueryProvider.NativeOnly);
 
         var result = db.Entities.Where(i => i.Value <= 3).Select(i => new { i.Name, i.Value }).Distinct()
             .Concat(db.Entities.Where(i => i.Value >= 3).Select(i => new { i.Name, i.Value }))
@@ -2155,14 +2135,12 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
         Assert.Equal(expected, query(db.Entities, db.Entities).OrderBy(r => r.Key).ToArray());
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Where_between_projected_Distinct_and_Concat_filters_source1(MongoQueryProvider mode)
+    [Fact]
+    public void Where_between_projected_Distinct_and_Concat_filters_source1()
     {
         // The Where after the Distinct lands in source1's PostGroupOps and must run before the $unionWith.
-        var collection = SeedCollection(nameof(Where_between_projected_Distinct_and_Concat_filters_source1) + mode);
-        using var db = Make(collection, mode);
+        var collection = SeedCollection(nameof(Where_between_projected_Distinct_and_Concat_filters_source1));
+        using var db = Make(collection, MongoQueryProvider.NativeOnly);
 
         var result = db.Entities.Select(i => new { i.Value }).Distinct().Where(x => x.Value > 1)
             .Concat(db.Entities.Where(i => i.Value >= 4).Select(i => new { i.Value }))
@@ -2171,14 +2149,12 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
         Assert.Equal([2, 3, 4, 4, 5, 5], result);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Ops_after_projected_Distinct_in_second_operand_filter_that_operand(MongoQueryProvider mode)
+    [Fact]
+    public void Ops_after_projected_Distinct_in_second_operand_filter_that_operand()
     {
         // The second operand's post-Distinct Where/OrderBy/Take must run inside its $unionWith pipeline.
-        var collection = SeedCollection(nameof(Ops_after_projected_Distinct_in_second_operand_filter_that_operand) + mode);
-        using var db = Make(collection, mode);
+        var collection = SeedCollection(nameof(Ops_after_projected_Distinct_in_second_operand_filter_that_operand));
+        using var db = Make(collection, MongoQueryProvider.NativeOnly);
 
         var result = db.Entities.Where(i => i.Value <= 2).Select(i => new { i.Value })
             .Concat(db.Entities.Select(i => new { i.Value }).Distinct().Where(x => x.Value > 1)

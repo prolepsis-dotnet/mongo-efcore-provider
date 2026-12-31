@@ -179,7 +179,7 @@ public class OrderPreservingStorageTests(TemporaryDatabaseFixture database) : IC
         ["Undeclared_Max"] = q => q.Max(e => e.Undeclared)
     };
 
-    private static readonly MongoQueryProvider[] Modes = [MongoQueryProvider.Native, MongoQueryProvider.NativeOnly];
+    private static readonly MongoQueryProvider[] Modes = [MongoQueryProvider.NativeOnly];
 
     public static IEnumerable<object[]> SupportedCases()
         => from query in Supported.Keys from mode in Modes select new object[] { query, mode };
@@ -258,7 +258,7 @@ public class OrderPreservingStorageTests(TemporaryDatabaseFixture database) : IC
     {
         var collection = database.OpenCollection<Doc>(
             TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(Declaration_can_be_set_and_removed_through_the_model)));
-        using var db = CreateContext(collection, MongoQueryProvider.Native);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
 
         var entity = db.Model.FindEntityType(typeof(Doc))!;
         Assert.True(entity.FindProperty(nameof(Doc.Declared))!.IsOrderPreservingStorage());
@@ -296,7 +296,7 @@ public class OrderPreservingStorageTests(TemporaryDatabaseFixture database) : IC
 
         var collection = database.OpenCollection<Doc>(name);
 
-        using var materializing = CreateContext(collection, MongoQueryProvider.Native);
+        using var materializing = CreateContext(collection, MongoQueryProvider.NativeOnly);
         var entities = materializing.Entities.AsNoTracking().OrderBy(e => e.Seq).ToList();
         Assert.Equal(Values, entities.Select(e => e.Declared));
         Assert.Equal(Slots, entities.Select(e => e.Strong.Value));

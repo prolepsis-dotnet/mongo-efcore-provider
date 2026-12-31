@@ -91,7 +91,7 @@ public class JoinFromSelectedEntityTests(JoinFromSelectedEntityTests.Fixture fix
 
     public static IEnumerable<object[]> Cases
         => from query in Queries.Keys
-           from mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly }
+           from mode in new[] { MongoQueryProvider.NativeOnly }
            select new object[] { query, mode };
 
     [Theory]
@@ -112,22 +112,18 @@ public class JoinFromSelectedEntityTests(JoinFromSelectedEntityTests.Fixture fix
         }
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Reads_the_type_after_a_join_from_an_entity_whose_filter_reads_a_reference(MongoQueryProvider mode)
+    [Fact]
+    public void Reads_the_type_after_a_join_from_an_entity_whose_filter_reads_a_reference()
     {
-        using var db = fixture.Create<FilteredDb>(mode, options => new FilteredDb(options));
+        using var db = fixture.Create<FilteredDb>(MongoQueryProvider.NativeOnly, options => new FilteredDb(options));
 
         Assert.Equal(2, db.Set<Animal>().Join(db.Set<Clinic>(), a => a.ClinicId, c => c.Id, (a, c) => a).OfType<Dog>().Count());
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Compares_the_entity_beside_a_condition_on_a_reference(MongoQueryProvider mode)
+    [Fact]
+    public void Compares_the_entity_beside_a_condition_on_a_reference()
     {
-        using var db = fixture.Create(mode);
+        using var db = fixture.Create(MongoQueryProvider.NativeOnly);
         Animal bo = new Dog { Id = 4 };
 
         var ids = db.Set<Animal>().Join(db.Set<Clinic>(), a => a.ClinicId, c => c.Id, (a, c) => a)
@@ -137,12 +133,10 @@ public class JoinFromSelectedEntityTests(JoinFromSelectedEntityTests.Fixture fix
     }
 
     // An owned type that is used twice has no single entity type for its CLR type.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Reads_the_type_after_a_join_from_a_filter_on_an_owned_type_that_is_used_twice(MongoQueryProvider mode)
+    [Fact]
+    public void Reads_the_type_after_a_join_from_a_filter_on_an_owned_type_that_is_used_twice()
     {
-        using var db = fixture.Create<OwnedTwiceDb>(mode, options => new OwnedTwiceDb(options));
+        using var db = fixture.Create<OwnedTwiceDb>(MongoQueryProvider.NativeOnly, options => new OwnedTwiceDb(options));
 
         Assert.Equal(0, db.Set<Kid>().Where(k => k.First.City == "x").Join(db.Set<Clinic>(), k => k.ClinicId, c => c.Id, (k, c) => k)
             .OfType<BigKid>().Count(k => k.Size > 1));

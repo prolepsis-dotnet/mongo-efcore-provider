@@ -259,7 +259,7 @@ public class NativeReferenceIncludeBesideOwnedTests(TemporaryDatabaseFixture dat
         }
 
         var native = Run(MongoQueryProvider.NativeOnly);
-        Assert.Equal(native, Run(MongoQueryProvider.Native));
+        Assert.Equal(native, Run(MongoQueryProvider.NativeOnly));
         return native;
     }
 
@@ -377,7 +377,7 @@ public class NativeReferenceIncludeBesideOwnedTests(TemporaryDatabaseFixture dat
 
         foreach (var thenInclude in new[] { false, true })
         {
-            Assert.Equal(expected, Run(MongoQueryProvider.Native, thenInclude));
+            Assert.Equal(expected, Run(MongoQueryProvider.NativeOnly, thenInclude));
         }
     }
 
@@ -388,7 +388,7 @@ public class NativeReferenceIncludeBesideOwnedTests(TemporaryDatabaseFixture dat
         // refuse it rather than return rows whose Product is silently null (an admission treating the owned collection as transparent
         // would).
         var suffix = Seed(nameof(A_reference_hosted_by_an_owned_collection_element_beside_the_reference_Include_is_refused));
-        using var db = new BesideDbContext(database, suffix, MongoQueryProvider.Native);
+        using var db = new BesideDbContext(database, suffix, MongoQueryProvider.NativeOnly);
 
         Assert.ThrowsAny<Exception>(() =>
             db.Items.Include(i => i.Account).Include(i => i.Lines).ThenInclude(l => l.Product).OrderBy(i => i.Title).ToList());

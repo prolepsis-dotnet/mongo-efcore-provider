@@ -86,7 +86,7 @@ public class NativeStreamingHierarchyTests(TemporaryDatabaseFixture database)
     private TestCollection<Animal> SeedAnimals([CallerMemberName] string? name = null)
     {
         var collection = database.NewCollection<Animal>(name);
-        using var seed = CreateContext(collection, MongoQueryProvider.Native, AnimalModel);
+        using var seed = CreateContext(collection, MongoQueryProvider.NativeOnly, AnimalModel);
         seed.Entities.AddRange(
             new Dog { Id = 1, Name = "rex", Breed = "lab", Tricks = 3 },
             new Cat { Id = 2, Name = "tom", Color = "grey", Lives = 9 },
@@ -201,16 +201,13 @@ public class NativeStreamingHierarchyTests(TemporaryDatabaseFixture database)
         var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
         raw.UpdateOne(Builders<BsonDocument>.Filter.Eq("_id", 5), Builders<BsonDocument>.Update.Unset("Breed"));
 
-        foreach (var mode in new[] { MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(collection, mode, AnimalModel);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, AnimalModel);
 
-            // The dog without its Breed fails; the cat, the bird and the other dogs, which are not asked for a Breed they do not have, do not.
-            Assert.Throws<InvalidOperationException>(() => db.Entities.AsNoTracking().OrderBy(a => a.Id).ToList());
-            Assert.Equal(
-                ["Cat:2:tom:grey:9", "Bird:3:tweety:1:0.25"],
-                db.Entities.AsNoTracking().Where(a => a.Id == 2 || a.Id == 3).OrderBy(a => a.Id).AsEnumerable().Select(Describe).ToList());
-        }
+        // The dog without its Breed fails; the cat, the bird and the other dogs, which are not asked for a Breed they do not have, do not.
+        Assert.Throws<InvalidOperationException>(() => db.Entities.AsNoTracking().OrderBy(a => a.Id).ToList());
+        Assert.Equal(
+            ["Cat:2:tom:grey:9", "Bird:3:tweety:1:0.25"],
+            db.Entities.AsNoTracking().Where(a => a.Id == 2 || a.Id == 3).OrderBy(a => a.Id).AsEnumerable().Select(Describe).ToList());
     }
 
     // ---- derived types with navigations of their own ----------------------------------------------------
@@ -287,7 +284,7 @@ public class NativeStreamingHierarchyTests(TemporaryDatabaseFixture database)
     private TestCollection<Vehicle> SeedVehicles([CallerMemberName] string? name = null)
     {
         var collection = database.NewCollection<Vehicle>(name);
-        using var seed = CreateContext(collection, MongoQueryProvider.Native, VehicleModel);
+        using var seed = CreateContext(collection, MongoQueryProvider.NativeOnly, VehicleModel);
         seed.Entities.AddRange(
             new Car
             {
@@ -407,20 +404,17 @@ public class NativeStreamingHierarchyTests(TemporaryDatabaseFixture database)
         var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
         raw.UpdateOne(Builders<BsonDocument>.Filter.Eq("_id", 2), Builders<BsonDocument>.Update.Unset("Bed"));
 
-        foreach (var mode in new[] { MongoQueryProvider.Native })
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, mb =>
         {
-            using var db = CreateContext(collection, mode, mb =>
-            {
-                VehicleModel(mb);
-                mb.Entity<Truck>().Navigation(t => t.Bed).IsRequired();
-            });
+            VehicleModel(mb);
+            mb.Entity<Truck>().Navigation(t => t.Bed).IsRequired();
+        });
 
-            // The truck without its Bed fails; the cars, which have no Bed to be required, do not.
-            Assert.Throws<InvalidOperationException>(() => db.Entities.AsNoTracking().OrderBy(v => v.Id).ToList());
-            Assert.Equal(
-                ["Car:1:mini:A1:3:90:UK:14/15", "Car:4:bare:-:5:-:-:"],
-                db.Entities.AsNoTracking().Where(v => v.Id == 1 || v.Id == 4).OrderBy(v => v.Id).AsEnumerable().Select(Describe).ToList());
-        }
+        // The truck without its Bed fails; the cars, which have no Bed to be required, do not.
+        Assert.Throws<InvalidOperationException>(() => db.Entities.AsNoTracking().OrderBy(v => v.Id).ToList());
+        Assert.Equal(
+            ["Car:1:mini:A1:3:90:UK:14/15", "Car:4:bare:-:5:-:-:"],
+            db.Entities.AsNoTracking().Where(v => v.Id == 1 || v.Id == 4).OrderBy(v => v.Id).AsEnumerable().Select(Describe).ToList());
     }
 
     // ---- derived types that own different navigations under one element name ----------------------------
@@ -462,7 +456,7 @@ public class NativeStreamingHierarchyTests(TemporaryDatabaseFixture database)
     public void Siblings_that_own_different_navigations_under_one_element_name_still_read_correctly()
     {
         var collection = database.NewCollection<Fruit>();
-        using (var seed = CreateContext(collection, MongoQueryProvider.Native, FruitModel))
+        using (var seed = CreateContext(collection, MongoQueryProvider.NativeOnly, FruitModel))
         {
             seed.Entities.AddRange(new Apple { Id = 1, Info = new Seed { Count = 5 } }, new Pear { Id = 2, Info = new Stone { Kind = "hard" } });
             seed.SaveChanges();
@@ -508,7 +502,7 @@ public class NativeStreamingHierarchyTests(TemporaryDatabaseFixture database)
     public void Siblings_that_store_a_shared_element_differently_still_read_correctly()
     {
         var collection = database.NewCollection<Shape>();
-        using (var seed = CreateContext(collection, MongoQueryProvider.Native, ShapeModel))
+        using (var seed = CreateContext(collection, MongoQueryProvider.NativeOnly, ShapeModel))
         {
             seed.Entities.AddRange(new Circle { Id = 1, Size = 2.5 }, new Label { Id = 2, Size = "big" });
             seed.SaveChanges();

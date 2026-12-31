@@ -388,14 +388,11 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
         var expected = seed.SelectMany(o => o.Items, (o, i) => new { X = i.Price * 2m })
             .OrderBy(r => r.X).ToList();
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(seed, mode,
-                nameof(Explicit_result_selector_form_computed_arithmetic_leaf_goes_native) + mode);
-            var result = db.Entities.SelectMany(o => o.Items, (o, i) => new { X = i.Price * 2m })
-                .AsEnumerable().OrderBy(r => r.X).ToList();
-            Assert.Equal(expected, result);
-        }
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+            nameof(Explicit_result_selector_form_computed_arithmetic_leaf_goes_native));
+        var result = db.Entities.SelectMany(o => o.Items, (o, i) => new { X = i.Price * 2m })
+            .AsEnumerable().OrderBy(r => r.X).ToList();
+        Assert.Equal(expected, result);
     }
 
     [Fact]
@@ -452,14 +449,11 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
         var expected = seed.SelectMany(o => o.Items, (o, i) => new { X = i.Occurred.Year + 1 })
             .OrderBy(r => r.X).ToList();
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(seed, mode,
-                nameof(Explicit_result_selector_form_computed_date_part_leaf_goes_native) + mode);
-            var result = db.Entities.SelectMany(o => o.Items, (o, i) => new { X = i.Occurred.Year + 1 })
-                .AsEnumerable().OrderBy(r => r.X).ToList();
-            Assert.Equal(expected, result);
-        }
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+            nameof(Explicit_result_selector_form_computed_date_part_leaf_goes_native));
+        var result = db.Entities.SelectMany(o => o.Items, (o, i) => new { X = i.Occurred.Year + 1 })
+            .AsEnumerable().OrderBy(r => r.X).ToList();
+        Assert.Equal(expected, result);
     }
 
     [Fact]
@@ -471,14 +465,11 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
         var expected = seed.SelectMany(o => o.Items, (o, i) => new { X = (i.Flag ? 1m : 2m) + 0m })
             .OrderBy(r => r.X).ToList();
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(seed, mode,
-                nameof(Explicit_result_selector_form_computed_conditional_leaf_goes_native) + mode);
-            var result = db.Entities.SelectMany(o => o.Items, (o, i) => new { X = (i.Flag ? 1m : 2m) + 0m })
-                .AsEnumerable().OrderBy(r => r.X).ToList();
-            Assert.Equal(expected, result);
-        }
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+            nameof(Explicit_result_selector_form_computed_conditional_leaf_goes_native));
+        var result = db.Entities.SelectMany(o => o.Items, (o, i) => new { X = (i.Flag ? 1m : 2m) + 0m })
+            .AsEnumerable().OrderBy(r => r.X).ToList();
+        Assert.Equal(expected, result);
     }
 
     [Fact]
@@ -880,13 +871,10 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     {
         // An unsupported filter operator (ToUpper over a computed receiver) declines, so the query throws.
         var seed = SeedOwners();
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(seed, mode,
-                nameof(Filtered_owned_computed_operator_hard_fails_in_every_mode) + mode);
-            Assert.ThrowsAny<Exception>(() =>
-                db.Entities.SelectMany(o => o.Items.Where(i => i.Name.Trim().ToUpper() == "WIDGET"), (o, i) => new { o.Name, i.Price }).ToList());
-        }
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+            nameof(Filtered_owned_computed_operator_hard_fails_in_every_mode));
+        Assert.ThrowsAny<Exception>(() =>
+            db.Entities.SelectMany(o => o.Items.Where(i => i.Name.Trim().ToUpper() == "WIDGET"), (o, i) => new { o.Name, i.Price }).ToList());
     }
 
     [Fact]
@@ -896,14 +884,11 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
         var expected = seed.SelectMany(o => o.Items.Where(i => i.Price > 6m), (o, i) => new { X = i.Price * 2m })
             .OrderBy(r => r.X).ToList();
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(seed, mode,
-                nameof(Filtered_owned_computed_arithmetic_leaf_goes_native) + mode);
-            var result = db.Entities.SelectMany(o => o.Items.Where(i => i.Price > 6m), (o, i) => new { X = i.Price * 2m })
-                .AsEnumerable().OrderBy(r => r.X).ToList();
-            Assert.Equal(expected, result);
-        }
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+            nameof(Filtered_owned_computed_arithmetic_leaf_goes_native));
+        var result = db.Entities.SelectMany(o => o.Items.Where(i => i.Price > 6m), (o, i) => new { X = i.Price * 2m })
+            .AsEnumerable().OrderBy(r => r.X).ToList();
+        Assert.Equal(expected, result);
     }
 
     [Fact]
@@ -918,13 +903,10 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
         Assert.Equal(5, expected.Count);
         Assert.All(expected, r => Assert.True(r.Total > 0m));
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(seed, mode, nameof(Cross_scope_computed_leaf_in_selectmany_goes_native) + mode);
-            var result = db.Entities.SelectMany(o => o.Items, (o, i) => new { Total = o.Rank * i.Price })
-                .AsEnumerable().OrderBy(r => r.Total).ToList();
-            Assert.Equal(expected, result);
-        }
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(Cross_scope_computed_leaf_in_selectmany_goes_native));
+        var result = db.Entities.SelectMany(o => o.Items, (o, i) => new { Total = o.Rank * i.Price })
+            .AsEnumerable().OrderBy(r => r.Total).ToList();
+        Assert.Equal(expected, result);
     }
 
     [Fact]
@@ -982,13 +964,10 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
         var expected = seed.SelectMany(o => o.Items).Select(i => i.Price * 2m).OrderBy(x => x).ToList();
         Assert.Equal(5, expected.Count);
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(seed, mode, nameof(One_arg_selectmany_bare_computed_leaf_goes_native) + mode);
-            var result = db.Entities.SelectMany(o => o.Items).Select(i => i.Price * 2m)
-                .AsEnumerable().OrderBy(x => x).ToList();
-            Assert.Equal(expected, result);
-        }
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(One_arg_selectmany_bare_computed_leaf_goes_native));
+        var result = db.Entities.SelectMany(o => o.Items).Select(i => i.Price * 2m)
+            .AsEnumerable().OrderBy(x => x).ToList();
+        Assert.Equal(expected, result);
     }
 
     [Fact]
@@ -1100,17 +1079,14 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
             .Select(r => r.Price).OrderBy(p => p).ToList();
         Assert.Equal([5m, 9.99m], expected); // sanity: the fixture has the discriminating rows this test needs.
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateNestedSubFilterContext(seed, mode,
-                nameof(Filtered_owned_nested_subproperty_predicate_now_goes_native_via_EF424) + mode);
+        using var db = CreateNestedSubFilterContext(seed, MongoQueryProvider.NativeOnly,
+            nameof(Filtered_owned_nested_subproperty_predicate_now_goes_native_via_EF424));
 
-            var result = db.Entities
-                .SelectMany(o => o.Items.Where(i => i.Sub.City == "NYC"), (o, i) => new { i.Price })
-                .AsEnumerable().Select(r => r.Price).OrderBy(p => p).ToList();
+        var result = db.Entities
+            .SelectMany(o => o.Items.Where(i => i.Sub.City == "NYC"), (o, i) => new { i.Price })
+            .AsEnumerable().Select(r => r.Price).OrderBy(p => p).ToList();
 
-            Assert.Equal(expected, result);
-        }
+        Assert.Equal(expected, result);
     }
 
     private class RefOwner
@@ -1231,7 +1207,7 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
 
     private void SeedRefContext(string ownersCollection, string refsCollection, RefOwner[] owners, RefItem[] items)
     {
-        using var seedDb = new RefOwnerItemDbContext(database, ownersCollection, refsCollection, MongoQueryProvider.Native);
+        using var seedDb = new RefOwnerItemDbContext(database, ownersCollection, refsCollection, MongoQueryProvider.NativeOnly);
         seedDb.Owners.AddRange(owners);
         seedDb.Refs.AddRange(items);
         seedDb.SaveChanges();
@@ -1405,7 +1381,7 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
         NestOwner[] owners, NestMid[] mids, NestLeaf[] leaves)
     {
         using var seedDb = new NestDbContext(
-            database, ownersCollection, midsCollection, leavesCollection, grandLeavesCollection, MongoQueryProvider.Native);
+            database, ownersCollection, midsCollection, leavesCollection, grandLeavesCollection, MongoQueryProvider.NativeOnly);
         seedDb.Owners.AddRange(owners);
         seedDb.Mids.AddRange(mids);
         seedDb.Leaves.AddRange(leaves);
@@ -1439,48 +1415,42 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     public void Nested_reference_selectmany_projected_goes_native()
     {
         // Native + NativeOnly against an in-memory expectation.
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateNestContext(mode,
-                nameof(Nested_reference_selectmany_projected_goes_native) + mode, out var owners, out var mids, out var leaves);
+        using var db = CreateNestContext(MongoQueryProvider.NativeOnly,
+            nameof(Nested_reference_selectmany_projected_goes_native), out var owners, out var mids, out var leaves);
 
-            var result = (
-                from o in db.Owners
-                from m in o.Mids
-                from l in m.Leaves
-                select new { o.Name, m.Tag, l.Label })
-                .AsEnumerable().OrderBy(x => x.Name).ThenBy(x => x.Tag).ThenBy(x => x.Label).ToList();
+        var result = (
+            from o in db.Owners
+            from m in o.Mids
+            from l in m.Leaves
+            select new { o.Name, m.Tag, l.Label })
+            .AsEnumerable().OrderBy(x => x.Name).ThenBy(x => x.Tag).ThenBy(x => x.Label).ToList();
 
-            var expected = (
-                from o in owners
-                from m in mids.Where(m => m.OwnerId == o.Id)
-                from l in leaves.Where(l => l.MidId == m.Id)
-                select new { o.Name, m.Tag, l.Label })
-                .OrderBy(x => x.Name).ThenBy(x => x.Tag).ThenBy(x => x.Label).ToList();
+        var expected = (
+            from o in owners
+            from m in mids.Where(m => m.OwnerId == o.Id)
+            from l in leaves.Where(l => l.MidId == m.Id)
+            select new { o.Name, m.Tag, l.Label })
+            .OrderBy(x => x.Name).ThenBy(x => x.Tag).ThenBy(x => x.Label).ToList();
 
-            Assert.Equal(expected, result);
-            Assert.Equal(3, result.Count); // OwnerA/A1/Red, OwnerA/A1/Blue, OwnerA/A2/Green
-            Assert.DoesNotContain(result, x => x.Name == "OwnerB" || x.Name == "OwnerC");
-        }
+        Assert.Equal(expected, result);
+        Assert.Equal(3, result.Count); // OwnerA/A1/Red, OwnerA/A1/Blue, OwnerA/A2/Green
+        Assert.DoesNotContain(result, x => x.Name == "OwnerB" || x.Name == "OwnerC");
     }
 
     [Fact]
     public void Nested_reference_selectmany_bare_entity_goes_native()
     {
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateNestContext(mode,
-                nameof(Nested_reference_selectmany_bare_entity_goes_native) + mode, out _, out _, out var leaves);
+        using var db = CreateNestContext(MongoQueryProvider.NativeOnly,
+            nameof(Nested_reference_selectmany_bare_entity_goes_native), out _, out _, out var leaves);
 
-            var result = (from o in db.Owners from m in o.Mids from l in m.Leaves select l)
-                .AsEnumerable().OrderBy(x => x.Label).ToList();
+        var result = (from o in db.Owners from m in o.Mids from l in m.Leaves select l)
+            .AsEnumerable().OrderBy(x => x.Label).ToList();
 
-            var expected = leaves.OrderBy(x => x.Label).Select(x => x.Label).ToList();
+        var expected = leaves.OrderBy(x => x.Label).Select(x => x.Label).ToList();
 
-            Assert.Equal(3, result.Count);
-            Assert.Equal(expected, result.Select(x => x.Label).ToList());
-            Assert.Equal(leaves.OrderBy(x => x.Label).Select(x => x.Id).ToList(), result.Select(x => x.Id).ToList());
-        }
+        Assert.Equal(3, result.Count);
+        Assert.Equal(expected, result.Select(x => x.Label).ToList());
+        Assert.Equal(leaves.OrderBy(x => x.Label).Select(x => x.Id).ToList(), result.Select(x => x.Id).ToList());
     }
 
     [Fact]
@@ -1512,91 +1482,79 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
         var leaf2 = new NestLeaf { Id = ObjectId.GenerateNewId(), Label = "Leaf2", MidId = mid2.Id };
         var seed = (Owners: new[] { owner1, owner2 }, Mids: new[] { mid1, mid2 }, Leaves: new[] { leaf1, leaf2 });
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateNestContext(mode,
-                nameof(Nested_reference_selectmany_composes_with_parametrized_outer_predicate) + mode,
-                out _, out _, out _, seed);
-            var excludedName = owner2.Name;
+        using var db = CreateNestContext(MongoQueryProvider.NativeOnly,
+            nameof(Nested_reference_selectmany_composes_with_parametrized_outer_predicate),
+            out _, out _, out _, seed);
+        var excludedName = owner2.Name;
 
-            var result = (
-                from o in db.Owners
-                where o.Name != excludedName
-                from m in o.Mids
-                from l in m.Leaves
-                select new { o.Name, m.Tag, l.Label })
-                .AsEnumerable().OrderBy(x => x.Tag).ThenBy(x => x.Label).ToList();
+        var result = (
+            from o in db.Owners
+            where o.Name != excludedName
+            from m in o.Mids
+            from l in m.Leaves
+            select new { o.Name, m.Tag, l.Label })
+            .AsEnumerable().OrderBy(x => x.Tag).ThenBy(x => x.Label).ToList();
 
-            var expected = (
-                from o in seed.Owners
-                where o.Name != excludedName
-                from m in seed.Mids.Where(m => m.OwnerId == o.Id)
-                from l in seed.Leaves.Where(l => l.MidId == m.Id)
-                select new { o.Name, m.Tag, l.Label })
-                .OrderBy(x => x.Tag).ThenBy(x => x.Label).ToList();
+        var expected = (
+            from o in seed.Owners
+            where o.Name != excludedName
+            from m in seed.Mids.Where(m => m.OwnerId == o.Id)
+            from l in seed.Leaves.Where(l => l.MidId == m.Id)
+            select new { o.Name, m.Tag, l.Label })
+            .OrderBy(x => x.Tag).ThenBy(x => x.Label).ToList();
 
-            Assert.Equal(expected, result);
-            Assert.NotEmpty(result);
-            Assert.Single(result);
-            Assert.DoesNotContain(result, x => x.Name == excludedName);
-            Assert.Contains(result, x => x.Name == owner1.Name && x.Tag == mid1.Tag && x.Label == leaf1.Label);
-        }
+        Assert.Equal(expected, result);
+        Assert.NotEmpty(result);
+        Assert.Single(result);
+        Assert.DoesNotContain(result, x => x.Name == excludedName);
+        Assert.Contains(result, x => x.Name == owner1.Name && x.Tag == mid1.Tag && x.Label == leaf1.Label);
     }
 
     [Fact]
     public void Nested_reference_selectmany_whole_outer_owner_result_still_declines_cleanly_in_every_mode()
     {
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateNestContext(mode,
-                nameof(Nested_reference_selectmany_whole_outer_owner_result_still_declines_cleanly_in_every_mode) + mode,
-                out _, out _, out _);
+        using var db = CreateNestContext(MongoQueryProvider.NativeOnly,
+            nameof(Nested_reference_selectmany_whole_outer_owner_result_still_declines_cleanly_in_every_mode),
+            out _, out _, out _);
 
-            Assert.ThrowsAny<Exception>(() =>
-                (from o in db.Owners from m in o.Mids from l in m.Leaves select o).ToList());
-        }
+        Assert.ThrowsAny<Exception>(() =>
+            (from o in db.Owners from m in o.Mids from l in m.Leaves select o).ToList());
     }
 
     [Fact]
     public void Nested_reference_selectmany_whole_mid_result_goes_native()
     {
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateNestContext(mode,
-                nameof(Nested_reference_selectmany_whole_mid_result_goes_native) + mode,
-                out var owners, out var mids, out var leaves);
+        using var db = CreateNestContext(MongoQueryProvider.NativeOnly,
+            nameof(Nested_reference_selectmany_whole_mid_result_goes_native),
+            out var owners, out var mids, out var leaves);
 
-            var result = (from o in db.Owners from m in o.Mids from l in m.Leaves select m)
-                .AsEnumerable().Select(m => new { m.Id, m.OwnerId, m.Tag }).OrderBy(m => m.Tag).ToList();
+        var result = (from o in db.Owners from m in o.Mids from l in m.Leaves select m)
+            .AsEnumerable().Select(m => new { m.Id, m.OwnerId, m.Tag }).OrderBy(m => m.Tag).ToList();
 
-            var expected = (
-                from o in owners
-                from m in mids.Where(m => m.OwnerId == o.Id)
-                from l in leaves.Where(l => l.MidId == m.Id)
-                select new { m.Id, m.OwnerId, m.Tag })
-                .OrderBy(m => m.Tag).ToList();
+        var expected = (
+            from o in owners
+            from m in mids.Where(m => m.OwnerId == o.Id)
+            from l in leaves.Where(l => l.MidId == m.Id)
+            select new { m.Id, m.OwnerId, m.Tag })
+            .OrderBy(m => m.Tag).ToList();
 
-            Assert.Equal(expected, result);
-            Assert.Equal(3, result.Count);
-        }
+        Assert.Equal(expected, result);
+        Assert.Equal(3, result.Count);
     }
 
     [Fact]
     public void Nested_reference_selectmany_third_level_still_hard_fails_in_every_mode()
     {
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateNestContext(mode,
-                nameof(Nested_reference_selectmany_third_level_still_hard_fails_in_every_mode) + mode,
-                out _, out _, out _);
+        using var db = CreateNestContext(MongoQueryProvider.NativeOnly,
+            nameof(Nested_reference_selectmany_third_level_still_hard_fails_in_every_mode),
+            out _, out _, out _);
 
-            Assert.ThrowsAny<Exception>(() =>
-                (from o in db.Owners
-                 from m in o.Mids
-                 from l in m.Leaves
-                 from g in l.GrandLeaves
-                 select new { o.Name, m.Tag, l.Label, g.Detail }).ToList());
-        }
+        Assert.ThrowsAny<Exception>(() =>
+            (from o in db.Owners
+             from m in o.Mids
+             from l in m.Leaves
+             from g in l.GrandLeaves
+             select new { o.Name, m.Tag, l.Label, g.Detail }).ToList());
     }
 
     private class EagerParent
@@ -1689,7 +1647,7 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
         var detailsCollection = TemporaryDatabaseFixtureBase.CreateCollectionName(name + "Details") + suffix;
 
         using (var seedDb = new EagerRefDbContext(
-                   database, parentsCollection, childrenCollection, detailsCollection, MongoQueryProvider.Native))
+                   database, parentsCollection, childrenCollection, detailsCollection, MongoQueryProvider.NativeOnly))
         {
             var detail = new EagerDetail { Id = ObjectId.GenerateNewId(), Note = "Detail" };
             var parent = new EagerParent { Id = ObjectId.GenerateNewId(), Name = "Parent" };
@@ -1787,7 +1745,7 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
         var parentsCollection = TemporaryDatabaseFixtureBase.CreateCollectionName(name + "Parents") + suffix;
         var childrenCollection = TemporaryDatabaseFixtureBase.CreateCollectionName(name + "Children") + suffix;
 
-        using (var seedDb = new OwnedSubNavDbContext(database, parentsCollection, childrenCollection, MongoQueryProvider.Native))
+        using (var seedDb = new OwnedSubNavDbContext(database, parentsCollection, childrenCollection, MongoQueryProvider.NativeOnly))
         {
             var parent = new OwnedSubNavParent { Id = ObjectId.GenerateNewId(), Name = "Parent" };
             var child = new OwnedSubNavChild
@@ -2151,22 +2109,19 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     {
         // r.Tag == o.Name, correlated beyond the FK: $expr field comparison in the post-$unwind $match. Only Dave.Refs[0]
         // matches.
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateRefContext(mode,
-                nameof(Reference_form_correlated_beyond_fk_inner_goes_native) + mode, out var owners, out _);
+        using var db = CreateRefContext(MongoQueryProvider.NativeOnly,
+            nameof(Reference_form_correlated_beyond_fk_inner_goes_native), out var owners, out _);
 
-            var result = db.Owners
-                .SelectMany(o => o.Refs.Where(r => r.Tag == o.Name), (o, r) => new { o.Name, r.Tag })
-                .AsEnumerable().OrderBy(x => x.Name).ThenBy(x => x.Tag).ToList();
+        var result = db.Owners
+            .SelectMany(o => o.Refs.Where(r => r.Tag == o.Name), (o, r) => new { o.Name, r.Tag })
+            .AsEnumerable().OrderBy(x => x.Name).ThenBy(x => x.Tag).ToList();
 
-            var expected = owners
-                .SelectMany(o => o.Refs.Where(r => r.Tag == o.Name), (o, r) => new { o.Name, r.Tag })
-                .OrderBy(x => x.Name).ThenBy(x => x.Tag).ToList();
-            Assert.Equal(expected, result);
-            Assert.NotEmpty(result); // Dave/Dave matches
-            Assert.DoesNotContain(result, x => x.Name == "Alice" || x.Name == "Carol"); // theirs never match
-        }
+        var expected = owners
+            .SelectMany(o => o.Refs.Where(r => r.Tag == o.Name), (o, r) => new { o.Name, r.Tag })
+            .OrderBy(x => x.Name).ThenBy(x => x.Tag).ToList();
+        Assert.Equal(expected, result);
+        Assert.NotEmpty(result); // Dave/Dave matches
+        Assert.DoesNotContain(result, x => x.Name == "Alice" || x.Name == "Carol"); // theirs never match
     }
 
     [Fact]
@@ -2174,22 +2129,19 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     {
         // r.Name == o.Name with RefItem.Name shadowing RefOwner.Name: must compare item to owner, not item to itself.
         // Only Dave.Refs[1] matches.
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateRefContext(mode,
-                nameof(Reference_form_correlated_shadowed_member_name_resolves_by_scope) + mode, out var owners, out _);
+        using var db = CreateRefContext(MongoQueryProvider.NativeOnly,
+            nameof(Reference_form_correlated_shadowed_member_name_resolves_by_scope), out var owners, out _);
 
-            var result = db.Owners
-                .SelectMany(o => o.Refs.Where(r => r.Name == o.Name), (o, r) => new { OuterName = o.Name, InnerName = r.Name })
-                .AsEnumerable().OrderBy(x => x.OuterName).ThenBy(x => x.InnerName).ToList();
+        var result = db.Owners
+            .SelectMany(o => o.Refs.Where(r => r.Name == o.Name), (o, r) => new { OuterName = o.Name, InnerName = r.Name })
+            .AsEnumerable().OrderBy(x => x.OuterName).ThenBy(x => x.InnerName).ToList();
 
-            var expected = owners
-                .SelectMany(o => o.Refs.Where(r => r.Name == o.Name), (o, r) => new { OuterName = o.Name, InnerName = r.Name })
-                .OrderBy(x => x.OuterName).ThenBy(x => x.InnerName).ToList();
-            Assert.Equal(expected, result);
-            Assert.NotEmpty(result);
-            Assert.All(result, r => Assert.Equal("Dave", r.OuterName));
-        }
+        var expected = owners
+            .SelectMany(o => o.Refs.Where(r => r.Name == o.Name), (o, r) => new { OuterName = o.Name, InnerName = r.Name })
+            .OrderBy(x => x.OuterName).ThenBy(x => x.InnerName).ToList();
+        Assert.Equal(expected, result);
+        Assert.NotEmpty(result);
+        Assert.All(result, r => Assert.Equal("Dave", r.OuterName));
     }
 
     [Fact]
@@ -2197,21 +2149,18 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     {
         // Inner-only conjunct ANDed with a correlated one in one .Where. Dave.Refs[0] (Tag="Dave") satisfies
         // both conjuncts; every other row fails at least one.
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateRefContext(mode,
-                nameof(Reference_form_correlated_mixed_conjunct_goes_native) + mode, out var owners, out _);
+        using var db = CreateRefContext(MongoQueryProvider.NativeOnly,
+            nameof(Reference_form_correlated_mixed_conjunct_goes_native), out var owners, out _);
 
-            var result = db.Owners
-                .SelectMany(o => o.Refs.Where(r => r.Tag != "Widget" && r.Tag == o.Name), (o, r) => new { o.Name, r.Tag })
-                .AsEnumerable().OrderBy(x => x.Name).ThenBy(x => x.Tag).ToList();
+        var result = db.Owners
+            .SelectMany(o => o.Refs.Where(r => r.Tag != "Widget" && r.Tag == o.Name), (o, r) => new { o.Name, r.Tag })
+            .AsEnumerable().OrderBy(x => x.Name).ThenBy(x => x.Tag).ToList();
 
-            var expected = owners
-                .SelectMany(o => o.Refs.Where(r => r.Tag != "Widget" && r.Tag == o.Name), (o, r) => new { o.Name, r.Tag })
-                .OrderBy(x => x.Name).ThenBy(x => x.Tag).ToList();
-            Assert.Equal(expected, result);
-            Assert.NotEmpty(result);
-        }
+        var expected = owners
+            .SelectMany(o => o.Refs.Where(r => r.Tag != "Widget" && r.Tag == o.Name), (o, r) => new { o.Name, r.Tag })
+            .OrderBy(x => x.Name).ThenBy(x => x.Tag).ToList();
+        Assert.Equal(expected, result);
+        Assert.NotEmpty(result);
     }
 
     [Fact]
@@ -2219,25 +2168,22 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     {
         // r.Score >= o.Threshold via $expr $gte. In: Alice/Gadget, Carol/Thing (8 >= 8), Dave/Refs[1]. Out:
         // Alice/Widget, Dave/Refs[0].
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateRefContext(mode,
-                nameof(Reference_form_correlated_numeric_comparison_goes_native) + mode, out var owners, out _);
+        using var db = CreateRefContext(MongoQueryProvider.NativeOnly,
+            nameof(Reference_form_correlated_numeric_comparison_goes_native), out var owners, out _);
 
-            var result = db.Owners
-                .SelectMany(o => o.Refs.Where(r => r.Score >= o.Threshold), (o, r) => new { o.Name, r.Tag })
-                .AsEnumerable().OrderBy(x => x.Name).ThenBy(x => x.Tag).ToList();
+        var result = db.Owners
+            .SelectMany(o => o.Refs.Where(r => r.Score >= o.Threshold), (o, r) => new { o.Name, r.Tag })
+            .AsEnumerable().OrderBy(x => x.Name).ThenBy(x => x.Tag).ToList();
 
-            var expected = owners
-                .SelectMany(o => o.Refs.Where(r => r.Score >= o.Threshold), (o, r) => new { o.Name, r.Tag })
-                .OrderBy(x => x.Name).ThenBy(x => x.Tag).ToList();
-            Assert.Equal(expected, result);
-            Assert.Contains(result, x => x.Tag == "Gadget");
-            Assert.Contains(result, x => x.Tag == "Thing");
-            Assert.Contains(result, x => x.Tag == "DaveItem2Tag");
-            Assert.DoesNotContain(result, x => x.Tag == "Widget");
-            Assert.DoesNotContain(result, x => x.Tag == "Dave");
-        }
+        var expected = owners
+            .SelectMany(o => o.Refs.Where(r => r.Score >= o.Threshold), (o, r) => new { o.Name, r.Tag })
+            .OrderBy(x => x.Name).ThenBy(x => x.Tag).ToList();
+        Assert.Equal(expected, result);
+        Assert.Contains(result, x => x.Tag == "Gadget");
+        Assert.Contains(result, x => x.Tag == "Thing");
+        Assert.Contains(result, x => x.Tag == "DaveItem2Tag");
+        Assert.DoesNotContain(result, x => x.Tag == "Widget");
+        Assert.DoesNotContain(result, x => x.Tag == "Dave");
     }
 
     [Fact]
@@ -2320,7 +2266,7 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     [Fact]
     public void Reference_form_correlated_emits_expr_match_after_unwind()
     {
-        using var db = CreateRefContextWithLogging(MongoQueryProvider.Native,
+        using var db = CreateRefContextWithLogging(MongoQueryProvider.NativeOnly,
             nameof(Reference_form_correlated_emits_expr_match_after_unwind), out _, out _, out var spyLogger);
 
         _ = db.Owners
@@ -2341,25 +2287,20 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     {
         // Unsupported filter operator (ToUpper over a computed receiver): the inner-scope translator rejects it, so hard-fail in every
         // mode.
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateRefContext(mode,
-                nameof(Reference_form_computed_filter_operator_hard_fails_in_every_mode) + mode, out _, out _);
+        using var db = CreateRefContext(MongoQueryProvider.NativeOnly,
+            nameof(Reference_form_computed_filter_operator_hard_fails_in_every_mode), out _, out _);
 
-            Assert.ThrowsAny<Exception>(() =>
-                db.Owners.SelectMany(o => o.Refs.Where(r => r.Tag.Trim().ToUpper() == "WIDGET"), (o, r) => new { o.Name, r.Tag }).ToList());
-        }
+        Assert.ThrowsAny<Exception>(() =>
+            db.Owners.SelectMany(o => o.Refs.Where(r => r.Tag.Trim().ToUpper() == "WIDGET"), (o, r) => new { o.Name, r.Tag }).ToList());
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Filtered_reference_collection_count_goes_native(MongoQueryProvider mode)
+    [Fact]
+    public void Filtered_reference_collection_count_goes_native()
     {
         // Not a SelectMany: a projected filtered Count (c.Refs.Count(pred)) over a referenced collection, now a `$size` of a
         // `$filter` over the `$lookup` array (design: 2026-10-08-native-referenced-collection-aggregates-design.md, slice 1).
         // It used to fail with InvalidOperationException in every mode.
-        using var db = CreateRefContext(mode, nameof(Filtered_reference_collection_count_goes_native) + mode,
+        using var db = CreateRefContext(MongoQueryProvider.NativeOnly, nameof(Filtered_reference_collection_count_goes_native),
             out var owners, out var items);
 
         var expected = owners.OrderBy(o => o.Name)
@@ -2429,13 +2370,10 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
         var expected = seed.SelectMany(o => o.Items, (o, i) => new { Sq = i.Price * i.Price })
             .OrderBy(r => r.Sq).ToList();
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(seed, mode, nameof(Two_field_single_scope_computed_leaf_goes_native) + mode);
-            var result = db.Entities.SelectMany(o => o.Items, (o, i) => new { Sq = i.Price * i.Price })
-                .AsEnumerable().OrderBy(r => r.Sq).ToList();
-            Assert.Equal(expected, result);
-        }
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(Two_field_single_scope_computed_leaf_goes_native));
+        var result = db.Entities.SelectMany(o => o.Items, (o, i) => new { Sq = i.Price * i.Price })
+            .AsEnumerable().OrderBy(r => r.Sq).ToList();
+        Assert.Equal(expected, result);
     }
 
     [Fact]
@@ -2445,36 +2383,30 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
         var expected = seed.SelectMany(o => o.Items, (o, i) => new { o.Name, Doubled = i.Price * 2m })
             .OrderBy(r => r.Name).ThenBy(r => r.Doubled).ToList();
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(seed, mode, nameof(Mixed_member_and_computed_leaf_projection_goes_native) + mode);
-            var result = db.Entities.SelectMany(o => o.Items, (o, i) => new { o.Name, Doubled = i.Price * 2m })
-                .AsEnumerable().OrderBy(r => r.Name).ThenBy(r => r.Doubled).ToList();
-            Assert.Equal(expected, result);
-        }
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(Mixed_member_and_computed_leaf_projection_goes_native));
+        var result = db.Entities.SelectMany(o => o.Items, (o, i) => new { o.Name, Doubled = i.Price * 2m })
+            .AsEnumerable().OrderBy(r => r.Name).ThenBy(r => r.Doubled).ToList();
+        Assert.Equal(expected, result);
     }
 
     [Fact]
     public void Nested_reference_single_scope_computed_leaf_goes_native()
     {
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateNestContext(mode,
-                nameof(Nested_reference_single_scope_computed_leaf_goes_native) + mode, out var owners, out var mids, out var leaves);
+        using var db = CreateNestContext(MongoQueryProvider.NativeOnly,
+            nameof(Nested_reference_single_scope_computed_leaf_goes_native), out var owners, out var mids, out var leaves);
 
-            var result = (from o in db.Owners from m in o.Mids from l in m.Leaves
-                          select new { o.Name, m.Tag, Doubled = l.Height * 2 })
-                .AsEnumerable().OrderBy(x => x.Name).ThenBy(x => x.Tag).ThenBy(x => x.Doubled).ToList();
+        var result = (from o in db.Owners from m in o.Mids from l in m.Leaves
+                      select new { o.Name, m.Tag, Doubled = l.Height * 2 })
+            .AsEnumerable().OrderBy(x => x.Name).ThenBy(x => x.Tag).ThenBy(x => x.Doubled).ToList();
 
-            var expected = (from o in owners
-                            from m in mids.Where(m => m.OwnerId == o.Id)
-                            from l in leaves.Where(l => l.MidId == m.Id)
-                            select new { o.Name, m.Tag, Doubled = l.Height * 2 })
-                .OrderBy(x => x.Name).ThenBy(x => x.Tag).ThenBy(x => x.Doubled).ToList();
+        var expected = (from o in owners
+                        from m in mids.Where(m => m.OwnerId == o.Id)
+                        from l in leaves.Where(l => l.MidId == m.Id)
+                        select new { o.Name, m.Tag, Doubled = l.Height * 2 })
+            .OrderBy(x => x.Name).ThenBy(x => x.Tag).ThenBy(x => x.Doubled).ToList();
 
-            Assert.Equal(expected, result);
-            Assert.Equal(3, result.Count);
-        }
+        Assert.Equal(expected, result);
+        Assert.Equal(3, result.Count);
     }
 
     // The cross-scope binder is scope-kind-agnostic: an inner operand gets the source's InnerScopePath, which for a
@@ -2484,22 +2416,19 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     {
         // Five distinct non-zero products, so a mis-scoped operand ("$Score" at root, "$_lookup_Refs.Threshold")
         // surfaces as zeros/nulls.
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateRefContext(mode,
-                nameof(Cross_scope_computed_leaf_goes_native_for_the_reference_form_too_EF422) + mode,
-                out var owners, out var items);
+        using var db = CreateRefContext(MongoQueryProvider.NativeOnly,
+            nameof(Cross_scope_computed_leaf_goes_native_for_the_reference_form_too_EF422),
+            out var owners, out var items);
 
-            var result = db.Owners.SelectMany(o => o.Refs, (o, r) => new { Combined = o.Threshold * r.Score })
-                .AsEnumerable().Select(x => x.Combined).OrderBy(x => x).ToList();
+        var result = db.Owners.SelectMany(o => o.Refs, (o, r) => new { Combined = o.Threshold * r.Score })
+            .AsEnumerable().Select(x => x.Combined).OrderBy(x => x).ToList();
 
-            var expected = owners
-                .SelectMany(o => items.Where(r => r.OwnerId == o.Id), (o, r) => o.Threshold * r.Score)
-                .OrderBy(x => x).ToList();
+        var expected = owners
+            .SelectMany(o => items.Where(r => r.OwnerId == o.Id), (o, r) => o.Threshold * r.Score)
+            .OrderBy(x => x).ToList();
 
-            Assert.Equal([50, 64, 200, 5000, 15000], expected); // sanity: the fixture products are discriminating.
-            Assert.Equal(expected, result);
-        }
+        Assert.Equal([50, 64, 200, 5000, 15000], expected); // sanity: the fixture products are discriminating.
+        Assert.Equal(expected, result);
     }
 
     // Integral division renders as $toLong of $divide. Widget's 5/2 discriminates: raw $divide gives 2.5, which
@@ -2507,16 +2436,13 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     [Fact]
     public void Integer_division_computed_leaf_goes_native_and_truncates_EF434()
     {
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateRefContext(mode,
-                nameof(Integer_division_computed_leaf_goes_native_and_truncates_EF434) + mode, out _, out _);
+        using var db = CreateRefContext(MongoQueryProvider.NativeOnly,
+            nameof(Integer_division_computed_leaf_goes_native_and_truncates_EF434), out _, out _);
 
-            var halves = db.Owners.SelectMany(o => o.Refs, (o, r) => new { Half = r.Score / 2 })
-                .AsEnumerable().Select(x => x.Half).OrderBy(x => x).ToList();
+        var halves = db.Owners.SelectMany(o => o.Refs, (o, r) => new { Half = r.Score / 2 })
+            .AsEnumerable().Select(x => x.Half).OrderBy(x => x).ToList();
 
-            Assert.Equal([2, 4, 10, 25, 75], halves);
-        }
+        Assert.Equal([2, 4, 10, 25, 75], halves);
     }
 
     [Fact]
@@ -2529,16 +2455,13 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
 
         void Check(string name, Func<IQueryable<NameAndTag>, IQueryable<NameAndTag>> compose)
         {
-            foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-            {
-                using var db = CreateRefContext(mode, "RefOperators" + name + mode, out var owners, out var items);
-                var expected = compose(owners.AsQueryable().SelectMany(
-                    o => items.Where(r => r.OwnerId == o.Id), (o, r) => new NameAndTag { Name = o.Name, Tag = r.Tag }));
-                var query = db.Owners.SelectMany(o => o.Refs, (o, r) => new NameAndTag { Name = o.Name, Tag = r.Tag });
+            using var db = CreateRefContext(MongoQueryProvider.NativeOnly, "RefOperators" + name, out var owners, out var items);
+            var expected = compose(owners.AsQueryable().SelectMany(
+                o => items.Where(r => r.OwnerId == o.Id), (o, r) => new NameAndTag { Name = o.Name, Tag = r.Tag }));
+            var query = db.Owners.SelectMany(o => o.Refs, (o, r) => new NameAndTag { Name = o.Name, Tag = r.Tag });
 
-                Assert.Equal(expected.Select(Row).Order(), compose(query).AsEnumerable().Select(Row).Order());
-                Assert.Equal(expected.Count(), compose(query).Count());
-            }
+            Assert.Equal(expected.Select(Row).Order(), compose(query).AsEnumerable().Select(Row).Order());
+            Assert.Equal(expected.Count(), compose(query).Count());
         }
 
         static string Row(NameAndTag x) => $"{x.Name}|{x.Tag}";
@@ -2554,13 +2477,10 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     public void Reference_form_followed_by_GroupBy_hard_fails_in_every_mode()
     {
         // GroupBy after SelectMany throws for both owned and reference forms.
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateRefContext(mode, nameof(Reference_form_followed_by_GroupBy_hard_fails_in_every_mode) + mode, out _, out _);
+        using var db = CreateRefContext(MongoQueryProvider.NativeOnly, nameof(Reference_form_followed_by_GroupBy_hard_fails_in_every_mode), out _, out _);
 
-            Assert.ThrowsAny<Exception>(() =>
-                db.Owners.SelectMany(o => o.Refs, (o, r) => new { o.Name, r.Tag }).GroupBy(x => x.Name).ToList());
-        }
+        Assert.ThrowsAny<Exception>(() =>
+            db.Owners.SelectMany(o => o.Refs, (o, r) => new { o.Name, r.Tag }).GroupBy(x => x.Name).ToList());
     }
 
     [Fact]
@@ -2569,13 +2489,10 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
         // The second SelectMany's collection selector (`new[] { x.Tag }`) matches no NativeSelectManyBinder entry
         // point, so TranslateSelectMany returns null without MarkNotNativelyRepresentable(): EF's translation
         // failure fires at translation time, identically in all modes.
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateRefContext(mode, nameof(Reference_form_followed_by_another_SelectMany_hard_fails_in_every_mode) + mode, out _, out _);
+        using var db = CreateRefContext(MongoQueryProvider.NativeOnly, nameof(Reference_form_followed_by_another_SelectMany_hard_fails_in_every_mode), out _, out _);
 
-            Assert.Throws<InvalidOperationException>(() =>
-                db.Owners.SelectMany(o => o.Refs, (o, r) => new { o.Name, r.Tag }).SelectMany(x => new[] { x.Tag }).ToList());
-        }
+        Assert.Throws<InvalidOperationException>(() =>
+            db.Owners.SelectMany(o => o.Refs, (o, r) => new { o.Name, r.Tag }).SelectMany(x => new[] { x.Tag }).ToList());
     }
 
     private static string ClientKey(RefOwner owner) => owner.Name;
@@ -2588,30 +2505,24 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
         // The client-method OrderBy makes the source non-native. TranslateSelectMany declines up front, so the result is
         // EF's standard translation failure
         // rather than a bare "Operation is not valid due to the current state of the object" from the shaper compile.
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateRefContext(
-                mode, nameof(Reference_SelectMany_after_client_OrderBy_fails_translation_in_every_mode) + mode, out _, out _);
+        using var db = CreateRefContext(
+            MongoQueryProvider.NativeOnly, nameof(Reference_SelectMany_after_client_OrderBy_fails_translation_in_every_mode), out _, out _);
 
-            var ex = Assert.Throws<InvalidOperationException>(() =>
-                db.Owners.OrderBy(o => ClientKey(o)).SelectMany(o => o.Refs).Distinct().Select(r => r.Tag).ToList());
-            Assert.Contains("could not be translated", ex.Message);
-        }
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            db.Owners.OrderBy(o => ClientKey(o)).SelectMany(o => o.Refs).Distinct().Select(r => r.Tag).ToList());
+        Assert.Contains("could not be translated", ex.Message);
     }
 
     [Fact]
     public void Reference_form_after_client_Where_fails_translation_in_every_mode()
     {
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateRefContext(
-                mode, nameof(Reference_form_after_client_Where_fails_translation_in_every_mode) + mode, out _, out _);
+        using var db = CreateRefContext(
+            MongoQueryProvider.NativeOnly, nameof(Reference_form_after_client_Where_fails_translation_in_every_mode), out _, out _);
 
-            var ex = Assert.Throws<InvalidOperationException>(() =>
-                db.Owners.Where(o => ClientPredicate(o))
-                    .SelectMany(o => o.Refs, (o, r) => new { o.Name, r.Tag }).ToList());
-            Assert.Contains("could not be translated", ex.Message);
-        }
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            db.Owners.Where(o => ClientPredicate(o))
+                .SelectMany(o => o.Refs, (o, r) => new { o.Name, r.Tag }).ToList());
+        Assert.Contains("could not be translated", ex.Message);
     }
 
     [Fact]
@@ -2650,19 +2561,16 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
             .OrderBy(r => r.Name).ThenBy(r => r.Price)
             .ToList();
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(seed, mode,
-                nameof(Explicit_result_selector_form_followed_by_Where_goes_native) + mode);
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+            nameof(Explicit_result_selector_form_followed_by_Where_goes_native));
 
-            var result = db.Entities
-                .SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price })
-                .Where(r => r.Price > 10)
-                .AsEnumerable()
-                .OrderBy(r => r.Name).ThenBy(r => r.Price)
-                .ToList();
-            Assert.Equal(expected, result);
-        }
+        var result = db.Entities
+            .SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price })
+            .Where(r => r.Price > 10)
+            .AsEnumerable()
+            .OrderBy(r => r.Name).ThenBy(r => r.Price)
+            .ToList();
+        Assert.Equal(expected, result);
     }
 
     [Fact]
@@ -2671,13 +2579,10 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
         // Tracking bare `SelectMany(o => o.Items)`: routes native, but EF Core's own "owned entity without its owner"
         // guard fires at materializer injection, so all modes throw the same
         // InvalidOperationException. The tracking contract is EF Core's, not the provider's.
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(SeedOwners(), mode,
-                nameof(Bare_SelectMany_tracking_query_throws_InvalidOperationException_in_every_mode) + mode);
+        using var db = CreateContext(SeedOwners(), MongoQueryProvider.NativeOnly,
+            nameof(Bare_SelectMany_tracking_query_throws_InvalidOperationException_in_every_mode));
 
-            Assert.Throws<InvalidOperationException>(() => db.Entities.SelectMany(o => o.Items).ToList());
-        }
+        Assert.Throws<InvalidOperationException>(() => db.Entities.SelectMany(o => o.Items).ToList());
     }
 
     [Fact]
@@ -2774,12 +2679,9 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     {
         var seed = SeedOwners();
         var expected = seed.SelectMany(o => o.Items.Select(i => new { o.Name, i.Price })).Skip(1).ToList();
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(seed, mode, nameof(Skip_after_SelectMany_goes_native) + mode);
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(Skip_after_SelectMany_goes_native));
 
-            Assert.Equal(expected, db.Entities.SelectMany(o => o.Items.Select(i => new { o.Name, i.Price })).Skip(1).ToList());
-        }
+        Assert.Equal(expected, db.Entities.SelectMany(o => o.Items.Select(i => new { o.Name, i.Price })).Skip(1).ToList());
     }
 
     [Fact]
@@ -2787,12 +2689,9 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     {
         var seed = SeedOwners();
         var expected = seed.SelectMany(o => o.Items.Select(i => new { o.Name, i.Price })).Take(1).ToList();
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(seed, mode, nameof(Take_after_SelectMany_goes_native) + mode);
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(Take_after_SelectMany_goes_native));
 
-            Assert.Equal(expected, db.Entities.SelectMany(o => o.Items.Select(i => new { o.Name, i.Price })).Take(1).ToList());
-        }
+        Assert.Equal(expected, db.Entities.SelectMany(o => o.Items.Select(i => new { o.Name, i.Price })).Take(1).ToList());
     }
 
     [Fact]
@@ -2801,13 +2700,10 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
         var seed = SeedOwners();
         var expectedCount = seed.SelectMany(o => o.Items.Select(i => new { o.Name, i.Price })).Count();
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(seed, mode, nameof(Count_after_SelectMany_goes_native) + mode);
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(Count_after_SelectMany_goes_native));
 
-            var count = db.Entities.SelectMany(o => o.Items.Select(i => new { o.Name, i.Price })).Count();
-            Assert.Equal(expectedCount, count);
-        }
+        var count = db.Entities.SelectMany(o => o.Items.Select(i => new { o.Name, i.Price })).Count();
+        Assert.Equal(expectedCount, count);
     }
 
     [Fact]
@@ -2815,33 +2711,27 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     {
         // TranslateGroupBy reads HasTerminalOperator directly (before setting IsGroupBy) and marks the query
         // non-native.
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(SeedOwners(), mode, nameof(GroupBy_after_SelectMany_hard_fails_in_every_mode) + mode);
+        using var db = CreateContext(SeedOwners(), MongoQueryProvider.NativeOnly, nameof(GroupBy_after_SelectMany_hard_fails_in_every_mode));
 
-            Assert.ThrowsAny<Exception>(() =>
-                db.Entities
-                    .SelectMany(o => o.Items.Select(i => new { o.Name, i.Price }))
-                    .GroupBy(r => r.Name)
-                    .ToList());
-        }
+        Assert.ThrowsAny<Exception>(() =>
+            db.Entities
+                .SelectMany(o => o.Items.Select(i => new { o.Name, i.Price }))
+                .GroupBy(r => r.Name)
+                .ToList());
     }
 
     [Fact]
     public void Another_SelectMany_after_SelectMany_hard_fails_in_every_mode()
     {
         // `new[] { r.Name }` isn't a nested Queryable.Select, so NativeSelectManyBinder.TryBind rejects it: hard fail.
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(SeedOwners(), mode,
-                nameof(Another_SelectMany_after_SelectMany_hard_fails_in_every_mode) + mode);
+        using var db = CreateContext(SeedOwners(), MongoQueryProvider.NativeOnly,
+            nameof(Another_SelectMany_after_SelectMany_hard_fails_in_every_mode));
 
-            Assert.Throws<InvalidOperationException>(() =>
-                db.Entities
-                    .SelectMany(o => o.Items.Select(i => new { o.Name, i.Price }))
-                    .SelectMany(r => new[] { r.Name })
-                    .ToList());
-        }
+        Assert.Throws<InvalidOperationException>(() =>
+            db.Entities
+                .SelectMany(o => o.Items.Select(i => new { o.Name, i.Price }))
+                .SelectMany(r => new[] { r.Name })
+                .ToList());
     }
 
     [Fact]
@@ -2921,15 +2811,12 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
         // Whole-outer form (`select o`): IsWholeInnerEntitySelector requires Member.Name == "Inner", so this declines
         // with NotSupportedException at translation time in every mode, regardless of tracking. $replaceRoot re-rooting
         // only targets the inner element, so there's no native form for this.
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            var seed = SeedOwners();
+        var seed = SeedOwners();
 
-            using var querySyntaxDb = CreateContext(seed, mode,
-                nameof(Whole_outer_entity_form_still_declines_cleanly_in_every_mode) + mode + "QuerySyntax");
-            Assert.Throws<NotSupportedException>(() =>
-                (from o in querySyntaxDb.Entities.AsNoTracking() from i in o.Items select o).ToList());
-        }
+        using var querySyntaxDb = CreateContext(seed, MongoQueryProvider.NativeOnly,
+            nameof(Whole_outer_entity_form_still_declines_cleanly_in_every_mode) + "QuerySyntax");
+        Assert.Throws<NotSupportedException>(() =>
+            (from o in querySyntaxDb.Entities.AsNoTracking() from i in o.Items select o).ToList());
     }
 
     [Fact]
@@ -2939,20 +2826,17 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
         // trailing `ti => ti.Outer` Select (verified on EF8/EF9/EF10), so it reaches the same whole-outer guard and
         // declines cleanly (EF-354). Reference counterpart:
         // Reference_form_whole_outer_result_still_declines_cleanly_in_every_mode.
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            var seed = SeedOwners();
+        var seed = SeedOwners();
 
-            using var db = CreateContext(seed, mode,
-                nameof(Whole_outer_entity_explicit_method_call_form_declines_cleanly_in_every_mode) + mode);
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+            nameof(Whole_outer_entity_explicit_method_call_form_declines_cleanly_in_every_mode));
 
-            var ex = Assert.Throws<NotSupportedException>(() =>
-                db.Entities.AsNoTracking().SelectMany(o => o.Items, (o, i) => o).ToList());
-            Assert.Contains("Projecting a whole entity other than an owned or reference collection element", ex.Message);
+        var ex = Assert.Throws<NotSupportedException>(() =>
+            db.Entities.AsNoTracking().SelectMany(o => o.Items, (o, i) => o).ToList());
+        Assert.Contains("Projecting a whole entity other than an owned or reference collection element", ex.Message);
 
-            // Tracking too: the guard fires at translation time.
-            Assert.Throws<NotSupportedException>(() => db.Entities.SelectMany(o => o.Items, (o, i) => o).ToList());
-        }
+        // Tracking too: the guard fires at translation time.
+        Assert.Throws<NotSupportedException>(() => db.Entities.SelectMany(o => o.Items, (o, i) => o).ToList());
     }
 
     private class SentinelOwner
@@ -3365,17 +3249,14 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
             .OrderBy(r => r.Price)
             .ToList();
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(seed, mode,
-                nameof(Explicit_result_selector_form_followed_by_OrderBy_goes_native) + mode);
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+            nameof(Explicit_result_selector_form_followed_by_OrderBy_goes_native));
 
-            var result = db.Entities
-                .SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price })
-                .OrderBy(r => r.Price)
-                .ToList();
-            Assert.Equal(expected, result);
-        }
+        var result = db.Entities
+            .SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price })
+            .OrderBy(r => r.Price)
+            .ToList();
+        Assert.Equal(expected, result);
     }
 
     [Fact]
@@ -3388,17 +3269,14 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
             .Skip(1)
             .ToList();
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(seed, mode,
-                nameof(Explicit_result_selector_form_followed_by_Skip_goes_native) + mode);
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+            nameof(Explicit_result_selector_form_followed_by_Skip_goes_native));
 
-            var result = db.Entities
-                .SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price })
-                .Skip(1)
-                .ToList();
-            Assert.Equal(expected, result);
-        }
+        var result = db.Entities
+            .SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price })
+            .Skip(1)
+            .ToList();
+        Assert.Equal(expected, result);
     }
 
     [Fact]
@@ -3411,17 +3289,14 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
             .Take(1)
             .ToList();
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(seed, mode,
-                nameof(Explicit_result_selector_form_followed_by_Take_goes_native) + mode);
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+            nameof(Explicit_result_selector_form_followed_by_Take_goes_native));
 
-            var result = db.Entities
-                .SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price })
-                .Take(1)
-                .ToList();
-            Assert.Equal(expected, result);
-        }
+        var result = db.Entities
+            .SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price })
+            .Take(1)
+            .ToList();
+        Assert.Equal(expected, result);
     }
 
     [Fact]
@@ -3431,14 +3306,11 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
         var seed = SeedOwners();
         var expectedCount = seed.SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price }).Count();
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(seed, mode,
-                nameof(Explicit_result_selector_form_followed_by_Count_goes_native) + mode);
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+            nameof(Explicit_result_selector_form_followed_by_Count_goes_native));
 
-            var count = db.Entities.SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price }).Count();
-            Assert.Equal(expectedCount, count);
-        }
+        var count = db.Entities.SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price }).Count();
+        Assert.Equal(expectedCount, count);
     }
 
     [Fact]
@@ -3454,19 +3326,16 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
             .ToList();
         Assert.Equal(new[] { "Alice", "Carol", "Match" }, expected.Select(r => r.Name).ToArray()); // Bob (0 items) contributes no rows
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(seed, mode,
-                nameof(Explicit_result_selector_form_followed_by_Distinct_goes_native) + mode);
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+            nameof(Explicit_result_selector_form_followed_by_Distinct_goes_native));
 
-            var result = db.Entities
-                .SelectMany(o => o.Items, (o, i) => new { o.Name })
-                .Distinct()
-                .AsEnumerable()
-                .OrderBy(r => r.Name)
-                .ToList();
-            Assert.Equal(expected, result);
-        }
+        var result = db.Entities
+            .SelectMany(o => o.Items, (o, i) => new { o.Name })
+            .Distinct()
+            .AsEnumerable()
+            .OrderBy(r => r.Name)
+            .ToList();
+        Assert.Equal(expected, result);
     }
 
     [Fact]
@@ -3474,17 +3343,14 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     {
         // Unlike Where/OrderBy/Skip/Take/Count, GroupBy over a by-index SelectMany projection throws, whichever form
         // produced it.
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(SeedOwners(), mode,
-                nameof(Explicit_result_selector_form_followed_by_GroupBy_hard_fails_in_every_mode) + mode);
+        using var db = CreateContext(SeedOwners(), MongoQueryProvider.NativeOnly,
+            nameof(Explicit_result_selector_form_followed_by_GroupBy_hard_fails_in_every_mode));
 
-            Assert.ThrowsAny<Exception>(() =>
-                db.Entities
-                    .SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price })
-                    .GroupBy(r => r.Name)
-                    .ToList());
-        }
+        Assert.ThrowsAny<Exception>(() =>
+            db.Entities
+                .SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price })
+                .GroupBy(r => r.Name)
+                .ToList());
     }
 
     [Fact]
@@ -3492,17 +3358,14 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     {
         // A second SelectMany over `new[] { r.Name }` hard-fails in every mode: NativeSelectManyBinder.TryBind
         // rejects it.
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(SeedOwners(), mode,
-                nameof(Explicit_result_selector_form_followed_by_another_SelectMany_hard_fails_in_every_mode) + mode);
+        using var db = CreateContext(SeedOwners(), MongoQueryProvider.NativeOnly,
+            nameof(Explicit_result_selector_form_followed_by_another_SelectMany_hard_fails_in_every_mode));
 
-            Assert.Throws<InvalidOperationException>(() =>
-                db.Entities
-                    .SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price })
-                    .SelectMany(r => new[] { r.Name })
-                    .ToList());
-        }
+        Assert.Throws<InvalidOperationException>(() =>
+            db.Entities
+                .SelectMany(o => o.Items, (o, i) => new { o.Name, i.Price })
+                .SelectMany(r => new[] { r.Name })
+                .ToList());
     }
 
     [Fact]
@@ -3539,18 +3402,15 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
         // guard throws the same InvalidOperationException in every mode.
         var seed = SeedOwners();
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var explicitDb = CreateContext(seed, mode,
-                nameof(Whole_inner_entity_form_tracking_query_throws_InvalidOperationException_in_every_mode) + mode + "Explicit");
-            Assert.Throws<InvalidOperationException>(() =>
-                explicitDb.Entities.SelectMany(o => o.Items, (o, i) => i).ToList());
+        using var explicitDb = CreateContext(seed, MongoQueryProvider.NativeOnly,
+            nameof(Whole_inner_entity_form_tracking_query_throws_InvalidOperationException_in_every_mode) + "Explicit");
+        Assert.Throws<InvalidOperationException>(() =>
+            explicitDb.Entities.SelectMany(o => o.Items, (o, i) => i).ToList());
 
-            using var querySyntaxDb = CreateContext(seed, mode,
-                nameof(Whole_inner_entity_form_tracking_query_throws_InvalidOperationException_in_every_mode) + mode + "QuerySyntax");
-            Assert.Throws<InvalidOperationException>(() =>
-                (from o in querySyntaxDb.Entities from i in o.Items select i).ToList());
-        }
+        using var querySyntaxDb = CreateContext(seed, MongoQueryProvider.NativeOnly,
+            nameof(Whole_inner_entity_form_tracking_query_throws_InvalidOperationException_in_every_mode) + "QuerySyntax");
+        Assert.Throws<InvalidOperationException>(() =>
+            (from o in querySyntaxDb.Entities from i in o.Items select i).ToList());
     }
 
     [Fact]
@@ -3583,12 +3443,9 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
         // A reference element eager-loading a cross-collection navigation (EagerChild.Detail): nav-expansion adds a join, so the
         // selector becomes a two-hop `Include(ti.Outer.Inner, ...)`. IsWholeElementRepresentable refuses the element, because nothing
         // would load the navigation.
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateEagerRefContext(mode,
-                nameof(Reference_form_bare_entity_with_cross_collection_autoinclude_declines_cleanly_in_every_mode) + mode);
-            Assert.Throws<NotSupportedException>(() => db.Parents.SelectMany(p => p.EagerChildren).ToList());
-        }
+        using var db = CreateEagerRefContext(MongoQueryProvider.NativeOnly,
+            nameof(Reference_form_bare_entity_with_cross_collection_autoinclude_declines_cleanly_in_every_mode));
+        Assert.Throws<NotSupportedException>(() => db.Parents.SelectMany(p => p.EagerChildren).ToList());
     }
 
     [Fact]
@@ -3597,36 +3454,27 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
         // An owned sub-navigation on the reference element is a single-hop IncludeExpression(ti.Inner, ownedNav),
         // which TryGetWholeEntityScope unwraps, so IsWholeElementRepresentable's eager-nav check declines it
         // with NotSupportedException at translation time, identically in every mode.
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateOwnedSubNavContext(mode,
-                nameof(Reference_form_bare_entity_with_owned_embedded_navigation_declines_cleanly_via_representability_guard) + mode);
-            Assert.Throws<NotSupportedException>(() => db.Parents.SelectMany(p => p.Children).ToList());
-        }
+        using var db = CreateOwnedSubNavContext(MongoQueryProvider.NativeOnly,
+            nameof(Reference_form_bare_entity_with_owned_embedded_navigation_declines_cleanly_via_representability_guard));
+        Assert.Throws<NotSupportedException>(() => db.Parents.SelectMany(p => p.Children).ToList());
     }
 
     [Fact]
     public void Reference_form_whole_outer_result_still_declines_cleanly_in_every_mode()
     {
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateRefContext(mode,
-                nameof(Reference_form_whole_outer_result_still_declines_cleanly_in_every_mode) + mode, out _, out _);
-            Assert.Throws<NotSupportedException>(() => db.Owners.SelectMany(o => o.Refs, (o, r) => o).ToList());
-        }
+        using var db = CreateRefContext(MongoQueryProvider.NativeOnly,
+            nameof(Reference_form_whole_outer_result_still_declines_cleanly_in_every_mode), out _, out _);
+        Assert.Throws<NotSupportedException>(() => db.Owners.SelectMany(o => o.Refs, (o, r) => o).ToList());
     }
 
     [Fact]
     public void Reference_form_bare_entity_followed_by_Where_goes_native()
     {
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateRefContext(mode,
-                nameof(Reference_form_bare_entity_followed_by_Where_goes_native) + mode, out var owners, out var items);
-            var expected = items.Where(r => r.Tag != "Widget" && owners.Any(o => o.Id == r.OwnerId)).Select(r => r.Id).Order();
+        using var db = CreateRefContext(MongoQueryProvider.NativeOnly,
+            nameof(Reference_form_bare_entity_followed_by_Where_goes_native), out var owners, out var items);
+        var expected = items.Where(r => r.Tag != "Widget" && owners.Any(o => o.Id == r.OwnerId)).Select(r => r.Id).Order();
 
-            Assert.Equal(expected, db.Owners.SelectMany(o => o.Refs).Where(r => r.Tag != "Widget").ToList().Select(r => r.Id).Order());
-        }
+        Assert.Equal(expected, db.Owners.SelectMany(o => o.Refs).Where(r => r.Tag != "Widget").ToList().Select(r => r.Id).Order());
     }
 
     private class NestedCollOwner

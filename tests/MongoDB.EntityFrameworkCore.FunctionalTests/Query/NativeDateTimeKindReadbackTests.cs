@@ -129,7 +129,7 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
     {
         var owners = "own" + Guid.NewGuid().ToString("N")[..8];
         var orders = "ord" + Guid.NewGuid().ToString("N")[..8];
-        using var db = new KindContext(database, owners, orders, MongoQueryProvider.Native);
+        using var db = new KindContext(database, owners, orders, MongoQueryProvider.NativeOnly);
         var a = new Owner { Id = ObjectId.GenerateNewId(), Name = "A", LocalDate = D1 };
         var b = new Owner { Id = ObjectId.GenerateNewId(), Name = "B", LocalDate = D2 };
         db.Owners.AddRange(a, b);
@@ -155,7 +155,7 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
 
     private List<string> Reference((string Owners, string Orders) seed, Func<IQueryable<Order>, IQueryable<Owner>, List<string>> query)
     {
-        using var db = new KindContext(database, seed.Owners, seed.Orders, MongoQueryProvider.Native);
+        using var db = new KindContext(database, seed.Owners, seed.Orders, MongoQueryProvider.NativeOnly);
         var owners = db.Owners.ToList();
         var orders = db.Orders.ToList();
         return Sorted(query(orders.AsQueryable(), owners.AsQueryable()));
@@ -196,7 +196,6 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
         var reference = Reference(seed, query);
         Assert.NotEmpty(reference);
         Assert.Equal(reference, Execute(seed, MongoQueryProvider.NativeOnly, query));
-        Assert.Equal(reference, Execute(seed, MongoQueryProvider.Native, query));
     }
 
     private void AssertDeclines(Func<IQueryable<Order>, IQueryable<Owner>, List<string>> query)
@@ -772,13 +771,11 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
     }
 
 #if !EF8
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Bulk_operations_refuse_a_date_part_over_a_local_kind_property(MongoQueryProvider mode)
+    [Fact]
+    public void Bulk_operations_refuse_a_date_part_over_a_local_kind_property()
     {
         var seed = Seed();
-        using var db = new KindContext(database, seed.Owners, seed.Orders, mode);
+        using var db = new KindContext(database, seed.Owners, seed.Orders, MongoQueryProvider.NativeOnly);
 
         Assert.ThrowsAny<InvalidOperationException>(() => db.Orders.Where(o => o.LocalDate.Hour == LocalHour).ExecuteDelete());
         Assert.ThrowsAny<InvalidOperationException>(() => db.Orders.Where(o => o.LocalDate.Hour == LocalHour).ExecuteUpdate(s => s.SetProperty(o => o.Country, "XX")));

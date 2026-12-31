@@ -258,41 +258,38 @@ public class NativeClientFilteredReferenceIncludeTests(TemporaryDatabaseFixture 
 
         foreach (var tracked in new[] { false, true })
         {
-            foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
+            using var db = Db(MongoQueryProvider.NativeOnly, suffix);
+            var articles = (tracked ? db.Articles.AsTracking() : db.Articles.AsNoTracking()).Include(a => a.Category).Include(a => a.Author);
+
+            var article = name switch
             {
-                using var db = Db(mode, suffix);
-                var articles = (tracked ? db.Articles.AsTracking() : db.Articles.AsNoTracking()).Include(a => a.Category).Include(a => a.Author);
+                "First" => articles.OrderByDescending(a => a.Id).First(),
+                "FirstOrDefault" => articles.OrderByDescending(a => a.Id).FirstOrDefault(),
+                "First with a predicate" => articles.OrderBy(a => a.Id).First(a => a.Id > 2),
+                "First of the page after a skip" => articles.OrderBy(a => a.Id).Skip(2).First(),
+                "FirstOrDefault of a page of dropped documents" => articles.OrderBy(a => a.Id).Skip(2).Take(3).FirstOrDefault(),
+                "Last" => articles.Where(a => a.Id < 6).OrderBy(a => a.Id).Last(),
+                "Last without a sort" => articles.Where(a => a.Id < 6).Last(),
+                "LastOrDefault of a page" => articles.OrderBy(a => a.Id).Take(4).LastOrDefault(),
+                "Single" => articles.Single(a => twoDroppedAndOneNot.Contains(a.Id)),
+                "SingleOrDefault" => articles.SingleOrDefault(a => twoDroppedAndOneNot.Contains(a.Id)),
+                "SingleOrDefault that matches dropped documents only" => articles.SingleOrDefault(a => a.Id > 2 && a.Id < 6),
+                "First after a filter on the reference" => articles.Where(a => a.Category.Name == "c1").OrderByDescending(a => a.AuthorId)
+                    .ThenBy(a => a.Id).First(),
+                // Articles 4, 6 and 1, in this order; the author of article 4 is missing.
+                "FirstOrDefault of a page after a filter on the reference" => articles.Where(a => a.Category.Name == "c1")
+                    .OrderByDescending(a => a.AuthorId).ThenBy(a => a.Id).Take(2).FirstOrDefault(),
+                "FirstOrDefault of a dropped document after a filter on the reference" => articles.Where(a => a.Category.Name == "c1")
+                    .OrderByDescending(a => a.AuthorId).ThenBy(a => a.Id).Take(1).FirstOrDefault(),
+                _ => throw new ArgumentOutOfRangeException(nameof(name))
+            };
 
-                var article = name switch
-                {
-                    "First" => articles.OrderByDescending(a => a.Id).First(),
-                    "FirstOrDefault" => articles.OrderByDescending(a => a.Id).FirstOrDefault(),
-                    "First with a predicate" => articles.OrderBy(a => a.Id).First(a => a.Id > 2),
-                    "First of the page after a skip" => articles.OrderBy(a => a.Id).Skip(2).First(),
-                    "FirstOrDefault of a page of dropped documents" => articles.OrderBy(a => a.Id).Skip(2).Take(3).FirstOrDefault(),
-                    "Last" => articles.Where(a => a.Id < 6).OrderBy(a => a.Id).Last(),
-                    "Last without a sort" => articles.Where(a => a.Id < 6).Last(),
-                    "LastOrDefault of a page" => articles.OrderBy(a => a.Id).Take(4).LastOrDefault(),
-                    "Single" => articles.Single(a => twoDroppedAndOneNot.Contains(a.Id)),
-                    "SingleOrDefault" => articles.SingleOrDefault(a => twoDroppedAndOneNot.Contains(a.Id)),
-                    "SingleOrDefault that matches dropped documents only" => articles.SingleOrDefault(a => a.Id > 2 && a.Id < 6),
-                    "First after a filter on the reference" => articles.Where(a => a.Category.Name == "c1").OrderByDescending(a => a.AuthorId)
-                        .ThenBy(a => a.Id).First(),
-                    // Articles 4, 6 and 1, in this order; the author of article 4 is missing.
-                    "FirstOrDefault of a page after a filter on the reference" => articles.Where(a => a.Category.Name == "c1")
-                        .OrderByDescending(a => a.AuthorId).ThenBy(a => a.Id).Take(2).FirstOrDefault(),
-                    "FirstOrDefault of a dropped document after a filter on the reference" => articles.Where(a => a.Category.Name == "c1")
-                        .OrderByDescending(a => a.AuthorId).ThenBy(a => a.Id).Take(1).FirstOrDefault(),
-                    _ => throw new ArgumentOutOfRangeException(nameof(name))
-                };
-
-                Assert.Equal(expected, article?.Id);
-                Assert.Equal(tracked && article != null ? 3 : 0, db.ChangeTracker.Entries().Count());
-                if (article != null)
-                {
-                    Assert.NotNull(article.Category);
-                    Assert.NotNull(article.Author);
-                }
+            Assert.Equal(expected, article?.Id);
+            Assert.Equal(tracked && article != null ? 3 : 0, db.ChangeTracker.Entries().Count());
+            if (article != null)
+            {
+                Assert.NotNull(article.Category);
+                Assert.NotNull(article.Author);
             }
         }
     }
@@ -310,29 +307,26 @@ public class NativeClientFilteredReferenceIncludeTests(TemporaryDatabaseFixture 
     public void A_reducer_looks_past_dropped_documents_of_a_page_on_both_sides_of_a_join(string name, int? expected)
     {
         var suffix = Seed();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
+        using var db = Db(MongoQueryProvider.NativeOnly, suffix);
+        var joined = db.Articles.AsNoTracking().OrderBy(a => a.Id).Take(6)
+            .Join(db.Set<Category>(), a => a.CategoryId, c => c.Id, (a, c) => a);
+
+        var article = name switch
         {
-            using var db = Db(mode, suffix);
-            var joined = db.Articles.AsNoTracking().OrderBy(a => a.Id).Take(6)
-                .Join(db.Set<Category>(), a => a.CategoryId, c => c.Id, (a, c) => a);
+            "First" => joined.OrderByDescending(a => a.Id).Skip(1).Take(2).Include(a => a.Author).First(),
+            "FirstOrDefault of a page of one dropped document"
+                => joined.OrderByDescending(a => a.Id).Skip(1).Take(1).Include(a => a.Author).FirstOrDefault(),
+            "Last" => joined.OrderBy(a => a.Id).Skip(1).Take(2).Include(a => a.Author).Last(),
+            "LastOrDefault of a page of one dropped document"
+                => joined.OrderBy(a => a.Id).Skip(2).Take(1).Include(a => a.Author).LastOrDefault(),
+            "Single" => joined.OrderBy(a => a.Id).Skip(1).Take(2).Include(a => a.Author).Single(),
+            _ => throw new ArgumentOutOfRangeException(nameof(name))
+        };
 
-            var article = name switch
-            {
-                "First" => joined.OrderByDescending(a => a.Id).Skip(1).Take(2).Include(a => a.Author).First(),
-                "FirstOrDefault of a page of one dropped document"
-                    => joined.OrderByDescending(a => a.Id).Skip(1).Take(1).Include(a => a.Author).FirstOrDefault(),
-                "Last" => joined.OrderBy(a => a.Id).Skip(1).Take(2).Include(a => a.Author).Last(),
-                "LastOrDefault of a page of one dropped document"
-                    => joined.OrderBy(a => a.Id).Skip(2).Take(1).Include(a => a.Author).LastOrDefault(),
-                "Single" => joined.OrderBy(a => a.Id).Skip(1).Take(2).Include(a => a.Author).Single(),
-                _ => throw new ArgumentOutOfRangeException(nameof(name))
-            };
-
-            Assert.Equal(expected, article?.Id);
-            if (article != null)
-            {
-                Assert.NotNull(article.Author);
-            }
+        Assert.Equal(expected, article?.Id);
+        if (article != null)
+        {
+            Assert.NotNull(article.Author);
         }
     }
 

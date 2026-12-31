@@ -55,12 +55,12 @@ public class NativeStringLengthTests(TemporaryDatabaseFixture database) : IClass
 
         Assert.Equal(3, "a\U0001F600".Length);
 
-        using var oracle = CreateContext(collection, MongoQueryProvider.Native);
+        using var oracle = CreateContext(collection, MongoQueryProvider.NativeOnly);
         Assert.Equal(
             ["ascii", "emoji"],
             oracle.Entities.AsNoTracking().ToList().Where(x => x.S.Length == 3).Select(x => x.Label).Order().ToList());
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly })
         {
             using var db = CreateContext(collection, mode);
 

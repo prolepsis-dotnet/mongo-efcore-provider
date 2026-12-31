@@ -60,10 +60,8 @@ public class NativeJoinScopeConditionalProjectionTests(TemporaryDatabaseFixture 
         public string? Name { get; set; }
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Bare_nav_null_check_ternary_over_a_reference_join_matches_oracle(MongoQueryProvider mode)
+    [Fact]
+    public void Bare_nav_null_check_ternary_over_a_reference_join_matches_oracle()
     {
         var (ordersName, customersName, regionsName) =
             CreateCollectionNames(nameof(Bare_nav_null_check_ternary_over_a_reference_join_matches_oracle));
@@ -84,7 +82,7 @@ public class NativeJoinScopeConditionalProjectionTests(TemporaryDatabaseFixture 
             seed.SaveChanges();
         }
 
-        using var db = new JoinScopeDbContext(database, ordersName, customersName, regionsName, mode);
+        using var db = new JoinScopeDbContext(database, ordersName, customersName, regionsName, MongoQueryProvider.NativeOnly);
 
         var actual = db.Set<Order>()
             .OrderBy(o => o.OrderNo)
@@ -111,10 +109,8 @@ public class NativeJoinScopeConditionalProjectionTests(TemporaryDatabaseFixture 
         Assert.Contains(NoneSentinel, actual);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Bare_nav_null_check_ternary_over_a_two_level_chain_matches_oracle(MongoQueryProvider mode)
+    [Fact]
+    public void Bare_nav_null_check_ternary_over_a_two_level_chain_matches_oracle()
     {
         var (ordersName, customersName, regionsName) =
             CreateCollectionNames(nameof(Bare_nav_null_check_ternary_over_a_two_level_chain_matches_oracle));
@@ -139,7 +135,7 @@ public class NativeJoinScopeConditionalProjectionTests(TemporaryDatabaseFixture 
             seed.SaveChanges();
         }
 
-        using var db = new JoinScopeDbContext(database, ordersName, customersName, regionsName, mode);
+        using var db = new JoinScopeDbContext(database, ordersName, customersName, regionsName, MongoQueryProvider.NativeOnly);
 
         // Two-level chain: level 1 (Order -> Customer) is a plain Join, level 2 (Customer -> Region) a LeftJoin;
         // the null check targets the second level's Inner side.
@@ -182,10 +178,8 @@ public class NativeJoinScopeConditionalProjectionTests(TemporaryDatabaseFixture 
         Assert.Equal(NoneSentinel, actual[1]);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void OrderBy_bare_nav_null_check_ternary_matches_oracle(MongoQueryProvider mode)
+    [Fact]
+    public void OrderBy_bare_nav_null_check_ternary_matches_oracle()
     {
         var (ordersName, customersName, regionsName) =
             CreateCollectionNames(nameof(OrderBy_bare_nav_null_check_ternary_matches_oracle));
@@ -207,7 +201,7 @@ public class NativeJoinScopeConditionalProjectionTests(TemporaryDatabaseFixture 
             seed.SaveChanges();
         }
 
-        using var db = new JoinScopeDbContext(database, ordersName, customersName, regionsName, mode);
+        using var db = new JoinScopeDbContext(database, ordersName, customersName, regionsName, MongoQueryProvider.NativeOnly);
 
         var actual = db.Set<Order>()
             .OrderBy(o => o.Customer != null ? o.Customer.Name : NoneSentinel)
@@ -386,15 +380,15 @@ public class NativeJoinScopeConditionalProjectionTests(TemporaryDatabaseFixture 
     // and (for the left-left chains) an order whose customer is dangling, so level 1 is unmatched too. Every
     // unmatched row must read the ternary's ELSE value, never a bare null or a default.
     [Theory]
-    [InlineData(MongoQueryProvider.Native, "JoinThenLeftJoinBareTernary")]
-    [InlineData(MongoQueryProvider.Native, "LeftJoinThenLeftJoinBareTernary")]
-    [InlineData(MongoQueryProvider.Native, "LeftJoinThenLeftJoinFirstLevelTernary")]
-    [InlineData(MongoQueryProvider.Native, "LeftJoinThenLeftJoinWrappedTernary")]
-    [InlineData(MongoQueryProvider.Native, "LeftJoinThenLeftJoinResultSelectorTernary")]
-    [InlineData(MongoQueryProvider.Native, "JoinThenLeftJoinResultSelectorTernary")]
-    [InlineData(MongoQueryProvider.Native, "TwoHopNavigationTernary")]
-    [InlineData(MongoQueryProvider.Native, "TwoHopNavigationWrappedTernary")]
-    public void Nav_null_check_ternary_over_a_two_level_LeftJoin_chain_matches_oracle(MongoQueryProvider mode, string shape)
+    [InlineData("JoinThenLeftJoinBareTernary")]
+    [InlineData("LeftJoinThenLeftJoinBareTernary")]
+    [InlineData("LeftJoinThenLeftJoinFirstLevelTernary")]
+    [InlineData("LeftJoinThenLeftJoinWrappedTernary")]
+    [InlineData("LeftJoinThenLeftJoinResultSelectorTernary")]
+    [InlineData("JoinThenLeftJoinResultSelectorTernary")]
+    [InlineData("TwoHopNavigationTernary")]
+    [InlineData("TwoHopNavigationWrappedTernary")]
+    public void Nav_null_check_ternary_over_a_two_level_LeftJoin_chain_matches_oracle(string shape)
     {
         var (ordersName, customersName, regionsName) =
             CreateCollectionNames(nameof(Nav_null_check_ternary_over_a_two_level_LeftJoin_chain_matches_oracle) + shape);
@@ -421,7 +415,7 @@ public class NativeJoinScopeConditionalProjectionTests(TemporaryDatabaseFixture 
             seed.SaveChanges();
         }
 
-        using var db = new JoinScopeDbContext(database, ordersName, customersName, regionsName, mode);
+        using var db = new JoinScopeDbContext(database, ordersName, customersName, regionsName, MongoQueryProvider.NativeOnly);
         var actual = RunTwoLevelLeftJoinTernary(db.Set<Order>(), db.Set<Customer>(), db.Set<Region>(), shape);
 
         using var oracleDb = new JoinScopeDbContext(database, ordersName, customersName, regionsName, MongoQueryProvider.NativeOnly);

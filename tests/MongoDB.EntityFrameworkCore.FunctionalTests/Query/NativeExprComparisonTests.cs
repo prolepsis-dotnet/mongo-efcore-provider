@@ -94,7 +94,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     public void Field_to_field_equality_under_Native_returns_matching_rows()
     {
         var (collection, logs) = SeedCustomers(nameof(Field_to_field_equality_under_Native_returns_matching_rows));
-        using var native = CreateContext(collection, logs, MongoQueryProvider.Native);
+        using var native = CreateContext(collection, logs, MongoQueryProvider.NativeOnly);
 
         var nativeNames = native.Entities.Where(c => c.Age == c.Score).Select(c => c.Name).OrderBy(n => n).ToList();
 
@@ -148,7 +148,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     public void Arithmetic_operands_under_Native_return_matching_rows()
     {
         var (collection, logs) = SeedCustomers(nameof(Arithmetic_operands_under_Native_return_matching_rows));
-        using var native = CreateContext(collection, logs, MongoQueryProvider.Native);
+        using var native = CreateContext(collection, logs, MongoQueryProvider.NativeOnly);
 
         var nativeAdd = native.Entities.Where(c => c.Age + c.Score > 5).Select(c => c.Name).OrderBy(n => n).ToList();
         Assert.Equal(["Alice", "Bob"], nativeAdd); // 9, 40, -5
@@ -255,7 +255,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     public void Divide_and_modulo_under_Native_handle_a_negative_dividend()
     {
         var (collection, logs) = SeedCustomers(nameof(Divide_and_modulo_under_Native_handle_a_negative_dividend));
-        using var native = CreateContext(collection, logs, MongoQueryProvider.Native);
+        using var native = CreateContext(collection, logs, MongoQueryProvider.NativeOnly);
 
         var nativeDiv = native.Entities.Select(c => new { c.Name, Div = (double)c.Age / c.Score }).OrderBy(r => r.Name).ToList();
         Assert.Equal([("Alice", 3.5), ("Bob", 1.0), ("Carol", -3.5)], nativeDiv.Select(r => (r.Name, r.Div)).ToArray());
@@ -287,7 +287,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     public void Cast_in_field_to_field_comparison_under_Native_returns_matching_rows()
     {
         var (collection, logs) = SeedCustomers(nameof(Cast_in_field_to_field_comparison_under_Native_returns_matching_rows));
-        using var native = CreateContext(collection, logs, MongoQueryProvider.Native);
+        using var native = CreateContext(collection, logs, MongoQueryProvider.NativeOnly);
 
         var nativeNames = native.Entities.Where(c => (double)c.Age > c.Score).Select(c => c.Name).OrderBy(n => n).ToList();
 
@@ -315,7 +315,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     public void Cast_in_arithmetic_operand_under_Native_returns_matching_rows()
     {
         var (collection, logs) = SeedCustomers(nameof(Cast_in_arithmetic_operand_under_Native_returns_matching_rows));
-        using var native = CreateContext(collection, logs, MongoQueryProvider.Native);
+        using var native = CreateContext(collection, logs, MongoQueryProvider.NativeOnly);
 
         var nativeNames = native.Entities.Where(c => (double)c.Age + c.Score > 5).Select(c => c.Name).OrderBy(n => n).ToList();
 

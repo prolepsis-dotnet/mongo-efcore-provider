@@ -39,11 +39,10 @@ public class Ef373InterleavedPagingTests(TemporaryDatabaseFixture database)
 {
     // Seed by Name is N1, N2, N3; Mid matches all, Other only N2/N3. Skip(1).Take(2) between the joins yields
     // {N2, N3}; paging after both joins would yield {N3}.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Paging_between_two_joins_pages_the_rows_the_first_join_produced(MongoQueryProvider mode)
+    [Fact]
+    public void Paging_between_two_joins_pages_the_rows_the_first_join_produced()
     {
-        using var db = Setup(mode);
+        using var db = Setup(MongoQueryProvider.NativeOnly);
 
         var result = db.Roots
             .Join(db.Mids, r => r.MidId, m => m._id, (r, m) => r)
@@ -60,7 +59,7 @@ public class Ef373InterleavedPagingTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Paging_between_two_joins_emits_the_second_lookup_above_the_paging()
     {
-        using var db = Setup(MongoQueryProvider.Native, out var spyLogger);
+        using var db = Setup(MongoQueryProvider.NativeOnly, out var spyLogger);
 
         var result = db.Roots
             .Join(db.Mids, r => r.MidId, m => m._id, (r, m) => r)
@@ -91,11 +90,10 @@ public class Ef373InterleavedPagingTests(TemporaryDatabaseFixture database)
 
     // Control: paging before all joins keeps one contiguous lookup group after the paging, so the fix isn't
     // over-broad.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Paging_below_all_joins_still_emits_both_lookups_above_the_paging(MongoQueryProvider mode)
+    [Fact]
+    public void Paging_below_all_joins_still_emits_both_lookups_above_the_paging()
     {
-        using var db = Setup(mode, out var spyLogger);
+        using var db = Setup(MongoQueryProvider.NativeOnly, out var spyLogger);
 
         var result = db.Roots
             .OrderBy(r => r.Name)
@@ -124,11 +122,10 @@ public class Ef373InterleavedPagingTests(TemporaryDatabaseFixture database)
     }
 
     // Lone interleaved Skip (no Take).
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Interleaved_Skip_without_Take_pages_the_rows_the_first_join_produced(MongoQueryProvider mode)
+    [Fact]
+    public void Interleaved_Skip_without_Take_pages_the_rows_the_first_join_produced()
     {
-        using var db = Setup(mode);
+        using var db = Setup(MongoQueryProvider.NativeOnly);
 
         var result = db.Roots
             .Join(db.Mids, r => r.MidId, m => m._id, (r, m) => r)
@@ -145,16 +142,16 @@ public class Ef373InterleavedPagingTests(TemporaryDatabaseFixture database)
     // is compared with LINQ-to-Objects over the same rows; paging deferred past both $lookup/$unwind blocks pages
     // the fully joined result (N1 dropped by the second join first), giving a silently wrong page.
     [Theory]
-    [InlineData(MongoQueryProvider.Native, "WrappedSkipTake")]
-    [InlineData(MongoQueryProvider.Native, "WrappedSkip")]
-    [InlineData(MongoQueryProvider.Native, "WrappedTake")]
-    [InlineData(MongoQueryProvider.Native, "WrappedBothScopes")]
-    [InlineData(MongoQueryProvider.Native, "ScalarLeaf")]
-    [InlineData(MongoQueryProvider.Native, "WrappedThenTrailingSelect")]
-    [InlineData(MongoQueryProvider.Native, "LeftFirstJoinSkipTake")]
-    public void Paging_between_two_transparent_identifier_joins_matches_oracle(MongoQueryProvider mode, string shape)
+    [InlineData("WrappedSkipTake")]
+    [InlineData("WrappedSkip")]
+    [InlineData("WrappedTake")]
+    [InlineData("WrappedBothScopes")]
+    [InlineData("ScalarLeaf")]
+    [InlineData("WrappedThenTrailingSelect")]
+    [InlineData("LeftFirstJoinSkipTake")]
+    public void Paging_between_two_transparent_identifier_joins_matches_oracle(string shape)
     {
-        using var db = Setup(mode);
+        using var db = Setup(MongoQueryProvider.NativeOnly);
 
         var actual = RunInterleavedTransparentIdentifierShape(db.Roots, db.Mids, db.Others, shape);
 
@@ -192,11 +189,10 @@ public class Ef373InterleavedPagingTests(TemporaryDatabaseFixture database)
     }
 
     // Aggregate terminal over an interleaved chain: TryBindAggregate confirms through the same gate.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Count_over_paging_between_two_transparent_identifier_joins_matches_oracle(MongoQueryProvider mode)
+    [Fact]
+    public void Count_over_paging_between_two_transparent_identifier_joins_matches_oracle()
     {
-        using var db = Setup(mode);
+        using var db = Setup(MongoQueryProvider.NativeOnly);
 
         var actual = db.Roots
             .Join(db.Mids, r => r.MidId, m => (ObjectId?)m._id, (r, m) => new { r, m })
@@ -268,7 +264,7 @@ public class Ef373InterleavedPagingTests(TemporaryDatabaseFixture database)
     // A sort between two joins whose second join is 1:N, so $unwind expands. Roots are inserted in reverse order
     // (an unsorted pipeline fails) and each fans out to 3 leaves (losing the join fails).
     [Theory]
-    [InlineData(MongoQueryProvider.Native)]
+    [InlineData(MongoQueryProvider.NativeOnly)]
     public void Sort_between_two_joins_orders_the_rows_a_one_to_many_second_join_expands(MongoQueryProvider mode)
     {
         using var db = SetupFanOut(mode, out var spyLogger);

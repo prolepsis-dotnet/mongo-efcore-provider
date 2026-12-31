@@ -264,7 +264,7 @@ public class NativeCollectionIncludeBesideOwnedTests(TemporaryDatabaseFixture da
         }
 
         var rows = Run(MongoQueryProvider.NativeOnly);
-        Assert.Equal(rows, Run(MongoQueryProvider.Native));
+        Assert.Equal(rows, Run(MongoQueryProvider.NativeOnly));
 
         if (!trackingOnly)
         {
@@ -351,12 +351,10 @@ public class NativeCollectionIncludeBesideOwnedTests(TemporaryDatabaseFixture da
         Assert.Equal([Ann + "|k11:b11[t111 t112]||-", "bob|-|-||k21:b21[t211]||-", Cat, Dan], withToys);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Filter_in_an_Include_of_an_entity_with_an_owned_navigation_is_applied_or_refused_not_ignored(MongoQueryProvider mode)
+    [Fact]
+    public void Filter_in_an_Include_of_an_entity_with_an_owned_navigation_is_applied_or_refused_not_ignored()
     {
-        using var db = new BesideDbContext(database, Seed("FilterRefused"), mode);
+        using var db = new BesideDbContext(database, Seed("FilterRefused"), MongoQueryProvider.NativeOnly);
         var query = db.Owners.Include(o => o.Kids.Where(k => k.Age > 6));
 
         var ages = query.ToList().SelectMany(o => o.Kids).Select(k => k.Age).ToList();
@@ -394,7 +392,7 @@ public class NativeCollectionIncludeBesideOwnedTests(TemporaryDatabaseFixture da
         Assert.Equal(expected.Split(','), Names(native));
         Assert.All(native, r => Assert.Equal(
             r.StartsWith("ann") ? Ann + "|k11:b11,k12:-||-" : r.StartsWith("bob") ? "bob|-|-||k21:b21||-" : "cat|-|-||k31:-||-", r));
-        Assert.Equal(native, Run(MongoQueryProvider.Native));
+        Assert.Equal(native, Run(MongoQueryProvider.NativeOnly));
     }
 
     [Fact]

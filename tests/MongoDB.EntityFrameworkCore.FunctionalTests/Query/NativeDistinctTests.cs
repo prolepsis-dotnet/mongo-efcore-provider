@@ -314,11 +314,8 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
         var query = RowEqualityQueries[name];
         var expected = Text(query(seed.AsQueryable()));
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            await using var db = CreateContext(seed, mode, nameof(Row_equality_after_an_operator_goes_native) + name + mode);
-            Assert.Equal(expected, Text(query(db.Entities)));
-        }
+        await using var db = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(Row_equality_after_an_operator_goes_native) + name);
+        Assert.Equal(expected, Text(query(db.Entities)));
     }
 
     // A final Select over the rows of a Distinct runs on the client, so it means what it means over objects.
@@ -380,11 +377,8 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
         var query = SelectAfterGroupByQueries[name];
         var expected = Text(query(seed.AsQueryable()));
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            await using var db = CreateContext(seed, mode, nameof(Final_Select_after_a_GroupBy_matches_objects) + name + mode);
-            Assert.Equal(expected, Text(query(db.Entities)));
-        }
+        await using var db = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(Final_Select_after_a_GroupBy_matches_objects) + name);
+        Assert.Equal(expected, Text(query(db.Entities)));
     }
 
     private static string Describe(string country)
@@ -403,11 +397,8 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
         var query = SelectAfterDistinctQueries[name];
         var expected = Text(query(seed.AsQueryable()));
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            await using var db = CreateContext(seed, mode, nameof(Final_Select_after_Distinct_matches_objects) + name + mode);
-            Assert.Equal(expected, Text(query(db.Entities)));
-        }
+        await using var db = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(Final_Select_after_Distinct_matches_objects) + name);
+        Assert.Equal(expected, Text(query(db.Entities)));
     }
 
     // The client's values are not in the database, so an operator that reads them is refused.
@@ -443,12 +434,10 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
         Assert.True(await db.Entities.Select(o => new { o.Country }).Distinct().ContainsAsync(new { Country = "UK" }));
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public async Task Row_Contains_that_cannot_run_natively_is_refused(MongoQueryProvider mode)
+    [Fact]
+    public async Task Row_Contains_that_cannot_run_natively_is_refused()
     {
-        await using var db = CreateContext(SeedOrders(), mode, nameof(Row_Contains_that_cannot_run_natively_is_refused) + mode);
+        await using var db = CreateContext(SeedOrders(), MongoQueryProvider.NativeOnly, nameof(Row_Contains_that_cannot_run_natively_is_refused));
 
         var exception = Assert.ThrowsAny<NotSupportedException>(
             () => db.Entities.Select(o => new { o.Country }).Distinct().OrderBy(x => x.Country).Take(9).Distinct().Contains(new { Country = "US" }));
@@ -888,7 +877,6 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
             q => new List<bool> { q.Select(o => o.Status).Distinct().Contains(OrderStatus.Shipped) });
 
         Assert.Equal([true], run(MongoQueryProvider.NativeOnly));
-        Assert.Equal([true], run(MongoQueryProvider.Native));
     }
 
     [Fact]
@@ -1243,7 +1231,6 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
 
         var intersectRun = ConvertedRunner(name + "I", q => new List<object> { intersect(q) }, configure);
         Assert.Throws<InvalidOperationException>(() => intersectRun(MongoQueryProvider.NativeOnly));
-        Assert.Throws<InvalidOperationException>(() => intersectRun(MongoQueryProvider.Native));
     }
 
     [Fact]
@@ -1580,43 +1567,35 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
         Assert.Equal(2, native);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Bare_scalar_Distinct_then_Max_goes_native(MongoQueryProvider mode)
+    [Fact]
+    public void Bare_scalar_Distinct_then_Max_goes_native()
     {
         // Sum/Min/Max/Average on a bare-scalar Distinct. Distinct years: {2020, 2021}.
-        using var db = CreateContext(SeedOrders(), mode, nameof(Bare_scalar_Distinct_then_Max_goes_native) + mode);
+        using var db = CreateContext(SeedOrders(), MongoQueryProvider.NativeOnly, nameof(Bare_scalar_Distinct_then_Max_goes_native));
 
         Assert.Equal(2021, db.Entities.Select(o => o.Year).Distinct().Max());
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Bare_scalar_Distinct_then_Min_goes_native(MongoQueryProvider mode)
+    [Fact]
+    public void Bare_scalar_Distinct_then_Min_goes_native()
     {
-        using var db = CreateContext(SeedOrders(), mode, nameof(Bare_scalar_Distinct_then_Min_goes_native) + mode);
+        using var db = CreateContext(SeedOrders(), MongoQueryProvider.NativeOnly, nameof(Bare_scalar_Distinct_then_Min_goes_native));
 
         Assert.Equal(2020, db.Entities.Select(o => o.Year).Distinct().Min());
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Bare_scalar_Distinct_then_Sum_goes_native(MongoQueryProvider mode)
+    [Fact]
+    public void Bare_scalar_Distinct_then_Sum_goes_native()
     {
-        using var db = CreateContext(SeedOrders(), mode, nameof(Bare_scalar_Distinct_then_Sum_goes_native) + mode);
+        using var db = CreateContext(SeedOrders(), MongoQueryProvider.NativeOnly, nameof(Bare_scalar_Distinct_then_Sum_goes_native));
 
         Assert.Equal(4041, db.Entities.Select(o => o.Year).Distinct().Sum());
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Bare_scalar_Distinct_then_Average_goes_native(MongoQueryProvider mode)
+    [Fact]
+    public void Bare_scalar_Distinct_then_Average_goes_native()
     {
-        using var db = CreateContext(SeedOrders(), mode, nameof(Bare_scalar_Distinct_then_Average_goes_native) + mode);
+        using var db = CreateContext(SeedOrders(), MongoQueryProvider.NativeOnly, nameof(Bare_scalar_Distinct_then_Average_goes_native));
 
         Assert.Equal(2020.5, db.Entities.Select(o => o.Year).Distinct().Average());
     }

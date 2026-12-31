@@ -165,11 +165,9 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
         var other = AnnAddress;
         var run = Eq(q => q.OrderBy(c => c.Name).Select(c => new { c.Name, Same = c.Home == other }).ToList().Select(x => x.Name + ":" + x.Same));
         Assert.Equal(["ann:True", "bob:False", "cid:False", "dee:False"], run(MongoQueryProvider.NativeOnly));
-        Assert.Equal(["ann:True", "bob:False", "cid:False", "dee:False"], run(MongoQueryProvider.Native));
         // Each operand reads its own element, though Home and Work share a CLR type.
         var sameRun = Eq(q => q.OrderBy(c => c.Name).Select(c => c.Home == c.Work).ToList().Select(x => x.ToString()));
         Assert.Equal(["True", "True", "False", "False"], sameRun(MongoQueryProvider.NativeOnly));
-        Assert.Equal(["True", "True", "False", "False"], sameRun(MongoQueryProvider.Native));
     }
 
     [Fact]
@@ -240,19 +238,16 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
         // One lambda, one context per mode: the second run hits the compiled-query cache, so a member value baked into the
         // plan would answer the first run's rows again. A null captured value takes the per-execution null branch.
         var collection = SeedEq(nameof(Captured_instance_is_read_per_execution));
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
+        using var db = Context(collection, MongoQueryProvider.NativeOnly, ConfigureEq);
+        EqAddress? other = null;
+        List<string> RunWith(object? value)
         {
-            using var db = Context(collection, mode, ConfigureEq);
-            EqAddress? other = null;
-            List<string> RunWith(object? value)
-            {
-                other = (EqAddress?)value;
-                return [.. Names(db.Entities.AsNoTracking().Where(c => c.Home == other))];
-            }
-
-            NativeModeAssert.TwiceWithDifferentValues(RunWith, AnnAddress, ["ann"], BobAddress, ["bob"]);
-            NativeModeAssert.TwiceWithDifferentValues(RunWith, null, [], AnnAddress, ["ann"]);
+            other = (EqAddress?)value;
+            return [.. Names(db.Entities.AsNoTracking().Where(c => c.Home == other))];
         }
+
+        NativeModeAssert.TwiceWithDifferentValues(RunWith, AnnAddress, ["ann"], BobAddress, ["bob"]);
+        NativeModeAssert.TwiceWithDifferentValues(RunWith, null, [], AnnAddress, ["ann"]);
     }
 
     // ── Leaf kinds: converters, BsonRepresentation, Guid, DateTime, decimal, enum ──────────────────────────────────
@@ -801,20 +796,17 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
     public void Captured_optional_instance_is_read_per_execution()
     {
         var collection = SeedOpt(nameof(Captured_optional_instance_is_read_per_execution));
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
+        using var db = Context(collection, MongoQueryProvider.NativeOnly, ConfigureOpt);
+        InnerBits? value = null;
+        List<string> RunWith(object? v)
         {
-            using var db = Context(collection, mode, ConfigureOpt);
-            InnerBits? value = null;
-            List<string> RunWith(object? v)
-            {
-                value = (InnerBits?)v;
-                return [.. Names(db.Entities.AsNoTracking().Where(c => c.Opt!.Inner == value))];
-            }
-
-            NativeModeAssert.TwiceWithDifferentValues(RunWith, new InnerBits(), ["g-lima"], null,
-                ["a-missing", "b-null", "c-empty", "e-rome", "f-oslo"]);
-            NativeModeAssert.TwiceWithDifferentValues(RunWith, new InnerBits { Text = "t", Num = 1 }, ["d-paris"], new InnerBits(), ["g-lima"]);
+            value = (InnerBits?)v;
+            return [.. Names(db.Entities.AsNoTracking().Where(c => c.Opt!.Inner == value))];
         }
+
+        NativeModeAssert.TwiceWithDifferentValues(RunWith, new InnerBits(), ["g-lima"], null,
+            ["a-missing", "b-null", "c-empty", "e-rome", "f-oslo"]);
+        NativeModeAssert.TwiceWithDifferentValues(RunWith, new InnerBits { Text = "t", Num = 1 }, ["d-paris"], new InnerBits(), ["g-lima"]);
     }
 
     [Fact]
@@ -822,7 +814,7 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
     {
         // The find filter `{ Opt: null }` matches null and missing alike.
         var deleteCollection = SeedOpt(nameof(ExecuteDelete_and_ExecuteUpdate_filtered_on_an_optional_null_check) + "d");
-        using (var db = Context(deleteCollection, MongoQueryProvider.Native, ConfigureOpt))
+        using (var db = Context(deleteCollection, MongoQueryProvider.NativeOnly, ConfigureOpt))
         {
             Assert.Equal(2, db.Entities.Where(c => c.Opt == null).ExecuteDelete());
         }
@@ -831,7 +823,7 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
             Raw(deleteCollection).Find(FilterDefinition<BsonDocument>.Empty).ToList().Select(d => d["Name"].AsString).Order(StringComparer.Ordinal));
 
         var updateCollection = SeedOpt(nameof(ExecuteDelete_and_ExecuteUpdate_filtered_on_an_optional_null_check) + "u");
-        using (var db = Context(updateCollection, MongoQueryProvider.Native, ConfigureOpt))
+        using (var db = Context(updateCollection, MongoQueryProvider.NativeOnly, ConfigureOpt))
         {
             Assert.Equal(5, db.Entities.Where(c => c.Opt != null).ExecuteUpdate(s => s.SetProperty(c => c.Name, c => c.Name + "!")));
         }
@@ -841,7 +833,7 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
 
         // A NON-null comparand: a whole complex value is compared member by member in a bulk filter too.
         var other = ParisAddress;
-        using (var db = Context(updateCollection, MongoQueryProvider.Native, ConfigureOpt))
+        using (var db = Context(updateCollection, MongoQueryProvider.NativeOnly, ConfigureOpt))
         {
             Assert.Equal(1, db.Entities.Where(c => c.Opt == other).ExecuteDelete());
         }
@@ -1076,7 +1068,6 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
         // $elemMatch (query dialect).
         var nullCheck = Items(q => Names(q.Where(h => h.Items.Any(i => i.Pos == null))));
         Assert.Equal(["h-missing", "h-null"], nullCheck(MongoQueryProvider.NativeOnly));
-        Assert.Equal(["h-missing", "h-null"], nullCheck(MongoQueryProvider.Native));
         Native(Items(q => Names(q.Where(h => h.Items.Any(i => i.Pos == new Pos { Zip = null, Tag = null })))), ["h-empty", "h-missing", "h-null"]);
         // A captured class comparand carries a per-execution `{ $expr: <is-null parameter> }` branch, which is illegal in
         // $elemMatch, so the quantifier is $anyElementTrue instead. It answers as the inline value does, and as `== null` when
@@ -1088,7 +1079,6 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
         // $filter scope (filtered Count).
         var nullCount = Items(q => q.OrderBy(h => h.Name).Select(h => h.Items.Count(i => i.Pos == null)).ToList().Select(x => x.ToString()));
         Assert.Equal(["0", "1", "1", "0"], nullCount(MongoQueryProvider.NativeOnly));
-        Assert.Equal(["0", "1", "1", "0"], nullCount(MongoQueryProvider.Native));
         Native(Items(q => q.OrderBy(h => h.Name).Select(h => h.Items.Count(i => i.Pos == blank)).ToList().Select(x => x.ToString())),
             ["1", "1", "1", "0"]);
         Native(Items(q => q.OrderBy(h => h.Name).Select(h => h.Items.Count(i => i.Pos == new Pos { Zip = null, Tag = null })).ToList()
@@ -1098,7 +1088,6 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
         // predicates above answer.
         var leafCount = Items(q => q.OrderBy(h => h.Name).Select(h => h.Items.Count(i => i.Pos.Zip == null)).ToList().Select(x => x.ToString()));
         Assert.Equal(["1", "1", "1", "0"], leafCount(MongoQueryProvider.NativeOnly));
-        Assert.Equal(["1", "1", "1", "0"], leafCount(MongoQueryProvider.Native));
     }
 
     [Fact]

@@ -230,10 +230,7 @@ public class ReferencedComputedAggregateTests(TemporaryDatabaseFixture database)
     private void AssertValues<T>(Expression<Func<Customer, T>> value)
     {
         var expected = Data().AsQueryable().Select(PairedWithId(value)).AsEnumerable().Select(Text).ToList();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            Assert.Equal(expected, Values(mode, value));
-        }
+        Assert.Equal(expected, Values(MongoQueryProvider.NativeOnly, value));
     }
 
     private List<string> Values<T>(MongoQueryProvider mode, Expression<Func<Customer, T>> value)
@@ -256,10 +253,7 @@ public class ReferencedComputedAggregateTests(TemporaryDatabaseFixture database)
     private void AssertResult<T>(Func<IQueryable<Customer>, T> query)
     {
         var expected = query(Data().AsQueryable());
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            Assert.Equal(expected, Read(mode, query));
-        }
+        Assert.Equal(expected, Read(MongoQueryProvider.NativeOnly, query));
     }
 
     private T Read<T>(MongoQueryProvider mode, Func<IQueryable<Customer>, T> query)

@@ -78,11 +78,10 @@ public class Ef479LazyBatchMaterializationTests(TemporaryDatabaseFixture databas
 
     // ---- Tracking ----------------------------------------------------------------------------------
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Take_one_of_a_tracked_include_tracks_only_that_row_and_its_related_entity(MongoQueryProvider mode)
+    [Fact]
+    public void Take_one_of_a_tracked_include_tracks_only_that_row_and_its_related_entity()
     {
-        using var db = Seed(mode);
+        using var db = Seed(MongoQueryProvider.NativeOnly);
 
         var result = db.Reviews.Include(r => r.Product).OrderBy(r => r.Id).AsEnumerable().Take(1).ToList();
 
@@ -91,11 +90,10 @@ public class Ef479LazyBatchMaterializationTests(TemporaryDatabaseFixture databas
         Assert.Equal(["Product:1:Unchanged", "Review:1:Unchanged"], Tracked(db));
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Tracked_include_resolves_a_shared_related_entity_to_one_instance(MongoQueryProvider mode)
+    [Fact]
+    public void Tracked_include_resolves_a_shared_related_entity_to_one_instance()
     {
-        using var db = Seed(mode);
+        using var db = Seed(MongoQueryProvider.NativeOnly);
 
         var reviews = db.Reviews.Include(r => r.Product).OrderBy(r => r.Id).ToList();
 
@@ -108,11 +106,10 @@ public class Ef479LazyBatchMaterializationTests(TemporaryDatabaseFixture databas
         Assert.Equal(["P1", "P1", "P2", "P1"], reviews.Select(r => r.Product!.Name));
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Tracked_query_returns_an_entity_that_is_already_tracked(MongoQueryProvider mode)
+    [Fact]
+    public void Tracked_query_returns_an_entity_that_is_already_tracked()
     {
-        using var db = Seed(mode);
+        using var db = Seed(MongoQueryProvider.NativeOnly);
         var product = db.Products.Single(p => p.Id == 1);
 
         var reviews = db.Reviews.Include(r => r.Product).OrderBy(r => r.Id).ToList();
@@ -125,11 +122,10 @@ public class Ef479LazyBatchMaterializationTests(TemporaryDatabaseFixture databas
         Assert.Same(product, again[0]);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Tracked_include_keeps_the_shadow_foreign_key_so_saving_does_not_clear_it(MongoQueryProvider mode)
+    [Fact]
+    public void Tracked_include_keeps_the_shadow_foreign_key_so_saving_does_not_clear_it()
     {
-        using var db = Seed(mode);
+        using var db = Seed(MongoQueryProvider.NativeOnly);
 
         var reviews = db.Reviews.Include(r => r.Product).OrderBy(r => r.Id).ToList();
 
@@ -145,11 +141,10 @@ public class Ef479LazyBatchMaterializationTests(TemporaryDatabaseFixture databas
         Assert.Equal(2, stored["ProductId"].AsInt32);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Tracked_query_marks_an_include_that_found_nothing_as_loaded(MongoQueryProvider mode)
+    [Fact]
+    public void Tracked_query_marks_an_include_that_found_nothing_as_loaded()
     {
-        using var db = Seed(mode);
+        using var db = Seed(MongoQueryProvider.NativeOnly);
         db.RawCollection("Reviews").InsertOne(new BsonDocument { { "_id", 5 }, { "Text", "R5" } });
 
         var review = db.Reviews.Include(r => r.Product).Single(r => r.Id == 5);
@@ -158,11 +153,10 @@ public class Ef479LazyBatchMaterializationTests(TemporaryDatabaseFixture databas
         Assert.True(db.Entry(review).Reference(r => r.Product).IsLoaded);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void No_tracking_include_tracks_nothing_but_sets_the_navigation(MongoQueryProvider mode)
+    [Fact]
+    public void No_tracking_include_tracks_nothing_but_sets_the_navigation()
     {
-        using var db = Seed(mode);
+        using var db = Seed(MongoQueryProvider.NativeOnly);
 
         var reviews = db.Reviews.AsNoTracking().Include(r => r.Product).OrderBy(r => r.Id).ToList();
 
@@ -170,11 +164,10 @@ public class Ef479LazyBatchMaterializationTests(TemporaryDatabaseFixture databas
         Assert.Equal(["P1", "P1", "P2", "P1"], reviews.Select(r => r.Product!.Name));
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void No_tracking_with_identity_resolution_shares_the_related_entity_without_tracking_it(MongoQueryProvider mode)
+    [Fact]
+    public void No_tracking_with_identity_resolution_shares_the_related_entity_without_tracking_it()
     {
-        using var db = Seed(mode);
+        using var db = Seed(MongoQueryProvider.NativeOnly);
 
         var reviews = db.Reviews.AsNoTrackingWithIdentityResolution().Include(r => r.Product).OrderBy(r => r.Id).ToList();
 
@@ -186,11 +179,10 @@ public class Ef479LazyBatchMaterializationTests(TemporaryDatabaseFixture databas
 
     // ---- Owned collections -------------------------------------------------------------------------
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Take_one_of_an_owned_collection_tracks_only_that_row_and_its_owned_entities(MongoQueryProvider mode)
+    [Fact]
+    public void Take_one_of_an_owned_collection_tracks_only_that_row_and_its_owned_entities()
     {
-        using var db = Seed(mode);
+        using var db = Seed(MongoQueryProvider.NativeOnly);
 
         var parcel = Assert.Single(db.Parcels.OrderBy(p => p.Id).AsEnumerable().Take(1).ToList());
 
@@ -199,11 +191,10 @@ public class Ef479LazyBatchMaterializationTests(TemporaryDatabaseFixture databas
         Assert.Equal(2, db.ChangeTracker.Entries().Count(e => e.Entity is ParcelItem));
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Tracked_owned_collections_are_complete_when_every_row_is_read(MongoQueryProvider mode)
+    [Fact]
+    public void Tracked_owned_collections_are_complete_when_every_row_is_read()
     {
-        using var db = Seed(mode);
+        using var db = Seed(MongoQueryProvider.NativeOnly);
 
         var parcels = db.Parcels.OrderBy(p => p.Id).ToList();
 
@@ -214,11 +205,10 @@ public class Ef479LazyBatchMaterializationTests(TemporaryDatabaseFixture databas
 
     // ---- Plain single-entity rows (no shadow values, no graph): keys and types come from the instance ------
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Plain_tracked_rows_track_lazily_and_resolve_to_already_tracked_entities(MongoQueryProvider mode)
+    [Fact]
+    public void Plain_tracked_rows_track_lazily_and_resolve_to_already_tracked_entities()
     {
-        using var db = Seed(mode);
+        using var db = Seed(MongoQueryProvider.NativeOnly);
 
         var first = Assert.Single(db.Products.OrderBy(p => p.Id).AsEnumerable().Take(1).ToList());
         Assert.Equal(["Product:1:Unchanged"], Tracked(db));
@@ -228,11 +218,10 @@ public class Ef479LazyBatchMaterializationTests(TemporaryDatabaseFixture databas
         Assert.Equal(["Product:1:Unchanged", "Product:2:Unchanged"], Tracked(db));
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Plain_tracked_rows_of_a_hierarchy_keep_their_concrete_types(MongoQueryProvider mode)
+    [Fact]
+    public void Plain_tracked_rows_of_a_hierarchy_keep_their_concrete_types()
     {
-        using var db = Seed(mode);
+        using var db = Seed(MongoQueryProvider.NativeOnly);
 
         var first = Assert.Single(db.Animals.OrderBy(a => a.Id).AsEnumerable().Take(1).ToList());
         Assert.IsType<Dog>(first);
@@ -244,11 +233,10 @@ public class Ef479LazyBatchMaterializationTests(TemporaryDatabaseFixture databas
         Assert.Equal(["Cat:2:Unchanged", "Dog:1:Unchanged", "Dog:3:Unchanged"], Tracked(db));
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Plain_tracked_rows_with_a_composite_key_resolve_to_already_tracked_entities(MongoQueryProvider mode)
+    [Fact]
+    public void Plain_tracked_rows_with_a_composite_key_resolve_to_already_tracked_entities()
     {
-        using var db = Seed(mode);
+        using var db = Seed(MongoQueryProvider.NativeOnly);
         var tracked = db.Pairs.Find(1, 2)!;
 
         var all = db.Pairs.OrderBy(p => p.A).ThenBy(p => p.B).ToList();
@@ -257,11 +245,10 @@ public class Ef479LazyBatchMaterializationTests(TemporaryDatabaseFixture databas
         Assert.Equal(3, db.ChangeTracker.Entries().Count());
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Plain_tracked_rows_with_a_converted_key_resolve_to_already_tracked_entities(MongoQueryProvider mode)
+    [Fact]
+    public void Plain_tracked_rows_with_a_converted_key_resolve_to_already_tracked_entities()
     {
-        using var db = Seed(mode);
+        using var db = Seed(MongoQueryProvider.NativeOnly);
         var tracked = db.Shades.Find(Color.Green)!;
 
         var all = db.Shades.OrderBy(s => s.Name).ToList();
@@ -285,13 +272,13 @@ public class Ef479LazyBatchMaterializationTests(TemporaryDatabaseFixture databas
         // These tests pin the native path's streaming materialization, so they do not follow the default query provider.
         return SingleEntityDbContext.Create(
             collection,
-            optionsBuilderAction: o => new MongoDbContextOptionsBuilder(o).UseQueryProvider(MongoQueryProvider.Native));
+            optionsBuilderAction: o => new MongoDbContextOptionsBuilder(o).UseQueryProvider(MongoQueryProvider.NativeOnly));
     }
 
     private Ef479Context Seed(MongoQueryProvider mode, [CallerMemberName] string? name = null)
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
-        var seed = Context(MongoQueryProvider.Native, suffix);
+        var seed = Context(MongoQueryProvider.NativeOnly, suffix);
 
         seed.Products.AddRange(new Product { Id = 1, Name = "P1" }, new Product { Id = 2, Name = "P2" });
         seed.SaveChanges();

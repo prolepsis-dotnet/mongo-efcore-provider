@@ -73,16 +73,13 @@ public class NativeBulkTests(TemporaryDatabaseFixture database) : IClassFixture<
     private static Dictionary<string, int> Quantities(IMongoCollection<BsonDocument> raw)
         => raw.Find(FilterDefinition<BsonDocument>.Empty).ToList().ToDictionary(d => d["Label"].AsString, d => d["Quantity"].AsInt32);
 
-    public static TheoryData<MongoQueryProvider> NativeModes => new() { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly };
-
     // One compiled query, run twice with different captured values: the filter and the value are read per execution, not baked into the
     // template built when the query was compiled.
-    [Theory]
-    [MemberData(nameof(NativeModes))]
-    public void Filter_and_self_referencing_value_are_read_per_execution(MongoQueryProvider mode)
+    [Fact]
+    public void Filter_and_self_referencing_value_are_read_per_execution()
     {
-        var (collection, raw) = Seed(nameof(Filter_and_self_referencing_value_are_read_per_execution) + mode);
-        using var db = Context(collection, mode);
+        var (collection, raw) = Seed(nameof(Filter_and_self_referencing_value_are_read_per_execution));
+        using var db = Context(collection, MongoQueryProvider.NativeOnly);
 
         int Run(string status, int add)
             => db.Entities.Where(i => i.Status == status).ExecuteUpdate(s => s.SetProperty(i => i.Quantity, i => i.Quantity + add));
@@ -95,12 +92,11 @@ public class NativeBulkTests(TemporaryDatabaseFixture database) : IClassFixture<
             Quantities(raw));
     }
 
-    [Theory]
-    [MemberData(nameof(NativeModes))]
-    public async Task A_string_value_that_looks_like_a_field_path_is_stored_as_data(MongoQueryProvider mode)
+    [Fact]
+    public async Task A_string_value_that_looks_like_a_field_path_is_stored_as_data()
     {
-        var (collection, raw) = Seed(nameof(A_string_value_that_looks_like_a_field_path_is_stored_as_data) + mode);
-        using var db = Context(collection, mode);
+        var (collection, raw) = Seed(nameof(A_string_value_that_looks_like_a_field_path_is_stored_as_data));
+        using var db = Context(collection, MongoQueryProvider.NativeOnly);
         var label = "$Quantity";
 
         // One self-referencing setter makes the update a pipeline, where a "$"-prefixed string would be read as a field path.
@@ -113,12 +109,11 @@ public class NativeBulkTests(TemporaryDatabaseFixture database) : IClassFixture<
         Assert.All(docs, d => Assert.Equal("$Quantity", d["Label"].AsString));
     }
 
-    [Theory]
-    [MemberData(nameof(NativeModes))]
-    public void Delete_filters_on_the_stored_element_name_and_ignores_ordering_and_Distinct(MongoQueryProvider mode)
+    [Fact]
+    public void Delete_filters_on_the_stored_element_name_and_ignores_ordering_and_Distinct()
     {
-        var (collection, raw) = Seed(nameof(Delete_filters_on_the_stored_element_name_and_ignores_ordering_and_Distinct) + mode);
-        using var db = Context(collection, mode);
+        var (collection, raw) = Seed(nameof(Delete_filters_on_the_stored_element_name_and_ignores_ordering_and_Distinct));
+        using var db = Context(collection, MongoQueryProvider.NativeOnly);
 
         var deleted = db.Entities.Where(i => i.Status == "closed").OrderBy(i => i.Quantity).Distinct().Where(i => i.Quantity > 30).ExecuteDelete();
 
@@ -127,12 +122,11 @@ public class NativeBulkTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     // Two-phase (ordering and paging): the target ids come from the native pipeline, then the write is by _id in one transaction.
-    [Theory]
-    [MemberData(nameof(NativeModes))]
-    public async Task Two_phase_update_and_delete_use_the_paged_native_pipeline(MongoQueryProvider mode)
+    [Fact]
+    public async Task Two_phase_update_and_delete_use_the_paged_native_pipeline()
     {
-        var (collection, raw) = Seed(nameof(Two_phase_update_and_delete_use_the_paged_native_pipeline) + mode);
-        using var db = Context(collection, mode);
+        var (collection, raw) = Seed(nameof(Two_phase_update_and_delete_use_the_paged_native_pipeline));
+        using var db = Context(collection, MongoQueryProvider.NativeOnly);
         var skip = 1;
         var take = 2;
 

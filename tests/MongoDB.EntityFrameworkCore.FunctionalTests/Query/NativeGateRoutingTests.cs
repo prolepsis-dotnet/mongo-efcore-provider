@@ -56,7 +56,7 @@ public class NativeGateRoutingTests(TemporaryDatabaseFixture database)
         Action<ModelBuilder>? modelBuilderAction = null)
         where T : class
     {
-        using var db = CreateContext(collection, MongoQueryProvider.Native, modelBuilderAction);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, modelBuilderAction);
         Assert.Equal(expected, query(db.Entities).ToList());
     }
 

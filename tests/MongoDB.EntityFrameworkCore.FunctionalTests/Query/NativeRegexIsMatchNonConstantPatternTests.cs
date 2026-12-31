@@ -253,7 +253,7 @@ public class NativeRegexIsMatchNonConstantPatternTests(TemporaryDatabaseFixture 
     {
         var collection = Seed(rows);
 
-        using var oracleDb = CreateContext(collection, MongoQueryProvider.Native, out _);
+        using var oracleDb = CreateContext(collection, MongoQueryProvider.NativeOnly, out _);
         var oracle = oracleDb.Entities.AsNoTracking().ToList().AsQueryable().Where(predicate).Select(r => r.Id).ToList();
         Assert.NotEmpty(oracle);
         Assert.NotEqual(rows.Length, oracle.Count); // the predicate must discriminate
@@ -272,7 +272,7 @@ public class NativeRegexIsMatchNonConstantPatternTests(TemporaryDatabaseFixture 
             Assert.Contains("$regexMatch", mql);
         }
 
-        using var native = CreateContext(collection, MongoQueryProvider.Native, out _);
+        using var native = CreateContext(collection, MongoQueryProvider.NativeOnly, out _);
         var nativeResult = native.Entities.AsNoTracking().Where(predicate).Select(r => r.Id).ToList();
         Assert.Equal(oracle.OrderBy(x => x), nativeResult.OrderBy(x => x));
     }

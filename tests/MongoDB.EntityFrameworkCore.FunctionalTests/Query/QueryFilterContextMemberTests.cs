@@ -75,13 +75,10 @@ public class QueryFilterContextMemberTests(TemporaryDatabaseFixture database) : 
         return new FilterContext(builder.Options, collection);
     }
 
-    public static TheoryData<MongoQueryProvider> Modes => new() { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly };
-
-    [Theory]
-    [MemberData(nameof(Modes))]
-    public void Unset_list_is_harmless_when_its_branch_is_not_taken(MongoQueryProvider mode)
+    [Fact]
+    public void Unset_list_is_harmless_when_its_branch_is_not_taken()
     {
-        using var db = Context(Seed(nameof(Unset_list_is_harmless_when_its_branch_is_not_taken) + mode), mode);
+        using var db = Context(Seed(nameof(Unset_list_is_harmless_when_its_branch_is_not_taken)), MongoQueryProvider.NativeOnly);
         db.Foo = 0;
         db.Bar = 2;
         db.Baz = null;
@@ -89,11 +86,10 @@ public class QueryFilterContextMemberTests(TemporaryDatabaseFixture database) : 
         Assert.Equal([2L], db.FooBars.OrderBy(e => e.Id).Select(e => e.Bar).ToList());
     }
 
-    [Theory]
-    [MemberData(nameof(Modes))]
-    public void List_is_used_when_its_branch_is_taken(MongoQueryProvider mode)
+    [Fact]
+    public void List_is_used_when_its_branch_is_taken()
     {
-        using var db = Context(Seed(nameof(List_is_used_when_its_branch_is_taken) + mode), mode);
+        using var db = Context(Seed(nameof(List_is_used_when_its_branch_is_taken)), MongoQueryProvider.NativeOnly);
         db.Foo = 1;
         db.Bar = 2;
         db.Baz = [1, 3];
@@ -101,11 +97,10 @@ public class QueryFilterContextMemberTests(TemporaryDatabaseFixture database) : 
         Assert.Equal([1L, 3L], db.FooBars.OrderBy(e => e.Id).Select(e => e.Bar).ToList());
     }
 
-    [Theory]
-    [MemberData(nameof(Modes))]
-    public void Unset_list_matches_nothing_when_its_branch_is_taken(MongoQueryProvider mode)
+    [Fact]
+    public void Unset_list_matches_nothing_when_its_branch_is_taken()
     {
-        using var db = Context(Seed(nameof(Unset_list_matches_nothing_when_its_branch_is_taken) + mode), mode);
+        using var db = Context(Seed(nameof(Unset_list_matches_nothing_when_its_branch_is_taken)), MongoQueryProvider.NativeOnly);
         db.Foo = 1;
         db.Baz = null;
 

@@ -202,29 +202,26 @@ public class ComputedStoredFormComparisonTests(TemporaryDatabaseFixture database
     private void Run(Action<CheckQuery> checks)
     {
         var failures = new List<string>();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
+        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        checks((name, query) =>
         {
-            using var db = CreateContext(mode);
-            checks((name, query) =>
+            var (orders, customers) = Data();
+            var expected = Text(query(orders.AsQueryable(), customers.AsQueryable()));
+            string actual;
+            try
             {
-                var (orders, customers) = Data();
-                var expected = Text(query(orders.AsQueryable(), customers.AsQueryable()));
-                string actual;
-                try
-                {
-                    actual = Text(query(db.Set<Order>(), db.Set<Customer>()));
-                }
-                catch (Exception e)
-                {
-                    actual = $"{e.GetType().Name}: {e.Message}";
-                }
+                actual = Text(query(db.Set<Order>(), db.Set<Customer>()));
+            }
+            catch (Exception e)
+            {
+                actual = $"{e.GetType().Name}: {e.Message}";
+            }
 
-                if (actual != expected)
-                {
-                    failures.Add($"{mode} {name}\n  expected {expected}\n  actual   {actual}");
-                }
-            });
-        }
+            if (actual != expected)
+            {
+                failures.Add($"{name}\n  expected {expected}\n  actual   {actual}");
+            }
+        });
 
         Assert.True(failures.Count == 0, string.Join("\n", failures));
 

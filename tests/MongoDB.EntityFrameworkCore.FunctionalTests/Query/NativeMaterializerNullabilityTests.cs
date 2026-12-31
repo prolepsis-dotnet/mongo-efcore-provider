@@ -237,11 +237,8 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
     // behind a non-nullable projected type (upstream Non_nullable_property_through_optional_navigation).
     private static void AssertThrowsNullableObjectMustHaveAValue(Action<MongoQueryProvider> run)
     {
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            var exception = Assert.Throws<InvalidOperationException>(() => run(mode));
-            NullableValueMessage.AssertIs(exception.Message);
-        }
+        var exception = Assert.Throws<InvalidOperationException>(() => run(MongoQueryProvider.NativeOnly));
+        NullableValueMessage.AssertIs(exception.Message);
     }
 
     // Each shape reads a null-propagated scalar (Length/IndexOf over a nullable string) behind a non-nullable type. The

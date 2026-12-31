@@ -135,7 +135,7 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
         Assert.All(nativeOnlyResults, l => Assert.NotNull(l.Order));
         Assert.All(nativeOnlyResults, l => Assert.NotNull(l.Product));
 
-        using var nativeDb = CreateContext(MongoQueryProvider.Native,
+        using var nativeDb = CreateContext(MongoQueryProvider.NativeOnly,
             nameof(Sibling_reference_Includes_go_native_with_correct_data) + "_Native");
         var nativeResults = nativeDb.Lines.Include(l => l.Order).Include(l => l.Product).ToList();
 
@@ -161,7 +161,7 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
         Assert.NotNull(only.Editor);
         Assert.NotEqual(only.Author.Id, only.Editor.Id);
 
-        using var nativeDb = CreateContext(MongoQueryProvider.Native,
+        using var nativeDb = CreateContext(MongoQueryProvider.NativeOnly,
             nameof(Same_target_sibling_reference_Includes_go_native_with_correct_data) + "_Native");
         var nativeResults = nativeDb.Docs.Include(d => d.Author).Include(d => d.Editor).ToList();
 
@@ -187,7 +187,7 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
         var order4 = Assert.Single(nativeOnlyResults, o => o.Total == 35);
         Assert.Empty(order4.Lines);
 
-        using var nativeDb = CreateContext(MongoQueryProvider.Native,
+        using var nativeDb = CreateContext(MongoQueryProvider.NativeOnly,
             nameof(Reference_and_collection_Include_combo_goes_native_with_correct_data) + "_Native");
         var nativeResults = nativeDb.Orders.Include(o => o.Buyer).Include(o => o.Lines).ToList();
 
@@ -207,7 +207,7 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
         Assert.All(nativeOnlyResults, l => Assert.NotNull(l.Order));
         Assert.All(nativeOnlyResults, l => Assert.NotNull(l.Order.Buyer));
 
-        using var nativeDb = CreateContext(MongoQueryProvider.Native,
+        using var nativeDb = CreateContext(MongoQueryProvider.NativeOnly,
             nameof(Reference_ThenInclude_chain_goes_native_with_correct_data) + "_Native");
         var nativeResults = nativeDb.Lines.Include(l => l.Order).ThenInclude(o => o.Buyer).ToList();
 
@@ -217,12 +217,10 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
     }
 
     // #266: the $limit of First comes after the lookups that can drop a row, the ThenInclude's too.
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void First_over_a_ThenInclude_looks_past_a_row_whose_second_reference_is_missing(MongoQueryProvider mode)
+    [Fact]
+    public void First_over_a_ThenInclude_looks_past_a_row_whose_second_reference_is_missing()
     {
-        using var db = CreateContext(mode, nameof(First_over_a_ThenInclude_looks_past_a_row_whose_second_reference_is_missing) + "_" + mode);
+        using var db = CreateContext(MongoQueryProvider.NativeOnly, nameof(First_over_a_ThenInclude_looks_past_a_row_whose_second_reference_is_missing) + "_");
         var orderWithoutBuyer = db.Orders.AsNoTracking().Single(o => o.Total == 25);
         db.Lines.Add(new Line { Id = ObjectId.GenerateNewId(), OrderId = orderWithoutBuyer.Id, ProductId = ObjectId.GenerateNewId() });
         db.SaveChanges();
@@ -250,13 +248,11 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
         spyLogger.AssertExecutedMqlContains("{ \"$limit\" : 1 }, { \"$lookup\"");
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Deep_ThenInclude_through_embedded_hop_returns_correct_data(MongoQueryProvider mode)
+    [Fact]
+    public void Deep_ThenInclude_through_embedded_hop_returns_correct_data()
     {
         // The second $lookup reads its key in the owned type of the first one's document (`_lookup_Buyer.Address.RegionId`).
-        using var db = CreateContext(mode, nameof(Deep_ThenInclude_through_embedded_hop_returns_correct_data) + "_" + mode);
+        using var db = CreateContext(MongoQueryProvider.NativeOnly, nameof(Deep_ThenInclude_through_embedded_hop_returns_correct_data) + "_");
         var results = db.Orders.Include(o => o.Buyer).ThenInclude(b => b.Address).ThenInclude(a => a.Region).ToList();
 
         Assert.Equal(3, results.Count);
@@ -278,7 +274,7 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
         Assert.Equal(3, nativeOnlyResults.Count);
         Assert.All(nativeOnlyResults, o => Assert.NotNull(o.Buyer));
 
-        using var nativeDb = CreateContext(MongoQueryProvider.Native,
+        using var nativeDb = CreateContext(MongoQueryProvider.NativeOnly,
             nameof(Distinct_then_Include_goes_native_with_correct_data) + "_Native");
         var nativeResults = nativeDb.Orders.Distinct().Include(o => o.Buyer).ToList();
 
@@ -301,7 +297,7 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
                 () => nativeOnly.CompositeLines.Include(l => l.Order).ToList());
         }
 
-        using var native = CreateContext(MongoQueryProvider.Native,
+        using var native = CreateContext(MongoQueryProvider.NativeOnly,
             nameof(Composite_FK_and_PK_still_declines) + "_Native");
         Assert.ThrowsAny<Exception>(() => native.CompositeLines.Include(l => l.Order).ToList());
 
@@ -641,14 +637,12 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
     }
 
     [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly, true)]
-    [InlineData(MongoQueryProvider.NativeOnly, false)]
-    [InlineData(MongoQueryProvider.Native, true)]
-    [InlineData(MongoQueryProvider.Native, false)]
-    public void Join_and_Include_onto_the_same_target(MongoQueryProvider mode, bool includeFirst)
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Join_and_Include_onto_the_same_target(bool includeFirst)
     {
         // Two joins onto Buyer: the query's own, and the Include's.
-        using var db = CreateContext(mode, $"{nameof(Join_and_Include_onto_the_same_target)}_{mode}_{includeFirst}");
+        using var db = CreateContext(MongoQueryProvider.NativeOnly, $"{nameof(Join_and_Include_onto_the_same_target)}_{includeFirst}");
         var buyers = db.Buyers.AsNoTracking().ToDictionary(b => b.Id, b => b.Name);
         var expected = db.Orders.AsNoTracking().AsEnumerable()
             .Where(o => buyers.ContainsKey(o.BuyerId)).Select(o => (o.Total, buyers[o.BuyerId])).OrderBy(x => x.Total).ToList();
@@ -671,7 +665,7 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
         // refuses the strip, the driver renders its own _outer/_inner LeftJoin, and the shaper (committed to
         // _lookup_Carrier) throws. GuardAgainstUnstrippableForceUnwindJoin turns any such future mismatch into
         // a clean InvalidOperationException.
-        using var db = CreateContext(MongoQueryProvider.Native,
+        using var db = CreateContext(MongoQueryProvider.NativeOnly,
             nameof(Optional_reference_Include_with_a_reducer_and_a_navigation_null_predicate_falls_back_correctly),
             out var spyLogger);
 

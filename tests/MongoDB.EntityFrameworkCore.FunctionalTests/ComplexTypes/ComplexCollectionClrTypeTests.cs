@@ -112,7 +112,6 @@ public class ComplexCollectionClrTypeTests(TemporaryDatabaseFixture database) : 
         }
 
         Assert.Equal(["b"], Query(MongoQueryProvider.NativeOnly));
-        Assert.Equal(["b"], Query(MongoQueryProvider.Native));
 
         using (var db = Ctx(MongoQueryProvider.NativeOnly))
         {

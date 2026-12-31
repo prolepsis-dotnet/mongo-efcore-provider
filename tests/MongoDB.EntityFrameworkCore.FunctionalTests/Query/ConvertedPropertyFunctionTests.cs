@@ -142,7 +142,7 @@ public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) :
         ["Select_numeric_cast_plus"] = q => q.OrderBy(x => x.Seq).Select(x => x.Wide + 1).ToList()
     };
 
-    private static readonly MongoQueryProvider[] Modes = [MongoQueryProvider.Native, MongoQueryProvider.NativeOnly];
+    private static readonly MongoQueryProvider[] Modes = [MongoQueryProvider.NativeOnly];
 
     public static IEnumerable<object[]> RefusedCases()
         => from query in RefusedQueries.Keys select new object[] { query };
@@ -219,7 +219,7 @@ public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) :
     {
         var collection = database.OpenCollection<Item>(Seed(query, mode));
 
-        using var materializing = CreateContext(collection, MongoQueryProvider.Native);
+        using var materializing = CreateContext(collection, MongoQueryProvider.NativeOnly);
         var entities = materializing.Entities.AsNoTracking().ToList();
         Assert.Equal(Rows.Select(r => r.Name), entities.OrderBy(e => e.Seq).Select(e => e.Name));
         Assert.Equal(Rows.Select(r => r.Num), entities.OrderBy(e => e.Seq).Select(e => e.Num));

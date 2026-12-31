@@ -204,7 +204,7 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
 
     public static IEnumerable<object[]> Cases
         => from rows in Rows.Keys
-           from mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native }
+           from mode in new[] { MongoQueryProvider.NativeOnly }
            select new object[] { rows, mode };
 
     [Theory]
@@ -247,7 +247,7 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
     public static IEnumerable<object[]> ShapeCases
         => from shape in Shapes.Keys
            from filters in new[] { false, true }
-           from mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native }
+           from mode in new[] { MongoQueryProvider.NativeOnly }
            where !(filters && shape == "composite key") // Not translated for an entity with a query filter, with or without an OfType.
            select new object[] { shape, filters, mode };
 
@@ -275,12 +275,10 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
         Assert.Equal(Text(Shapes[shape](objects)), Text(Shapes[shape](source)));
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Compares_the_row_with_an_entity_before_OfType(MongoQueryProvider mode)
+    [Fact]
+    public void Compares_the_row_with_an_entity_before_OfType()
     {
-        using var db = fixture.CreateContext(mode);
+        using var db = fixture.CreateContext(MongoQueryProvider.NativeOnly);
         Animal dog = new Dog { Id = 4 }, cat = new Cat { Id = 1 };
         List<Animal> some = [dog, cat, new Dog { Id = 2 }];
         var animals = db.Animals.Join(db.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a);
@@ -323,12 +321,10 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
             => left.Name == right.Name;
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Reads_a_key_and_a_filter_by_EF_Property(MongoQueryProvider mode)
+    [Fact]
+    public void Reads_a_key_and_a_filter_by_EF_Property()
     {
-        using var db = fixture.CreateContext(mode);
+        using var db = fixture.CreateContext(MongoQueryProvider.NativeOnly);
 
         var ids = db.Animals.Join(db.Clinics, a => EF.Property<int>(a, "ClinicId"), c => c.Id, (a, c) => a)
             .Where(a => EF.Property<string>(a, "Name") == "Rex").OfType<Dog>().Where(d => d.Bark == "wuff").Select(d => d.Id).ToList();
@@ -337,12 +333,10 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
     }
 
 #if !EF8
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Bulk_operations_are_refused(MongoQueryProvider mode)
+    [Fact]
+    public void Bulk_operations_are_refused()
     {
-        using var db = fixture.CreateContext(mode);
+        using var db = fixture.CreateContext(MongoQueryProvider.NativeOnly);
         var dogs = db.Animals.Join(db.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a).OfType<Dog>().Where(d => d.Id < 0);
 
         Assert.Throws<InvalidOperationException>(() => dogs.ExecuteDelete());
@@ -350,16 +344,14 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
     }
 #endif
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Is_refused_on_the_joined_entity(MongoQueryProvider mode)
+    [Fact]
+    public void Is_refused_on_the_joined_entity()
     {
         foreach (var rows in JoinedRows.Values)
         {
             foreach (var (name, tail) in Tails)
             {
-                using var db = fixture.CreateContext(mode);
+                using var db = fixture.CreateContext(MongoQueryProvider.NativeOnly);
                 var message = Assert.Throws<InvalidOperationException>(
                     () => Text(tail(rows(new(db.Animals, db.Clinics, db.Visits)).OfType<Dog>()))).Message;
                 Assert.True(message.Contains("'OfType<Dog>' can't be applied to an entity that is reached through a join"), name + ": " + message);
