@@ -1266,6 +1266,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
             if (rows.MoveNext())
             {
                 var doc = rows.Current;
+                NativeAggregateReadBack.ThrowIfNullRow(cardinality, doc);
 
                 // A non-nullable Min/Max reduced {_v: operand} documents: a MISSING winner reads default and a null one
                 // throws, as on driver-LINQ; a value reads like a bare reduction's.

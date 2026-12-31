@@ -510,11 +510,20 @@ internal sealed class MongoPipelineFactory
                 : wrapped;
         }
 
-        return new BsonDocument("$group", new BsonDocument
+        var group = new BsonDocument
         {
             { "_id", BsonNull.Value },
             { stage.OutputField, new BsonDocument(stage.Accumulator, operand) }
-        });
+        };
+
+        if (stage.NullRowField is { } nullRowField)
+        {
+            // MISSING sorts below null, and true above false.
+            var checkedOperand = MongoAggregationExpressionRenderer.RenderOperand(stage.Operand, placeholders);
+            group.Add(nullRowField, new BsonDocument("$max", new BsonDocument("$lte", new BsonArray { checkedOperand, BsonNull.Value })));
+        }
+
+        return new BsonDocument("$group", group);
     }
 
     private static BsonDocument RenderKeyedGroup(MongoGroupStage stage, PlaceholderTable placeholders)

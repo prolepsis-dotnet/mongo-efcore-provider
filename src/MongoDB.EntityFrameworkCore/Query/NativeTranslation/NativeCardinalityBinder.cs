@@ -527,8 +527,12 @@ internal static class NativeCardinalityBinder
                 && MongoAggregationExpressionRenderer.ReadsNullAsDefault(resultType, operand)
                 && !NativeAggregateReadBack.IsBareLeafUnderOptionalComplexParent(operand))
             {
+                // An Average after a set operation over projected values stays refused: Sum divided by Count is there for it (#280).
+                // One of a value that a group or an array was reduced to would miss a null that the reduction skipped.
+                // A null of a joined value always throws for it: unlike Min and Max it doesn't skip a reference that isn't there.
                 if (op is MongoAggregateOperator.Average
-                    || readsJoinedValue
+                        ? isPostSetOpAggregate || NativeAggregateReadBack.MayHaveSkippedNull(select, operand)
+                        : readsJoinedValue
                     || !NativeAggregateReadBack.CanThrowOnAnyNull(select, operand, resultType))
                     return false;
 

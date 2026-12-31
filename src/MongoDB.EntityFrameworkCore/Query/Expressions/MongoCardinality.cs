@@ -97,7 +97,7 @@ internal sealed class MongoCardinality
     public bool SkipsUnmatched { get; }
 
     /// <summary>
-    /// <see langword="true"/> for a non-nullable <c>Min</c>/<c>Max</c> over a computed <see cref="Selector"/> that may be null: a null in any
+    /// <see langword="true"/> for a non-nullable <c>Min</c>/<c>Max</c>/<c>Average</c> over a computed <see cref="Selector"/> that may be null: a null in any
     /// row throws, as <c>.Value</c> on it does over objects (<c>NativeAggregateReadBack.CanThrowOnAnyNull</c>).
     /// </summary>
     public bool ThrowsOnAnyNull { get; }
