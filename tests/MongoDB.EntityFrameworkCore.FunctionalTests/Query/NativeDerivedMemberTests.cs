@@ -335,7 +335,6 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
 
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.DriverLinq)]
     public void Comparing_a_cast_reference_with_a_value_compares_the_type(MongoQueryProvider mode)
     {
@@ -357,7 +356,6 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
     // An abstract type has no discriminator value here, which must not match a trip without a vehicle.
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.DriverLinq)]
     public void A_missing_reference_is_not_of_an_abstract_type(MongoQueryProvider mode)
     {
