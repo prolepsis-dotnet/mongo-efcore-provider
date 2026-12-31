@@ -357,13 +357,11 @@ internal sealed partial class MongoExpressionTranslator
             receiverExpr = ValueScopeField(property, fieldPath!, receiver);
         }
         else if (receiverType == typeof(DateTime)
-                 && UnwrapNullableValue(receiver) is MongoGroupValueExpression
-                 {
-                     Value: MongoElementRefExpression { ValueProperty: { } keyProperty } groupKey
-                 }
-                 && StoredSerialization.HasDefaultKeySerialization(keyProperty))
+                 && UnwrapNullableValue(receiver) is MongoGroupValueExpression { Value: MongoElementRefExpression groupKey } groupValue
+                 && (groupValue.IsComputedUtcDate
+                     || groupKey.ValueProperty is { } keyProperty && StoredSerialization.HasDefaultKeySerialization(keyProperty)))
         {
-            // g.Key.Year. The property tells a Local-kind key, which is declined below; a computed key has none.
+            // g.Key.Year. The property tells a Local-kind key, which is declined below.
             receiverExpr = groupKey;
         }
         else if (receiverType == typeof(DateTime)
