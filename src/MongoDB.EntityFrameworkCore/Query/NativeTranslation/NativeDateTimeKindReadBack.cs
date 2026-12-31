@@ -312,6 +312,14 @@ internal static class NativeDateTimeKindReadBack
            && !IsKindSensitiveKeyPart(select, fieldRef)
            && IsFromStoredDates(fieldRef, select, GroupInputLevel(select), readsNull);
 
+    /// <summary>As <see cref="IsUtcKeyPart"/>, for a date that <paramref name="select"/> projects. A null isn't looked at.</summary>
+    internal static bool IsUtcProjection(MongoSelectDefinition select, MongoExpression value)
+        // As there, only the first operand of an earlier set operation would be followed.
+        => select.PriorRows.Count <= 1
+           && MongoDatePartExpression.ComputedTimeOf(value) == MongoComputedTime.None
+           && !IsKindSensitiveProjection(select, value)
+           && IsFromStoredDates(value, select, ProjectionLevel(select));
+
     // Lists what is known to be stored, whatever its kind, or constructed from numbers, so an expression of any other kind is not: it can hold a captured date.
     private static bool IsFromStoredDates(MongoExpression value, MongoSelectDefinition select, Level level, bool readsNull = true)
     {
