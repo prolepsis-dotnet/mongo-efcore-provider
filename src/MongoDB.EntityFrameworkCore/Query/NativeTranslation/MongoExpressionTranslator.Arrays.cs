@@ -629,11 +629,21 @@ internal sealed partial class MongoExpressionTranslator
     }
 
     /// <summary>
-    /// <c>text.Split(separator)</c> as <c>$split</c>, which divides at the same places for one separator that isn't empty, also in an array. Several
-    /// separators, a count and <see cref="StringSplitOptions"/> decline.
+    /// <c>text.Split(separator)</c> as <c>$split</c>, which divides at the same places for one separator that isn't empty, also in an array.
+    /// <see cref="StringSplitOptions.RemoveEmptyEntries"/> is a filter of the parts. Several separators, a count and
+    /// <see cref="StringSplitOptions.TrimEntries"/> decline.
     /// </summary>
     private MongoArrayExpression? TranslateSplit(Expression node)
     {
+        if (IsSplit(node)
+            && node is MethodCallExpression { Arguments: [var separators, ConstantExpression { Value: StringSplitOptions.RemoveEmptyEntries }] } removing)
+        {
+            var allParts = removing.Update(removing.Object, [separators, Expression.Constant(StringSplitOptions.None)]);
+            return TryTranslateArray(Expression.Call(EnumerableMethods.Where.MakeGenericMethod(typeof(string)), allParts, PartIsNotEmpty), out var parts)
+                ? parts
+                : null;
+        }
+
         if (!IsSplit(node)
             || node is not MethodCallExpression
             {
@@ -650,6 +660,8 @@ internal sealed partial class MongoExpressionTranslator
 
         return MongoArrayExpression.ForSplit(text, translatedSeparator, ForComputed(typeof(string)));
     }
+
+    private static readonly Expression<Func<string, bool>> PartIsNotEmpty = part => part != "";
 
     private static bool IsSplit(Expression node)
         => node is MethodCallExpression { Method.Name: nameof(string.Split) } call && call.Method.DeclaringType == typeof(string);

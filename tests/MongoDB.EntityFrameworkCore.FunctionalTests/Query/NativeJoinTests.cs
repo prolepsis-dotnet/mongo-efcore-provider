@@ -750,7 +750,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
             "Substring" => owners.Join(orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r })
                 .Where(x => x.r.Region.Substring(0, 1) == "N").Select(x => x.r).AsEnumerable().Select(r => r.Total).ToList(),
             "Split" => owners.Join(orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r })
-                .Where(x => x.r.Region.Split(' ', StringSplitOptions.RemoveEmptyEntries)[0] == "North").Select(x => x.r).AsEnumerable().Select(r => r.Total).ToList(),
+                .Where(x => x.r.Region.Split(' ', StringSplitOptions.TrimEntries)[0] == "North").Select(x => x.r).AsEnumerable().Select(r => r.Total).ToList(),
             _ => throw new ArgumentOutOfRangeException(nameof(shape))
         };
 
