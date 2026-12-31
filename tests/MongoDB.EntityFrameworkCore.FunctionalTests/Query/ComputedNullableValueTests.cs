@@ -70,6 +70,9 @@ public class ComputedNullableValueTests(TemporaryDatabaseFixture database) : ICl
         ["group_distinct_count_where_value"] = (q => q.GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Where(o => o.Score!.Value < 3).Select(o => o.Score!.Value).Distinct().Count() }), q => q.GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Where(o => o.Score < 3).Select(o => o.Score!.Value).Distinct().Count() })),
         ["group_distinct_count_where_rows"] = Same(q => q.Where(o => o.Score != null).GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Select(o => o.Score!.Value).Distinct().Count() })),
         ["group_distinct_count_where_rows_less"] = Same(q => q.Where(o => o.Score < 3 && o.Id > 0).GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Select(o => new { V = o.Score!.Value + 1 }).Distinct().Count() })),
+        // Both are null in one row.
+        ["group_distinct_count_where_two_fields"] = Same(q => q.GroupBy(o => o.Rank).Select(g => new { g.Key, N = g.Where(o => o.Score <= o.CustomerId).Select(o => o.Score!.Value).Distinct().Count() })),
+        ["group_distinct_count_where_two_fields_reversed"] = Same(q => q.GroupBy(o => o.Rank).Select(g => new { g.Key, N = g.Where(o => o.CustomerId >= o.Score).Select(o => o.Score!.Value).Distinct().Count() })),
         ["group_distinct_count_coalesced"] = Same(q => q.GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Select(o => o.Score ?? 0).Distinct().Count() })),
         ["group_distinct_count_object"] = Same(q => q.GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Select(o => new { o.Rank, o.Score }).Distinct().Count() })),
         ["group_distinct_count_required"] = Same(q => q.GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Select(o => o.Rank + 1).Distinct().Count() })),
@@ -336,6 +339,7 @@ public class ComputedNullableValueTests(TemporaryDatabaseFixture database) : ICl
         ["filter with or"] = q => q.GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Where(o => o.Score != null || o.Id > 0).Select(o => o.Score!.Value).Distinct().Count() }),
         ["filter on another value"] = q => q.Where(o => o.Sent != null).GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Select(o => o.Score!.Value).Distinct().Count() }),
         ["filter on rows before a join"] = q => q.Where(o => o.Score != null).Join(q, a => 1, b => 1, (a, b) => new { a, b }).GroupBy(x => x.a.Name).Select(g => new { g.Key, N = g.Select(x => x.b.Score!.Value).Distinct().Count() }),
+        ["filter on the other side of a join"] = q => q.Join(q, a => 1, b => 1, (a, b) => new { a, b }).GroupBy(x => x.a.Name).Select(g => new { g.Key, N = g.Where(x => x.b.Score > 0).Select(x => x.a.Score!.Value).Distinct().Count() }),
         ["filter on one side of a Concat"] = q => q.Where(o => o.Score != null).Concat(q).GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Select(o => o.Score!.Value).Distinct().Count() }),
         ["object"] = q => q.GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Select(o => new { o.Rank, V = o.Score!.Value }).Distinct().Count() }),
         ["in a computation"] = q => q.GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Select(o => o.Score!.Value).Distinct().Count() + 1 }),
