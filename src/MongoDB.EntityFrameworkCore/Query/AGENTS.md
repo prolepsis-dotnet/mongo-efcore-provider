@@ -827,7 +827,8 @@ Rendering (null/missing/dialect semantics):
   member, which decline.
 - **`text.Split(separator)` is an array source** (`MongoArrayOperation.Split`, `$split`), so an index, `First`, `Last`, `Length`, `Contains` and the other array operators
   read it like a stored array (#280). A part that isn't there is null.
-  - Only one constant or captured separator without `StringSplitOptions`. A captured one that is null or empty fails when the query runs, because .NET doesn't split then.
+  - Only one constant or captured separator without `StringSplitOptions`, also as an array of one (`Split(new[] { ' ' })`). A captured one that is null or empty fails when
+    the query runs, because .NET doesn't split then, and so does a captured array that doesn't hold exactly one separator (`SeparatorText`).
   - The number of parts of a null text is null, like its `Length`, or `Length < 3` would match it (`MongoArrayAggregateExpression.CountedText`).
   - A final `Select` is left to the client, which throws as .NET does (`BelongsOnClientInSelect` with the query). The results of a `GroupBy` are the server's.
   - The array itself isn't projected for an operator that reads the rows: .NET compares two arrays by reference.
