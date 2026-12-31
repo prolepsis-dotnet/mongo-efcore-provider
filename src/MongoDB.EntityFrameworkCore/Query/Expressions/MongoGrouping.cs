@@ -66,15 +66,19 @@ internal sealed class MongoGrouping(
 /// </param>
 /// <param name="CastByReader">Of a <c>Distinct</c> of groups: <see cref="MongoProjection.CastByReader"/> of the projection that the part comes from.</param>
 /// <param name="IsRow">Of a <c>Distinct</c>: <see cref="MongoProjection.IsRow"/> of the projection that the part comes from.</param>
+/// <param name="IsStoredAsUtc">Of a <c>Distinct</c> of groups: the value is a date that the server has as the UTC time that it is read as (<c>MongoProjectedAliasScope.IsStoredAsUtc</c>).</param>
 internal sealed record MongoGroupingKeyPart(
     string? Name, MongoExpression FieldRef, bool ThrowsOnNull = false, bool MarksMissing = false, string? RowPath = null,
     bool ReadsNullStrictly = false, Microsoft.EntityFrameworkCore.Metadata.IProperty? ConvertedProperty = null, bool CastByReader = false,
-    bool IsRow = false)
+    bool IsRow = false, bool IsStoredAsUtc = false)
 {
     /// <summary>The property that the value is stored as, if it is the value of one.</summary>
     public Microsoft.EntityFrameworkCore.Metadata.IProperty? StoredProperty
         => (FieldRef as MongoFieldExpression)?.Property ?? ConvertedProperty;
 
+    /// <summary>Whether the rows of a <c>Distinct</c> are this value alone, <c>Select(o => o.Rank).Distinct()</c>, and there is one in each.</summary>
+    public bool IsValueOfRow
+        => IsRow && !ReadsNullStrictly && !CastByReader && (FieldRef.Type.IsValueType || FieldRef.Type == typeof(string));
 
     /// <summary>The path in the row of a <c>Distinct</c> of the member that the part is for.</summary>
     public string? MemberPath
