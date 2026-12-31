@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 using Microsoft.EntityFrameworkCore;
 using System.Linq;
 using Microsoft.EntityFrameworkCore.Metadata;
@@ -114,6 +115,62 @@ internal static class NativeAggregateReadBack
 
         return MongoAggregationExpressionRenderer.ClassifyNonNullableValueRead(resultType, operand) == NonNullableValueRead.ThrowOnNull;
     }
+
+    /// <summary>
+    /// Whether <paramref name="operand"/>, or a value of the rows that it reads, may be what a group or an array was reduced to
+    /// (<c>g.Max(o => o.Name.Length)</c>, <c>o.Lines.Sum(l => l.Text.Length)</c>) without a null that .NET throws for: the server's reductions skip one,
+    /// so nothing that reads the result can tell that there was one.
+    /// </summary>
+    internal static bool MayHaveSkippedNull(MongoSelectDefinition select, MongoExpression operand)
+    {
+        if (ReducesArrayWithNull(operand))
+            return true;
+
+        for (var stage = select; stage is not null; stage = stage.PriorStage)
+        {
+            if (stage.Projection.Any(projection => ReducesArrayWithNull(projection.Expression))
+                || stage.Grouping is { } grouping
+                && (grouping.Key.Any(part => ReducesArrayWithNull(part.FieldRef))
+                    || grouping.Accumulators.Any(
+                        accumulator => accumulator.Operand is { } reduced && (IsNullForValueType(reduced, []) || ReducesArrayWithNull(reduced)))))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool ReducesArrayWithNull(MongoExpression node)
+        => node switch
+           {
+               MongoMappedArrayReduceExpression reduction => IsNullForValueType(reduction.ElementExpression, []),
+               MongoArrayAggregateExpression { OperatorName: not MongoArrayAggregateExpression.SizeOperator } reduction
+                   => SelectsNull(reduction.Array),
+               _ => false
+           }
+           || node.Children.Any(ReducesArrayWithNull);
+
+    // Whether a selector in the array gives a null, other than for the elements that a `Where` before it left out.
+    private static bool SelectsNull(MongoArrayExpression array)
+    {
+        if (array is { Operation: MongoArrayOperation.Map, Argument: { } selector })
+        {
+            List<MongoExpression> present = [];
+            for (var source = array.Source; source is not null && source.Operation != MongoArrayOperation.Map; source = source.Source)
+            {
+                if (source is { Operation: MongoArrayOperation.Filter, Argument: { } condition })
+                    present.AddRange(MongoAggregationExpressionRenderer.ProvenNonNullWhen(condition, true));
+            }
+
+            if (IsNullForValueType(selector, present))
+                return true;
+        }
+
+        return array.Source is { } inner && SelectsNull(inner) || array.Second is { } second && SelectsNull(second);
+    }
+
+    // The reductions of .NET skip a null text or other reference too.
+    private static bool IsNullForValueType(MongoExpression value, IReadOnlyList<MongoExpression> present)
+        => value.Type.IsValueType && MongoAggregationExpressionRenderer.MayBeNullUnlessChecked(value, present);
 
     /// <summary>The element that says whether a <see cref="FlagsNullRow"/> aggregate had a row without a value.</summary>
     internal const string NullRowField = "n";

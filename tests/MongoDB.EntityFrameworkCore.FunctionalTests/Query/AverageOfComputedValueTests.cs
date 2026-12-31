@@ -56,6 +56,8 @@ public class AverageOfComputedValueTests(TemporaryDatabaseFixture database) : IC
         ["length through a reference selected"] = q => q.Select(i => i.Owner!.Name!.Length).Average(),
         ["length of an owned text"] = q => q.Average(i => i.Part!.Text!.Length),
         ["length in a join"] = q => q.Join(q, a => a.Id, b => b.Id, (a, b) => new { a, b }).Average(x => x.b.Name!.Length),
+        ["length and a Sum of an owned collection"] = q => q.Average(i => i.Name!.Length + i.Parts.Sum(p => p.Size)),
+        ["length and a Sum of a group"] = q => q.GroupBy(i => i.Name).Select(g => new { g.Key, S = g.Sum(i => i.Rank) }).Average(x => x.Key!.Length + x.S),
         ["length in a SelectMany"] = q => q.SelectMany(i => i.Parts).Average(p => p.Text!.Length)
     };
 
@@ -67,6 +69,11 @@ public class AverageOfComputedValueTests(TemporaryDatabaseFixture database) : IC
         ["Average of a group"] = q => q.GroupBy(i => i.Kind).Select(g => g.Average(i => i.Name!.Length)).Average(),
         ["distinct Max of a group"] = q => q.GroupBy(i => i.Kind).Select(g => g.Max(i => i.Name!.Length)).Distinct().Average(),
         ["distinct objects with the Max of a group"] = q => q.GroupBy(i => i.Kind).Select(g => new { M = g.Max(i => i.Name!.Length) }).Distinct().Average(x => x.M),
+
+        ["length of a key and Sum of a group"] = q => q.GroupBy(i => i.Kind).Select(g => new { g.Key, S = g.Sum(i => i.Name!.Length) }).Average(x => x.Key.Length + x.S),
+        ["Max of an owned collection"] = q => q.Average(i => i.Parts.Max(p => p.Text!.Length)),
+        ["length and a Sum of owned lengths"] = q => q.Average(i => i.Name!.Length + i.Parts.Sum(p => p.Text!.Length)),
+        ["Max of a list"] = q => q.Average(i => i.Tags.Max(t => t.Length)),
 
         ["texts of a Union"] = q => q.Select(i => i.Name).Union(q.Select(i => i.Kind)).Average(n => n!.Length),
         ["lengths of a Union"] = q => q.Select(i => i.Name!.Length).Union(q.Select(i => i.Rank)).Average(),
@@ -111,6 +118,21 @@ public class AverageOfComputedValueTests(TemporaryDatabaseFixture database) : IC
     {
         using var db = CreateContext(Seed());
         Assert.Throws<NativeTranslationNotSupportedException>(() => Refused[name](db.Items));
+    }
+
+    [Fact]
+    public void Average_of_a_reduced_collection_throws_if_one_is_empty()
+    {
+        using var db = CreateContext(Seed());
+        Assert.Equal(1.25, db.Items.Average(i => i.Parts.Max(p => p.Size) + 1.25));
+        Assert.Equal(1.75, db.Items.Average(i => i.Parts.Where(p => p.Text != null).Sum(p => p.Text!.Length)));
+
+        db.Add(new Item { Id = 9, OwnerId = 1 });
+        db.SaveChanges();
+        NullableValueMessage.AssertIs(
+            Assert.Throws<InvalidOperationException>(() => db.Items.Average(i => i.Parts.Max(p => p.Size) + 1.25)).Message);
+        NullableValueMessage.AssertIs(
+            Assert.Throws<InvalidOperationException>(() => db.Items.Average(i => i.Parts.Where(p => p.Text != null).Max(p => p.Text!.Length))).Message);
     }
 
     [Fact]
@@ -202,6 +224,7 @@ public class AverageOfComputedValueTests(TemporaryDatabaseFixture database) : IC
         public Owner? Owner { get; set; }
         public Part? Part { get; set; }
         public List<Part> Parts { get; set; } = [];
+        public List<string> Tags { get; set; } = [];
     }
 
     public class Owner
@@ -213,5 +236,6 @@ public class AverageOfComputedValueTests(TemporaryDatabaseFixture database) : IC
     public class Part
     {
         public string? Text { get; set; }
+        public int Size { get; set; }
     }
 }

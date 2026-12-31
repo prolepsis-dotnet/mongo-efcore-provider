@@ -816,8 +816,8 @@ Rendering (null/missing/dialect semantics):
   `Sign`) declines (`ClassifyNonNullableValueRead`). Accumulators over such values
   decline rather than read null as `0`, including via an upstream alias (`MongoElementRefExpression.ThrowsOnNull`). A terminal `Min`/`Max`/`Average`
   throws if any row is null (`MongoCardinality.ThrowsOnAnyNull`): the winner of a `$min`/`$max` shows it, and an `$avg`, which skips a null, gets a second
-  accumulator that says so (`NativeAggregateReadBack.NullRowField`). `Average` over a value that a group reduced declines, because the reduction
-  has already lost the null (`NativeGroupByBinder.ReadsReducedGroup`), and so does one after a set operation over projected values (#280). The exception is a
+  accumulator that says so (`NativeAggregateReadBack.NullRowField`). `Average` over what a group or an array was reduced to declines if the
+  reduction can have skipped a null (`NativeAggregateReadBack.MayHaveSkippedNull`), and so does one after a set operation over projected values (#280). The exception is a
   grouped `Min`/`Max`/`Average` of a BARE leaf under an optional complex property (#73): its all-missing group is null, so the group output
   is flagged `ThrowsOnNull` and read strictly (`ReducesPossiblyUnmatchedJoinSideToDefault`'s `readsStrictly`). A flagged output cannot be
   a post-group `Where`/`OrderBy` operand (`TryResolveProjectedAlias`; a throwing group KEY stays usable there), a `Having` side, an ordering aggregate or a nested construction
