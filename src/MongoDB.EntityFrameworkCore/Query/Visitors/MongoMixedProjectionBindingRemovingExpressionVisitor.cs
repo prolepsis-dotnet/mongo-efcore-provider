@@ -716,6 +716,9 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
                 case var _ when NativeQueryParameter.TryGetQueryParameterName(node, out _):
                     return NativeQueryParameter.ReplaceQueryParameters(node, QueryCompilationContext.QueryContextParameter);
 
+                case BinaryExpression { NodeType: ExpressionType.And or ExpressionType.Or or ExpressionType.ExclusiveOr } condition when condition.Type == typeof(bool):
+                    return Expression.MakeBinary(condition.NodeType, EvaluateTest(condition.Left), EvaluateTest(condition.Right));
+
                 // `new DateTime(x.Since.Year, 1, 1)`
                 case NewExpression { Constructor: not null } construction when MongoProjectionBindingExpressionVisitor.IsConstructedTime(construction):
                     return PropagateNull(
@@ -754,9 +757,8 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
                     return not.Update(owner.TryReadScalarProperty(not.Operand, typeof(bool), out var flag) ? flag : EvaluateTest(not.Operand));
 
                 // `x.Score != null ? (int?)x.Score.Value : null` comes without its test: the value as a nullable is the nullable itself.
-                case UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Operand: MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: { } source } } cast
-                    when source.Type.IsNullableValueType() && cast.Type.IsNullableValueType():
-                    return Expression.MakeUnary(cast.NodeType, Evaluate(source), cast.Type, cast.Method);
+                case UnaryExpression cast when cast.Type.IsNullableValueType() && EvaluateCastOfValue(cast) is { } nullable:
+                    return nullable;
 
                 case UnaryExpression unary:
                     var operand = Evaluate(unary.Operand);
@@ -767,6 +769,16 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
                     return MarkUnresolved(node);
             }
         }
+
+        // `(long?)x.Score.Value`: only casts around the Value.
+        private Expression? EvaluateCastOfValue(Expression node)
+            => node switch
+            {
+                MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: { } source } when source.Type.IsNullableValueType() => Evaluate(source),
+                UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } cast when cast.Type.IsValueType && EvaluateCastOfValue(cast.Operand) is { } value
+                    => Expression.MakeUnary(cast.NodeType, value, cast.Type.MakeNullable(), cast.Method),
+                _ => null
+            };
 
         private Expression EvaluateTest(Expression node)
             => Evaluate(node) is var test && test.Type == typeof(bool?) ? Expression.Coalesce(test, Expression.Constant(false)) : test;

@@ -139,6 +139,7 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
         ["Complement"] = Value(o => (int?)~o.Customer!.Rank, o => ~o.Customer?.Rank),
         ["Value_after_a_null_check"] = Value(
             o => o.Customer!.ParentId != null ? (int?)o.Customer.ParentId.Value : null, o => o.Customer?.ParentId),
+        ["Value_as_another_number"] = Value(o => (long?)o.Customer!.ParentId!.Value, o => (long?)o.Customer?.ParentId),
         ["Value_after_a_null_check_computed"] = Value(
             o => o.Customer!.ParentId != null ? (int?)(o.Customer.ParentId.Value + 1) : null, o => o.Customer?.ParentId + 1),
         ["Equal_texts"] = Value(o => o.Customer!.Name!.Equals(o.Customer.Code) ? 1 : 0, o => Equals(o.Customer?.Name, o.Customer?.Code) ? 1 : 0),
@@ -196,6 +197,21 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
             db.Customers.OrderBy(c => c.Id).Select(c => new { A = c.Since + TimeSpan.FromDays(1), B = c.Since - day, C = (c.Since - TimeSpan.FromDays(1)).Year.ToString(), D = ~c.Rank, E = new DateTime(c.Since.Year, 1, 1) }));
     }
 
+    // As the entity has it
+    [Theory]
+    [InlineData(MongoQueryProvider.NativeOnly)]
+    [InlineData(MongoQueryProvider.Native)]
+    public void A_stored_null_of_a_required_value_is_its_default(MongoQueryProvider mode)
+    {
+        using var db = fixture.Create(mode);
+        var incomplete = db.Incomplete.Where(i => i.Home != null);
+        Assert.Equal(0, incomplete.Single().Home!.Number);
+        Assert.Equal(0, incomplete.Select(i => new Tuple<Incomplete, int?>(i, (int?)i.Home!.Number)).Single().Item2);
+        Assert.Equal(1, incomplete.Select(i => new Tuple<Incomplete, int?>(i, (int?)(i.Home!.Number + 1))).Single().Item2);
+        Assert.Equal("r0", incomplete.Select(i => new Tuple<Incomplete, string>(i, "r" + i.Home!.Number)).Single().Item2);
+        Assert.Equal("other", incomplete.Select(i => new Tuple<Incomplete, string>(i, i.Home!.Number > 0 ? "more" : "other")).Single().Item2);
+    }
+
     [Fact]
     public void An_argument_is_not_evaluated_for_a_null_text()
     {
@@ -233,9 +249,9 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
     public void A_required_value_that_a_document_lacks_is_null_in_a_nullable_member_of_the_key(MongoQueryProvider mode)
     {
         using var db = fixture.Create(mode);
-        Assert.Null(Assert.Single(db.Incomplete.GroupBy(o => new { L = (Level?)o.Level }).Select(g => g.Key).ToList()).L);
-        Assert.Null(Assert.Single(db.Incomplete.GroupBy(o => new { o.Code }).Select(g => g.Key).ToList()).Code);
-        Assert.Null(Assert.Single(db.Incomplete.GroupBy(o => new { o.Code }).Select(g => g.Key.Code).ToList()));
+        Assert.Null(Assert.Single(db.Incomplete.Where(o => o.Home == null).GroupBy(o => new { L = (Level?)o.Level }).Select(g => g.Key).ToList()).L);
+        Assert.Null(Assert.Single(db.Incomplete.Where(o => o.Home == null).GroupBy(o => new { o.Code }).Select(g => g.Key).ToList()).Code);
+        Assert.Null(Assert.Single(db.Incomplete.Where(o => o.Home == null).GroupBy(o => new { o.Code }).Select(g => g.Key.Code).ToList()));
     }
 
     private static (Func<Db, IEnumerable<object?>>, Func<List<Order>, IEnumerable<object?>>) Select(
@@ -291,6 +307,7 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
         public int Id { get; set; }
         public Level Level { get; set; }
         public string Code { get; set; } = "";
+        public Home? Home { get; set; }
     }
 
     public class Db(DbContextOptions<Db> options) : DbContext(options)
@@ -310,6 +327,7 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
             });
             modelBuilder.Entity<Incomplete>(b =>
             {
+                b.OwnsOne(o => o.Home);
                 b.Property(o => o.Level).HasConversion<string>();
                 b.Property(o => o.Code).HasConversion(v => "#" + v, v => v.Substring(1));
             });
@@ -359,7 +377,11 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
             await using var db = Create(MongoQueryProvider.NativeOnly);
             db.AddRange(Orders);
             await db.SaveChangesAsync();
-            await MongoDatabase.GetCollection<BsonDocument>("Incomplete").InsertOneAsync(new() { ["_id"] = 1 });
+            await MongoDatabase.GetCollection<BsonDocument>("Incomplete").InsertManyAsync(
+            [
+                new() { ["_id"] = 1 },
+                new() { ["_id"] = 2, ["Level"] = "Low", ["Code"] = "#x", ["Home"] = new BsonDocument { ["Number"] = BsonNull.Value, ["Since"] = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc) } }
+            ]);
         }
 
         public Db Create(MongoQueryProvider mode)

@@ -276,10 +276,19 @@ internal static class BsonBinding
 
     /// <summary>
     /// Create the expression which reads <paramref name="property"/> as a value that is <see langword="null"/> when there is no document, even if
-    /// the property is not nullable.
+    /// the property is not nullable. Any other value is the one that the entity has: a stored null of a property that can't be null is its default value.
     /// </summary>
     internal static MethodCallExpression CreateGetNullablePropertyValue(Expression bsonDocExpression, IProperty property)
-        => CreateGetPropertyValue(bsonDocExpression, Expression.Constant(new PropertyReadInfo(property)), property.ClrType.MakeNullable());
+        => property.ClrType.IsValueType && !property.ClrType.IsNullableValueType()
+            ? Expression.Call(
+                null, GetPropertyValueOrNullMethodInfo.MakeGenericMethod(property.ClrType), bsonDocExpression, Expression.Constant(new PropertyReadInfo(property)))
+            : CreateGetPropertyValue(bsonDocExpression, Expression.Constant(new PropertyReadInfo(property)), property.ClrType);
+
+    private static readonly MethodInfo GetPropertyValueOrNullMethodInfo
+        = typeof(BsonBinding).GetMethod(nameof(GetPropertyValueOrNull), BindingFlags.Static | BindingFlags.NonPublic)!;
+
+    private static T? GetPropertyValueOrNull<T>(BsonDocument? document, PropertyReadInfo property) where T : struct
+        => document == null ? null : GetPropertyValue<T>(document, property);
 
     private static MethodCallExpression CreateGetPropertyValueAtElement(
         Expression bsonDocExpression,
