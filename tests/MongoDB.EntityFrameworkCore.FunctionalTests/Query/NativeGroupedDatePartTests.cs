@@ -79,6 +79,9 @@ public class NativeGroupedDatePartTests(TemporaryDatabaseFixture database) : ICl
         ["cast to nullable, Sum"] = q => new object?[] { q.Select(d => (DateTime?)d.When).Sum(x => (int?)x!.Value.Hour) },
         ["cast to nullable, missing"] = q => q.Where(d => d.Boss != null).Select(d => new { S = (DateTime?)d.Boss!.Date }).Where(x => x.S!.Value.Year == 2020),
         ["conditional, Where"] = q => q.Where(d => (d.Number == 1 ? d.Date : Late).Hour == 23).Select(d => new { d.Id }),
+        ["cast to nullable, missing, Distinct"] = q => q.Where(d => d.Boss != null).Select(d => new { S = (DateTime?)d.Boss!.Date, d.Name }).Distinct().Where(x => x.S!.Value.Year == 2020),
+        ["nullable, Union"] = q => q.Select(d => d.Sent).Union(q.Select(d => d.Sent)).Where(x => x != null && x.Value.Year == 2020).Select(x => new { x }),
+        ["nullable, Concat"] = q => q.Select(d => new { d.Id, d.Sent }).Concat(q.Select(d => new { d.Id, d.Sent })).Where(x => x.Sent != null && x.Sent.Value.Hour == 5),
         ["conditional, null"] = q => q.Where(d => d.Number == 1 && (d.Number == 1 ? d.Date : (DateTime?)null)!.Value.Year == 2020).Select(d => new { d.Id }),
         ["conditional, owned"] = q => q.Where(d => (d.Number == 1 ? d.Box.Date : d.Date).Day == 3).Select(d => new { d.Id }),
 
@@ -137,6 +140,9 @@ public class NativeGroupedDatePartTests(TemporaryDatabaseFixture database) : ICl
         ["local date or a value"] = q => q.Where(d => (d.MaybeLocal ?? Day).Hour == 5).Select(d => new { d.Id }),
         ["one local date or another"] = q => q.Where(d => (d.Number == 1 ? d.Date : d.Local).Hour == 5).Select(d => new { d.Id }),
         ["changed date or a value"] = q => q.Where(d => (d.Number == 1 ? d.Shifted : Day).Day == 2).Select(d => new { d.Id }),
+        ["Distinct of the date of a reference"] = q => q.Where(d => d.Boss != null).Select(d => new { d.Boss!.Date, d.Name }).Distinct().Where(x => x.Date.Year == 2020),
+        ["Union of the value of a nullable"] = q => q.Select(d => new { S = d.Sent!.Value }).Union(q.Select(d => new { S = d.Sent!.Value })).Where(x => x.S.Year == 2020),
+        ["Concat of the value of a nullable"] = q => q.Select(d => new { S = d.Sent!.Value }).Concat(q.Select(d => new { S = d.Sent!.Value })).Where(x => x.S.Year == 2020),
         ["Distinct of the value of a nullable, GroupBy"] = q => q.Select(d => d.Sent!.Value).Distinct().GroupBy(x => x.Year).Select(g => new { g.Key, N = g.Count() }),
         // The time that a clock or a captured date shows depends on its kind, which the rows don't tell.
         ["cast of a local date"] = q => q.Where(d => ((DateTime?)d.Local)!.Value.Hour == 5).Select(d => new { d.Id }),

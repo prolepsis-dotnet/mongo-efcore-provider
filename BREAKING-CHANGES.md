@@ -392,6 +392,7 @@ db.Items.Where(x => x.Tags == null).ExecuteDelete();                  // deleted
 #### New behavior
 
 Only an array that is itself `null`, or missing, is `null`. This is about arrays whose items can be `null`, such as `List<string>` or `int?[]`.
+The same goes for `lists.Contains(x.Tags)` when one of the `lists` is `null`.
 
 #### Mitigations
 

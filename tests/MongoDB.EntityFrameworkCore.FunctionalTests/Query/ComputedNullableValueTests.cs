@@ -59,6 +59,26 @@ public class ComputedNullableValueTests(TemporaryDatabaseFixture database) : ICl
         ["left_join_computed_max"] = Same(q => (from o in q.Where(o => o.Score != null) join p in q on o.Id equals p.Id into j from p in j.DefaultIfEmpty() select o.Score!.Value + Math.Max(p.Rank, 0)).Max()),
         ["many_computed_nullable_intersect"] = Same(q => q.Select(o => new { o.Id, V = (int?)2 }).Intersect(q.SelectMany(o => o.Lines, (o, l) => new { o.Id, V = o.Score + l.Qty }))),
 
+        // The distinct values of a group (#577)
+        ["group_distinct_count"] = Same(q => q.GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Where(o => o.Score != null).Select(o => o.Score).Distinct().Count() })),
+        ["group_distinct_count_filtered_rows"] = Same(q => q.Where(o => o.Score != null).GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Select(o => o.Score).Distinct().Count() })),
+        ["group_distinct_count_guarded"] = Same(q => q.GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Select(o => o.Score != null ? o.Score.Value : 0).Distinct().Count() })),
+        ["group_distinct_count_where"] = Same(q => q.GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Where(o => o.Score != null).Select(o => o.Score!.Value).Distinct().Count() })),
+        ["group_distinct_count_where_has_value"] = Same(q => q.GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Where(o => o.Score.HasValue && o.Rank > 0).Select(o => o.Score!.Value).Distinct().Count() })),
+        ["group_distinct_count_where_less"] = Same(q => q.GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Where(o => o.Score < 3).Select(o => o.Score!.Value).Distinct().Count() })),
+        ["group_distinct_count_where_equal"] = Same(q => q.GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Where(o => o.Score == 2).Select(o => o.Score!.Value).Distinct().Count() })),
+        ["group_distinct_count_where_value"] = (q => q.GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Where(o => o.Score!.Value < 3).Select(o => o.Score!.Value).Distinct().Count() }), q => q.GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Where(o => o.Score < 3).Select(o => o.Score!.Value).Distinct().Count() })),
+        ["group_distinct_count_where_rows"] = Same(q => q.Where(o => o.Score != null).GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Select(o => o.Score!.Value).Distinct().Count() })),
+        ["group_distinct_count_where_rows_less"] = Same(q => q.Where(o => o.Score < 3 && o.Id > 0).GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Select(o => new { V = o.Score!.Value + 1 }).Distinct().Count() })),
+        // Both are null in one row.
+        ["group_distinct_count_where_two_fields"] = Same(q => q.GroupBy(o => o.Rank).Select(g => new { g.Key, N = g.Where(o => o.Score <= o.CustomerId).Select(o => o.Score!.Value).Distinct().Count() })),
+        ["group_distinct_count_where_two_fields_reversed"] = Same(q => q.GroupBy(o => o.Rank).Select(g => new { g.Key, N = g.Where(o => o.CustomerId >= o.Score).Select(o => o.Score!.Value).Distinct().Count() })),
+        ["group_distinct_count_coalesced"] = Same(q => q.GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Select(o => o.Score ?? 0).Distinct().Count() })),
+        ["group_distinct_count_object"] = Same(q => q.GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Select(o => new { o.Rank, o.Score }).Distinct().Count() })),
+        ["group_distinct_count_required"] = Same(q => q.GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Select(o => o.Rank + 1).Distinct().Count() })),
+        ["group_distinct_max"] = Same(q => q.Where(o => o.Score != null).GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Select(o => o.Score!.Value).Distinct().Max() })),
+        ["group_distinct_sum"] = Same(q => q.Where(o => o.Score != null).GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Select(o => o.Score!.Value).Distinct().Sum() })),
+
         // A key of a group
         ["key_where"] = (q => Keys(q).Where(x => x.Key!.Value > 1), q => Keys(q).Where(x => x.Key > 1)),
         ["key_where_less"] = (q => Keys(q).Where(x => x.Key!.Value < 2), q => Keys(q).Where(x => x.Key < 2)),
@@ -304,6 +324,37 @@ public class ComputedNullableValueTests(TemporaryDatabaseFixture database) : ICl
     {
         using var db = Setup(mode);
         Assert.IsNotType<NativeTranslationNotSupportedException>(Assert.Throws<InvalidOperationException>(() => NullReads[shape](db.Orders)));
+    }
+
+    // C# throws for the null, which would be counted as one more value (#577).
+    private static readonly Dictionary<string, Func<IQueryable<Order>, IQueryable<object>>> NullCounts = new()
+    {
+        ["count"] = q => q.GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Select(o => o.Score!.Value).Distinct().Count() }),
+        ["long count"] = q => q.GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Select(o => o.Score!.Value).Distinct().LongCount() }),
+        ["filtered"] = q => q.GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Where(o => o.Rank > 1).Select(o => o.Sent!.Value).Distinct().Count() }),
+        ["cast"] = q => q.GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Select(o => (int)o.Score!).Distinct().Count() }),
+        ["computed"] = q => q.GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Select(o => o.Score!.Value + 1).Distinct().Count() }),
+        ["enum"] = q => q.GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Select(o => o.Level!.Value).Distinct().Count() }),
+        ["filter that keeps nulls"] = q => q.GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Where(o => o.Score != 7).Select(o => o.Score!.Value).Distinct().Count() }),
+        ["filter with or"] = q => q.GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Where(o => o.Score != null || o.Id > 0).Select(o => o.Score!.Value).Distinct().Count() }),
+        ["filter on another value"] = q => q.Where(o => o.Sent != null).GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Select(o => o.Score!.Value).Distinct().Count() }),
+        ["filter on rows before a join"] = q => q.Where(o => o.Score != null).Join(q, a => 1, b => 1, (a, b) => new { a, b }).GroupBy(x => x.a.Name).Select(g => new { g.Key, N = g.Select(x => x.b.Score!.Value).Distinct().Count() }),
+        ["filter on the other side of a join"] = q => q.Join(q, a => 1, b => 1, (a, b) => new { a, b }).GroupBy(x => x.a.Name).Select(g => new { g.Key, N = g.Where(x => x.b.Score > 0).Select(x => x.a.Score!.Value).Distinct().Count() }),
+        ["filter on one side of a Concat"] = q => q.Where(o => o.Score != null).Concat(q).GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Select(o => o.Score!.Value).Distinct().Count() }),
+        ["object"] = q => q.GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Select(o => new { o.Rank, V = o.Score!.Value }).Distinct().Count() }),
+        ["in a computation"] = q => q.GroupBy(o => o.Name).Select(g => new { g.Key, N = g.Select(o => o.Score!.Value).Distinct().Count() + 1 }),
+        ["filter on groups"] = q => q.GroupBy(o => o.Name).Where(g => g.Select(o => o.Score!.Value).Distinct().Count() > 1).Select(g => new { g.Key }),
+        ["order of groups"] = q => q.GroupBy(o => o.Name).OrderBy(g => g.Select(o => o.Score!.Value).Distinct().Count()).Select(g => new { g.Key }),
+        ["after Distinct"] = q => q.Select(o => new { o.Name, V = o.Score!.Value }).Distinct().GroupBy(x => x.Name).Select(g => new { g.Key, N = g.Select(x => new { W = x.V + 1 }).Distinct().Count() }),
+    };
+
+    public static TheoryData<string> NullCountNames => new(NullCounts.Keys);
+
+    [Theory, MemberData(nameof(NullCountNames))]
+    public void Distinct_count_of_the_value_of_a_nullable_in_a_group_is_refused(string shape)
+    {
+        using var db = Setup(MongoQueryProvider.NativeOnly);
+        Assert.Throws<NativeTranslationNotSupportedException>(() => NullCounts[shape](db.Orders).ToList());
     }
 
 #if !EF8
