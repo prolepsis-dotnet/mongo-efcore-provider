@@ -356,6 +356,8 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
         ["row of a join compared with null"] = q => q.Join(q, o => o.Id, p => p.Id, (o, p) => new { o.Country, p.Year }).Select(r => new { r.Country, Ok = r != null }).ToList(),
         ["row of a left join, made after it, compared with null"] = q => (from o in q join p in q.Where(x => x.Year == 2021) on o.Id equals p.Id into ps from p in ps.DefaultIfEmpty() select new { o.Id, City = p == null ? null : p.City }).Select(r => new { r.City, None = r == null }).ToList(),
         ["row of a join, Distinct, member, Contains"] = q => q.Join(q, o => o.Id, p => p.Id, (o, p) => new NameRow(p.City)).Distinct().Select(r => r.Name).Contains("NYC"),
+        // The row is missing where the join matched nothing.
+        ["row of a left join compared with null"] = q => (from o in q join p in q.Where(x => x.Year == 2021).Select(x => new PlaceRow(x.City, x.Id)) on o.Id equals p.Year into ps from p in ps.DefaultIfEmpty() select new { o.Id, None = p == null }).ToList(),
         ["initialized object compared with null"] = q => q.Select(o => new OuterBox { Place = new PlaceRow(o.Country, o.Year) }).Select(r => new { r.Place.Country, Ok = r != null }).ToList(),
 
         // These worked without the rule.
@@ -396,8 +398,6 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
         ["member of an interface, Contains"] = q => q.Select(o => new Doubled(o.Country, o.Lines.Count)).Select(r => r.Name + ((ICounted)r).Count).Contains("US4"),
         ["member of an interface through a type parameter, Contains"] = q => InterfaceNames(q.Select(o => new Masked(o.Country))).Contains("US"),
         ["member called as one of a tuple, Contains"] = q => q.Select(o => new Labeled(o.Country, o.Year)).Select(r => r.Item1).Contains("US"),
-        // The row is missing where the join matched nothing.
-        ["row of a left join compared with null"] = q => (from o in q join p in q.Where(x => x.Year == 2021).Select(x => new PlaceRow(x.City, x.Id)) on o.Id equals p.Year into ps from p in ps.DefaultIfEmpty() select new { o.Id, None = p == null }).ToList(),
         ["one row or another"] = q => q.Select(o => o.Year > 2020 ? new NameRow(o.Country) : new NameRow(o.City)).Distinct().Where(r => r.Name == "UK").ToList()
     };
 

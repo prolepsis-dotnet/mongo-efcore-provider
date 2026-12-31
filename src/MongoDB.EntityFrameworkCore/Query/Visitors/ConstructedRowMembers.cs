@@ -109,7 +109,7 @@ internal sealed class ConstructedRowMembers : ExpressionVisitor
     }
 
     // `Tuple.Create(a, b)` and `ValueTuple.Create(a, b)`.
-    private static NewExpression? TryGetTupleConstruction(Expression value)
+    internal static NewExpression? TryGetTupleConstruction(Expression value)
         => value is MethodCallExpression { Object: null, Method.Name: nameof(Tuple.Create), Arguments: { Count: > 0 and <= 7 } arguments } call
            && (call.Method.DeclaringType == typeof(Tuple) || call.Method.DeclaringType == typeof(ValueTuple))
            && call.Type.GetConstructors() is [var constructor]
@@ -321,8 +321,8 @@ internal sealed class ConstructedRowMembers : ExpressionVisitor
         {
             protected override Expression VisitBinary(BinaryExpression node)
             {
-                // Also with null: such a test is left of a row that can be missing (ConstructedRowNullCheckRemover), and its members would all be null then.
-                if (node.NodeType is ExpressionType.Equal or ExpressionType.NotEqual)
+                // Not with null: such a test is left of a row that can be missing (ConstructedRowNullCheckRemover), and LeftJoinedRowNullChecks answers it.
+                if (node.NodeType is ExpressionType.Equal or ExpressionType.NotEqual && ConstructedRowNullCheckRemover.FindNullTested(node) is null)
                 {
                     finder.TakeWhole(node.Left.RemoveConvert().Type);
                     finder.TakeWhole(node.Right.RemoveConvert().Type);
@@ -361,6 +361,21 @@ internal sealed class ConstructedRowMembers : ExpressionVisitor
                     finder.TakeWhole(node.Type);
 
                 return base.Visit(node);
+            }
+
+            // The value that is compared with null isn't used itself, as in MemberReader.
+            protected override Expression VisitBinary(BinaryExpression node)
+            {
+                switch (ConstructedRowNullCheckRemover.FindNullTested(node))
+                {
+                    case ParameterExpression:
+                        return node;
+                    case MemberExpression member:
+                        VisitMember(member);
+                        return node;
+                    default:
+                        return base.VisitBinary(node);
+                }
             }
 
             protected override Expression VisitMember(MemberExpression node)
