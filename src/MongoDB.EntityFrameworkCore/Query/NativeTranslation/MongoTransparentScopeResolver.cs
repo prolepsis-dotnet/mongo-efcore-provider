@@ -103,15 +103,23 @@ internal static class MongoTransparentScopeResolver
             return base.VisitMember(node);
         }
 
-        // `((Dog)ti.Inner).Bark`: the receiver is a downcast of the scope, which says which type declares the member. Keep the cast.
+        // `((Dog)ti.Inner).Bark`: the receiver is a downcast of the scope, which says which type declares the member. Keep every cast:
+        // `ti.Inner as Puppy` is null for another type, and one to a sibling type is told by the whole chain.
         protected override Expression VisitUnary(UnaryExpression node)
-            => MemberOwnerType.IsDowncast(node, out var operand, out var castType) && TryReroot(operand, out var row)
-                ? Expression.Convert(row, castType)
+            => MemberOwnerType.IsDowncast(node, out var operand, out _) && TryReroot(operand, out var row)
+                ? CastAs(node, row)
                 : base.VisitUnary(node);
+
+        private static Expression CastAs(Expression cast, Expression row)
+            => cast is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked or ExpressionType.TypeAs } layer
+                ? Expression.MakeUnary(layer.NodeType, CastAs(layer.Operand, row), layer.Type)
+                : row;
 
         // `ti.Inner is Dog`.
         protected override Expression VisitTypeBinary(TypeBinaryExpression node)
-            => node.NodeType == ExpressionType.TypeIs && TryReroot(node.Expression.RemoveConvert(), out var row)
+            => node.NodeType == ExpressionType.TypeIs
+               && !MemberOwnerType.IsDowncast(node.Expression, out _, out _)
+               && TryReroot(node.Expression.RemoveConvert(), out var row)
                 ? Expression.TypeIs(row, node.TypeOperand)
                 : base.VisitTypeBinary(node);
 

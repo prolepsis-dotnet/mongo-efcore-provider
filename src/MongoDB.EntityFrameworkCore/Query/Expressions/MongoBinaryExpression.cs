@@ -40,6 +40,12 @@ internal sealed class MongoBinaryExpression : MongoExpression
     public MongoExpression Right { get; }
 
     /// <summary>
+    /// Whether this compares the key of an entity because the query compares the entity itself: that can't be left to the client, which would compare
+    /// instances.
+    /// </summary>
+    internal bool ComparesEntityKey { get; init; }
+
+    /// <summary>
     /// Whether <see cref="Operator"/> is one of the six comparisons (<c>==</c>, <c>!=</c>, <c>&lt;</c>, <c>&lt;=</c>,
     /// <c>&gt;</c>, <c>&gt;=</c>).
     /// </summary>

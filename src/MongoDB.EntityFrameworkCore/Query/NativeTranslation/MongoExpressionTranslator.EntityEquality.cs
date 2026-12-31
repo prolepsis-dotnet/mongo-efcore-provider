@@ -32,7 +32,7 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// <remarks>
 /// <c>c == null</c> and <c>c == c</c> decline here (<see cref="TranslateComparisonCore"/>'s $$ROOT check handles them).
 /// One operand must be <see cref="SelfParam"/>; the other a constant, object initializer or query parameter of the
-/// same CLR type. Reference-navigation operands and two-sided join comparisons (EF-216) are out of scope.
+/// type of the same hierarchy. <see cref="TryTranslateJoinedEntityComparison"/> compares a reference or a joined entity.
 /// Rewritten, as relational does, to per-key comparisons: <c>Equal</c> is an AND, <c>NotEqual</c> its exact De Morgan
 /// complement (safe because <c>$eq</c>/<c>$ne</c> partition the value space). A constant comparand's key is read at
 /// translation time; a query-parameter comparand becomes a <see cref="MongoParameterExpression"/> with
@@ -93,7 +93,7 @@ internal sealed partial class MongoExpressionTranslator
         if (otherSide is ConstantExpression { Value: null })
             return false;
 
-        if (!IsOfScopeHierarchy(otherSide.Type))
+        if (!IsOfHierarchy(otherSide.Type, ScopeEntityType))
             return false;
 
         result = CombineKeyComparisons(
@@ -106,7 +106,7 @@ internal sealed partial class MongoExpressionTranslator
                 return new MongoBinaryExpression(
                     isNotEqual ? MongoBinaryOperator.NotEqual : MongoBinaryOperator.Equal,
                     new MongoFieldExpression(keyProperty, GetPropertyFieldPath(keyProperty)),
-                    valueExpr);
+                    valueExpr) { ComparesEntityKey = true };
             },
             combineWithAnd: !isNotEqual);
 
@@ -118,9 +118,9 @@ internal sealed partial class MongoExpressionTranslator
         => MemberOwnerType.IsDowncast(node, out var row, out _) && IsSelfParamTheEntity(Unwrap(row));
 
     // A type of the hierarchy that the entity is of: they share one key, so a dog can be compared with an animal.
-    private bool IsOfScopeHierarchy(Type type)
-        => type == _scopeType.ClrType
-           || ScopeEntityType.Model.FindEntityTypes(type).Any(e => e.GetRootType() == ScopeEntityType.GetRootType());
+    private static bool IsOfHierarchy(Type type, IEntityType entityType)
+        => type == entityType.ClrType
+           || entityType.Model.FindEntityTypes(type).Any(e => e.GetRootType() == entityType.GetRootType());
 
     private static MongoExpression? CombineKeyComparisons(
         IReadOnlyList<IProperty> keyProperties, Func<IProperty, MongoExpression?> buildComparison, bool combineWithAnd)
@@ -146,7 +146,12 @@ internal sealed partial class MongoExpressionTranslator
     private static bool TryExtractEntityKeyValue(Expression entityValue, IProperty key, [NotNullWhen(true)] out MongoExpression? result)
     {
         if (TryExtractEntityMemberValue(entityValue, key, out result))
+        {
+            if (result is MongoParameterExpression parameter)
+                result = new MongoParameterExpression(parameter.Name, key, parameter.ExtractFromEntityValue) { IsEntityKey = true };
+
             return true;
+        }
 
         var construction = entityValue is MemberInitExpression memberInit
                            && !memberInit.Bindings.Any(b => MemberMatchesProperty(b.Member, key))
@@ -223,7 +228,7 @@ internal sealed partial class MongoExpressionTranslator
             return false;
 
         var elementType = Unwrap(collection).Type.TryGetEnumerableElementType();
-        if (elementType is null || !IsOfScopeHierarchy(elementType))
+        if (elementType is null || !IsOfHierarchy(elementType, ScopeEntityType))
             return false;
 
         var primaryKey = ScopeEntityType.FindPrimaryKey();
@@ -281,7 +286,12 @@ internal sealed partial class MongoExpressionTranslator
             var getter = keyProperty.GetGetter();
             var keys = new List<object?>();
             foreach (var item in items)
-                keys.Add(item is null ? null : getter.GetClrValue(item));
+            {
+                // An entity without a key is equal to no document, also to none at all, which a null item is.
+                var key = item is null ? null : getter.GetClrValue(item);
+                if (item is null || key is not null)
+                    keys.Add(key);
+            }
 
             return new MongoConstantExpression(keys, keyProperty);
         }

@@ -35,7 +35,7 @@ public class NativeOwnedEntityEqualityTests(TemporaryDatabaseFixture database) :
 {
     public class Addr
     {
-        public string City { get; set; } = "";
+        public string? City { get; set; } = "";
 
         // Non-nullable, so a runtime-null parameter comparand is not all-nullable properties.
         public int Zip { get; set; }
@@ -114,6 +114,46 @@ public class NativeOwnedEntityEqualityTests(TemporaryDatabaseFixture database) :
                 return db.Entities.AsNoTracking().Where(p => p.Home == none).Select(p => p.Id).OrderBy(id => id).ToList();
             },
             ["homeMissing", "homeNull", "visitsEmpty", "visitsMissing", "visitsNull", "visitsX"]);
+    }
+
+    // Unlike the key of an entity, a null property of an owned object is a value: it equals a null or a missing one.
+    [Theory]
+    [InlineData("eq", new[] { "homeCityMissing", "homeCityNull" })]
+    [InlineData("ne", new[] { "homeX", "visitsCityNull" })]
+    [InlineData("eq_constructed", new[] { "homeCityMissing", "homeCityNull" })]
+    [InlineData("contains", new[] { "visitsCityNull" })]
+    [InlineData("any", new[] { "visitsCityNull" })]
+    [InlineData("any_constructed", new[] { "visitsCityNull" })]
+    public void A_captured_owned_object_with_a_null_property(string shape, string[] expected)
+    {
+        var name = TemporaryDatabaseFixtureBase.CreateCollectionName("ownednull", shape);
+        database.MongoDatabase.GetCollection<BsonDocument>(name).InsertMany(
+        [
+            new BsonDocument { { "_id", "homeX" }, { "Home", AddrDoc("X", 2) } },
+            new BsonDocument { { "_id", "homeCityNull" }, { "Home", new BsonDocument { { "City", BsonNull.Value }, { "Zip", 2 } } } },
+            new BsonDocument { { "_id", "homeCityMissing" }, { "Home", new BsonDocument("Zip", 2) } },
+            new BsonDocument { { "_id", "visitsCityNull" }, { "Visits", new BsonArray { new BsonDocument { { "City", BsonNull.Value }, { "Zip", 2 } } } } }
+        ]);
+        var collection = database.OpenCollection<Person>(name);
+
+        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
+        {
+            using var db = Create(collection, mode);
+            string? city = null;
+            var zip = 2;
+            var x = new Addr { City = null, Zip = 2 };
+            var q = db.Entities.AsNoTracking();
+            q = shape switch
+            {
+                "eq" => q.Where(p => p.Home == x),
+                "ne" => q.Where(p => p.Home != x),
+                "eq_constructed" => q.Where(p => p.Home == new Addr { City = city, Zip = zip }),
+                "contains" => q.Where(p => p.Visits.Contains(x)),
+                "any" => q.Where(p => p.Visits.Any(v => v == x)),
+                _ => q.Where(p => p.Visits.Any(v => v == new Addr { City = city, Zip = zip }))
+            };
+            Assert.Equal(expected, q.Select(p => p.Id).ToList().Order());
+        }
     }
 
     private static SingleEntityDbContext<Person> Create(TestCollection<Person> collection, MongoQueryProvider mode)

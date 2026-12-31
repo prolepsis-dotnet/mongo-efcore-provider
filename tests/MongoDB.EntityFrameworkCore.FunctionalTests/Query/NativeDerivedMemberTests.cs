@@ -333,8 +333,8 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
         Assert.Equal("Dog1", Run(z => z.Animals.Where(a => animals.Contains(a as Dog)), mode));
     }
 
-    // The native translator doesn't compare a joined entity with a value yet.
     [Theory]
+    [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.DriverLinq)]
     public void Comparing_a_cast_reference_with_a_value_compares_the_type(MongoQueryProvider mode)
@@ -356,6 +356,7 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
 
     // An abstract type has no discriminator value here, which must not match a trip without a vehicle.
     [Theory]
+    [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.DriverLinq)]
     public void A_missing_reference_is_not_of_an_abstract_type(MongoQueryProvider mode)
