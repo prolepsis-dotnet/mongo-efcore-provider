@@ -194,6 +194,13 @@ public class NestedObjectAfterDistinctTests(TemporaryDatabaseFixture database) :
         ["Deep_named_distinct_rows"] = q => q.Select(d => new { P = new { Address = new Place { City = d.Name, Zip = d.Number + 1 }, N = d.Number + 2 } }).Distinct(),
         ["Value_named_as_owned_null"] = q => q.Select(d => new { A = d.Number, Address = d.Rank }).Distinct().Where(r => r.Address == null),
         ["Value_named_as_owned_not_null"] = q => q.Select(d => new { A = d.Number, Address = d.Rank }).Distinct().Where(r => r.Address != null),
+        // An object that the query makes is never null.
+        ["Value_object_null"] = q => q.Select(d => new { P = new { Q = new { A = d.Number + 1 }, B = d.Number + 2 }, Q = d.Rank }).Distinct().Where(r => r.P.Q == null),
+        ["Value_object_not_null"] = q => q.Select(d => new { P = new { Q = new { A = d.Number + 1 }, B = d.Number + 2 }, Q = d.Rank }).Distinct().Where(r => r.P.Q != null),
+        ["Inner_name_not_null"] = q => q.Select(d => new { Name = new { Name = d.Rank, N = d.Number + 1 } }).Distinct().Where(r => r.Name != null),
+        ["Named_is_null"] = q => q.Select(d => new { Address = new Place { City = d.Name, Zip = d.Number + 1 } }).Distinct().Where(r => r.Address == null),
+        ["Made_named_is_null"] = q => q.Select(d => new { P = new Place { City = d.Name, Zip = d.Number + 1 } }).Distinct().Where(r => r.P == null),
+        ["Deep_named_is_null"] = q => q.Select(d => new { P = new { Address = new Place { City = d.Name, Zip = d.Number + 1 }, N = d.Number + 2 } }).Distinct().Where(r => r.P.Address == null),
         ["Value_named_as_owned_order"] = q => q.Select(d => new { A = d.Number, Address = d.Rank }).Distinct().OrderByDescending(r => r.Address).Take(1),
         ["Cond_number_distinct"] = q => q.GroupBy(d => d.Id).Select(g => new { K = g.Count() > 1 ? g.Key : 0 }).Distinct(),
         ["Grouped_group"] = q => q.GroupBy(d => new { d.Name, d.Rank, d.Converted, d.Day }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), g.Key.Day, Q = new { Deep = g.Key.Name } } }).Distinct().GroupBy(r => r.P.Name).Select(g => new { g.Key, X = g.Count() }),
@@ -253,12 +260,6 @@ public class NestedObjectAfterDistinctTests(TemporaryDatabaseFixture database) :
     private static readonly Dictionary<string, Func<IQueryable<Row>, IEnumerable<object?>>> Refusals = new()
     {
         // An object that the query makes compared with null, and a constant in one before a Concat: only the driver answers these (#280).
-        ["Value_object_null"] = q => q.Select(d => new { P = new { Q = new { A = d.Number + 1 }, B = d.Number + 2 }, Q = d.Rank }).Distinct().Where(r => r.P.Q == null),
-        ["Value_object_not_null"] = q => q.Select(d => new { P = new { Q = new { A = d.Number + 1 }, B = d.Number + 2 }, Q = d.Rank }).Distinct().Where(r => r.P.Q != null),
-        ["Inner_name_not_null"] = q => q.Select(d => new { Name = new { Name = d.Rank, N = d.Number + 1 } }).Distinct().Where(r => r.Name != null),
-        ["Named_is_null"] = q => q.Select(d => new { Address = new Place { City = d.Name, Zip = d.Number + 1 } }).Distinct().Where(r => r.Address == null),
-        ["Made_named_is_null"] = q => q.Select(d => new { P = new Place { City = d.Name, Zip = d.Number + 1 } }).Distinct().Where(r => r.P == null),
-        ["Deep_named_is_null"] = q => q.Select(d => new { P = new { Address = new Place { City = d.Name, Zip = d.Number + 1 }, N = d.Number + 2 } }).Distinct().Where(r => r.P.Address == null),
         ["Value_object_null_concat"] = q => q.Select(d => new { P = new { Q = new { A = d.Number + 1 }, B = d.Number + 2 }, Q = d.Rank }).Concat(q.Select(d => new { P = new { Q = new { A = d.Number + 1 }, B = d.Number + 2 }, Q = d.Rank })).Where(r => r.P.Q == null),
         ["Value_object_not_null_concat"] = q => q.Select(d => new { P = new { Q = new { A = d.Number + 1 }, B = d.Number + 2 }, Q = d.Rank }).Concat(q.Select(d => new { P = new { Q = new { A = d.Number + 1 }, B = d.Number + 2 }, Q = d.Rank })).Where(r => r.P.Q != null),
         ["Inner_name_not_null_concat"] = q => q.Select(d => new { Name = new { Name = d.Rank, N = d.Number + 1 } }).Concat(q.Select(d => new { Name = new { Name = d.Rank, N = d.Number + 1 } })).Where(r => r.Name != null),

@@ -170,6 +170,14 @@ internal static class StoredOrdering
            && PreservesClrValueForComputation(property);
 
     /// <summary>
+    /// <see cref="IsStoredAsOtherNumber"/> for an enum. The server only has to convert it where the value meets one that is stored in another way.
+    /// </summary>
+    internal static bool IsEnumStoredAsOtherNumber(IProperty property)
+        => MongoConvertExpression.NumberTypeOfEnum(property.ClrType) is not null
+           && !StoredSerialization.HasDefaultKeySerialization(property)
+           && StoresClrValue(property);
+
+    /// <summary>
     /// The type that the server converts a stored number of type <paramref name="clrType"/> to before it computes with it, or
     /// <see langword="null"/> if it can't. C# computes with a small integer as an <c>int</c>. The server has no unsigned types, so it computes
     /// with a <c>uint</c> as a <c>long</c>. Not a <c>ulong</c>, <c>float</c> or enum (#482).
