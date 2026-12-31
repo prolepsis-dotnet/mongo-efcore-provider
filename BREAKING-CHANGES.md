@@ -1275,6 +1275,78 @@ Over objects the same code throws for such a value.
 
 To include them, say so: `i.Name == null || i.Name == "" || i.Name[0] != 'A'`.
 
+### Vector index names that would collide are now qualified
+
+This affects only models with more than one vector index of the same name in one collection, with every query provider.
+
+#### Old behavior
+
+The default name of a vector index is the property name followed by `VectorIndex`, so vector indexes on same-named properties of different owned types got the same name. Only one of them was created, with no error.
+
+#### New behavior
+
+- When default names would collide, each index on an owned type is prefixed with its path, for example `Front_VecVectorIndex` and `Back_VecVectorIndex`. An index on the document root keeps `VecVectorIndex`. A default name is also prefixed when it matches an explicit name given to a different index. Names that don't collide are unchanged.
+
+#### Why
+
+Index names must be unique within a collection, so the other indexes could never be created.
+
+#### Mitigations
+
+- Create the new indexes, for example with `Database.CreateMissingVectorIndexes`, before querying. The index created under the old name is not removed, so drop it once it is no longer used.
+- Queries that pass the old name in `VectorQueryOptions.IndexName` must be updated.
+- To choose the names yourself, or to keep the existing index, name each index in `HasIndex`.
+
+### `WaitForVectorIndexes` and `WaitForSearchIndexes` throw when the timeout expires
+
+#### Old behavior
+
+If the timeout expired between two status checks, the wait could return normally while an index was still building. This includes the wait made by `EnsureCreated`.
+
+#### New behavior
+
+The wait throws `InvalidOperationException` ("Index creation timed out...") if an index is not ready at the timeout.
+
+#### Why
+
+A normal return means the indexes are ready to query.
+
+#### Mitigations
+
+Pass a longer timeout, or `TimeSpan.Zero` to wait without one.
+
+### Queryable Encryption schemas now describe value-converted properties and shared collections as they are stored
+
+This affects only models that use Queryable Encryption, with every query provider.
+
+#### Old behavior
+
+- The schema declared an encrypted property with a value converter as its CLR type, not the type the converter stores. For example, an enum with `HasConversion<string>()` was declared as `int`. Inserting a non-null value into such a property failed, because the stored value did not match the schema.
+- The schema was generated for each entity type instead of for each collection. If more than one entity type in a collection had encrypted properties, including inherited ones, the first query or save threw `ArgumentException` ("An item with the same key has already been added").
+- If one entity type encrypted an element and another in the same collection stored that element as a different type, the model was accepted. Saving a value from the second entity type then failed.
+
+#### New behavior
+
+- `QueryableEncryptionSchemaGenerator.GenerateSchemas`, and the schema the provider gives the client, declare the `bsonType` that the converter stores. An explicit BSON representation still takes precedence. Properties without a converter, or whose converter stores the same BSON type, are unchanged.
+- One schema is generated for each collection, merging the encrypted elements of every entity type stored in it.
+- Model validation throws `InvalidOperationException` when entity types sharing a collection:
+  - encrypt the same element differently,
+  - use the same data key for different elements,
+  - store an element that another of them encrypts as a different BSON type, or
+  - store an array where another of them has a nested encrypted element.
+- Range encryption is validated against the stored type, so it is now accepted for a string stored as an `int` and rejected for an enum stored as a string.
+
+An unencrypted property on an element that another entity type encrypts is still accepted when both store the same BSON type. Its value is encrypted too, as before.
+
+#### Why
+
+The schema has to match the stored documents, and MongoDB applies it to a collection and not to an entity type. The mismatches failed when data was saved, and are now either corrected or reported when the model is built.
+
+#### Mitigations
+
+- Recreate any collection that was created with the wrong `bsonType`. The server keeps the schema a collection was created with, so inserts into it fail with `Document failed validation` (code 121) until it is recreated.
+- If validation now rejects the model, give the conflicting properties different element names with `HasElementName`, or configure them identically. An application that only read the data, or never saved the conflicting entity type, could run with such a model before.
+
 ## Breaking changes in 8.5.0 / 9.2.0 / 10.1.0
 
 The default `MongoQueryProvider` is now `Native`: the provider's own query translator, which falls back to the driver's LINQ provider for a query it cannot translate. Earlier releases defaulted to `DriverLinq`, the driver's LINQ provider alone, and `UseQueryProvider(MongoQueryProvider.DriverLinq)` selects it again. The entries below apply by default. Each says which query providers it affects; where it says "every query provider", `DriverLinq` is affected too, so selecting it does not restore the previous behavior.
