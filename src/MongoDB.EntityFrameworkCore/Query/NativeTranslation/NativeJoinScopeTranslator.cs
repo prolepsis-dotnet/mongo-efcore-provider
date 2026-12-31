@@ -666,7 +666,8 @@ internal static class NativeJoinScopeTranslator
 
         if (body is not MethodCallExpression call
             || !MongoExpressionTranslator.TryMatchContainsMethod(call, out var collection, out var item)
-            || !IsBareInnerAccess(rootParam, MongoExpressionTranslator.Unwrap(item)))
+            || !IsBareInnerAccess(rootParam, MongoExpressionTranslator.Unwrap(item))
+            || MemberOwnerType.IsDowncast(item, out _, out _)) // `(Dog)v.Animal` compares the type too, which takes the join
             return false;
 
         if (navigation.IsCollection)

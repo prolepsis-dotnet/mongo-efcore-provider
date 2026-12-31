@@ -1302,6 +1302,10 @@ Shapers and projections:
   A value of a wider type is read as the cast type first (`animal as Dog`, null for a cat), and the items of a list too, so the value's own type counts.
   In the driver fallback `v.Animal is Dog` reads the model's discriminators (`VisitTypeBinary`): the driver asks its own registry for a joined row's, which depends on what
   ran before in the process. So run a test of a reference alone, in a new process.
+  - **A reference** (`v.Animal == dog`, `animals.Contains(v.Animal)`) is compared by key with a captured entity of any type of the hierarchy (`IsOfHierarchy`). For
+    `(Dog)v.Animal == dog` the type is tested too (`TryTranslateDocumentCast`): .NET throws for a cat, which equals no dog here. The same cast on the row itself
+    (`(Dog)a == dog`) is refused. `(v.Animal as Puppy) is Dog` tests both types (`TryTranslateTypeIsOfCast`).
+  - A comparison the translator declines in a final `Select` that is evaluated on the client compares instances, so it is false for a captured entity.
 - **Members of a derived type resolve on the type the row is narrowed to** (`MemberOwnerType.Narrow`): by the parameter's own type
   after `OfType<TDerived>`, or by the cast in `((Derived)e).Member` / `(e as Derived).Member`. Always narrow before `FindProperty` /
   `FindNavigation`: resolving on the base type finds nothing, and a join built without its navigation is an inner join that loses rows.
