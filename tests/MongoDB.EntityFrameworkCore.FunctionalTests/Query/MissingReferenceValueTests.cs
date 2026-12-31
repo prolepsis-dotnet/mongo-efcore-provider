@@ -124,6 +124,15 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
         ["Max_or_a_default_in_a_key"] = Group(
             q => q.GroupBy(o => new { A = (int?)Math.Max(o.Home!.Number, 5) ?? -1, o.Name }).Select(g => new { g.Key, N = g.Count() }),
             x => x.GroupBy(o => new { A = Max(o.Home?.Number, 5) ?? -1, o.Name }).Select(g => new { g.Key, N = g.Count() })),
+        ["Max_of_a_null_checked_value_in_a_key"] = Group(
+            q => q.GroupBy(o => new { A = Math.Max(o.Home == null ? 0 : o.Home.Number, 2), o.Name }).Select(g => new { g.Key, N = g.Count() }),
+            x => x.GroupBy(o => new { A = Math.Max(o.Home?.Number ?? 0, 2), o.Name }).Select(g => new { g.Key, N = g.Count() })),
+        ["Max_of_a_value_checked_for_not_null_in_a_key"] = Group(
+            q => q.GroupBy(o => new { A = Math.Max(o.Home != null ? o.Home.Number : 0, 2), o.Name }).Select(g => new { g.Key, N = g.Count() }),
+            x => x.GroupBy(o => new { A = Math.Max(o.Home?.Number ?? 0, 2), o.Name }).Select(g => new { g.Key, N = g.Count() })),
+        ["Max_of_a_value_or_a_default_in_a_key"] = Group(
+            q => q.GroupBy(o => new { A = Math.Max((int?)o.Home!.Number ?? 7, 5), o.Name }).Select(g => new { g.Key, N = g.Count() }),
+            x => x.GroupBy(o => new { A = Math.Max(o.Home?.Number ?? 7, 5), o.Name }).Select(g => new { g.Key, N = g.Count() })),
         ["Max_of_a_required_object_in_a_key"] = Group(
             q => q.GroupBy(o => new { A = Math.Max(o.Size.Width, 2), o.Name }).Select(g => new { g.Key, N = g.Count() }),
             x => x.GroupBy(o => new { A = Math.Max(o.Size.Width, 2), o.Name }).Select(g => new { g.Key, N = g.Count() })),
@@ -353,6 +362,8 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
             Throws(() => db.Orders.Select(o => new { o.Id, V = Math.Max(o.Home!.Number, 5) }).ToList());
             Throws(() => db.Orders.Select(o => new { o.Id, V = Math.Sign(o.Home!.Number) }).ToList());
             Throws(() => db.Orders.GroupBy(o => Math.Max(o.Home!.Number, 5)).Select(g => new { g.Key, N = g.Count() }).ToList());
+            Throws(() => db.Orders.GroupBy(o => o.Placed.AddDays(Math.Max(o.Home!.Number, 1)).Day).Select(g => new { g.Key, N = g.Count() }).ToList());
+            Throws(() => db.Orders.GroupBy(o => ~Math.Max(o.Home!.Number, 5)).Select(g => new { g.Key, N = g.Count() }).ToList());
             Throws(() => db.Orders.Select(o => (int?)o.Home!.Number).Select(x => new { r = x, L = new { r = x!.Value + 1 } }).ToList());
         }
 
@@ -429,6 +440,7 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
         public Home? Home { get; set; }
         public Size Size { get; set; } = new();
         public bool Paid { get; set; }
+        public DateTime Placed { get; set; } = new(2020, 3, 4, 0, 0, 0, DateTimeKind.Utc);
         public int? CustomerId { get; set; }
         public Customer? Customer { get; set; }
         public int? OtherId { get; set; }

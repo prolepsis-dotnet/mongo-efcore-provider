@@ -499,15 +499,30 @@ internal static partial class MongoAggregationExpressionRenderer
     /// there (<see cref="RenderNullPropagatingMath"/>). Not for a reference, which the callers know more about.
     /// </summary>
     internal static bool IsNullForMathOfOptionalObject(MongoExpression node)
-        => node switch
-        {
-            MongoMathExpression math when !MongoGroupElementTranslator.IsNullPropagatingMathFunction(math.Function)
-                => math.AnyNode(n => FindOptionalObject(n) is { } path && !path.EndsWith("._id", StringComparison.Ordinal)),
-            MongoMathExpression or MongoConvertExpression or MongoBinaryExpression { IsArithmetic: true } or MongoDateAddExpression => node.Children.Any(IsNullForMathOfOptionalObject),
-            MongoConditionalExpression conditional => IsNullForMathOfOptionalObject(conditional.IfTrue) || IsNullForMathOfOptionalObject(conditional.IfFalse),
-            MongoCoalesceExpression coalesce => IsNullForMathOfOptionalObject(coalesce.Right),
-            _ => false
-        };
+    {
+        return IsNull(node, [], isOperandOfMath: false);
+
+        // proven: what the conditions around the node have proven to be there, as in `Math.Max(o.Home == null ? 0 : o.Home.Number, 5)`.
+        static bool IsNull(MongoExpression node, IReadOnlyList<MongoExpression> proven, bool isOperandOfMath)
+            => node switch
+            {
+                MongoMathExpression math
+                    => math.Operands.Any(o => IsNull(o, proven, isOperandOfMath || !MongoGroupElementTranslator.IsNullPropagatingMathFunction(math.Function))),
+                MongoConvertExpression or MongoBinaryExpression { IsArithmetic: true } or MongoUnaryExpression { Operator: MongoUnaryOperator.BitNot } or MongoDatePartExpression
+                    or MongoDateAddExpression or MongoDateTimeOffsetLocalExpression or MongoInstantExpression or MongoConstructedDateExpression
+                    => node.Children.Any(c => IsNull(c, proven, isOperandOfMath)),
+                MongoConditionalExpression conditional
+                    => IsNull(conditional.IfTrue, [.. proven, .. ProvenNonNullWhen(conditional.Test, true)], isOperandOfMath)
+                       || IsNull(conditional.IfFalse, [.. proven, .. ProvenNonNullWhen(conditional.Test, false)], isOperandOfMath),
+                MongoCoalesceExpression coalesce => IsNull(coalesce.Right, proven, isOperandOfMath),
+                _ => isOperandOfMath && node.AnyNode(n => IsOptional(n, proven))
+            };
+
+        static bool IsOptional(MongoExpression node, IReadOnlyList<MongoExpression> proven)
+            => FindOptionalObject(node) is { } path
+               && !path.EndsWith("._id", StringComparison.Ordinal)
+               && !proven.Any(p => p is MongoElementNullCheckExpression check && check.Path == path || p is MongoElementRefExpression element && element.Path == path);
+    }
 
     // The path that is null or missing if the object that a stored value belongs to isn't there: that of an owned or complex object itself, and the key of a joined document, since
     // a $lookup nested in one that isn't there creates it without a key. Null for a value of the current document, for one that can be null itself, and for one that an earlier
