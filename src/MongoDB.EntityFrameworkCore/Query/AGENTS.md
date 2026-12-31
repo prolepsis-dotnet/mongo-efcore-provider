@@ -1342,7 +1342,8 @@ Shapers and projections:
     (`ArrayEqualityOperators`), for a parameter in each execution (`TryMakeArrayEquality`). Don't use `$expr` for it: no index, no dictionary entries, and
     `$elemMatch` can't have it. The filter of a vector search has neither `$type` nor `$expr`, so it keeps the plain form. The bridge compares a computed
     value, but only for a stored member (`WholeArrayIsNull`): `Mql.IsMissing` takes nothing else. `list.Contains(x.Tags)` with a null in the
-    list still has the defect.
+    list has the same problem inside `$in` (#510): `ArrayMembershipOperators` keeps the `$in`, for the index, and takes out the arrays that aren't among the other
+    values. For a parameter that is decided in each execution (`TryMakeArrayMembership`); `new[] { a, b }` with parameters is an `$or` of equalities.
   - **Values are serialized by the array's ITEM serializer** (`TranslateElementValue`), and relational operators, `Max` and `Min` need
     `IsServerOrdered`: a `Guid`, `TimeSpan` or `DateTimeOffset` does not sort as in .NET.
   - **A `DateTimeOffset` in an array is compared by its instant** (`MongoInstantExpression`, #324), like a property. The range over the elements goes in an `$elemMatch`
