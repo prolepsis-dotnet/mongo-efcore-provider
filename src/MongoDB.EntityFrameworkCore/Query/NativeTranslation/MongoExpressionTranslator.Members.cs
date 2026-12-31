@@ -658,13 +658,17 @@ internal sealed partial class MongoExpressionTranslator
             ? MongoProjectedAliasScope.TypeOf(projection.Expression, viewType)
             : projection.Expression.Type;
         var scalarType = readType.UnwrapNullableType();
-        var isGroupedNumber = scope is { IsSetOperation: true, IsGrouped: true } && IsNumericType(viewType) && IsNumericType(scalarType);
+        var isCastNumber = scope.IsSetOperation
+                           && scope.Types(projection.Alias, viewType).All(type => MongoProjectedAliasScope.HoldsWholeNumber(type, viewType));
+        var isGroupedNumber = isCastNumber || scope is { IsSetOperation: true, IsGrouped: true } && IsNumericType(viewType) && IsNumericType(scalarType);
         if (scalarType != viewType.UnwrapNullableType() && !isGroupedNumber)
             return false;
 
         // No IProperty: a constant/parameter compared with the alias serializes by CLR type (BsonValue.Create),
         // which throws for e.g. Guid, so admit only types it maps to their default stored form.
-        if (!IsRawComparableAliasType(scalarType) && !isGroupedNumber)
+        // A small or an unsigned integer in its default form is a number there too.
+        if (!IsRawComparableAliasType(scalarType) && !isGroupedNumber
+            && !(StoredOrdering.ComputationTypeOf(scalarType) is not null && scope.HasDefaultStorage(projection.Alias)))
             return false;
 
         if (scope.IsSetOperation)
@@ -674,7 +678,7 @@ internal sealed partial class MongoExpressionTranslator
                 || !scope.HasValueInEveryRow(projection.Alias, viewType)
                 || !scope.HasDefaultStorage(projection.Alias)
                 || scope.Types(projection.Alias, viewType).Any(
-                    type => type.UnwrapNullableType() != scalarType && !(isGroupedNumber && IsNumericType(type))))
+                    type => type.UnwrapNullableType() != scalarType && !isCastNumber && !(isGroupedNumber && IsNumericType(type))))
             {
                 return false;
             }

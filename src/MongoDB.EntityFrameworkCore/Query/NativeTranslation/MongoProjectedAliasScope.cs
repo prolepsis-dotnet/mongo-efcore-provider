@@ -100,7 +100,8 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
             // projection has no single target for the bare parameter.
             if (Operands[0].Projection is not [{ } only]
                 || only.Alias != NativeProjectionBinder.SyntheticBareProjectionAlias
-                && (!IsSetOperation || only.Expression.Type.UnwrapNullableType() != node.Type.UnwrapNullableType()))
+                && (!IsSetOperation
+                    || only.Expression.Type.UnwrapNullableType() != node.Type.UnwrapNullableType() && !HoldsWholeNumber(only.Expression.Type, node.Type)))
             {
                 return false;
             }
@@ -299,6 +300,21 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
             MongoConstantExpression { Value: null } when readType.IsNullableType() => readType,
             _ => value.Type
         };
+
+    /// <summary>
+    /// Whether a value of the type <paramref name="type"/> is stored as the <c>int</c> or <c>long</c> that a cast to <paramref name="readType"/> makes of it:
+    /// <c>(int)x.Level</c> and <c>(long)x.Short</c> project the bare field.
+    /// </summary>
+    public static bool HoldsWholeNumber(Type type, Type readType)
+    {
+        var (from, to) = (type.UnwrapNullableType(), readType.UnwrapNullableType());
+        if (MongoConvertExpression.NumberTypeOfEnum(from) is not null)
+            from = Enum.GetUnderlyingType(from);
+
+        return (to == typeof(int) || to == typeof(long))
+               && StoredOrdering.ComputationTypeOf(from) is { } number && (number == typeof(int) || number == typeof(long))
+               && (from == to || MongoExpressionTranslator.IsWideningNumericConvert(from, to));
+    }
 
     private IEnumerable<MongoExpression> Values(string alias)
         => Operands.Select(operand => ValueOf(operand, ProjectionOf(operand, alias).Expression));
