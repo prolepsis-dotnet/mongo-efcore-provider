@@ -873,6 +873,7 @@ internal sealed partial class MongoExpressionTranslator
                MongoFieldExpression field => field.Property,
                MongoOuterFieldExpression outerField => outerField.Property,
                MongoElementRefExpression element => element.ValueProperty,
+               MongoArrayItemExpression item => item.Value.Property,
                _ => null
            })?.GetBinaryVectorDataType() is not null
            || expr.Children.Any(ReadsBinaryVector);

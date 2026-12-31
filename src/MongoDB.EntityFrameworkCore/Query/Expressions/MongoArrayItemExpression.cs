@@ -15,6 +15,7 @@
 
 using System;
 using System.Collections.Generic;
+using Microsoft.EntityFrameworkCore;
 using MongoDB.Bson;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
@@ -30,13 +31,15 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 internal sealed class MongoArrayItemExpression : MongoExpression
 {
     public MongoArrayItemExpression(
-        MongoArrayExpression array, MongoExpression? index, MongoArrayElementInfo value, string? memberPath = null, BsonValue? defaultValue = null)
+        MongoArrayExpression array, MongoExpression? index, MongoArrayElementInfo value, string? memberPath = null, BsonValue? defaultValue = null,
+        bool isOrDefault = false)
     {
         Array = array;
         Index = index;
         Value = value;
         MemberPath = memberPath;
         DefaultValue = defaultValue;
+        IsOrDefault = isOrDefault;
     }
 
     public MongoArrayExpression Array { get; }
@@ -53,13 +56,17 @@ internal sealed class MongoArrayItemExpression : MongoExpression
     /// <summary>The stored form of <c>default(T)</c> for an <c>OrDefault</c> operator over a non-nullable value type.</summary>
     public BsonValue? DefaultValue { get; }
 
+    /// <summary>Whether an <c>OrDefault</c> operator reads the item, so that a missing one is null. For the others, .NET throws.</summary>
+    public bool IsOrDefault { get; }
+
     /// <summary>
-    /// Whether the value is a member that isn't stored as its type's default BSON, or a date with a <see cref="DateTimeKind"/> of its own. As a projection
-    /// leaf only its property can read it, which neither the output of a <c>Distinct</c> nor that of a set operation records.
+    /// Whether the value is a member that isn't stored as its type's default BSON, or a date with a <see cref="DateTimeKind"/> of its own, or
+    /// a binary vector. As a projection leaf only its property can read it, which the output of a <c>Distinct</c> or set operation outside of a group doesn't record.
     /// </summary>
     public bool IsReadThroughProperty
         => Value.Property is { } property
-           && (!Value.IsDefaultSerialized || NativeTranslation.NativeDateTimeKindReadBack.IsKindSensitive(property));
+           && (!Value.IsDefaultSerialized || NativeTranslation.NativeDateTimeKindReadBack.IsKindSensitive(property)
+               || property.GetBinaryVectorDataType() is not null);
 
     /// <inheritdoc />
     public override IEnumerable<MongoExpression> Children

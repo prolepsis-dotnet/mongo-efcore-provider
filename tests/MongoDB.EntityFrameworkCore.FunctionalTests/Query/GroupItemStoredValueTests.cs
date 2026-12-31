@@ -16,6 +16,8 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+using MongoDB.Bson;
+using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
@@ -57,6 +59,10 @@ public class GroupItemStoredValueTests(TemporaryDatabaseFixture database) : ICla
 
         /// <summary>Stored as an Int32.</summary>
         public Level PlainLevel { get; set; }
+
+        /// <summary>Stored as a binary vector, as many values as the id.</summary>
+        [BinaryVector(BinaryVectorDataType.Int8)]
+        public byte[] Vector { get; set; } = [];
     }
 
     // Groups: "a" has the items 1 and 3, "b" has 2 and 4. Item 2 has no optional values.
@@ -72,7 +78,8 @@ public class GroupItemStoredValueTests(TemporaryDatabaseFixture database) : ICla
             Code = "c" + i,
             Level = (Level)i,
             MaybeLevel = i == 2 ? null : (Level)i,
-            PlainLevel = (Level)i
+            PlainLevel = (Level)i,
+            Vector = Enumerable.Repeat((byte)7, i).ToArray()
         }).ToList();
 
     [Fact]
@@ -166,6 +173,58 @@ public class GroupItemStoredValueTests(TemporaryDatabaseFixture database) : ICla
                     Level = g.Where(x => x.Id > 3).OrderBy(x => x.Id).Select(x => (Level?)x.Level).FirstOrDefault()
                 })
                 .AsEnumerable().Select(x => (x.Key, x.Score, x.Code, x.Level)).Order());
+    }
+
+    // .NET throws for First() without an element.
+    [Fact]
+    public void First_of_no_items_throws()
+    {
+        using var db = Create();
+        var groups = db.Entities.GroupBy(x => x.Name);
+
+        Assert.Throws<InvalidOperationException>(
+            () => groups.Select(g => new { g.Where(x => x.Id > 3).OrderBy(x => x.Id).First().Code }).ToList());
+        Assert.Throws<InvalidOperationException>(
+            () => groups.Select(g => new { g.Where(x => x.Id > 3).OrderBy(x => x.Id).First().Score }).ToList());
+    }
+
+    // The property is required, but the value of a group without such an item is null.
+    [Fact]
+    public void Filters_after_a_Distinct_of_a_single_value_see_the_null_of_a_missing_item()
+    {
+        using var db = Create();
+        var groups = db.Entities.GroupBy(x => x.Name);
+        var plain = groups.Select(g => g.Where(x => x.Id > 3).OrderBy(x => x.Id).Select(x => (int?)x.Plain).FirstOrDefault()).Distinct();
+        var scores = groups.Select(g => g.Where(x => x.Id > 3).OrderBy(x => x.Id).Select(x => (int?)x.Score).FirstOrDefault()).Distinct();
+
+        foreach (var values in new[] { plain, scores })
+        {
+            Assert.Equal([null, 4], values.AsEnumerable().Order());
+            Assert.Equal([null], values.Where(x => x == null).ToList());
+            Assert.Equal([4], values.Where(x => x != null).ToList());
+            Assert.Equal([4], values.Where(x => x == 4).ToList());
+            Assert.Equal([null], values.Where(x => x != 4).ToList());
+            Assert.Equal(1, values.Count(x => x.HasValue));
+            Assert.True(values.Contains(4));
+            Assert.False(values.Contains(40));
+        }
+
+        Assert.Equal([4], plain.Where(x => x > 1).ToList());
+        Assert.Empty(plain.Where(x => x < 4).ToList());
+    }
+
+    [Fact]
+    public void A_binary_vector_is_read_as_its_values()
+    {
+        using var db = Create();
+        var groups = db.Entities.GroupBy(x => x.Name);
+
+        Assert.Equal(
+            [(1, 1), (2, 2)],
+            groups.Select(g => new { g.OrderBy(x => x.Id).First().Vector, g.OrderBy(x => x.Id).First().Id })
+                .AsEnumerable().Select(x => (x.Id, x.Vector.Length)).Order());
+        // The server would count the bytes of the header too.
+        Assert.Throws<NativeTranslationNotSupportedException>(() => groups.Select(g => new { g.OrderBy(x => x.Id).First().Vector.Length }).ToList());
     }
 
     [Fact]

@@ -160,5 +160,6 @@ internal static class MongoFieldPrefixRewriter
 
     private static MongoArrayItemExpression RewriteArrayItem(MongoArrayItemExpression item, string prefix)
         => new(
-            RewriteArray(item.Array, prefix), item.Index is null ? null : Rewrite(item.Index, prefix), item.Value, item.MemberPath, item.DefaultValue);
+            RewriteArray(item.Array, prefix), item.Index is null ? null : Rewrite(item.Index, prefix), item.Value, item.MemberPath, item.DefaultValue,
+            item.IsOrDefault);
 }
