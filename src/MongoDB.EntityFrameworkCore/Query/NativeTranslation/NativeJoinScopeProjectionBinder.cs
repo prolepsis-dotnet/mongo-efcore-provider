@@ -586,7 +586,8 @@ internal static class NativeJoinScopeProjectionBinder
         }
 
         // A ternary/coalesce over constructions is read back whole by alias through the type's class map, which may name elements differently (`Id` vs `_id`).
-        if (NativeProjectionBinder.IsMisreadWholeValueLeaf(value))
+        if (NativeProjectionBinder.IsMisreadWholeValueLeaf(value)
+            || mongoQ.AllowsComputedLeafBesideDocument && MongoExpressionTranslator.ConvertsStoredEnum(value))
         {
             return TryStageClientMember(mongoQ, scope, rootParam, alias, leafBody, staged, seenAliases, clientMembers, isUnwoundRow: isUnwoundRow);
         }
@@ -654,7 +655,8 @@ internal static class NativeJoinScopeProjectionBinder
         {
             // What the server would write as other text than .NET is left to the shaper, with what it reads.
             if (canEvaluate && MongoExpressionTranslator.BelongsOnClientInSelect(mongoQ, node, orConcatenatesOtherText: true)
-                || !TryTranslateJoinedValue(mongoQ, rootParam, node, out var value))
+                || !TryTranslateJoinedValue(mongoQ, rootParam, node, out var value)
+                || mongoQ.AllowsComputedLeafBesideDocument && MongoExpressionTranslator.ConvertsStoredEnum(value))
             {
                 return false;
             }

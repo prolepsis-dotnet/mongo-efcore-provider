@@ -687,6 +687,17 @@ internal sealed partial class MongoExpressionTranslator
             ? new MongoConvertExpression(value, value.Type)
             : value;
 
+    /// <summary>
+    /// Whether <paramref name="value"/> converts an enum that is stored as another type of number, for a cast to its underlying type, a <c>??</c> or a <c>?:</c>. A
+    /// final <c>Select</c> leaves that to the client, which reads the enum through its property.
+    /// </summary>
+    internal static bool ConvertsStoredEnum(MongoExpression value)
+        => value.AnyNode(
+            node => node is MongoConvertExpression convert
+                    && TryGetBareFieldProperty(convert.Operand, out var property)
+                    && StoredOrdering.IsEnumStoredAsOtherNumber(property)
+                    && (IsStoredEnumRead(convert) || IsEnumUnderlyingRelabel(property.ClrType, convert.Type)));
+
     // The conversion of a field that already holds the number, only as another type.
     private static bool IsOtherNumberRead(MongoExpression node)
         => node is MongoConvertExpression convert

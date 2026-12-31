@@ -1374,7 +1374,8 @@ internal static class NativeProjectionBinder
 
         if (!TryTranslateLeafCore(
                 mongoQ, translator, outerParameter, leafExpression, alias, staged, out result, out isArrayLeaf, out isOwnedNavEntityLeaf, allowWholeRootEntityLeaf)
-            || MongoExpressionTranslator.ComparesUnlikeClient(result))
+            || MongoExpressionTranslator.ComparesUnlikeClient(result)
+            || mongoQ.AllowsComputedLeafBesideDocument && MongoExpressionTranslator.ConvertsStoredEnum(result))
         {
             throwsOnNull = false;
             return false;
