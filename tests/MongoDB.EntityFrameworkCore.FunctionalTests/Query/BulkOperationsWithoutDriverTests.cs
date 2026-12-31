@@ -57,13 +57,13 @@ public class BulkOperationsWithoutDriverTests(TemporaryDatabaseFixture database)
     private static BsonDocument Stored(IMongoCollection<BsonDocument> raw)
         => raw.Find(FilterDefinition<BsonDocument>.Empty).Single();
 
-    // Split with options has no native translation, so these used to be rendered by the driver as a whole.
+    // Split with TrimEntries has no native translation, so these used to be rendered by the driver as a whole.
     [Theory]
     [MemberData(nameof(NativeModes))]
     public void A_bulk_operation_without_a_native_translation_is_refused_and_writes_nothing(MongoQueryProvider mode)
     {
         using var db = Seed(mode, out var raw);
-        var items = db.Entities.Where(i => i.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries)[0] == "a");
+        var items = db.Entities.Where(i => i.Name.Split(' ', StringSplitOptions.TrimEntries)[0] == "a");
         var before = Stored(raw);
 
         // In .NET the null adds nothing, so this deletes nothing.

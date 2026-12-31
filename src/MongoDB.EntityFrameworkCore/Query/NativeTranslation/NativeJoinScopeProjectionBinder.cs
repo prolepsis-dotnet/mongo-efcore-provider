@@ -655,6 +655,7 @@ internal static class NativeJoinScopeProjectionBinder
         {
             // What the server would write as other text than .NET is left to the shaper, with what it reads.
             if (canEvaluate && MongoExpressionTranslator.BelongsOnClientInSelect(mongoQ, node, orConcatenatesOtherText: true)
+                || MongoExpressionTranslator.SplitsInFinalSelect(mongoQ, node)
                 || !TryTranslateJoinedValue(mongoQ, rootParam, node, out var value)
                 || mongoQ.AllowsComputedLeafBesideDocument && MongoExpressionTranslator.ConvertsStoredEnum(value))
             {

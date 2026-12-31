@@ -377,6 +377,7 @@ internal static class NativeSelectManyBinder
             }
             else if (NativeProjectionBinder.IsArithmeticLeafShape(argExpr)
                      && !ReadsUnwoundCollection(argExpr)
+                     && !MongoExpressionTranslator.SplitsInFinalSelect(mongoQ, argExpr)
                      && TryTranslateComputedLeaf(argExpr, ti, sources, translators, scopeParams, out var computed))
             {
                 // `o.Extra!.Value + l.Qty`: the server answers null, which is not 0 (#577).

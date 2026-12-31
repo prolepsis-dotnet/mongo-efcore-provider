@@ -629,14 +629,28 @@ internal sealed partial class MongoExpressionTranslator
     }
 
     /// <summary>
-    /// <c>text.Split(separator)</c> as <c>$split</c>, which divides at the same places for one separator that isn't empty. Several separators, a count
-    /// and <see cref="StringSplitOptions"/> decline.
+    /// <c>text.Split(separator)</c> as <c>$split</c>, which divides at the same places for one separator that isn't empty, also in an array.
+    /// <see cref="StringSplitOptions.RemoveEmptyEntries"/> is a filter of the parts. Several separators, a count and
+    /// <see cref="StringSplitOptions.TrimEntries"/> decline.
     /// </summary>
     private MongoArrayExpression? TranslateSplit(Expression node)
     {
+        if (IsSplit(node)
+            && node is MethodCallExpression { Arguments: [var separators, ConstantExpression { Value: StringSplitOptions.RemoveEmptyEntries }] } removing)
+        {
+            var allParts = removing.Update(removing.Object, [separators, Expression.Constant(StringSplitOptions.None)]);
+            return TryTranslateArray(Expression.Call(EnumerableMethods.Where.MakeGenericMethod(typeof(string)), allParts, PartIsNotEmpty), out var parts)
+                ? parts
+                : null;
+        }
+
         if (!IsSplit(node)
-            || node is not MethodCallExpression { Object: { } receiver, Arguments: [var separator, ConstantExpression { Value: StringSplitOptions.None }] }
-            || TranslateSeparator(separator) is not { } translatedSeparator
+            || node is not MethodCallExpression
+            {
+                Object: { } receiver,
+                Arguments: [_] or [_, ConstantExpression { Value: StringSplitOptions.None }]
+            } call
+            || TranslateSeparator(call.Arguments[0]) is not { } translatedSeparator
             || TranslateOperand(receiver) is not { } text
             || !AllFieldsDefaultSerialized(text)
             || IsCharAsString(text))
@@ -647,6 +661,8 @@ internal sealed partial class MongoExpressionTranslator
         return MongoArrayExpression.ForSplit(text, translatedSeparator, ForComputed(typeof(string)));
     }
 
+    private static readonly Expression<Func<string, bool>> PartIsNotEmpty = part => part != "";
+
     private static bool IsSplit(Expression node)
         => node is MethodCallExpression { Method.Name: nameof(string.Split) } call && call.Method.DeclaringType == typeof(string);
 
@@ -654,20 +670,34 @@ internal sealed partial class MongoExpressionTranslator
     private static MongoExpression? TranslateSeparator(Expression separator)
     {
         separator = Unwrap(separator);
-        if (separator.Type != typeof(char) && separator.Type != typeof(string))
+        if (separator is NewArrayExpression { NodeType: ExpressionType.NewArrayInit, Expressions: [var single] })
+            separator = Unwrap(single);
+
+        if (separator.Type != typeof(char) && separator.Type != typeof(string) && separator.Type != typeof(char[]) && separator.Type != typeof(string[]))
             return null;
 
         if (separator is ConstantExpression { Value: var constant })
-            return constant?.ToString() is { Length: > 0 } text ? new MongoConstantExpression(text, forSerialization: null) : null;
+            return SeparatorText(constant) is { } text ? new MongoConstantExpression(text, forSerialization: null) : null;
 
         return NativeQueryParameter.TryGetQueryParameterName(separator, out var name)
             ? new MongoParameterExpression(
                 $"{name}__mongo_separator", forSerialization: null, valueType: typeof(string),
-                runtimeEvaluator: values => values[name]?.ToString() is { Length: > 0 } text
-                    ? text
-                    : throw new InvalidOperationException("'string.Split' can't be translated for a separator that is null or empty."))
+                runtimeEvaluator: values => SeparatorText(values[name])
+                    ?? throw new InvalidOperationException(
+                        "'string.Split' can't be translated for a separator that is null or empty, or for an array that doesn't hold exactly one separator."))
             : null;
     }
+
+    // The text of a separator, or of the only one in an array. Null if there is none, or more than one.
+    private static string? SeparatorText(object? separator)
+        => separator switch
+        {
+            char[] { Length: 1 } chars => chars[0].ToString(),
+            string[] { Length: 1 } texts => SeparatorText(texts[0]),
+            char character => character.ToString(),
+            string { Length: > 0 } text => text,
+            _ => null
+        };
 
     private static bool IsSetOperator(MethodCallExpression call)
         => call.Arguments.Count == 2
