@@ -37,6 +37,14 @@ public class ComputedNullableValueTests(TemporaryDatabaseFixture database) : ICl
 
     private static readonly Dictionary<string, (Func<IQueryable<Order>, object?> Query, Func<IQueryable<Order>, object?> Expected)> Shapes = new()
     {
+        // Computed over the rows of a SelectMany (#577)
+        ["many_computed"] = Same(q => q.Where(o => o.Score != null).SelectMany(o => o.Lines, (o, l) => o.Score!.Value + l.Qty)),
+        ["many_computed_nullable"] = Same(q => q.SelectMany(o => o.Lines, (o, l) => new { o.Id, V = o.Score + l.Qty, W = l.Disc + 1 })),
+        ["many_computed_where"] = Same(q => q.Where(o => o.Score != null).SelectMany(o => o.Lines, (o, l) => new { o.Id, V = o.Score!.Value + l.Qty }).Where(x => x.V > 3)),
+        ["many_computed_distinct"] = Same(q => q.Where(o => o.Score != null).SelectMany(o => o.Lines, (o, l) => o.Score!.Value + l.Qty).Distinct()),
+        ["many_computed_sum"] = Same(q => q.Where(o => o.Score != null).SelectMany(o => o.Lines, (o, l) => o.Score!.Value + l.Qty).Sum()),
+        ["many_computed_group_by"] = Same(q => q.Where(o => o.Score != null).SelectMany(o => o.Lines, (o, l) => new { o.Name, V = o.Score!.Value + l.Qty }).GroupBy(x => x.Name).Select(g => new { g.Key, S = g.Sum(x => x.V) })),
+
         // A key of a group
         ["key_where"] = (q => Keys(q).Where(x => x.Key!.Value > 1), q => Keys(q).Where(x => x.Key > 1)),
         ["key_where_less"] = (q => Keys(q).Where(x => x.Key!.Value < 2), q => Keys(q).Where(x => x.Key < 2)),
@@ -220,6 +228,9 @@ public class ComputedNullableValueTests(TemporaryDatabaseFixture database) : ICl
     // Each of these meets a null. It must not be read as 0, false or the first day of year 1.
     private static readonly Dictionary<string, Func<IQueryable<Order>, object?>> NullReads = new()
     {
+        ["many_computed"] = q => q.SelectMany(o => o.Lines, (o, l) => o.Score!.Value + l.Qty).ToList(),
+        ["many_computed_member"] = q => q.SelectMany(o => o.Lines, (o, l) => new { o.Id, V = l.Disc!.Value + 1 }).ToList(),
+        ["many_computed_boxed"] = q => q.SelectMany(o => o.Lines, (o, l) => new { V = (object)(o.Score!.Value * l.Qty) }).ToList(),
         ["key"] = q => Keys(q).Select(x => new { V = x.Key!.Value }).ToList(),
         ["key_computed"] = q => Keys(q).Select(x => new { V = x.Key!.Value + 1 }).ToList(),
         ["key_group_by"] = q => Keys(q).GroupBy(x => x.Key!.Value).Select(g => new { g.Key, N = g.Count() }).ToList(),
@@ -335,7 +346,8 @@ public class ComputedNullableValueTests(TemporaryDatabaseFixture database) : ICl
         static Order Create(int id, string name, int rank, int? score, decimal? price, DateTime? sent, bool? paid, Customer? customer)
             => new() { Id = id, Name = name, Rank = rank, Score = score, Price = price, Sent = sent, Paid = paid, Customer = customer, CustomerId = customer?.Id,
                 Level = score == null ? null : (Level)(score.Value % 3), Code = score == null ? null : score == 2 ? 10 : score, Tag = score == null ? null : new($"00000000-0000-0000-0000-00000000000{score}"),
-                Stamp = score == null ? null : Stamp.AddHours(score.Value - 2), Big = score * 3L, Ratio = score / 2.0 };
+                Stamp = score == null ? null : Stamp.AddHours(score.Value - 2), Big = score * 3L, Ratio = score / 2.0,
+                Lines = [new() { Qty = 1, Disc = id }, new() { Qty = 2 }] };
     }
 
     public enum Level
@@ -387,6 +399,13 @@ public class ComputedNullableValueTests(TemporaryDatabaseFixture database) : ICl
         public double? Ratio { get; set; }
         public int? CustomerId { get; set; }
         public Customer? Customer { get; set; }
+        public List<Line> Lines { get; set; } = [];
+    }
+
+    public class Line
+    {
+        public int Qty { get; set; }
+        public int? Disc { get; set; }
     }
 
     public class Db(TemporaryDatabaseFixture fixture, MongoQueryProvider mode) : DbContext
@@ -404,6 +423,7 @@ public class ComputedNullableValueTests(TemporaryDatabaseFixture database) : ICl
             {
                 b.Property(o => o.Id).ValueGeneratedNever();
                 b.Property(o => o.Code).HasConversion<string>();
+                b.OwnsMany(o => o.Lines);
                 b.HasOne(o => o.Customer).WithMany().HasForeignKey(o => o.CustomerId);
             });
             modelBuilder.Entity<Customer>().Property(c => c.Id).ValueGeneratedNever();
