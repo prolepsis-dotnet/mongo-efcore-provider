@@ -62,6 +62,7 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
         query = ParameterExpressionEvaluatingVisitor.Evaluate(query, QueryCompilationContext, Dependencies.EvaluatableExpressionFilter);
         query = InnerSelectHoistingVisitor.Hoist(query);
         query = GroupByResultSelectorRewriter.Rewrite(query);
+        query = GroupSelectMerger.Merge(query);
         if (QueryCompilationContext is MongoQueryCompilationContext { QueryProvider: not Infrastructure.MongoQueryProvider.DriverLinq } mongoContext)
         {
             // The driver misreads some of what follows a join after an OfType.
