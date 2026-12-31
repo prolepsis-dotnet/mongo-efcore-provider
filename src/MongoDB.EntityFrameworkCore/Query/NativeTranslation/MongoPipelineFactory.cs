@@ -1135,9 +1135,13 @@ internal sealed class MongoPipelineFactory
         if (PlaceholderTable.TryGetPlaceholderIndex(value, out var index))
         {
             var parameterValue = SerializeParameter(index, parameterValues);
-            return _placeholders.Entries[index].ArrayEquality is { } comparison
-                ? MongoQueryLanguageRenderer.ArrayEqualityOperators(comparison, parameterValue)
-                : parameterValue;
+            return _placeholders.Entries[index] switch
+            {
+                { ArrayEquality: { } comparison } => MongoQueryLanguageRenderer.ArrayEqualityOperators(comparison, parameterValue),
+                { ArrayMembershipNegated: { } negated }
+                    => MongoQueryLanguageRenderer.ArrayMembershipOperators(negated, parameterValue.AsBsonArray),
+                _ => parameterValue
+            };
         }
 
         return value switch

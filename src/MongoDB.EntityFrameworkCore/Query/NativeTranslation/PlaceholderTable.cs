@@ -48,7 +48,7 @@ internal sealed class PlaceholderTable
     /// stands for a value. What is substituted for it is always in a value position (<c>$eq</c>, <c>$literal</c>, ...),
     /// so a substituted document is never read as an operator. The exceptions build the operator themselves and only place the
     /// parameter's value inside it: <see cref="CreateRegexPlaceholder"/>, <see cref="CreateStringComparisonPlaceholder"/>,
-    /// <see cref="CreateBitTestPlaceholder"/> and <see cref="TryMakeArrayEquality"/>.
+    /// <see cref="CreateBitTestPlaceholder"/>, <see cref="TryMakeArrayEquality"/> and <see cref="TryMakeArrayMembership"/>.
     /// </remarks>
     internal const string SentinelKey = "__mongoef_param__";
 
@@ -68,6 +68,11 @@ internal sealed class PlaceholderTable
     {
         /// <summary>Set if the sentinel stands for the operators that compare an array with the value, and not for the value.</summary>
         public MongoBinaryOperator? ArrayEquality { get; init; }
+
+        /// <summary>
+        /// Set if the sentinel stands for the operators that look for an array among the values, and not for the values: whether it is negated.
+        /// </summary>
+        public bool? ArrayMembershipNegated { get; init; }
     }
 
     private readonly List<Entry> _entries = [];
@@ -179,6 +184,19 @@ internal sealed class PlaceholderTable
             return false;
 
         _entries[index] = _entries[index] with { ArrayEquality = comparison };
+        return true;
+    }
+
+    /// <summary>
+    /// Makes <paramref name="sentinel"/>, a placeholder for a list, one for the whole operator document of <c>list.Contains(array)</c>; at Build
+    /// time <see cref="MongoQueryLanguageRenderer.ArrayMembershipOperators"/> builds it. False if it isn't a placeholder.
+    /// </summary>
+    public bool TryMakeArrayMembership(BsonValue sentinel, bool negated)
+    {
+        if (!TryGetPlaceholderIndex(sentinel, out var index))
+            return false;
+
+        _entries[index] = _entries[index] with { ArrayMembershipNegated = negated };
         return true;
     }
 
