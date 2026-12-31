@@ -671,6 +671,12 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                || call.Method.DeclaringType == typeof(Math)
                || call.Method.DeclaringType?.IsValueType == true);
 
+    /// <summary>Whether <paramref name="construction"/> makes a date or a time from its arguments: <c>new DateTime(x.Since.Year, 1, 1)</c>.</summary>
+    internal static bool IsConstructedTime(NewExpression construction)
+        => construction.Constructor is not null
+           && (construction.Type == typeof(DateTime) || construction.Type == typeof(DateTimeOffset) || construction.Type == typeof(TimeSpan)
+               || construction.Type == typeof(DateOnly) || construction.Type == typeof(TimeOnly));
+
     // In an expression tree, a call of an override of ToString() can name the method that object declares.
     private static bool IsOverriddenToString(MethodCallExpression call)
         => call is { Method.Name: nameof(ToString), Arguments.Count: 0, Object.Type: var type }
@@ -749,7 +755,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
 
     /// <summary>
     /// The admitted-node set for a client-evaluated leaf: constants, property reads, instance members of strings/value
-    /// types, methods of <see cref="string"/>/<see cref="Math"/>/value types, unary conversions/negation/not, binary
+    /// types, constructed dates and times and captured variables (native client path), methods of <see cref="string"/>/<see cref="Math"/>/value types, unary conversions/negation/not, binary
     /// operators (no coalesce conversion lambda) and conditionals. Any other node rejects the leaf, so entity/collection
     /// materialization and collection-navigation aggregates keep the normal walk.
     /// </summary>
@@ -780,8 +786,15 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                 return node;
             }
 
+            // A captured variable has nothing to visit inside. Only the evaluator of the native client path reads it.
+            if (acceptsConsumedToString && NativeQueryParameter.TryGetQueryParameterName(node, out _))
+            {
+                return node;
+            }
+
             switch (node)
             {
+                case NewExpression construction when acceptsConsumedToString && IsConstructedTime(construction):
                 case ConstantExpression:
                 case ConditionalExpression:
                 case BinaryExpression { NodeType: not ExpressionType.ArrayIndex, Conversion: null }:

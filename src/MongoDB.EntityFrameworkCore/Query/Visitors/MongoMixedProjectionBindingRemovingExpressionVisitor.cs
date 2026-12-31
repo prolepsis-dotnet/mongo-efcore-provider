@@ -19,6 +19,7 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Reflection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -699,6 +700,9 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
     // empty, and a call that answers a bool is false. What is returned can have the nullable form of the type of the node.
     private sealed class NullPropagatingEvaluator(MongoMixedProjectionBindingRemovingExpressionVisitor owner)
     {
+        private static readonly MethodInfo ObjectEqualsMethodInfo
+            = typeof(object).GetMethod(nameof(Equals), BindingFlags.Static | BindingFlags.Public, [typeof(object), typeof(object)])!;
+
         // Whether something still references an entity.
         internal bool Unresolved { get; private set; }
 
@@ -708,6 +712,16 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
             {
                 case ConstantExpression:
                     return node;
+
+                case var _ when NativeQueryParameter.TryGetQueryParameterName(node, out _):
+                    return NativeQueryParameter.ReplaceQueryParameters(node, QueryCompilationContext.QueryContextParameter);
+
+                // `new DateTime(x.Since.Year, 1, 1)`
+                case NewExpression { Constructor: not null } construction when MongoProjectionBindingExpressionVisitor.IsConstructedTime(construction):
+                    return PropagateNull(
+                        construction.Type, construction.Arguments.Select(Evaluate).ToList(),
+                        construction.Constructor.GetParameters().Select(p => p.ParameterType.IsValueType && !p.ParameterType.IsNullableValueType()).ToList(),
+                        values => construction.Update(values));
 
                 case MemberExpression member:
                     return TryRead(member) ?? EvaluateMember(member);
@@ -722,13 +736,27 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
                 case BinaryExpression { NodeType: ExpressionType.AndAlso or ExpressionType.OrElse } condition:
                     return Expression.MakeBinary(condition.NodeType, EvaluateTest(condition.Left), EvaluateTest(condition.Right));
 
+                case BinaryExpression { NodeType: not ExpressionType.Coalesce } binary
+                    when binary.Left.Type.IsValueType && binary.Right.Type.IsValueType && binary.Left.Type.UnwrapNullableType() != binary.Right.Type.UnwrapNullableType():
+                    // A date and a time span: an operator is lifted only if both sides are nullable.
+                    var (one, other) = (Evaluate(binary.Left), Evaluate(binary.Right));
+                    return one.Type.IsNullableValueType() || other.Type.IsNullableValueType()
+                        ? Expression.MakeBinary(
+                            binary.NodeType, one.ConvertIfRequired(one.Type.MakeNullable()), other.ConvertIfRequired(other.Type.MakeNullable()), liftToNull: false, binary.Method)
+                        : Expression.MakeBinary(binary.NodeType, one, other, liftToNull: false, binary.Method);
+
                 case BinaryExpression binary:
                     var (left, right) = Align(Evaluate(binary.Left), Evaluate(binary.Right));
                     return Expression.MakeBinary(binary.NodeType, left, right, liftToNull: false, binary.Method);
 
                 // A bool of an owned object that isn't there counts as false. MissingBoolNegation has rewritten one of a missing reference.
-                case UnaryExpression { NodeType: ExpressionType.Not } not when owner.TryReadScalarProperty(not.Operand, typeof(bool), out var flag) && not.Operand.Type == typeof(bool):
-                    return not.Update(flag);
+                case UnaryExpression { NodeType: ExpressionType.Not } not when not.Operand.Type == typeof(bool):
+                    return not.Update(owner.TryReadScalarProperty(not.Operand, typeof(bool), out var flag) ? flag : EvaluateTest(not.Operand));
+
+                // `x.Score != null ? (int?)x.Score.Value : null` comes without its test: the value as a nullable is the nullable itself.
+                case UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Operand: MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: { } source } } cast
+                    when source.Type.IsNullableValueType() && cast.Type.IsNullableValueType():
+                    return Expression.MakeUnary(cast.NodeType, Evaluate(source), cast.Type, cast.Method);
 
                 case UnaryExpression unary:
                     var operand = Evaluate(unary.Operand);
@@ -758,11 +786,27 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
 
         private Expression EvaluateCall(MethodCallExpression node)
         {
+            // They compare with a null: two nulls are equal, and a null text is less than any other.
+            if (node is { Method.Name: nameof(Equals), Object: { } compared, Arguments: [var equalTo] })
+            {
+                return Expression.Call(
+                    ObjectEqualsMethodInfo, Expression.Convert(Evaluate(compared), typeof(object)), Expression.Convert(Evaluate(equalTo), typeof(object)));
+            }
+
+            if (node.Object?.Type == typeof(string) && node.Method.Name is nameof(string.CompareTo) or nameof(string.Equals)
+                && node.Arguments[0].Type == typeof(string)
+                && typeof(string).GetMethod(
+                    node.Method.Name == nameof(string.Equals) ? nameof(string.Equals) : nameof(string.Compare),
+                    [typeof(string), .. node.Arguments.Select(a => a.Type)]) is { IsStatic: true } comparison)
+            {
+                return Expression.Call(comparison, [Evaluate(node.Object!), .. node.Arguments.Select(Evaluate)]);
+            }
+
             var parameters = node.Method.GetParameters();
             var operands = node.Arguments.Select(Evaluate).ToList();
 
-            // .NET throws for most null arguments of a string's methods. Replace removes the text if the new one is null, and CompareTo and Equals compare with a null.
-            var isTextCall = node.Object?.Type == typeof(string) && node.Method.Name is not (nameof(string.CompareTo) or nameof(string.Equals));
+            // .NET throws for most null arguments of a string's methods. Replace removes the text if the new one is null.
+            var isTextCall = node.Object?.Type == typeof(string);
             var propagates = parameters.Select(
                 (p, i) => p.ParameterType.IsValueType
                     ? !p.ParameterType.IsNullableValueType()
@@ -776,12 +820,11 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
             return PropagateNull(node.Type, operands, propagates, values => node.Object is null ? node.Update(null, values) : node.Update(values[0], values.Skip(1)));
         }
 
-        // `operand == null ? null : create(operand)`, for each operand that can be null and that propagates it, evaluating each operand once.
+        // `operand == null ? null : create(operand)`, for each operand that can be null and that propagates it, evaluating each operand once, and none after a null.
         private static Expression PropagateNull(
             Type type, IReadOnlyList<Expression> operands, IReadOnlyList<bool> propagates, Func<IReadOnlyList<Expression>, Expression> create)
         {
             var variables = new List<ParameterExpression>();
-            var assignments = new List<Expression>();
             var values = new List<Expression>();
             Expression? anyNull = null;
             for (var i = 0; i < operands.Count; i++)
@@ -793,9 +836,8 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
                 }
 
                 var variable = Expression.Variable(operands[i].Type);
-                var isNull = Expression.Equal(variable, Expression.Constant(null, variable.Type));
+                var isNull = Expression.Equal(Expression.Assign(variable, operands[i]), Expression.Constant(null, variable.Type));
                 variables.Add(variable);
-                assignments.Add(Expression.Assign(variable, operands[i]));
                 values.Add(variable.Type.IsNullableValueType() ? Expression.Property(variable, nameof(Nullable<int>.Value)) : variable);
                 anyNull = anyNull is null ? isNull : Expression.OrElse(anyNull, isNull);
             }
@@ -810,13 +852,10 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
             return Expression.Block(
                 resultType,
                 variables,
-                [
-                    .. assignments,
-                    Expression.Condition(
-                        anyNull,
-                        type == typeof(bool) ? Expression.Constant(false) : Expression.Constant(null, resultType),
-                        result.ConvertIfRequired(resultType))
-                ]);
+                Expression.Condition(
+                    anyNull,
+                    type == typeof(bool) ? Expression.Constant(false) : Expression.Constant(null, resultType),
+                    result.ConvertIfRequired(resultType)));
         }
 
         // If one of two values of the same type can be null, both have the nullable type.

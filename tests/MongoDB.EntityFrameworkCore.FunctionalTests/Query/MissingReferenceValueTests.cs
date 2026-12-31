@@ -97,6 +97,9 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
         Assert.Equal(expected(Fixture.Orders), query(db));
     }
 
+    private static readonly TimeSpan Day = TimeSpan.FromDays(1);
+    private static int _two = 2;
+
     // Computed from values of a reference, of an object that it owns, and of an object that the order owns, any of which can be missing (#545)
     private static readonly Dictionary<string, (LambdaExpression Value, Func<Order, object?> Expected)> ComputedValues = new()
     {
@@ -125,6 +128,21 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
         ["Condition_with_an_enum"] = Value(o => o.Customer!.Level == Level.Low ? 1 : 0, o => o.Customer?.Level == Level.Low ? 1 : 0),
         ["Condition_with_two_tests"] = Value(o => o.Customer!.Active || o.Customer.Rank > 1 ? 1 : 0, o => o.Customer?.Active == true || o.Customer?.Rank > 1 ? 1 : 0),
         ["Condition_inside_the_cast"] = Value(o => (int?)(o.Home!.Number < 4 ? o.Home.Number : 9), o => o.Home?.Number < 4 ? o.Home.Number : 9),
+        ["Date_plus_a_constant"] = Value(o => (DateTime?)(o.Customer!.Since + TimeSpan.FromDays(1)), o => o.Customer?.Since + TimeSpan.FromDays(1)),
+        ["Date_plus_a_constant_owned"] = Value(o => (DateTime?)(o.Home!.Since + TimeSpan.FromDays(1)), o => o.Home?.Since + TimeSpan.FromDays(1)),
+        ["Date_plus_a_variable"] = Value(o => (DateTime?)(o.Home!.Since + Day), o => o.Home?.Since + Day),
+        ["Constructed_date"] = Value(o => (DateTime?)new DateTime(o.Customer!.Since.Year, 1, 1), o => o.Customer is null ? null : new DateTime(o.Customer.Since.Year, 1, 1)),
+        ["Constructed_date_owned"] = Value(o => (DateTime?)new DateTime(o.Home!.Since.Year, 1, 1), o => o.Home is null ? null : new DateTime(o.Home.Since.Year, 1, 1)),
+        ["Number_plus_a_variable"] = Value(o => (int?)(o.Customer!.Rank + _two), o => o.Customer?.Rank + 2),
+        ["Number_plus_a_variable_owned"] = Value(o => (int?)(o.Home!.Number + _two), o => o.Home?.Number + 2),
+        ["Condition_with_a_variable"] = Value(o => o.Customer!.Rank < _two ? "low" : "other", o => o.Customer?.Rank < 2 ? "low" : "other"),
+        ["Complement"] = Value(o => (int?)~o.Customer!.Rank, o => ~o.Customer?.Rank),
+        ["Value_after_a_null_check"] = Value(
+            o => o.Customer!.ParentId != null ? (int?)o.Customer.ParentId.Value : null, o => o.Customer?.ParentId),
+        ["Value_after_a_null_check_computed"] = Value(
+            o => o.Customer!.ParentId != null ? (int?)(o.Customer.ParentId.Value + 1) : null, o => o.Customer?.ParentId + 1),
+        ["Equal_texts"] = Value(o => o.Customer!.Name!.Equals(o.Customer.Code) ? 1 : 0, o => Equals(o.Customer?.Name, o.Customer?.Code) ? 1 : 0),
+        ["Text_less_than_another"] = Value(o => o.Customer!.Name!.CompareTo("c2") < 0 ? 1 : 0, o => string.Compare(o.Customer?.Name, "c2") < 0 ? 1 : 0),
         ["Condition_with_a_part_of_a_text"] = Value(o => o.Customer!.Name!.StartsWith("c1") ? 1 : 0, o => o.Customer?.Name?.StartsWith("c1") == true ? 1 : 0)
     };
 
@@ -166,6 +184,26 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
             : orders.Select(Expression.Lambda<Func<Order, Row<T>>>(
                     Expression.New(typeof(Row<T>).GetConstructor([typeof(string), typeof(T)])!, Expression.Property(order, nameof(Order.Name)), value.Body), order))
                 .AsEnumerable().Select(r => (object?)r.Value).ToList();
+    }
+
+    [Fact]
+    public void Computed_values_of_the_row_itself_are_unchanged()
+    {
+        using var db = fixture.Create(MongoQueryProvider.NativeOnly);
+        var day = TimeSpan.FromDays(1);
+        Assert.Equal(
+            Fixture.Customers.Select(c => new { A = c.Since + TimeSpan.FromDays(1), B = c.Since - day, C = (c.Since - TimeSpan.FromDays(1)).Year.ToString(), D = ~c.Rank, E = new DateTime(c.Since.Year, 1, 1) }),
+            db.Customers.OrderBy(c => c.Id).Select(c => new { A = c.Since + TimeSpan.FromDays(1), B = c.Since - day, C = (c.Since - TimeSpan.FromDays(1)).Year.ToString(), D = ~c.Rank, E = new DateTime(c.Since.Year, 1, 1) }));
+    }
+
+    [Fact]
+    public void An_argument_is_not_evaluated_for_a_null_text()
+    {
+        using var db = fixture.Create(MongoQueryProvider.NativeOnly);
+        Assert.Equal(
+            [null, null],
+            db.Orders.Where(o => o.Name == null || o.Id == 3).OrderByDescending(o => o.Id).Select(o => new Tuple<Order, int?>(o, (int?)o.Customer!.Name!.IndexOf("n", 0 / (o.Id - o.Id))))
+                .AsEnumerable().Select(r => r.Item2));
     }
 
     [Fact]
@@ -289,6 +327,8 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
 
     public class Fixture : TemporaryDatabaseFixture
     {
+        public static List<Customer> Customers => Orders.Select(o => o.Customer).OfType<Customer>().DistinctBy(c => c.Id).OrderBy(c => c.Id).ToList();
+
         public static List<Order> Orders
         {
             get
