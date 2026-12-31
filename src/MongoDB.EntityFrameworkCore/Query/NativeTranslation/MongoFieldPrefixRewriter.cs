@@ -54,7 +54,7 @@ internal static class MongoFieldPrefixRewriter
             // unchanged; a NullSafe complex leaf must keep its $ifNull when re-targeted).
             MongoFieldExpression f => new MongoFieldExpression(f.Property, prefix + "." + f.ElementName, f.NullSafe),
             MongoBinaryExpression b => new MongoBinaryExpression(
-                b.Operator, Rewrite(b.Left, prefix), Rewrite(b.Right, prefix)),
+                b.Operator, Rewrite(b.Left, prefix), Rewrite(b.Right, prefix)) { ComparesEntityKey = b.ComparesEntityKey },
             MongoUnaryExpression u => new MongoUnaryExpression(u.Operator, Rewrite(u.Operand, prefix)),
             MongoInExpression i => new MongoInExpression(
                 (MongoFieldExpression)Rewrite(i.Field, prefix), Rewrite(i.Values, prefix), i.Negated),

@@ -206,7 +206,8 @@ internal sealed partial class MongoExpressionTranslator
             && !ReferenceEquals(row, receiver)
             && TryGetRow(row, out var rowType, out isOuter)
             && MemberOwnerType.Narrow(rowType, receiver) is IEntityType narrowed
-            && !ReferenceEquals(narrowed, rowType))
+            && !ReferenceEquals(narrowed, rowType)
+            && !MemberOwnerType.CastsToAnotherType(receiver))
         {
             derivedType = narrowed;
         }
