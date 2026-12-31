@@ -145,6 +145,66 @@ public class ArrayWithNullItemTests(TemporaryDatabaseFixture database) : IClassF
             => db.Items.Where(x => x.Tags != tags).OrderBy(x => x.Id).Select(x => x.Id).ToList();
     }
 
+    // Compared with the items one by one: an array is equal to one with the same items on the server, and not in LINQ to objects.
+    [Theory]
+    [InlineData(MongoQueryProvider.NativeOnly)]
+    [InlineData(MongoQueryProvider.Native)]
+    [InlineData(MongoQueryProvider.DriverLinq)]
+    public void A_list_that_has_null_contains_the_array(MongoQueryProvider mode)
+    {
+        using var db = CreateContext(mode, "arraysWithNull");
+        List<string?> ab = ["a", "b"];
+        List<string?> withNull = [null, "a"];
+        List<string?> onlyNull = [null];
+
+        // The same query each time, so its plan comes from the cache.
+        foreach (var (lists, expected) in new (List<List<string?>?>, int[])[]
+                 {
+                     ([ab, null], [2, 4, 5]),
+                     ([ab], [2]),
+                     ([null], [4, 5]),
+                     ([null, withNull], [1, 4, 5]),
+                     ([withNull, onlyNull], [1, 6]),
+                     ([null, onlyNull, null, new()], [3, 4, 5, 6]),
+                     ([], [])
+                 })
+        {
+            int[] others = [.. Enumerable.Range(1, 6).Except(expected)];
+            Assert.Equal(expected, Ids(x => lists.Contains(x.Tags)));
+            Assert.Equal(others, Ids(x => !lists.Contains(x.Tags)));
+            Assert.Equal(expected, Ids(x => lists.Contains(x.Part.Tags)));
+            Assert.Equal(expected, Ids(x => lists.Contains(x.Tags) && x.Id > 0));
+            Assert.Equal(expected.Except([4, 5]), Ids(x => lists.Contains(x.Tags) && x.Tags != null));
+            Assert.Equal(expected, Ids(x => x.Parts.Any(p => p.N < 10 && lists.Contains(p.Tags))));
+            Assert.Equal(others, Ids(x => !x.Parts.Any(p => p.N < 10 && lists.Contains(p.Tags))));
+            Assert.Equal(expected.Length, db.Items.Count(x => lists.Contains(x.Tags)));
+            Assert.Equal([.. others, .. expected], db.Items.OrderBy(x => lists.Contains(x.Tags)).ThenBy(x => x.Id).Select(x => x.Id).ToList());
+        }
+
+        int?[]?[] numbers = [null, ['a', 'b']];
+        Assert.Equal([2, 4, 5], Ids(x => numbers.Contains(x.Numbers)));
+        Assert.Equal([1, 3, 6], Ids(x => !numbers.Contains(x.Numbers)));
+        Assert.Equal([2, 4, 5], Ids(x => new List<List<string?>?> { ab, null }.Contains(x.Tags)));
+
+        List<int> Ids(System.Linq.Expressions.Expression<Func<Item, bool>> predicate)
+            => db.Items.Where(predicate).OrderBy(x => x.Id).Select(x => x.Id).ToList();
+    }
+
+    [Fact]
+    public void A_list_of_parameters_contains_the_array()
+    {
+        using var db = CreateContext(MongoQueryProvider.NativeOnly, "arraysWithNull");
+        var isIn = EF.CompileQuery((Db c, List<string?>? a, List<string?>? b)
+            => c.Items.Where(x => new[] { a, b }.Contains(x.Tags)).OrderBy(x => x.Id).Select(x => x.Id));
+        var isNotIn = EF.CompileQuery((Db c, List<string?>? a, List<string?>? b)
+            => c.Items.Where(x => !new[] { a, b }.Contains(x.Tags)).OrderBy(x => x.Id).Select(x => x.Id));
+
+        Assert.Equal([2, 4, 5], isIn(db, ["a", "b"], null).ToList());
+        Assert.Equal([1, 3, 6], isNotIn(db, ["a", "b"], null).ToList());
+        Assert.Equal([2, 6], isIn(db, ["a", "b"], [null]).ToList());
+        Assert.Equal([1, 3, 4, 5], isNotIn(db, ["a", "b"], [null]).ToList());
+    }
+
     // LINQ to objects throws for a call on null.
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
@@ -189,6 +249,18 @@ public class ArrayWithNullItemTests(TemporaryDatabaseFixture database) : IClassF
         AssertFilter("""{ "Tags" : { "$eq" : ["a", null] } }""", x => x.Tags == tags);
         AssertFilter("""{ "Tags" : { "$ne" : ["a", null] } }""", x => x.Tags != tags);
 
+        List<List<string?>?> lists = [["a", "b"], null];
+        AssertFilter(
+            """{ "Tags" : { "$in" : [["a", "b"], null], "$not" : { "$type" : "array", "$nin" : [["a", "b"]] } } }""", x => lists.Contains(x.Tags));
+        AssertFilter(
+            """{ "Tags" : { "$not" : { "$in" : [["a", "b"], null], "$not" : { "$type" : "array", "$nin" : [["a", "b"]] } } } }""",
+            x => !lists.Contains(x.Tags));
+        lists = [["a", null]];
+        AssertFilter("""{ "Tags" : { "$in" : [["a", null]] } }""", x => lists.Contains(x.Tags));
+        AssertFilter("""{ "Tags" : { "$nin" : [["a", null]] } }""", x => !lists.Contains(x.Tags));
+        List<List<int>?> plain = [[1], null];
+        AssertFilter("""{ "Plain" : { "$in" : [[1], null] } }""", x => plain.Contains(x.Plain));
+
         void AssertFilter(string expected, System.Linq.Expressions.Expression<Func<Item, bool>> predicate)
         {
             _ = db.Items.Where(predicate).ToList();
@@ -217,9 +289,23 @@ public class ArrayWithNullItemTests(TemporaryDatabaseFixture database) : IClassF
         var rows = db.Items.Where(x => x.When.Truncate(DateTimeUnit.Hour) == hour);
         Assert.Equal([4, 5], rows.Where(x => x.Tags == null).OrderBy(x => x.Id).Select(x => x.Id).ToList());
         Assert.Equal([1, 2, 3, 6], rows.Where(x => x.Tags != null).OrderBy(x => x.Id).Select(x => x.Id).ToList());
+        List<List<string?>?> lists = [["a", "b"], null];
+        Assert.Equal([2, 4, 5], rows.Where(x => lists.Contains(x.Tags)).OrderBy(x => x.Id).Select(x => x.Id).ToList());
+        Assert.Equal([1, 3, 6], rows.Where(x => !lists.Contains(x.Tags)).OrderBy(x => x.Id).Select(x => x.Id).ToList());
     }
 
 #if !EF8
+    [Theory]
+    [InlineData(MongoQueryProvider.NativeOnly)]
+    [InlineData(MongoQueryProvider.DriverLinq)]
+    public void ExecuteDelete_with_a_list_that_has_null_keeps_an_array_with_a_null_item(MongoQueryProvider mode)
+    {
+        using var db = CreateContext(mode, "arraysWithNullBulkList" + mode);
+        List<List<string?>?> lists = [["a", "b"], null];
+        Assert.Equal(3, db.Items.Where(x => lists.Contains(x.Tags)).ExecuteDelete());
+        Assert.Equal([1, 3, 6], db.Items.OrderBy(x => x.Id).Select(x => x.Id).ToList());
+    }
+
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.DriverLinq)]

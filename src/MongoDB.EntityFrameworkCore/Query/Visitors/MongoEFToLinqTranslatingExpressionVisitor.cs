@@ -1567,6 +1567,12 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
             return Visit(entityRewrite)!;
         }
 
+        if (NativeTranslation.MongoQueryLanguageRenderer.HasNullableItems(itemExpr.Type)
+            && WholeArrayIsInListWithNull(Visit(collectionExpr)!, Visit(itemExpr)!) is { } isInList)
+        {
+            return isInList;
+        }
+
         if (TryRewriteScalarProjectedContains(collectionExpr, itemExpr) is not MethodCallExpression any)
         {
             return null;
@@ -1746,6 +1752,30 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
                     => type == typeof(Mql) && (MemberOwnerType.StripCasts(owner) is ParameterExpression || IsStoredValue(owner)),
                 _ => false
             };
+    }
+
+    // `lists.Contains(x.Tags)` with a null in the list: a null in `$in` also matches an array that has a null item (#510), so it is compared by itself.
+    // Null if it isn't such a list.
+    private Expression? WholeArrayIsInListWithNull(Expression list, Expression array)
+    {
+        if (list.RemoveConvert() is not ConstantExpression { Value: System.Collections.IEnumerable items }
+            || items.Cast<object?>().All(item => item is not null)
+            || WholeArrayIsNull(array, Expression.Constant(null, array.Type)) is not { } isNull)
+        {
+            return null;
+        }
+
+        var others = (System.Collections.IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(array.Type))!;
+        foreach (var item in items)
+        {
+            if (item is not null)
+                others.Add(item);
+        }
+
+        return others.Count == 0
+            ? isNull
+            : Expression.OrElse(
+                Expression.Call(EnumerableContainsMethod.MakeGenericMethod(array.Type), Expression.Constant(others), array), isNull);
     }
 
     // The filter language of $vectorSearch has no $expr.

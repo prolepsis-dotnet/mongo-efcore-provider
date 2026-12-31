@@ -135,6 +135,20 @@ internal sealed partial class MongoQueryLanguageRenderer
     }
 
     /// <summary>
+    /// The operators for an array that is, or isn't, one of <paramref name="values"/>. A null among them also matches an array that has a null
+    /// item (#510), so an array is only taken if it is one of the others. The two are exact complements, whatever is stored.
+    /// </summary>
+    internal static BsonDocument ArrayMembershipOperators(bool negated, BsonArray values)
+    {
+        if (!values.Contains(BsonNull.Value))
+            return new BsonDocument(negated ? "$nin" : "$in", values);
+
+        var otherArray = new BsonDocument { { "$type", "array" }, { "$nin", new BsonArray(values.Where(value => !value.IsBsonNull)) } };
+        var isIn = new BsonDocument { { "$in", values }, { "$not", otherArray } };
+        return negated ? new BsonDocument("$not", isIn) : isIn;
+    }
+
+    /// <summary>
     /// Whether this renders the filter of a <c>$vectorSearch</c>, which has no <c>$type</c>: a null check of an array there also finds an array that
     /// has a null item.
     /// </summary>
@@ -302,9 +316,27 @@ internal sealed partial class MongoQueryLanguageRenderer
 
     private BsonDocument RenderIn(MongoInExpression inExpr, PlaceholderTable placeholders)
     {
-        var op = inExpr.Negated ? "$nin" : "$in";
-        var array = MongoValueRenderer.RenderInValues(inExpr.Values, placeholders);
-        return new BsonDocument(inExpr.Field.ElementName, new BsonDocument(op, array));
+        var path = inExpr.Field.ElementName;
+        var values = MongoValueRenderer.RenderInValues(inExpr.Values, placeholders);
+        if (!HasNullableItems(inExpr.Field.Type) || IsVectorSearchFilter)
+            return new BsonDocument(path, new BsonDocument(inExpr.Negated ? "$nin" : "$in", values));
+
+        // Whether there is a null among the values of a parameter is only known per execution.
+        if (placeholders.TryMakeArrayMembership(values, inExpr.Negated))
+            return new BsonDocument(path, values);
+
+        var array = values.AsBsonArray;
+        if (!array.Any(value => PlaceholderTable.TryGetPlaceholderIndex(value, out _)))
+            return new BsonDocument(path, ArrayMembershipOperators(inExpr.Negated, array));
+
+        // `new[] { a, b }.Contains(x.Tags)`: each value is a parameter of its own.
+        return new BsonDocument(
+            inExpr.Negated ? "$nor" : "$or",
+            new BsonArray(array.Select(value => new BsonDocument(
+                path,
+                placeholders.TryMakeArrayEquality(value, MongoBinaryOperator.Equal)
+                    ? value
+                    : ArrayEqualityOperators(MongoBinaryOperator.Equal, value)))));
     }
 
     // arrayField.Contains(value) is the implicit element match { field: { $eq: value } } (see Eq); negation uses $ne,
