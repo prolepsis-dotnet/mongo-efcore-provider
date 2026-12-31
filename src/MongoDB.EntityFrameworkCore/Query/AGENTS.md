@@ -848,7 +848,8 @@ Rendering (null/missing/dialect semantics):
   - In `(x.Sent ?? day).Hour` a captured `day` is sent as the time that it shows (`DateTimeOffsetBoundKind.ClockTime`). `.Date` gives a date again, which is compared with
     instants, so off UTC it throws for a `day` that isn't UTC, and it is refused for the clock.
   - A moved date that is selected on its own (`Select(x => x.When.AddDays(1))`) is computed by the client, as .NET does, unless an operator reads it (`Distinct`, `Max`, `Union`):
-    then by the server (`IsMovedDateOfServer`). Refused there: one that starts from a captured date, a `Local` property or a `DateTimeOffset`.
+    then by the server (`IsMovedDateOfServer`). Refused there: a value with a captured date anywhere in it (`x.Flag ? x.When.AddDays(1) : day`), a `Local` property and a moved
+    `DateTimeOffset`.
 - **A projection that is the whole row is marked** (`MongoProjection.IsRow`, `Select(o => o.Date)`): its alias is no member. A `DateTime` has a `Date` of its own (#556). Set it
   wherever a bare body is staged. After a `Distinct` of single values the parameter is the value (`MongoGroupingKeyPart.IsValueOfRow` sets `SelfParam`).
 - **A date constructed from parts (`new DateTime(x.When.Year, x.When.Month, 1)`) is translated only as a group key** (`MongoConstructedDateExpression`, `$dateFromParts`).

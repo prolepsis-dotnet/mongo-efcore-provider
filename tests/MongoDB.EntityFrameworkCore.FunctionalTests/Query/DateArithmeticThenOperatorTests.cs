@@ -100,6 +100,7 @@ public class DateArithmeticThenOperatorTests(TemporaryDatabaseFixture database) 
         CheckThrows(v => v.Select(x => x.Maybe!.Value.AddDays(1)).Distinct());
         CheckThrows(v => v.Select(x => x.Place!.Opened.AddDays(1)).Distinct());
         CheckThrows(v => v.Select(x => x.Maybe!.Value.AddDays(1)).Concat(v.Select(x => x.When)));
+        CheckThrows(v => new[] { v.Where(x => x.Id == 2).Select(x => x.Maybe!.Value.AddDays(1)).Max() });
     }
 
     // The date of a DateTimeOffset is a clock time: it is Unspecified, also after it was moved.
@@ -113,7 +114,7 @@ public class DateArithmeticThenOperatorTests(TemporaryDatabaseFixture database) 
         Check(v => v.Select(x => x.Sent.DateTime.AddDays(1)).Union(v.Select(x => x.Sent.DateTime.AddDays(2))));
     }
 
-    // The server can't give the kind back: it is known only when the query runs, or the date is moved in another time zone.
+    // The server can't give the kind back: it is known only when the query runs, or the date is moved in another time zone. It can't add a day and a half either.
     [Fact]
     public void Refused_with_an_operator()
     {
@@ -125,6 +126,14 @@ public class DateArithmeticThenOperatorTests(TemporaryDatabaseFixture database) 
         CheckRefused(v => v.Select(x => DateTime.Today.AddDays(x.Days)).Distinct());
         CheckRefused(v => v.Select(x => (x.Maybe ?? local).AddDays(1)).Distinct());
         CheckRefused(v => v.Select(x => (x.HasPlace ? x.When : local).AddDays(1)).Distinct());
+        CheckRefused(v => v.Select(x => x.HasPlace ? x.When.AddDays(1) : local).Distinct());
+        CheckRefused(v => v.Select(x => x.HasPlace ? x.When.AddDays(1) : new DateTime(2020, 1, 1)).Distinct());
+        CheckRefused(v => v.Select(x => x.Maybe == null ? local : x.Maybe.Value.AddDays(1)).Distinct());
+        CheckRefused(v => new[] { v.Select(x => x.HasPlace ? x.When.AddDays(1) : unspecified).Max() });
+        CheckRefused(v => v.Select(x => (x.HasPlace ? x.When.AddDays(1) : local).AddDays(1)).Distinct());
+        CheckRefused(v => v.Select(x => (x.HasPlace ? x.When.AddDays(1) : local).Date).Distinct());
+        CheckRefused(v => v.Select(x => (DateTime?)x.When.AddDays(1) ?? local).Distinct());
+        CheckRefused(v => v.Select(x => x.When.AddDays(1.5)).Distinct());
         CheckRefused(v => v.Select(x => x.Local.AddDays(1)).Distinct());
         CheckRefused(v => v.Select(x => x.Local.AddHours(1)).Distinct());
         CheckRefused(v => v.Select(x => (x.HasPlace ? x.When : x.Local).AddHours(1)).Distinct());

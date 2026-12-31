@@ -2496,7 +2496,8 @@ internal static class NativeProjectionBinder
 
         // The native pipeline reads a missing array as an empty one. The driver's fails.
         bool IsSafeSubtree(MongoExpression expression)
-            => IsArrayFreeComputedSubtree(expression, allowSizes: runsNatively, isFinalSelect: runsNatively);
+            => IsArrayFreeComputedSubtree(expression, allowSizes: runsNatively, isFinalSelect: runsNatively)
+               && !MixesMovedAndCapturedDate(expression);
 
         switch (leaf)
         {
@@ -2687,15 +2688,32 @@ internal static class NativeProjectionBinder
 
     /// <summary>
     /// Whether the server can compute a moved date (<c>x.When.AddDays(1)</c>) that an operator reads, such as a <c>Distinct</c>, and it is read back as .NET has it. Not one that
-    /// starts from a captured date, which is sent as an instant: its kind is only known when the query runs. Nor from a <c>Local</c> property, or a <c>DateTimeOffset</c>.
+    /// starts from a captured date or a <c>Local</c> property, nor a moved <c>DateTimeOffset</c>. In a final <c>Select</c> the client computes it, and none of this is a limit.
     /// </summary>
     /// <remarks>
-    /// In a final <c>Select</c> the client computes it, and none of this is a limit. <c>$dateAdd</c> also fails for an amount that isn't a whole number.
+    /// <c>$dateAdd</c> fails for an amount that isn't a whole number. Of a captured or stored amount that is only known when the query runs.
     /// </remarks>
     private static bool IsMovedDateOfServer(MongoDateAddExpression moved)
         => moved.Type.UnwrapNullableType() == typeof(DateTime)
-           && !NativeDateTimeKindReadBack.HoldsClockOrCapturedDate(moved.StartDate)
+           && !(moved.Amount is MongoConstantExpression { Value: double amount } && amount % 1 != 0)
+           && !moved.StartDate.AnyNode(IsClockOrCapturedDate)
            && !NativeDateTimeKindReadBack.ReferencesKindSensitiveProperty(moved.StartDate);
+
+    // `x.Flag ? x.When.AddDays(1) : day`: the captured date is sent as an instant, and its kind is only known when the query runs.
+    private static bool MixesMovedAndCapturedDate(MongoExpression leaf)
+        => MayBeDate(leaf.Type)
+           && !MongoClockExpression.IsOnlySourceOf(leaf)
+           && leaf.AnyNode(node => node is MongoDateAddExpression)
+           && leaf.AnyNode(IsClockOrCapturedDate);
+
+    // Wherever it is in the expression, so that no kind of node can hide it.
+    private static bool IsClockOrCapturedDate(MongoExpression node)
+        => node is MongoClockExpression or MongoConstantExpression { Value: DateTime or BsonDateTime }
+           || node is MongoParameterExpression parameter && MayBeDate(parameter.ValueType ?? parameter.Type);
+
+    // A captured value that belongs to no property says `object`, and so does a conditional over one.
+    private static bool MayBeDate(Type type)
+        => type == typeof(object) || type.UnwrapNullableType() == typeof(DateTime);
 
     /// <summary>
     /// Whether <paramref name="expression"/> is, or is computed from, a value read from a stored array. The read side binds such a leaf whole
