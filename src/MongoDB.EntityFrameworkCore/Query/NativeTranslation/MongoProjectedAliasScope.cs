@@ -302,6 +302,13 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
                                       && !NativeDateTimeKindReadBack.HoldsClockOrCapturedDate(operand, value)
                                       && (readType.IsNullableType() || !(AccumulatorOf(operand, value)?.Operand ?? ValueOf(operand, value)).Type.IsNullableType()));
 
+    /// <summary>
+    /// Whether every operand gives a <c>DateTime</c> under <paramref name="alias"/> that is known to be an instant which is read back as UTC: it is made from stored
+    /// dates alone. It can then be compared and sorted without its property.
+    /// </summary>
+    public bool HoldsStoredUtcDates(string alias)
+        => Operands.All(operand => ProjectionOf(operand, alias).Expression is { } value && NativeDateTimeKindReadBack.IsUtcProjection(operand, value));
+
     /// <summary>The types of the values under <paramref name="alias"/>, which is read as <paramref name="readType"/>, one for each operand.</summary>
     public IEnumerable<Type> Types(string alias, Type readType)
         => Operands.Select(operand => TypeOf(ProjectionOf(operand, alias).Expression, readType));

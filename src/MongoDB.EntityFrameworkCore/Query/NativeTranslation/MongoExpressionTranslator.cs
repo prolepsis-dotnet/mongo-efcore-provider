@@ -2967,6 +2967,11 @@ internal sealed partial class MongoExpressionTranslator
         if (value is null)
             return null;
 
+        // The same for a date that the rows of a set operation hold. A stored date still gets the server's text elsewhere (#608).
+        if (operand.Type.UnwrapNullableType() == typeof(DateTime) && ProjectedAliasScope is { IsSetOperation: true }
+            && value.AnyNode(n => n is MongoElementRefExpression && n.Type.UnwrapNullableType() == typeof(DateTime)))
+            return null;
+
         if (value is MongoParameterExpression { ForSerialization: null, ExplicitSerializer: null } boxed && IsBoxType(operand.Type))
         {
             value = new MongoParameterExpression(
