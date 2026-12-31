@@ -128,11 +128,6 @@ public class NativeStringFirstOrLastTests(TemporaryDatabaseFixture database) : I
         var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().Where(predicate).Select(x => x.Label).ToList()
             .OrderBy(x => x, StringComparer.Ordinal).ToList();
         Assert.Equal(expected, nativeOnlyResult);
-
-        using var native = CreateNullableContext(collection, MongoQueryProvider.NativeOnly);
-        var nativeResult = native.Entities.AsNoTracking().Where(predicate).Select(x => x.Label).ToList()
-            .OrderBy(x => x, StringComparer.Ordinal).ToList();
-        Assert.Equal(expected, nativeResult);
     }
 
     private static SingleEntityDbContext<NullableRow> CreateNullableContext(TestCollection<NullableRow> collection, MongoQueryProvider mode)
@@ -220,11 +215,6 @@ public class NativeStringFirstOrLastTests(TemporaryDatabaseFixture database) : I
         var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().Where(predicate).Select(x => x.Label).ToList()
             .OrderBy(x => x, StringComparer.Ordinal).ToList();
         Assert.Equal(oracle, nativeOnlyResult);
-
-        using var native = CreateContext(collection, MongoQueryProvider.NativeOnly);
-        var nativeResult = native.Entities.AsNoTracking().Where(predicate).Select(x => x.Label).ToList()
-            .OrderBy(x => x, StringComparer.Ordinal).ToList();
-        Assert.Equal(oracle, nativeResult);
     }
 
     private TestCollection<Row> Seed(string name, params (string Label, string S)[] rows)

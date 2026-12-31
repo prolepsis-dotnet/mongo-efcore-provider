@@ -78,17 +78,12 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
             .Select(x => new { x.Label, DT = x.OccurredOffset == null ? (DateTime?)null : x.OccurredOffset.Value.DateTime.Date })
             .ToList();
 
-        using var native = CreateContext(collection, MongoQueryProvider.NativeOnly);
-        var nativeResult = native.Entities.AsNoTracking().OrderBy(x => x.Label)
-            .Select(x => new { x.Label, DT = x.OccurredOffset == null ? (DateTime?)null : x.OccurredOffset.Value.DateTime.Date })
-            .ToList();
-
         var inMemoryResult = Rows.OrderBy(r => r.Label)
             .Select(r => (r.Label, DT: r.OccurredOffset == null ? (DateTime?)null : r.OccurredOffset.Value.DateTime.Date))
             .ToList();
 
         Assert.Equal(inMemoryResult, nativeOnlyResult.Select(r => (r.Label, r.DT)));
-        Assert.Equal(nativeOnlyResult.Select(r => (r.Label, r.DT)), nativeResult.Select(r => (r.Label, r.DT)));
+        Assert.Equal(nativeOnlyResult.Select(r => (r.Label, r.DT)), nativeOnlyResult.Select(r => (r.Label, r.DT)));
     }
 
     [Theory]

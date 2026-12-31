@@ -86,11 +86,6 @@ public class NativeStringTrimTests(TemporaryDatabaseFixture database) : IClassFi
         var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().Select(selector).ToList()
             .OrderBy(x => x, StringComparer.Ordinal).ToList();
         Assert.Equal(oracle, nativeOnlyResult);
-
-        using var native = CreateContext(collection, MongoQueryProvider.NativeOnly);
-        var nativeResult = native.Entities.AsNoTracking().Select(selector).ToList()
-            .OrderBy(x => x, StringComparer.Ordinal).ToList();
-        Assert.Equal(oracle, nativeResult);
     }
 
     private TestCollection<Row> Seed(string name, params (string Label, string S)[] rows)

@@ -113,9 +113,6 @@ public class NativeStringConcatTests(TemporaryDatabaseFixture database) : IClass
 
         using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
         Assert.Equal(oracle, nativeOnly.Entities.AsNoTracking().Select(selector).ToList());
-
-        using var native = CreateContext(collection, MongoQueryProvider.NativeOnly);
-        Assert.Equal(oracle, native.Entities.AsNoTracking().Select(selector).ToList());
     }
 
     // DateTime: must go native under NativeOnly, give the server's rendering, and differ from the CLR

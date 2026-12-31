@@ -62,14 +62,6 @@ public class Ef382ArrayContainsTests(TemporaryDatabaseFixture database) : IClass
             .Select(e => e.Label)
             .ToList();
         Assert.Equal(["A", "C"], nativeLabels);
-
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
-        var nativeOnlyLabels = nativeOnly.Entities
-            .Where(e => e.Tags.Contains("keep"))
-            .OrderBy(e => e.Label)
-            .Select(e => e.Label)
-            .ToList();
-        Assert.Equal(["A", "C"], nativeOnlyLabels);
     }
 
     // negation — !arrayField.Contains(constant) → { field: { $ne: value } }, the exact complement.
