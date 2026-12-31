@@ -108,6 +108,12 @@ internal sealed class MongoParameterExpression : MongoExpression
     /// </summary>
     public bool IsClockTime { get; init; }
 
+    /// <summary>
+    /// Whether the value is the key of an entity that a query constructs (<c>new Badge { Id = id }</c>): with a null key it is still an entity, so it
+    /// isn't equal to a missing one.
+    /// </summary>
+    public bool IsKeyOfConstructedEntity { get; init; }
+
     /// <inheritdoc />
     public override IEnumerable<MongoExpression> Children
         => [];

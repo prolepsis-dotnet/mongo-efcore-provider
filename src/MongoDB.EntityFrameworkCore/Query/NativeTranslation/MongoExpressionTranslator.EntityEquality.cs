@@ -198,7 +198,7 @@ internal sealed partial class MongoExpressionTranslator
         {
             ConstantExpression constant => new MongoConstantExpression(constant.Value, property),
             var node when NativeQueryParameter.TryGetQueryParameterName(node, out var parameterName)
-                => new MongoParameterExpression(parameterName, property),
+                => new MongoParameterExpression(parameterName, property) { IsKeyOfConstructedEntity = true },
             _ => null
         };
 
@@ -281,7 +281,12 @@ internal sealed partial class MongoExpressionTranslator
             var getter = keyProperty.GetGetter();
             var keys = new List<object?>();
             foreach (var item in items)
-                keys.Add(item is null ? null : getter.GetClrValue(item));
+            {
+                // An entity without a key is equal to no document, also to none at all, which a null item is.
+                var key = item is null ? null : getter.GetClrValue(item);
+                if (item is null || key is not null)
+                    keys.Add(key);
+            }
 
             return new MongoConstantExpression(keys, keyProperty);
         }

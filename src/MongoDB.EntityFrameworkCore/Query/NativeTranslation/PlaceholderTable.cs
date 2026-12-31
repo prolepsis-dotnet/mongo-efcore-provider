@@ -67,6 +67,9 @@ internal sealed class PlaceholderTable
         BitTestExpectation? BitTest = null,
         bool NullMatchesNull = false)
     {
+        /// <summary>See <see cref="MongoParameterExpression.IsKeyOfConstructedEntity"/>.</summary>
+        public bool IsKeyOfConstructedEntity { get; init; }
+
         /// <summary>Set if the sentinel stands for the operators that compare an array with the value, and not for the value.</summary>
         public MongoBinaryOperator? ArrayEquality { get; init; }
 
@@ -107,9 +110,9 @@ internal sealed class PlaceholderTable
     /// Appends a value placeholder and returns its sentinel. <paramref name="serializer"/> is <see langword="null"/> for
     /// property-less primitives (Skip/Take counts), serialized via <c>BsonValue.Create</c>.
     /// </summary>
-    public BsonValue CreatePlaceholder(string parameterName, IBsonSerializer? serializer)
+    public BsonValue CreatePlaceholder(string parameterName, IBsonSerializer? serializer, bool isKeyOfConstructedEntity = false)
     {
-        return Add(new Entry(parameterName, serializer, false, null, null, null, null));
+        return Add(new Entry(parameterName, serializer, false, null, null, null, null) { IsKeyOfConstructedEntity = isKeyOfConstructedEntity });
     }
 
     /// <summary>

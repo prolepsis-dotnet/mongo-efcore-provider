@@ -184,7 +184,10 @@ internal sealed partial class MongoExpressionTranslator
         result = CombineKeyComparisons(
             key,
             property => TryExtractEntityKeyValue(right, property, out var value)
-                ? new MongoBinaryExpression(comparison, Key(scope, property), value) { ComparesEntityKey = true }
+                // An entity without a key is equal to no document, also to a missing one.
+                ? value is MongoConstantExpression { Value: null }
+                    ? new MongoConstantExpression(isNotEqual, forSerialization: null)
+                    : new MongoBinaryExpression(comparison, Key(scope, property), value) { ComparesEntityKey = true }
                 : null,
             !isNotEqual);
         if (result is not null && castTest is not null)

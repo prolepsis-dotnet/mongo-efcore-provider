@@ -255,6 +255,69 @@ public class CompareReferenceWithEntityTests(CompareReferenceWithEntityTests.Fix
         Assert.Equal("2", Run(v => v.Badge == badge, mode));
     }
 
+    [Theory]
+    [InlineData(MongoQueryProvider.NativeOnly)]
+    [InlineData(MongoQueryProvider.Native)]
+    public void A_type_test_of_a_cast_two_references_away_tests_both_types(MongoQueryProvider mode)
+    {
+        // The mascots of clinics 1, 2 and 3 are a dog, a cat and none; the friends of pets 2, 3 and 5 are a dog, a cat and a puppy.
+        Assert.Equal("", Run(v => (v.Clinic!.Mascot as Puppy) is Dog, mode));
+        Assert.Equal("1,2,3,4,5,6,7", Run(v => !((v.Clinic!.Mascot as Puppy) is Dog), mode));
+        Assert.Equal("1,2,7", Run(v => (v.Clinic!.Mascot as Dog) is Pet, mode));
+        Assert.Equal("3,6", Run(v => (v.Clinic!.Mascot as Cat) is Pet, mode));
+        Assert.Equal("7", Run(v => (v.Pet!.Friend as Puppy) is Dog, mode));
+        Assert.Equal("7", Run(v => (v.Pet!.Friend as Dog) is Puppy, mode));
+        Assert.Equal("2,7", Run(v => (v.Pet!.Friend as Dog) != null, mode));
+    }
+
+    // A key with a converter, compared under a negation.
+    [Theory]
+    [InlineData(MongoQueryProvider.NativeOnly)]
+    [InlineData(MongoQueryProvider.Native)]
+    public void A_final_Select_negates_the_comparison_of_a_converted_key(MongoQueryProvider mode)
+    {
+        using var db = fixture.CreateContext(mode);
+        LoudOwner loud = new() { Id = 1 };
+        var visits = db.Visits.Where(v => v.Id <= 3).OrderBy(v => v.Id);
+
+        Assert.Equal([false, true, true], visits.Select(v => !(v.Owner == loud)));
+        Assert.Equal([false, true, true], visits.Select(v => !((v.Owner as LoudOwner) == loud)));
+        Assert.Equal([false, true, true], visits.Select(v => !(v.Owner is LoudOwner && (LoudOwner)v.Owner == loud)));
+        Assert.Equal([false, true, false], visits.Select(v => !(v.Owner == loud || v.Id == 3)));
+    }
+
+    // An entity without a key isn't a missing one. Visits 1 and 2 have a badge.
+    [Theory]
+    [InlineData(MongoQueryProvider.NativeOnly)]
+    [InlineData(MongoQueryProvider.Native)]
+    public void An_entity_without_a_key_equals_nothing(MongoQueryProvider mode)
+    {
+        using var db = fixture.CreateContext(mode);
+        Badge unsaved = new();
+        Badge? none = null;
+        string? noId = null;
+        List<Badge> list = [unsaved, new() { Id = "aaaaaaaaaaaaaaaaaaaaaaaa" }];
+        List<Badge?> withNull = [unsaved, null];
+
+        Assert.Equal("", Run(v => v.Badge == unsaved, mode));
+        Assert.Equal("1,2,3,4,5,6,7", Run(v => v.Badge != unsaved, mode));
+        Assert.Equal("", Run(v => v.Badge == new Badge(), mode));
+        Assert.Equal("", Run(v => v.Badge == new Badge { Id = noId! }, mode));
+        Assert.Equal("3,4,5,6,7", Run(v => v.Badge == none, mode));
+        Assert.Equal("2", Run(v => list.Contains(v.Badge!), mode));
+        Assert.Equal("1,3,4,5,6,7", Run(v => !list.Contains(v.Badge!), mode));
+        Assert.Equal("3,4,5,6,7", Run(v => withNull.Contains(v.Badge), mode));
+        Assert.Equal("2", Run(v => v.Id > 0 && list.Contains(v.Badge!), mode));
+        Assert.All(db.Visits.Select(v => v.Badge == unsaved).ToList(), Assert.False);
+        Assert.All(db.Visits.Select(v => v.Badge != unsaved).ToList(), Assert.True);
+        Assert.Empty(db.Set<Badge>().Where(b => b == unsaved));
+        Assert.Equal(2, db.Set<Badge>().Count(b => b != unsaved));
+
+        var byKey = EF.CompileQuery((Context c, string? id) => c.Visits.Where(v => v.Badge == new Badge { Id = id! }).Select(v => v.Id));
+        Assert.Empty(byKey(db, null));
+        Assert.Equal([2], byKey(db, "aaaaaaaaaaaaaaaaaaaaaaaa"));
+    }
+
     // Refused natively: a cat is no dog, and none of the types says what both casts do.
     [Fact]
     public void A_cast_to_a_sibling_type_is_refused()
@@ -263,6 +326,8 @@ public class CompareReferenceWithEntityTests(CompareReferenceWithEntityTests.Fix
             () => Run(v => v.Pet is Dog && (Pet)((Pet)(Dog)v.Pet as Cat)! is Pet, MongoQueryProvider.NativeOnly));
         Assert.Throws<NativeTranslationNotSupportedException>(
             () => Run(v => v.Pet is Dog && ((Pet)(Dog)v.Pet as Cat) == null, MongoQueryProvider.NativeOnly));
+        Assert.Throws<NativeTranslationNotSupportedException>(
+            () => Run(v => v.Clinic!.Mascot is Dog && ((Pet)(Dog)v.Clinic.Mascot as Cat) == null, MongoQueryProvider.NativeOnly));
     }
 
     // The guide of visit 7 is a cat's id: no dog has it, so there is no guide.

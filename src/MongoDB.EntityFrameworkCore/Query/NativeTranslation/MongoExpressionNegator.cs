@@ -189,11 +189,13 @@ internal static class MongoExpressionNegator
         {
             // $eq and $ne partition every BSON value (including missing/null), so inversion is exact.
             case MongoBinaryOperator.Equal:
-                negated = new MongoBinaryExpression(MongoBinaryOperator.NotEqual, comparison.Left, comparison.Right);
+                negated = new MongoBinaryExpression(MongoBinaryOperator.NotEqual, comparison.Left, comparison.Right)
+                    { ComparesEntityKey = comparison.ComparesEntityKey };
                 return true;
 
             case MongoBinaryOperator.NotEqual:
-                negated = new MongoBinaryExpression(MongoBinaryOperator.Equal, comparison.Left, comparison.Right);
+                negated = new MongoBinaryExpression(MongoBinaryOperator.Equal, comparison.Left, comparison.Right)
+                    { ComparesEntityKey = comparison.ComparesEntityKey };
                 return true;
 
             // Relational operators do NOT partition: wrap, never invert.
@@ -227,7 +229,8 @@ internal static class MongoExpressionNegator
             _ => null
         };
 
-        return inverted is null ? null : new MongoBinaryExpression(inverted.Value, comparison.Left, comparison.Right);
+        return inverted is null ? null : new MongoBinaryExpression(inverted.Value, comparison.Left, comparison.Right)
+            { ComparesEntityKey = comparison.ComparesEntityKey };
     }
 
     // inAggregationContext is true only inside a MongoQuantifierExpression.ElementPredicate (rendered in the
