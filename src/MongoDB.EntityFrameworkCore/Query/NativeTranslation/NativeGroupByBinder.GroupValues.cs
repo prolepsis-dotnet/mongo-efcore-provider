@@ -326,6 +326,8 @@ internal static partial class NativeGroupByBinder
             MongoElementRefExpression element => element.ValueProperty,
             // The largest or smallest value of a related collection.
             MongoArrayReduceExpression reduction => reduction.Element?.Property,
+            // `g.OrderBy(e => e.Date).First().City`
+            MongoArrayItemExpression item => item.Value.Property,
             _ => null
         };
 

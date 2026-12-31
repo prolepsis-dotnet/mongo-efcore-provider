@@ -1555,6 +1555,8 @@ internal static partial class NativeGroupByBinder
                     made.OriginalExpression, made.Members.Select(m => (m.MemberName, ReadInRow(m.Value, path + "." + m.MemberName, throwsOnNull: false))).ToList(),
                     made.ValuesOfNullable)
                 : ValuePropertyOf(value, value.Type) is { } property
+                  // `(int?)x.Rank` of an item that may be missing: a required property would say that it has a value. A converted one is needed all the same.
+                  && !(value is MongoArrayItemExpression { IsReadThroughProperty: false } && Nullable.GetUnderlyingType(value.Type) is not null && !property.IsNullable)
                     ? new MongoFieldExpression(property, path)
                     : new MongoElementRefExpression(
                         path, value.Type, throwsOnNull: throwsOnNull, computedTime: MongoDatePartExpression.ComputedTimeOf(value));

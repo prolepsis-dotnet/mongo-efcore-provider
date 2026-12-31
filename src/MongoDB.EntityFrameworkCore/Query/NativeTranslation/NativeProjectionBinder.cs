@@ -1082,7 +1082,9 @@ internal static class NativeProjectionBinder
         if (cast.NodeType is not (ExpressionType.Convert or ExpressionType.ConvertChecked)
             || (property.GetValueConverter() != null || property.GetTypeMapping().Converter != null)
             && !StoredOrdering.IsStoredAsOtherNumber(property) && !StoredOrdering.IsEnumStoredAsOtherNumber(property)
-            || StoredSerialization.HasDefaultKeySerialization(property))
+            || StoredSerialization.HasDefaultKeySerialization(property)
+            // `(decimal?)(int?)x.Level`: the outer cast isn't one of the property.
+            || cast.Operand.Type.UnwrapNullableType() != property.ClrType.UnwrapNullableType())
         {
             return false;
         }
