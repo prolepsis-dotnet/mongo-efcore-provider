@@ -427,8 +427,7 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
         ["one row or another"] = q => q.Select(o => o.Year > 2020 ? new NameRow(o.Country) : new NameRow(o.City)).Distinct().Where(r => r.Name == "UK").ToList()
     };
 
-    // An operator that reads the values of a `Select` after a set operation. The rows stay as they are, because the driver can translate that, and neither can
-    // if they have members.
+    // The driver can translate these only if the rows have no members, so they are compiled again as they were written.
     private static readonly Dictionary<string, Func<IQueryable<Order>, object?>> TranslatedByDriver = new()
     {
         ["Max"] = q => Places(q).Select(r => r.Year).Max(),
@@ -442,6 +441,10 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
         ["Where, Distinct"] = q => Places(q).Select(r => r.Country).Where(c => c != "US").Distinct().ToList(),
         ["OrderBy, Take, Sum"] = q => Places(q).Select(r => r.Year).OrderBy(y => y).Take(2).Sum(),
         ["Select, Max"] = q => Places(q).Select(r => r.Year).Select(y => y * 2).Max(),
+        ["refused filter"] = q => q.Select(o => new PlaceRow(o.Country.ToUpper(), o.Year)).Concat(q.Select(o => new PlaceRow(o.City, o.Id))).Where(r => r.Year > 3).Select(r => r.Country).ToList(),
+        ["refused operand"] = q => q.Select(o => new PlaceRow(o.City.ToUpper(), o.Year)).Concat(q.Select(o => new PlaceRow(o.Country, o.Id))).Select(r => r.Year).ToList(),
+        ["reference, member"] = q => q.Select(o => new { R = new PlaceRow(o.Owner!.Name, o.Year) }).Union(q.Select(o => new { R = new PlaceRow(o.City, o.Id) })).Select(x => x.R.Year).ToList(),
+        ["current time"] = q => Places(q).Select(r => new { r.Country, Past = r.Year < DateTime.UtcNow.Year + 1000 }).ToList(),
         ["Join"] = q => Places(q).Join(q, r => r.Year, o => o.Id, (r, o) => new { r.Country, o.Id }).ToList(),
         ["member, Join"] = q => Places(q).Select(r => r.Year).Join(q, y => y, o => o.Id, (y, o) => new { y, o.City }).ToList()
     };
@@ -450,7 +453,7 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
 
     [Theory]
     [MemberData(nameof(TranslatedByDriverNames))]
-    public void What_reads_the_values_of_a_Select_after_a_set_operation_needs_the_driver(string name)
+    public void What_the_driver_translates_only_without_the_members_works_by_default(string name)
     {
         using (var native = fixture.CreateContext())
         {

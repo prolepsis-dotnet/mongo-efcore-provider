@@ -58,22 +58,21 @@ internal sealed class ConstructedRowMembers : ExpressionVisitor
         nameof(Queryable.LongCount)
     ];
 
-    // These read the values of a `Select` before them, unless they have a selector of their own: `Max(x => x.Year)`.
-    private static readonly HashSet<string> ValueOperators =
-    [
-        nameof(Queryable.Max), nameof(Queryable.Min), nameof(Queryable.Sum), nameof(Queryable.Average), nameof(Queryable.Contains), nameof(Queryable.Distinct)
-    ];
-
     private readonly Dictionary<Type, IReadOnlyDictionary<ConstructorInfo, MemberInfo[]>> _rowTypes;
 
     private ConstructedRowMembers(Dictionary<Type, IReadOnlyDictionary<ConstructorInfo, MemberInfo[]>> rowTypes)
         => _rowTypes = rowTypes;
 
-    public static Expression Add(Expression query, IReadOnlyModel model)
+    /// <param name="query">The query.</param>
+    /// <param name="model">The model.</param>
+    /// <param name="followsSetOperation">Whether a selector or a join reads the rows of a set operation. Some such queries can be translated only without the
+    /// members, by the driver: <c>rows.Concat(others).Select(r => r.Year).Max()</c>.</param>
+    public static Expression Add(Expression query, IReadOnlyModel model, out bool followsSetOperation)
     {
         var finder = new RowTypeFinder(model);
         finder.Find(query);
         var rowTypes = finder.RowTypes;
+        followsSetOperation = finder.FollowsSetOperation;
         return rowTypes.Count == 0 ? query : new ConstructedRowMembers(rowTypes).Visit(query);
     }
 
@@ -140,6 +139,8 @@ internal sealed class ConstructedRowMembers : ExpressionVisitor
         // A last `Select` over a `Distinct`: the rows are there, and the constructor makes them before the selector reads them.
         private Expression? _readByShaper;
 
+        public bool FollowsSetOperation { get; private set; }
+
         // A type of which one constructor doesn't match is left alone: its rows would be read in two ways.
         public Dictionary<Type, IReadOnlyDictionary<ConstructorInfo, MemberInfo[]>> RowTypes
         {
@@ -177,13 +178,6 @@ internal sealed class ConstructedRowMembers : ExpressionVisitor
         {
             if (RowSelector(node) is { } selector)
                 FindConstructions(selector.Body, outer: null);
-
-            // `Sum()` and `Average()` are not generic.
-            if (node.Method.DeclaringType == typeof(Queryable) && ReadsValues(node))
-            {
-                foreach (var source in node.Arguments)
-                    TakeRowsBeforeSelectWhole(source);
-            }
 
             // Of a query, or of the rows of a group: `g.Max()`.
             if ((node.Method.DeclaringType == typeof(Queryable) || node.Method.DeclaringType == typeof(Enumerable)) && node.Method.IsGenericMethod)
@@ -255,9 +249,7 @@ internal sealed class ConstructedRowMembers : ExpressionVisitor
             }
             else if (RowOperators.Contains(call.Method.Name))
             {
-                // Not translated for rows with members, in any mode, and the driver can do it for these.
-                if (call.Method.Name != nameof(Queryable.Select) && FollowsSetOperation(call.Arguments[0]))
-                    _takenWhole.Add(rowType);
+                FollowsSetOperation |= IsAfterSetOperation(call.Arguments[0]);
 
                 if (call != _readByShaper)
                 {
@@ -299,36 +291,10 @@ internal sealed class ConstructedRowMembers : ExpressionVisitor
             }
         }
 
-        private static bool ReadsValues(MethodCallExpression call)
-            => SetOperations.Contains(call.Method.Name)
-               || RowOperators.Contains(call.Method.Name) && call.Method.Name != nameof(Queryable.Select)
-               || ValueOperators.Contains(call.Method.Name) && call.Arguments.All(a => a.NodeType != ExpressionType.Quote);
-
-        // The rows of a set operation of which a `Select` makes the values. Such a query isn't translated for rows with members, in any mode, and the driver can
-        // do it for these: `rows.Concat(others).Select(r => r.Year).Max()`.
-        private void TakeRowsBeforeSelectWhole(Expression values)
-        {
-            while (values is MethodCallExpression { Arguments.Count: > 0 } call && typeof(IQueryable).IsAssignableFrom(call.Arguments[0].Type)
-                   && !SetOperations.Contains(call.Method.Name) && call.Method.Name != nameof(Queryable.GroupBy))
-            {
-                if (call.Method.Name == nameof(Queryable.Select))
-                {
-                    if (FollowsSetOperation(call.Arguments[0]))
-                        _takenWhole.Add(call.Method.GetGenericArguments()[0]);
-                }
-                else if (RowOperators.Contains(call.Method.Name))
-                {
-                    return;
-                }
-
-                values = call.Arguments[0];
-            }
-        }
-
-        private static bool FollowsSetOperation(Expression source)
+        private static bool IsAfterSetOperation(Expression source)
             => source is MethodCallExpression { Arguments.Count: > 0 } call && typeof(IQueryable).IsAssignableFrom(call.Arguments[0].Type)
                && (SetOperations.Contains(call.Method.Name)
-                   || !RowOperators.Contains(call.Method.Name) && call.Method.Name != nameof(Queryable.GroupBy) && FollowsSetOperation(call.Arguments[0]));
+                   || !RowOperators.Contains(call.Method.Name) && call.Method.Name != nameof(Queryable.GroupBy) && IsAfterSetOperation(call.Arguments[0]));
 
         // A type of the core library, such as a date, is a value of its own, except a tuple.
         internal static bool IsRowType(Type type, IReadOnlyModel model)

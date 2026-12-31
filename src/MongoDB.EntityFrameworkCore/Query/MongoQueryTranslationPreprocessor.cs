@@ -69,12 +69,14 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
             else
             {
                 var written = query;
-                query = ConstructedRowMembers.Add(query, QueryCompilationContext.Model);
+                query = ConstructedRowMembers.Add(query, QueryCompilationContext.Model, out var followsSetOperation);
                 // The driver can translate a `Contains` over a member of a constructed row, but not always over the argument that the member then stands for.
                 var readsArgument = query != written && query is MethodCallExpression { Method.Name: nameof(Queryable.Contains) };
                 query = RedundantDistinctRemover.Remove(query);
                 query = ContainsOverComputedValueRewriter.Rewrite(query, QueryCompilationContext.Model, out var onlyIfNative);
-                if (onlyIfNative || readsArgument)
+                if (query != written && followsSetOperation)
+                    mongoContext.TryRewrittenFirst();
+                else if (onlyIfNative || readsArgument)
                     mongoContext.TryNativeFirst();
             }
         }
