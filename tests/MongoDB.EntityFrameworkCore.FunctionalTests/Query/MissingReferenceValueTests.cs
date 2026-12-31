@@ -101,6 +101,24 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
             q => q.Select(o => new { o.Id, V = (int?)Math.Min(Math.Max(o.Customer!.Rank, 5), 9) }), o => new { o.Id, V = Max(o.Customer?.Rank, 5) }),
         ["Max_after_Distinct"] = Group(
             q => q.Select(o => new { Rank = (int?)o.Customer!.Rank }).Distinct().Select(x => new { V = (int?)Math.Max(x.Rank ?? 0, 5) }), x => x.Select(o => o.Customer?.Rank).Distinct().Select(v => new { V = Max(v ?? 0, 5) })),
+        ["Max_of_a_time_in_utc"] = Select(
+            q => q.Select(o => new { o.Id, V = (int?)Math.Max(o.Home!.At.UtcDateTime.Year, 5) }), o => new { o.Id, V = Max(o.Home?.At.UtcDateTime.Year, 5) }),
+        ["Where_Max_of_a_time_in_utc"] = Filter(q => q.Where(o => Math.Max(o.Home!.At.UtcDateTime.Year, 5) == 5), _ => false),
+        // The objects that these rows construct have the names of the elements, and are there.
+        ["Max_in_an_object_after_Concat"] = (
+            db => db.Customers.Select(c => new { c.Id, N = new { c.Rank } }).Concat(db.Customers.Select(c => new { c.Id, N = new { c.Rank } })).Where(x => Math.Max(x.N.Rank, 2) > 1)
+                .Select(x => new { x.Id }).AsEnumerable().OrderBy(x => x.Id),
+            _ => Fixture.Customers.Concat(Fixture.Customers).Select(c => new { c.Id }).OrderBy(x => x.Id)),
+        ["Max_in_an_object_after_Distinct"] = (
+            db => db.Customers.Select(c => new { N = new { c.Rank, c.Price } }).Distinct().Where(x => Math.Max(x.N.Rank, 2) > 1).Select(x => new { x.N.Rank }).AsEnumerable().OrderBy(x => x.Rank),
+            _ => Fixture.Customers.Select(c => new { c.Rank }).OrderBy(x => x.Rank)),
+        ["Sign_of_a_key"] = (
+            db => db.Customers.GroupBy(c => new { c.Rank, c.Price }).Where(g => Math.Sign(g.Key.Rank) == 1).Select(g => new { g.Key.Rank }).AsEnumerable().OrderBy(x => x.Rank),
+            _ => Fixture.Customers.Select(c => new { c.Rank }).OrderBy(x => x.Rank)),
+        ["Max_of_a_key"] = Group(
+            q => q.GroupBy(o => new { o.Id, o.Name }).Where(g => Math.Max(g.Key.Id, 2) > 1).Select(g => new { g.Key.Id }), x => x.Select(o => new { o.Id })),
+        ["Max_as_a_nullable_key"] = Group(
+            q => q.GroupBy(o => (int?)Math.Max(o.Home!.Number, 5)).Select(g => new { g.Key, N = g.Count() }), x => x.GroupBy(o => Max(o.Home?.Number, 5)).Select(g => new { g.Key, N = g.Count() })),
         ["Order_by_Max"] = (
             db => db.Orders.OrderBy(o => Math.Max(o.Customer!.Rank, 1)).ThenBy(o => o.Id).Select(o => new { o.Id }),
             x => x.OrderBy(o => Max(o.Customer?.Rank, 1)).ThenBy(o => o.Id).Select(o => new { o.Id })),
@@ -324,6 +342,7 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
             Throws(() => db.Orders.Select(o => new { o.Id, V = Math.Max(o.Customer!.Rank, 5) }).ToList());
             Throws(() => db.Orders.Select(o => new { o.Id, V = Math.Max(o.Home!.Number, 5) }).ToList());
             Throws(() => db.Orders.Select(o => new { o.Id, V = Math.Sign(o.Home!.Number) }).ToList());
+            Throws(() => db.Orders.GroupBy(o => Math.Max(o.Home!.Number, 5)).Select(g => new { g.Key, N = g.Count() }).ToList());
             Throws(() => db.Orders.Select(o => (int?)o.Home!.Number).Select(x => new { r = x, L = new { r = x!.Value + 1 } }).ToList());
         }
 
@@ -349,7 +368,10 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
     public void Max_of_a_required_value_that_a_document_lacks_is_the_other_value(MongoQueryProvider mode)
     {
         using var db = fixture.Create(mode);
-        Assert.Equal([null, 5], db.Incomplete.OrderBy(o => o.Id).Select(o => new { V = (int?)Math.Max(o.Home!.Number, 5) }).AsEnumerable().Select(r => r.V));
+        var rows = db.Incomplete.OrderBy(o => o.Id);
+        Assert.Equal([null, 5], rows.Select(o => new { V = (int?)Math.Max(o.Home!.Number, 5) }).AsEnumerable().Select(r => r.V));
+        Assert.Equal([null, 5], rows.Select(o => new { V = (int?)Math.Max(o.Id > 0 ? o.Home!.Number : 0, 5) }).AsEnumerable().Select(r => r.V));
+        Assert.Equal([5, 5], rows.Select(o => new { V = (int?)Math.Max(o.Id < 0 ? o.Home!.Number : 0, 5) }).AsEnumerable().Select(r => r.V));
     }
 
     private static (Func<Db, IEnumerable<object?>>, Func<List<Order>, IEnumerable<object?>>) Select(
@@ -371,6 +393,7 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
     {
         public int Number { get; set; }
         public DateTime Since { get; set; } = new(2019, 5, 6, 0, 0, 0, DateTimeKind.Utc);
+        public DateTimeOffset At { get; set; } = new(2018, 5, 6, 7, 0, 0, TimeSpan.Zero);
     }
 
     public class Customer
@@ -475,10 +498,12 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
             await using var db = Create(MongoQueryProvider.NativeOnly);
             db.AddRange(Orders);
             await db.SaveChangesAsync();
+            var time = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            var at = new BsonDocument { ["DateTime"] = time, ["Ticks"] = time.Ticks, ["Offset"] = 0 };
             await MongoDatabase.GetCollection<BsonDocument>("Incomplete").InsertManyAsync(
             [
                 new() { ["_id"] = 1 },
-                new() { ["_id"] = 2, ["Level"] = "Low", ["Code"] = "#x", ["Home"] = new BsonDocument { ["Number"] = BsonNull.Value, ["Since"] = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc) } }
+                new() { ["_id"] = 2, ["Level"] = "Low", ["Code"] = "#x", ["Home"] = new BsonDocument { ["Number"] = BsonNull.Value, ["Since"] = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc), ["At"] = at } }
             ]);
         }
 

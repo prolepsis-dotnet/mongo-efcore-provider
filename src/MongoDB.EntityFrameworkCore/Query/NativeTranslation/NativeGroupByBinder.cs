@@ -182,6 +182,9 @@ internal static partial class NativeGroupByBinder
             throwsOnNull = true;
         }
 
+        // `GroupBy(o => Math.Max(o.Home.Number, 5))`: null for an order without a Home, which must not be read as a group of 0.
+        throwsOnNull |= IsNonNullableValueType(keyType) && !IsPredicate(translated) && MongoAggregationExpressionRenderer.ReadsOptionalObjectInMath(translated);
+
         if (MongoExpressionTranslator.MixesCharForms(translated)
             || !NativeSlotPopulator.TryProbeBareValueRenders(translated, NativeSlotPopulator.UnwrapBoxingToObjectType(body)))
             return false;
