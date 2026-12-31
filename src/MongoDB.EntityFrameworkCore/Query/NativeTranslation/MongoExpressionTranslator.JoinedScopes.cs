@@ -172,7 +172,8 @@ internal sealed partial class MongoExpressionTranslator
             result = scope == other
                 ? new MongoConstantExpression(!isNotEqual, forSerialization: null)
                 : CombineKeyComparisons(
-                    key, property => new MongoBinaryExpression(comparison, Key(scope, property), Key(other, property)), !isNotEqual);
+                    key, property => new MongoBinaryExpression(comparison, Key(scope, property), Key(other, property)) { ComparesEntityKey = true },
+                    !isNotEqual);
             return result is not null;
         }
 
@@ -183,7 +184,7 @@ internal sealed partial class MongoExpressionTranslator
         result = CombineKeyComparisons(
             key,
             property => TryExtractEntityKeyValue(right, property, out var value)
-                ? new MongoBinaryExpression(comparison, Key(scope, property), value)
+                ? new MongoBinaryExpression(comparison, Key(scope, property), value) { ComparesEntityKey = true }
                 : null,
             !isNotEqual);
         if (result is not null && castTest is not null)

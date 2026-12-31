@@ -23,6 +23,7 @@ using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 using MongoDB.EntityFrameworkCore.Infrastructure;
+using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -67,6 +68,24 @@ public class CompareReferenceWithEntityTests(CompareReferenceWithEntityTests.Fix
         public Clinic? Clinic { get; set; }
         public int? OtherId { get; set; }
         public Lodger? Other { get; set; }
+        public int? OwnerId { get; set; }
+        public Owner? Owner { get; set; }
+        public string? BadgeId { get; set; }
+        public Badge? Badge { get; set; }
+    }
+
+    // The key is stored as text.
+    public class Owner
+    {
+        public int Id { get; set; }
+    }
+
+    public class LoudOwner : Owner;
+
+    // The key is stored as an ObjectId.
+    public class Badge
+    {
+        public string Id { get; set; } = null!;
     }
 
     // Lodger and Tenant share a collection, with each its own discriminator.
@@ -213,6 +232,39 @@ public class CompareReferenceWithEntityTests(CompareReferenceWithEntityTests.Fix
         Assert.Equal([true, false, false, false, false, true, false], visits.Select(v => dogs.Contains((v.Pet as Dog)!)));
     }
 
+    // Other values stored in another form are compared on the client, which would compare instances here.
+    [Theory]
+    [InlineData(MongoQueryProvider.NativeOnly)]
+    [InlineData(MongoQueryProvider.Native)]
+    public void A_final_Select_compares_a_converted_key(MongoQueryProvider mode)
+    {
+        using var db = fixture.CreateContext(mode);
+        LoudOwner loud = new() { Id = 1 };
+        Owner owner = new() { Id = 2 };
+        Badge badge = new() { Id = "aaaaaaaaaaaaaaaaaaaaaaaa" };
+        var visits = db.Visits.Where(v => v.Id <= 3).OrderBy(v => v.Id);
+
+        Assert.Equal([true, false, false], visits.Select(v => v.Owner == loud));
+        Assert.Equal([false, true, true], visits.Select(v => v.Owner != loud));
+        Assert.Equal([false, true, false], visits.Select(v => v.Owner == owner));
+        Assert.Equal(["y", "n", "n"], visits.Select(v => (v.Owner as LoudOwner) == loud ? "y" : "n"));
+        Assert.Equal([false, true, false], visits.Select(v => v.Badge == badge));
+        Assert.Equal([2], visits.Select(v => new { v.Id, Same = v.Badge == badge }).ToList().Where(r => r.Same).Select(r => r.Id));
+        Assert.Equal([1], db.Set<Owner>().Select(o => new { o.Id, Same = o == loud }).ToList().Where(r => r.Same).Select(r => r.Id));
+        Assert.Equal("1", Run(v => v.Owner == loud, mode));
+        Assert.Equal("2", Run(v => v.Badge == badge, mode));
+    }
+
+    // Refused natively: a cat is no dog, and none of the types says what both casts do.
+    [Fact]
+    public void A_cast_to_a_sibling_type_is_refused()
+    {
+        Assert.Throws<NativeTranslationNotSupportedException>(
+            () => Run(v => v.Pet is Dog && (Pet)((Pet)(Dog)v.Pet as Cat)! is Pet, MongoQueryProvider.NativeOnly));
+        Assert.Throws<NativeTranslationNotSupportedException>(
+            () => Run(v => v.Pet is Dog && ((Pet)(Dog)v.Pet as Cat) == null, MongoQueryProvider.NativeOnly));
+    }
+
     // The guide of visit 7 is a cat's id: no dog has it, so there is no guide.
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
@@ -273,6 +325,9 @@ public class CompareReferenceWithEntityTests(CompareReferenceWithEntityTests.Fix
             modelBuilder.Entity<Cat>();
             modelBuilder.Entity<Lodger>().ToCollection("rooms").HasDiscriminator(l => l.Kind).HasValue<Lodger>("lodger").HasValue<LoudLodger>("loud");
             modelBuilder.Entity<Tenant>().ToCollection("rooms").HasDiscriminator(t => t.Kind).HasValue("tenant");
+            modelBuilder.Entity<Owner>().ToCollection("owners").Property(o => o.Id).HasConversion(i => "o" + i, s => int.Parse(s.Substring(1)));
+            modelBuilder.Entity<LoudOwner>();
+            modelBuilder.Entity<Badge>().ToCollection("badges").Property(b => b.Id).HasBsonRepresentation(BsonType.ObjectId);
             modelBuilder.Entity<Clinic>().ToCollection("clinics").HasOne(c => c.Mascot).WithMany().HasForeignKey(c => c.MascotId);
             modelBuilder.Entity<Visit>(b =>
             {
@@ -282,6 +337,10 @@ public class CompareReferenceWithEntityTests(CompareReferenceWithEntityTests.Fix
                 b.HasOne(v => v.Must).WithMany().HasForeignKey(v => v.MustId).IsRequired();
                 b.HasOne(v => v.Clinic).WithMany(c => c.Visits).HasForeignKey(v => v.ClinicId);
                 b.HasOne(v => v.Other).WithMany().HasForeignKey(v => v.OtherId);
+                b.HasOne(v => v.Owner).WithMany().HasForeignKey(v => v.OwnerId);
+                b.Property(v => v.OwnerId).HasConversion(i => "o" + i, s => int.Parse(s.Substring(1)));
+                b.HasOne(v => v.Badge).WithMany().HasForeignKey(v => v.BadgeId);
+                b.Property(v => v.BadgeId).HasBsonRepresentation(BsonType.ObjectId);
             });
         }
     }
@@ -299,10 +358,12 @@ public class CompareReferenceWithEntityTests(CompareReferenceWithEntityTests.Fix
                 "{ _id: 4, _t: 'Pet' }",
                 "{ _id: 5, _t: 'Dog', FriendId: 3 }");
             Insert("rooms", "{ _id: 1, Kind: 'loud' }", "{ _id: 2, Kind: 'lodger' }", "{ _id: 3, Kind: 'tenant' }");
+            Insert("owners", "{ _id: 'o1', _t: 'LoudOwner' }", "{ _id: 'o2', _t: 'Owner' }");
+            Insert("badges", "{ _id: ObjectId('aaaaaaaaaaaaaaaaaaaaaaaa') }", "{ _id: ObjectId('bbbbbbbbbbbbbbbbbbbbbbbb') }");
             Insert("clinics", "{ _id: 1, MascotId: 1 }", "{ _id: 2, MascotId: 2 }", "{ _id: 3, MascotId: null }");
             Insert("visits",
-                "{ _id: 1, Rank: 1, PetId: 1, GuideId: 1, MustId: 1, ClinicId: 1, OtherId: 1 }",
-                "{ _id: 2, Rank: 2, PetId: 2, GuideId: 3, MustId: 2, ClinicId: 1, OtherId: 2 }",
+                "{ _id: 1, Rank: 1, PetId: 1, GuideId: 1, MustId: 1, ClinicId: 1, OtherId: 1, OwnerId: 'o1', BadgeId: ObjectId('bbbbbbbbbbbbbbbbbbbbbbbb') }",
+                "{ _id: 2, Rank: 2, PetId: 2, GuideId: 3, MustId: 2, ClinicId: 1, OtherId: 2, OwnerId: 'o2', BadgeId: ObjectId('aaaaaaaaaaaaaaaaaaaaaaaa') }",
                 "{ _id: 3, Rank: 0, PetId: 3, GuideId: null, MustId: 3, ClinicId: 2, OtherId: 3 }",
                 "{ _id: 4, Rank: 1, PetId: null, GuideId: 5, MustId: 2, ClinicId: null }",
                 "{ _id: 5, Rank: 2, PetId: 4, GuideId: 1, MustId: 5, ClinicId: 3 }",

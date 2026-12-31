@@ -32,7 +32,7 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// <remarks>
 /// <c>c == null</c> and <c>c == c</c> decline here (<see cref="TranslateComparisonCore"/>'s $$ROOT check handles them).
 /// One operand must be <see cref="SelfParam"/>; the other a constant, object initializer or query parameter of the
-/// same CLR type. Reference-navigation operands and two-sided join comparisons (EF-216) are out of scope.
+/// type of the same hierarchy. <see cref="TryTranslateJoinedEntityComparison"/> compares a reference or a joined entity.
 /// Rewritten, as relational does, to per-key comparisons: <c>Equal</c> is an AND, <c>NotEqual</c> its exact De Morgan
 /// complement (safe because <c>$eq</c>/<c>$ne</c> partition the value space). A constant comparand's key is read at
 /// translation time; a query-parameter comparand becomes a <see cref="MongoParameterExpression"/> with
@@ -106,7 +106,7 @@ internal sealed partial class MongoExpressionTranslator
                 return new MongoBinaryExpression(
                     isNotEqual ? MongoBinaryOperator.NotEqual : MongoBinaryOperator.Equal,
                     new MongoFieldExpression(keyProperty, GetPropertyFieldPath(keyProperty)),
-                    valueExpr);
+                    valueExpr) { ComparesEntityKey = true };
             },
             combineWithAnd: !isNotEqual);
 
