@@ -363,7 +363,12 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
             Throws(() => db.Orders.Select(o => new { o.Id, V = Math.Sign(o.Home!.Number) }).ToList());
             Throws(() => db.Orders.GroupBy(o => Math.Max(o.Home!.Number, 5)).Select(g => new { g.Key, N = g.Count() }).ToList());
             Throws(() => db.Orders.GroupBy(o => o.Placed.AddDays(Math.Max(o.Home!.Number, 1)).Day).Select(g => new { g.Key, N = g.Count() }).ToList());
-            Throws(() => db.Orders.GroupBy(o => ~Math.Max(o.Home!.Number, 5)).Select(g => new { g.Key, N = g.Count() }).ToList());
+            // $bitNot needs MongoDB 6.3.
+            if (fixture.TestServer.SupportsBitwiseOperators)
+            {
+                Throws(() => db.Orders.GroupBy(o => ~Math.Max(o.Home!.Number, 5)).Select(g => new { g.Key, N = g.Count() }).ToList());
+            }
+
             Throws(() => db.Orders.Select(o => (int?)o.Home!.Number).Select(x => new { r = x, L = new { r = x!.Value + 1 } }).ToList());
         }
 
