@@ -165,10 +165,10 @@ public class Ef425InterposedCollectionOperatorTests(TemporaryDatabaseFixture dat
 
 #if EF8 || EF9
     [Fact]
-    public void Interposed_DefaultIfEmpty_declines_cleanly_in_every_mode()
+    public void Interposed_DefaultIfEmpty_declines_cleanly()
     {
         // EF Core moves DefaultIfEmpty ahead of the Select here, so it applies to documents, which have no default.
-        var collection = Seed(nameof(Interposed_DefaultIfEmpty_declines_cleanly_in_every_mode));
+        var collection = Seed(nameof(Interposed_DefaultIfEmpty_declines_cleanly));
 
         AssertDeclinesCleanly(
             collection,

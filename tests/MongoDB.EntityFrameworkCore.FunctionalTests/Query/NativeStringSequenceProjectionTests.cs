@@ -293,8 +293,8 @@ public class NativeStringSequenceProjectionTests(TemporaryDatabaseFixture databa
         Assert.Equal([('a', 'L'), ('b', 'B'), ('c', '\0')], wrapped.Select(r => (r.Label[0], r.Initial)));
     }
 
-    // Distinct after the scalar FirstOrDefault leaf must dedupe the CHARS, not the underlying strings: the native
-    // path declines rather than $group-ing the raw strings (which returned 'L' twice for "London"/"Lisbon").
+    // Distinct after the scalar FirstOrDefault leaf must dedupe the CHARS, not the underlying strings
+    // (which returned 'L' twice for "London"/"Lisbon").
     [Fact]
     public void Distinct_over_FirstOrDefault_projection_dedupes_the_characters()
     {
@@ -302,11 +302,6 @@ public class NativeStringSequenceProjectionTests(TemporaryDatabaseFixture databa
         collection.Seed(new Row { Id = ObjectId.GenerateNewId(), Label = "c", City = "Lisbon" });
 
         using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
-        char[]? result = null;
-        var ex = Record.Exception(() => result = db.Entities.Select(x => x.City.FirstOrDefault()).Distinct().ToArray());
-        if (ex is null)
-            Assert.Equal(['B', 'L'], result!.Order());
-        else
-            Assert.IsType<MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(ex);
+        Assert.Equal(['B', 'L'], db.Entities.Select(x => x.City.FirstOrDefault()).Distinct().ToArray().Order());
     }
 }

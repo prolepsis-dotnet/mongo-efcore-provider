@@ -108,29 +108,19 @@ public class NativeCompositionSeamAuditTests(TemporaryDatabaseFixture database) 
     }
 
     [Fact]
-    public void Union_then_SelectMany_projecting_only_outer_member_does_not_silently_return_wrong_rows()
+    public void Union_then_SelectMany_projecting_only_outer_member_is_refused()
     {
         // Projecting only an outer member doesn't crash, so this is the pure wrong-data case (2 owner rows instead
-        // of 3 item rows). Must throw, or if it ever succeeds, return the correct count.
+        // of 3 item rows).
         var seed = SeedOwners();
         using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
-            nameof(Union_then_SelectMany_projecting_only_outer_member_does_not_silently_return_wrong_rows));
+            nameof(Union_then_SelectMany_projecting_only_outer_member_is_refused));
 
         var query = db.Entities.Where(o => o.Name == "Alice")
             .Union(db.Entities.Where(o => o.Name == "Carol"))
             .SelectMany(o => o.Items.Select(i => new { o.Name }));
 
-        List<string>? rows = null;
-        try
-        {
-            rows = query.AsEnumerable().Select(r => r.Name).OrderBy(n => n).ToList();
-        }
-        catch
-        {
-            return;
-        }
-
-        Assert.Equal(3, rows.Count);
+        Assert.ThrowsAny<InvalidOperationException>(() => query.ToList());
     }
 
     [Fact]

@@ -232,9 +232,7 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
         Row("empty", new BsonArray()), Row("missing", null), Row("null", BsonNull.Value)
     ];
 
-    // MatchRows() with an "m_" title prefix, for the late-decline legs: a captured-local StartsWith makes the
-    // native factory decline after the alias-addressed shaper is committed — the one route where a bare
-    // projection's alias miss is silent. The prefix keeps the ragged rows (the only ones that discriminate a bare
+    // MatchRows() with an "m_" title prefix, for the legs that filter by a captured local first. The prefix keeps the ragged rows (the only ones that discriminate a bare
     // $size from $size over $ifNull) in the result. Same title order, so [0,0,0,0,1,3] is expected for both seeds.
     private static BsonDocument[] PrefixedMatchRows() =>
     [
@@ -862,11 +860,10 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
                     .Select(b => b.Posts.Count(p => p.Rank > 0)).ToList())));
         }
 
-        // Late-decline legs: a captured-local StartsWith declines at render time, after the alias-addressed
-        // shaper is committed — the one route where a bare projection's alias miss is silent.
+        // After a filter by a captured local.
         {
             using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
-            legs.Add(("late-decline", LegOutcome(
+            legs.Add(("filtered", LegOutcome(
                 () => db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
                     .Select(b => b.Posts.Count(p => p.Rank > 0)).ToList())));
         }
@@ -874,7 +871,7 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
         Assert.Equal(
             [
                 ("direct", expected),
-                ("late-decline", expected)
+                ("filtered", expected)
             ],
             legs);
     }
@@ -936,7 +933,7 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
 
         {
             using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
-            legs.Add(("late-decline", LegOutcome(
+            legs.Add(("filtered", LegOutcome(
                 () => db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
                     .Select(selector).ToList())));
         }
@@ -947,7 +944,7 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
         Assert.Equal(
             [
                 ("direct", expected),
-                ("late-decline", expected)
+                ("filtered", expected)
             ],
             legs);
     }

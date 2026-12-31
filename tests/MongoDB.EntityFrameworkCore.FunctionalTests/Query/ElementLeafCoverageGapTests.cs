@@ -182,9 +182,9 @@ public class ElementLeafCoverageGapTests(TemporaryDatabaseFixture database) : IC
     /// The terminals of <c>Admitted_terminals_as_operands</c>, read by one query.
     /// </summary>
     [Fact]
-    public void Admitted_terminals_as_operands_read_the_same_values_in_the_other_modes()
+    public void Admitted_terminals_as_operands_in_one_query()
     {
-        using var db = CreateAnimals(MongoQueryProvider.NativeOnly, nameof(Admitted_terminals_as_operands_read_the_same_values_in_the_other_modes), out var rex, out _);
+        using var db = CreateAnimals(MongoQueryProvider.NativeOnly, nameof(Admitted_terminals_as_operands_in_one_query), out var rex, out _);
 
         var row = db.Animals.Where(a => a.Id == rex)
             .Select(a => new

@@ -97,7 +97,7 @@ public class ReferencedCollectionCorrelationTests(TemporaryDatabaseFixture datab
         return new Ctx(options, names);
     }
 
-    /// <summary>The control: every mode that does not refuse must answer exactly <paramref name="expected"/>.</summary>
+    /// <summary>Answers exactly <paramref name="expected"/>, or, unless <paramref name="mustNotRefuse"/>, refuses the query.</summary>
     private void AssertAnswersOrRefuses(Func<Ctx, List<string>> query, List<string> expected, bool mustNotRefuse)
     {
         var names = Seed();
@@ -106,9 +106,6 @@ public class ReferencedCollectionCorrelationTests(TemporaryDatabaseFixture datab
         try
         {
             rows = query(db);
-        }
-        catch (NativeTranslationNotSupportedException)
-        {
         }
         catch (Exception) when (!mustNotRefuse)
         {

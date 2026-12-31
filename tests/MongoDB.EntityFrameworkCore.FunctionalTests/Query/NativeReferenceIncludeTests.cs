@@ -630,9 +630,8 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Optional_reference_Include_with_a_reducer_and_a_navigation_null_predicate()
     {
-        // Include(Carrier).First(o => o.Carrier == null) declines natively (whole-navigation comparison); this
-        // pins the fallback. EF pushes the predicate below the Include's flattening Select, so First's own
-        // source item type is already Order. ReattachComposedOperator must gate its "generic argument still
+        // EF pushes the predicate below the Include's flattening Select, so First's own
+        // source item type is already Order. For the fallback, ReattachComposedOperator must gate its "generic argument still
         // mentions the TransparentIdentifier" check on IsTransparentIdentifier(oldSourceItemType); otherwise it
         // refuses the strip, the driver renders its own _outer/_inner LeftJoin, and the shaper (committed to
         // _lookup_Carrier) throws. GuardAgainstUnstrippableForceUnwindJoin turns any such future mismatch into

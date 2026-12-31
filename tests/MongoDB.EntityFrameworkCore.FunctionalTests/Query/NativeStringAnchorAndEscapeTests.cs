@@ -175,7 +175,7 @@ public class NativeStringAnchorAndEscapeTests(TemporaryDatabaseFixture database)
         AssertMatches(collection, x => EF.Functions.Like(x.S, "report.pd_") || x.Label == "other", "match", "other");
         AssertMatches(collection, x => !(x.S.EndsWith(".pdf") || x.Label == "other"), "lf");
 
-        // NativeOnly refuses a non-entity projection, so Native it is (these go through the driver bridge).
+        // The same match as a projected value.
         {
             using var context = CreateContext(collection, MongoQueryProvider.NativeOnly);
             var ends = context.Entities.AsNoTracking().OrderBy(x => x.Label).Select(x => x.S.EndsWith(".pdf")).ToList();
@@ -217,7 +217,7 @@ public class NativeStringAnchorAndEscapeTests(TemporaryDatabaseFixture database)
                 break;
         }
 
-        // NativeOnly refuses a non-entity projection, so Native it is (these go through the driver bridge).
+        // The same match as a projected value.
         {
             using var context = CreateContext(collection, MongoQueryProvider.NativeOnly);
             var projected = context.Entities.AsNoTracking().Where(x => x.Label == "lf" || x.Label == "exact").OrderBy(x => x.Label)

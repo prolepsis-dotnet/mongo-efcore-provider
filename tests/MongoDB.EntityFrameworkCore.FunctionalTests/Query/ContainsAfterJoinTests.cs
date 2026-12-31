@@ -418,7 +418,7 @@ public class ContainsAfterJoinTests(ContainsAfterJoinTests.Fixture fixture) : IC
             s => s.Orders.SelectMany((o, i) => o.Lines).Select(l => l.Rank).Contains(2),
             s => s.Orders.Join(s.Customers, o => o.PayerId, c => c.Id, (o, c) => new Named(o.Name, c.Rank), EqualityComparer<int>.Default).Select(n => n.Count).Contains(3));
 
-    // The default mode misses the values that are there.
+    // Refused, because the fallback misses the values that are there.
     [Fact]
     public void Refuses_a_value_of_a_set_operation_over_values_computed_from_a_collection()
         => CheckRefused(

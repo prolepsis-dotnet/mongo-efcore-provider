@@ -131,12 +131,10 @@ public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) :
     };
 
     // Shapes the stored-form guard must not refuse: a function of a property stored as its own ToString() (EF built-in enum-to-string
-    // converter), and arithmetic over EF built-in casting converter to a wider type (int stored as long). The native translator or the
-    // driver may still decline them loudly for other reasons; the answer, when there is one, is right.
+    // converter), and arithmetic over EF built-in casting converter to a wider type (int stored as long).
     private static readonly Dictionary<string, Func<IQueryable<Item>, object>> NotRefusedQueries = new()
     {
         ["Where_ToString_StartsWith"] = q => q.Where(x => x.Color.ToString().StartsWith("R")).OrderBy(x => x.Seq).Select(x => x.Seq).ToList(),
-        ["Where_ToString_Length"] = q => q.Where(x => x.Color.ToString().Length == 3).OrderBy(x => x.Seq).Select(x => x.Seq).ToList(),
         ["Where_stored_list_Contains_alike"] = q => q.Where(x => x.Scores.Contains(x.Seq)).Select(x => x.Seq).ToList(),
         ["Where_numeric_cast_modulo"] = q => q.Where(x => x.Wide % 2 == 1).OrderBy(x => x.Seq).Select(x => x.Seq).ToList(),
         ["Select_numeric_cast_plus"] = q => q.OrderBy(x => x.Seq).Select(x => x.Wide + 1).ToList()
@@ -188,14 +186,17 @@ public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) :
     {
         var (oracle, run) = Arrange(query, NotRefusedQueries[query], MongoQueryProvider.NativeOnly);
 
-        var ex = Record.Exception(run);
-        if (ex is null)
-        {
-            Assert.Equal(oracle, run());
-            return;
-        }
+        Assert.Equal(oracle, run());
+    }
 
-        Assert.DoesNotContain("value converter or a BsonRepresentation", ex.Message);
+    // Not translated, though the stored text is the value's own ToString().
+    [Fact]
+    public void Length_of_the_text_of_an_exactly_stored_enum_is_refused()
+    {
+        var (_, run) = Arrange(
+            "Where_ToString_Length", q => q.Where(x => x.Color.ToString().Length == 3).Select(x => x.Seq).ToList(), MongoQueryProvider.NativeOnly);
+
+        Assert.Throws<NativeTranslationNotSupportedException>(run);
     }
 
 #if !EF8

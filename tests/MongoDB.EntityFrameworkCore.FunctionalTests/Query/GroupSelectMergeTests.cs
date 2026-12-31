@@ -101,7 +101,7 @@ public class GroupSelectMergeTests(TemporaryDatabaseFixture database) : IClassFi
         AssertRefused(q => q.GroupBy(x => x.Name).Select(g => new { F = g.Count() }).Select(r => new Row { Count = r.F }).Distinct());
         AssertRefused(q => q.GroupBy(x => x.Name).Select(g => new { F = g.Count() }).Select(r => new { A = new Row { Count = r.F } }).Distinct());
         AssertRefused(q => q.GroupBy(x => x.Number).Select(g => new { F = g.Key == 1 ? (object)1 : 1.0 }).Select(r => r.F).Distinct());
-        // The driver answers this one, by the contents of the arrays.
+        // The fallback answers this one, by the contents of the arrays.
         AssertRefused(q => q.GroupBy(x => x.Name).Select(g => new { F = g.OrderBy(x => x.Id).First() }).Select(r => r.F.Bytes).Union(q.Select(x => x.Bytes)));
 
         void AssertRefused<T>(Func<IQueryable<Item>, IQueryable<T>> query)
