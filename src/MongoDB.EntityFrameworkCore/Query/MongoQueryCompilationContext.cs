@@ -58,7 +58,8 @@ public class MongoQueryCompilationContext(QueryCompilationContextDependencies de
     /// </summary>
     internal bool LeavesContainsToDriver { get; private init; }
 
-    private bool _triesNativeFirst;
+    // The mode in which the original query is compiled again.
+    private MongoQueryProvider? _retryProvider;
 
     /// <summary>
     /// Refuses what the native translator can't translate, and then compiles the original query again, with the driver-LINQ fallback. For a rewritten query
@@ -68,9 +69,17 @@ public class MongoQueryCompilationContext(QueryCompilationContextDependencies de
     {
         if (QueryProvider == MongoQueryProvider.Native)
         {
-            QueryProvider = MongoQueryProvider.NativeOnly;
-            _triesNativeFirst = true;
+            TryRewrittenFirst();
         }
+    }
+
+    /// <summary>
+    /// As <see cref="TryNativeFirst"/>, but also if there is no fallback: the refusal of the original query says what can't be translated.
+    /// </summary>
+    internal void TryRewrittenFirst()
+    {
+        _retryProvider = QueryProvider;
+        QueryProvider = MongoQueryProvider.NativeOnly;
     }
 
     /// <inheritdoc/>
@@ -89,9 +98,9 @@ public class MongoQueryCompilationContext(QueryCompilationContextDependencies de
         {
             return base.CreateQueryExecutor<TResult>(query);
         }
-        catch (Exception) when (_triesNativeFirst)
+        catch (Exception) when (_retryProvider is not null)
         {
-            return new MongoQueryCompilationContext(Dependencies, IsAsync, MongoQueryProvider.Native) { LeavesContainsToDriver = true }
+            return new MongoQueryCompilationContext(Dependencies, IsAsync, _retryProvider.Value) { LeavesContainsToDriver = true }
                 .CreateQueryExecutor<TResult>(query);
         }
         catch (NativeTranslationNotSupportedException exception) when (!exception.IsRefusal)
