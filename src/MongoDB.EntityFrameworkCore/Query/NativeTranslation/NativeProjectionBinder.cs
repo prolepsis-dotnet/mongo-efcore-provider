@@ -2499,7 +2499,8 @@ internal static class NativeProjectionBinder
             => IsArrayFreeComputedSubtree(expression, allowSizes: runsNatively)
                || !runsNatively
                && IsArrayFreeComputedSubtree(expression, allowMovedDates: true)
-               && !(MongoClockTimes.MayBeDates(expression.Type) && expression.AnyNode(IsClockOrCapturedDate));
+               && !(MongoClockTimes.MayBeDates(expression.Type) && expression.AnyNode(IsClockOrCapturedDate))
+               && !expression.AnyNode(WritesDate);
 
         switch (leaf)
         {
@@ -2700,6 +2701,11 @@ internal static class NativeProjectionBinder
            && !(moved.Amount is MongoConstantExpression { Value: double amount } && amount % 1 != 0)
            && !moved.StartDate.AnyNode(IsClockOrCapturedDate)
            && !NativeDateTimeKindReadBack.ReferencesKindSensitiveProperty(moved.StartDate);
+
+    // `"on " + x.When.AddDays(1)`: the server writes a date in a format of its own. .NET writes a constant or a captured value.
+    private static bool WritesDate(MongoExpression node)
+        => (node is MongoConcatExpression or MongoValueTextExpression || node is MongoConvertExpression && node.Type == typeof(string))
+           && node.Children.Any(child => child is not (MongoConstantExpression or MongoParameterExpression) && MongoClockTimes.MayBeDates(child.Type));
 
     // Such a date is sent as an instant, and its kind is lost: `x.Flag ? x.When.AddDays(1) : day`. Asked of every node, so it can refuse more than it has to: a date in a test counts too.
     private static bool IsClockOrCapturedDate(MongoExpression node)

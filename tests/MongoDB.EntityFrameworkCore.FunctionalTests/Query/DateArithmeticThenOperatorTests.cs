@@ -69,6 +69,7 @@ public class DateArithmeticThenOperatorTests(TemporaryDatabaseFixture database) 
         Check(v => v.Select(x => x.When.AddDays(1)).Distinct().Select(d => d.Day));
         Check(v => v.OrderBy(x => x.Id).Select(x => x.When.AddDays(1)).Take(2).Distinct());
         Check(v => v.Select(x => x.When.AddDays(1).Date).Distinct());
+        Check(v => v.Select(x => "in " + x.When.AddDays(1).Year).Distinct());
         Check(v => v.Where(x => x.Place != null).Select(x => x.Place!.Opened.AddDays(x.Days)).Distinct());
     }
 
@@ -137,6 +138,10 @@ public class DateArithmeticThenOperatorTests(TemporaryDatabaseFixture database) 
         CheckRefused(v => v.Select(x => x.HasPlace ? x.When.AddDays(1) : locals.Max()).Distinct());
         CheckRefused(v => v.Select(x => (DateTime?)x.When.AddDays(1) ?? local).Distinct());
         CheckRefused(v => v.Select(x => x.When.AddDays(1.5)).Distinct());
+
+        // The server writes a date in a format of its own.
+        CheckRefused(v => v.Select(x => "on " + x.When.AddDays(1)).Distinct());
+        CheckRefused(v => v.Select(x => "on " + (x.HasPlace ? local : x.When.AddDays(1))).Distinct());
         CheckRefused(v => v.Select(x => x.Local.AddDays(1)).Distinct());
         CheckRefused(v => v.Select(x => x.Local.AddHours(1)).Distinct());
         CheckRefused(v => v.Select(x => (x.HasPlace ? x.When : x.Local).AddHours(1)).Distinct());
