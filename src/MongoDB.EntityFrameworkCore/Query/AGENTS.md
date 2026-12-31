@@ -709,7 +709,8 @@ Scope, joins, grouping:
   default-serialized value of a type `BsonValue.Create` maps. A value that some operand can store as null behind a non-nullable type declines,
   because a filter would silently drop or keep the row that reading must throw for (`HasValueInEveryRow`). A value of a reference has one on the
   branch where a test of that reference proves it is there (`x.Ref == null ? 0 : x.Ref.Num`), not where its key is tested. A member of an object that an
-  operand constructs, or of its whole key (`x.N.Value`), is looked up by its path (`ProjectionOf`). EF rejects a second `Select`.
+  operand constructs, or of its whole key (`x.N.Value`), is looked up by its path (`ProjectionOf`). The client evaluates a final
+  `Select` over the combined rows (`TryEvaluateSelectOverProjectedRows`, #558), and an operator that reads what it computes is refused.
 - **After a `Select` on a set op of whole entities** (`a.Concat(b).Select(x => x.Rank)`, `IsProjectionOfSetOpOutput`) the rows are documents until the final
   `$project`, as without a set op: the `$limit` of `First`/`Single` and the `$match` of `Contains` go to `TrailingOps`, and `Sum`/`Max` reduce the projected value.
 - **A whole owned object or complex value as a key, or in one** (`GroupBy(o => o.Address)`) is grouped by its contents (`TryTranslateObject`): one key part, rendered by
@@ -952,8 +953,9 @@ Rendering (null/missing/dialect semantics):
 - **`!o.Customer.Active` is null, not true, for a row without the reference** (#404), but a `$not` or `$ne: true` over the missing field is true.
   `MissingBoolNegation` rewrites the expression before a filter, a conditional's test, a sort key, a `Select` or an aggregate over the rows of a join, of a
   `SelectMany` or of a `Distinct` over the reference is translated, following C#'s lifted operators (`&&`, `||`, `&`, `|`, `^`, `==` between bools). A new
-  place that translates such a lambda must call it. `!(o.Customer.Rank > 5)` is true there in C# too, so comparisons are left alone. Only a missing
-  reference counts, not a missing owned object: `!o.Ship.Open` still matches an order without a `Ship`.
+  place that translates such a lambda must call it. `!(o.Customer.Rank > 5)` is true there in C# too, so comparisons are left alone. So is
+  `HasValue`, which is `!= null` (#561). Only a missing reference counts, not a missing owned object: `!o.Ship.Open` still matches an order without a
+  `Ship`.
 - **A null parameter for a non-nullable property serializes as BSON null** (`BsonValueSerializer.SerializeNullAware`), so
   `x.Rank == p` with `int? p = null` matches null/missing rows, as driver-LINQ did.
 - **`StructuralPath` is the single walker of mixed owned/complex hop chains for the native translator's member-chain and
@@ -1131,8 +1133,8 @@ Shapers and projections:
   A `Distinct` that a later `Distinct`, `Max` or `Min` makes redundant is left out before navigation expansion (`RedundantDistinctRemover`), with only `Select` and
   `Where` in between, unless one of their lambdas can tell equal rows apart (a `decimal` or `double` as text, a member of a `DateTimeOffset`). Only where the
   query would be refused with it: the members of a tuple row, for one, are translated over a `Distinct` but not over a projection.
-  Over the rows of a projected `Distinct` or a `GroupBy` with a `Select`, the shaper builds each row and evaluates the selector over it
-  (`TryEvaluateSelectOverGroupedRows`), only if the rows hold nothing but values.
+  Over the rows of a projected `Distinct`, a `GroupBy` with a `Select` or a set operation over projections, the shaper builds each row and evaluates the
+  selector over it (`TryEvaluateSelectOverProjectedRows`), only if the rows hold nothing but values.
 - **The mixed reader reads a computed scalar leaf whole** (`IsClientComputedLeaf`, `TryBindClientComputedLeaf`);
   operand-by-operand binding makes every operand read as the last one bound. Ambiguous member-less construction arguments
   are recorded in `AliasedConstructionMembers` and the mixed reader declines them loudly.

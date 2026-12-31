@@ -29,6 +29,7 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// <remarks>
 /// For a row without the reference the value is null, and so is its negation, so the row doesn't satisfy either of them. On the server the field is
 /// missing: it counts as false, and its negation as true. Only a <c>bool</c> needs it: a comparison with null is false in C#, so its negation is true.
+/// <c>o.Customer.Score.HasValue</c> is such a comparison (#561).
 /// <para>
 /// C#'s lifted operators say what a larger condition is, so one that can be null is asked two questions: when it is true, and when it is false.
 /// A filter and the test of a conditional need only the first. Where the condition is itself the value, it is null if neither holds
@@ -304,7 +305,7 @@ internal static class MissingBoolNegation
         /// <summary>The document that a <c>bool</c> is read from, directly, through a cast or in an embedded object, if a row can lack it.</summary>
         private Expression? TryGetOptionalReference(Expression node)
         {
-            if (node.Type != typeof(bool))
+            if (node.Type != typeof(bool) || IsHasValue(node))
             {
                 return null;
             }
@@ -322,6 +323,11 @@ internal static class MissingBoolNegation
 
             return null;
         }
+
+        // False without the reference, not null: it is `x.Score != null`.
+        private static bool IsHasValue(Expression node)
+            => node is MemberExpression { Member.Name: nameof(Nullable<int>.HasValue), Expression: { } nullable }
+               && Nullable.GetUnderlyingType(nullable.Type) is not null;
 
         // `(a ? b : c).Active` as `a ? b.Active : c.Active`.
         private static bool TryDistributeMember(Expression node, [NotNullWhen(true)] out ConditionalExpression? distributed)
