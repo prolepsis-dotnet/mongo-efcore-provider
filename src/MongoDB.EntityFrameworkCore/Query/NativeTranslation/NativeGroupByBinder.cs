@@ -1676,7 +1676,8 @@ internal static partial class NativeGroupByBinder
         var throwsOnAnyNull = false;
         if (op is not MongoAggregateOperator.Sum && MongoAggregationExpressionRenderer.ReadsNullAsDefault(resultType, operand))
         {
-            if (op is MongoAggregateOperator.Average || !NativeAggregateReadBack.CanThrowOnAnyNull(select, operand, resultType))
+            if (op is MongoAggregateOperator.Average && NativeAggregateReadBack.MayHaveSkippedNull(select, operand)
+                || !NativeAggregateReadBack.CanThrowOnAnyNull(select, operand, resultType))
                 return false;
 
             throwsOnAnyNull = true;

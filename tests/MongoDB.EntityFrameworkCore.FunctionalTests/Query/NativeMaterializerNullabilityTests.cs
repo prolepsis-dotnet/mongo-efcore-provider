@@ -365,7 +365,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
     }
 
     // Min/Max/Average over a flagged bare projection reduce an all-null input to null, which the scalar-aggregate
-    // reader would read as 0 where EF throws. Min/Max reduce so that a null throws; Average declines.
+    // reader would read as 0 where EF throws. They reduce so that a null throws.
     [Theory]
     [InlineData("Max")]
     [InlineData("Min")]
@@ -377,7 +377,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
 
         using var context = CreateContext(collection, MongoQueryProvider.NativeOnly, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
         var lengths = context.Entities.Select(e => e.Label!.Length);
-        AssertThrowsOnNullOrDeclines(op, () => op switch
+        AssertThrowsOnNull(() => op switch
         {
             "Max" => (double)lengths.Max(),
             "Min" => lengths.Min(),
@@ -411,14 +411,8 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         Assert.Equal(3, nativeOnly.Entities.Select(e => e.Label!.Length).Sum());
     }
 
-    private static void AssertThrowsOnNullOrDeclines(string op, Func<double> query)
+    private static void AssertThrowsOnNull(Func<double> query)
     {
-        if (op == "Average")
-        {
-            Assert.Throws<NativeTranslationNotSupportedException>(() => query());
-            return;
-        }
-
         NullableValueMessage.AssertIs(Assert.Throws<InvalidOperationException>(() => query()).Message);
     }
 
@@ -431,8 +425,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
 
     // Operators that reduce over a flagged alias downstream of the projection (a Distinct's flattened key, a set-op
     // operand) see only an element ref, so they must consult the emit side's flag: over all-null input $max/$min/$avg
-    // answer null, which the scalar reader reads as 0 where EF's MAX-over-null throws. Min/Max reduce so that a null
-    // throws; Average declines.
+    // answer null, which the scalar reader reads as 0 where EF's MAX-over-null throws. They reduce so that a null throws.
     [Theory]
     [InlineData("Max")]
     [InlineData("Min")]
@@ -442,7 +435,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         var collection = CreateAllNullLabelCollection(nameof(Selectorless_aggregate_over_distinct_nullable_string_length_never_reads_null_as_zero), op);
         using var context = CreateContext(collection, MongoQueryProvider.NativeOnly, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
         var lengths = context.Entities.Select(e => e.Label!.Length).Distinct();
-        AssertThrowsOnNullOrDeclines(op, () => op switch
+        AssertThrowsOnNull(() => op switch
         {
             "Max" => (double)lengths.Max(),
             "Min" => lengths.Min(),
@@ -460,7 +453,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         var collection = CreateAllNullLabelCollection(nameof(Selector_aggregate_over_distinct_nullable_string_length_never_reads_null_as_zero), op);
         using var context = CreateContext(collection, MongoQueryProvider.NativeOnly, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
         var rows = context.Entities.Select(e => new { L = e.Label!.Length }).Distinct();
-        AssertThrowsOnNullOrDeclines(op, () => op switch
+        AssertThrowsOnNull(() => op switch
         {
             "Max" => (double)rows.Max(a => a.L),
             "Min" => rows.Min(a => a.L),

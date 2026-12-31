@@ -43,6 +43,18 @@ public class AggregateStageRenderingTests
         Assert.Equal(BsonDocument.Parse("{ $group: { _id: null, v: { $sum: '$price' } } }"), result[0]);
     }
 
+    // $avg skips a null, so another accumulator says whether there was one.
+    [Fact]
+    public void Group_accumulator_with_a_null_row_field_renders()
+    {
+        var result = Render(new MongoGroupAccumulatorStage(
+            "$avg", new MongoElementRefExpression("length", typeof(int)), "v", nullRowField: "n"));
+
+        Assert.Equal(
+            BsonDocument.Parse("{ $group: { _id: null, v: { $avg: '$length' }, n: { $max: { $lte: ['$length', null] } } } }"),
+            result[0]);
+    }
+
     [Fact]
     public void Keyed_group_scalar_key_renders()
     {

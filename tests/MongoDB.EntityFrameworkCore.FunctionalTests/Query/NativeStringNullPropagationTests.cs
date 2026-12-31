@@ -241,8 +241,8 @@ public class NativeStringNullPropagationTests(TemporaryDatabaseFixture database)
         => AssertThrowsOnNull(db => db.Entities.Min(x => x.S!.Length));
 
     [Fact]
-    public void Terminal_Average_of_non_nullable_Length_declines()
-        => AssertDeclines(db => db.Entities.Average(x => x.S!.Length));
+    public void Terminal_Average_of_non_nullable_Length_throws_on_null()
+        => AssertThrowsOnNull(db => db.Entities.Average(x => x.S!.Length));
 
     [Fact]
     public void Terminal_Sum_of_Length_stays_native()

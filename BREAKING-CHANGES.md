@@ -277,22 +277,23 @@ The item is found, as in LINQ over the loaded rows: the rows are read from the s
 
 The previous result was wrong.
 
-### A non-nullable `Max` or `Min` over a computed value that is null in some row now throws
+### A non-nullable `Max`, `Min` or `Average` over a computed value that is null in some row now throws
 
 #### Old behavior
 
 ```csharp
 db.Orders.Max(o => o.Shipped!.Value.Date); // some rows have no Shipped
 db.Orders.Select(o => o.Shipped!.Value.Year).Max();
+db.Orders.Average(o => o.Shipped!.Value.Year);
 ```
 
-`Max` skipped the rows without a value and returned the largest of the others. `Min` threw a `FormatException`. With the `NativeOnly` query provider, both were refused.
+`Max` and `Average` skipped the rows without a value and used the others. `Min` threw a `FormatException`. With the `NativeOnly` query provider, all were refused.
 
 #### New behavior
 
-Both throw `InvalidOperationException` ("Nullable object must have a value."), as the same query does over objects.
+All throw `InvalidOperationException` ("Nullable object must have a value."), as the same query does over objects. So does `Average` over the length of a text that is null in some row, which threw a `MongoCommandException`.
 
-Unchanged: `Max` over the property itself (`o.Shipped!.Value`), over arithmetic such as `o.Quantity!.Value + 1`, and in a `GroupBy` result still skips null rows.
+Unchanged: `Max` and `Average` over the property itself (`o.Shipped!.Value`), over arithmetic such as `o.Quantity!.Value + 1`, and in a `GroupBy` result still skip null rows.
 
 #### Why
 

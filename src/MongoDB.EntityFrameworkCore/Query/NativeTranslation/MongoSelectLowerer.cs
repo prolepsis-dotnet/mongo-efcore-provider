@@ -343,7 +343,8 @@ internal sealed class MongoSelectLowerer
                         NativeAggregateReadBack.SkipsUnmatched(select, cardinality)),
                 MongoAggregateOperator.Average
                     => new MongoGroupAccumulatorStage(
-                        "$avg", ExactDecimal.Ensure(cardinality.Selector!, cardinality.ResultType), BsonValueSerializer.ScalarField),
+                        "$avg", ExactDecimal.Ensure(cardinality.Selector!, cardinality.ResultType), BsonValueSerializer.ScalarField,
+                        nullRowField: NativeAggregateReadBack.FlagsNullRow(cardinality) ? NativeAggregateReadBack.NullRowField : null),
                 MongoAggregateOperator.Any or MongoAggregateOperator.All
                     => new MongoLimitStage(new MongoConstantExpression(1, forSerialization: null)),
                 _ => throw new NativeTranslationNotSupportedException(
