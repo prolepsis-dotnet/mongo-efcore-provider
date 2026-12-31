@@ -333,7 +333,8 @@ internal static class NativeDateTimeKindReadBack
                 => IsFromStoredDates(element, select, elementLevel, readsNull),
             MongoElementRefExpression { ValueProperty: not null } when readsNull || level == Level.Document => true,
             MongoElementRefExpression reference when TryResolve(reference, select, level, valuePreservingOnly: false, out var target, out var targetLevel)
-                => (readsNull || !reference.ThrowsOnNull && !MongoAggregationExpressionRenderer.MayBeNull(target) && !IsNullKey(reference))
+                => (readsNull || !reference.ThrowsOnNull && !MongoAggregationExpressionRenderer.MayBeNull(target) 
+                       && !IsKeyThatThrowsForNull(GroupingAt(select, level).Grouping, reference.Path))
                    && IsFromStoredDates(target, select, targetLevel, readsNull),
             _ => false
         };
@@ -353,11 +354,11 @@ internal static class NativeDateTimeKindReadBack
                                            && IsFromStoredDates(argument, select, Level.Document),
                 _ => array.Source is { } source && HoldsStoredDates(source) && (array.Second is null || HoldsStoredDates(array.Second))
             };
-
-        bool IsNullKey(MongoElementRefExpression reference)
-            => GroupingAt(select, level).Grouping?.Key.Any(
-                key => key.ThrowsOnNull && reference.Path == (key.Name is null ? GroupIdPath : GroupIdPath + "." + key.Name)) == true;
     }
+
+    private static bool IsKeyThatThrowsForNull(MongoGrouping? grouping, string path)
+        => grouping?.Key.Any(
+            key => (key.ThrowsOnNull || key.IsValueOfNullable) && path == (key.Name is null ? GroupIdPath : GroupIdPath + "." + key.Name)) == true;
 
     // Whether `value` passes a kind-sensitive property's value through unchanged (Find), or is a DateTime derived from one.
     private static bool CarriesKindSensitiveDate(MongoExpression value, MongoSelectDefinition select, Level level)
@@ -688,7 +689,7 @@ internal static class NativeDateTimeKindReadBack
         projection = MongoProjectedAliasScope.ProjectionOf(select, alias);
         return projection.Expression is not null
                && (projection.Alias == alias && select.Projection.Any(p => p.Alias == alias)
-                   || projection.Expression is not MongoElementRefExpression { ThrowsOnNull: true }
+                   || !(projection.Expression is MongoElementRefExpression reference && IsKeyThatThrowsForNull(select.Grouping, reference.Path))
                    && IsFromStoredDates(projection.Expression, select, ProjectionLevel(select)));
     }
 

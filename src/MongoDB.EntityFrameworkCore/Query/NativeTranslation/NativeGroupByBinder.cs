@@ -143,7 +143,11 @@ internal static partial class NativeGroupByBinder
         if (!TryBindKeyPartValue(node, translator, out var value, out var throwsOnNull))
             return false;
 
-        parts.Add(new MongoGroupingKeyPart(name, value, throwsOnNull));
+        var isValueOfNullable = IsNonNullableValueType(NativeSlotPopulator.UnwrapBoxingToObjectType(node))
+                                && GroupNullableValueRewriter.Rewrite(node) is UnaryExpression { NodeType: ExpressionType.Convert, Operand.Type: var operandType }
+                                && operandType.IsNullableValueType()
+                                && MongoAggregationExpressionRenderer.MayBeNull(value);
+        parts.Add(new MongoGroupingKeyPart(name, value, throwsOnNull, IsValueOfNullable: isValueOfNullable));
         return true;
     }
 
