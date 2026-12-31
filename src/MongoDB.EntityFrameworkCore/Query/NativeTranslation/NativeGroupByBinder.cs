@@ -54,6 +54,9 @@ internal static partial class NativeGroupByBinder
         // The paths of the objects in the key that are known not to be null where something is bound: after `Where(g => g.Key != null)`, or in a branch of `g.Key == null ? .. : ..`.
         public IReadOnlyList<string> PresentObjects { get; init; } = [];
 
+        // What the filters ahead of the GroupBy say about each element.
+        public IReadOnlyList<MongoExpression> ElementConditions { get; init; } = [];
+
         // A named (anonymous-type/DTO) key, even with one part; a scalar key has one unnamed part, a zero-part (new {}) key is neither. Not MongoGrouping.IsCompositeKey, which differs on zero parts.
         public bool IsComposite
             => KeyParts.Count != 0 && (KeyParts.Count > 1 || KeyParts[0].Name != null);
@@ -69,6 +72,12 @@ internal static partial class NativeGroupByBinder
     private static GroupBindingScope? TryCreateScope(MongoQueryExpression mongoQ, ParameterExpression groupingParameter)
         => mongoQ.Select is { PendingGroupKey: { } keyParts, PendingGroupKeySelector: { } keySelector }
             ? new GroupBindingScope(groupingParameter, keyParts, keySelector, CreateElementTranslator(mongoQ))
+            {
+                // Of a join, a set operation or an earlier stage, a field of the element can be another one than that of the filter.
+                ElementConditions = mongoQ.Select is { GroupByJoinScope: null, UnwindSources.Count: 0, SetOperations.Count: 0, PriorRows.Count: 0 } select
+                    ? select.PipelineOps.OfType<MongoMatchOp>().Select(match => match.Predicate).ToList()
+                    : []
+            }
             : null;
 
     // Registers the $lookups of the related collections that the grouping reads, and the grouped join chain's $lookup(s), once the grouping has fully bound: deferred to the commit point so a decline leaves the join an unconfirmed

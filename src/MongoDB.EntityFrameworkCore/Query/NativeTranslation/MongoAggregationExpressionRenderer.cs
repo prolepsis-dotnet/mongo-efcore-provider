@@ -1390,7 +1390,11 @@ internal static partial class MongoAggregationExpressionRenderer
 
     /// <summary>As <see cref="MayBeNullBehindNonNullableType"/>, also for a nullable stored value (<c>x.Score.Value</c>), but not where a condition has checked it for null.</summary>
     internal static bool MayBeNullUnlessChecked(MongoExpression node)
-        => WalkNullBehindNonNullableType(node, [], new(StoredFields: true)).MayBeNull;
+        => MayBeNullUnlessChecked(node, []);
+
+    /// <summary>As <see cref="MayBeNullUnlessChecked(MongoExpression)"/>, where the values <paramref name="nonNull"/> are known to be there.</summary>
+    internal static bool MayBeNullUnlessChecked(MongoExpression node, IReadOnlyList<MongoExpression> nonNull)
+        => WalkNullBehindNonNullableType(node, nonNull, new(StoredFields: true)).MayBeNull;
 
     /// <summary>
     /// Whether a value that is read as a non-nullable type is null where an optional value is absent (<c>x.Name!.Length</c>), so that C# throws. Not where only a malformed

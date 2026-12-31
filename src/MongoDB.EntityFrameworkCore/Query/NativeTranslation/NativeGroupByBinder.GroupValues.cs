@@ -1159,10 +1159,11 @@ internal static partial class NativeGroupByBinder
 
     /// <summary>
     /// Whether <paramref name="call"/> counts distinct values of which one can be a null that C# throws for, <c>g.Select(o => o.Score.Value).Distinct().Count()</c>.
-    /// Nothing reads the value, so nothing would throw, and the null would count as one more (#577).
+    /// Nothing reads the value, so nothing would throw, and the null would count as one more (#577). Not if a filter leaves the null out.
     /// </summary>
     private static bool CountsNullOfNullableAsValue(MethodCallExpression call, GroupBindingScope scope)
     {
+        IReadOnlyList<MongoExpression>? nonNull = null;
         return call.Arguments.Count == 1
                && IsSequence(call)
                && call.Method.Name is nameof(Queryable.Count) or nameof(Queryable.LongCount)
@@ -1174,15 +1175,15 @@ internal static partial class NativeGroupByBinder
                && MongoExpressionTranslator.Unwrap(source) is MethodCallExpression select
                && IsSequenceMethod(select, nameof(Queryable.Select))
                && select.Arguments[1].UnwrapLambdaFromQuote() is { Parameters.Count: 1 } selector
-               && CanBeNull(ReplaceKeyInElementLambda(selector, scope).Body);
+               && CanBeNull(ReplaceKeyInElementLambda(selector, scope).Body, select.Arguments[0]);
 
         static bool IsSequence(MethodCallExpression node)
             => node.Method.DeclaringType == typeof(Queryable) || node.Method.DeclaringType == typeof(Enumerable);
 
-        bool CanBeNull(Expression body)
+        bool CanBeNull(Expression body, Expression elements)
         {
             if (body.TryGetProjectionMembers(out var members, allowPositionalConstructorArguments: true))
-                return members.Any(member => CanBeNull(member.Item2));
+                return members.Any(member => CanBeNull(member.Item2, elements));
 
             if (body.ReferencesParameter(scope.GroupingParameter))
                 return false;
@@ -1191,12 +1192,48 @@ internal static partial class NativeGroupByBinder
             if (IsNonNullableValueType(body.Type) && scope.Translator.ReadsRowValueStrictly(body))
                 return true;
 
-            if (scope.Translator.TryTranslateValue(body, out var value))
-                return ReadsNullOfNullableAsValue(body, value);
+            if (!scope.Translator.TryTranslateValue(body, out var value))
+            {
+                // A converted property.
+                if (!scope.Translator.TryTranslateField(body, out var stored))
+                    return false;
 
-            // A converted property.
-            return scope.Translator.TryTranslateField(body, out var stored) && ReadsNullOfNullableAsValue(body, stored);
+                value = stored;
+            }
+
+            return ReadsNullOfNullableAsValue(body, value)
+                   && MongoAggregationExpressionRenderer.MayBeNullUnlessChecked(value, nonNull ??= FindPresentValues(elements, scope));
         }
+    }
+
+    // The values that the filters on the elements leave no null of: those ahead of the GroupBy, and `g.Where(o => o.Score != null)`.
+    private static List<MongoExpression> FindPresentValues(Expression elements, GroupBindingScope scope)
+    {
+        var present = scope.ElementConditions.SelectMany(FindPresent).ToList();
+        while (MongoExpressionTranslator.Unwrap(elements) is MethodCallExpression where && IsSequenceMethod(where, nameof(Queryable.Where)))
+        {
+            if (where.Arguments[1].UnwrapLambdaFromQuote() is { Parameters.Count: 1 } predicate
+                && TryTranslateAccumulatorCondition(predicate, scope, out var condition))
+                present.AddRange(FindPresent(condition));
+
+            elements = where.Arguments[0];
+        }
+
+        return present;
+
+        // A comparison is false for a null, except one with null.
+        static IEnumerable<MongoExpression> FindPresent(MongoExpression condition)
+            => condition switch
+            {
+                MongoBinaryExpression { Operator: MongoBinaryOperator.AndAlso } both => FindPresent(both.Left).Concat(FindPresent(both.Right)),
+                MongoBinaryExpression
+                    {
+                        Operator: MongoBinaryOperator.GreaterThan or MongoBinaryOperator.GreaterThanOrEqual
+                            or MongoBinaryOperator.LessThan or MongoBinaryOperator.LessThanOrEqual
+                    } comparison => [comparison.Left, comparison.Right],
+                MongoBinaryExpression { Operator: MongoBinaryOperator.Equal, Left: var left, Right: MongoConstantExpression { Value: not null } } => [left],
+                _ => MongoAggregationExpressionRenderer.ProvenNonNullWhen(condition, true)
+            };
     }
 
     private static bool IsArithmeticOverFields(MongoExpression value)
