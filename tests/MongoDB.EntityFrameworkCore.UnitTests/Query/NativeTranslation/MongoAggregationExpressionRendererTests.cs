@@ -558,10 +558,14 @@ public class MongoAggregationExpressionRendererTests
         // MQL has no $toShort/$toUInt/$toFloat (driver-LINQ throws for these too). The translator asks this for a cast, so it declines.
         => Assert.Null(MongoConvertExpression.ToOperatorFor(target));
 
+    private enum UIntEnum : uint { None }
+
+    private enum LongEnum : long { None }
+
     [Theory]
     [InlineData(typeof(float))]
     [InlineData(typeof(ulong))]
-    [InlineData(typeof(DayOfWeek))]
+    [InlineData(typeof(UIntEnum))]
     public void Convert_node_of_a_type_the_server_cannot_compute_with_is_not_renderable(Type type)
         => Assert.False(MongoAggregationExpressionRenderer.CanRender(
             new MongoConvertExpression(new MongoElementRefExpression("I", typeof(int)), type)));
@@ -574,6 +578,9 @@ public class MongoAggregationExpressionRendererTests
     [InlineData(typeof(ushort), "$toInt")]
     [InlineData(typeof(uint), "$toLong")]
     [InlineData(typeof(uint?), "$toLong")]
+    [InlineData(typeof(DayOfWeek), "$toInt")]
+    [InlineData(typeof(DayOfWeek?), "$toInt")]
+    [InlineData(typeof(LongEnum), "$toLong")]
     public void Read_of_a_stored_small_or_unsigned_integer_renders_as_the_type_it_is_computed_with(Type type, string expectedOperator)
     {
         var node = new MongoConvertExpression(new MongoElementRefExpression("I", type), type);
