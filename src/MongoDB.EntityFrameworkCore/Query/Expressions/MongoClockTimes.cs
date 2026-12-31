@@ -161,11 +161,13 @@ internal static class MongoClockTimes
             _ => false
         };
 
-    private static bool IsDates(object? value)
+    /// <summary>Whether <paramref name="value"/> is a date, or a list that holds one.</summary>
+    internal static bool IsDates(object? value)
         => value is DateTime or BsonDateTime
            || value is IEnumerable list and not (string or BsonDocument) && list.Cast<object?>().Any(IsDates);
 
-    private static bool MayBeDates(Type type)
+    /// <summary>Whether a value of <paramref name="type"/> can be a date or a list of dates. <c>object</c> says that the type isn't known.</summary>
+    internal static bool MayBeDates(Type type)
         => type == typeof(object)
            || (type != typeof(string) && type.TryGetEnumerableElementType() is { } element ? element : type).UnwrapNullableType() == typeof(DateTime);
 

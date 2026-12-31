@@ -2496,8 +2496,10 @@ internal static class NativeProjectionBinder
 
         // The native pipeline reads a missing array as an empty one. The driver's fails.
         bool IsSafeSubtree(MongoExpression expression)
-            => IsArrayFreeComputedSubtree(expression, allowSizes: runsNatively, isFinalSelect: runsNatively)
-               && !MixesMovedAndCapturedDate(expression);
+            => IsArrayFreeComputedSubtree(expression, allowSizes: runsNatively)
+               || !runsNatively
+               && IsArrayFreeComputedSubtree(expression, allowMovedDates: true)
+               && !(MongoClockTimes.MayBeDates(expression.Type) && expression.AnyNode(IsClockOrCapturedDate));
 
         switch (leaf)
         {
@@ -2655,10 +2657,10 @@ internal static class NativeProjectionBinder
     /// <summary>
     /// Whether every node renders without touching an array. An allow-list, so unknown node kinds and the size kinds fail closed. Needed because a top-node gate isn't enough: <c>b.Posts.Count * 2</c> has an
     /// arithmetic top node, but its un-stripped driver fallback renders a bare <c>$size</c> that aborts on a missing/null array, and <see cref="NullCoalesceSyntheticBareCountBody"/> only rewrites a body that is the count.
-    /// <paramref name="allowSizes"/> is for a query that runs natively, whose <c>$size</c> doesn't abort. If <paramref name="isFinalSelect"/>, no operator reads
-    /// the value, so the client can compute it.
+    /// <paramref name="allowSizes"/> is for a query that runs natively, whose <c>$size</c> doesn't abort. <paramref name="allowMovedDates"/> is for a value that an
+    /// operator reads: in a final <c>Select</c> the client computes <c>x.When.AddDays(1)</c>.
     /// </summary>
-    internal static bool IsArrayFreeComputedSubtree(MongoExpression expression, bool allowSizes = false, bool isFinalSelect = false)
+    internal static bool IsArrayFreeComputedSubtree(MongoExpression expression, bool allowSizes = false, bool allowMovedDates = false)
         => expression switch
         {
             MongoBinaryExpression or MongoUnaryExpression or MongoConvertExpression or MongoConditionalExpression or MongoCoalesceExpression
@@ -2667,12 +2669,12 @@ internal static class NativeProjectionBinder
                 or MongoStringCompareExpression
                 or MongoStringFirstOrLastExpression or MongoStringLengthExpression or MongoStringIndexOfExpression or MongoRegexExpression
                 or MongoInExpression { Values: MongoConstantExpression }
-                => expression.Children.All(child => IsArrayFreeComputedSubtree(child, allowSizes, isFinalSelect)),
+                => expression.Children.All(child => IsArrayFreeComputedSubtree(child, allowSizes, allowMovedDates)),
             MongoDateAddExpression moved
                 => MongoClockExpression.IsOnlySourceOf(moved)
-                   || !isFinalSelect
+                   || allowMovedDates
                    && IsMovedDateOfServer(moved)
-                   && moved.Children.All(child => IsArrayFreeComputedSubtree(child, allowSizes)),
+                   && moved.Children.All(child => IsArrayFreeComputedSubtree(child, allowSizes, allowMovedDates)),
             // A regex Field can be a Distinct alias ref; an element ref is a plain path read (never $size), so it can't abort a fallback on a missing array.
             MongoElementRefExpression => true,
             MongoFieldExpression or MongoConstantExpression or MongoParameterExpression or MongoClockExpression => true,
@@ -2688,7 +2690,7 @@ internal static class NativeProjectionBinder
 
     /// <summary>
     /// Whether the server can compute a moved date (<c>x.When.AddDays(1)</c>) that an operator reads, such as a <c>Distinct</c>, and it is read back as .NET has it. Not one that
-    /// starts from a captured date or a <c>Local</c> property, nor a moved <c>DateTimeOffset</c>. In a final <c>Select</c> the client computes it, and none of this is a limit.
+    /// starts from a captured date, the clock or a <c>Local</c> property, nor a moved <c>DateTimeOffset</c>.
     /// </summary>
     /// <remarks>
     /// <c>$dateAdd</c> fails for an amount that isn't a whole number. Of a captured or stored amount that is only known when the query runs.
@@ -2699,21 +2701,11 @@ internal static class NativeProjectionBinder
            && !moved.StartDate.AnyNode(IsClockOrCapturedDate)
            && !NativeDateTimeKindReadBack.ReferencesKindSensitiveProperty(moved.StartDate);
 
-    // `x.Flag ? x.When.AddDays(1) : day`: the captured date is sent as an instant, and its kind is only known when the query runs.
-    private static bool MixesMovedAndCapturedDate(MongoExpression leaf)
-        => MayBeDate(leaf.Type)
-           && !MongoClockExpression.IsOnlySourceOf(leaf)
-           && leaf.AnyNode(node => node is MongoDateAddExpression)
-           && leaf.AnyNode(IsClockOrCapturedDate);
-
-    // Wherever it is in the expression, so that no kind of node can hide it.
+    // Such a date is sent as an instant, and its kind is lost: `x.Flag ? x.When.AddDays(1) : day`. Asked of every node, so it can refuse more than it has to: a date in a test counts too.
     private static bool IsClockOrCapturedDate(MongoExpression node)
-        => node is MongoClockExpression or MongoConstantExpression { Value: DateTime or BsonDateTime }
-           || node is MongoParameterExpression parameter && MayBeDate(parameter.ValueType ?? parameter.Type);
-
-    // A captured value that belongs to no property says `object`, and so does a conditional over one.
-    private static bool MayBeDate(Type type)
-        => type == typeof(object) || type.UnwrapNullableType() == typeof(DateTime);
+        => node is MongoClockExpression
+           || node is MongoConstantExpression constant && MongoClockTimes.IsDates(constant.Value)
+           || node is MongoParameterExpression parameter && MongoClockTimes.MayBeDates(parameter.ValueType ?? parameter.Type);
 
     /// <summary>
     /// Whether <paramref name="expression"/> is, or is computed from, a value read from a stored array. The read side binds such a leaf whole

@@ -119,6 +119,7 @@ public class DateArithmeticThenOperatorTests(TemporaryDatabaseFixture database) 
     public void Refused_with_an_operator()
     {
         DateTime utc = Start, local = Start.ToLocalTime(), unspecified = DateTime.SpecifyKind(Start, DateTimeKind.Unspecified);
+        List<DateTime> locals = [local, local.AddDays(1)];
         CheckRefused(v => v.Select(x => utc.AddDays(x.Days)).Distinct());
         CheckRefused(v => v.Select(x => local.AddDays(x.Days)).Distinct());
         CheckRefused(v => v.Select(x => unspecified.AddDays(x.Days)).Distinct());
@@ -132,6 +133,9 @@ public class DateArithmeticThenOperatorTests(TemporaryDatabaseFixture database) 
         CheckRefused(v => new[] { v.Select(x => x.HasPlace ? x.When.AddDays(1) : unspecified).Max() });
         CheckRefused(v => v.Select(x => (x.HasPlace ? x.When.AddDays(1) : local).AddDays(1)).Distinct());
         CheckRefused(v => v.Select(x => (x.HasPlace ? x.When.AddDays(1) : local).Date).Distinct());
+        CheckRefused(v => v.Select(x => x.HasPlace ? x.When.AddDays(1) : locals[0]).Distinct());
+        CheckRefused(v => v.Select(x => x.HasPlace ? x.When.AddDays(1) : locals.Max()).Distinct());
+        CheckRefused(v => v.Select(x => x.HasPlace ? x.When.AddDays(1) : locals.Where(d => d < x.When).Max()).Distinct());
         CheckRefused(v => v.Select(x => (DateTime?)x.When.AddDays(1) ?? local).Distinct());
         CheckRefused(v => v.Select(x => x.When.AddDays(1.5)).Distinct());
         CheckRefused(v => v.Select(x => x.Local.AddDays(1)).Distinct());
