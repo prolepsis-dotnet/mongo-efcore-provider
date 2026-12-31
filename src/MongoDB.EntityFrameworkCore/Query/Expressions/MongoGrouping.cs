@@ -66,7 +66,7 @@ internal sealed class MongoGrouping(
 /// </param>
 /// <param name="CastByReader">Of a <c>Distinct</c> of groups: <see cref="MongoProjection.CastByReader"/> of the projection that the part comes from.</param>
 /// <param name="IsRow">Of a <c>Distinct</c>: <see cref="MongoProjection.IsRow"/> of the projection that the part comes from.</param>
-/// <param name="IsStoredAsUtc">Of a <c>Distinct</c> of groups: <see cref="NativeTranslation.MongoProjectedAliasScope.IsStoredAsUtc(string, Type)"/> of the value.</param>
+/// <param name="IsStoredAsUtc">Of a <c>Distinct</c> of groups: the value is a date that the server has as the UTC time that it is read as (<c>MongoProjectedAliasScope.IsStoredAsUtc</c>).</param>
 internal sealed record MongoGroupingKeyPart(
     string? Name, MongoExpression FieldRef, bool ThrowsOnNull = false, bool MarksMissing = false, string? RowPath = null,
     bool ReadsNullStrictly = false, Microsoft.EntityFrameworkCore.Metadata.IProperty? ConvertedProperty = null, bool CastByReader = false,
