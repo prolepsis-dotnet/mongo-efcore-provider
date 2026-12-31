@@ -1300,6 +1300,10 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             return false;
         }
 
+        // Without the Distinct or GroupBy the server evaluates it, and passes a null on.
+        body = RowNullPropagatingEvaluator.Rewrite(
+            body, selector.Parameters[0], source.ShaperExpression is NewExpression or MemberInitExpression, QueryCompilationContext.QueryContextParameter);
+
         // The row is built and then read, not folded into the selector: a constructor or setter may change what it was given.
         var shaper = new ParameterSubstituter(selector.Parameters[0], source.ShaperExpression).Visit(body);
         select.EvaluatesProjectionOnClient = true;

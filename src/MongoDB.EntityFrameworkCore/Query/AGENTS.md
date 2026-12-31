@@ -1147,6 +1147,8 @@ Shapers and projections:
   query would be refused with it: the members of a tuple row, for one, are translated over a `Distinct` but not over a projection.
   Over the rows of a projected `Distinct`, a `GroupBy` with a `Select` or a set operation over projections, the shaper builds each row and evaluates the
   selector over it (`TryEvaluateSelectOverProjectedRows`), only if the rows hold nothing but values.
+  `RowNullPropagatingEvaluator` first gives it the nulls of the server (#593): `x.Name.Length` of a null `Name` is null, or throws `InvalidOperationException` if its type
+  can't be null, instead of a `NullReferenceException`. A method that isn't of the core library gets its arguments with their own types. The `.Value` of a null still throws.
 - **The mixed reader reads a computed scalar leaf whole** (`IsClientComputedLeaf`, `TryBindClientComputedLeaf`);
   operand-by-operand binding makes every operand read as the last one bound. Ambiguous member-less construction arguments
   are recorded in `AliasedConstructionMembers` and the mixed reader declines them loudly.
