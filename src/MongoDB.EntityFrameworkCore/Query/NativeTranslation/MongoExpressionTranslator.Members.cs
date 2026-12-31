@@ -448,7 +448,7 @@ internal sealed partial class MongoExpressionTranslator
     /// </summary>
     private static bool IsBareScalarKeyParameter(MongoExpression soleKeyRef, Expression parameter)
         // The item of a group can be missing, `(int?)x.Score`, where the property is required.
-        => soleKeyRef.Type.UnwrapNullableType() == parameter.Type.UnwrapNullableType();
+        => soleKeyRef.Type == parameter.Type || soleKeyRef.Type == Nullable.GetUnderlyingType(parameter.Type);
 
     // A tuple row's members (`v.Item1`) are its constructor arguments by position, which the key parts keep, under other names.
     private static string KeyPartName(MongoGrouping scope, Type rowType, string memberName)

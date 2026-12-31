@@ -57,6 +57,9 @@ public class GroupItemStoredValueTests(TemporaryDatabaseFixture database) : ICla
         /// <summary>Stored as a Decimal128.</summary>
         public Level? MaybeLevel { get; set; }
 
+        /// <summary>Stored as text.</summary>
+        public Level TextLevel { get; set; }
+
         /// <summary>Stored as an Int32.</summary>
         public Level PlainLevel { get; set; }
 
@@ -78,6 +81,7 @@ public class GroupItemStoredValueTests(TemporaryDatabaseFixture database) : ICla
             Code = "c" + i,
             Level = (Level)i,
             MaybeLevel = i == 2 ? null : (Level)i,
+            TextLevel = (Level)i,
             PlainLevel = (Level)i,
             Vector = Enumerable.Repeat((byte)7, i).ToArray()
         }).ToList();
@@ -251,6 +255,14 @@ public class GroupItemStoredValueTests(TemporaryDatabaseFixture database) : ICla
         Assert.Equal([1, 2, 3, 4], db.Entities.Select(x => new { Value = x.Score }).Union(firsts).AsEnumerable().Select(x => x.Value).Order());
         Assert.Throws<NativeTranslationNotSupportedException>(() => firsts.Concat(db.Entities.Select(x => new { Value = x.Plain })).ToList());
         Assert.Throws<NativeTranslationNotSupportedException>(() => db.Entities.Select(x => new { Value = x.Plain }).Union(firsts).ToList());
+        // A constant is stored as its type is by default. The same goes for a converted property that isn't in a group.
+        Assert.Throws<NativeTranslationNotSupportedException>(() => firsts.Concat(db.Entities.Select(x => new { Value = 5 })).ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(
+            () => db.Entities.Select(x => new { Value = x.Score }).Concat(db.Entities.Select(x => new { Value = 5 })).ToList());
+        var levels = db.Entities.GroupBy(x => x.Name).Select(g => new { Value = g.OrderBy(x => x.Id).First().TextLevel });
+        Assert.Throws<NativeTranslationNotSupportedException>(() => levels.Concat(db.Entities.Select(x => new { Value = Level.High })).ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(
+            () => db.Entities.Select(x => new { Value = x.TextLevel }).Concat(db.Entities.Select(x => new { Value = Level.High })).ToList());
     }
 
     [Fact]
@@ -289,6 +301,7 @@ public class GroupItemStoredValueTests(TemporaryDatabaseFixture database) : ICla
                 item.Property(x => x.Code).HasConversion(v => v + "!", v => v.TrimEnd('!'));
                 item.Property(x => x.Level).HasConversion<decimal>();
                 item.Property(x => x.MaybeLevel).HasConversion<decimal?>();
+                item.Property(x => x.TextLevel).HasConversion<string>();
             },
             optionsBuilderAction: b =>
             {
