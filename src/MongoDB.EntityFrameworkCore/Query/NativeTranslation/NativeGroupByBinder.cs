@@ -637,6 +637,9 @@ internal static partial class NativeGroupByBinder
         if (MongoExpressionTranslator.Unwrap(expr) is not MethodCallExpression call)
             return false;
 
+        if (CountsNullOfNullableAsValue(call, scope))
+            return false;
+
         // g.Select(e => e.Field).Distinct().<Op>(): its source isn't g, so try it before the IsGroupingSource guard.
         if (TryBindDistinctAccumulator(call, outputField, scope, out accumulator, out flattenRead))
             return true;

@@ -648,6 +648,12 @@ internal static partial class NativeGroupByBinder
             if (!node.ReferencesParameter(_scope.GroupingParameter))
                 return node;
 
+            if (CountsNullOfNullableAsValue(node, _scope))
+            {
+                _failed = true;
+                return node;
+            }
+
             if (TryBindQuantifier(node, out var quantifier))
                 return quantifier;
 
@@ -1149,6 +1155,48 @@ internal static partial class NativeGroupByBinder
             value = ReadNullSafe(value);
 
         return true;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="call"/> counts distinct values of which one can be a null that C# throws for, <c>g.Select(o => o.Score.Value).Distinct().Count()</c>.
+    /// Nothing reads the value, so nothing would throw, and the null would count as one more (#577).
+    /// </summary>
+    private static bool CountsNullOfNullableAsValue(MethodCallExpression call, GroupBindingScope scope)
+    {
+        return call.Arguments.Count == 1
+               && IsSequence(call)
+               && call.Method.Name is nameof(Queryable.Count) or nameof(Queryable.LongCount)
+               && MongoExpressionTranslator.Unwrap(call.Arguments[0]) is MethodCallExpression
+               {
+                   Method.Name: nameof(Queryable.Distinct), Arguments: [var source]
+               } distinct
+               && IsSequence(distinct)
+               && MongoExpressionTranslator.Unwrap(source) is MethodCallExpression select
+               && IsSequenceMethod(select, nameof(Queryable.Select))
+               && select.Arguments[1].UnwrapLambdaFromQuote() is { Parameters.Count: 1 } selector
+               && CanBeNull(ReplaceKeyInElementLambda(selector, scope).Body);
+
+        static bool IsSequence(MethodCallExpression node)
+            => node.Method.DeclaringType == typeof(Queryable) || node.Method.DeclaringType == typeof(Enumerable);
+
+        bool CanBeNull(Expression body)
+        {
+            if (body.TryGetProjectionMembers(out var members, allowPositionalConstructorArguments: true))
+                return members.Any(member => CanBeNull(member.Item2));
+
+            if (body.ReferencesParameter(scope.GroupingParameter))
+                return false;
+
+            // A value of the rows of a Distinct doesn't show that it was made from a nullable.
+            if (IsNonNullableValueType(body.Type) && scope.Translator.ReadsRowValueStrictly(body))
+                return true;
+
+            if (scope.Translator.TryTranslateValue(body, out var value))
+                return ReadsNullOfNullableAsValue(body, value);
+
+            // A converted property.
+            return scope.Translator.TryTranslateField(body, out var stored) && ReadsNullOfNullableAsValue(body, stored);
+        }
     }
 
     private static bool IsArithmeticOverFields(MongoExpression value)
