@@ -726,6 +726,11 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
                         construction.Constructor.GetParameters().Select(p => p.ParameterType.IsValueType && !p.ParameterType.IsNullableValueType()).ToList(),
                         values => construction.Update(values));
 
+                // `((DateTime?)o.Home.Since).Value`, as after `Select(o => (DateTime?)o.Home.Since)`: the Value of a required value is the value itself (#592).
+                case MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } lift } value
+                    when lift.Type.IsNullableValueType() && lift.Operand.Type.IsValueType && !lift.Operand.Type.IsNullableValueType():
+                    return Evaluate(lift.Operand.Type == value.Type ? lift.Operand : Expression.MakeUnary(lift.NodeType, lift.Operand, value.Type, lift.Method));
+
                 case MemberExpression member:
                     return TryRead(member) ?? EvaluateMember(member);
 

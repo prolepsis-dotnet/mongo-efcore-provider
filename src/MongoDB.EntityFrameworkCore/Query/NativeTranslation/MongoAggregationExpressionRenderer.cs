@@ -117,7 +117,12 @@ internal static partial class MongoAggregationExpressionRenderer
                 => new BsonDocument("$cond", new BsonDocument
                 {
                     { "if", RenderBoolean(conditional.Test, placeholders, elementVariable) },
-                    { "then", RenderBranch(conditional.IfTrue, placeholders, elementVariable) },
+                    {
+                        // The test of the condition itself needn't be repeated (NativeJoinScopeProjectionBinder.NullWhenUnmatched).
+                        "then", conditional is { Test: MongoElementNullCheckExpression { IsNotNull: true } check, IfTrue: MongoMathExpression math }
+                            ? RenderMath(math, placeholders, elementVariable, presentPath: check.Path)
+                            : RenderBranch(conditional.IfTrue, placeholders, elementVariable)
+                    },
                     { "else", RenderBranch(conditional.IfFalse, placeholders, elementVariable) }
                 }),
             MongoCoalesceExpression coalesce
@@ -375,7 +380,8 @@ internal static partial class MongoAggregationExpressionRenderer
         };
     }
 
-    private static BsonValue RenderMath(MongoMathExpression node, PlaceholderTable placeholders, string? elementVariable)
+    private static BsonValue RenderMath(
+        MongoMathExpression node, PlaceholderTable placeholders, string? elementVariable, string? presentPath = null)
     {
         BsonValue Arg(int i) => Render(node.Operands[i], placeholders, elementVariable);
 
@@ -393,21 +399,21 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoMathFunction.Log10 => new BsonDocument("$log10", Arg(0)),
             MongoMathFunction.Log2 => new BsonDocument("$log", new BsonArray { Arg(0), 2 }),
             MongoMathFunction.LogNewBase => new BsonDocument("$log", new BsonArray { Arg(0), Arg(1) }),
-            MongoMathFunction.Sign => new BsonDocument("$switch", new BsonDocument
+            MongoMathFunction.Sign => RenderNullPropagatingMath(node, placeholders, elementVariable, presentPath, args => new BsonDocument("$switch", new BsonDocument
             {
                 {
                     "branches", new BsonArray
                     {
-                        new BsonDocument { { "case", new BsonDocument("$gt", new BsonArray { Arg(0), 0 }) }, { "then", 1 } },
-                        new BsonDocument { { "case", new BsonDocument("$lt", new BsonArray { Arg(0), 0 }) }, { "then", -1 } }
+                        new BsonDocument { { "case", new BsonDocument("$gt", new BsonArray { args[0], 0 }) }, { "then", 1 } },
+                        new BsonDocument { { "case", new BsonDocument("$lt", new BsonArray { args[0].DeepClone(), 0 }) }, { "then", -1 } }
                     }
                 },
                 { "default", 0 }
-            }),
+            })),
             MongoMathFunction.Pow => new BsonDocument("$pow", new BsonArray { Arg(0), Arg(1) }),
             MongoMathFunction.Atan2 => new BsonDocument("$atan2", new BsonArray { Arg(0), Arg(1) }),
-            MongoMathFunction.Max => new BsonDocument("$max", new BsonArray { Arg(0), Arg(1) }),
-            MongoMathFunction.Min => new BsonDocument("$min", new BsonArray { Arg(0), Arg(1) }),
+            MongoMathFunction.Max => RenderNullPropagatingMath(node, placeholders, elementVariable, presentPath, args => new BsonDocument("$max", new BsonArray(args))),
+            MongoMathFunction.Min => RenderNullPropagatingMath(node, placeholders, elementVariable, presentPath, args => new BsonDocument("$min", new BsonArray(args))),
             MongoMathFunction.DegreesToRadians => new BsonDocument("$degreesToRadians", Arg(0)),
             MongoMathFunction.RadiansToDegrees => new BsonDocument("$radiansToDegrees", Arg(0)),
             MongoMathFunction.Acos => new BsonDocument("$acos", Arg(0)),
@@ -425,6 +431,164 @@ internal static partial class MongoAggregationExpressionRenderer
             _ => throw new NativeTranslationNotSupportedException(
                 $"Unhandled {nameof(MongoMathFunction)} '{node.Function}'.")
         };
+    }
+
+    // $max and $min skip a null, and Sign's $switch orders it below 0, where every other function answers null for it: null if an operand is, or if the reference or the owned
+    // object that it belongs to isn't there (#588). A required value that only its document lacks is left to the operator, as before.
+    private static BsonValue RenderNullPropagatingMath(
+        MongoMathExpression node, PlaceholderTable placeholders, string? elementVariable, string? presentPath, Func<BsonValue[], BsonValue> render)
+    {
+        var rendered = render([.. node.Operands.Select(o => Render(o, placeholders, elementVariable))]);
+        var tests = node.Operands.SelectMany(AbsenceTests).Distinct().ToList();
+        return tests.Count == 0
+            ? rendered
+            : new BsonDocument("$cond", new BsonDocument { { "if", AnyOf(tests) }, { "then", BsonNull.Value }, { "else", rendered } });
+
+        IEnumerable<BsonValue> AbsenceTests(MongoExpression operand)
+        {
+            switch (operand)
+            {
+                // Null for a null operand, so the operands tell.
+                case MongoConvertExpression or MongoBinaryExpression { IsArithmetic: true } or MongoMathExpression or MongoDatePartExpression or MongoDateAddExpression
+                    or MongoDateTimeOffsetLocalExpression or MongoInstantExpression:
+                    return operand.Children.SelectMany(AbsenceTests);
+
+                case MongoConditionalExpression conditional:
+                    var ifTrue = AbsenceTests(conditional.IfTrue).Distinct().ToList();
+                    var ifFalse = AbsenceTests(conditional.IfFalse).Distinct().ToList();
+                    return ifTrue.Count + ifFalse.Count == 0
+                        ? []
+                        :
+                        [
+                            new BsonDocument("$cond", new BsonDocument
+                            {
+                                { "if", RenderBoolean(conditional.Test, placeholders, elementVariable) }, { "then", AnyOf(ifTrue) }, { "else", AnyOf(ifFalse) }
+                            })
+                        ];
+
+                case MongoCoalesceExpression coalesce:
+                    var fallback = AbsenceTests(coalesce.Right).Distinct().ToList();
+                    return fallback.Count == 0
+                        ? []
+                        : [new BsonDocument("$and", new BsonArray { IsNull(Render(coalesce.Left, placeholders, elementVariable)), AnyOf(fallback) })];
+
+                default:
+                    var optional = FindOptionalObject(operand);
+                    if (optional is not null && optional == presentPath && operand is not MongoOuterFieldExpression)
+                    {
+                        return [];
+                    }
+
+                    return optional is { } path
+                        ? [IsNull(FieldRef(path, operand is MongoOuterFieldExpression ? null : elementVariable))]
+                        : MayBeNullOperand(operand) || operand.AnyNode(n => FindOptionalObject(n) is not null)
+                            ? [IsNull(Render(operand, placeholders, elementVariable))]
+                            : [];
+            }
+        }
+
+        static BsonValue AnyOf(List<BsonValue> tests)
+            => tests.Count switch { 0 => false, 1 => tests[0], _ => new BsonDocument("$or", new BsonArray(tests)) };
+
+        static BsonValue IsNull(BsonValue value)
+            => new BsonDocument("$eq", new BsonArray { IfNull(value, BsonNull.Value), BsonNull.Value });
+    }
+
+    /// <summary>
+    /// Whether <paramref name="node"/> is null, whatever its type, where an optional owned or complex object that a <c>Math.Max</c>, <c>Min</c> or <c>Sign</c> in it reads isn't
+    /// there (<see cref="RenderNullPropagatingMath"/>). Not for a reference, which the callers know more about.
+    /// </summary>
+    internal static bool IsNullForMathOfOptionalObject(MongoExpression node)
+    {
+        return IsNull(node, [], isOperandOfMath: false);
+
+        // proven: what the conditions around the node have proven to be there, as in `Math.Max(o.Home == null ? 0 : o.Home.Number, 5)`.
+        static bool IsNull(MongoExpression node, IReadOnlyList<MongoExpression> proven, bool isOperandOfMath)
+            => node switch
+            {
+                MongoMathExpression math
+                    => math.Operands.Any(o => IsNull(o, proven, isOperandOfMath || !MongoGroupElementTranslator.IsNullPropagatingMathFunction(math.Function))),
+                MongoConvertExpression or MongoBinaryExpression { IsArithmetic: true } or MongoUnaryExpression { Operator: MongoUnaryOperator.BitNot } or MongoDatePartExpression
+                    or MongoDateAddExpression or MongoDateTimeOffsetLocalExpression or MongoInstantExpression or MongoConstructedDateExpression
+                    => node.Children.Any(c => IsNull(c, proven, isOperandOfMath)),
+                MongoConditionalExpression conditional
+                    => IsNull(conditional.IfTrue, [.. proven, .. ProvenNonNullWhen(conditional.Test, true)], isOperandOfMath)
+                       || IsNull(conditional.IfFalse, [.. proven, .. ProvenNonNullWhen(conditional.Test, false)], isOperandOfMath),
+                MongoCoalesceExpression coalesce => IsNull(coalesce.Right, proven, isOperandOfMath),
+                _ => isOperandOfMath && node.AnyNode(n => IsOptional(n, proven))
+            };
+
+        static bool IsOptional(MongoExpression node, IReadOnlyList<MongoExpression> proven)
+            => FindOptionalObject(node) is { } path
+               && !path.EndsWith("._id", StringComparison.Ordinal)
+               && !proven.Any(p => p is MongoElementNullCheckExpression check && check.Path == path || p is MongoElementRefExpression element && element.Path == path);
+    }
+
+    // The path that is null or missing if the object that a stored value belongs to isn't there: that of an owned or complex object itself, and the key of a joined document, since
+    // a $lookup nested in one that isn't there creates it without a key. Null for a value of the current document, for one that can be null itself, and for one that an earlier
+    // stage gave another path: `N.Rank` after `Select(c => new { N = new { c.Rank } }).Distinct()` is no value of a document N.
+    private static string? FindOptionalObject(MongoExpression node)
+    {
+        var (property, elementName) = node switch
+        {
+            MongoFieldExpression { NullSafe: false } field => (field.Property, field.ElementName),
+            MongoOuterFieldExpression { NullSafe: false } outer => (outer.Property, outer.ElementName),
+            // `o.Home.At.UtcDateTime`
+            MongoElementRefExpression { NullSafe: false, ValueProperty: { } valueProperty } element => (valueProperty, element.Path),
+            _ => (default(IProperty), "")
+        };
+        if (property is null || node is not MongoElementRefExpression && MayBeNull(node))
+        {
+            return null;
+        }
+
+        var segments = elementName.Split('.');
+        var position = Array.LastIndexOf(segments, property.GetElementName());
+        if (position > 0 && segments[position - 1] == "_id" && property.IsPrimaryKey())
+        {
+            position--;
+        }
+
+        if (position <= 0)
+        {
+            return null;
+        }
+
+        // The object itself if it or one that it is in is optional. Otherwise it is there if the document is, which a joined one may not be.
+        var depth = position;
+        IReadOnlyTypeBase type = property.DeclaringType;
+        while (depth > 0)
+        {
+            switch (type)
+            {
+                case IReadOnlyComplexType { ComplexProperty: { IsCollection: false } complexProperty }:
+                    if (complexProperty.IsNullable)
+                    {
+                        return string.Join('.', segments[..position]);
+                    }
+
+                    type = complexProperty.DeclaringType;
+                    break;
+
+                case IReadOnlyEntityType entityType when entityType.FindOwnership() is { IsUnique: true } ownership:
+                    if (!ownership.IsRequiredDependent)
+                    {
+                        return string.Join('.', segments[..position]);
+                    }
+
+                    type = ownership.PrincipalEntityType;
+                    break;
+
+                default:
+                    return segments[depth - 1].StartsWith(LookupExpression.LookupAliasPrefix, StringComparison.Ordinal)
+                        ? string.Join('.', segments[..depth]) + "._id"
+                        : null;
+            }
+
+            depth--;
+        }
+
+        return null;
     }
 
     // MongoDB's default $trim whitespace set differs from char.IsWhiteSpace (e.g. it includes U+0000), so the
