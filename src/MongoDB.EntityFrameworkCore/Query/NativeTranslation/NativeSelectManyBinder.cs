@@ -356,6 +356,7 @@ internal static class NativeSelectManyBinder
         foreach (var (alias, argExpr) in members)
         {
             MongoExpression projected;
+            var canBeNull = false;
 
             // The scope parameter is typed as the COLLECTION root; after OfType<TDerived>() the outer scope is the
             // derived type and a derived-declared member (`ti.Outer.Level`) isn't defined on it, so MakeMemberAccess
@@ -378,6 +379,12 @@ internal static class NativeSelectManyBinder
                      && !ReadsUnwoundCollection(argExpr)
                      && TryTranslateComputedLeaf(argExpr, ti, sources, translators, scopeParams, out var computed))
             {
+                // `o.Extra!.Value + l.Qty`: the server answers null, which is not 0 (#577).
+                var read = MongoAggregationExpressionRenderer.ClassifyNonNullableValueRead(NativeSlotPopulator.UnwrapBoxingToObjectType(argExpr), computed);
+                if (read == NonNullableValueRead.Decline)
+                    return false;
+
+                canBeNull = read == NonNullableValueRead.ThrowOnNull;
                 projected = computed;
             }
             else if (NativeJoinScopeProjectionBinder.TryStageRowValue(
@@ -391,7 +398,7 @@ internal static class NativeSelectManyBinder
             }
 
             if (!seen.Add(alias)) return false;
-            projections.Add(NativeJoinScopeProjectionBinder.CreateValueProjection(rowScope, alias, argExpr, projected));
+            projections.Add(NativeJoinScopeProjectionBinder.CreateValueProjection(rowScope, alias, argExpr, projected, canBeNull: canBeNull));
         }
 
         // Nothing is read from the rows, but there still is a result for each.
