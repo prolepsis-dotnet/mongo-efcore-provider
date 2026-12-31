@@ -98,8 +98,9 @@ internal sealed partial class MongoExpressionTranslator
 
     /// <summary>
     /// A joined document compared as a whole: with null (whether the join matched), with another document of the row, or with a constant,
-    /// a parameter or a construction of its type, by key. Two documents that are both missing are equal, like two nulls. A document cast to a
-    /// derived type is null for one of another type, so it is not compared here: <see cref="TryTranslateDowncastNullCheck"/> tests it for null.
+    /// a parameter or a construction of a type of its hierarchy, by key. Two documents that are both missing are equal, like two nulls. For
+    /// <c>(Dog)v.Animal == dog</c> the type is compared too: .NET throws for a cat, which is equal to no dog here. <c>v.Animal as Dog</c> was rewritten
+    /// before (<see cref="Visitors.DowncastEqualityRewriter"/>), and <see cref="TryTranslateDowncastNullCheck"/> tests either cast for null.
     /// </summary>
     private bool TryTranslateJoinedEntityComparison(Expression node, [NotNullWhen(true)] out MongoExpression? result)
     {
@@ -125,8 +126,14 @@ internal sealed partial class MongoExpressionTranslator
                 return false;
         }
 
-        if (IsCastDocument(left) || IsCastDocument(right))
+        MongoExpression? castTest = null;
+        if ((IsCastDocument(left) || IsCastDocument(right))
+            && (Unwrap(left) is ConstantExpression { Value: null } || Unwrap(right) is ConstantExpression { Value: null }
+                || IsCastDocument(left) && IsCastDocument(right)
+                || !TryTranslateDocumentCast(IsCastDocument(left) ? left : right, isNotEqual, out castTest)))
+        {
             return false;
+        }
 
         left = Unwrap(left);
         right = Unwrap(right);
@@ -155,6 +162,9 @@ internal sealed partial class MongoExpressionTranslator
         var comparison = isNotEqual ? MongoBinaryOperator.NotEqual : MongoBinaryOperator.Equal;
         if (FindJoinedScope(right) is { } other)
         {
+            if (castTest is not null)
+                return false;
+
             // Within a hierarchy the key is the root's, so it is stored the same way on both sides.
             if (scope.EntityType.GetRootType() != other.EntityType.GetRootType())
                 return false;
@@ -167,7 +177,7 @@ internal sealed partial class MongoExpressionTranslator
         }
 
         // A captured instance has no value to read for a shadow key.
-        if (right.Type != scope.EntityType.ClrType || key.Any(p => p.IsShadowProperty()))
+        if (!IsOfHierarchy(right.Type, scope.EntityType) || key.Any(p => p.IsShadowProperty()))
             return false;
 
         result = CombineKeyComparisons(
@@ -176,7 +186,35 @@ internal sealed partial class MongoExpressionTranslator
                 ? new MongoBinaryExpression(comparison, Key(scope, property), value)
                 : null,
             !isNotEqual);
+        if (result is not null && castTest is not null)
+            result = new MongoBinaryExpression(isNotEqual ? MongoBinaryOperator.OrElse : MongoBinaryOperator.AndAlso, castTest, result);
+
         return result is not null;
+    }
+
+    // Whether the cast in `(Dog)v.Animal` gives the document or, for a missing one, null; the opposite for a `!=`.
+    private bool TryTranslateDocumentCast(Expression cast, bool negated, [NotNullWhen(true)] out MongoExpression? result)
+    {
+        result = null;
+        var document = MemberOwnerType.StripCasts(cast);
+        if (HasTypeAs(cast)
+            || FindJoinedScope(document) is not { } scope
+            || !TryGetDowncastRow(cast, out var type, out _)
+            || !TryGetHierarchyRow(document, out _, out var pathPrefix)
+            || !MongoDiscriminatorPredicate.TryBuild(type, includeDerived: true, negated, out var typeTest, pathPrefix))
+        {
+            return false;
+        }
+
+        result = scope is { MayBeMissing: true, Path: { } path }
+            ? new MongoBinaryExpression(
+                negated ? MongoBinaryOperator.AndAlso : MongoBinaryOperator.OrElse, typeTest,
+                new MongoLookupNullCheckExpression(path, negated, scope.EntityType.FindPrimaryKey() is not null))
+            : typeTest;
+        return true;
+
+        static bool HasTypeAs(Expression node)
+            => node is UnaryExpression unary && (unary.NodeType == ExpressionType.TypeAs || HasTypeAs(unary.Operand));
     }
 
     private bool IsCastDocument(Expression node)
@@ -186,9 +224,11 @@ internal sealed partial class MongoExpressionTranslator
     private bool TryTranslateJoinedEntityContains(Expression collection, Expression item, [NotNullWhen(true)] out MongoExpression? result)
     {
         result = null;
-        if (IsCastDocument(item)
+        MongoExpression? castTest = null;
+        if (IsCastDocument(item) && !TryTranslateDocumentCast(item, negated: false, out castTest)
             || FindJoinedScope(Unwrap(item)) is not { Path: not null } scope
-            || Unwrap(collection).Type.TryGetEnumerableElementType() != scope.EntityType.ClrType
+            || Unwrap(collection).Type.TryGetEnumerableElementType() is not { } elementType
+            || !IsOfHierarchy(elementType, scope.EntityType)
             || scope.EntityType.FindPrimaryKey()?.Properties is not [var key]
             || key.IsShadowProperty()
             || TranslateEntityKeyInValues(collection, key) is not { } values)
@@ -197,6 +237,9 @@ internal sealed partial class MongoExpressionTranslator
         }
 
         result = new MongoInExpression(ScopeField(key, scope.Prefix(GetPropertyFieldPath(key))), values, negated: false);
+        if (castTest is not null)
+            result = new MongoBinaryExpression(MongoBinaryOperator.AndAlso, castTest, result);
+
         return true;
     }
 }

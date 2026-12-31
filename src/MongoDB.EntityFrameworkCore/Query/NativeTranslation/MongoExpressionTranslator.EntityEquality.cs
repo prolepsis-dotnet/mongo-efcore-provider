@@ -93,7 +93,7 @@ internal sealed partial class MongoExpressionTranslator
         if (otherSide is ConstantExpression { Value: null })
             return false;
 
-        if (!IsOfScopeHierarchy(otherSide.Type))
+        if (!IsOfHierarchy(otherSide.Type, ScopeEntityType))
             return false;
 
         result = CombineKeyComparisons(
@@ -118,9 +118,9 @@ internal sealed partial class MongoExpressionTranslator
         => MemberOwnerType.IsDowncast(node, out var row, out _) && IsSelfParamTheEntity(Unwrap(row));
 
     // A type of the hierarchy that the entity is of: they share one key, so a dog can be compared with an animal.
-    private bool IsOfScopeHierarchy(Type type)
-        => type == _scopeType.ClrType
-           || ScopeEntityType.Model.FindEntityTypes(type).Any(e => e.GetRootType() == ScopeEntityType.GetRootType());
+    private static bool IsOfHierarchy(Type type, IEntityType entityType)
+        => type == entityType.ClrType
+           || entityType.Model.FindEntityTypes(type).Any(e => e.GetRootType() == entityType.GetRootType());
 
     private static MongoExpression? CombineKeyComparisons(
         IReadOnlyList<IProperty> keyProperties, Func<IProperty, MongoExpression?> buildComparison, bool combineWithAnd)
@@ -223,7 +223,7 @@ internal sealed partial class MongoExpressionTranslator
             return false;
 
         var elementType = Unwrap(collection).Type.TryGetEnumerableElementType();
-        if (elementType is null || !IsOfScopeHierarchy(elementType))
+        if (elementType is null || !IsOfHierarchy(elementType, ScopeEntityType))
             return false;
 
         var primaryKey = ScopeEntityType.FindPrimaryKey();
