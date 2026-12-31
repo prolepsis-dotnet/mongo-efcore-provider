@@ -629,7 +629,10 @@ internal sealed partial class MongoExpressionTranslator
         ClockTicks,
         ClockTicksList,
         ClockTime,
-        ClockTimeList
+        ClockTimeList,
+
+        // Of a date whose day is compared with others, which are sent as instants.
+        ClockTimeOfInstant
     }
 
     private static DateTimeOffsetBoundKind LowerBound(MongoBinaryOperator comparison)
@@ -652,7 +655,7 @@ internal sealed partial class MongoExpressionTranslator
         // Ticks are null only for a null value, which the renderer guards an ordering against.
         var valueType = kind is DateTimeOffsetBoundKind.Instant or DateTimeOffsetBoundKind.ClockTicks
             ? value.Type.IsValueType && Nullable.GetUnderlyingType(value.Type) is null ? typeof(long) : typeof(long?)
-            : kind is DateTimeOffsetBoundKind.ClockTime ? value.Type : null;
+            : kind is DateTimeOffsetBoundKind.ClockTime or DateTimeOffsetBoundKind.ClockTimeOfInstant ? value.Type : null;
         return new MongoParameterExpression(
             NativeQueryParameter.CreateSyntheticName("runtime", Interlocked.Increment(ref _runtimeParameterSeed)),
             forSerialization: null, rawElementType: rawElementType, valueType: valueType,
@@ -681,6 +684,11 @@ internal sealed partial class MongoExpressionTranslator
             case DateTimeOffsetBoundKind.SequenceInstants when value is null:
                 return BsonNull.Value;
 
+            case DateTimeOffsetBoundKind.ClockTimeOfInstant when value is DateTime { Kind: not DateTimeKind.Utc } local && TimeZoneInfo.Local.GetUtcOffset(local) != TimeSpan.Zero:
+                throw new InvalidOperationException(
+                    "The 'Date' of a value that is a stored date or a captured one can't be computed if the captured one doesn't have DateTimeKind.Utc. Use DateTime.SpecifyKind or ToUniversalTime.");
+
+            case DateTimeOffsetBoundKind.ClockTimeOfInstant:
             case DateTimeOffsetBoundKind.ClockTime:
                 return (object?)ClockTimeOf(value) ?? BsonNull.Value;
 

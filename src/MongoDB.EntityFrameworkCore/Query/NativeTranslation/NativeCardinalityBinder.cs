@@ -369,7 +369,10 @@ internal static class NativeCardinalityBinder
         // A lambda inside a selector may read the row too: Sum(x => ints.Count(i => i > x.Rank)). After a grouping or set operation the parameter is
         // not the entity.
         var rowParameter = predicate?.Parameters[0]
-                           ?? (isPostGroupTerminalAggregate || isPostSetOpAggregate ? null : selector?.Parameters[0]);
+                           ?? (isPostDistinctAggregate && select.Grouping is { Key: [{ IsValueOfRow: true }] }
+                               || !isPostGroupTerminalAggregate && !isPostSetOpAggregate
+                                   ? selector?.Parameters[0]
+                                   : null);
         var translator = new MongoExpressionTranslator(mongoQ.CollectionExpression.EntityType, rowParameter);
 
         // Post-group aggregates resolve against the preceding stage's flattened output, never the entity. After a projected Distinct the aliases are its

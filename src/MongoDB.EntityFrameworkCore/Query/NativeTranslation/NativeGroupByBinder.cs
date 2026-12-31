@@ -1485,6 +1485,11 @@ internal static partial class NativeGroupByBinder
             return false;
 
         var projections = select.Projection.ToList();
+        // Known only from what the groups were made from.
+        var groups = MongoProjectedAliasScope.For(parameter: null, select);
+        var utcDates = projections
+            .Where(p => p.Expression.Type.UnwrapNullableType() == typeof(DateTime) && groups.IsStoredAsUtc(p.Alias, p.Expression.Type))
+            .Select(p => p.Alias).ToHashSet();
         select.MoveRowsToPriorStage();
 
         var keyParts = new List<MongoGroupingKeyPart>();
@@ -1493,7 +1498,7 @@ internal static partial class NativeGroupByBinder
             keyParts.Add(
                 new MongoGroupingKeyPart(
                     projection.Alias, ReadInRow(projection.Expression, projection.Alias, projection.ThrowsOnNull), projection.ThrowsOnNull,
-                    CastByReader: projection.CastByReader, IsRow: projection.IsRow));
+                    CastByReader: projection.CastByReader, IsRow: projection.IsRow, IsStoredAsUtc: utcDates.Contains(projection.Alias)));
             select.AddProjection(
                 new MongoProjection(
                     projection.Alias,

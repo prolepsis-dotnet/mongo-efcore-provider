@@ -22,10 +22,16 @@ using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
-/// <summary>Operators that read a part of a date, <c>x.Last.Year</c>, which is a key or an aggregate of a group (#558).</summary>
+/// <summary>
+/// Operators that read a part of a date, <c>x.Last.Year</c>, which is a key or an aggregate of a group (#558), a value in the rows of a <c>Distinct</c>, or chosen by
+/// <c>??</c> or a conditional (#566); and those that read a single value after a <c>Distinct</c>.
+/// </summary>
 public class NativeGroupedDatePartTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
     private static readonly DateTime Day = new(2020, 1, 2, 0, 0, 0, DateTimeKind.Utc);
+
+    // A time of day that no row has, and no kind.
+    private static DateTime Late => new(2020, 1, 2, 23, 0, 0);
 
     private static readonly Dictionary<string, Func<IQueryable<Row>, IEnumerable<object?>>> Queries = new()
     {
@@ -52,7 +58,58 @@ public class NativeGroupedDatePartTests(TemporaryDatabaseFixture database) : ICl
         ["key, nullable"] = q => q.GroupBy(d => d.Sent).Select(g => new { g.Key, N = g.Count() }).Where(x => x.Key != null && x.Key.Value.Year == 2020),
         ["key, computed"] = q => q.GroupBy(d => d.Date.Date).Select(g => new { g.Key, N = g.Count() }).Where(x => x.Key.Year == 2020),
         ["whole key"] = q => q.GroupBy(d => new { d.Date, d.Name }).Select(g => new { g.Key, N = g.Count() }).Where(x => x.Key.Date.Year == 2020),
-        ["whole key alone"] = q => q.GroupBy(d => new { d.Date, d.Name }).Select(g => g.Key).Where(x => x.Date.Date == Day)
+        ["whole key alone"] = q => q.GroupBy(d => new { d.Date, d.Name }).Select(g => g.Key).Where(x => x.Date.Date == Day),
+
+        ["??, Where"] = q => q.Where(d => (d.Sent ?? d.When).Hour > 0).Select(d => new { d.Id }),
+        ["?? a value, Where"] = q => q.Where(d => (d.Sent ?? Day).Year == 2020).Select(d => new { d.Id }),
+        ["?? a value that isn't UTC"] = q => q.Where(d => (d.Sent ?? new DateTime(2020, 1, 2, 23, 0, 0, DateTimeKind.Unspecified)).Hour == 23).Select(d => new { d.Id }),
+        ["?? a captured value"] = q => q.Where(d => (d.Sent ?? Late).Hour == 23).Select(d => new { d.Id }),
+        ["?? the clock"] = q => q.Where(d => (d.Sent ?? DateTime.UtcNow).Year > 2020).Select(d => new { d.Id }),
+        ["??, twice"] = q => q.Where(d => (d.Sent ?? (d.Number == 1 ? d.When : Day)).Year == 2021).Select(d => new { d.Id }),
+        ["??, OrderBy"] = q => q.OrderByDescending(d => (d.Sent ?? Late).Hour).ThenBy(d => d.Id).Select(d => new { d.Id }).Take(2),
+        ["??, GroupBy"] = q => q.GroupBy(d => (d.Sent ?? Day).Date).Select(g => new { g.Key, N = g.Count() }),
+        ["??, member of a Select"] = q => q.Select(d => new { d.Id, S = d.Sent ?? Day }).Where(x => x.S.Year == 2020),
+        ["?? in a group"] = q => q.GroupBy(d => d.Name).Select(g => new { g.Key, N = g.Max(d => (d.Sent ?? Late).Hour) }),
+        ["?? over a max"] = q => q.GroupBy(d => d.Name).Select(g => new { g.Key, Last = g.Max(d => d.Sent) }).Where(x => (x.Last ?? Late).Hour == 23),
+        ["?? the clock in UTC, Date"] = q => q.Where(d => (d.Sent ?? DateTime.UtcNow).AddDays(-7).Date < Day.AddYears(1)).Select(d => new { d.Id }),
+        ["conditional, outer row"] = q => q.Where(d => d.Parts.Any(p => (p.Date.Hour > 4 ? p.Date : d.When).Day == 3)).Select(d => new { d.Id }),
+        ["conditional, outer row, AddDays"] = q => q.Where(d => d.Parts.Any(p => (p.Date.Hour > 4 ? p.Date : d.When).AddDays(1).Day == 3)).Select(d => new { d.Id }),
+        ["cast to nullable, Where"] = q => q.Select(d => new { d.Id, S = (DateTime?)d.Date }).Where(x => x.S!.Value.Hour > 4),
+        ["cast to nullable, GroupBy"] = q => q.Select(d => (DateTime?)d.Box.Date).GroupBy(x => x!.Value.Year).Select(g => new { g.Key, N = g.Count() }),
+        ["cast to nullable, Sum"] = q => new object?[] { q.Select(d => (DateTime?)d.When).Sum(x => (int?)x!.Value.Hour) },
+        ["cast to nullable, missing"] = q => q.Where(d => d.Boss != null).Select(d => new { S = (DateTime?)d.Boss!.Date }).Where(x => x.S!.Value.Year == 2020),
+        ["conditional, Where"] = q => q.Where(d => (d.Number == 1 ? d.Date : Late).Hour == 23).Select(d => new { d.Id }),
+        ["conditional, null"] = q => q.Where(d => d.Number == 1 && (d.Number == 1 ? d.Date : (DateTime?)null)!.Value.Year == 2020).Select(d => new { d.Id }),
+        ["conditional, owned"] = q => q.Where(d => (d.Number == 1 ? d.Box.Date : d.Date).Day == 3).Select(d => new { d.Id }),
+
+        ["Distinct, GroupBy Date"] = q => q.Select(d => d.Date).Distinct().GroupBy(x => x.Date).Select(g => new { g.Key, N = g.Count() }),
+        ["Distinct, GroupBy Year"] = q => q.Select(d => d.When).Distinct().GroupBy(x => x.Year).Select(g => new { g.Key, N = g.Count(), M = g.Max() }),
+        ["Distinct, Take, Max"] = q => new object?[] { q.Select(d => d.Date).Distinct().OrderBy(x => x).Take(3).Max(x => x.Date) },
+        ["Distinct, owned"] = q => q.Select(d => d.Box.Date).Distinct().Where(x => x.Hour == 5).Select(x => new { x }),
+        ["Distinct, nullable"] = q => q.Select(d => d.Sent).Distinct().Where(x => x != null && x.Value.Hour == 5).Select(x => new { x }),
+        ["Distinct, AddHours"] = q => q.Select(d => d.Date).Distinct().GroupBy(x => x.AddHours(1).Hour).Select(g => new { g.Key, N = g.Count() }),
+        ["Distinct, date or null, GroupBy"] = q => q.Select(d => new { d.Id, L = d.Number == 1 ? d.Date : (DateTime?)null }).Distinct().Where(x => x.L != null).GroupBy(x => x.L!.Value.Year).Select(g => new { g.Key, N = g.Count() }),
+        ["?? a value, AddHours"] = q => q.Where(d => (d.Sent ?? Late).AddHours(-1).Hour == 22).Select(d => new { d.Id }),
+        ["?? a value, Date"] = q => q.Where(d => (d.Sent ?? Day).Date == Day).Select(d => new { d.Id }),
+        ["max, AddHours"] = q => q.GroupBy(d => d.Name).Select(g => new { g.Key, Last = g.Max(d => d.Date) }).Where(x => x.Last.AddHours(1).Hour == 6),
+        ["Distinct, computed"] = q => q.Select(d => new { D = d.Date.AddHours(1), d.Name }).Distinct().Where(x => x.D.Hour == 1),
+
+        ["computed max, Distinct"] = q => q.GroupBy(d => d.Name).Select(g => new { L = g.Max(d => d.Date.AddHours(1)) }).Distinct().Where(x => x.L.Hour == 6),
+        ["computed max, Distinct, AddHours"] = q => q.GroupBy(d => d.Name).Select(g => new { L = g.Max(d => d.Date.AddHours(1)) }).Distinct().Where(x => x.L.AddHours(1).Hour == 7),
+        ["Distinct, GroupBy, max"] = q => q.Select(d => new { d.Name, D = d.Date.AddHours(1) }).Distinct().GroupBy(x => x.Name).Select(g => new { g.Key, L = g.Max(x => x.D) }).Where(x => x.L.Hour == 6),
+        ["Concat, GroupBy, max"] = q => q.Select(d => new { d.Name, D = d.Date }).Concat(q.Select(d => new { d.Name, D = d.When })).GroupBy(x => x.Name).Select(g => new { g.Key, L = g.Max(x => x.D) }).Where(x => x.L.Hour == 5),
+
+        ["value, Distinct, GroupBy"] = q => q.Select(d => d.Id).Distinct().GroupBy(x => x % 2).Select(g => new { g.Key, N = g.Count(), M = g.Max(), S = g.Sum(x => x * 2) }),
+        ["value, Distinct, GroupBy itself"] = q => q.Select(d => d.Name).Distinct().GroupBy(x => x).Select(g => new { g.Key, N = g.Count() }),
+        ["value, Distinct, GroupBy Length"] = q => q.Select(d => d.Name).Distinct().GroupBy(x => x.Length).Select(g => new { g.Key, N = g.Count() }),
+        ["value, Distinct, GroupBy object"] = q => q.Select(d => d.Id).Distinct().GroupBy(x => new { Odd = x % 2, Big = x > 3 }).Select(g => new { g.Key.Odd, g.Key.Big, N = g.Count() }),
+        ["value, Distinct, Take, Sum"] = q => new object?[] { q.Select(d => d.Id).Distinct().OrderBy(x => x).Take(3).Sum(x => x * 2) },
+        ["value, Distinct, Take, Max"] = q => new object?[] { q.Select(d => d.Name).Distinct().OrderBy(x => x).Take(2).Max(x => x.Length) },
+        ["computed value, Distinct, GroupBy"] = q => q.Select(d => d.Id + 1).Distinct().GroupBy(x => x % 2).Select(g => new { g.Key, N = g.Count() }),
+        ["converted value, Distinct, GroupBy itself"] = q => q.Select(d => d.Shifted).Distinct().GroupBy(x => x).Select(g => new { g.Key, N = g.Count() }),
+        ["value of a reference, Distinct, GroupBy"] = q => q.Where(d => d.Boss != null).Select(d => d.Boss!.Number).Distinct().GroupBy(x => x % 2).Select(g => new { g.Key, N = g.Count() }),
+        // The entity isn't there. The row of the Distinct isn't the document that the query began with.
+        ["entity, Distinct, GroupBy null"] = q => q.Where(d => d.Boss != null).Select(d => d.Boss!.Boss).Distinct().GroupBy(x => x == null).Select(g => new { g.Key, N = g.Count() })
     };
 
     // The server would take the part from the stored time, which isn't the local one, or can't take it from a text.
@@ -73,6 +130,30 @@ public class NativeGroupedDatePartTests(TemporaryDatabaseFixture database) : ICl
         ["max of the value of a nullable"] = q => q.GroupBy(d => d.Name).Select(g => new { g.Key, Last = g.Max(d => d.Sent!.Value) }).GroupBy(x => x.Last.Year).Select(g => new { g.Key, N = g.Count() }),
         ["max of a changed date after a Distinct"] = q => q.Select(d => new { d.Name, d.Shifted }).Distinct().GroupBy(x => x.Name).Select(g => new { g.Key, Last = g.Max(x => x.Shifted) }).Where(x => x.Last.Day == 2),
         ["max of a changed date"] = q => q.GroupBy(d => d.Name).Select(g => new { g.Key, Last = g.Max(d => d.Shifted) }).Where(x => x.Last.Day == 2),
+        ["Distinct of a local date, Count"] = q => new object?[] { q.Select(d => d.Local).Distinct().Count(x => x.Hour == 5) },
+        ["Distinct of a local date, GroupBy"] = q => q.Select(d => d.Local).Distinct().GroupBy(x => x.Hour).Select(g => new { g.Key, N = g.Count() }),
+        ["Distinct of a changed date, GroupBy"] = q => q.Select(d => d.Shifted).Distinct().GroupBy(x => x.Day).Select(g => new { g.Key, N = g.Count() }),
+        ["Distinct of a conditional local date"] = q => q.Select(d => new { d.Name, L = d.Number == 1 ? d.Local : (DateTime?)null }).Distinct().Where(x => x.L!.Value.Hour == 5),
+        ["local date or a value"] = q => q.Where(d => (d.MaybeLocal ?? Day).Hour == 5).Select(d => new { d.Id }),
+        ["one local date or another"] = q => q.Where(d => (d.Number == 1 ? d.Date : d.Local).Hour == 5).Select(d => new { d.Id }),
+        ["changed date or a value"] = q => q.Where(d => (d.Number == 1 ? d.Shifted : Day).Day == 2).Select(d => new { d.Id }),
+        ["Distinct of the value of a nullable, GroupBy"] = q => q.Select(d => d.Sent!.Value).Distinct().GroupBy(x => x.Year).Select(g => new { g.Key, N = g.Count() }),
+        // The time that a clock or a captured date shows depends on its kind, which the rows don't tell.
+        ["cast of a local date"] = q => q.Where(d => ((DateTime?)d.Local)!.Value.Hour == 5).Select(d => new { d.Id }),
+        ["Distinct of the clock"] = q => new object?[] { q.Select(d => DateTime.Today).Distinct().Count(x => x.Hour == 0) },
+        ["Distinct of a date or a value"] = q => new object?[] { q.Select(d => new { d.Name, D = d.Number == 1 ? d.Date : Late }).Distinct().Count(x => x.D.Hour == 23) },
+        ["Concat of a date or a value"] = q => new object?[] { q.Select(d => new { d.Name, D = d.Number == 1 ? d.Date : Late }).Concat(q.Select(d => new { d.Name, D = d.Date })).Count(x => x.D.Hour == 23) },
+        ["max of a date or a value"] = q => q.GroupBy(d => d.Name).Select(g => new { g.Key, L = g.Max(d => d.Number == 1 ? d.Date : Late) }).Where(x => x.L.Hour == 23),
+        ["max of a date or a value, Distinct"] = q => q.GroupBy(d => d.Name).Select(g => new { L = g.Max(d => d.Number == 1 ? d.Date : Late) }).Distinct().Where(x => x.L.Hour == 23),
+        ["Distinct of a date or a value, GroupBy, max"] = q => q.Select(d => new { d.Name, D = d.Number == 1 ? d.Date : Late }).Distinct().GroupBy(x => x.Name).Select(g => new { g.Key, L = g.Max(x => x.D) }).Where(x => x.L.Hour == 23),
+        ["Distinct of a date or a value, GroupBy, key"] = q => q.Select(d => new { d.Name, D = d.Number == 1 ? d.Date : Late }).Distinct().GroupBy(x => x.D).Select(g => new { g.Key, N = g.Count() }).Where(x => x.Key.Hour == 23),
+        ["Concat of a date or a value, GroupBy, max"] = q => q.Select(d => new { d.Name, D = d.Date }).Concat(q.Select(d => new { d.Name, D = d.Number == 1 ? d.Date : Late })).GroupBy(x => x.Name).Select(g => new { g.Key, L = g.Max(x => x.D) }).Where(x => x.L.Hour == 23),
+        ["day of a date or the clock"] = q => new object?[] { q.Count(d => (d.Sent ?? DateTime.Now).Date == DateTime.Today) },
+        ["Distinct of a local date, AddHours"] = q => q.Select(d => d.Local).Distinct().GroupBy(x => x.AddHours(1).Hour).Select(g => new { g.Key, N = g.Count() }),
+        ["max of a local date, AddHours"] = q => q.GroupBy(d => d.Name).Select(g => new { g.Key, L = g.Max(d => d.Local) }).Where(x => x.L.AddHours(1).Hour == 5),
+        // The rows without a boss have no value, which would be read as 0.
+        ["Distinct of a missing date, GroupBy"] = q => q.Select(d => new { D = d.Boss!.Date }).Distinct().GroupBy(x => x.D.Year).Select(g => new { g.Key, N = g.Count() }),
+        ["Distinct of a missing date alone, GroupBy"] = q => q.Select(d => d.Boss!.Date).Distinct().GroupBy(x => x.Year).Select(g => new { g.Key, N = g.Count() }),
         ["max of a text"] = q => q.GroupBy(d => d.Name).Select(g => new { g.Key, Last = g.Max(d => d.Text) }).Where(x => x.Last.Year == 2020),
         ["text key"] = q => q.GroupBy(d => d.Text).Select(g => new { g.Key, N = g.Count() }).Where(x => x.Key.Year == 2020)
     };
@@ -98,6 +179,28 @@ public class NativeGroupedDatePartTests(TemporaryDatabaseFixture database) : ICl
         Assert.Throws<NativeTranslationNotSupportedException>(() => Refusals[name](db.Rows.AsNoTracking()).ToList());
     }
 
+    [Fact]
+    public void A_null_in_the_rows_of_a_Distinct_is_not_read_as_0()
+    {
+        using var db = CreateContext();
+
+        Assert.ThrowsAny<Exception>(
+            () => db.Rows.AsNoTracking().Select(d => new { d.Id, L = d.Number == 1 ? d.Date : (DateTime?)null }).Distinct()
+                .GroupBy(x => x.L!.Value.Year).Select(g => new { g.Key, N = g.Count() }).ToList());
+    }
+
+    [Fact]
+    public void A_missing_number_in_the_rows_of_a_Distinct_is_not_read_as_0()
+    {
+        using var db = CreateContext();
+        var rows = db.Rows.AsNoTracking();
+
+        Assert.Throws<InvalidOperationException>(
+            () => rows.Select(d => new { R = d.Boss!.Number }).Distinct().GroupBy(x => x.R % 2).Select(g => new { g.Key, N = g.Count() }).ToList());
+        Assert.Throws<InvalidOperationException>(
+            () => rows.Select(d => d.Boss!.Number).Distinct().GroupBy(x => x % 2).Select(g => new { g.Key, N = g.Count() }).ToList());
+    }
+
     private Db CreateContext()
     {
         var db = new Db(new DbContextOptionsBuilder<Db>()
@@ -116,7 +219,14 @@ public class NativeGroupedDatePartTests(TemporaryDatabaseFixture database) : ICl
         => string.Join("\n", rows.ToList().Select(r => JsonSerializer.Serialize(r)).Order(StringComparer.Ordinal));
 
     private static List<Row> Rows
-        => [NewRow(1, "a", Day), NewRow(2, "a", Day.AddHours(5)), NewRow(3, "b", Day.AddHours(5)), NewRow(4, "b", Day.AddHours(31)), NewRow(5, "c", Day.AddYears(1).AddHours(1))];
+    {
+        get
+        {
+            List<Row> rows = [NewRow(1, "a", Day), NewRow(2, "a", Day.AddHours(5)), NewRow(3, "b", Day.AddHours(5)), NewRow(4, "b", Day.AddHours(31)), NewRow(5, "c", Day.AddYears(1).AddHours(1))];
+            rows[2].Boss = rows[0];
+            return rows;
+        }
+    }
 
     private static Row NewRow(int id, string name, DateTime date)
         => new()
@@ -130,6 +240,8 @@ public class NativeGroupedDatePartTests(TemporaryDatabaseFixture database) : ICl
         public int Id { get; set; }
         public string Name { get; set; } = "";
         public int Number { get; set; }
+        public int? BossId { get; set; }
+        public Row? Boss { get; set; }
         public DateTime Date { get; set; }
         public DateTime When { get; set; }
         public DateTime? Sent { get; set; }
@@ -161,6 +273,7 @@ public class NativeGroupedDatePartTests(TemporaryDatabaseFixture database) : ICl
                 b.Property(r => r.Text).HasConversion<string>();
                 b.OwnsOne(r => r.Box);
                 b.OwnsMany(r => r.Parts);
+                b.HasOne(r => r.Boss).WithMany().HasForeignKey(r => r.BossId);
             });
     }
 }
