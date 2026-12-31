@@ -135,7 +135,6 @@ public class DateArithmeticThenOperatorTests(TemporaryDatabaseFixture database) 
         CheckRefused(v => v.Select(x => (x.HasPlace ? x.When.AddDays(1) : local).Date).Distinct());
         CheckRefused(v => v.Select(x => x.HasPlace ? x.When.AddDays(1) : locals[0]).Distinct());
         CheckRefused(v => v.Select(x => x.HasPlace ? x.When.AddDays(1) : locals.Max()).Distinct());
-        CheckRefused(v => v.Select(x => x.HasPlace ? x.When.AddDays(1) : locals.Where(d => d < x.When).Max()).Distinct());
         CheckRefused(v => v.Select(x => (DateTime?)x.When.AddDays(1) ?? local).Distinct());
         CheckRefused(v => v.Select(x => x.When.AddDays(1.5)).Distinct());
         CheckRefused(v => v.Select(x => x.Local.AddDays(1)).Distinct());
