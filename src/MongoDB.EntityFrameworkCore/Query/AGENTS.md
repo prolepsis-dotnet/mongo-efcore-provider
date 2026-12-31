@@ -365,7 +365,8 @@ Scope, joins, grouping:
     names the property: a value beside it is serialized like the property (`TryTranslateArrayItemComparison`), and a Local-kind date is read back with its kind
     and refused in a date part. Only default storage, in an order that the server has, and not a `DateTimeOffset` (#324).
   - **A part of a computed date in a key** (`g.Key.Y.Year` of `x.Date.Date`) has no property to ask, so `ReadKey` marks the key (`IsComputedUtcDate`) if `IsUtcKeyPart` follows it to
-    stored dates alone: not a Local one, a captured value or the clock, and not after a set operation, where only the first operand would be followed.
+    stored dates alone: not a Local one, a captured value or the clock, and not after a set operation, where only the first operand would be followed. `IsFromStoredDates` lists
+    what is known, so a new kind of expression is refused until it is added there. A member of a whole key (`x.Key.Y`) resolves by the same rule.
   - **`Min`/`Max`/`Average` of an empty group is null also where the CLR type is not nullable** (`MayBeNull`), so `<` leaves the row out, where
     driver LINQ keeps it. For the same reason `Math.Max`, `Math.Min` and `Math.Sign` over one decline without a `??`.
   - `c.Orders.Select(o => o.Total).Sum()` is `c.Orders.Sum(o => o.Total)` (`TryMatchElementAggregateMethod`).

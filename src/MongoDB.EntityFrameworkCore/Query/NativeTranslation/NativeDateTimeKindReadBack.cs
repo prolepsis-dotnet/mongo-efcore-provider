@@ -302,12 +302,62 @@ internal static class NativeDateTimeKindReadBack
     /// <summary>
     /// Whether the date that a <c>$group</c> key part holds is known to show the time in UTC: it is computed from stored dates alone, none of them kind-sensitive.
     /// </summary>
-    internal static bool IsUtcKeyPart(MongoSelectDefinition select, MongoExpression fieldRef)
+    /// <param name="select">The select that is grouped.</param>
+    /// <param name="fieldRef">The key part.</param>
+    /// <param name="readsNull">Whether a null key is read as one, or throws. If not, no value of an earlier stage can be null.</param>
+    internal static bool IsUtcKeyPart(MongoSelectDefinition select, MongoExpression fieldRef, bool readsNull)
         // What a reference resolves to is that of the first operand of a set operation.
         => select.PriorRows.Count <= 1
            && MongoDatePartExpression.ComputedTimeOf(fieldRef) == MongoComputedTime.None
            && !IsKindSensitiveKeyPart(select, fieldRef)
-           && !HoldsClockOrCapturedDate(fieldRef, select, GroupInputLevel(select));
+           && IsFromStoredDates(fieldRef, select, GroupInputLevel(select), readsNull);
+
+    // Lists what is known to be stored, whatever its kind, or constructed from numbers, so an expression of any other kind is not: it can hold a captured date.
+    private static bool IsFromStoredDates(MongoExpression value, MongoSelectDefinition select, Level level, bool readsNull = true)
+    {
+        return value switch
+        {
+            MongoConstantExpression { Value: null } or MongoElementRefExpression { Path: MongoElementRefExpression.RemoveSentinelPath } => true,
+            MongoFieldExpression or MongoOuterFieldExpression or MongoDateTimeOffsetLocalExpression or MongoConstructedDateExpression => true,
+            MongoDatePartExpression { Part: MongoDatePart.Date } datePart => Recurse(datePart.Operand),
+            MongoDateAddExpression dateAdd => Recurse(dateAdd.StartDate),
+            MongoConditionalExpression conditional => Recurse(conditional.IfTrue) && Recurse(conditional.IfFalse),
+            MongoCoalesceExpression coalesce => Recurse(coalesce.Left) && Recurse(coalesce.Right),
+            MongoArrayReduceExpression { Element.Property: not null } => true,
+            MongoArrayItemExpression item => HoldsStoredDates(item.Array),
+            MongoArrayAggregateExpression { ReturnsElement: true } aggregate => HoldsStoredDates(aggregate.Array),
+            // An element has no earlier stage.
+            MongoMappedArrayReduceExpression reduce => IsFromStoredDates(reduce.ResultExpression ?? reduce.ElementExpression, select, Level.Document),
+            MongoCurrentElementExpression => true,
+            MongoArrayReduceExpression reduce when TryResolveArrayReduce(reduce, select, level, out var element, out var elementLevel)
+                => IsFromStoredDates(element, select, elementLevel, readsNull),
+            MongoElementRefExpression { ValueProperty: not null } when readsNull || level == Level.Document => true,
+            MongoElementRefExpression reference when TryResolve(reference, select, level, valuePreservingOnly: false, out var target, out var targetLevel)
+                => (readsNull || !reference.ThrowsOnNull && !MongoAggregationExpressionRenderer.MayBeNull(target) && !IsNullKey(reference))
+                   && IsFromStoredDates(target, select, targetLevel, readsNull),
+            _ => false
+        };
+
+        bool Recurse(MongoExpression operand)
+            => IsFromStoredDates(operand, select, level, readsNull);
+
+        // The property of the elements doesn't tell: it is that of the first array of a Concat, and a Select of a computed date has none.
+        bool HoldsStoredDates(MongoArrayExpression array)
+            => array.Operation switch
+            {
+                MongoArrayOperation.Path or MongoArrayOperation.ItemMember => true,
+                MongoArrayOperation.Values or MongoArrayOperation.Split => false,
+                MongoArrayOperation.Map => array is { Source: { } source, Argument: { } argument }
+                                           && HoldsStoredDates(source)
+                                           && !ReferencesKindSensitiveProperty(argument)
+                                           && IsFromStoredDates(argument, select, Level.Document),
+                _ => array.Source is { } source && HoldsStoredDates(source) && (array.Second is null || HoldsStoredDates(array.Second))
+            };
+
+        bool IsNullKey(MongoElementRefExpression reference)
+            => GroupingAt(select, level).Grouping?.Key.Any(
+                key => key.ThrowsOnNull && reference.Path == (key.Name is null ? GroupIdPath : GroupIdPath + "." + key.Name)) == true;
+    }
 
     // Whether `value` passes a kind-sensitive property's value through unchanged (Find), or is a DateTime derived from one.
     private static bool CarriesKindSensitiveDate(MongoExpression value, MongoSelectDefinition select, Level level)
@@ -631,11 +681,15 @@ internal static class NativeDateTimeKindReadBack
         return false;
     }
 
-    // Also by the path of a member of an object that is projected (`Key.Date`).
+    // Also by the path of a member of an object that is projected (`Key.Date`), but not if it can be a captured date, whose kind would be lost,
+    // or a null that .NET throws for.
     private static bool TryFindProjection(MongoSelectDefinition select, string alias, out MongoProjection projection)
     {
         projection = MongoProjectedAliasScope.ProjectionOf(select, alias);
-        return projection.Expression is not null;
+        return projection.Expression is not null
+               && (projection.Alias == alias && select.Projection.Any(p => p.Alias == alias)
+                   || projection.Expression is not MongoElementRefExpression { ThrowsOnNull: true }
+                   && IsFromStoredDates(projection.Expression, select, ProjectionLevel(select)));
     }
 
     // A branch contributing no value: a null constant, or the $$REMOVE a filtered accumulator uses to skip an element.
