@@ -2011,6 +2011,10 @@ internal sealed partial class MongoExpressionTranslator
         if (IsMiscomparedArrayValue(leftOperand, nodeType) || IsMiscomparedArrayValue(rightOperand, nodeType))
             return null;
 
+        // `(x.Span ?? TimeSpan.Zero) > value`: the texts don't have the order of the times. A constant is what the other side is.
+        if (IsRelationalComparison(nodeType) && (IsComputedTimeSpanText(leftOperand) || IsComputedTimeSpanText(rightOperand)))
+            return null;
+
         // Put a size node on the Left (mirroring the operator): the query renderer's array-index form only
         // recognizes that orientation. Other $expr comparisons keep their order.
         if (rightOperand is MongoSizeExpression
@@ -2046,6 +2050,9 @@ internal sealed partial class MongoExpressionTranslator
             : new MongoBinaryExpression(
                 MongoBinaryOperator.AndAlso, new MongoNumericTypeBracketExpression(numericTypeBracket), comparisonResult);
     }
+
+    private static bool IsComputedTimeSpanText(MongoExpression operand)
+        => operand is not (MongoConstantExpression or MongoParameterExpression) && StoredOrdering.IsTimeSpanText(operand);
 
     // An operand of a comparison that no member-against-value arm took. EF leaves `new DateTime(2000, 1, 1)` in the tree, unevaluated;
     // beside a computed date it means what a captured value would. Not done in TranslateOperand: a Select's own value is the client's.

@@ -196,6 +196,11 @@ public class NestedObjectAfterDistinctTests(TemporaryDatabaseFixture database) :
         ["Value_named_as_owned_not_null"] = q => q.Select(d => new { A = d.Number, Address = d.Rank }).Distinct().Where(r => r.Address != null),
         ["Value_named_as_owned_order"] = q => q.Select(d => new { A = d.Number, Address = d.Rank }).Distinct().OrderByDescending(r => r.Address).Take(1),
         ["Cond_number_distinct"] = q => q.GroupBy(d => d.Id).Select(g => new { K = g.Count() > 1 ? g.Key : 0 }).Distinct(),
+        ["Grouped_group"] = q => q.GroupBy(d => new { d.Name, d.Rank, d.Converted, d.Day }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), g.Key.Day, Q = new { Deep = g.Key.Name } } }).Distinct().GroupBy(r => r.P.Name).Select(g => new { g.Key, X = g.Count() }),
+        ["Grouped_group_rank"] = q => q.GroupBy(d => new { d.Name, d.Rank, d.Converted, d.Day }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), g.Key.Day, Q = new { Deep = g.Key.Name } } }).Distinct().GroupBy(r => r.P.Rank).Select(g => new { g.Key, X = g.Count() }),
+        ["Grouped_group_two"] = q => q.GroupBy(d => new { d.Name, d.Rank, d.Converted, d.Day }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), g.Key.Day, Q = new { Deep = g.Key.Name } } }).Distinct().GroupBy(r => new { r.P.Name, r.P.Rank }).Select(g => new { g.Key.Name, g.Key.Rank, X = g.Count() }),
+        ["Grouped_group_max"] = q => q.GroupBy(d => new { d.Name, d.Rank, d.Converted, d.Day }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), g.Key.Day, Q = new { Deep = g.Key.Name } } }).Distinct().GroupBy(r => r.P.Name).Select(g => new { g.Key, X = g.Max(r => r.P.Rank) }),
+        ["Grouped_concat"] = q => q.GroupBy(d => d.Name).Select(g => new { P = new { V = g.Key } }).Distinct().Concat(q.Select(d => new { P = new { V = d.Name } })),
         // A member with the name that the provider gives to a row that is a single value.
         ["Alias_key_where"] = q => q.GroupBy(d => new { n = d.Id, _v = new { n = d.Number } }).Select(g => g.Key).Where(k => k._v.n == 1),
         ["Alias_key_where_both"] = q => q.GroupBy(d => new { n = d.Id, _v = new { n = d.Number } }).Select(g => g.Key).Where(k => k.n == 2 && k._v.n == 1),
@@ -214,6 +219,10 @@ public class NestedObjectAfterDistinctTests(TemporaryDatabaseFixture database) :
         ["Alias_only_key_where"] = q => q.GroupBy(d => new { _v = d.Number }).Select(g => g.Key).Where(k => k._v == 1),
         ["Alias_only_key_max"] = q => new object?[] { q.GroupBy(d => new { _v = d.Number }).Select(g => g.Key).Max(k => k._v) },
         ["Alias_twice_where"] = q => q.GroupBy(d => new { n = d.Id, _v = new { n = d.Number, _v = new { n = d.Number + 5 } } }).Select(g => g.Key).Where(k => k._v._v.n == 6),
+        ["Alias_id_key_distinct_where"] = q => q.GroupBy(d => new { d.Id, _v = new { Id = d.Number } }).Select(g => g.Key).Distinct().Where(k => k._v.Id == 1),
+        ["Alias_id_key_distinct_max"] = q => new object?[] { q.GroupBy(d => new { d.Id, _v = new { Id = d.Number } }).Select(g => g.Key).Distinct().Max(k => k._v.Id) },
+        ["Alias_id_key_distinct_order"] = q => q.GroupBy(d => new { d.Id, _v = new { Id = d.Number } }).Select(g => g.Key).Distinct().OrderBy(k => k._v.Id).ThenByDescending(k => k.Id).Take(1),
+        ["Alias_id_flat_key_distinct_where"] = q => q.GroupBy(d => new { d.Id, _v = d.Number }).Select(g => g.Key).Distinct().Where(k => k._v == 1),
         ["Alias_distinct_where"] = q => q.Select(d => new { n = d.Id, _v = new { n = d.Number } }).Distinct().Where(r => r._v.n == 1),
         ["Alias_wrapped_key_where"] = q => q.GroupBy(d => new { n = d.Id, m = d.Number }).Select(g => new { _v = g.Key }).Where(r => r._v.m == 1),
         ["Alias_wrapped_key_order"] = q => q.GroupBy(d => new { n = d.Id, m = d.Number }).Select(g => new { _v = g.Key }).OrderBy(r => r._v.m).ThenByDescending(r => r._v.n).Take(1),
@@ -240,7 +249,7 @@ public class NestedObjectAfterDistinctTests(TemporaryDatabaseFixture database) :
         ["Length_distinct_where"] = q => q.Select(d => d.Length).Distinct().Where(x => x.Length == 1)
     };
 
-    // A Distinct over an object that the shaper makes (#474), and a third step after a GroupBy (#280, #469).
+    // A Distinct over an object that the shaper makes (#474).
     private static readonly Dictionary<string, Func<IQueryable<Row>, IEnumerable<object?>>> Refusals = new()
     {
         // An object that the query makes compared with null, and a constant in one before a Concat: only the driver answers these (#280).
@@ -259,19 +268,9 @@ public class NestedObjectAfterDistinctTests(TemporaryDatabaseFixture database) :
         ["Constant_where_concat"] = q => q.Select(d => new { Address = new { City = "a", N = d.Number + 1 } }).Concat(q.Select(d => new { Address = new { City = "a", N = d.Number + 1 } })).Where(r => r.Address.City == "a"),
         // .NET throws: an anonymous object can't be compared.
         ["Order_by_object"] = q => q.Select(d => new { P = new { d.Name, d.Number } }).Distinct().OrderBy(r => r.P),
-        // Because of the converted member of the key, and with the driver too.
-        ["Grouped_group"] = q => q.GroupBy(d => new { d.Name, d.Rank, d.Converted, d.Day }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), g.Key.Day, Q = new { Deep = g.Key.Name } } }).Distinct().GroupBy(r => r.P.Name).Select(g => new { g.Key, X = g.Count() }),
-        ["Grouped_group_rank"] = q => q.GroupBy(d => new { d.Name, d.Rank, d.Converted, d.Day }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), g.Key.Day, Q = new { Deep = g.Key.Name } } }).Distinct().GroupBy(r => r.P.Rank).Select(g => new { g.Key, X = g.Count() }),
-        ["Grouped_group_two"] = q => q.GroupBy(d => new { d.Name, d.Rank, d.Converted, d.Day }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), g.Key.Day, Q = new { Deep = g.Key.Name } } }).Distinct().GroupBy(r => new { r.P.Name, r.P.Rank }).Select(g => new { g.Key.Name, g.Key.Rank, X = g.Count() }),
-        ["Grouped_group_max"] = q => q.GroupBy(d => new { d.Name, d.Rank, d.Converted, d.Day }).Select(g => new { P = new { g.Key.Name, g.Key.Rank, g.Key.Converted, N = g.Count(), g.Key.Day, Q = new { Deep = g.Key.Name } } }).Distinct().GroupBy(r => r.P.Name).Select(g => new { g.Key, X = g.Max(r => r.P.Rank) }),
-        ["Grouped_concat"] = q => q.GroupBy(d => d.Name).Select(g => new { P = new { V = g.Key } }).Distinct().Concat(q.Select(d => new { P = new { V = d.Name } })),
         ["Cond_key_distinct"] = q => q.GroupBy(d => new { d.Id, d.Name }).Select(g => new { K = g.Count() > 1 ? g.Key : null }).Distinct(),
         ["Cond_obj_distinct"] = q => q.GroupBy(d => d.Id).Select(g => new { K = g.Count() > 1 ? new { Id = g.Key } : null }).Distinct(),
-        // After such a Distinct a member of the key is refused whatever its name is. The rows of the set operations are not made alike.
-        ["Alias_id_key_distinct_where"] = q => q.GroupBy(d => new { d.Id, _v = new { Id = d.Number } }).Select(g => g.Key).Distinct().Where(k => k._v.Id == 1),
-        ["Alias_id_key_distinct_max"] = q => new object?[] { q.GroupBy(d => new { d.Id, _v = new { Id = d.Number } }).Select(g => g.Key).Distinct().Max(k => k._v.Id) },
-        ["Alias_id_key_distinct_order"] = q => q.GroupBy(d => new { d.Id, _v = new { Id = d.Number } }).Select(g => g.Key).Distinct().OrderBy(k => k._v.Id).ThenByDescending(k => k.Id).Take(1),
-        ["Alias_id_flat_key_distinct_where"] = q => q.GroupBy(d => new { d.Id, _v = d.Number }).Select(g => g.Key).Distinct().Where(k => k._v == 1),
+        // The rows of the set operations are not made alike.
         ["Alias_mixed_union_count"] = q => new object?[] { q.GroupBy(d => new { _v = d.Number }).Select(g => g.Key).Union(q.GroupBy(d => d.Number).Select(g => new { _v = g.Key })).Count() },
         ["Alias_mixed_union_rows"] = q => q.GroupBy(d => new { _v = d.Number }).Select(g => g.Key).Union(q.GroupBy(d => d.Number).Select(g => new { _v = g.Key })),
         ["Alias_mixed_concat_swapped"] = q => q.GroupBy(d => d.Number).Select(g => new { _v = g.Key }).Concat(q.GroupBy(d => new { _v = d.Number }).Select(g => g.Key)).Where(r => r._v == 1),
