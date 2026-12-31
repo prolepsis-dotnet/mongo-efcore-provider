@@ -70,6 +70,10 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
     public bool IsSetOperation
         => Operands.Count > 1;
 
+    /// <summary>Whether the rows come from a set operation, also if they were grouped after it.</summary>
+    public bool ReadsSetOperation
+        => IsSetOperation || Operands.Any(operand => operand.PriorRows.Count > 1);
+
     /// <summary>
     /// Whether an aggregate without a selector can reduce the bare value under <paramref name="alias"/>: every operand stores it in its default form
     /// (or computes a <c>TimeOfDay</c>, when <paramref name="reducesTimeOfDay"/>), and none has a null that a non-nullable result would have to throw

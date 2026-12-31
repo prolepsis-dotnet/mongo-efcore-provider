@@ -73,6 +73,12 @@ public class ComputedDaysAfterSetOperationTests(TemporaryDatabaseFixture databas
         Check(v => new[] { Days(v).Count(d => d >= Day), Days(v).Count(d => d < Day) });
         Check(v => new[] { Days(v).Any(d => d == Day), Days(v).All(d => d >= Day) });
         Check(v => Moved(v).Where(d => d > Day.AddDays(2)));
+        Check(v => new[] { Days(v).Contains(Day), Days(v).Contains(Day.AddDays(300)) });
+        Check(v => Days(v).Distinct().Where(d => d >= Day));
+        Check(v => v.Select(x => x.When.Date).Distinct().Union(v.Select(x => x.Other.Date).Distinct()).Where(d => d >= Day));
+        Check(v => v.Select(x => x.When.Date).Intersect(v.Select(x => x.Other.Date)).Where(d => d >= Day));
+        Check(v => v.Select(x => x.When.Date).Except(v.Select(x => x.Other.Date)).Where(d => d >= Day));
+        Check(v => Days(v).Union(v.Select(x => x.When.AddDays(3).Date)).Where(d => d > Day));
         Check(v => v.Select(x => x.When.Date).Concat(v.Select(x => x.Other)).Where(d => d >= Day));
 
         // Compared as an instant, as with a stored date: .NET compares what the two show.
@@ -98,6 +104,7 @@ public class ComputedDaysAfterSetOperationTests(TemporaryDatabaseFixture databas
     {
         Check(v => v.Select(x => new { D = x.When.Date }).Union(v.Select(x => new { D = x.Other.Date })).Where(x => x.D >= Day));
         CheckOrdered(v => v.Select(x => new { D = x.When.Date }).Union(v.Select(x => new { D = x.Other.Date })).OrderBy(x => x.D));
+        Check(v => new[] { v.Select(x => new { D = x.When.Date }).Union(v.Select(x => new { D = x.Other.Date })).Max(x => x.D) });
         CheckOrdered(v => v.Select(x => new { D = x.When.Date }).Union(v.Select(x => new { D = x.Other.Date })).OrderByDescending(x => x.D).Take(2));
         Check(v => v.Select(x => new { I = new { D = x.When.Date } }).Concat(v.Select(x => new { I = new { D = x.Other.AddDays(1) } })).Where(x => x.I.D > Day));
         Check(v => v.Select(x => new { A = x.When.Date, B = x.Other }).Concat(v.Select(x => new { A = x.Other.Date, B = x.When })).Where(x => x.A < x.B));
@@ -133,6 +140,11 @@ public class ComputedDaysAfterSetOperationTests(TemporaryDatabaseFixture databas
     {
         CheckRefused(v => Days(v).Where(d => ("on " + d).Contains("2024")));
         CheckRefused(v => Days(v).OrderBy(d => "on " + d.AddDays(1)));
+        CheckRefused(v => Days(v).GroupBy(d => d).Select(g => "on " + g.Key));
+        CheckRefused(v => Days(v).GroupBy(d => d.Year).Select(g => "on " + g.Max()));
+        CheckRefused(v => Days(v).GroupBy(d => d).Where(g => ("on " + g.Key).Contains("2024")).Select(g => g.Count()));
+        CheckRefused(v => Days(v).GroupBy(d => d).Select(g => new { g.Key, N = g.Count() }).Where(x => ("on " + x.Key).Contains("2024")));
+        Check(v => Days(v).GroupBy(d => d.Year).Select(g => "in " + g.Key));
         Check(v => Days(v).Where(d => d >= Day).Select(d => "on " + d));
     }
 
@@ -151,6 +163,8 @@ public class ComputedDaysAfterSetOperationTests(TemporaryDatabaseFixture databas
         CheckRefused(v => v.Select(x => x.When.Date).Concat(v.Select(x => DateTime.UtcNow)).Where(d => d >= Day));
         CheckRefused(v => v.Select(x => x.When.Date).Concat(v.Select(x => DateTime.Today)).OrderBy(d => d));
         CheckRefused(v => v.Select(x => x.When.Date).Concat(v.Select(x => x.Sent.Date)).Where(d => d >= Day));
+        CheckRefused(v => Days(v).Union(v.Select(x => x.Local.Date)).Where(d => d >= Day));
+        CheckRefused(v => v.GroupBy(x => x.HasPlace).Select(g => g.Max(x => x.HasPlace ? x.When : local)).Concat(v.Select(x => x.When.Date)).Where(d => d >= Day));
 
         // The second side has rows of its own set operation, of which only the first operand would be followed.
         CheckRefused(v => v.Select(x => x.When.Date)
