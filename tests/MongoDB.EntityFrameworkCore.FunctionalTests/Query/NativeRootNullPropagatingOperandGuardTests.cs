@@ -99,7 +99,7 @@ public class NativeRootNullPropagatingOperandGuardTests(TemporaryDatabaseFixture
     }
 
     /// <summary>
-    /// Both native modes serve <paramref name="expected"/> (the guarded answer). <paramref name="baseRows"/> documents what native
+    /// The query gives <paramref name="expected"/> (the guarded answer). <paramref name="baseRows"/> documents what native
     /// answered at b4ddcf95, before the structural rule (a comment-level record made assertable: it must differ from
     /// <paramref name="expected"/> exactly by null-operand rows).
     /// </summary>

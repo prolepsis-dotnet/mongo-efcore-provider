@@ -30,8 +30,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// Numeric arithmetic computed projection leaves bound into <c>$project</c> (comparison operands are in
 /// <see cref="NativeExprComparisonTests"/>). Each shape is proven native under <see cref="MongoQueryProvider.NativeOnly"/>,
-/// checked for its values under <c>Native</c> and the expected MQL operator; unrepresentable leaves fall back and throw
-/// under <c>NativeOnly</c>. Also covers a whole-root-entity leaf mixed with computed/scalar/count siblings
+/// checked for its values and the expected MQL operator; unrepresentable leaves throw. Also covers a whole-root-entity leaf mixed with computed/scalar/count siblings
 /// (<c>NativeRoute.Projection</c>, distinct from bare <c>Select(c => c)</c>'s <c>NativeRoute.WholeEntity</c>).
 /// </summary>
 public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
@@ -482,7 +481,7 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
     }
 
     // Mixed shaper: both operands of `c.Age * c.Score` once bound to the same projection member, so Total came out
-    // as Score*Score (EF-356). Pins correct values under default Native mode.
+    // as Score*Score (EF-356).
     [Fact]
     public void Mixed_whole_entity_and_computed_leaf_returns_the_correct_computed_value()
     {

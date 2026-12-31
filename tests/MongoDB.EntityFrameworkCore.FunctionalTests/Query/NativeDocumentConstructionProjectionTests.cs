@@ -202,7 +202,7 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
 
     // A computed member inside the construction means it is not a sub-document leaf: it is flattened into the enclosing
     // projection (FlattenNestedConstructions), each member a leaf under its own name, and read back member by member.
-    // The values are checked in every mode (BookCopy.Id maps to "_id" in the driver's class map; reading per member
+    // The values are checked too (BookCopy.Id maps to "_id" in the driver's class map; reading per member
     // by alias must not depend on that).
     [Fact]
     public void Document_construction_leaf_with_computed_member_is_flattened_and_reads_correct_values()

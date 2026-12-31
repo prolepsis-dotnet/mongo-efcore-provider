@@ -29,7 +29,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// A reference <c>Include</c> beside owned navigations on the root (<c>Item.Account</c> with the auto-included
 /// <c>Shipping</c>, <c>Tags</c> and <c>Lines</c> -> <c>Meta</c>/<c>Discounts</c>): EF nests the owned auto-includes and the
 /// reference include in one selector, and the owned siblings must be transparent to the recognizer. Each shape runs in
-/// <c>NativeOnly</c> (goes native) and <c>Native</c>, against literal rows with full nested owned data.
+/// <c>NativeOnly</c>, against literal rows with full nested owned data.
 /// </summary>
 public class NativeReferenceIncludeBesideOwnedTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>

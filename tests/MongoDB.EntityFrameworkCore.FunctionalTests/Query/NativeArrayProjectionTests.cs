@@ -601,9 +601,9 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
         Assert.Equal(new[] {"h1", "h2"}, results[1].Posts.Select(p => p.Heading).OrderBy(h => h));
     }
 
-    // A tracking query with an array leaf. The leaf is admissible, so translation succeeds in every mode;
+    // A tracking query with an array leaf. The leaf is admissible, so translation succeeds;
     // EF Core's own owned-tracking guard (StructuralTypeMaterializerInjector.Inject, run from CompileShapedQuery
-    // regardless of routing) throws the same InvalidOperationException in Native and NativeOnly.
+    // regardless of routing) throws the InvalidOperationException.
     [Fact]
     public void Tracking_query_with_an_array_leaf_throws_EF_Cores_owned_tracking_guard()
     {

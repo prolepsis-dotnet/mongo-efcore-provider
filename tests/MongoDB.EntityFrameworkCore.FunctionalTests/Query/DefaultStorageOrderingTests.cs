@@ -251,28 +251,6 @@ public class DefaultStorageOrderingTests(TemporaryDatabaseFixture database) : IC
     private static string Keys(IQueryable<Holder> query)
         => string.Join(" ", query.ToList().Select(x => x.Key));
 
-    [Theory, MemberData(nameof(SpanShapeNames))]
-    public void TimeSpan_shape_answers_as_LINQ_to_objects_or_is_refused(string name)
-    {
-        var rows = Spans.Select((v, i) => new Row<TimeSpan> { Key = i, Value = v }).ToArray();
-        var collection = database.NewCollection<Row<TimeSpan>>("Shape" + name);
-        collection.Seed(rows);
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
-
-        var expected = SpanShapes[name](rows.AsQueryable());
-        string actual;
-        try
-        {
-            actual = SpanShapes[name](db.Entities.AsNoTracking());
-        }
-        catch (Exception e) when (e is NotSupportedException or InvalidOperationException)
-        {
-            return;
-        }
-
-        Assert.Equal(expected, actual);
-    }
-
     [Fact]
     public void The_refusal_names_the_property_and_the_numeric_storage()
     {

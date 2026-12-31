@@ -143,10 +143,8 @@ public class NativeEfPropertyLeafTests(TemporaryDatabaseFixture database) : ICla
 
         // "b", not "a": "a_one" leaves both nullable columns unset, so an alias miss (null) would pass unnoticed.
         // "b_two" has Note = "n2" and Score = 20 (cf. NativeNullableMemberTests.Parameterized_where_leg).
-        var prefix = "b"; // captured local — the mandatory late-decline leg for this test family.
+        var prefix = "b"; // captured local
 
-        // Native mode: a parameterized StartsWith has no native regex rendering, so the native factory declines late
-        // and the query runs on driver-LINQ. NativeOnly would throw at the gate instead.
         using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
 
         var results = db.Entities.AsNoTracking()

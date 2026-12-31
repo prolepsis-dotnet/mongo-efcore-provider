@@ -32,7 +32,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <c>MongoProjectionBindingExpressionVisitor.Visit</c> and <c>MongoProjectionBindingRemovingExpressionVisitor</c>.
 /// </summary>
 /// <remarks>
-/// Every shape runs under <c>Native</c> and <c>NativeOnly</c>. The native leaf erases the
+/// The native leaf erases the
 /// <see cref="System.Linq.Enumerable"/> call from the shaper, which is what
 /// <c>ProjectionAnalyzer.UntranslatableProjectionFinder</c> looks for to keep this shape away from the driver's
 /// LINQ push-down. If the leaf forgets to announce itself

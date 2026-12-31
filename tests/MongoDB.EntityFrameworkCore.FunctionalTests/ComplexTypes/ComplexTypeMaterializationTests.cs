@@ -443,22 +443,22 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
             _ => new[] { q.Select(c => c.Address).Distinct().Count().ToString() }
         }));
         ExpectedOtherOperatorOutcomes.TryGetValue(shape, out var expected);
-        Assert.True(expected != null && expected.All(e => outcome.Contains(e)), $"{shape}: {outcome}");
+        Assert.True(expected != null && outcome.Contains(expected), $"{shape}: {outcome}");
     }
 
-    // Per-shape fragments each mode's outcome must contain, measured: EF folds All/Max(selector) over the
+    // What the outcome of each shape must contain, measured: EF folds All/Max(selector) over the
     // source (correct rows); Cast is folded away so Distinct is refused. GroupBy shapes: GroupBy_over_a_whole_complex_value….
-    private static readonly Dictionary<string, string[]> ExpectedOtherOperatorOutcomes = new()
+    private static readonly Dictionary<string, string> ExpectedOtherOperatorOutcomes = new()
     {
         ["contains"] = WholeValueOperatorRefusal("Contains"),
         ["cast_distinct"] = WholeValueOperatorRefusal("Distinct"),
         ["distinct_count"] = WholeValueOperatorRefusal("Distinct"),
-        ["all"] = ["NativeOnly: rows [True]", "Native: rows [True]"],
-        ["max_selector"] = ["NativeOnly: rows [5]", "Native: rows [5]"],
+        ["all"] = "rows [True]",
+        ["max_selector"] = "rows [5]",
     };
 
-    private static string[] WholeValueOperatorRefusal(string op)
-        => [.. new[] { "NativeOnly", "Native" }.Select(m => $"{m}: NotSupportedException: A projected whole complex value cannot be the operand of '{op}'")];
+    private static string WholeValueOperatorRefusal(string op)
+        => $"NotSupportedException: A projected whole complex value cannot be the operand of '{op}'";
 
     [Theory]
     [MemberData(nameof(ValueReadingOperatorShapes))]

@@ -394,7 +394,7 @@ public class NativeCorrelatedReducerProjectionTests(TemporaryDatabaseFixture dat
     }
 
     /// <summary>
-    /// The stored value is read in every query provider and tracking behavior of the query: tracked, <c>AsNoTracking</c> and
+    /// The stored value is read in every tracking behavior of the query: tracked, <c>AsNoTracking</c> and
     /// <c>AsNoTrackingWithIdentityResolution</c>, with an unsaved change to the same row held by a tracked context.
     /// </summary>
     [Theory]

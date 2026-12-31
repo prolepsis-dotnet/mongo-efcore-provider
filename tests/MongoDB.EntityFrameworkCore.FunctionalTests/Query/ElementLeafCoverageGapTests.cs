@@ -179,7 +179,7 @@ public class ElementLeafCoverageGapTests(TemporaryDatabaseFixture database) : IC
     }
 
     /// <summary>
-    /// <c>Admitted_terminals_as_operands</c> runs only in NativeOnly; <c>Native</c> must read the same values.
+    /// The terminals of <c>Admitted_terminals_as_operands</c>, read by one query.
     /// </summary>
     [Fact]
     public void Admitted_terminals_as_operands_read_the_same_values_in_the_other_modes()

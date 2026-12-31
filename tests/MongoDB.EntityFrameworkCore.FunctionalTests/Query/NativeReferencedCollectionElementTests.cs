@@ -34,7 +34,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// Hand-computed over raw seeds, including a customer with no orders (the empty group: <c>FirstOrDefault</c> is null,
 /// <c>ToList</c> is empty) and orders whose customer is dangling or null (never in any group).
 /// <para>
-/// Each mode must answer exactly. A shape that cannot be answered must fail loudly, never come back empty.
+/// Each query must be answered exactly. A shape that cannot be answered must fail loudly, never come back empty.
 /// </para>
 /// </summary>
 public class NativeReferencedCollectionElementTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>

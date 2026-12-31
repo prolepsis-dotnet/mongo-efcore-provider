@@ -947,8 +947,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
 
     // A MongoConvertExpression has no document element, so TryDeriveDocumentPathAlias can't alias it;
     // TryDeriveSyntheticAlias gives computed leaves that render as an operator document the reserved `_v` alias
-    // (Synthetic tier). Legs are collected and asserted together so a regression reports every mode, including the
-
+    // (Synthetic tier).
     [Fact]
     public void Bare_cast_projection_leaf_goes_native_and_returns_correct_values()
     {

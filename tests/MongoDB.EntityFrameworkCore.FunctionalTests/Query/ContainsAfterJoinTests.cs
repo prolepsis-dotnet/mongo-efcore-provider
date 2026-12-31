@@ -318,7 +318,7 @@ public class ContainsAfterJoinTests(ContainsAfterJoinTests.Fixture fixture) : IC
             .. Values("first of a list, or null", s => s.Customers.Select(c => c.Orders.OrderBy(o => o.Id).Select(o => (DateTimeOffset?)o.Sent).FirstOrDefault()), Elsewhere, null, Missing)
         ]);
 
-    // Refused by the default mode too: the fallback would compare the stored documents, and miss the same instant with another offset.
+    // Refused, also by the default mode: the fallback would compare the stored documents, and miss the same instant with another offset.
     [Fact]
     public void Refuses_a_date_with_an_offset_of_a_collection_that_is_not_translated()
         => CheckRefused(

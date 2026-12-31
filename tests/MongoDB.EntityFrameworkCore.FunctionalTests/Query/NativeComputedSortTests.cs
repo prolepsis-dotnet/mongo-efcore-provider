@@ -368,7 +368,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
         var collection = Seed(nameof(Parameterized_where_leg));
 
         // A captured local in StartsWith is natively representable (placeholder sentinel resolved at Build
-        // time), so this goes fully native under default Native mode.
+        // time), so this goes fully native.
         var prefix = "p";
         using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
 

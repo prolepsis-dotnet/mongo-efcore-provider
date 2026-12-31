@@ -42,7 +42,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 public class Ef372DeepReferenceIncludeTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
 {
-    // Three-hop ThenInclude, both query providers.
+    // Three-hop ThenInclude.
 
     [Fact]
     public void Three_hop_reference_ThenInclude_returns_every_row()
