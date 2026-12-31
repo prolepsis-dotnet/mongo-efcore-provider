@@ -33,6 +33,7 @@ public class GroupSelectMergeTests(TemporaryDatabaseFixture database) : IClassFi
         public int Number { get; set; }
         public int? Maybe { get; set; }
         public DateTime When { get; set; }
+        public byte[] Bytes { get; set; } = [];
     }
 
     // Groups: n0 (4, 8), n1 (1, 5), n2 (2, 6), n3 (3, 7). Those with an even number have no value for Maybe.
@@ -64,7 +65,7 @@ public class GroupSelectMergeTests(TemporaryDatabaseFixture database) : IClassFi
         AssertSame(q => q.GroupBy(x => x.Name).Select(g => new { F = g.Max(x => x.Number) }).Select(r => new { A = r.F, B = r.F }).Distinct());
         AssertSame(q => q.GroupBy(x => x.Name).Select(g => new { F = g.Key }).Select(r => r.F.Length).Distinct());
         AssertSame(q => q.GroupBy(x => x.Name).Select(g => new { F = g.Max(x => x.Maybe) }).Select(r => r.F ?? 7).Distinct());
-        AssertSame(q => q.GroupBy(x => x.Name).Select(g => new { A = new { F = g.Max(x => x.Number) } }).Select(r => r.A.F).Distinct());
+        AssertSame(q => q.GroupBy(x => x.Name).Select(g => new { F = g.Max(x => x.Number) }).Select(r => new { A = new { r.F } }).Distinct());
     }
 
     [Fact]
@@ -91,16 +92,32 @@ public class GroupSelectMergeTests(TemporaryDatabaseFixture database) : IClassFi
             => q.GroupBy(x => x.Name).Select(g => new { F = g.Max(x => x.Number), N = g.Count() }).Select(r => r.F);
     }
 
-    // .NET compares the lists by reference.
+    // .NET compares lists and other objects by reference, and boxed values by their type too.
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.Native)]
-    public void Distinct_over_a_list_of_the_rows_is_refused(MongoQueryProvider provider)
+    public void What_a_query_would_compare_differently_is_refused(MongoQueryProvider provider)
     {
-        using var db = CreateContext(provider);
+        AssertRefused(q => q.GroupBy(x => x.Name).Select(g => new { F = g.Select(x => x.Number).ToList() }).Select(r => r.F).Distinct());
+        AssertRefused(q => q.GroupBy(x => x.Name).Select(g => new { F = (object)g.Select(x => x.Number).ToList() }).Select(r => r.F).Distinct());
+        AssertRefused(q => q.GroupBy(x => x.Name).Select(g => new { F = g.Count() }).Select(r => new Row { Count = r.F }).Distinct());
+        AssertRefused(q => q.GroupBy(x => x.Name).Select(g => new { F = g.Count() }).Select(r => new { A = new Row { Count = r.F } }).Distinct());
+        AssertRefused(q => q.GroupBy(x => x.Number).Select(g => new { F = g.Key == 1 ? (object)1 : 1.0 }).Select(r => r.F).Distinct());
+        // The driver answers this one, by the contents of the arrays.
+        if (provider == MongoQueryProvider.NativeOnly)
+            AssertRefused(q => q.GroupBy(x => x.Name).Select(g => new { F = g.OrderBy(x => x.Id).First() }).Select(r => r.F.Bytes).Union(q.Select(x => x.Bytes)));
 
-        Assert.ThrowsAny<InvalidOperationException>(
-            () => db.Entities.GroupBy(x => x.Name).Select(g => new { F = g.Select(x => x.Number).ToList() }).Select(r => r.F).Distinct().ToList());
+        void AssertRefused<T>(Func<IQueryable<Item>, IQueryable<T>> query)
+        {
+            using var db = CreateContext(provider);
+
+            Assert.ThrowsAny<InvalidOperationException>(() => query(db.Entities).ToList());
+        }
+    }
+
+    public class Row
+    {
+        public int Count { get; set; }
     }
 
     private void AssertSame<T>(Func<IQueryable<Item>, IQueryable<T>> query)

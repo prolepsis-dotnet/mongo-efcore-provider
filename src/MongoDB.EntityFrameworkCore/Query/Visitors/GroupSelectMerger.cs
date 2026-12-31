@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
@@ -30,8 +31,10 @@ namespace MongoDB.EntityFrameworkCore.Query.Visitors;
 /// The two mean the same, and only the second form is translated (#600).
 /// </summary>
 /// <remarks>
-/// Only for rows of an anonymous type, whose members are what they were given, and only if nothing but single values of the row is read. A last <c>Select</c>
-/// stays as it is: it is evaluated over the rows. Runs before navigation expansion, which merges other <c>Select</c>s but not the one over the groups.
+/// Only for rows of an anonymous type, whose members are what they were given, of which nothing but single values is read, and only to give values or anonymous
+/// objects made of them. .NET compares lists and other objects by reference, and a boxed value by its type too, where a query would compare what is stored.
+/// A last <c>Select</c> stays as it is: it is evaluated over the rows. Runs before navigation expansion, which merges other <c>Select</c>s but not the one
+/// over the groups.
 /// </remarks>
 internal sealed class GroupSelectMerger : ExpressionVisitor
 {
@@ -72,8 +75,9 @@ internal sealed class GroupSelectMerger : ExpressionVisitor
         if (!TryGetSelect(inner, out var groups, out var first)
             || first.Parameters[0].Type is not { IsGenericType: true } groupType
             || groupType.GetGenericTypeDefinition() != typeof(IGrouping<,>)
-            || first.Body is not NewExpression { Members: not null } row
-            || !row.Type.IsDefined(typeof(CompilerGeneratedAttribute), inherit: false)
+            || first.Body is not NewExpression row
+            || !IsAnonymousObject(row)
+            || !IsMadeOfValues(second.Body)
             // It may be read more than once.
             || NonDeterministicCalls.ContainsNonDeterministicCall(row)
             || !RowReadFinder.ReadsOnlyValues(second))
@@ -86,6 +90,18 @@ internal sealed class GroupSelectMerger : ExpressionVisitor
             QueryableMethods.Select.MakeGenericMethod(groupType, second.ReturnType),
             groups, Expression.Quote(Expression.Lambda(body, first.Parameters)));
     }
+
+    private static bool IsAnonymousObject(NewExpression construction)
+        => construction.Members is not null && construction.Type.IsDefined(typeof(CompilerGeneratedAttribute), inherit: false);
+
+    private static bool IsMadeOfValues(Expression result)
+        => result is NewExpression construction && IsAnonymousObject(construction)
+            ? construction.Arguments.All(IsMadeOfValues)
+            : IsSingleValue(result.Type);
+
+    private static bool IsSingleValue(Type type)
+        => type == typeof(string)
+           || type.IsValueType && !typeof(IEnumerable).IsAssignableFrom(type) && !typeof(ITuple).IsAssignableFrom(type);
 
     private static bool TryGetSelect(Expression expression, out Expression source, out LambdaExpression selector)
     {
@@ -120,8 +136,7 @@ internal sealed class GroupSelectMerger : ExpressionVisitor
                 return base.VisitMember(node);
             }
 
-            // .NET compares lists by reference, which no query can do. The driver would compare what is in them.
-            _readsOther |= node.Type != typeof(string) && typeof(IEnumerable).IsAssignableFrom(node.Type);
+            _readsOther |= !IsSingleValue(node.Type);
             return node;
         }
 
