@@ -67,8 +67,8 @@ internal sealed class PlaceholderTable
         BitTestExpectation? BitTest = null,
         bool NullMatchesNull = false)
     {
-        /// <summary>See <see cref="MongoParameterExpression.IsKeyOfConstructedEntity"/>.</summary>
-        public bool IsKeyOfConstructedEntity { get; init; }
+        /// <summary>See <see cref="MongoParameterExpression.IsEntityKey"/>.</summary>
+        public bool IsEntityKey { get; init; }
 
         /// <summary>Set if the sentinel stands for the operators that compare an array with the value, and not for the value.</summary>
         public MongoBinaryOperator? ArrayEquality { get; init; }
@@ -110,18 +110,19 @@ internal sealed class PlaceholderTable
     /// Appends a value placeholder and returns its sentinel. <paramref name="serializer"/> is <see langword="null"/> for
     /// property-less primitives (Skip/Take counts), serialized via <c>BsonValue.Create</c>.
     /// </summary>
-    public BsonValue CreatePlaceholder(string parameterName, IBsonSerializer? serializer, bool isKeyOfConstructedEntity = false)
+    public BsonValue CreatePlaceholder(string parameterName, IBsonSerializer? serializer, bool isEntityKey = false)
     {
-        return Add(new Entry(parameterName, serializer, false, null, null, null, null) { IsKeyOfConstructedEntity = isKeyOfConstructedEntity });
+        return Add(new Entry(parameterName, serializer, false, null, null, null, null) { IsEntityKey = isEntityKey });
     }
 
     /// <summary>
     /// Appends a placeholder for a whole-entity parameter (the <c>local</c> in <c>c == local</c>); at Build time the key is read
     /// from it via <paramref name="entityMemberProperty"/>'s getter before serializing.
     /// </summary>
-    public BsonValue CreateEntityMemberPlaceholder(string parameterName, IProperty entityMemberProperty, IBsonSerializer serializer)
+    public BsonValue CreateEntityMemberPlaceholder(
+        string parameterName, IProperty entityMemberProperty, IBsonSerializer serializer, bool isEntityKey)
     {
-        return Add(new Entry(parameterName, serializer, false, null, entityMemberProperty, null, null));
+        return Add(new Entry(parameterName, serializer, false, null, entityMemberProperty, null, null) { IsEntityKey = isEntityKey });
     }
 
     /// <summary>Appends a placeholder for a parameterized collection (<c>$in</c>/<c>$nin</c> values); <paramref name="elementSerializer"/> serializes each element.</summary>

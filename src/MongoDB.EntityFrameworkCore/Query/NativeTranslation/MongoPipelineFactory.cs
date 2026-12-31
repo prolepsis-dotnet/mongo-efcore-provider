@@ -1246,7 +1246,7 @@ internal sealed class MongoPipelineFactory
         }
 
         // An entity without a key is equal to no document, also to a missing one, whose key reads as null: no document has this key.
-        if (rawValue is null && (entityMemberProperty is not null || _placeholders.Entries[index].IsKeyOfConstructedEntity))
+        if (rawValue is null && _placeholders.Entries[index].IsEntityKey)
             return BsonMinKey.Value;
 
         // `args[0]` into a compiled query's array parameter (NativeQueryParameter.TryGetParameterArrayElementIndex)

@@ -146,7 +146,12 @@ internal sealed partial class MongoExpressionTranslator
     private static bool TryExtractEntityKeyValue(Expression entityValue, IProperty key, [NotNullWhen(true)] out MongoExpression? result)
     {
         if (TryExtractEntityMemberValue(entityValue, key, out result))
+        {
+            if (result is MongoParameterExpression parameter)
+                result = new MongoParameterExpression(parameter.Name, key, parameter.ExtractFromEntityValue) { IsEntityKey = true };
+
             return true;
+        }
 
         var construction = entityValue is MemberInitExpression memberInit
                            && !memberInit.Bindings.Any(b => MemberMatchesProperty(b.Member, key))
@@ -198,7 +203,7 @@ internal sealed partial class MongoExpressionTranslator
         {
             ConstantExpression constant => new MongoConstantExpression(constant.Value, property),
             var node when NativeQueryParameter.TryGetQueryParameterName(node, out var parameterName)
-                => new MongoParameterExpression(parameterName, property) { IsKeyOfConstructedEntity = true },
+                => new MongoParameterExpression(parameterName, property),
             _ => null
         };
 

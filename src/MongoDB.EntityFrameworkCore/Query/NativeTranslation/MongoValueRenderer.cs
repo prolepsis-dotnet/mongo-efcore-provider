@@ -68,8 +68,8 @@ internal static class MongoValueRenderer
                     return placeholders.CreatePlaceholder(parameter.Name, serializer: null);
                 var info = BsonSerializerFactory.GetPropertySerializationInfo(parameter.ForSerialization);
                 return parameter.ExtractFromEntityValue
-                    ? placeholders.CreateEntityMemberPlaceholder(parameter.Name, parameter.ForSerialization, info.Serializer)
-                    : placeholders.CreatePlaceholder(parameter.Name, info.Serializer, parameter.IsKeyOfConstructedEntity);
+                    ? placeholders.CreateEntityMemberPlaceholder(parameter.Name, parameter.ForSerialization, info.Serializer, parameter.IsEntityKey)
+                    : placeholders.CreatePlaceholder(parameter.Name, info.Serializer, parameter.IsEntityKey);
 
             default:
                 throw new NativeTranslationNotSupportedException(

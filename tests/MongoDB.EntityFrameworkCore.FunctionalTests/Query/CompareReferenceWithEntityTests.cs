@@ -268,6 +268,11 @@ public class CompareReferenceWithEntityTests(CompareReferenceWithEntityTests.Fix
         Assert.Equal("7", Run(v => (v.Pet!.Friend as Puppy) is Dog, mode));
         Assert.Equal("7", Run(v => (v.Pet!.Friend as Dog) is Puppy, mode));
         Assert.Equal("2,7", Run(v => (v.Pet!.Friend as Dog) != null, mode));
+
+        // Another reference beside the one that is cast. The pets that must be there are cats in visits 2 and 4.
+        using var db = fixture.CreateContext(mode);
+        Assert.Equal([1, 5, 6, 7],
+            db.Visits.Distinct().Where(v => !((v.Pet as Puppy) is Pet) && !(v.Must is Cat)).Select(v => v.Id).ToList().Order());
     }
 
     // A key with a converter, compared under a negation.
@@ -284,6 +289,8 @@ public class CompareReferenceWithEntityTests(CompareReferenceWithEntityTests.Fix
         Assert.Equal([false, true, true], visits.Select(v => !((v.Owner as LoudOwner) == loud)));
         Assert.Equal([false, true, true], visits.Select(v => !(v.Owner is LoudOwner && (LoudOwner)v.Owner == loud)));
         Assert.Equal([false, true, false], visits.Select(v => !(v.Owner == loud || v.Id == 3)));
+        Assert.Equal([false, true, true], visits.Select(v => !(loud == v.Owner && (int?)v.Pet!.Id < 2)));
+        Assert.Equal([false, true, true], visits.Select(v => v.Pet != null && !((v.Owner as LoudOwner) == loud)));
     }
 
     // An entity without a key isn't a missing one. Visits 1 and 2 have a badge.
@@ -342,6 +349,35 @@ public class CompareReferenceWithEntityTests(CompareReferenceWithEntityTests.Fix
         Assert.Equal("1,2,3,4,5,6,7", Run(v => (Pet)v.Guide! != cat, mode));
         Assert.Equal("1,5", Run(v => (Pet)v.Guide! == dog, mode));
         Assert.Equal("3,6,7", Run(v => v.Guide == null, mode));
+    }
+
+    // The same after a SelectMany, where the reference is a join of its own. Visit 4 has no clinic.
+    [Theory]
+    [InlineData(MongoQueryProvider.NativeOnly)]
+    [InlineData(MongoQueryProvider.Native)]
+    public void After_a_SelectMany_a_reference_to_a_derived_type_has_no_entity_of_another_type(MongoQueryProvider mode)
+    {
+        using var db = fixture.CreateContext(mode);
+        Pet cat = Tom, dog = Rex;
+        Pet? none = null;
+        List<Pet> pets = [Tom, Rex];
+        var visits = db.Clinics.SelectMany(c => c.Visits);
+
+        Assert.Equal("", Ids(visits.Where(v => (Pet)v.Guide! == cat)));
+        Assert.Equal("1,5", Ids(visits.Where(v => (Pet)v.Guide! == dog)));
+        Assert.Equal("3,6,7", Ids(visits.Where(v => (Pet)v.Guide! == none)));
+        Assert.Equal("1,2,5", Ids(visits.Where(v => (Pet)v.Guide! != none)));
+        Assert.Equal("1,5", Ids(visits.Where(v => pets.Contains((Pet)v.Guide!))));
+        Assert.Equal("", Ids(visits.Where(v => v.Guide == NotADog)));
+        Assert.Equal("3,6,7", Ids(visits.Where(v => v.Guide == null)));
+        Assert.Equal("", Ids(visits.Where(v => (int?)v.Guide!.Id == 2)));
+        Assert.Equal(["1:1", "2:3", "3:", "5:1", "6:", "7:"],
+            visits.Select(v => new { v.Id, Guide = (int?)v.Guide!.Id }).ToList().OrderBy(r => r.Id).Select(r => r.Id + ":" + r.Guide));
+        Assert.Equal([3, 6, 7],
+            db.Clinics.SelectMany(c => c.Visits, (c, v) => new { c, v }).Where(t => (Pet)t.v.Guide! == none).Select(t => t.v.Id).ToList().Order());
+
+        static string Ids(IQueryable<Visit> query)
+            => string.Join(",", query.Select(v => v.Id).ToList().Order());
     }
 
     // Lodger 1 is loud and 2 is not.
