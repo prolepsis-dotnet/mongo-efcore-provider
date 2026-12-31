@@ -117,7 +117,12 @@ internal static partial class MongoAggregationExpressionRenderer
                 => new BsonDocument("$cond", new BsonDocument
                 {
                     { "if", RenderBoolean(conditional.Test, placeholders, elementVariable) },
-                    { "then", RenderBranch(conditional.IfTrue, placeholders, elementVariable) },
+                    {
+                        // The test of the condition itself needn't be repeated (NativeJoinScopeProjectionBinder.NullWhenUnmatched).
+                        "then", conditional is { Test: MongoElementNullCheckExpression { IsNotNull: true } check, IfTrue: MongoMathExpression math }
+                            ? RenderMath(math, placeholders, elementVariable, presentPath: check.Path)
+                            : RenderBranch(conditional.IfTrue, placeholders, elementVariable)
+                    },
                     { "else", RenderBranch(conditional.IfFalse, placeholders, elementVariable) }
                 }),
             MongoCoalesceExpression coalesce
@@ -375,7 +380,8 @@ internal static partial class MongoAggregationExpressionRenderer
         };
     }
 
-    private static BsonValue RenderMath(MongoMathExpression node, PlaceholderTable placeholders, string? elementVariable)
+    private static BsonValue RenderMath(
+        MongoMathExpression node, PlaceholderTable placeholders, string? elementVariable, string? presentPath = null)
     {
         BsonValue Arg(int i) => Render(node.Operands[i], placeholders, elementVariable);
 
@@ -393,7 +399,7 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoMathFunction.Log10 => new BsonDocument("$log10", Arg(0)),
             MongoMathFunction.Log2 => new BsonDocument("$log", new BsonArray { Arg(0), 2 }),
             MongoMathFunction.LogNewBase => new BsonDocument("$log", new BsonArray { Arg(0), Arg(1) }),
-            MongoMathFunction.Sign => RenderNullPropagatingMath(node, placeholders, elementVariable, args => new BsonDocument("$switch", new BsonDocument
+            MongoMathFunction.Sign => RenderNullPropagatingMath(node, placeholders, elementVariable, presentPath, args => new BsonDocument("$switch", new BsonDocument
             {
                 {
                     "branches", new BsonArray
@@ -406,8 +412,8 @@ internal static partial class MongoAggregationExpressionRenderer
             })),
             MongoMathFunction.Pow => new BsonDocument("$pow", new BsonArray { Arg(0), Arg(1) }),
             MongoMathFunction.Atan2 => new BsonDocument("$atan2", new BsonArray { Arg(0), Arg(1) }),
-            MongoMathFunction.Max => RenderNullPropagatingMath(node, placeholders, elementVariable, args => new BsonDocument("$max", new BsonArray(args))),
-            MongoMathFunction.Min => RenderNullPropagatingMath(node, placeholders, elementVariable, args => new BsonDocument("$min", new BsonArray(args))),
+            MongoMathFunction.Max => RenderNullPropagatingMath(node, placeholders, elementVariable, presentPath, args => new BsonDocument("$max", new BsonArray(args))),
+            MongoMathFunction.Min => RenderNullPropagatingMath(node, placeholders, elementVariable, presentPath, args => new BsonDocument("$min", new BsonArray(args))),
             MongoMathFunction.DegreesToRadians => new BsonDocument("$degreesToRadians", Arg(0)),
             MongoMathFunction.RadiansToDegrees => new BsonDocument("$radiansToDegrees", Arg(0)),
             MongoMathFunction.Acos => new BsonDocument("$acos", Arg(0)),
@@ -430,7 +436,7 @@ internal static partial class MongoAggregationExpressionRenderer
     // $max and $min skip a null, and Sign's $switch orders it below 0, where every other function answers null for it: null if an operand is, or if the reference or the owned
     // object that it belongs to isn't there (#588). A required value that only its document lacks is left to the operator, as before.
     private static BsonValue RenderNullPropagatingMath(
-        MongoMathExpression node, PlaceholderTable placeholders, string? elementVariable, Func<BsonValue[], BsonValue> render)
+        MongoMathExpression node, PlaceholderTable placeholders, string? elementVariable, string? presentPath, Func<BsonValue[], BsonValue> render)
     {
         var rendered = render([.. node.Operands.Select(o => Render(o, placeholders, elementVariable))]);
         var tests = node.Operands.SelectMany(AbsenceTests).Distinct().ToList();
@@ -467,7 +473,13 @@ internal static partial class MongoAggregationExpressionRenderer
                         : [new BsonDocument("$and", new BsonArray { IsNull(Render(coalesce.Left, placeholders, elementVariable)), AnyOf(fallback) })];
 
                 default:
-                    return FindOptionalObject(operand) is { } path
+                    var optional = FindOptionalObject(operand);
+                    if (optional is not null && optional == presentPath && operand is not MongoOuterFieldExpression)
+                    {
+                        return [];
+                    }
+
+                    return optional is { } path
                         ? [IsNull(FieldRef(path, operand is MongoOuterFieldExpression ? null : elementVariable))]
                         : MayBeNullOperand(operand) || operand.AnyNode(n => FindOptionalObject(n) is not null)
                             ? [IsNull(Render(operand, placeholders, elementVariable))]
