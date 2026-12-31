@@ -72,7 +72,91 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
         ["Key_with_converted_text"] = Group(q => q.GroupBy(o => new { o.Customer!.Code }).Select(g => g.Key), x => x.GroupBy(o => new { Code = o.Customer?.Code }).Select(g => g.Key)),
         ["Key_with_a_number"] = Group(q => q.GroupBy(o => new { R = (int?)o.Customer!.Rank }).Select(g => g.Key), x => x.GroupBy(o => new { R = o.Customer?.Rank }).Select(g => g.Key)),
         ["Row_as_the_key"] = Group(q => q.Select(o => new { L = (Level?)o.Customer!.Level }).GroupBy(r => r).Select(g => g.Key), x => x.GroupBy(o => new { L = o.Customer?.Level }).Select(g => g.Key)),
+
+        // Math.Max, Min and Sign, which the server's operators answer with a number for a null (#588)
+        ["Max"] = Select(q => q.Select(o => new { o.Id, V = (int?)Math.Max(o.Customer!.Rank, 5) }), o => new { o.Id, V = Max(o.Customer?.Rank, 5) }),
+        ["Max_of_a_constant_first"] = Select(q => q.Select(o => new { o.Id, V = (int?)Math.Max(5, o.Customer!.Rank) }), o => new { o.Id, V = Max(o.Customer?.Rank, 5) }),
+        ["Max_with_a_variable"] = Select(q => q.Select(o => new { o.Id, V = (int?)Math.Max(o.Customer!.Rank, _two) }), o => new { o.Id, V = Max(o.Customer?.Rank, 2) }),
+        ["Max_owned"] = Select(q => q.Select(o => new { o.Id, V = (int?)Math.Max(o.Home!.Number, 5) }), o => new { o.Id, V = Max(o.Home?.Number, 5) }),
+        ["Max_owned_by_the_reference"] = Select(
+            q => q.Select(o => new { o.Id, V = (int?)Math.Max(o.Customer!.Home!.Number, 9) }), o => new { o.Id, V = Max(o.Customer?.Home?.Number, 9) }),
+        ["Max_of_two_references"] = Select(
+            q => q.Select(o => new { o.Id, V = (int?)Math.Max(o.Customer!.Rank, o.Other!.Rank) }), o => new { o.Id, V = Max(o.Customer?.Rank, o.Other?.Rank) }),
+        ["Max_of_a_reference_and_the_row"] = Select(
+            q => q.Select(o => new { o.Id, V = (int?)Math.Max(o.Id, o.Customer!.Rank) }), o => new { o.Id, V = Max(o.Customer?.Rank, o.Id) }),
+        ["Max_of_a_date_part"] = Select(q => q.Select(o => new { o.Id, V = (int?)Math.Max(o.Customer!.Since.Year, 5) }), o => new { o.Id, V = Max(o.Customer?.Since.Year, 5) }),
+        ["Max_of_a_computed_value"] = Select(q => q.Select(o => new { o.Id, V = (int?)Math.Max(o.Customer!.Rank + 1, 5) }), o => new { o.Id, V = Max(o.Customer?.Rank + 1, 5) }),
+        ["Max_in_a_computed_value"] = Select(q => q.Select(o => new { o.Id, V = (int?)(Math.Max(o.Customer!.Rank, 5) + 1) }), o => new { o.Id, V = Max(o.Customer?.Rank, 5) + 1 }),
+        ["Max_or_a_default"] = Select(q => q.Select(o => new { o.Id, V = (int?)Math.Max(o.Customer!.Rank, 5) ?? -1 }), o => new { o.Id, V = Max(o.Customer?.Rank, 5) ?? -1 }),
+        ["Max_after_a_null_check"] = Select(
+            q => q.Select(o => new { o.Id, V = o.Customer == null ? 7 : Math.Max(o.Customer.Rank, 5) }), o => new { o.Id, V = Max(o.Customer?.Rank, 5) ?? 7 }),
+        ["Max_of_a_null_checked_value"] = Select(
+            q => q.Select(o => new { o.Id, V = Math.Max(o.Customer == null ? 7 : o.Customer.Rank, 5) }), o => new { o.Id, V = Math.Max(o.Customer?.Rank ?? 7, 5) }),
+        ["Max_of_a_value_or_a_default"] = Select(
+            q => q.Select(o => new { o.Id, V = Math.Max((int?)o.Home!.Number ?? 7, 5) }), o => new { o.Id, V = Math.Max(o.Home?.Number ?? 7, 5) }),
+        ["Max_of_the_key"] = Select(q => q.Select(o => new { o.Id, V = (int?)Math.Max(o.Customer!.Id, 5) }), o => new { o.Id, V = Max(o.Customer?.Id, 5) }),
+        ["Max_of_a_reference_of_a_reference"] = Select(
+            q => q.Select(o => new { o.Id, V = (int?)Math.Max(o.Customer!.Parent!.Rank, 5) }), o => new { o.Id, V = Max(o.Customer?.Parent?.Rank, 5) }),
+        ["Max_in_a_Min"] = Select(
+            q => q.Select(o => new { o.Id, V = (int?)Math.Min(Math.Max(o.Customer!.Rank, 5), 9) }), o => new { o.Id, V = Max(o.Customer?.Rank, 5) }),
+        ["Max_after_Distinct"] = Group(
+            q => q.Select(o => new { Rank = (int?)o.Customer!.Rank }).Distinct().Select(x => new { V = (int?)Math.Max(x.Rank ?? 0, 5) }), x => x.Select(o => o.Customer?.Rank).Distinct().Select(v => new { V = Max(v ?? 0, 5) })),
+        ["Order_by_Max"] = (
+            db => db.Orders.OrderBy(o => Math.Max(o.Customer!.Rank, 1)).ThenBy(o => o.Id).Select(o => new { o.Id }),
+            x => x.OrderBy(o => Max(o.Customer?.Rank, 1)).ThenBy(o => o.Id).Select(o => new { o.Id })),
+        ["Max_selected_alone"] = Select(q => q.Select(o => (object?)(int?)Math.Max(o.Customer!.Rank, 5)), o => Max(o.Customer?.Rank, 5)),
+        ["Min"] = Select(q => q.Select(o => new { o.Id, V = (int?)Math.Min(o.Customer!.Rank, 5) }), o => new { o.Id, V = o.Customer?.Rank }),
+        ["Min_owned"] = Select(q => q.Select(o => new { o.Id, V = (int?)Math.Min(o.Home!.Number, 5) }), o => new { o.Id, V = o.Home?.Number }),
+        ["Sign"] = Select(q => q.Select(o => new { o.Id, V = (int?)Math.Sign(o.Customer!.Rank) }), o => new { o.Id, V = Sign(o.Customer?.Rank) }),
+        ["Sign_of_a_decimal"] = Select(q => q.Select(o => new { o.Id, V = (int?)Math.Sign(o.Customer!.Price) }), o => new { o.Id, V = Sign(o.Customer?.Rank) }),
+        ["Sign_owned"] = Select(q => q.Select(o => new { o.Id, V = (int?)Math.Sign(o.Home!.Number) }), o => new { o.Id, V = Sign(o.Home?.Number) }),
+        ["Where_Max"] = Filter(q => q.Where(o => Math.Max(o.Customer!.Rank, 5) == 5), o => Max(o.Customer?.Rank, 5) == 5),
+        ["Where_Max_not_equal"] = Filter(q => q.Where(o => Math.Max(o.Customer!.Rank, 5) != 5), o => Max(o.Customer?.Rank, 5) != 5),
+        ["Where_Max_less"] = Filter(q => q.Where(o => Math.Max(o.Customer!.Rank, 5) < 6), o => Max(o.Customer?.Rank, 5) < 6),
+        ["Where_Max_owned"] = Filter(q => q.Where(o => Math.Max(o.Home!.Number, 5) == 5), o => Max(o.Home?.Number, 5) == 5),
+        ["Where_Max_owned_less"] = Filter(q => q.Where(o => Math.Max(o.Home!.Number, 5) < 6), o => Max(o.Home?.Number, 5) < 6),
+        ["Where_Min"] = Filter(q => q.Where(o => Math.Min(o.Customer!.Rank, 5) > 0), o => o.Customer?.Rank > 0),
+        ["Where_Sign"] = Filter(q => q.Where(o => Math.Sign(o.Customer!.Rank) == -1), _ => false),
+        ["Where_Sign_owned"] = Filter(q => q.Where(o => Math.Sign(o.Home!.Number) == -1), _ => false),
+        ["Where_Sign_less"] = Filter(q => q.Where(o => Math.Sign(o.Home!.Number) < 1), o => Sign(o.Home?.Number) < 1),
+        ["Left_join_Max"] = (
+            db => from o in db.Orders
+                  join c in db.Customers on o.CustomerId equals c.Id into customers
+                  from c in customers.DefaultIfEmpty()
+                  orderby o.Id
+                  select new { o.Id, V = (int?)Math.Max(c.Rank, 5), S = (int?)Math.Sign(c.Rank) },
+            x => x.Select(o => new { o.Id, V = Max(o.Customer?.Rank, 5), S = Sign(o.Customer?.Rank) })),
+
+        // The Value of a required value that was cast to a nullable, in a nested object that the client constructs (#592)
+        ["Nested_date_part"] = Select(
+            q => q.Select(o => (DateTime?)o.Home!.Since).Select(x => new { r = x, L = new { r = (int?)x!.Value.Year } }), o => new { r = o.Home?.Since, L = new { r = o.Home?.Since.Year } }),
+        ["Nested_date"] = Select(
+            q => q.Select(o => (DateTime?)o.Home!.Since).Select(x => new { r = x, L = new { r = (DateTime?)x!.Value.Date } }), o => new { r = o.Home?.Since, L = new { r = o.Home?.Since.Date } }),
+        ["Nested_date_part_of_a_member"] = Select(
+            q => q.Select(o => new { D = (DateTime?)o.Home!.Since }).Select(x => new { r = x.D, L = new { r = (int?)x.D!.Value.Year } }),
+            o => new { r = o.Home?.Since, L = new { r = o.Home?.Since.Year } }),
+        ["Nested_sum"] = Select(
+            q => q.Select(o => (int?)o.Home!.Number).Select(x => new { r = x, L = new { r = (int?)(x!.Value + 1) } }), o => new { r = o.Home?.Number, L = new { r = o.Home?.Number + 1 } }),
+        ["Nested_Math"] = Select(
+            q => q.Select(o => (int?)o.Home!.Number).Select(x => new { r = x, L = new { r = (int?)Math.Abs(x!.Value) } }), o => new { r = o.Home?.Number, L = new { r = o.Home?.Number } }),
+        ["Nested_Max"] = Select(
+            q => q.Select(o => (int?)o.Home!.Number).Select(x => new { r = x, L = new { r = (int?)Math.Max(x!.Value, 5) } }), o => new { r = o.Home?.Number, L = new { r = Max(o.Home?.Number, 5) } }),
+        ["Nested_value_of_a_wider_cast"] = Select(
+            q => q.Select(o => (long?)o.Home!.Number).Select(x => new { r = x, L = new { r = (long?)(x!.Value + 1) } }),
+            o => new { r = (long?)o.Home?.Number, L = new { r = (long?)o.Home?.Number + 1 } }),
+        ["Nested_value_of_a_computed_value"] = Select(
+            q => q.Select(o => (int?)(o.Home!.Number + 1)).Select(x => new { r = x, L = new { r = (int?)(x!.Value * 2) } }),
+            o => new { r = o.Home?.Number + 1, L = new { r = (o.Home?.Number + 1) * 2 } }),
+        ["Nested_condition"] = Select(
+            q => q.Select(o => (int?)o.Home!.Number).Select(x => new { r = x, L = new { r = x!.Value < 4 ? 1 : 0 } }), o => new { r = o.Home?.Number, L = new { r = o.Home?.Number < 4 ? 1 : 0 } }),
     };
+
+    private static int? Max(int? a, int? b) => a is { } x && b is { } y ? Math.Max(x, y) : null;
+
+    private static int? Sign(int? a) => a is { } x ? Math.Sign(x) : null;
+
+    private static (Func<Db, IEnumerable<object?>>, Func<List<Order>, IEnumerable<object?>>) Filter(Func<IQueryable<Order>, IQueryable<Order>> query, Func<Order, bool> expected)
+        => (db => query(db.Orders).OrderBy(o => o.Id).Select(o => o.Id).AsEnumerable().Select(i => (object?)i), x => x.Where(expected).Select(o => (object?)o.Id));
 
     public static TheoryData<string, MongoQueryProvider> Cases
     {
@@ -237,6 +321,10 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
             Throws(() => db.Orders.Select(o => new Tuple<Order, int>(o, o.Home!.Since.Year)).ToList());
             Throws(() => db.Orders.Select(o => new Tuple<Order, int>(o, o.Home!.Number + 1)).ToList());
             Throws(() => db.Orders.Select(o => new Tuple<Order, int?>(o, (int?)(o.CustomerId!.Value + 1))).ToList());
+            Throws(() => db.Orders.Select(o => new { o.Id, V = Math.Max(o.Customer!.Rank, 5) }).ToList());
+            Throws(() => db.Orders.Select(o => new { o.Id, V = Math.Max(o.Home!.Number, 5) }).ToList());
+            Throws(() => db.Orders.Select(o => new { o.Id, V = Math.Sign(o.Home!.Number) }).ToList());
+            Throws(() => db.Orders.Select(o => (int?)o.Home!.Number).Select(x => new { r = x, L = new { r = x!.Value + 1 } }).ToList());
         }
 
         static void Throws(Func<object> query)
@@ -252,6 +340,16 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
         Assert.Null(Assert.Single(db.Incomplete.Where(o => o.Home == null).GroupBy(o => new { L = (Level?)o.Level }).Select(g => g.Key).ToList()).L);
         Assert.Null(Assert.Single(db.Incomplete.Where(o => o.Home == null).GroupBy(o => new { o.Code }).Select(g => g.Key).ToList()).Code);
         Assert.Null(Assert.Single(db.Incomplete.Where(o => o.Home == null).GroupBy(o => new { o.Code }).Select(g => g.Key.Code).ToList()));
+    }
+
+    // The object is there, so the operator gets what it did before: $max skips the value that the document lacks.
+    [Theory]
+    [InlineData(MongoQueryProvider.NativeOnly)]
+    [InlineData(MongoQueryProvider.Native)]
+    public void Max_of_a_required_value_that_a_document_lacks_is_the_other_value(MongoQueryProvider mode)
+    {
+        using var db = fixture.Create(mode);
+        Assert.Equal([null, 5], db.Incomplete.OrderBy(o => o.Id).Select(o => new { V = (int?)Math.Max(o.Home!.Number, 5) }).AsEnumerable().Select(r => r.V));
     }
 
     private static (Func<Db, IEnumerable<object?>>, Func<List<Order>, IEnumerable<object?>>) Select(

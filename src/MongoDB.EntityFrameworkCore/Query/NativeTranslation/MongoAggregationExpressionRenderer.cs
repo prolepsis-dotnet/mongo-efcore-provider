@@ -393,21 +393,21 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoMathFunction.Log10 => new BsonDocument("$log10", Arg(0)),
             MongoMathFunction.Log2 => new BsonDocument("$log", new BsonArray { Arg(0), 2 }),
             MongoMathFunction.LogNewBase => new BsonDocument("$log", new BsonArray { Arg(0), Arg(1) }),
-            MongoMathFunction.Sign => new BsonDocument("$switch", new BsonDocument
+            MongoMathFunction.Sign => RenderNullPropagatingMath(node, placeholders, elementVariable, args => new BsonDocument("$switch", new BsonDocument
             {
                 {
                     "branches", new BsonArray
                     {
-                        new BsonDocument { { "case", new BsonDocument("$gt", new BsonArray { Arg(0), 0 }) }, { "then", 1 } },
-                        new BsonDocument { { "case", new BsonDocument("$lt", new BsonArray { Arg(0), 0 }) }, { "then", -1 } }
+                        new BsonDocument { { "case", new BsonDocument("$gt", new BsonArray { args[0], 0 }) }, { "then", 1 } },
+                        new BsonDocument { { "case", new BsonDocument("$lt", new BsonArray { args[0].DeepClone(), 0 }) }, { "then", -1 } }
                     }
                 },
                 { "default", 0 }
-            }),
+            })),
             MongoMathFunction.Pow => new BsonDocument("$pow", new BsonArray { Arg(0), Arg(1) }),
             MongoMathFunction.Atan2 => new BsonDocument("$atan2", new BsonArray { Arg(0), Arg(1) }),
-            MongoMathFunction.Max => new BsonDocument("$max", new BsonArray { Arg(0), Arg(1) }),
-            MongoMathFunction.Min => new BsonDocument("$min", new BsonArray { Arg(0), Arg(1) }),
+            MongoMathFunction.Max => RenderNullPropagatingMath(node, placeholders, elementVariable, args => new BsonDocument("$max", new BsonArray(args))),
+            MongoMathFunction.Min => RenderNullPropagatingMath(node, placeholders, elementVariable, args => new BsonDocument("$min", new BsonArray(args))),
             MongoMathFunction.DegreesToRadians => new BsonDocument("$degreesToRadians", Arg(0)),
             MongoMathFunction.RadiansToDegrees => new BsonDocument("$radiansToDegrees", Arg(0)),
             MongoMathFunction.Acos => new BsonDocument("$acos", Arg(0)),
@@ -424,6 +424,63 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoMathFunction.Tanh => new BsonDocument("$tanh", Arg(0)),
             _ => throw new NativeTranslationNotSupportedException(
                 $"Unhandled {nameof(MongoMathFunction)} '{node.Function}'.")
+        };
+    }
+
+    // $max and $min skip a null, and Sign's $switch orders it below 0, where every other function answers null for it: null if an operand is, or if the reference or the owned
+    // object that it belongs to isn't there (#588). A required value that only its document lacks is left to the operator, as before.
+    private static BsonValue RenderNullPropagatingMath(
+        MongoMathExpression node, PlaceholderTable placeholders, string? elementVariable, Func<BsonValue[], BsonValue> render)
+    {
+        var rendered = render([.. node.Operands.Select(o => Render(o, placeholders, elementVariable))]);
+        var tests = new BsonArray(node.Operands.SelectMany(AbsenceTests).Distinct());
+        return tests.Count == 0
+            ? rendered
+            : new BsonDocument("$cond", new BsonDocument
+            {
+                { "if", tests.Count == 1 ? tests[0] : new BsonDocument("$or", tests) },
+                { "then", BsonNull.Value },
+                { "else", rendered }
+            });
+
+        IEnumerable<BsonValue> AbsenceTests(MongoExpression operand)
+            => operand switch
+            {
+                // Null for a null operand, so the operands tell.
+                MongoConvertExpression or MongoBinaryExpression { IsArithmetic: true } or MongoMathExpression or MongoDatePartExpression or MongoDateAddExpression
+                    or MongoDateTimeOffsetLocalExpression or MongoInstantExpression
+                    => operand.Children.SelectMany(AbsenceTests),
+                MongoFieldExpression field when !MayBeNull(field) && FindPresencePath(field.Property, field.ElementName) is { } path
+                    => path.Length == 0 ? [] : [IsNull(FieldRef(path, elementVariable))],
+                MongoOuterFieldExpression field when !MayBeNull(field) && FindPresencePath(field.Property, field.ElementName) is { } path
+                    => path.Length == 0 ? [] : [IsNull(FieldRef(path, elementVariable: null))],
+                _ => MayBeNullOperand(operand) || operand.AnyNode(MayBeAbsent) ? [IsNull(Render(operand, placeholders, elementVariable))] : []
+            };
+
+        static bool MayBeAbsent(MongoExpression node)
+            => node is MongoFieldExpression field && FindPresencePath(field.Property, field.ElementName) is not ""
+               || node is MongoOuterFieldExpression outer && FindPresencePath(outer.Property, outer.ElementName) is not "";
+
+        static BsonValue IsNull(BsonValue value)
+            => new BsonDocument("$eq", new BsonArray { IfNull(value, BsonNull.Value), BsonNull.Value });
+    }
+
+    // The path whose value is null or missing if the object that a stored value belongs to isn't there: an owned or complex object itself, and the key of a joined document,
+    // since a $lookup nested in one that isn't there creates it without a key. Empty for a value of the current document, and null if the path isn't that of the property.
+    private static string? FindPresencePath(IReadOnlyProperty property, string elementName)
+    {
+        var segments = elementName.Split('.');
+        var position = Array.LastIndexOf(segments, property.GetElementName());
+        if (position > 0 && segments[position - 1] == "_id" && property.IsPrimaryKey())
+        {
+            position--;
+        }
+
+        return position switch
+        {
+            < 0 => null,
+            0 => "",
+            _ => string.Join('.', segments[..position]) + (property.DeclaringType is IReadOnlyEntityType entityType && !entityType.IsOwned() ? "._id" : "")
         };
     }
 
