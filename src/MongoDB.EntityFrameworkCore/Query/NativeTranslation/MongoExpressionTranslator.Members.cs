@@ -619,14 +619,16 @@ internal sealed partial class MongoExpressionTranslator
         return false;
     }
 
-    // As MongoProjectedAliasScope.IsStoredAsUtc, for a row of a Distinct. A value that an earlier grouping made doesn't tell its property.
+    // As MongoProjectedAliasScope.IsStoredAsUtc, for a row of a Distinct. A value that an earlier grouping made doesn't tell its property, but the part does.
     private static bool IsStoredAsUtc(MongoGrouping rows, Expression node)
     {
         var part = node is ParameterExpression ? rows.Key is [var row] ? row : null : FindDistinctKeyPart(rows, node, root: null);
-        return part is { ReadsNullStrictly: false, CastByReader: false, FieldRef: var source and not MongoElementRefExpression { ValueProperty: null } }
-               && !NativeDateTimeKindReadBack.HoldsClockOrCapturedDate(source)
-               && AllFieldsDefaultSerialized(source)
-               && !NativeDateTimeKindReadBack.ReferencesKindSensitiveProperty(source)
+        return part is { ReadsNullStrictly: false, CastByReader: false, FieldRef: var source }
+               && (part.IsStoredAsUtc
+                   || source is not MongoElementRefExpression { ValueProperty: null }
+                   && !NativeDateTimeKindReadBack.HoldsClockOrCapturedDate(source)
+                   && AllFieldsDefaultSerialized(source)
+                   && !NativeDateTimeKindReadBack.ReferencesKindSensitiveProperty(source))
                && (node.Type.IsNullableType() || !source.Type.IsNullableType());
     }
 

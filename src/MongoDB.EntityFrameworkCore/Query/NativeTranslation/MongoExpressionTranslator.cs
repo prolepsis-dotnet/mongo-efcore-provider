@@ -448,7 +448,12 @@ internal sealed partial class MongoExpressionTranslator
                 return new MongoConstantExpression(null, forSerialization: null);
 
             if (RuntimeClock.ContainsClock(branch))
-                return !isDay && TranslateClockValue(branch) is { } clock ? ToClockTime(clock) : null;
+                // The day of a local time is not that of its instant.
+                return TranslateClockValue(branch) is { } clock && (!isDay || clock.Kind == ClockKind.Utc) ? ToClockTime(clock) : null;
+
+            // `x.Parts.Any(p => (p.Sent ?? x.Date).Day == 3)`
+            if (TryResolveMember(branch, out var property, out var path, out var isOuter) && isOuter)
+                return OuterField(property, path!, branch) is var outer && AllFieldsDefaultSerialized(outer) ? outer : null;
 
             return RuntimeClock.IsClosed(branch)
                 ? DateTimeOffsetBound(branch, isDay ? DateTimeOffsetBoundKind.ClockTimeOfInstant : DateTimeOffsetBoundKind.ClockTime)

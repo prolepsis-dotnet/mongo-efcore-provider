@@ -253,6 +253,48 @@ internal static class NativeDateTimeKindReadBack
             _ => false
         };
 
+    /// <summary>As <see cref="HoldsClockOrCapturedDate(MongoExpression)"/>, for a date that <paramref name="select"/> projects, also through earlier groupings.</summary>
+    internal static bool HoldsClockOrCapturedDate(MongoSelectDefinition select, MongoExpression value)
+        => HoldsClockOrCapturedDate(value, select, ProjectionLevel(select));
+
+    private static bool HoldsClockOrCapturedDate(MongoExpression value, MongoSelectDefinition select, Level level)
+    {
+        switch (value)
+        {
+            case MongoElementRefExpression { ValueProperty: not null } or MongoElementRefExpression { Path: MongoElementRefExpression.RemoveSentinelPath }:
+                return false;
+
+            // The rows of a set operation are from any operand.
+            case MongoElementRefExpression row when level == Level.GroupInput:
+                return !select.PriorRows.All(
+                    prior => TryFindProjection(prior, row.Path, out var projection)
+                             && !HoldsClockOrCapturedDate(projection.Expression, prior, ProjectionLevel(prior)));
+
+            // Refused if it isn't known what the value is.
+            case MongoElementRefExpression reference:
+                return !TryResolve(reference, select, level, valuePreservingOnly: false, out var target, out var targetLevel)
+                       || HoldsClockOrCapturedDate(target, select, targetLevel);
+
+            case MongoArrayReduceExpression reduce when TryResolveArrayReduce(reduce, select, level, out var element, out var elementLevel):
+                return HoldsClockOrCapturedDate(element, select, elementLevel);
+
+            case MongoConditionalExpression conditional:
+                return HoldsClockOrCapturedDate(conditional.IfTrue, select, level) || HoldsClockOrCapturedDate(conditional.IfFalse, select, level);
+
+            case MongoCoalesceExpression coalesce:
+                return HoldsClockOrCapturedDate(coalesce.Left, select, level) || HoldsClockOrCapturedDate(coalesce.Right, select, level);
+
+            case MongoDatePartExpression datePart:
+                return HoldsClockOrCapturedDate(datePart.Operand, select, level);
+
+            case MongoDateAddExpression dateAdd:
+                return HoldsClockOrCapturedDate(dateAdd.StartDate, select, level);
+
+            default:
+                return HoldsClockOrCapturedDate(value);
+        }
+    }
+
     /// <summary>Whether a <c>$group</c> key part carries or derives from a kind-sensitive DateTime; used at bind time to read a composite key member by member rather than through its class map.</summary>
     internal static bool IsKindSensitiveKeyPart(MongoSelectDefinition select, MongoExpression fieldRef)
         => CarriesKindSensitiveDate(fieldRef, select, GroupInputLevel(select));

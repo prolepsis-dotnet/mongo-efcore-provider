@@ -281,12 +281,15 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
     /// nullable, <c>g.Max(o => o.Sent!.Value)</c>: a part of its null would be read as 0.
     /// </summary>
     public bool IsStoredAsUtc(Expression node)
-        => TryGetProjection(node, out var projection)
-           && HasDefaultStorage(projection.Alias)
-           && Operands.All(operand => ProjectionOf(operand, projection.Alias).Expression is var value
+        => TryGetProjection(node, out var projection) && IsStoredAsUtc(projection.Alias, node.Type);
+
+    /// <summary>As <see cref="IsStoredAsUtc(Expression)"/>, for the value under <paramref name="alias"/>, which is read as <paramref name="readType"/>.</summary>
+    public bool IsStoredAsUtc(string alias, Type readType)
+        => HasDefaultStorage(alias)
+           && Operands.All(operand => ProjectionOf(operand, alias).Expression is var value
                                       && !NativeDateTimeKindReadBack.IsKindSensitiveProjection(operand, value)
-                                      && !NativeDateTimeKindReadBack.HoldsClockOrCapturedDate(AccumulatorOf(operand, value)?.Operand ?? ValueOf(operand, value))
-                                      && (node.Type.IsNullableType() || !(AccumulatorOf(operand, value)?.Operand ?? ValueOf(operand, value)).Type.IsNullableType()));
+                                      && !NativeDateTimeKindReadBack.HoldsClockOrCapturedDate(operand, value)
+                                      && (readType.IsNullableType() || !(AccumulatorOf(operand, value)?.Operand ?? ValueOf(operand, value)).Type.IsNullableType()));
 
     /// <summary>The types of the values under <paramref name="alias"/>, which is read as <paramref name="readType"/>, one for each operand.</summary>
     public IEnumerable<Type> Types(string alias, Type readType)
