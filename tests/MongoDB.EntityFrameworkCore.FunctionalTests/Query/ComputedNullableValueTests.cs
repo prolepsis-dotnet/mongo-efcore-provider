@@ -45,6 +45,11 @@ public class ComputedNullableValueTests(TemporaryDatabaseFixture database) : ICl
         ["many_computed_sum"] = Same(q => q.Where(o => o.Score != null).SelectMany(o => o.Lines, (o, l) => o.Score!.Value + l.Qty).Sum()),
         ["many_computed_group_by"] = Same(q => q.Where(o => o.Score != null).SelectMany(o => o.Lines, (o, l) => new { o.Name, V = o.Score!.Value + l.Qty }).GroupBy(x => x.Name).Select(g => new { g.Key, S = g.Sum(x => x.V) })),
 
+        ["many_computed_average"] = Same(q => q.Where(o => o.Score != null).SelectMany(o => o.Lines, (o, l) => o.Score!.Value + l.Qty).Average()),
+        ["many_computed_distinct_max"] = Same(q => q.Where(o => o.Score != null).SelectMany(o => o.Lines, (o, l) => new { o.Name, V = o.Score!.Value + l.Qty }).Distinct().GroupBy(x => x.Name).Select(g => new { g.Key, S = g.Max(x => x.V) })),
+        ["many_computed_distinct_average"] = Same(q => q.Where(o => o.Score != null).SelectMany(o => o.Lines, (o, l) => new { o.Name, V = o.Score!.Value + l.Qty }).Distinct().GroupBy(x => x.Name).Select(g => new { g.Key, S = g.Average(x => x.V) })),
+        ["many_computed_distinct_count"] = Same(q => q.Where(o => o.Score != null).SelectMany(o => o.Lines, (o, l) => new { o.Name, V = o.Score!.Value + l.Qty }).Distinct().GroupBy(x => x.Name).Select(g => new { g.Key, S = g.Count(x => x.V > 3) })),
+
         // A key of a group
         ["key_where"] = (q => Keys(q).Where(x => x.Key!.Value > 1), q => Keys(q).Where(x => x.Key > 1)),
         ["key_where_less"] = (q => Keys(q).Where(x => x.Key!.Value < 2), q => Keys(q).Where(x => x.Key < 2)),
@@ -229,6 +234,9 @@ public class ComputedNullableValueTests(TemporaryDatabaseFixture database) : ICl
     private static readonly Dictionary<string, Func<IQueryable<Order>, object?>> NullReads = new()
     {
         ["many_computed"] = q => q.SelectMany(o => o.Lines, (o, l) => o.Score!.Value + l.Qty).ToList(),
+        // There is no p for some rows, and Math.Max of its Rank would be 0.
+        ["many_computed_left_join"] = q => (from o in q.Where(o => o.Score != null) from l in o.Lines join p in q.Where(o => o.Id < 2) on l.Qty equals p.Id into j from p in j.DefaultIfEmpty() select new { V = o.Score!.Value + Math.Max(p.Rank, 0) }).ToList(),
+        ["left_join_computed"] = q => (from o in q.Where(o => o.Score != null) join p in q.Where(o => o.Id < 2) on o.Id equals p.Id into j from p in j.DefaultIfEmpty() select new { V = o.Score!.Value + Math.Max(p.Rank, 0) }).ToList(),
         ["many_computed_member"] = q => q.SelectMany(o => o.Lines, (o, l) => new { o.Id, V = l.Disc!.Value + 1 }).ToList(),
         ["key"] = q => Keys(q).Select(x => new { V = x.Key!.Value }).ToList(),
         ["key_computed"] = q => Keys(q).Select(x => new { V = x.Key!.Value + 1 }).ToList(),
