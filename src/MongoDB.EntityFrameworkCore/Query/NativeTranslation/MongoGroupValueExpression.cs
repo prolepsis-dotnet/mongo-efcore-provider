@@ -28,6 +28,11 @@ internal sealed class MongoGroupValueExpression(MongoExpression value, Type type
     /// <summary>What reads the value from the <c>$group</c>'s output.</summary>
     public MongoExpression Value { get; } = value;
 
+    /// <summary>
+    /// Whether it is a computed key whose date parts are those that the server takes from it (<c>x.Date.Date</c>). A key that is a property tells by that.
+    /// </summary>
+    public bool IsComputedUtcDate { get; init; }
+
     /// <inheritdoc />
     public override Type Type { get; } = type;
 

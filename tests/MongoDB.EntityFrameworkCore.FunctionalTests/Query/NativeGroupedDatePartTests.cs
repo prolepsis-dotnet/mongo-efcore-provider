@@ -60,6 +60,35 @@ public class NativeGroupedDatePartTests(TemporaryDatabaseFixture database) : ICl
         ["whole key"] = q => q.GroupBy(d => new { d.Date, d.Name }).Select(g => new { g.Key, N = g.Count() }).Where(x => x.Key.Date.Year == 2020),
         ["whole key alone"] = q => q.GroupBy(d => new { d.Date, d.Name }).Select(g => g.Key).Where(x => x.Date.Date == Day),
 
+        ["day as the key, year"] = q => q.GroupBy(d => d.Date.Date).Select(g => new { g.Key.Year, N = g.Count() }),
+        ["day in the key, parts"] = q => q.GroupBy(d => new { Y = d.Date.Date, d.Name }).Select(g => new { g.Key.Y.Year, g.Key.Y.Month, g.Key.Y.Hour, g.Key.Y.DayOfWeek, g.Key.Y.Date, g.Key.Name, N = g.Count() }),
+        ["day in the key, Where"] = q => q.GroupBy(d => new { Y = d.Date.Date, d.Name }).Where(g => g.Key.Y.Year == 2020).Select(g => new { g.Key.Y, N = g.Count() }),
+        ["day in the key, Where Date"] = q => q.GroupBy(d => new { Y = d.Date.Date, d.Name }).Where(g => g.Key.Y.Date == Day).Select(g => new { g.Key.Y, N = g.Count() }),
+        ["day in the key, OrderBy"] = q => q.GroupBy(d => new { Y = d.Date.Date, d.Name }).OrderByDescending(g => g.Key.Y.Day).ThenBy(g => g.Key.Name).Take(1).Select(g => new { g.Key.Y, N = g.Count() }),
+        ["day in the key, AddDays, Where"] = q => q.GroupBy(d => d.Date.Date).Where(g => g.Key.AddDays(1).Day == 3).Select(g => new { g.Key, N = g.Count() }),
+        ["day in the key and an aggregate"] = q => q.GroupBy(d => d.Date.Date).Select(g => new { X = g.Key.Year + g.Max(d => d.Number), N = g.Count(d => d.Date.Hour > g.Key.Hour) }),
+        ["day in the key, chosen"] = q => q.GroupBy(d => new { Y = d.Date.Date, d.Number }).Select(g => new { H = (g.Key.Number == 1 ? g.Key.Y : Late).Hour, N = g.Count() }),
+        ["changed date as the key, hour"] = q => q.GroupBy(d => d.When.AddHours(1)).Select(g => new { g.Key.Hour, N = g.Count() }),
+        ["day of an owned date as the key, day"] = q => q.GroupBy(d => d.Box.Date.Date).Select(g => new { g.Key.Day, N = g.Count() }),
+        ["day of a date or another as the key, day"] = q => q.GroupBy(d => (d.Sent ?? d.When).Date).Select(g => new { g.Key.Day, N = g.Count() }),
+        ["day of a conditional as the key, day"] = q => q.GroupBy(d => (d.Number == 1 ? d.Date : d.When).Date).Select(g => new { g.Key.Day, N = g.Count() }),
+        ["nullable day as the key, day"] = q => q.GroupBy(d => d.Sent == null ? (DateTime?)null : d.Sent.Value.Date).Where(g => g.Key != null).Select(g => new { g.Key!.Value.Day, N = g.Count() }),
+        ["nullable day as the key, null day"] = q => q.GroupBy(d => d.Sent == null ? (DateTime?)null : d.Sent.Value.Date).Select(g => new { D = g.Key == null ? (int?)null : g.Key.Value.Day, N = g.Count() }),
+        ["day after a Distinct as the key, year"] = q => q.Select(d => new { d.Name, D = d.Date }).Distinct().GroupBy(x => x.D.Date).Select(g => new { g.Key.Year, N = g.Count() }),
+        ["day of a max as the key, year"] = q => q.GroupBy(d => d.Name).Select(g => new { g.Key, L = g.Max(d => d.Date) }).GroupBy(x => x.L.Date).Select(g => new { g.Key.Year, N = g.Count() }),
+        ["first of the month as the key, year"] = q => q.GroupBy(d => new DateTime(d.Date.Year, d.Date.Month, 1)).Select(g => new { g.Key.Year, N = g.Count() }),
+        ["day of a time with an offset as the key, year"] = q => q.GroupBy(d => d.At.Date).Select(g => new { g.Key.Year, g.Key.Day, N = g.Count() }),
+        ["day in the whole key, Max"] = q => new object?[] { q.GroupBy(d => new { Y = d.Date.Date, d.Name }).Select(g => g.Key).Max(x => x.Y) },
+        ["day in the whole key, Min"] = q => new object?[] { q.GroupBy(d => new { Y = d.Date.Date, d.Name }).Select(g => new { g.Key, N = g.Count() }).Min(x => x.Key.Y) },
+        ["day in the whole key, GroupBy"] = q => q.GroupBy(d => new { Y = d.Date.Date, d.Name }).Select(g => g.Key).GroupBy(x => x.Y).Select(g => new { g.Key, N = g.Count() }),
+        ["day in the whole key, GroupBy, year"] = q => q.GroupBy(d => new { Y = d.Date.Date, d.Name }).Select(g => new { g.Key, N = g.Count() }).GroupBy(x => x.Key.Y).Select(g => new { g.Key.Year, N = g.Sum(x => x.N) }),
+        ["day in the whole key, max of a group"] = q => q.GroupBy(d => new { Y = d.Date.Date, d.Name }).Select(g => g.Key).GroupBy(x => x.Name).Select(g => new { g.Key, L = g.Max(x => x.Y) }),
+        ["day in the whole key, member, Max"] = q => new object?[] { q.GroupBy(d => new { Y = d.Date.Date, d.Name }).Select(g => new { K = new { g.Key.Y }, N = g.Count() }).Max(x => x.K.Y) },
+        // Read back with the kind that the property has.
+        ["local date in the whole key, Max"] = q => new object?[] { q.GroupBy(d => new { Y = d.Local, d.Name }).Select(g => g.Key).Max(x => x.Y) },
+        ["local date in the whole key, GroupBy"] = q => q.GroupBy(d => new { Y = d.Local, d.Name }).Select(g => g.Key).GroupBy(x => x.Y).Select(g => new { g.Key, N = g.Count() }),
+        ["max of a whole key's local date, GroupBy"] = q => q.GroupBy(d => new { Y = d.Local, d.Name }).Select(g => g.Key).GroupBy(x => x.Name).Select(g => new { g.Key, L = g.Max(x => x.Y) }),
+
         ["??, Where"] = q => q.Where(d => (d.Sent ?? d.When).Hour > 0).Select(d => new { d.Id }),
         ["?? a value, Where"] = q => q.Where(d => (d.Sent ?? Day).Year == 2020).Select(d => new { d.Id }),
         ["?? a value that isn't UTC"] = q => q.Where(d => (d.Sent ?? new DateTime(2020, 1, 2, 23, 0, 0, DateTimeKind.Unspecified)).Hour == 23).Select(d => new { d.Id }),
@@ -160,6 +189,21 @@ public class NativeGroupedDatePartTests(TemporaryDatabaseFixture database) : ICl
         // The rows without a boss have no value, which would be read as 0.
         ["Distinct of a missing date, GroupBy"] = q => q.Select(d => new { D = d.Boss!.Date }).Distinct().GroupBy(x => x.D.Year).Select(g => new { g.Key, N = g.Count() }),
         ["Distinct of a missing date alone, GroupBy"] = q => q.Select(d => d.Boss!.Date).Distinct().GroupBy(x => x.Year).Select(g => new { g.Key, N = g.Count() }),
+        ["day of a local date as the key"] = q => q.GroupBy(d => d.Local.Date).Select(g => new { g.Key.Year, N = g.Count() }),
+        ["day of a local date in the key"] = q => q.GroupBy(d => new { Y = d.Local.Date, d.Name }).Where(g => g.Key.Y.Year == 2020).Select(g => new { g.Key.Name }),
+        ["changed local date as the key"] = q => q.GroupBy(d => d.Local.AddHours(1)).Select(g => new { g.Key.Hour, N = g.Count() }),
+        ["day of a date or a local date as the key"] = q => q.GroupBy(d => (d.Number == 1 ? d.Date : d.Local).Date).Select(g => new { g.Key.Day, N = g.Count() }),
+        ["day of a local date in the whole key, Max"] = q => new object?[] { q.GroupBy(d => new { Y = d.Local.Date, d.Name }).Select(g => g.Key).Max(x => x.Y) },
+        ["local date after a Distinct as the key"] = q => q.Select(d => new { d.Name, d.Local }).Distinct().GroupBy(x => x.Local.AddHours(1)).Select(g => new { g.Key.Hour, N = g.Count() }),
+        ["local date of a whole key as the key"] = q => q.GroupBy(d => new { Y = d.Local, d.Name }).Select(g => g.Key).GroupBy(x => x.Y).Select(g => new { g.Key.Hour, N = g.Count() }),
+        ["changed local date of a whole key as the key"] = q => q.GroupBy(d => new { Y = d.Local, d.Name }).Select(g => g.Key).GroupBy(x => x.Y.AddHours(1)).Select(g => new { g.Key.Hour, N = g.Count() }),
+        ["date or a value as the key"] = q => q.GroupBy(d => d.Number == 1 ? d.Date : Late).Select(g => new { g.Key.Hour, N = g.Count() }),
+        ["changed date or a value as the key"] = q => q.GroupBy(d => (d.Sent ?? Late).AddHours(1)).Select(g => new { g.Key.Hour, N = g.Count() }),
+        ["changed date or the clock as the key"] = q => q.GroupBy(d => (d.Sent ?? DateTime.Now).AddHours(1)).Select(g => new { g.Key.Hour, N = g.Count() }),
+        ["date or a value after a Distinct as the key"] = q => q.Select(d => new { d.Name, D = d.Number == 1 ? d.Date : Late }).Distinct().GroupBy(x => x.D.AddHours(1)).Select(g => new { g.Key.Hour, N = g.Count() }),
+        ["date or a value of a whole key as the key"] = q => q.GroupBy(d => new { Y = d.Number == 1 ? d.Date : Late, d.Name }).Select(g => g.Key).GroupBy(x => x.Y.AddHours(1)).Select(g => new { g.Key.Hour, N = g.Count() }),
+        ["date or a local date after a Concat as the key"] = q => q.Select(d => new { d.Name, D = d.Date }).Concat(q.Select(d => new { d.Name, D = d.Local })).GroupBy(x => x.D.AddHours(1)).Select(g => new { g.Key.Hour, N = g.Count() }),
+        ["day of a converted date as the key"] = q => q.GroupBy(d => d.Shifted.Date).Select(g => new { g.Key.Day, N = g.Count() }),
         ["max of a text"] = q => q.GroupBy(d => d.Name).Select(g => new { g.Key, Last = g.Max(d => d.Text) }).Where(x => x.Last.Year == 2020),
         ["text key"] = q => q.GroupBy(d => d.Text).Select(g => new { g.Key, N = g.Count() }).Where(x => x.Key.Year == 2020)
     };
@@ -207,6 +251,45 @@ public class NativeGroupedDatePartTests(TemporaryDatabaseFixture database) : ICl
             () => rows.Select(d => d.Boss!.Number).Distinct().GroupBy(x => x % 2).Select(g => new { g.Key, N = g.Count() }).ToList());
     }
 
+    // The key of the rows without a date is null, which has no year, and isn't less than one.
+    [Fact]
+    public void A_day_that_is_missing_is_not_read_as_0()
+    {
+        using var db = CreateContext();
+        var rows = db.Rows.AsNoTracking();
+        var groups = rows.GroupBy(d => d.Sent!.Value.Date);
+
+        Assert.Throws<InvalidOperationException>(() => groups.Select(g => new { g.Key.Year, N = g.Count() }).ToList());
+        Assert.Throws<InvalidOperationException>(() => groups.Select(g => g.Key.Year).ToList());
+        Assert.Throws<InvalidOperationException>(
+            () => rows.GroupBy(d => new { D = d.Sent!.Value.Date, d.Name }).Select(g => new { g.Key.D.Year, N = g.Count() }).ToList());
+        Assert.Empty(groups.Where(g => g.Key.Year < 2020).Select(g => new { N = g.Count() }).ToList());
+        Assert.Equal([1, 3], groups.Where(g => g.Key.Year <= 2020).Select(g => g.Count()).ToList().Order());
+    }
+
+    [Fact]
+    public void A_day_that_is_missing_is_filtered_and_sorted_as_a_missing_date_is()
+    {
+        using var db = CreateContext();
+        var rows = db.Rows.AsNoTracking();
+        var days = rows.GroupBy(d => d.Sent!.Value.Date);
+        var dates = rows.GroupBy(d => d.Sent!.Value);
+
+        Assert.Equal(dates.Where(g => !(g.Key.Year >= 2020)).Select(g => g.Count()).ToList().Order(), days.Where(g => !(g.Key.Year >= 2020)).Select(g => g.Count()).ToList().Order());
+        Assert.Equal(dates.Where(g => g.Key.Year != 2020).Select(g => g.Count()).ToList().Order(), days.Where(g => g.Key.Year != 2020).Select(g => g.Count()).ToList().Order());
+        Assert.Equal(dates.OrderBy(g => g.Key.Year).Select(g => g.Max(d => d.Id)).First(), days.OrderBy(g => g.Key.Year).Select(g => g.Max(d => d.Id)).First());
+    }
+
+    [Fact]
+    public void A_GroupBy_on_the_day_of_a_local_date_in_a_key_is_refused()
+    {
+        using var db = CreateContext();
+
+        Assert.ThrowsAny<InvalidOperationException>(
+            () => db.Rows.AsNoTracking().GroupBy(d => new { Y = d.Local.Date, d.Name }).Select(g => g.Key).GroupBy(x => x.Y)
+                .Select(g => new { g.Key, N = g.Count() }).ToList());
+    }
+
     private Db CreateContext()
     {
         var db = new Db(new DbContextOptionsBuilder<Db>()
@@ -237,7 +320,7 @@ public class NativeGroupedDatePartTests(TemporaryDatabaseFixture database) : ICl
     private static Row NewRow(int id, string name, DateTime date)
         => new()
         {
-            Id = id, Name = name, Number = id % 2, Date = date, When = date, Sent = id == 5 ? null : date, Local = date.ToLocalTime(), MaybeLocal = date.ToLocalTime(), Shifted = date, Text = date,
+            Id = id, Name = name, Number = id % 2, Date = date, When = date, Sent = id == 5 ? null : date, Local = date.ToLocalTime(), MaybeLocal = date.ToLocalTime(), Shifted = date, Text = date, At = new(DateTime.SpecifyKind(date, DateTimeKind.Unspecified), TimeSpan.FromHours(1)),
             Box = new() { Date = date.AddDays(1) }, Parts = [new() { Date = date }, new() { Date = date.AddHours(1) }]
         };
 
@@ -255,6 +338,7 @@ public class NativeGroupedDatePartTests(TemporaryDatabaseFixture database) : ICl
         public DateTime? MaybeLocal { get; set; }
         public DateTime Shifted { get; set; }
         public DateTime Text { get; set; }
+        public DateTimeOffset At { get; set; }
         public Dated Box { get; set; } = null!;
         public List<Dated> Parts { get; set; } = [];
     }

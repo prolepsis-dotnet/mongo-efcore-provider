@@ -313,6 +313,14 @@ internal static partial class NativeGroupByBinder
             computedTime: part is null ? MongoComputedTime.None : MongoDatePartExpression.ComputedTimeOf(part.FieldRef));
     }
 
+    // Not a Local date or one from the query, whose parts depend on the kind, which the server doesn't know.
+    private static bool IsComputedUtcDate(string path, GroupBindingScope scope)
+        => FindKeyPart(path, scope) is { FieldRef: var value }
+           && value.Type.UnwrapNullableType() == typeof(DateTime)
+           && ValuePropertyOf(value, value.Type) is null
+           && MongoExpressionTranslator.AllFieldsDefaultSerialized(value)
+           && NativeDateTimeKindReadBack.IsUtcKeyPart(scope.Select, value);
+
     private static MongoGroupingKeyPart? FindKeyPart(string path, GroupBindingScope scope)
         => scope.KeyParts.FirstOrDefault(p => path == PathOf(p));
 
@@ -595,7 +603,7 @@ internal static partial class NativeGroupByBinder
         private MongoGroupValueExpression ReadKey(string path, Type type)
         {
             var read = ReadKeyPart(path, type, _scope, throwsOnNull: readsValue);
-            var value = new MongoGroupValueExpression(read, type);
+            var value = new MongoGroupValueExpression(read, type) { IsComputedUtcDate = IsComputedUtcDate(path, _scope) };
             if (read.ThrowsOnNull)
                 _throwingReads.Add(value);
 

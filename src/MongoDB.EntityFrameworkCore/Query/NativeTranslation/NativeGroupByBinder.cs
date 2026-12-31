@@ -57,6 +57,9 @@ internal static partial class NativeGroupByBinder
         // What the filters ahead of the GroupBy say about each element.
         public IReadOnlyList<MongoExpression> ElementConditions { get; init; } = [];
 
+        // The select that is grouped, for resolving what the key parts read of earlier stages.
+        public required MongoSelectDefinition Select { get; init; }
+
         // A named (anonymous-type/DTO) key, even with one part; a scalar key has one unnamed part, a zero-part (new {}) key is neither. Not MongoGrouping.IsCompositeKey, which differs on zero parts.
         public bool IsComposite
             => KeyParts.Count != 0 && (KeyParts.Count > 1 || KeyParts[0].Name != null);
@@ -73,6 +76,7 @@ internal static partial class NativeGroupByBinder
         => mongoQ.Select is { PendingGroupKey: { } keyParts, PendingGroupKeySelector: { } keySelector }
             ? new GroupBindingScope(groupingParameter, keyParts, keySelector, CreateElementTranslator(mongoQ))
             {
+                Select = mongoQ.Select,
                 // Of a join, a set operation or an earlier stage, a field of the element can be another one than that of the filter.
                 ElementConditions = mongoQ.Select is { GroupByJoinScope: null, UnwindSources.Count: 0, SetOperations.Count: 0, PriorRows.Count: 0 } select
                     ? select.PipelineOps.OfType<MongoMatchOp>().Select(match => match.Predicate).ToList()

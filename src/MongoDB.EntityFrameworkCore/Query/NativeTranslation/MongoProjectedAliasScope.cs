@@ -335,7 +335,7 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
 
     // What an operand projects under an alias, or under the path of a member of an object that it constructs there or of its key (`N.Value`); default
     // if it doesn't.
-    private static MongoProjection ProjectionOf(MongoSelectDefinition operand, string alias)
+    internal static MongoProjection ProjectionOf(MongoSelectDefinition operand, string alias)
     {
         // A bare column of an owned object has its whole path as its alias.
         var projection = operand.Projection.FirstOrDefault(p => p.Alias == alias);

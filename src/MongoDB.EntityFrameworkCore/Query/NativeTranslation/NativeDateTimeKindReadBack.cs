@@ -299,6 +299,16 @@ internal static class NativeDateTimeKindReadBack
     internal static bool IsKindSensitiveKeyPart(MongoSelectDefinition select, MongoExpression fieldRef)
         => CarriesKindSensitiveDate(fieldRef, select, GroupInputLevel(select));
 
+    /// <summary>
+    /// Whether the date that a <c>$group</c> key part holds is known to show the time in UTC: it is computed from stored dates alone, none of them kind-sensitive.
+    /// </summary>
+    internal static bool IsUtcKeyPart(MongoSelectDefinition select, MongoExpression fieldRef)
+        // What a reference resolves to is that of the first operand of a set operation.
+        => select.PriorRows.Count <= 1
+           && MongoDatePartExpression.ComputedTimeOf(fieldRef) == MongoComputedTime.None
+           && !IsKindSensitiveKeyPart(select, fieldRef)
+           && !HoldsClockOrCapturedDate(fieldRef, select, GroupInputLevel(select));
+
     // Whether `value` passes a kind-sensitive property's value through unchanged (Find), or is a DateTime derived from one.
     private static bool CarriesKindSensitiveDate(MongoExpression value, MongoSelectDefinition select, Level level)
         => Find(value, select, level) != null
@@ -563,17 +573,11 @@ internal static class NativeDateTimeKindReadBack
                 return true;
 
             case Level.GroupInput:
-                foreach (var priorProjection in select.PriorGroupingProjection)
-                {
-                    if (priorProjection.Alias == elementRef.Path)
-                    {
-                        target = priorProjection.Expression;
-                        targetLevel = select.PriorGrouping != null ? Level.PriorGroupOutput : Level.Document;
-                        return true;
-                    }
-                }
-
-                return false;
+                if (select.PriorStage is not { } priorStage || !TryFindProjection(priorStage, elementRef.Path, out var priorProjection))
+                    return false;
+                target = priorProjection.Expression;
+                targetLevel = select.PriorGrouping != null ? Level.PriorGroupOutput : Level.Document;
+                return true;
 
             case Level.PriorGroupOutput when select.PriorGrouping is { } priorGrouping:
                 if (!TryResolveGroupOutput(priorGrouping, elementRef.Path, valuePreservingOnly, out target))
@@ -627,19 +631,11 @@ internal static class NativeDateTimeKindReadBack
         return false;
     }
 
+    // Also by the path of a member of an object that is projected (`Key.Date`).
     private static bool TryFindProjection(MongoSelectDefinition select, string alias, out MongoProjection projection)
     {
-        foreach (var candidate in select.Projection)
-        {
-            if (candidate.Alias == alias)
-            {
-                projection = candidate;
-                return true;
-            }
-        }
-
-        projection = default;
-        return false;
+        projection = MongoProjectedAliasScope.ProjectionOf(select, alias);
+        return projection.Expression is not null;
     }
 
     // A branch contributing no value: a null constant, or the $$REMOVE a filtered accumulator uses to skip an element.
