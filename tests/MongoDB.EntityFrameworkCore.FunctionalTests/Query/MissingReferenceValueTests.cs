@@ -117,6 +117,16 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
             _ => Fixture.Customers.Select(c => new { c.Rank }).OrderBy(x => x.Rank)),
         ["Max_of_a_key"] = Group(
             q => q.GroupBy(o => new { o.Id, o.Name }).Where(g => Math.Max(g.Key.Id, 2) > 1).Select(g => new { g.Key.Id }), x => x.Select(o => new { o.Id })),
+        ["Max_of_a_condition_with_a_converted_bool"] = Select(
+            q => q.Select(o => new { o.Id, V = (int?)Math.Max(o.Paid ? o.Home!.Number : 0, 5) }), o => new { o.Id, V = Max(o.Paid ? o.Home?.Number : 0, 5) }),
+        ["Max_of_the_other_branch_of_a_converted_bool"] = Select(
+            q => q.Select(o => new { o.Id, V = (int?)Math.Max(o.Paid ? 0 : o.Home!.Number, 5) }), o => new { o.Id, V = Max(o.Paid ? 0 : o.Home?.Number, 5) }),
+        ["Max_or_a_default_in_a_key"] = Group(
+            q => q.GroupBy(o => new { A = (int?)Math.Max(o.Home!.Number, 5) ?? -1, o.Name }).Select(g => new { g.Key, N = g.Count() }),
+            x => x.GroupBy(o => new { A = Max(o.Home?.Number, 5) ?? -1, o.Name }).Select(g => new { g.Key, N = g.Count() })),
+        ["Max_of_a_required_object_in_a_key"] = Group(
+            q => q.GroupBy(o => new { A = Math.Max(o.Size.Width, 2), o.Name }).Select(g => new { g.Key, N = g.Count() }),
+            x => x.GroupBy(o => new { A = Math.Max(o.Size.Width, 2), o.Name }).Select(g => new { g.Key, N = g.Count() })),
         ["Max_as_a_nullable_key"] = Group(
             q => q.GroupBy(o => (int?)Math.Max(o.Home!.Number, 5)).Select(g => new { g.Key, N = g.Count() }), x => x.GroupBy(o => Max(o.Home?.Number, 5)).Select(g => new { g.Key, N = g.Count() })),
         ["Order_by_Max"] = (
@@ -417,10 +427,17 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
         public int Id { get; set; }
         public string? Name { get; set; }
         public Home? Home { get; set; }
+        public Size Size { get; set; } = new();
+        public bool Paid { get; set; }
         public int? CustomerId { get; set; }
         public Customer? Customer { get; set; }
         public int? OtherId { get; set; }
         public Customer? Other { get; set; }
+    }
+
+    public class Size
+    {
+        public int Width { get; set; } = 3;
     }
 
     public class Incomplete
@@ -443,6 +460,9 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
             {
                 b.Property(o => o.Id).ValueGeneratedNever();
                 b.OwnsOne(o => o.Home);
+                b.OwnsOne(o => o.Size);
+                b.Navigation(o => o.Size).IsRequired();
+                b.Property(o => o.Paid).HasConversion<string>();
                 b.HasOne(o => o.Customer).WithMany().HasForeignKey(o => o.CustomerId);
                 b.HasOne(o => o.Other).WithMany().HasForeignKey(o => o.OtherId);
             });
@@ -476,8 +496,8 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
                 var second = Create(2, first, null);
                 return
                 [
-                    new() { Id = 1, Name = "a", Customer = first, CustomerId = 1, Other = second, OtherId = 2, Home = new() { Number = 3 } },
-                    new() { Id = 2, Name = "b", Customer = second, CustomerId = 2 },
+                    new() { Id = 1, Name = "a", Paid = true, Customer = first, CustomerId = 1, Other = second, OtherId = 2, Home = new() { Number = 3 } },
+                    new() { Id = 2, Name = "b", Paid = true, Customer = second, CustomerId = 2 },
                     new() { Id = 3, Name = "c", Other = first, OtherId = 1 },
                     new() { Id = 4 },
                     new() { Id = 5, Name = "a", Customer = first, CustomerId = 1, Home = new() }

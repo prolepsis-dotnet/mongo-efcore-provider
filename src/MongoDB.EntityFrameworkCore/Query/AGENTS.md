@@ -1153,7 +1153,7 @@ Shapers and projections:
 - **`Math.Max`, `Min` and `Sign` of a value whose reference or owned object isn't there are null (#588)**, as every other function is, although `$max`/`$min` skip a null and `Sign`'s `$switch`
   orders it below 0: `RenderNullPropagatingMath` tests for the object, not for the value, so a required value that only its document lacks still goes to the operator. Only an owned
   or complex object's own path and a `_lookup_` alias are objects that can be missing: `N.Rank` of a row constructed by an earlier `Select` isn't. A non-nullable group key
-  over one throws (`ReadsOptionalObjectInMath`).
+  over one throws (`IsNullForMathOfOptionalObject`).
 - **A ternary over constructions is read whole only if its type's class map reads each member by name**
   (`IsMisreadWholeValueLeaf`, called by every binder staging a ternary/coalesce leaf; `Id` maps to `_id`, so
   `new P { Id = ... }` would throw FormatException). Otherwise only the test is staged and the shaper evaluates the

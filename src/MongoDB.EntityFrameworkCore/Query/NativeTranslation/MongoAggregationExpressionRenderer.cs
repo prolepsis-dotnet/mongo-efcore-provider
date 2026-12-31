@@ -456,7 +456,7 @@ internal static partial class MongoAggregationExpressionRenderer
                         [
                             new BsonDocument("$cond", new BsonDocument
                             {
-                                { "if", Render(conditional.Test, placeholders, elementVariable) }, { "then", AnyOf(ifTrue) }, { "else", AnyOf(ifFalse) }
+                                { "if", RenderBoolean(conditional.Test, placeholders, elementVariable) }, { "then", AnyOf(ifTrue) }, { "else", AnyOf(ifFalse) }
                             })
                         ];
 
@@ -483,14 +483,19 @@ internal static partial class MongoAggregationExpressionRenderer
     }
 
     /// <summary>
-    /// Whether <paramref name="node"/> is null, whatever its type, where the reference or the owned object that a <c>Math.Max</c>, <c>Min</c> or <c>Sign</c> in it reads isn't
-    /// there (<see cref="RenderNullPropagatingMath"/>).
+    /// Whether <paramref name="node"/> is null, whatever its type, where an optional owned or complex object that a <c>Math.Max</c>, <c>Min</c> or <c>Sign</c> in it reads isn't
+    /// there (<see cref="RenderNullPropagatingMath"/>). Not for a reference, which the callers know more about.
     /// </summary>
-    internal static bool ReadsOptionalObjectInMath(MongoExpression node)
-        => node.AnyNode(
-            n => n is MongoMathExpression math
-                 && !MongoGroupElementTranslator.IsNullPropagatingMathFunction(math.Function)
-                 && math.AnyNode(operand => FindOptionalObject(operand) is not null));
+    internal static bool IsNullForMathOfOptionalObject(MongoExpression node)
+        => node switch
+        {
+            MongoMathExpression math when !MongoGroupElementTranslator.IsNullPropagatingMathFunction(math.Function)
+                => math.AnyNode(n => FindOptionalObject(n) is { } path && !path.EndsWith("._id", StringComparison.Ordinal)),
+            MongoMathExpression or MongoConvertExpression or MongoBinaryExpression { IsArithmetic: true } or MongoDateAddExpression => node.Children.Any(IsNullForMathOfOptionalObject),
+            MongoConditionalExpression conditional => IsNullForMathOfOptionalObject(conditional.IfTrue) || IsNullForMathOfOptionalObject(conditional.IfFalse),
+            MongoCoalesceExpression coalesce => IsNullForMathOfOptionalObject(coalesce.Right),
+            _ => false
+        };
 
     // The path that is null or missing if the object that a stored value belongs to isn't there: that of an owned or complex object itself, and the key of a joined document, since
     // a $lookup nested in one that isn't there creates it without a key. Null for a value of the current document, for one that can be null itself, and for one that an earlier
@@ -522,10 +527,41 @@ internal static partial class MongoAggregationExpressionRenderer
             return null;
         }
 
-        var path = string.Join('.', segments[..position]);
-        return property.DeclaringType is not IReadOnlyEntityType entityType || entityType.IsOwned() ? path
-            : segments[position - 1].StartsWith(LookupExpression.LookupAliasPrefix, StringComparison.Ordinal) ? path + "._id"
-            : null;
+        // The object itself if it or one that it is in is optional. Otherwise it is there if the document is, which a joined one may not be.
+        var depth = position;
+        IReadOnlyTypeBase type = property.DeclaringType;
+        while (depth > 0)
+        {
+            switch (type)
+            {
+                case IReadOnlyComplexType { ComplexProperty: { IsCollection: false } complexProperty }:
+                    if (complexProperty.IsNullable)
+                    {
+                        return string.Join('.', segments[..position]);
+                    }
+
+                    type = complexProperty.DeclaringType;
+                    break;
+
+                case IReadOnlyEntityType entityType when entityType.FindOwnership() is { IsUnique: true } ownership:
+                    if (!ownership.IsRequiredDependent)
+                    {
+                        return string.Join('.', segments[..position]);
+                    }
+
+                    type = ownership.PrincipalEntityType;
+                    break;
+
+                default:
+                    return segments[depth - 1].StartsWith(LookupExpression.LookupAliasPrefix, StringComparison.Ordinal)
+                        ? string.Join('.', segments[..depth]) + "._id"
+                        : null;
+            }
+
+            depth--;
+        }
+
+        return null;
     }
 
     // MongoDB's default $trim whitespace set differs from char.IsWhiteSpace (e.g. it includes U+0000), so the
