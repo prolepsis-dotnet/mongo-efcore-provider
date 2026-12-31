@@ -109,7 +109,7 @@ internal class NullPropagatingEvaluator(Func<Expression, Type, Expression?> read
     }
 
     // `(long?)x.Score.Value`: only casts around the Value.
-    private Expression? EvaluateCastOfValue(Expression node)
+    protected Expression? EvaluateCastOfValue(Expression node)
         => node switch
         {
             MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: { } source } when source.Type.IsNullableValueType() => Evaluate(source),
@@ -118,7 +118,7 @@ internal class NullPropagatingEvaluator(Func<Expression, Type, Expression?> read
             _ => null
         };
 
-    private Expression EvaluateTest(Expression node)
+    protected Expression EvaluateTest(Expression node)
         => Evaluate(node) is var test && test.Type == typeof(bool?) ? Expression.Coalesce(test, Expression.Constant(false)) : test;
 
     private Expression EvaluateMember(MemberExpression node)
@@ -155,12 +155,12 @@ internal class NullPropagatingEvaluator(Func<Expression, Type, Expression?> read
         var parameters = node.Method.GetParameters();
         var operands = node.Arguments.Select(Evaluate).ToList();
 
-        // .NET throws for most null arguments of a string's methods. Replace removes the text if the new one is null.
+        // .NET throws for most null texts given to a string's methods, but not for null separators or a null culture. Replace removes the text if the new one is null.
         var isTextCall = node.Object?.Type == typeof(string);
         var propagates = parameters.Select(
             (p, i) => p.ParameterType.IsValueType
                 ? !p.ParameterType.IsNullableValueType()
-                : isTextCall && node.Arguments[i] is not ConstantExpression && !(i == 1 && node.Method.Name == nameof(string.Replace))).ToList();
+                : isTextCall && p.ParameterType == typeof(string) && node.Arguments[i] is not ConstantExpression && !(i == 1 && node.Method.Name == nameof(string.Replace))).ToList();
         if (node.Object is { } instance)
         {
             operands.Insert(0, Evaluate(instance));

@@ -14,22 +14,27 @@
  */
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Reflection;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.Query.Visitors;
 
 /// <summary>
 /// The same for a selector over a row that the client has built, as after a <c>GroupBy</c> or a <c>Distinct</c> (#593): <c>x.Name.Length</c> of a null <c>Name</c> is null
-/// where the type can be null, and throws otherwise. What the evaluator doesn't know stays as it is, and so does what is given to a constructor or to a method that isn't of
-/// the core library: a value that can't be null throws if it would be null.
+/// where the type can be null, and throws otherwise. A node is only changed where a member or a call of a null gives one of its operands a null that its type doesn't have, so
+/// that everything else is what .NET answers. What is given to a constructor, a delegate, or a method or operator that isn't one of the framework's functions keeps its type.
 /// </summary>
 internal sealed class RowNullPropagatingEvaluator : NullPropagatingEvaluator
 {
     private readonly ParameterExpression _row;
     private readonly bool _isConstructedRow;
     private readonly Expression _queryContext;
+
+    // Whether an operand is changed is known only when it is evaluated, and the base class evaluates it again.
+    private readonly Dictionary<Expression, Expression> _evaluated = new(ReferenceEqualityComparer.Instance);
 
     private RowNullPropagatingEvaluator(ParameterExpression row, bool isConstructedRow, Expression queryContext)
         : base((_, _) => null)
@@ -44,32 +49,89 @@ internal sealed class RowNullPropagatingEvaluator : NullPropagatingEvaluator
         => new RowNullPropagatingEvaluator(row, isConstructedRow, queryContext).EvaluateAsTyped(body);
 
     internal override Expression Evaluate(Expression node)
-        => node switch
+    {
+        if (!_evaluated.TryGetValue(node, out var result))
         {
-            _ when NativeQueryParameter.IsQueryParameterRead(node, _queryContext) => node,
-            NewExpression construction when !MongoProjectionBindingExpressionVisitor.IsConstructedTime(construction)
-                => construction.Update(construction.Arguments.Select(EvaluateAsTyped)),
-            MemberInitExpression init => init.Update((NewExpression)Evaluate(init.NewExpression), init.Bindings.Select(EvaluateBinding)),
-            ListInitExpression init => init.Update(
-                (NewExpression)Evaluate(init.NewExpression), init.Initializers.Select(i => i.Update(i.Arguments.Select(EvaluateAsTyped)))),
-            NewArrayExpression array => array.Update(array.Expressions.Select(EvaluateAsTyped)),
-            BinaryExpression { NodeType: ExpressionType.ArrayIndex } element
-                => element.Update(EvaluateAsTyped(element.Left), element.Conversion, EvaluateAsTyped(element.Right)),
-            // An operator of the model's own that gives an object can't be lifted.
-            BinaryExpression { Method: not null, Type.IsValueType: false } binary when binary.Type != typeof(string)
-                => binary.Update(EvaluateAsTyped(binary.Left), binary.Conversion, EvaluateAsTyped(binary.Right)),
-            UnaryExpression { Method: not null, Type.IsValueType: false } unary => unary.Update(EvaluateAsTyped(unary.Operand)),
-            MethodCallExpression call when call.Method.DeclaringType?.Assembly != typeof(object).Assembly => EvaluateOwnCall(call),
-            _ => base.Evaluate(node)
-        };
+            _evaluated.Add(node, result = EvaluateNode(node));
+        }
 
-    private Expression EvaluateOwnCall(MethodCallExpression call)
-        => call.Object is null
-            ? call.Update(null, call.Arguments.Select(EvaluateAsTyped))
-            : PropagateNull(
-                call.Type, [Evaluate(call.Object)], [!call.Object.Type.IsNullableValueType()],
-                values => call.Update(values[0], call.Arguments.Select(EvaluateAsTyped)));
+        return result;
+    }
 
+    private Expression EvaluateNode(Expression node)
+    {
+        switch (node)
+        {
+            case var _ when NativeQueryParameter.IsQueryParameterRead(node, _queryContext):
+                return node;
+
+            case NewExpression construction when !MongoProjectionBindingExpressionVisitor.IsConstructedTime(construction):
+                return construction.Update(construction.Arguments.Select(EvaluateAsTyped));
+
+            case MemberInitExpression init:
+                return init.Update((NewExpression)Evaluate(init.NewExpression), init.Bindings.Select(EvaluateBinding));
+
+            case ListInitExpression init:
+                return init.Update((NewExpression)Evaluate(init.NewExpression), init.Initializers.Select(i => i.Update(i.Arguments.Select(EvaluateAsTyped))));
+
+            case NewArrayExpression array:
+                return array.Update(array.Expressions.Select(EvaluateAsTyped));
+
+            case LambdaExpression lambda:
+                return Expression.Lambda(lambda.Type, EvaluateAsTyped(lambda.Body), lambda.Name, lambda.TailCall, lambda.Parameters);
+
+            case InvocationExpression invocation:
+                return invocation.Update(invocation.Expression, invocation.Arguments.Select(EvaluateAsTyped));
+
+            case MethodCallExpression call when !IsFunction(call.Method):
+                return call.Object is null
+                    ? call.Update(null, call.Arguments.Select(EvaluateAsTyped))
+                    : PropagateNull(
+                        call.Type, [Evaluate(call.Object)], [!call.Object.Type.IsNullableValueType()],
+                        values => call.Update(values[0], call.Arguments.Select(EvaluateAsTyped)));
+
+            case BinaryExpression { NodeType: ExpressionType.ArrayIndex } element:
+                return PropagateNull(
+                    element.Type, [Evaluate(element.Left), Evaluate(element.Right)], [true, true], values => element.Update(values[0], element.Conversion, values[1]));
+
+            case UnaryExpression { NodeType: ExpressionType.ArrayLength } length:
+                return PropagateNull(length.Type, [Evaluate(length.Operand)], [true], values => length.Update(values[0]));
+
+            case BinaryExpression binary when !IsChanged(binary.Left) && !IsChanged(binary.Right):
+                return binary.Update(Evaluate(binary.Left), binary.Conversion, Evaluate(binary.Right));
+
+            case BinaryExpression binary when binary.Conversion is not null || !IsFunction(binary.Method):
+                return binary.Update(EvaluateAsTyped(binary.Left), binary.Conversion, EvaluateAsTyped(binary.Right));
+
+            case UnaryExpression cast when cast.Type.IsNullableValueType() && EvaluateCastOfValue(cast) is { } nullable:
+                return nullable;
+
+            case UnaryExpression unary when !IsChanged(unary.Operand):
+                return unary.Update(Evaluate(unary.Operand));
+
+            case UnaryExpression unary when !IsFunction(unary.Method):
+                return unary.Update(EvaluateAsTyped(unary.Operand));
+
+            case ConditionalExpression conditional when !IsChanged(conditional.IfTrue) && !IsChanged(conditional.IfFalse):
+                return Expression.Condition(
+                    EvaluateTest(conditional.Test), Evaluate(conditional.IfTrue), Evaluate(conditional.IfFalse), conditional.Type);
+
+            default:
+                return base.Evaluate(node);
+        }
+    }
+
+    // Whether the value of the node can be a null that its type doesn't have.
+    private bool IsChanged(Expression node)
+        => Evaluate(node).Type != node.Type;
+
+    // Whether a null can be passed on instead of calling it. Tuple.Create or a delegate gives something else than a value computed from its arguments.
+    private static bool IsFunction(MethodInfo? method)
+        => method?.DeclaringType is not { } type
+           || type.Assembly == typeof(object).Assembly
+           && (type.IsValueType || type == typeof(string) || type == typeof(object) || type == typeof(Enum) || type == typeof(Math) || type == typeof(MathF) || type == typeof(Convert));
+
+    // EF Core supports no other kind of binding.
     private MemberBinding EvaluateBinding(MemberBinding binding)
         => binding is MemberAssignment assignment ? assignment.Update(EvaluateAsTyped(assignment.Expression)) : binding;
 

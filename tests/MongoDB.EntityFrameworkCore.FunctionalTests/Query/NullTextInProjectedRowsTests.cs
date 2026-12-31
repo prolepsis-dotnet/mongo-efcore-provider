@@ -16,6 +16,7 @@
 using System.Linq.Expressions;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Infrastructure;
 
@@ -32,7 +33,13 @@ public class NullTextInProjectedRowsTests(NullTextInProjectedRowsTests.Fixture f
         public int Id { get; set; }
         public string? Name { get; set; }
         public int? Score { get; set; }
+        public DateTime? At { get; set; }
+        public Status Status { get; set; }
     }
+
+    public enum Status { New, Paid }
+
+    private static readonly DateTime At = new(2020, 1, 2, 0, 0, 0, DateTimeKind.Utc);
 
     // The members of the rows. The selectors are written over it, and rewritten for the type that the rows have.
     public class Row
@@ -53,7 +60,17 @@ public class NullTextInProjectedRowsTests(NullTextInProjectedRowsTests.Fixture f
     {
         public string Text { get; } = text;
         public static implicit operator Money(int value) => new("m" + value);
+        public static string operator +(Money money, int value) => money.Text + "+" + value;
+        public static bool operator >(Money money, int value) => money.Text.Length < value;
+        public static bool operator <(Money money, int value) => !(money > value);
     }
+
+    public readonly struct Rank(int value)
+    {
+        public int Value { get; } = value;
+        public static implicit operator Rank(int? value) => new(value ?? -1);
+    }
+
 
     public static string Describe(string? text) => text ?? "none";
     public static int Twice(int value) => 2 * value;
@@ -95,6 +112,7 @@ public class NullTextInProjectedRowsTests(NullTextInProjectedRowsTests.Fixture f
         ["method over Trim"] = (Of(x => Describe(x.Name.Trim())), "\"ann\"", "\"none\""),
         ["object"] = (Of(x => new Target { Text = x.Name.Trim(), Length = (int?)x.Name.Length }), "{\"Text\":\"ann\",\"Length\":3}", "{\"Text\":null,\"Length\":null}"),
         ["record"] = (Of(x => new Pair(x.Name.ToLower(), (int?)x.Name.Length)), "{\"Text\":\"ann\",\"Length\":3}", "{\"Text\":null,\"Length\":null}"),
+        ["Split, length"] = (Of(x => (int?)x.Name.Split('n', StringSplitOptions.None).Length), "3", "null"),
         ["array"] = (Of(x => new[] { x.Name.Trim() }), "[\"ann\"]", "[null]"),
         ["number"] = (Of(x => new { P = x.Score + 1, H = x.Score.HasValue, D = x.Score ?? 7 }), "{\"P\":2,\"H\":true,\"D\":1}", "{\"P\":null,\"H\":false,\"D\":7}"),
     };
@@ -109,14 +127,18 @@ public class NullTextInProjectedRowsTests(NullTextInProjectedRowsTests.Fixture f
         ["length, boxed in an array"] = Of(x => new object[] { x.Name.Length }),
         ["length, method"] = Of(x => Twice(x.Name.Length)),
         ["length, method, nullable"] = Of(x => (int?)Twice(x.Name.Length)),
+        ["length, tuple"] = Of(x => Tuple.Create(x.Name, x.Name.Length)),
         ["length, Math"] = Of(x => Math.Max(x.Name.Length, 2)),
         ["IndexOf"] = Of(x => x.Name.IndexOf("n")),
         ["character"] = Of(x => x.Name[0]),
         ["number"] = Of(x => x.Score!.Value),
     };
 
+    // Without a Distinct or the like, a Split of a null text throws.
     public static TheoryData<string, string> Answers()
-        => new(from source in Sources from name in Selectors.Keys where !name.Contains("number") || source != "Distinct of values" select (source, name));
+        => new(
+            from source in Sources from name in Selectors.Keys
+            where !(name.Contains("number") && source == "Distinct of values") && !(name.StartsWith("Split") && source == "Select") select (source, name));
 
     public static TheoryData<string, string> Throws()
         => new(from source in Sources from name in Throwing.Keys where !name.Contains("number") || source != "Distinct of values" select (source, name));
@@ -130,7 +152,10 @@ public class NullTextInProjectedRowsTests(NullTextInProjectedRowsTests.Fixture f
 
     [Theory, MemberData(nameof(Throws))]
     public void Null_for_a_type_that_cannot_be_null_throws(string source, string name)
-        => Assert.IsType<InvalidOperationException>(Record.Exception(() => Run(source, Throwing[name])));
+        => AssertNullThrows(() => Run(source, Throwing[name]));
+
+    private static void AssertNullThrows(Func<object> query)
+        => Assert.Contains("Nullable object", Assert.Throws<InvalidOperationException>(query).Message);
 
     [Fact]
     public void Operator_that_cannot_be_lifted_and_parameter_by_reference()
@@ -140,7 +165,58 @@ public class NullTextInProjectedRowsTests(NullTextInProjectedRowsTests.Fixture f
 
         Assert.Equal(["m3"], names.Select(x => TextOf(x.Length)).ToList());
         Assert.Equal([6], names.Select(x => TwiceOf(x.Length)).ToList());
-        Assert.Throws<InvalidOperationException>(() => db.Orders.Select(o => o.Name!).Distinct().Select(x => TextOf(x.Length)).ToList());
+        AssertNullThrows(() => db.Orders.Select(o => o.Name!).Distinct().Select(x => TextOf(x.Length)).ToList());
+    }
+
+    // What has no null in it is answered as by .NET.
+    [Fact]
+    public void Values_that_are_not_null_are_not_changed()
+    {
+        using var db = fixture.CreateContext();
+        var rows = db.Orders.Select(o => new { o.Id, Name = o.Name!, o.Score, o.At, o.Status }).Distinct().Where(x => x.Id == 1);
+        char[]? separators = null;
+        System.Globalization.CultureInfo? culture = null;
+        Func<int, string> text = i => "f" + i;
+
+        Assert.Equal("ann", rows.Select(x => x.Name.Trim(separators)).Single());
+        Assert.Equal(["ann"], rows.Select(x => x.Name.Split(separators)).Single());
+        Assert.True(rows.Select(x => x.Name.StartsWith("A", true, culture)).Single());
+        Assert.Equal(new DateTimeOffset(At), rows.Select(x => x.At ?? DateTimeOffset.MinValue).Single());
+        Assert.Equal(1.0, rows.Select(x => x.Score ?? 2.5).Single());
+        Assert.Equal(1, rows.Select(x => (int)(object)x.Status).Single());
+        Assert.Equal(Status.Paid, rows.Select(x => (Status)(object)x.Id).Single());
+        Assert.Equal(1, rows.Select(x => ((Rank)x.Score).Value).Single());
+        Assert.Equal("m1+3", rows.Select(x => new Money("m1") + x.Name.Length).Single());
+        Assert.True(rows.Select(x => new Money("m1") > x.Name.Length).Single());
+        Assert.Equal("f3", rows.Select(x => text(x.Name.Length)).Single());
+        Assert.Equal(['a' + 3, 'n' + 3, 'n' + 3], rows.Select(x => x.Name.Select(c => c + x.Name.Length).ToList()).Single());
+        Assert.Equal([3], rows.Select(x => new List<int> { x.Name.Length }).Single());
+    }
+
+    [Fact]
+    public void Null_for_a_delegate_a_lambda_or_a_list_throws()
+    {
+        using var db = fixture.CreateContext();
+        var names = db.Orders.Where(o => o.Id == 2).Select(o => o.Name!).Distinct();
+        Func<int, string> text = i => "f" + i;
+
+        AssertNullThrows(() => names.Select(x => text(x.Length)).ToList());
+        AssertNullThrows(() => names.Select(x => Describe(x).Select(c => c + x.Length).ToList()).ToList());
+        AssertNullThrows(() => names.Select(x => new List<int> { x.Length }).ToList());
+    }
+
+    // A tree that the C# compiler doesn't write.
+    [Fact]
+    public void Type_of_a_conditional_and_lifted_comparison_are_kept()
+    {
+        var name = Expression.Property(Expression.Parameter(typeof(Row), "x"), nameof(Row.Name));
+        var test = Expression.Equal(name, Expression.Constant("ann"));
+        Assert.Equal(["\"other\"", "\"ann\""], Run("Distinct", Expression.Lambda(
+            Expression.Condition(test, name, Expression.Constant("other", typeof(object)), typeof(object)), (ParameterExpression)name.Expression!)).OrderByDescending(t => t));
+
+        var row = Expression.Parameter(typeof(Row), "x");
+        var compared = Expression.GreaterThan(Expression.Property(row, nameof(Row.Score)), Expression.Constant(0, typeof(int?)), liftToNull: true, null);
+        Assert.Equal(["null", "true"], Run("Distinct", Expression.Lambda(compared, row)));
     }
 
     [Fact]
@@ -207,10 +283,11 @@ public class NullTextInProjectedRowsTests(NullTextInProjectedRowsTests.Fixture f
         {
             var db = new OrderContext(
                 new DbContextOptionsBuilder<OrderContext>()
-                    .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(MongoQueryProvider.NativeOnly)).Options);
+                    .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(MongoQueryProvider.NativeOnly))
+                    .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning)).Options);
             if (!_seeded)
             {
-                db.AddRange(new Order { Id = 1, Name = "ann", Score = 1 }, new Order { Id = 2 });
+                db.AddRange(new Order { Id = 1, Name = "ann", Score = 1, At = At, Status = Status.Paid }, new Order { Id = 2 });
                 db.SaveChanges();
                 _seeded = true;
             }
