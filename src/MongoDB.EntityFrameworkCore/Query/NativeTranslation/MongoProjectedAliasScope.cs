@@ -193,9 +193,19 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
 
         if (!IsSetOperation)
         {
+            if (!TryGetProjection(node, out var grouped))
+                return false;
+
+            // `g.OrderBy(e => e.Date).First().City` of a converted property
+            if (grouped is { ThrowsOnNull: false, Expression: MongoArrayItemExpression { IsReadThroughProperty: true } item })
+            {
+                property = NativeGroupByBinder.ValuePropertyOf(item, node.Type);
+                alias = grouped.Alias;
+                return property is not null;
+            }
+
             // A key or aggregate of a group that only its property can compare.
-            if (!TryGetProjection(node, out var grouped)
-                || grouped.Expression is not MongoElementRefExpression { ThrowsOnNull: false } value
+            if (grouped.Expression is not MongoElementRefExpression { ThrowsOnNull: false } value
                 || !MongoExpressionTranslator.NeedsValueProperty(value)
                 || value.Type.UnwrapNullableType() != node.Type.UnwrapNullableType())
                 return false;

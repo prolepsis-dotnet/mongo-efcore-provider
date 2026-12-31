@@ -704,7 +704,12 @@ internal sealed partial class MongoExpressionTranslator
         // A property that is not in the document is not in the row either; $group, unlike $project, writes a null for it.
         fieldRef = new MongoElementRefExpression(
             projection.Alias, type, nullSafe: scope.IsSetOperation && type.IsNullableType(),
-            valueProperty: scope.IsSetOperation ? null : (projection.Expression as MongoElementRefExpression)?.ValueProperty,
+            valueProperty: scope.IsSetOperation ? null : projection.Expression switch
+            {
+                MongoElementRefExpression element => element.ValueProperty,
+                MongoArrayItemExpression item => item.Value.Property,
+                _ => null
+            },
             // A second GroupBy reads the value for the first one, so it has to throw for its null. After a set operation there is none (HasValueInEveryRow).
             throwsOnNull: scope is { IsGrouped: true, IsSetOperation: false } && projection.ThrowsOnNull,
             computedTime: MongoDatePartExpression.ComputedTimeOf(projection.Expression));

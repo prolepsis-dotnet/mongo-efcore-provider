@@ -1216,6 +1216,12 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                     // `(Level?)o.Customer.Level` is null without a customer, although the property is required.
                     _elementDocument is null
                     && (memberType.IsNullableType() || NativeGroupByBinder.MayLackKeyPart(_queryExpression.Select, element.Path))),
+            // There may be no item, also if the property is required.
+            MongoArrayItemExpression { IsReadThroughProperty: true, Value.Property: { } property }
+                => BsonBinding.CreateGetPropertyValueAtPath(
+                    _elementDocument ?? DocParameter, [..path, memberName], property,
+                    PropertyReadType(property, readsValueOfNullable ? memberType.MakeNullable() : memberType),
+                    nullReadsAsDefault: _elementDocument is null && memberType.IsNullableType()),
             // `(int?)x.Level`: the converted value has the type of the number, but it can be null.
             _ => ReadDocumentConstructionMemberGeneric(
                 construction, path, memberName,
@@ -1431,6 +1437,13 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             return false;
         }
 
+        // `(decimal)(decimal)x.Rank` and `(decimal)(decimal?)x.Rank` are `(decimal)x.Rank`.
+        while (castLeaf.Operand is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } inner
+               && inner.Type.UnwrapNullableType() == type)
+        {
+            castLeaf = inner;
+        }
+
         if (castLeaf.Operand.Type.UnwrapNullableType() == type)
         {
             read = property.IsNullable
@@ -1512,7 +1525,8 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             if (projection.Alias == alias
                 && projection.Expression is MongoArrayItemExpression { IsReadThroughProperty: true, Value.Property: { } property })
             {
-                read = BsonBinding.CreateGetScalarProjectionValueExpression(DocParameter, alias, property, type);
+                // There may be no item, also if the property is required.
+                read = BsonBinding.CreateGetScalarProjectionValueExpression(DocParameter, alias, property, type, type.IsNullableType());
                 return true;
             }
         }

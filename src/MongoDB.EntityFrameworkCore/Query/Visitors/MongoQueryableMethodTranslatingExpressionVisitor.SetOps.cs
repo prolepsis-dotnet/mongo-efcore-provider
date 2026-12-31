@@ -775,6 +775,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         => value switch
         {
             MongoFieldExpression field => field,
+            // `g.OrderBy(e => e.Date).First().City`
+            MongoArrayItemExpression { Value.Property: { } property } item => new MongoFieldExpression(property, item.MemberPath ?? property.GetElementName()),
             // A marked Distinct key's flatten restores MISSING from the marker: $cond [marker, $$REMOVE, "_id.<alias>"]. Without
             // this a marked value-converted key (ClassifyMalformedFieldRead) would look default-serialized and match an operand
             // stored differently.

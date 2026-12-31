@@ -402,7 +402,12 @@ internal static class NativeCardinalityBinder
             if (isPostGroupBySelectlessAggregate)
             {
                 var flattened = select.Projection[0];
-                var flattenedProperty = (flattened.Expression as MongoElementRefExpression)?.ValueProperty;
+                var flattenedProperty = flattened.Expression switch
+                {
+                    MongoElementRefExpression element => element.ValueProperty,
+                    MongoArrayItemExpression item => item.Value.Property,
+                    _ => null
+                };
                 var convertsFlattened = false;
                 if (flattenedProperty is not null && !StoredSerialization.HasDefaultKeySerialization(flattenedProperty)
                     && !(op is MongoAggregateOperator.Min or MongoAggregateOperator.Max
