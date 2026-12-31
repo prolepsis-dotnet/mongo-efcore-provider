@@ -813,8 +813,11 @@ Rendering (null/missing/dialect semantics):
 - **String operators that don't propagate null are null-guarded at render** (`NullPropagating`; `$concat` coalesces to
   `""`). A non-nullable projection leaf over a guarded `Length`/`IndexOf` is flagged `MongoProjection.ThrowsOnNull` and
   read as `T?` (throws "Nullable object must have a value."); one whose null an operator may absorb (`$max`/`$min`,
-  `Sign`) declines (`ClassifyNonNullableValueRead`). Group keys, accumulators and `Min`/`Max`/`Average` over such values
-  decline rather than read null as `0`, including via an upstream alias (`MongoElementRefExpression.ThrowsOnNull`). The exception is a
+  `Sign`) declines (`ClassifyNonNullableValueRead`). Accumulators over such values
+  decline rather than read null as `0`, including via an upstream alias (`MongoElementRefExpression.ThrowsOnNull`). A terminal `Min`/`Max`/`Average`
+  throws if any row is null (`MongoCardinality.ThrowsOnAnyNull`): the winner of a `$min`/`$max` shows it, and an `$avg`, which skips a null, gets a second
+  accumulator that says so (`NativeAggregateReadBack.NullRowField`). `Average` over a value that a group reduced declines, because the reduction
+  has already lost the null (`NativeGroupByBinder.ReadsReducedGroup`), and so does one after a set operation over projected values (#280). The exception is a
   grouped `Min`/`Max`/`Average` of a BARE leaf under an optional complex property (#73): its all-missing group is null, so the group output
   is flagged `ThrowsOnNull` and read strictly (`ReducesPossiblyUnmatchedJoinSideToDefault`'s `readsStrictly`). A flagged output cannot be
   a post-group `Where`/`OrderBy` operand (`TryResolveProjectedAlias`; a throwing group KEY stays usable there), a `Having` side, an ordering aggregate or a nested construction

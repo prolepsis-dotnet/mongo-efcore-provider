@@ -23,7 +23,7 @@ using MongoDB.EntityFrameworkCore.Query.Expressions;
 namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 /// <summary>
-/// How a terminal <c>Min</c>/<c>Max</c> reads its server value back, and which operands the server can reduce faithfully.
+/// How a terminal <c>Min</c>/<c>Max</c>/<c>Average</c> reads its server value back, and which operands the server can reduce faithfully.
 /// </summary>
 internal static class NativeAggregateReadBack
 {
@@ -92,7 +92,7 @@ internal static class NativeAggregateReadBack
            && select.Projection.Any(p => p.Alias == alias && p is { ThrowsWhenUnmatched: true, ThrowsOnNull: false });
 
     /// <summary>
-    /// Whether a non-nullable <c>Min</c>/<c>Max</c> over the computed, possibly null <paramref name="operand"/> can be answered by throwing
+    /// Whether a non-nullable <c>Min</c>/<c>Max</c>/<c>Average</c> over the computed, possibly null <paramref name="operand"/> can be answered by throwing
     /// when any row is null. Not when an operator may absorb the null into a value, and not for a reference that isn't there, which the
     /// reduction skips. Not for a <see cref="bool"/> either, whose null is read as <see langword="false"/> (<see cref="ReadWrappedValue"/>).
     /// </summary>
@@ -113,6 +113,23 @@ internal static class NativeAggregateReadBack
         }
 
         return MongoAggregationExpressionRenderer.ClassifyNonNullableValueRead(resultType, operand) == NonNullableValueRead.ThrowOnNull;
+    }
+
+    /// <summary>The element that says whether a <see cref="FlagsNullRow"/> aggregate had a row without a value.</summary>
+    internal const string NullRowField = "n";
+
+    /// <summary>
+    /// Whether the aggregate's <c>$group</c> also says if any row was null (<see cref="NullRowField"/>). <c>$avg</c> skips a null, and unlike
+    /// the winner of a <c>$min</c>/<c>$max</c> its result can't show that there was one.
+    /// </summary>
+    internal static bool FlagsNullRow(MongoCardinality cardinality)
+        => cardinality is { Aggregate: MongoAggregateOperator.Average, ThrowsOnAnyNull: true };
+
+    /// <summary>Throws EF's "Nullable object must have a value." if a <see cref="FlagsNullRow"/> aggregate had a row without a value.</summary>
+    internal static void ThrowIfNullRow(MongoCardinality cardinality, BsonDocument result)
+    {
+        if (FlagsNullRow(cardinality) && result[NullRowField].AsBoolean)
+            throw new InvalidOperationException(RuntimeNullableValueMessage.Text);
     }
 
     /// <summary>

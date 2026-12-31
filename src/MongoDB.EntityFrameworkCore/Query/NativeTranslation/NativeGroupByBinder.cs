@@ -1672,7 +1672,8 @@ internal static partial class NativeGroupByBinder
         var throwsOnAnyNull = false;
         if (op is not MongoAggregateOperator.Sum && MongoAggregationExpressionRenderer.ReadsNullAsDefault(resultType, operand))
         {
-            if (op is MongoAggregateOperator.Average || !NativeAggregateReadBack.CanThrowOnAnyNull(select, operand, resultType))
+            if (op is MongoAggregateOperator.Average && ReadsReducedGroup(select)
+                || !NativeAggregateReadBack.CanThrowOnAnyNull(select, operand, resultType))
                 return false;
 
             throwsOnAnyNull = true;
@@ -1682,5 +1683,20 @@ internal static partial class NativeGroupByBinder
             op, operand, resultType, throwsOnAnyNull: throwsOnAnyNull);
         select.SetGroupedTerminalAggregate(grouping, cardinality);
         return true;
+    }
+
+    /// <summary>
+    /// Whether the rows may hold a value that a <c>$group</c> reduced (<c>g.Max(o => o.Name.Length)</c>). The reduction skips a null that .NET
+    /// throws for, so what reads its value can't tell that there was one.
+    /// </summary>
+    internal static bool ReadsReducedGroup(MongoSelectDefinition select)
+    {
+        for (var stage = select; stage is not null; stage = stage.PriorStage)
+        {
+            if (stage.Grouping?.Accumulators.Any(accumulator => accumulator.Operand is not null) == true)
+                return true;
+        }
+
+        return false;
     }
 }
