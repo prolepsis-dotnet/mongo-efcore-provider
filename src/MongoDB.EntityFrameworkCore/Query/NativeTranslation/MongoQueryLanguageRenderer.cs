@@ -121,17 +121,58 @@ internal sealed partial class MongoQueryLanguageRenderer
     internal static bool HasNullableItems(Type type)
         => type.TryGetEnumerableElementType() is { } itemType && itemType.IsNullableType();
 
+    /// <summary>Whether a value of the type is an array whose items can be arrays too, in the document. Text, bytes and dictionaries are none there.</summary>
+    internal static bool HasArrayItems(Type type)
+        => type.TryGetEnumerableElementType() is { } itemType
+           && itemType != typeof(string)
+           && itemType != typeof(byte[])
+           && itemType.TryGetEnumerableElementType() is { } innerType
+           && !(innerType.IsGenericType && innerType.GetGenericTypeDefinition() == typeof(KeyValuePair<,>));
+
+    // The type that is stored: `HasConversion(v => v.Tags, ..)` stores an array for a property that is none.
+    private static Type StoredTypeOf(MongoExpression value)
+        => value is MongoFieldExpression { Property: { } property } && property.FindTypeMapping()?.Converter is { } converter
+            ? converter.ProviderClrType
+            : value.Type;
+
     /// <summary>
     /// The operators for an array that equals, or doesn't equal, <paramref name="value"/>. <c>{ Tags: null }</c> also matches an array that has a
-    /// null item (#302), but <c>$type: "array"</c> only the array itself. The two are exact complements, whatever is stored.
+    /// null item (#302), but <c>$type: "array"</c> only the array itself. If the items can be arrays, any value can be that of an item (#586); an
+    /// array that equals it has no such item, because it would have to hold itself. The two are exact complements, whatever is stored.
     /// </summary>
-    internal static BsonDocument ArrayEqualityOperators(MongoBinaryOperator comparison, BsonValue value)
+    internal static BsonDocument ArrayEqualityOperators(MongoBinaryOperator comparison, BsonValue value, bool itemsCanBeArrays)
     {
-        if (!value.IsBsonNull)
+        if (!value.IsBsonNull && !itemsCanBeArrays)
             return new BsonDocument(comparison is MongoBinaryOperator.Equal ? "$eq" : "$ne", value);
 
-        var isNull = new BsonDocument { { "$eq", value }, { "$not", new BsonDocument("$type", "array") } };
-        return comparison is MongoBinaryOperator.Equal ? isNull : new BsonDocument("$not", isNull);
+        var onlyInAnItem = value.IsBsonNull
+            ? new BsonDocument("$type", "array")
+            : new BsonDocument("$elemMatch", new BsonDocument("$eq", value));
+        var isEqual = new BsonDocument { { "$eq", value }, { "$not", onlyInAnItem } };
+        return comparison is MongoBinaryOperator.Equal ? isEqual : new BsonDocument("$not", isEqual);
+    }
+
+    /// <summary>
+    /// The filters of which one matches if the array at <paramref name="path"/>, whose items can be arrays, is one of <paramref name="values"/> (#586).
+    /// </summary>
+    /// <remarks>
+    /// An array with an item among the values is left out, which is wrong for a value that has such an item itself (<c>[[]]</c> in <c>[[], [[]]]</c>).
+    /// An item is always nested less deeply than its array, so there is no such value among those of one depth, and each depth gets a filter.
+    /// </remarks>
+    internal static BsonArray NestedArrayMembershipFilters(string path, BsonArray values)
+    {
+        var filters = new BsonArray(values.GroupBy(DepthOf).OrderBy(depth => depth.Key).Select(depth => FilterFor(new BsonArray(depth))));
+        return filters.Count > 0 ? filters : [FilterFor([])];
+
+        BsonDocument FilterFor(BsonArray sameDepth)
+            => new(path, new BsonDocument
+            {
+                { "$in", sameDepth },
+                { "$not", new BsonDocument("$elemMatch", new BsonDocument("$in", sameDepth)) }
+            });
+
+        static int DepthOf(BsonValue value)
+            => value is BsonArray items ? 1 + items.Select(DepthOf).DefaultIfEmpty().Max() : 0;
     }
 
     /// <summary>
@@ -169,11 +210,16 @@ internal sealed partial class MongoQueryLanguageRenderer
         };
         var value = MongoValueRenderer.RenderValue(binary.Right, placeholders);
         if (binary.Operator is MongoBinaryOperator.Equal or MongoBinaryOperator.NotEqual
-            && HasNullableItems(binary.Left.Type) && !IsVectorSearchFilter)
+            && StoredTypeOf(binary.Left) is var leftType && HasNullableItems(leftType) && !IsVectorSearchFilter)
         {
+            var itemsCanBeArrays = HasArrayItems(leftType);
+
             // Whether a parameter is null is only known per execution.
             return new BsonDocument(
-                elementName, placeholders.TryMakeArrayEquality(value, binary.Operator) ? value : ArrayEqualityOperators(binary.Operator, value));
+                elementName,
+                placeholders.TryMakeArrayEquality(value, binary.Operator, itemsCanBeArrays)
+                    ? value
+                    : ArrayEqualityOperators(binary.Operator, value, itemsCanBeArrays));
         }
 
         var op = binary.Operator switch
@@ -318,25 +364,32 @@ internal sealed partial class MongoQueryLanguageRenderer
     {
         var path = inExpr.Field.ElementName;
         var values = MongoValueRenderer.RenderInValues(inExpr.Values, placeholders);
-        if (!HasNullableItems(inExpr.Field.Type) || IsVectorSearchFilter)
+        var storedType = StoredTypeOf(inExpr.Field);
+        if (!HasNullableItems(storedType) || IsVectorSearchFilter)
             return new BsonDocument(path, new BsonDocument(inExpr.Negated ? "$nin" : "$in", values));
 
-        // Whether there is a null among the values of a parameter is only known per execution.
+        // Whether there is a null among the values of a parameter, and whether one is an item of another, is only known per execution.
+        var itemsCanBeArrays = HasArrayItems(storedType);
+        if (itemsCanBeArrays && placeholders.TryMakeNestedArrayMembership(values, path))
+            return new BsonDocument(inExpr.Negated ? "$nor" : "$or", values);
+
         if (placeholders.TryMakeArrayMembership(values, inExpr.Negated))
             return new BsonDocument(path, values);
 
         var array = values.AsBsonArray;
         if (!array.Any(value => PlaceholderTable.TryGetPlaceholderIndex(value, out _)))
-            return new BsonDocument(path, ArrayMembershipOperators(inExpr.Negated, array));
+            return itemsCanBeArrays
+                ? new BsonDocument(inExpr.Negated ? "$nor" : "$or", NestedArrayMembershipFilters(path, array))
+                : new BsonDocument(path, ArrayMembershipOperators(inExpr.Negated, array));
 
         // `new[] { a, b }.Contains(x.Tags)`: each value is a parameter of its own.
         return new BsonDocument(
             inExpr.Negated ? "$nor" : "$or",
             new BsonArray(array.Select(value => new BsonDocument(
                 path,
-                placeholders.TryMakeArrayEquality(value, MongoBinaryOperator.Equal)
+                placeholders.TryMakeArrayEquality(value, MongoBinaryOperator.Equal, itemsCanBeArrays)
                     ? value
-                    : ArrayEqualityOperators(MongoBinaryOperator.Equal, value)))));
+                    : ArrayEqualityOperators(MongoBinaryOperator.Equal, value, itemsCanBeArrays)))));
     }
 
     // arrayField.Contains(value) is the implicit element match { field: { $eq: value } } (see Eq); negation uses $ne,
