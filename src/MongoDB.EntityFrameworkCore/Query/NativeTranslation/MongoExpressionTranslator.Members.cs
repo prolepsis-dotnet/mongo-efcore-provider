@@ -688,8 +688,9 @@ internal sealed partial class MongoExpressionTranslator
 
         if (scope.IsSetOperation)
         {
-            // Any operand's values can be in the row. A DateTime is excluded because a constant would ignore a property's DateTimeKind. A part of one is a number.
-            if (scalarType == typeof(DateTime) && !isPartRead
+            // Any operand's values can be in the row. A value that a DateTime is compared with is sent as an instant, so every operand has to give one: not a Local
+            // property, a clock time, a captured date or the clock. A part of a date is a number.
+            if (scalarType == typeof(DateTime) && !isPartRead && !scope.HoldsStoredUtcDates(projection.Alias)
                 || !scope.HasValueInEveryRow(projection.Alias, viewType)
                 || !scope.HasDefaultStorage(projection.Alias)
                 || scope.Types(projection.Alias, viewType).Any(

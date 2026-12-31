@@ -70,6 +70,10 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
     public bool IsSetOperation
         => Operands.Count > 1;
 
+    /// <summary>Whether the rows come from a set operation, also if they were grouped after it.</summary>
+    public bool ReadsSetOperation
+        => IsSetOperation || Operands.Any(operand => operand.PriorRows.Count > 1);
+
     /// <summary>
     /// Whether an aggregate without a selector can reduce the bare value under <paramref name="alias"/>: every operand stores it in its default form
     /// (or computes a <c>TimeOfDay</c>, when <paramref name="reducesTimeOfDay"/>), and none has a null that a non-nullable result would have to throw
@@ -301,6 +305,13 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
                                       && !NativeDateTimeKindReadBack.IsKindSensitiveProjection(operand, value)
                                       && !NativeDateTimeKindReadBack.HoldsClockOrCapturedDate(operand, value)
                                       && (readType.IsNullableType() || !(AccumulatorOf(operand, value)?.Operand ?? ValueOf(operand, value)).Type.IsNullableType()));
+
+    /// <summary>
+    /// Whether every operand gives a <c>DateTime</c> under <paramref name="alias"/> that is known to be an instant which is read back as UTC: it is made from stored
+    /// dates alone. It can then be compared and sorted without its property.
+    /// </summary>
+    public bool HoldsStoredUtcDates(string alias)
+        => Operands.All(operand => ProjectionOf(operand, alias).Expression is { } value && NativeDateTimeKindReadBack.IsUtcProjection(operand, value));
 
     /// <summary>The types of the values under <paramref name="alias"/>, which is read as <paramref name="readType"/>, one for each operand.</summary>
     public IEnumerable<Type> Types(string alias, Type readType)

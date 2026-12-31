@@ -716,6 +716,9 @@ Scope, joins, grouping:
   branch where a test of that reference proves it is there (`x.Ref == null ? 0 : x.Ref.Num`), not where its key is tested. A member of an object that an
   operand constructs, or of its whole key (`x.N.Value`), is looked up by its path (`ProjectionOf`). The client evaluates a final
   `Select` over the combined rows (`TryEvaluateSelectOverProjectedRows`, #558), and an operator that reads what it computes is refused.
+  - A computed date (`x.Date.Date`, `x.Date.AddDays(1)`) has no property that says how to send a value to compare it with, so it is compared and sorted only if every operand's is
+    known to be made from stored UTC dates (`HoldsStoredUtcDates`): not a Local one, a clock time, a captured value or the clock. `IsFromStoredDates` lists what is known. An operand
+    that groups the rows of a set operation of its own is refused. Its text is refused too, also after a `GroupBy` of the rows (`ReadsSetOperation`), because the server has a date format of its own (#608).
 - **After a `Select` on a set op of whole entities** (`a.Concat(b).Select(x => x.Rank)`, `IsProjectionOfSetOpOutput`) the rows are documents until the final
   `$project`, as without a set op: the `$limit` of `First`/`Single` and the `$match` of `Contains` go to `TrailingOps`, and `Sum`/`Max` reduce the projected value.
 - **A whole owned object or complex value as a key, or in one** (`GroupBy(o => o.Address)`) is grouped by its contents (`TryTranslateObject`): one key part, rendered by
