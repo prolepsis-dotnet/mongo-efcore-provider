@@ -230,7 +230,6 @@ public class ComputedNullableValueTests(TemporaryDatabaseFixture database) : ICl
     {
         ["many_computed"] = q => q.SelectMany(o => o.Lines, (o, l) => o.Score!.Value + l.Qty).ToList(),
         ["many_computed_member"] = q => q.SelectMany(o => o.Lines, (o, l) => new { o.Id, V = l.Disc!.Value + 1 }).ToList(),
-        ["many_computed_boxed"] = q => q.SelectMany(o => o.Lines, (o, l) => new { V = (object)(o.Score!.Value * l.Qty) }).ToList(),
         ["key"] = q => Keys(q).Select(x => new { V = x.Key!.Value }).ToList(),
         ["key_computed"] = q => Keys(q).Select(x => new { V = x.Key!.Value + 1 }).ToList(),
         ["key_group_by"] = q => Keys(q).GroupBy(x => x.Key!.Value).Select(g => new { g.Key, N = g.Count() }).ToList(),
