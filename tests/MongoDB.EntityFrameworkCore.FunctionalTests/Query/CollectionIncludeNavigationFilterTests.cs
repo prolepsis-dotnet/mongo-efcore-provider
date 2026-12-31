@@ -304,6 +304,8 @@ public class CollectionIncludeNavigationFilterTests(TemporaryDatabaseFixture dat
             ("3", k => k.Region!.Rank < two),
             ("1 2 4 5", k => !(k.Region!.Rank < 2)),
             ("1 3", k => k.Region!.Rank.HasValue),
+            ("2 4 5", k => !k.Region!.Rank.HasValue),
+            ("2 4 5", k => k.Region!.Rank.HasValue == false),
             ("4 5", k => k.Region == null),
             ("1 2 3", k => k.Region != null),
             ("2 3", k => k.Region != null && k.Region.Zone != 1),
