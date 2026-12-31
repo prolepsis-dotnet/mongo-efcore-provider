@@ -36,11 +36,16 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 public class ArrayOfArraysTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
     private static readonly List<List<string?>?>?[] Values =
-        [null, [], [[]], [[], []], [["a"]], [["a"], []], [[null]], [null], [null, []], [["a", "b"], ["a"]]];
+        [
+            null, [], [[]], [[], []], [["a"]], [["a"], []], [[null]], [null], [null, []], [["a", "b"], ["a"]],
+            // Text that a culture takes for the same, and the server doesn't: "a" too with a character that has no width, and an e with an accent.
+            [["a\u200D"]], [["\u00E9"]], [["e\u0301"]]
+        ];
 
     // Every value, and lists of which one value is an item of another.
     private static readonly List<List<List<string?>?>?>[] Lists =
-        [[], [[]], [null], [[], [[]]], [[[]], [], null], [[], [["a"]]], [[null], []], [[null], null], [[["a"]], [["a"], []]], [.. Values]];
+        [[], [[]], [null], [[], [[]]], [[[]], [], null], [[], [["a"]]], [[null], []], [[null], null], [[["a"]], [["a"], []]],
+            [[["a"]], [["a\u200D"]], [["e\u0301"]], [["\u00E9"]]], [.. Values]];
 
     private static string Json(object? value) => JsonSerializer.Serialize(value);
 
@@ -81,6 +86,18 @@ public class ArrayOfArraysTests(TemporaryDatabaseFixture database) : IClassFixtu
         }
     }
 
+    // One filter for each value would take seconds on a large collection.
+    [Fact]
+    public void Many_values_with_an_item_among_them_share_a_filter()
+    {
+        var (loggerFactory, spyLogger) = SpyLoggerProvider.Create();
+        using var db = CreateContext(Seed(), loggerFactory);
+        List<List<List<string?>?>?> lists = [[], .. Enumerable.Range(0, 100).Select(i => new List<List<string?>?> { new() { "v" + i }, new() }), [["a"], []]];
+
+        Assert.Equal([1, 5], db.Items.Where(x => lists.Contains(x.Nested)).Select(x => x.Id).ToList().Order());
+        Assert.Equal(2, spyLogger.GetLogMessagesByEventId(MongoEventId.ExecutedMqlQuery)[^1].Split("$elemMatch").Length - 1);
+    }
+
     [Fact]
     public void One_of_two_parameters()
     {
@@ -109,7 +126,7 @@ public class ArrayOfArraysTests(TemporaryDatabaseFixture database) : IClassFixtu
         AssertFilter("""{ "Nested" : { "$eq" : [], "$not" : { "$elemMatch" : { "$eq" : [] } } } }""", x => x.Nested == nested);
         AssertFilter("""{ "Nested" : { "$not" : { "$eq" : [], "$not" : { "$elemMatch" : { "$eq" : [] } } } } }""", x => x.Nested != nested);
         AssertFilter(
-            """{ "$or" : [{ "Nested" : { "$in" : [[]], "$not" : { "$elemMatch" : { "$in" : [[]] } } } }, { "Nested" : { "$eq" : [[]], "$not" : { "$elemMatch" : { "$eq" : [[]] } } } }] }""",
+            """{ "$or" : [{ "Nested" : { "$in" : [[]], "$not" : { "$elemMatch" : { "$in" : [[]] } } } }, { "Nested" : { "$in" : [[[]]], "$not" : { "$elemMatch" : { "$in" : [[[]]] } } } }] }""",
             x => lists.Contains(x.Nested));
 
         void AssertFilter(string expected, Expression<Func<Item, bool>> predicate)
@@ -179,7 +196,7 @@ public class ArrayOfArraysTests(TemporaryDatabaseFixture database) : IClassFixtu
         List<List<List<string?>?>?> lists = [[["a"]], null];
         Assert.Equal(1, db.Items.Where(x => x.Nested == empty).ExecuteDelete());
         Assert.Equal(2, db.Items.Where(x => lists.Contains(x.Nested)).ExecuteDelete());
-        Assert.Equal([2, 3, 5, 6, 7, 8, 9], db.Items.OrderBy(x => x.Id).Select(x => x.Id).ToList());
+        Assert.Equal([2, 3, .. Enumerable.Range(5, Values.Length - 5)], db.Items.OrderBy(x => x.Id).Select(x => x.Id).ToList());
     }
 #endif
 

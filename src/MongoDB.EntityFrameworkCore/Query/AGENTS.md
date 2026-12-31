@@ -1353,8 +1353,8 @@ Shapers and projections:
     list has the same problem inside `$in` (#510): `ArrayMembershipOperators` keeps the `$in`, for the index, and takes out the arrays that aren't among the other
     values. For a parameter that is decided in each execution (`TryMakeArrayMembership`); `new[] { a, b }` with parameters is an `$or` of equalities.
   - **`{ Nested: [] }` also matches `[[]]`** (#586): where the items can be arrays (`HasArrayItems`), any value can be that of an item, so every comparison
-    gets `$not: { $elemMatch: { $eq: value } }` beside it, which is exact because no array holds itself. In a list one value can be an item of another, and then
-    needs a filter of its own, so `Contains` is an `$or` or `$nor` whose filters are built in each execution (`TryMakeNestedArrayMembership`). All of this goes by the type
+    gets `$not: { $elemMatch: { $eq: value } }` beside it, which is exact because no array holds itself. In a list one value can be an item of another, but not of one
+    that is nested as deeply, so `Contains` is an `$or` or `$nor` with a filter for each depth, built in each execution (`TryMakeNestedArrayMembership`). All of this goes by the type
     that is stored (`StoredTypeOf`), which a converter can make an array. The bridge doesn't do it.
   - **Values are serialized by the array's ITEM serializer** (`TranslateElementValue`), and relational operators, `Max` and `Min` need
     `IsServerOrdered`: a `Guid`, `TimeSpan` or `DateTimeOffset` does not sort as in .NET.

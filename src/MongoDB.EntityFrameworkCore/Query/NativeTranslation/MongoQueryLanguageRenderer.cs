@@ -156,26 +156,23 @@ internal sealed partial class MongoQueryLanguageRenderer
     /// The filters of which one matches if the array at <paramref name="path"/>, whose items can be arrays, is one of <paramref name="values"/> (#586).
     /// </summary>
     /// <remarks>
-    /// An array with an item among the values is left out, which is right for all values but those that have such an item themselves
-    /// (<c>[[]]</c> in <c>[[], [[]]]</c>). Each of those gets a filter of its own.
+    /// An array with an item among the values is left out, which is wrong for a value that has such an item itself (<c>[[]]</c> in <c>[[], [[]]]</c>).
+    /// An item is always nested less deeply than its array, so there is no such value among those of one depth, and each depth gets a filter.
     /// </remarks>
     internal static BsonArray NestedArrayMembershipFilters(string path, BsonArray values)
     {
-        // Equal as the server sees it: 1.0 is 1.00.
-        var all = new SortedSet<BsonValue>(values);
-        var withItemAmongThem = all.Where(value => value is BsonArray items && items.Any(all.Contains)).ToList();
-        var others = new BsonArray(all.Except(withItemAmongThem));
-        var filters = new BsonArray
-        {
-            new BsonDocument(path, new BsonDocument
+        var filters = new BsonArray(values.GroupBy(DepthOf).OrderBy(depth => depth.Key).Select(depth => FilterFor(new BsonArray(depth))));
+        return filters.Count > 0 ? filters : [FilterFor([])];
+
+        BsonDocument FilterFor(BsonArray sameDepth)
+            => new(path, new BsonDocument
             {
-                { "$in", others },
-                { "$not", new BsonDocument("$elemMatch", new BsonDocument("$in", others)) }
-            })
-        };
-        filters.AddRange(withItemAmongThem.Select(
-            value => new BsonDocument(path, ArrayEqualityOperators(MongoBinaryOperator.Equal, value, itemsCanBeArrays: true))));
-        return filters;
+                { "$in", sameDepth },
+                { "$not", new BsonDocument("$elemMatch", new BsonDocument("$in", sameDepth)) }
+            });
+
+        static int DepthOf(BsonValue value)
+            => value is BsonArray items ? 1 + items.Select(DepthOf).DefaultIfEmpty().Max() : 0;
     }
 
     /// <summary>
