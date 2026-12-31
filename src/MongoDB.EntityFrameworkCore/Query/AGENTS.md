@@ -835,6 +835,13 @@ Rendering (null/missing/dialect semantics):
   this into `HasDefaultKeySerialization`.
   The server would extract a date part of a Local-kind property in UTC (EF-459), so both paths refuse it wherever the server needs it: filters, sorts,
   groups, aggregates, set operations and bulk operations. In a final `Select` the client evaluates it, in the time zone of the computer.
+  - A part of a date in the rows of a `GroupBy`, `Distinct` or set operation (`x.Last.Year`): the row doesn't tell the property, so ask what the value was made from
+    (`IsStoredAsUtc`), also through an earlier grouping. Refused: a value made from the clock or a captured date, whose kind decides what it shows, and one of an
+    optional reference that can be missing (`MongoGroupingKeyPart.ReadsNullStrictly`), whose null would be read as 0.
+  - In `(x.Sent ?? day).Hour` a captured `day` is sent as the time that it shows (`DateTimeOffsetBoundKind.ClockTime`). `.Date` gives a date again, which is compared with
+    instants, so off UTC it throws for a `day` that isn't UTC, and it is refused for the clock.
+- **A projection that is the whole row is marked** (`MongoProjection.IsRow`, `Select(o => o.Date)`): its alias is no member. A `DateTime` has a `Date` of its own (#556). Set it
+  wherever a bare body is staged. After a `Distinct` of single values the parameter is the value (`MongoGroupingKeyPart.IsValueOfRow` sets `SelfParam`).
 - **A date constructed from parts (`new DateTime(x.When.Year, x.When.Month, 1)`) is translated only as a group key** (`MongoConstructedDateExpression`, `$dateFromParts`).
   A final `Select` constructs it on the client, and a `Distinct` compares its parts.
   - .NET throws for a date that doesn't exist, where the server carries it over into the next month, so a date that isn't known to exist (`MayNotExist`) is

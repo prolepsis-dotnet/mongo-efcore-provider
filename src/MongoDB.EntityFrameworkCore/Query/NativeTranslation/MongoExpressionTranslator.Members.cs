@@ -619,10 +619,23 @@ internal sealed partial class MongoExpressionTranslator
         return false;
     }
 
+    // As MongoProjectedAliasScope.IsStoredAsUtc, for a row of a Distinct. A value that an earlier grouping made doesn't tell its property, but the part does.
+    private static bool IsStoredAsUtc(MongoGrouping rows, Expression node)
+    {
+        var part = node is ParameterExpression ? rows.Key is [var row] ? row : null : FindDistinctKeyPart(rows, node, root: null);
+        return part is { ReadsNullStrictly: false, CastByReader: false, FieldRef: var source }
+               && (part.IsStoredAsUtc
+                   || source is not MongoElementRefExpression { ValueProperty: null }
+                   && !NativeDateTimeKindReadBack.HoldsClockOrCapturedDate(source)
+                   && AllFieldsDefaultSerialized(source)
+                   && !NativeDateTimeKindReadBack.ReferencesKindSensitiveProperty(source))
+               && (node.Type.IsNullableType() || !source.Type.IsNullableType());
+    }
+
     // The ProjectedAliasScope half of TryResolveFlattenedAlias: root by reference, alias by the Select's member name.
     // No IProperty, so comparisons render in the aggregation dialect ($expr).
     private static bool TryResolveProjectedAlias(
-        MongoProjectedAliasScope scope, Expression node, [NotNullWhen(true)] out MongoElementRefExpression? fieldRef)
+        MongoProjectedAliasScope scope, Expression node, [NotNullWhen(true)] out MongoElementRefExpression? fieldRef, bool isPartRead = false)
     {
         fieldRef = null;
 
@@ -673,8 +686,8 @@ internal sealed partial class MongoExpressionTranslator
 
         if (scope.IsSetOperation)
         {
-            // Any operand's values can be in the row. A DateTime is excluded because a constant would ignore a property's DateTimeKind.
-            if (scalarType == typeof(DateTime)
+            // Any operand's values can be in the row. A DateTime is excluded because a constant would ignore a property's DateTimeKind. A part of one is a number.
+            if (scalarType == typeof(DateTime) && !isPartRead
                 || !scope.HasValueInEveryRow(projection.Alias, viewType)
                 || !scope.HasDefaultStorage(projection.Alias)
                 || scope.Types(projection.Alias, viewType).Any(
