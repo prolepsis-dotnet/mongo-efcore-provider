@@ -130,7 +130,7 @@ public class MixedReaderClientLeafTests(TemporaryDatabaseFixture database) : ICl
     public void StartsWith_another_field_read_from_whole_documents(string mode)
         => AssertRows(mode, q => q.Select(x => new { U = x.S!.ToUpper(), F = string.Compare(x.S, x.T), V = x.S!.StartsWith(x.T!) })
                 .AsEnumerable().Select(x => Show(x.U) + ":" + x.F + ":" + x.V),
-            [Throws, Throws, Throws, Throws, "ABC:-1:False"]);
+            ["<null>:0:False", "<null>:0:False", "<null>:-1:False", "ABC:1:False", "ABC:-1:False"]);
 
     [Theory]
     [InlineData(nameof(MongoQueryProvider.Native))]
