@@ -1275,17 +1275,22 @@ Over objects the same code throws for such a value.
 
 To include them, say so: `i.Name == null || i.Name == "" || i.Name[0] != 'A'`.
 
-### Vector index names that would collide are now qualified
+### Vector index names that would collide are now qualified, or rejected
 
 This affects only models with more than one vector index of the same name in one collection, with every query provider.
 
 #### Old behavior
 
-The default name of a vector index is the property name followed by `VectorIndex`, so vector indexes on same-named properties of different owned types got the same name. Only one of them was created, with no error.
+The default name of a vector index is the property name followed by `VectorIndex`, so vector indexes on same-named properties of different owned types, or of different types in a hierarchy, got the same name. Only one of them was created, with no error. The same happened to different indexes that were given one name explicitly.
 
 #### New behavior
 
 - When default names would collide, each index on an owned type is prefixed with its path, for example `Front_VecVectorIndex` and `Back_VecVectorIndex`. An index on the document root keeps `VecVectorIndex`. A default name is also prefixed when it matches an explicit name given to a different index. Names that don't collide are unchanged.
+- Building the model throws `InvalidOperationException` ("... has more than one vector index named ...") if different indexes in one collection still have the same name. This happens when:
+  - two types derived from the same entity type each have a vector index on a property of the same name, and the properties are stored in different elements or the indexes have different options, such as the number of dimensions. Both indexes are on the document root, so neither name gets a prefix.
+  - different indexes have the same explicit name.
+
+  Two indexes with the same name and the same definition are still accepted, because one index serves both.
 
 #### Why
 

@@ -204,4 +204,80 @@ public class IndexNamingAndOptionsTests
         Assert.Null(options.Name);
         Assert.Null(options.Unique);
     }
+
+    class Shape
+    {
+        public ObjectId Id { get; set; }
+    }
+
+    class Disc : Shape
+    {
+        public float[] Vec { get; set; }
+    }
+
+    class Cube : Shape
+    {
+        public float[] Vec { get; set; }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Vector_indexes_of_sibling_types_need_names_of_their_own(bool named)
+    {
+        using var db = SingleEntityDbContext.Create<Shape>(mb =>
+        {
+            mb.Entity<Disc>(b =>
+            {
+                b.Property(d => d.Vec).HasElementName("dv");
+                (named ? b.HasIndex(d => d.Vec, "DiscVec") : b.HasIndex(d => d.Vec)).IsVectorIndex(VectorSimilarity.Cosine, 2);
+            });
+            mb.Entity<Cube>(b =>
+            {
+                b.Property(c => c.Vec).HasElementName("cv");
+                (named ? b.HasIndex(c => c.Vec, "CubeVec") : b.HasIndex(c => c.Vec)).IsVectorIndex(VectorSimilarity.Cosine, 2);
+            });
+        });
+
+        if (named)
+        {
+            Assert.Equal(["CubeVec", "DiscVec"], VectorIndexNames(db));
+        }
+        else
+        {
+            Assert.Contains(
+                "has more than one vector index named 'VecVectorIndex'",
+                Assert.Throws<InvalidOperationException>(() => db.Model).Message);
+        }
+    }
+
+#if !EF8 && !EF9 && !EF10
+    class Building
+    {
+        public ObjectId Id { get; set; }
+        public Place Place { get; set; } = new();
+    }
+
+    class Place
+    {
+        public float[] Vec { get; set; }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void An_index_on_a_complex_property_is_rejected_with_a_clear_message(bool vector)
+    {
+        using var db = SingleEntityDbContext.Create<Building>(mb => mb.Entity<Building>(b =>
+        {
+            b.ComplexProperty(x => x.Place);
+            var index = b.HasIndex("Place");
+            if (vector) index.IsVectorIndex(VectorSimilarity.Cosine, 2);
+        }));
+
+        Assert.Contains(
+            "complex property 'Place'",
+            Assert.Throws<InvalidOperationException>(() => db.Model).Message);
+    }
+#endif
 }
