@@ -1216,8 +1216,10 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                     // `(Level?)o.Customer.Level` is null without a customer, although the property is required.
                     _elementDocument is null
                     && (memberType.IsNullableType() || NativeGroupByBinder.MayLackKeyPart(_queryExpression.Select, element.Path))),
+            // `(int?)x.Level`: the converted value has the type of the number, but it can be null.
             _ => ReadDocumentConstructionMemberGeneric(
-                construction, path, memberName, readsValueOfNullable ? value.Type.MakeNullable() : value.Type)
+                construction, path, memberName,
+                readsValueOfNullable || Nullable.GetUnderlyingType(memberType) is not null && value.Type.IsValueType ? value.Type.MakeNullable() : value.Type)
         };
 
         return read.ConvertIfRequired(memberType);

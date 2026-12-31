@@ -693,9 +693,10 @@ Scope, joins, grouping:
   before the other fields: rows that are equal then didn't match (`RenderProject`). A missing member is read as null like the others, except where C# reads a non-nullable type:
   that has to throw. A null of source2 behind one declines. A `Distinct` keeps a missing required member apart from a null one, but not under a joined
   or owned document, which is missing in ordinary data (`WithNullUnderMissingParent`).
-  - An `int` or `long` that the operands store as different types of number is converted to its own type in each operand that doesn't store it so
+  - A whole number or an enum that the operands store as different types of number is converted to its own type in each operand that doesn't store it so
     (`ReadNumbersAlike`, #280), also in a new object and in all operands of an earlier link; later operators then see a computed number. Not if all store it alike, so that a
-    filter after them can compare the stored value. It replaces the projections before the checks, and puts them back if one declines. Text, a converter of the
+    filter after them can compare the stored value, unless one is a group's aggregate, which has no property to compare it by. A small or an unsigned integer is converted as
+    `ComputationTypeOf` says, and an enum as `NumberTypeOfEnum`. A `ulong` (#482) and an enum over a `uint` or `ulong`, whose larger values are stored as negative numbers, decline. It replaces the projections before the checks, and puts them back if one declines. Text, a converter of the
     model's own, and a `double` or `decimal` stored as the other still decline (#476).
     The shaper reads such a number by its own type (`AnOperandConvertsNumber`), never through source1's property, which says nothing about the other rows: they can hold
     a number too large for its converter, or a null. A null behind a non-nullable type throws, also in a new object or a group key. Only a row that is read can throw: a missing number that `Intersect`, a filter
@@ -706,7 +707,8 @@ Scope, joins, grouping:
 - **Operators after a projected set op read its aliases, in `TrailingOps`** (`IsProjectedSetOpOutput`, `MongoProjectedAliasScope.For`): `Where`,
   sorting, paging, `First`/`Single`/`Last`, scalar aggregates, `Contains`, `Distinct` and further set ops. An alias's rows come from every
   operand, so check all of them (`Operands`): each must be a property stored alike, which then serializes the other side of a comparison, or a
-  default-serialized value of a type `BsonValue.Create` maps. A value that some operand can store as null behind a non-nullable type declines,
+  default-serialized value of a type `BsonValue.Create` maps. `(int)x.Level` and `(long)x.Short` project the bare field, whose type is not the one that the operator sees
+  (`HoldsWholeNumber`). A value that some operand can store as null behind a non-nullable type declines,
   because a filter would silently drop or keep the row that reading must throw for (`HasValueInEveryRow`). A value of a reference has one on the
   branch where a test of that reference proves it is there (`x.Ref == null ? 0 : x.Ref.Num`), not where its key is tested. A member of an object that an
   operand constructs, or of its whole key (`x.N.Value`), is looked up by its path (`ProjectionOf`). The client evaluates a final
@@ -763,7 +765,9 @@ Rendering (null/missing/dialect semantics):
     `TryTranslateField`.
     - A `byte`, `sbyte`, `short` or `ushort` is computed with as an `int`, and a `uint` as a `long` (`StoredOrdering.ComputationTypeOf`). The node keeps the
       property's type, and only `MongoConvertExpression.RenderedOperator` knows the operator. A cast to such a type is still refused, because it can wrap: the
-      translator asks `ToOperatorFor`. A `ulong`, `float` or `enum` that is stored as another number is refused (#482).
+      translator asks `ToOperatorFor`. A `ulong` or `float` that is stored as another number is refused (#482).
+    - An enum stored as another number is converted where the server needs the number: a cast to its underlying type, and a branch of `??` or `?:` (`AsNumberOfEnum`).
+      A final `Select` leaves both to the client (`ConvertsStoredEnum`), which reads a null of a required enum as its default.
   - Equality with a value still compares the stored string, which an index can serve. The other comparisons go to `$expr`.
   - `$elemMatch` can't convert, so such a predicate over an owned collection is a `MongoQuantifierExpression`, like a correlated one.
   - The conversion of a missing element is null, so `MayBeNull` is true for it and `<` gets its null guard.

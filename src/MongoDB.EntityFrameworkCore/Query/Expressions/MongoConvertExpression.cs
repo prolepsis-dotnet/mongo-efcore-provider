@@ -71,8 +71,20 @@ internal sealed class MongoConvertExpression(MongoExpression operand, Type clrTy
     /// <summary>
     /// The operator that this conversion renders as, or <see langword="null"/>. Unlike a cast, for which the translator asks
     /// <see cref="ToOperatorFor"/>, the read of a stored number can have the type of a small or an unsigned integer. The number fits that
-    /// type already, so the server only has to hold it as the type that it is computed with (<see cref="StoredOrdering.ComputationTypeOf"/>).
+    /// type already, so the server only has to hold it as the type that it is computed with (<see cref="StoredOrdering.ComputationTypeOf"/>), or as the
+    /// number that an enum is stored as (<see cref="NumberTypeOfEnum"/>).
     /// </summary>
     public string? RenderedOperator
-        => ToOperatorFor(StoredOrdering.ComputationTypeOf(Type) ?? Type);
+        => ToOperatorFor(StoredOrdering.ComputationTypeOf(Type) ?? NumberTypeOfEnum(Type) ?? Type);
+
+    /// <summary>
+    /// The type of number that a value of the enum <paramref name="clrType"/> is stored as by default: a <c>long</c> if its underlying type is one,
+    /// otherwise an <c>int</c>. <see langword="null"/> for another type, and for an enum over <c>uint</c> or <c>ulong</c>, whose larger values are stored
+    /// as negative numbers.
+    /// </summary>
+    public static Type? NumberTypeOfEnum(Type clrType)
+        => clrType.UnwrapNullableType() is { IsEnum: true } type && Enum.GetUnderlyingType(type) is var underlying
+                                                                && underlying != typeof(uint) && underlying != typeof(ulong)
+            ? underlying == typeof(long) ? typeof(long) : typeof(int)
+            : null;
 }

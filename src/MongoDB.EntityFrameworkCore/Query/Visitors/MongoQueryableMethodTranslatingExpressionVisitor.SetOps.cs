@@ -684,7 +684,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
                 return ReadMembersAlike(values);
 
             var fields = values.Select(v => StoredField(v.Select, v.Value)).ToList();
-            if (fields.All(IsStoredAsItself) || !mustBeDefault && fields.All(f => StoredSerializationsMatch(fields[0], f)))
+            if (fields.All(IsStoredAsItself)
+                || !mustBeDefault && fields.All(f => StoredSerializationsMatch(fields[0], f)) && !values.Any(v => IsAggregate(v.Select, v.Value)))
                 return null;
 
             var converted = values.Select((v, i) => IsStoredAsItself(fields[i]) ? v.Value : AsOwnType(v.Value, fields[i]!.Property)).ToList();
@@ -711,11 +712,17 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             return isChanged ? made.Select((m, i) => new MongoDocumentConstructionExpression(m.OriginalExpression, members[i])).ToList() : null;
         }
 
+        // A later operator can't compare it by a property, as it does the others that are stored alike.
+        static bool IsAggregate(MongoSelectDefinition select, MongoExpression value)
+            => value is MongoElementRefExpression { Path: var path } && select.Grouping?.Accumulators.Any(a => a.OutputField == path) == true;
+
         static bool IsStoredAsItself(MongoFieldExpression? field)
             => field is null || StoredSerialization.HasDefaultKeySerialization(field.Property);
 
         static MongoExpression? AsOwnType(MongoExpression value, IProperty property)
-            => property.ClrType.UnwrapNullableType() is var type && (type == typeof(int) || type == typeof(long))
+            => property.ClrType.UnwrapNullableType() is var type
+               && (StoredOrdering.ComputationTypeOf(type) ?? MongoConvertExpression.NumberTypeOfEnum(type)) is { } number
+               && (number == typeof(int) || number == typeof(long))
                && value.Type.UnwrapNullableType() == type
                && StoredOrdering.StoresClrValue(property)
                 ? new MongoConvertExpression(WithoutProperty(value), value.Type) { ReadsOperandsAlike = true }

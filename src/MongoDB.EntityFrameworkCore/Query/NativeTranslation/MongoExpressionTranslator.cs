@@ -758,6 +758,29 @@ internal sealed partial class MongoExpressionTranslator
            && IsConvertedToCompute(property)
            && convert.Type.UnwrapNullableType() == property.ClrType.UnwrapNullableType();
 
+    // `$toInt: "$Level"` for an enum that is stored as another type of number.
+    private static bool IsStoredEnumRead(MongoConvertExpression convert)
+        => TryGetBareFieldProperty(convert.Operand, out var property)
+           && StoredOrdering.IsEnumStoredAsOtherNumber(property)
+           && convert.Type.UnwrapNullableType() == property.ClrType.UnwrapNullableType();
+
+    // An enum that is stored as another type of number, as the number that its type is stored as: the other branch of a `??` or `?:` can be a constant.
+    private static MongoExpression AsNumberOfEnum(MongoExpression value)
+        => TryGetBareFieldProperty(value, out var property) && StoredOrdering.IsEnumStoredAsOtherNumber(property)
+            ? new MongoConvertExpression(value, value.Type)
+            : value;
+
+    /// <summary>
+    /// Whether <paramref name="value"/> converts an enum that is stored as another type of number, for a cast to its underlying type, a <c>??</c> or a <c>?:</c>. A
+    /// final <c>Select</c> leaves that to the client, which reads the enum through its property.
+    /// </summary>
+    internal static bool ConvertsStoredEnum(MongoExpression value)
+        => value.AnyNode(
+            node => node is MongoConvertExpression convert
+                    && TryGetBareFieldProperty(convert.Operand, out var property)
+                    && StoredOrdering.IsEnumStoredAsOtherNumber(property)
+                    && (IsStoredEnumRead(convert) || IsEnumUnderlyingRelabel(property.ClrType, convert.Type)));
+
     // The conversion of a field that already holds the number, only as another type.
     private static bool IsOtherNumberRead(MongoExpression node)
         => node is MongoConvertExpression convert
@@ -803,7 +826,7 @@ internal sealed partial class MongoExpressionTranslator
             // `x.Sent.UtcDateTime`: a field of the document a DateTimeOffset is stored as by default.
             MongoElementRefExpression { ValueProperty: { } property } => StoredSerialization.HasDefaultKeySerialization(property),
             MongoBinaryExpression b => b.Children.All(AllFieldsDefaultSerialized) || ComparesFieldsStoredAlike(b) || ComparesFieldWithItsStoredValue(b),
-            MongoConvertExpression c => IsStoredNumberRead(c) || IsNumericType(c.Type) && IsStoredAsItsNumber(c.Operand) || AllFieldsDefaultSerialized(c.Operand),
+            MongoConvertExpression c => c.ReadsOperandsAlike || IsStoredNumberRead(c) || IsStoredEnumRead(c) || IsNumericType(c.Type) && IsStoredAsItsNumber(c.Operand) || AllFieldsDefaultSerialized(c.Operand),
             // TimeOfDay is a number of ticks, not a TimeSpan's default (string) form: a later operator reducing or comparing
             // it (a terminal Max over the bare Select, a set op against a TimeSpan property) would read it wrongly.
             _ when MongoDatePartExpression.IsTimeOfDay(expr) => false,
@@ -2545,9 +2568,9 @@ internal sealed partial class MongoExpressionTranslator
 
                 // An enum field's cast to its underlying type relabels the stored integer (identity-like): stage the
                 // field bare, as the driver does, so a MISSING field stays MISSING (driver-LINQ read default) rather
-                // than $toInt's null. A computed enum (`(int)o.OrderDate.DayOfWeek`) keeps its $toInt.
+                // than $toInt's null. A computed enum (`(int)o.OrderDate.DayOfWeek`) keeps its $toInt, and so does one stored as another type of number.
                 // An enum constant or parameter is written as that number too, so it can be the operand of a query operator.
-                return converted is MongoFieldExpression or MongoOuterFieldExpression && IsEnumUnderlyingRelabel(fromType, toType)
+                return converted is MongoFieldExpression or MongoOuterFieldExpression && IsEnumUnderlyingRelabel(fromType, toType) && AllFieldsDefaultSerialized(converted)
                        || converted is MongoConstantExpression { ForSerialization: null } or MongoParameterExpression { ForSerialization: null }
                        && fromType.IsEnum && IsStoredWithClrBits(fromType) && IsIdentityLikeConvert(fromType, toType)
                     ? converted
@@ -2581,7 +2604,7 @@ internal sealed partial class MongoExpressionTranslator
 
             StoreCharsAlike(ref ifTrue, ref ifFalse);
 
-            return new MongoConditionalExpression(test, ifTrue, ifFalse);
+            return new MongoConditionalExpression(test, AsNumberOfEnum(ifTrue), AsNumberOfEnum(ifFalse));
         }
 
         if (node is BinaryExpression { NodeType: ExpressionType.Coalesce } coalesce)
@@ -2596,7 +2619,7 @@ internal sealed partial class MongoExpressionTranslator
 
             StoreCharsAlike(ref left, ref right);
 
-            return new MongoCoalesceExpression(left, right);
+            return new MongoCoalesceExpression(AsNumberOfEnum(left), AsNumberOfEnum(right));
         }
 
         if (TryTranslateDateTimeMember(node, out var dateTimeMember))

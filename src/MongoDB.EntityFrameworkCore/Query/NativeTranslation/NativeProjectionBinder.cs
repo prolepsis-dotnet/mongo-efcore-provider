@@ -1075,12 +1075,13 @@ internal static class NativeProjectionBinder
     /// <c>(int?)p.IntStoredAsString</c>): a nullable lift or widening numeric cast. Such a leaf projects the bare stored field and both readers apply the serializer first, the cast
     /// second. Shared by the emit side and the read side (<c>MongoProjectionBindingRemovingExpressionVisitor</c>), which must agree. A narrowing cast is not a relabel
     /// (the cast would have to run server-side over the stored form) and declines. So does a property with a value converter, unless what it stores is the number itself
-    /// (<see cref="StoredOrdering.IsStoredAsOtherNumber"/>), which an operator after the <c>Select</c> can convert.
+    /// (<see cref="StoredOrdering.IsStoredAsOtherNumber"/>, <see cref="StoredOrdering.IsEnumStoredAsOtherNumber"/>), which an operator after the <c>Select</c> can convert.
     /// </summary>
     internal static bool IsClientRelabelCast(UnaryExpression cast, IProperty property)
     {
         if (cast.NodeType is not (ExpressionType.Convert or ExpressionType.ConvertChecked)
-            || (property.GetValueConverter() != null || property.GetTypeMapping().Converter != null) && !StoredOrdering.IsStoredAsOtherNumber(property)
+            || (property.GetValueConverter() != null || property.GetTypeMapping().Converter != null)
+            && !StoredOrdering.IsStoredAsOtherNumber(property) && !StoredOrdering.IsEnumStoredAsOtherNumber(property)
             || StoredSerialization.HasDefaultKeySerialization(property))
         {
             return false;
@@ -1373,7 +1374,8 @@ internal static class NativeProjectionBinder
 
         if (!TryTranslateLeafCore(
                 mongoQ, translator, outerParameter, leafExpression, alias, staged, out result, out isArrayLeaf, out isOwnedNavEntityLeaf, allowWholeRootEntityLeaf)
-            || MongoExpressionTranslator.ComparesUnlikeClient(result))
+            || MongoExpressionTranslator.ComparesUnlikeClient(result)
+            || mongoQ.AllowsComputedLeafBesideDocument && MongoExpressionTranslator.ConvertsStoredEnum(result))
         {
             throwsOnNull = false;
             return false;
