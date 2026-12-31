@@ -232,9 +232,7 @@ public class OrderPreservingStorageTests(TemporaryDatabaseFixture database) : IC
     [InlineData("Concat_Declared_Other_Max")]
     [InlineData("Concat_Seq_Declared_OrderBy")]
     [InlineData("Concat_Declared_constant_Max")]
-#if !EF8 && !EF9 // EF8 and EF9 take a lambda parameter named __x for a query parameter, and throw KeyNotFoundException.
     [InlineData("Underscore_lambda_parameter_against_property")]
-#endif
     public void Values_that_mix_or_add_stored_forms_are_refused(string query)
     {
         var shape = Leaks.TryGetValue(query, out var leak) ? leak : UnderscoreParameters[query];

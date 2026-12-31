@@ -151,7 +151,7 @@ internal sealed partial class MongoExpressionTranslator
             return false;
         }
 
-        var element = Expression.Parameter(elementType.ClrType, "__e");
+        var element = Expression.Parameter(elementType.ClrType, "e");
         var elementTranslator = new MongoExpressionTranslator(elementType) { ElementParam = element };
         if (!elementTranslator.TryTranslateOwnedEntityEquality(element, item, isNotEqual: false, out var predicate)
             || !MongoQueryLanguageRenderer.IsQueryDialectRenderable(predicate))

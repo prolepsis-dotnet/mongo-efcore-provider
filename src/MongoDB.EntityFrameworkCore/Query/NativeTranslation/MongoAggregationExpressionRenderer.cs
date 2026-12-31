@@ -1386,7 +1386,18 @@ internal static partial class MongoAggregationExpressionRenderer
     /// operator over a nullable stored value (<c>x.Score.Value + 1</c>) is still not counted.
     /// </remarks>
     internal static bool MayBeNullBehindNonNullableType(MongoExpression node)
-        => WalkNullBehindNonNullableType(node, [], dateParts: true, storedFields: false).MayBeNull;
+        => WalkNullBehindNonNullableType(node, [], new(StoredFields: false)).MayBeNull;
+
+    /// <summary>As <see cref="MayBeNullBehindNonNullableType"/>, also for a nullable stored value (<c>x.Score.Value</c>), but not where a condition has checked it for null.</summary>
+    internal static bool MayBeNullUnlessChecked(MongoExpression node)
+        => WalkNullBehindNonNullableType(node, [], new(StoredFields: true)).MayBeNull;
+
+    /// <summary>
+    /// Whether a value that is read as a non-nullable type is null where an optional value is absent (<c>x.Name!.Length</c>), so that C# throws. Not where only a malformed
+    /// document, without a required value, makes it null.
+    /// </summary>
+    internal static bool IsNullForAbsentValue(MongoExpression node)
+        => WalkNullBehindNonNullableType(node, [], new(OuterIsRow: true, RequiredFields: false)).MayBeNull;
 
     // Whether a value may be null behind its non-nullable type, and whether an operator between that null and the value
     // may absorb it into a non-null answer (Decline). One walker answers both so they can't cover different nodes: a
@@ -1397,16 +1408,21 @@ internal static partial class MongoAggregationExpressionRenderer
             => new(a.MayBeNull || b.MayBeNull, a.MayAbsorb || b.MayAbsorb);
     }
 
-    // nonNull: operands a conditional's test has proven non-null on the branch being inspected. dateParts: whether a
-    // date part over a nullable date counts. missingFields: whether a non-nullable property's field counts too, as in a
-    // malformed document that omits it (projection leaves only; see NonNullableValueRead.ThrowOnMalformedNull).
+    // What the walk counts as a possible null. MissingFields: a non-nullable property's field too, as in a malformed document that omits it (projection leaves only; see
+    // NonNullableValueRead.ThrowOnMalformedNull). StoredFields: a nullable stored value, a null constant or variable, and a `??` whose two sides can be null.
+    // OuterIsRow: an outer field and a field are of the same document, as in the rows of a join, so that a check of one is a check of the other.
+    // RequiredFields: a required value that only a malformed document lacks. Without them, one in an object that may be missing counts whatever its type.
+    // Name at least one of them: `new()` leaves all of them false, without the defaults.
+    private readonly record struct NullWalk(bool MissingFields = false, bool StoredFields = true, bool OuterIsRow = false, bool RequiredFields = true);
+
+    // nonNull: operands a conditional's test has proven non-null on the branch being inspected.
     private static NullBehindNonNullable WalkNullBehindNonNullableType(
-        MongoExpression node, IReadOnlyList<MongoExpression> nonNull, bool dateParts, bool missingFields = false, bool storedFields = true)
+        MongoExpression node, IReadOnlyList<MongoExpression> nonNull, NullWalk counts)
         => node switch
         {
-            MongoStringLengthExpression length => new(MayBeNullUnlessProven(length.Operand, nonNull), false),
+            MongoStringLengthExpression length => new(MayBeNullUnlessProven(length.Operand, nonNull, counts), false),
             MongoStringIndexOfExpression indexOf
-                => new(MayBeNullUnlessProven(indexOf.Haystack, nonNull) || MayBeNullUnlessProven(indexOf.Needle, nonNull), false),
+                => new(MayBeNullUnlessProven(indexOf.Haystack, nonNull, counts) || MayBeNullUnlessProven(indexOf.Needle, nonNull, counts), false),
             // $min/$max/$avg over an empty array answer null with nothing to absorb it, so a non-nullable result throws
             // on read like LINQ's Min/Max/Average over an empty sequence. $sum of an empty array is 0.
             // ElementRef: an upstream alias the emit side flagged MongoProjection.ThrowsOnNull.
@@ -1416,64 +1432,65 @@ internal static partial class MongoAggregationExpressionRenderer
             // An item the array doesn't have, or a Max/Min/Average over no elements.
             MongoArrayItemExpression or MongoArrayAggregateExpression => new(MayBeNull(node), false),
             MongoBinaryExpression { IsArithmetic: true } arithmetic
-                => WalkNullBehindNonNullableType(arithmetic.Left, nonNull, dateParts, missingFields, storedFields)
-                   | WalkNullBehindNonNullableType(arithmetic.Right, nonNull, dateParts, missingFields, storedFields),
-            MongoConvertExpression convert => WalkNullBehindNonNullableType(convert.Operand, nonNull, dateParts, missingFields, storedFields),
+                => WalkNullBehindNonNullableType(arithmetic.Left, nonNull, counts)
+                   | WalkNullBehindNonNullableType(arithmetic.Right, nonNull, counts),
+            MongoConvertExpression convert => WalkNullBehindNonNullableType(convert.Operand, nonNull, counts),
             // Date operators answer null for a null date, which a non-nullable read would take as 0 / DateTime.MinValue
             // where EF throws. $dateAdd is also null for a null amount; a DateTimeOffset's local reconstruction is a
             // $dateAdd over the nullable stored offset.
-            MongoDatePartExpression datePart when dateParts
-                => new NullBehindNonNullable(MayBeNullUnlessProven(datePart.Operand, nonNull), false)
-                   | WalkNullBehindNonNullableType(datePart.Operand, nonNull, dateParts, missingFields, storedFields),
-            MongoDateAddExpression dateAdd when dateParts
+            MongoDatePartExpression datePart
+                => new NullBehindNonNullable(MayBeNullUnlessProven(datePart.Operand, nonNull, counts), false)
+                   | WalkNullBehindNonNullableType(datePart.Operand, nonNull, counts),
+            MongoDateAddExpression dateAdd
                 => new NullBehindNonNullable(
-                       MayBeNullUnlessProven(dateAdd.StartDate, nonNull) || DateAddAmountMayBeNull(dateAdd.Amount, nonNull), false)
-                   | WalkNullBehindNonNullableType(dateAdd.StartDate, nonNull, dateParts, missingFields, storedFields)
-                   | WalkNullBehindNonNullableType(dateAdd.Amount, nonNull, dateParts, missingFields, storedFields),
+                       MayBeNullUnlessProven(dateAdd.StartDate, nonNull, counts) || DateAddAmountMayBeNull(dateAdd.Amount, nonNull, counts), false)
+                   | WalkNullBehindNonNullableType(dateAdd.StartDate, nonNull, counts)
+                   | WalkNullBehindNonNullableType(dateAdd.Amount, nonNull, counts),
             // $dateFromParts is null if a part is.
-            MongoConstructedDateExpression constructed when dateParts
+            MongoConstructedDateExpression constructed
                 => constructed.Parts.Aggregate(
                     default(NullBehindNonNullable),
-                    (all, part) => all | WalkNullBehindNonNullableType(part, nonNull, dateParts, missingFields, storedFields)),
-            MongoDateTimeOffsetLocalExpression local when dateParts
-                => new NullBehindNonNullable(MayBeNullUnlessProven(local.Operand, nonNull), false)
-                   | WalkNullBehindNonNullableType(local.Operand, nonNull, dateParts, missingFields, storedFields),
+                    (all, part) => all | WalkNullBehindNonNullableType(part, nonNull, counts)),
+            MongoDateTimeOffsetLocalExpression local
+                => new NullBehindNonNullable(MayBeNullUnlessProven(local.Operand, nonNull, counts), false)
+                   | WalkNullBehindNonNullableType(local.Operand, nonNull, counts),
             // A nullable stored value under a non-nullable operator (`x.Score!.Value + 1`, with `.Value` peeled to the
             // field): the operator propagates its null, which a non-nullable read would take as 0 where EF throws.
-            // A non-nullable property's field answers false (so `x.A + x.B` is not flagged) unless missingFields.
-            // Projection leaves only (storedFields): group keys and accumulators are unchanged.
+            // A non-nullable property's field answers false (so `x.A + x.B` is not flagged) unless MissingFields.
+            // Projection leaves only (StoredFields): group keys and accumulators are unchanged.
             // A field under an optional complex property is the exception: a null or missing parent leaves it MISSING wherever it is read, so
             // a group key over it groups those rows under null (flagged to throw) and a Min/Max/Average accumulator over it can reduce an
             // all-missing group to null, so the group output is flagged to throw too (NativeGroupByBinder, #73); a computed operand declines.
             // A test that proves every optional ancestor present (`c.Address != null ? c.Address.Lat : 0`) lifts it on that branch.
             MongoFieldExpression when ReadsThroughUnprovenOptionalComplexParent(node, nonNull) => new NullBehindNonNullable(true, false),
-            MongoFieldExpression or MongoOuterFieldExpression when dateParts && storedFields
+            MongoFieldExpression or MongoOuterFieldExpression when counts.StoredFields
                 => new NullBehindNonNullable(
-                    MayBeNullUnlessProven(node, nonNull, missingFields) || ReadsThroughUnprovenOptionalComplexParent(node, nonNull), false),
-            MongoMathExpression math => WalkMath(math, nonNull, dateParts, missingFields, storedFields),
+                    MayBeNullUnlessProven(node, nonNull, counts) || ReadsThroughUnprovenOptionalComplexParent(node, nonNull), false),
+            MongoMathExpression math => WalkMath(math, nonNull, counts),
             // Either branch may be the value read, each under what the test proves on it
             // (`s == null ? a : b` makes s non-null in b).
             MongoConditionalExpression conditional
-                => WalkNullBehindNonNullableType(conditional.IfTrue, [.. nonNull, .. ProvenNonNullWhen(conditional.Test, true)], dateParts, missingFields, storedFields)
-                   | WalkNullBehindNonNullableType(conditional.IfFalse, [.. nonNull, .. ProvenNonNullWhen(conditional.Test, false)], dateParts, missingFields, storedFields),
-            // `(x.Rank > 1 ? five : null).Value`, for a constant or a variable (#566). Projection leaves only, as above.
-            MongoConstantExpression { Value: null } when storedFields => new(true, false),
-            MongoParameterExpression { ValueType: { } parameterType } when storedFields => new(IsNullableClrType(parameterType), false),
-            // `(x.Score ?? x.Other).Value` is null if the fallback is. `x.Score ?? x.Rank`: a missing non-nullable fallback field (or an operator over
-            // one) is the leaf's malformed-document value, only with missingFields. Group keys and accumulators are unchanged.
-            MongoCoalesceExpression coalesce when missingFields || storedFields
-                => WalkNullBehindNonNullableType(coalesce.Right, nonNull, dateParts, missingFields, storedFields),
+                => WalkNullBehindNonNullableType(conditional.IfTrue, [.. nonNull, .. ProvenNonNullWhen(conditional.Test, true)], counts)
+                   | WalkNullBehindNonNullableType(conditional.IfFalse, [.. nonNull, .. ProvenNonNullWhen(conditional.Test, false)], counts),
+            // `(x.Rank > 1 ? five : null).Value`, for a constant or a variable (#566).
+            MongoConstantExpression { Value: null } when counts.StoredFields => new(true, false),
+            MongoParameterExpression { ValueType: { } parameterType } when counts.StoredFields => new(IsNullableClrType(parameterType), false),
+            // `x.Score ?? x.Rank.Value` and `(x.Score ?? x.Other).Value` are null where both sides are. `x.Score ?? x.Rank`: a missing non-nullable
+            // fallback field (or an operator over one) is the leaf's malformed-document value, only with MissingFields.
+            // Group keys and accumulators are unchanged.
+            MongoCoalesceExpression coalesce when counts.MissingFields || counts.StoredFields && MayBeNullUnlessProven(coalesce.Left, nonNull, counts)
+                => WalkNullBehindNonNullableType(coalesce.Right, nonNull, counts),
             _ => default
         };
 
     // $max/$min skip a null operand and Sign's $switch orders it below 0 (MongoGroupElementTranslator
     // .IsNullPropagatingMathFunction), so over a possibly-null operand they may answer non-null where EF throws.
     private static NullBehindNonNullable WalkMath(
-        MongoMathExpression math, IReadOnlyList<MongoExpression> nonNull, bool dateParts, bool missingFields, bool storedFields)
+        MongoMathExpression math, IReadOnlyList<MongoExpression> nonNull, NullWalk counts)
     {
         var operands = default(NullBehindNonNullable);
         foreach (var operand in math.Operands)
-            operands |= WalkNullBehindNonNullableType(operand, nonNull, dateParts, missingFields, storedFields);
+            operands |= WalkNullBehindNonNullableType(operand, nonNull, counts);
 
         return MongoGroupElementTranslator.IsNullPropagatingMathFunction(math.Function)
             ? operands
@@ -1483,13 +1500,68 @@ internal static partial class MongoAggregationExpressionRenderer
     // A primary-key field is never null in a stored document. Only the root document's own key (element "_id",
     // unprefixed): a join's inner-scope field is a prefixed path, and under a left-outer join that sub-document is
     // missing for an unmatched row. Deliberately local here, not in MayBeNull, which also drives render-time $ifNull
-    // guards. missingFields: a stored field counts whatever its property's nullability, except the key and proven operands.
+    // guards. MissingFields: a stored field counts whatever its property's nullability, except the key and proven operands.
     private static bool MayBeNullUnlessProven(
-        MongoExpression operand, IReadOnlyList<MongoExpression> nonNull, bool missingFields = false)
-        => (MayBeNull(operand) || missingFields && operand is MongoFieldExpression or MongoOuterFieldExpression)
+        MongoExpression operand, IReadOnlyList<MongoExpression> nonNull, NullWalk counts)
+        => (MayBeNull(operand)
+            || counts.MissingFields && operand is MongoFieldExpression or MongoOuterFieldExpression
+            || !counts.RequiredFields && operand is MongoFieldExpression { Property.IsNullable: false } absent && FindDocumentOf(absent, nonNull) is null)
+           && !(!counts.RequiredFields
+                && operand is MongoFieldExpression { NullSafe: false, Property.IsNullable: false } required && FindDocumentOf(required, nonNull) is not null)
            && !(operand is MongoFieldExpression { NullSafe: false, ElementName: "_id" } field
                  && field.Property.IsPrimaryKey())
-           && !nonNull.Any(proven => IsSameStoredValue(proven, operand));
+           && !nonNull.Any(
+               proven => IsSameStoredValue(proven, operand)
+                         || counts.OuterIsRow && FieldNameOf(proven) is { } name && name == FieldNameOf(operand)
+                         || !counts.MissingFields && IsProvenByReference(proven, nonNull, operand));
+
+    private static string? FieldNameOf(MongoExpression node)
+        => (node as MongoFieldExpression)?.ElementName ?? (node as MongoOuterFieldExpression)?.ElementName;
+
+    // `o.Customer != null ? o.Customer.Rank : 0`: a value that every customer has, so only the reference could have made it null.
+    private static bool IsProvenByReference(MongoExpression proven, IReadOnlyList<MongoExpression> nonNull, MongoExpression operand)
+        => proven is MongoLookupNullCheckExpression check
+           && operand is MongoFieldExpression { Property.IsNullable: false } field
+           && FindDocumentOf(field, nonNull) == check.LookupAlias;
+
+    // The path of the document that a field is in ("" for the root), if every such document has the objects that the field is stored in, or a null check has proven that
+    // this one has them (nonNull). Null otherwise, and for a property of a derived type, which other documents of the hierarchy don't have.
+    private static string? FindDocumentOf(MongoFieldExpression field, IReadOnlyList<MongoExpression> nonNull)
+    {
+        var path = WithoutLastSegment(field.ElementName);
+        Microsoft.EntityFrameworkCore.Metadata.IReadOnlyTypeBase type = field.Property.DeclaringType;
+        while (true)
+        {
+            bool isOptional;
+            Microsoft.EntityFrameworkCore.Metadata.IReadOnlyTypeBase owner;
+            switch (type)
+            {
+                case Microsoft.EntityFrameworkCore.Metadata.IReadOnlyComplexType { ComplexProperty: { IsCollection: false } complexProperty }:
+                    isOptional = complexProperty.IsNullable;
+                    owner = complexProperty.DeclaringType;
+                    break;
+                case Microsoft.EntityFrameworkCore.Metadata.IReadOnlyEntityType entityType when entityType.FindOwnership() is { IsUnique: true } ownership:
+                    isOptional = !ownership.IsRequiredDependent;
+                    owner = ownership.PrincipalEntityType;
+                    break;
+                default:
+                    return type is Microsoft.EntityFrameworkCore.Metadata.IReadOnlyEntityType { BaseType: not null } ? null : path;
+            }
+
+            if (path.Length == 0
+                || isOptional
+                && !nonNull.Any(
+                    proven => proven is MongoElementNullCheckExpression { IsNotNull: true } check && check.Path == path
+                              || proven is MongoElementRefExpression element && element.Path == path))
+                return null;
+
+            path = WithoutLastSegment(path);
+            type = owner;
+        }
+
+        static string WithoutLastSegment(string path)
+            => path.LastIndexOf('.') is > 0 and var end ? path[..end] : "";
+    }
 
     // Whether a stored field sits under an optional complex property (EF10): a null or missing parent element leaves the field missing, so
     // reading it as a non-nullable value type must throw like EF rather than read default(T).
@@ -1546,10 +1618,10 @@ internal static partial class MongoAggregationExpressionRenderer
 
     // A parameter amount is judged by its CLR type (`AddDays(days)` over a captured non-nullable `days` is never
     // null), although MayBeNull counts every parameter as possibly null.
-    private static bool DateAddAmountMayBeNull(MongoExpression amount, IReadOnlyList<MongoExpression> nonNull)
+    private static bool DateAddAmountMayBeNull(MongoExpression amount, IReadOnlyList<MongoExpression> nonNull, NullWalk counts)
         => amount is MongoParameterExpression { ValueType: { } valueType }
             ? IsNullableClrType(valueType)
-            : MayBeNullUnlessProven(amount, nonNull);
+            : MayBeNullUnlessProven(amount, nonNull, counts);
 
     // The operands that `test` answering `outcome` proves non-null: only a null comparison of a stored value, combined
     // through ||/&&/! the way that preserves the proof (a false `a || b` makes both false; a true `a && b` both true).
@@ -1607,9 +1679,9 @@ internal static partial class MongoAggregationExpressionRenderer
     /// </summary>
     /// <remarks>
     /// The one call a projection binder makes for a value leaf; its answer is both the gate and the read side's
-    /// <c>MongoProjection.ThrowsOnNull</c>.
+    /// <c>MongoProjection.ThrowsOnNull</c>. With <paramref name="isJoinedRow"/> an outer field is one of the row itself.
     /// </remarks>
-    internal static NonNullableValueRead ClassifyNonNullableValueRead(Type readType, MongoExpression node)
+    internal static NonNullableValueRead ClassifyNonNullableValueRead(Type readType, MongoExpression node, bool isJoinedRow = false)
     {
         if (!readType.IsValueType || Nullable.GetUnderlyingType(readType) is not null)
             return NonNullableValueRead.Plain;
@@ -1621,14 +1693,14 @@ internal static partial class MongoAggregationExpressionRenderer
         if (node is MongoFieldExpression or MongoOuterFieldExpression && !ReadsThroughOptionalComplexParent(node))
             return NonNullableValueRead.Plain;
 
-        var walk = WalkNullBehindNonNullableType(node, [], dateParts: true);
+        var walk = WalkNullBehindNonNullableType(node, [], new(OuterIsRow: isJoinedRow));
         if (walk.MayBeNull)
             return walk.MayAbsorb ? NonNullableValueRead.Decline : NonNullableValueRead.ThrowOnNull;
 
         // A computation over a non-nullable field (`x.Rank + 1`) answers null when a malformed document omits it. The
         // read side alone reads it strictly; the emit side and later operators treat it as Plain (flagging would
         // decline Distinct/Min/Max/group keys over every `x.A + x.B`).
-        if (!WalkNullBehindNonNullableType(node, [], dateParts: true, missingFields: true).MayBeNull)
+        if (!WalkNullBehindNonNullableType(node, [], new(MissingFields: true, OuterIsRow: isJoinedRow)).MayBeNull)
             return NonNullableValueRead.Plain;
 
         // Where the leaf selects the omitted field itself (`x.Rank > 1 ? -1 : x.Rank`), the server answers MISSING

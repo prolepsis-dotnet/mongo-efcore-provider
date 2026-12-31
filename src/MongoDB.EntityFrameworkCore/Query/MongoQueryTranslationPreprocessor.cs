@@ -43,6 +43,9 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
     /// <inheritdoc />
     public override Expression Process(Expression query)
     {
+#if EF8 || EF9
+        query = LambdaParameterRenamer.Rename(query);
+#endif
         query = RewriteElementAt(query);
         query = FinalPredicateHoistingVisitor.Hoist(query);
         query = new EntityFrameworkDetourExpressionVisitor(QueryCompilationContext).Visit(query);
@@ -108,6 +111,9 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
         if (hidesNullChecks)
             query = CapturedObjectNullCheck.Restore(query);
         // Again, for the query filters that nav-expansion added.
+#if EF8 || EF9
+        query = LambdaParameterRenamer.Rename(query);
+#endif
         query = new InterfaceMemberRewriter().Visit(query);
         query = new NamedPropertyTextRewriter(QueryCompilationContext.Model).Visit(query);
         query = new DowncastEqualityRewriter(QueryCompilationContext, hasParameters: true).Visit(query);

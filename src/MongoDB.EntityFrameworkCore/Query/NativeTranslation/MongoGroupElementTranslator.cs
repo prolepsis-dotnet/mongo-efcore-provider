@@ -151,6 +151,41 @@ internal sealed class MongoGroupElementTranslator
         return finder.Found;
     }
 
+    /// <inheritdoc cref="MongoExpressionTranslator.IsStrictlyReadRowValue"/>
+    internal bool IsStrictlyReadRowValue(Expression node)
+        => _rootTranslator.IsStrictlyReadRowValue(node)
+           // Of the rows of a grouped Select: `new { K = g.Key.Value }`.
+           || _priorRows is [{ } groups]
+           && node is ParameterExpression or MemberExpression
+           && node.Type.IsValueType
+           && !node.Type.IsNullableValueType()
+           && FindRowParameter(node) is { } row
+           && new MongoProjectedAliasScope(row, _priorRows) { IsGrouped = true }.TryGetProjection(node, out var projection)
+           && projection.ReadsValueOfNullable
+           && groups.SetOperation is null;
+
+    /// <summary>Whether <paramref name="body"/> reads such a value anywhere in it.</summary>
+    internal bool ReadsRowValueStrictly(Expression body)
+        => (_rootTranslator.DistinctAliasScope is not null || _priorRows is not null) && ExpressionSearch.Contains(body, IsStrictlyReadRowValue);
+
+    /// <summary>
+    /// Whether one of them is read as if it always had a value, so that a comparison takes its null for less than every number. The null of a nullable property is known, and
+    /// compares as false.
+    /// </summary>
+    internal bool ReadsRowValueUnguarded(Expression body)
+        => ReadsRowValueStrictly(body)
+           && ExpressionSearch.Contains(
+               body, node => IsStrictlyReadRowValue(node)
+                             && !(TryTranslateValue(node, out var value)
+                                  && value is not MongoElementRefExpression { ThrowsOnNull: true }
+                                  && MongoAggregationExpressionRenderer.MayBeNull(value)));
+
+    /// <summary>
+    /// Whether <paramref name="body"/> reads such a value that is the whole row, <c>Select(o =&gt; o.Customer.Rank).Distinct()</c>. <c>$max</c> and <c>$sum</c> leave its null out.
+    /// </summary>
+    internal bool ReadsBareRowStrictly(Expression body)
+        => _rootTranslator.DistinctAliasScope is not null && ExpressionSearch.Contains(body, node => node is ParameterExpression && IsStrictlyReadRowValue(node));
+
     private sealed class OptionalObjectFinder(NativeJoinScopeTranslator.JoinedBody row) : ExpressionVisitor
     {
         public bool Found { get; private set; }
@@ -433,6 +468,10 @@ internal sealed class MongoGroupElementTranslator
     // The rows of a grouped Select, or of a set operation, are known by the lambda's parameter.
     private bool TryEnterPriorRows(Expression body)
     {
+        // The row of a Distinct over single values is the value: `Select(o => o.Rank).Distinct().GroupBy(x => x)`.
+        if (_rootTranslator.DistinctAliasScope is not null)
+            _rootTranslator.SelfParam = FindRowParameter(body);
+
         if (_priorRows == null)
             return true;
 

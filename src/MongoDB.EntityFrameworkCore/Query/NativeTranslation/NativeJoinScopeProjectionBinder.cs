@@ -227,10 +227,7 @@ internal static class NativeJoinScopeProjectionBinder
             if (leafBody is ConditionalExpression conditionalLeaf
                 && TryTranslateScopeNullCheckConditional(mongoQ, scope, rootParam, conditionalLeaf, out var conditionalValue))
             {
-                // Read back whole by alias, so one with a construction its class map would misread is left to the shaper.
-                if (NativeProjectionBinder.IsMisreadWholeValueLeaf(conditionalValue)
-                        ? !TryStageClientMember(mongoQ, scope, rootParam, alias, leafBody, staged, seenAliases, clientMembers)
-                        : !TryStageValue(CreateValueProjection(scope, alias, leafBody, conditionalValue)))
+                if (!TryStageTranslatedValue(mongoQ, scope, rootParam, alias, leafBody, conditionalValue, staged, seenAliases, clientMembers))
                 {
                     return false;
                 }
@@ -582,7 +579,7 @@ internal static class NativeJoinScopeProjectionBinder
         // A non-nullable Length/IndexOf over a possibly-null (or unmatched left-outer) string is rendered null-safely, so the server answers null where EF throws
         // "Nullable object must have a value."; flag it (MongoProjection.ThrowsOnNull) so the read side throws rather than reading 0. An operator that may absorb
         // the null ($max/$min, Sign) declines. The flag's only source, as in NativeProjectionBinder.TryTranslateLeaf.
-        var read = MongoAggregationExpressionRenderer.ClassifyNonNullableValueRead(NativeSlotPopulator.UnwrapBoxingToObjectType(leafBody), value);
+        var read = MongoAggregationExpressionRenderer.ClassifyNonNullableValueRead(NativeSlotPopulator.UnwrapBoxingToObjectType(leafBody), value, isJoinedRow: !isUnwoundRow);
         if (read == NonNullableValueRead.Decline)
         {
             return false;
@@ -681,6 +678,10 @@ internal static class NativeJoinScopeProjectionBinder
         }
     }
 
+    /// <summary>Whether <paramref name="node"/> is <c>x.Score.Value</c> or <c>(int)x.Score</c>, which throws for a null.</summary>
+    internal static bool ReadsValueOfNullable(Expression node)
+        => TryMatchNullableRead(node, out _);
+
     // `x.Score.Value` or `(int)x.Score`, which throws for a null.
     private static bool TryMatchNullableRead(Expression node, [NotNullWhen(true)] out Expression? nullable)
     {
@@ -746,7 +747,9 @@ internal static class NativeJoinScopeProjectionBinder
 
         // The value itself can be null too in `x.Score.Value`. Only reading it back throws: an aggregate skips it, as it does the null of a missing document.
         return ReferenceEquals(rendered, value) && (throwsOnNull || !TryMatchNullableRead(leafBody, out _))
-            ? new MongoProjection(alias, value, ThrowsOnNull: throwsOnNull)
+            ? new MongoProjection(
+                alias, value, ThrowsOnNull: throwsOnNull,
+                ReadsOptionalReference: leafBody.Type.IsValueType && !leafBody.Type.IsNullableValueType() && MayReadUnmatched(scope, value))
             : new MongoProjection(alias, value, RenderedAs: rendered, ThrowsWhenUnmatched: true);
     }
 
@@ -822,15 +825,35 @@ internal static class NativeJoinScopeProjectionBinder
                 new MongoConstantExpression(null, forSerialization: null));
     }
 
+    // Whether a value is computed from a document that may not be there, also in a branch or as the fallback of `??`, and under the operators that pass its null on.
+    // present: the levels that an enclosing null check has proven to be there.
+    private static bool MayReadUnmatched(MongoJoinScope scope, MongoExpression value, params string[] present)
+        => value switch
+        {
+            MongoConditionalExpression conditional
+                => MayReadUnmatched(scope, conditional.IfTrue, [.. present, .. LevelsPresentWhen(conditional.Test, true)])
+                   || MayReadUnmatched(scope, conditional.IfFalse, [.. present, .. LevelsPresentWhen(conditional.Test, false)]),
+            MongoCoalesceExpression coalesce => MayReadUnmatched(scope, coalesce.Right, present),
+            MongoStringLengthExpression or MongoStringIndexOfExpression or MongoConstructedDateExpression
+                => value.Children.Any(child => MayReadUnmatched(scope, child, present)),
+            _ when PassesMissingValueOn(value) => value.Children.Any(child => MayReadUnmatched(scope, child, present)),
+            _ => LevelsRead(scope, value).Any(l => !present.Contains(l.InnerPrefix))
+        };
+
+    private static IEnumerable<string> LevelsPresentWhen(MongoExpression test, bool outcome)
+        => MongoAggregationExpressionRenderer.ProvenNonNullWhen(test, outcome).OfType<MongoLookupNullCheckExpression>().Select(check => check.LookupAlias);
+
+    private static bool PassesMissingValueOn(MongoExpression value)
+        => value is MongoMathExpression or MongoBinaryExpression { IsArithmetic: true } or MongoConvertExpression or MongoValueTextExpression
+            or MongoDatePartExpression or MongoDateAddExpression or MongoDateTimeOffsetLocalExpression;
+
     // The optional levels a computed value always reads. Not those under a conditional or `??`, which may not read theirs.
     private static IEnumerable<MongoJoinScopeLevel> LevelsRead(MongoJoinScope scope, MongoExpression value)
         => value switch
         {
             MongoFieldExpression field => LevelOf(scope, field.ElementName),
             MongoElementRefExpression element => LevelOf(scope, element.Path),
-            MongoMathExpression or MongoBinaryExpression { IsArithmetic: true } or MongoConvertExpression or MongoValueTextExpression
-                or MongoDatePartExpression or MongoDateAddExpression or MongoDateTimeOffsetLocalExpression
-                => value.Children.SelectMany(child => LevelsRead(scope, child)).Distinct(),
+            _ when PassesMissingValueOn(value) => value.Children.SelectMany(child => LevelsRead(scope, child)).Distinct(),
             _ => []
         };
 
@@ -964,22 +987,17 @@ internal static class NativeJoinScopeProjectionBinder
         }
 
         MongoExpression? leaf;
-        var throwsOnNull = false;
         if (TryTranslateScopeNullCheckConditional(mongoQ, scope, selector.Parameters[0], conditional, out var nullCheckConditional))
         {
             leaf = nullCheckConditional;
         }
-        else if (TryTranslateJoinedValue(mongoQ, selector.Parameters[0], conditional, out leaf))
+        else if (!TryTranslateJoinedValue(mongoQ, selector.Parameters[0], conditional, out leaf))
         {
-            var read = MongoAggregationExpressionRenderer.ClassifyNonNullableValueRead(conditional.Type, leaf);
-            if (read == NonNullableValueRead.Decline)
-            {
-                return false;
-            }
-
-            throwsOnNull = read == NonNullableValueRead.ThrowOnNull;
+            return false;
         }
-        else
+
+        var read = MongoAggregationExpressionRenderer.ClassifyNonNullableValueRead(conditional.Type, leaf, isJoinedRow: true);
+        if (read == NonNullableValueRead.Decline)
         {
             return false;
         }
@@ -1002,7 +1020,7 @@ internal static class NativeJoinScopeProjectionBinder
         }
 
         mongoQ.Select.AddProjection(
-            CreateValueProjection(scope, NativeProjectionBinder.SyntheticBareProjectionAlias, conditional, leaf, throwsOnNull) with { IsRow = true });
+            CreateValueProjection(scope, NativeProjectionBinder.SyntheticBareProjectionAlias, conditional, leaf, throwsOnNull: read == NonNullableValueRead.ThrowOnNull) with { IsRow = true });
         ConfirmEntireChain(mongoQ, scope);
         return true;
     }

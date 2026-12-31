@@ -76,6 +76,13 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 /// The member of the row that the value is for, <c>P.Name</c> for <c>new { P = new { x.Name, .. } }</c>, whose members are projected one by one under their own
 /// names; <see langword="null"/> where only the alias is known.
 /// </param>
+/// <param name="ReadsOptionalReference">
+/// The value is computed from a member of a joined document that may not be there (<c>o.Customer.Rank + 1</c>), and is null without it, though its type is not nullable.
+/// </param>
+/// <param name="ReadAsOtherType">Of a grouped result: the member has another type than the value, up to nullability (<c>(long)g.Key</c>).</param>
+/// <param name="CastByReader">
+/// Of a grouped result: the value is cast only when it is read, and two of them can become one (<c>(float)g.Key</c>), so the server can't compare it.
+/// </param>
 /// <param name="IsRow">
 /// The value is the row itself, <c>Select(o => o.Date)</c> or <c>Select(g => g.Key)</c>, and <paramref name="Alias"/> no member of it. The value can have a member of that name,
 /// <c>Date</c> of a <c>DateTime</c>, which is then another value.
@@ -94,6 +101,9 @@ internal readonly record struct MongoProjection(
     bool IsOwnerKey = false,
     bool ReadsValueOfNullable = false,
     string? RowPath = null,
+    bool ReadsOptionalReference = false,
+    bool ReadAsOtherType = false,
+    bool CastByReader = false,
     bool IsRow = false)
 {
     /// <summary>The path in the row of the member that the value is for. Two objects of a row can have one name, so a member is looked up by this, not by the alias.</summary>
