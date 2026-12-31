@@ -148,6 +148,18 @@ public class MissingReferenceBoolTests(TemporaryDatabaseFixture database) : ICla
         ["text_not_chosen"] = Select(x => x.Select(o => "r" + (!o.Customer!.Active ? "a" : "b")), o => "r" + (!o.Customer?.Active == true ? "a" : "b")),
         ["text_not_chosen_member"] = Select(x => x.Select(o => new { o.Id, V = "r" + (!o.Customer!.Active ? "a" : "b") }).AsEnumerable().Select(v => (object?)v.V), o => "r" + (!o.Customer?.Active == true ? "a" : "b")),
         ["text_not_chosen_record"] = Select(x => x.Select(o => new TextRow(o.Id, "r" + (!o.Customer!.Active ? "a" : "b"))).AsEnumerable().Select(v => (object?)v.Value), o => "r" + (!o.Customer?.Active == true ? "a" : "b")),
+        ["text_derived_guarded_record"] = (
+            db => from o in db.Orders join v in db.Set<Vip>() on o.CustomerId equals v.Id into vips from v in vips.DefaultIfEmpty() orderby o.Id select (object?)new TextRow(o.Id, "r" + (v != null ? v.Active : false)),
+            x => x.Select(o => (object?)new TextRow(o.Id, "r" + (o.Customer is Vip ? o.Customer.Active : false)))),
+        ["text_derived_not_record"] = (
+            db => from o in db.Orders join v in db.Set<Vip>() on o.CustomerId equals v.Id into vips from v in vips.DefaultIfEmpty() orderby o.Id select (object?)new TextRow(o.Id, "r" + !v.Active),
+            x => x.Select(o => (object?)new TextRow(o.Id, "r" + !(o.Customer as Vip)?.Active))),
+        ["text_derived_not_length_record"] = (
+            db => from o in db.Orders join v in db.Set<Vip>() on o.CustomerId equals v.Id into vips from v in vips.DefaultIfEmpty() orderby o.Id select (object?)new TextRow(o.Id, ("r" + !v.Active).Length + ""),
+            x => x.Select(o => (object?)new TextRow(o.Id, ("r" + !(o.Customer as Vip)?.Active).Length + ""))),
+        ["text_derived_not_member"] = (
+            db => from o in db.Orders join v in db.Set<Vip>() on o.CustomerId equals v.Id into vips from v in vips.DefaultIfEmpty() orderby o.Id select (object?)new { o.Id, V = "r" + !v.Active },
+            x => x.Select(o => (object?)new { o.Id, V = "r" + !(o.Customer as Vip)?.Active })),
         ["text_beside_the_entity"] = Select(x => x.Select(o => new { o, V = "r" + !o.Customer!.Active }).AsEnumerable().Select(v => (object?)v.V), o => "r" + !o.Customer?.Active),
         ["text_rows"] = Rows(r => r.Select(i => "r" + !i.Product!.Active), _ => true, i => "r" + !i.Product?.Active),
         ["text_rows_record"] = Rows(r => r.Select(i => new TextRow(0, "r" + !i.Product!.Active)).AsEnumerable().Select(v => (object?)v.Value), _ => true, i => "r" + !i.Product?.Active),

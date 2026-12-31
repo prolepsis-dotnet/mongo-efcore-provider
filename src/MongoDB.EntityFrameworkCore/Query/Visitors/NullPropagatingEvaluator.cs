@@ -125,7 +125,7 @@ internal class NullPropagatingEvaluator(Func<Expression, Type, Expression?> read
     {
         key = node is BinaryExpression { NodeType: ExpressionType.Equal or ExpressionType.NotEqual } check
               && (IsNull(check.Right) ? check.Left : IsNull(check.Left) ? check.Right : null) is { } operand
-              && NativeJoinScopeProjectionBinder.RemoveEmbeddedIncludes(operand) is var entity
+              && NativeJoinScopeProjectionBinder.RemoveEmbeddedIncludes(StripConvert(operand)) is var entity
               && GetEntityType(entity) is { } entityType
               && !entityType.IsOwned()
               && entityType.FindPrimaryKey()?.Properties[0] is { } property
@@ -136,6 +136,10 @@ internal class NullPropagatingEvaluator(Func<Expression, Type, Expression?> read
 
         static bool IsNull(Expression expression)
             => expression is ConstantExpression { Value: null };
+
+        // The joined side of a derived type is read as a cast of the document's. `as` is a test of the type, which the key doesn't answer.
+        static Expression StripConvert(Expression expression)
+            => expression is UnaryExpression { NodeType: ExpressionType.Convert, Method: null } cast ? StripConvert(cast.Operand) : expression;
 
         static IEntityType? GetEntityType(Expression expression)
             => expression switch
