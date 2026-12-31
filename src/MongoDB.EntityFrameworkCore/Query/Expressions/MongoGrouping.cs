@@ -65,12 +65,15 @@ internal sealed class MongoGrouping(
 /// Of a <c>Distinct</c>: the property that the value has to be read through, where <paramref name="FieldRef"/> is not the property's field itself.
 /// </param>
 /// <param name="CastByReader">Of a <c>Distinct</c> of groups: <see cref="MongoProjection.CastByReader"/> of the projection that the part comes from.</param>
+/// <param name="IsValueOfNullable">
+/// The key is the <c>Value</c> of a nullable one that can be null, for which .NET throws. Unlike <paramref name="ThrowsOnNull"/>, a read of the key doesn't tell.
+/// </param>
 /// <param name="IsRow">Of a <c>Distinct</c>: <see cref="MongoProjection.IsRow"/> of the projection that the part comes from.</param>
 /// <param name="IsStoredAsUtc">Of a <c>Distinct</c> of groups: the value is a date that the server has as the UTC time that it is read as (<c>MongoProjectedAliasScope.IsStoredAsUtc</c>).</param>
 internal sealed record MongoGroupingKeyPart(
     string? Name, MongoExpression FieldRef, bool ThrowsOnNull = false, bool MarksMissing = false, string? RowPath = null,
     bool ReadsNullStrictly = false, Microsoft.EntityFrameworkCore.Metadata.IProperty? ConvertedProperty = null, bool CastByReader = false,
-    bool IsRow = false, bool IsStoredAsUtc = false)
+    bool IsRow = false, bool IsStoredAsUtc = false, bool IsValueOfNullable = false)
 {
     /// <summary>The property that the value is stored as, if it is the value of one.</summary>
     public Microsoft.EntityFrameworkCore.Metadata.IProperty? StoredProperty
