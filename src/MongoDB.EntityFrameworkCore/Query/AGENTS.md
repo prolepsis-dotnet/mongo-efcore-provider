@@ -1153,6 +1153,10 @@ Shapers and projections:
   `NullPropagatingEvaluator` evaluates it with the server's nulls: it reads every value as a nullable and passes a null on through each operator, member and call, so
   that `new Row(o.Name, (int?)o.Customer.Since.Year)` gives what the same value gives in an anonymous type, also if the customer or an owned object is missing (#545).
   Only a computation with an explicit `.Value` of a null throws, and a null that is left for a type that can't be null. A value of the root document is read with its own type.
+- **`Math.Max`, `Min` and `Sign` of a value whose reference or owned object isn't there are null (#588)**, as every other function is, although `$max`/`$min` skip a null and `Sign`'s `$switch`
+  orders it below 0: `RenderNullPropagatingMath` tests for the object, not for the value, so a required value that only its document lacks still goes to the operator. Only an owned
+  or complex object's own path and a `_lookup_` alias are objects that can be missing: `N.Rank` of a row constructed by an earlier `Select` isn't. A non-nullable group key
+  over one throws (`IsNullForMathOfOptionalObject`).
 - **A ternary over constructions is read whole only if its type's class map reads each member by name**
   (`IsMisreadWholeValueLeaf`, called by every binder staging a ternary/coalesce leaf; `Id` maps to `_id`, so
   `new P { Id = ... }` would throw FormatException). Otherwise only the test is staged and the shaper evaluates the
