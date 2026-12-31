@@ -733,9 +733,10 @@ internal static class NativeJoinScopeProjectionBinder
     /// </summary>
     /// <remarks>
     /// A leaf flagged <paramref name="throwsOnNull"/> already throws, and a leaf that can be null (<c>(int?)o.Customer!.Rank</c>, or boxed) reads null.
+    /// With <paramref name="canBeNull"/> the value can be null where C# throws, like <c>x.Score.Value</c>, and only reading it back throws.
     /// </remarks>
     internal static MongoProjection CreateValueProjection(
-        MongoJoinScope scope, string alias, Expression leafBody, MongoExpression value, bool throwsOnNull = false)
+        MongoJoinScope scope, string alias, Expression leafBody, MongoExpression value, bool throwsOnNull = false, bool canBeNull = false)
     {
         // A condition that a missing reference makes null is null in the translated value already.
         if (!throwsOnNull && MissingBoolNegation.IsNullableValueReadAsBool(leafBody))
@@ -743,16 +744,17 @@ internal static class NativeJoinScopeProjectionBinder
             return new MongoProjection(alias, value, RenderedAs: value, ThrowsWhenUnmatched: true);
         }
 
-        var rendered = throwsOnNull || !leafBody.Type.IsValueType || Nullable.GetUnderlyingType(leafBody.Type) is not null
+        // Also with throwsOnNull: `x.Score.Value + Math.Max(o.Customer.Rank, 0)` is not null without a customer.
+        var rendered = !leafBody.Type.IsValueType || Nullable.GetUnderlyingType(leafBody.Type) is not null
             ? value
             : NullWhenUnmatched(scope, value, presentPrefix: null);
 
         // The value itself can be null too in `x.Score.Value`. Only reading it back throws: an aggregate skips it, as it does the null of a missing document.
-        return ReferenceEquals(rendered, value) && (throwsOnNull || !TryMatchNullableRead(leafBody, out _))
+        return ReferenceEquals(rendered, value) && (throwsOnNull || !canBeNull && !TryMatchNullableRead(leafBody, out _))
             ? new MongoProjection(
                 alias, value, ThrowsOnNull: throwsOnNull,
                 ReadsOptionalReference: leafBody.Type.IsValueType && !leafBody.Type.IsNullableValueType() && MayReadUnmatched(scope, value))
-            : new MongoProjection(alias, value, RenderedAs: rendered, ThrowsWhenUnmatched: true);
+            : new MongoProjection(alias, value, RenderedAs: rendered, ThrowsOnNull: throwsOnNull, ThrowsWhenUnmatched: true);
     }
 
     // Rewrites the positions a value is selected from (a bare field, a conditional's branches, the fallback of `??`). Most operators over a field

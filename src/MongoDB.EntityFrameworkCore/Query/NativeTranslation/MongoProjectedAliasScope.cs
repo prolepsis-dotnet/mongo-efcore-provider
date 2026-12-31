@@ -249,7 +249,7 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
             // The flags say that a null would throw, not that there can be one: they don't look at what a condition proves, as this does.
             return projection.Expression is { } expression
                    && (AlwaysHasValue(ValueOf(operand, expression), operand, [])
-                       || !projection.ThrowsWhenUnmatched && (projection.ThrowsOnNull ? orThrowsOnNull : readType.IsNullableType()));
+                       || (projection.ThrowsOnNull ? orThrowsOnNull : !projection.ThrowsWhenUnmatched && readType.IsNullableType()));
         });
 
     /// <summary>
