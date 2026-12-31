@@ -644,7 +644,8 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                BinaryExpression or ConditionalExpression or UnaryExpression => true,
                // A ToString() that nothing consumes, and that only IsOverriddenToString admits, is left to the default
                // walk, which applies it to the bound receiver.
-               MethodCallExpression call => !IsPropertyRead(call) && (IsClientMethod(call) || !IsOverriddenToString(call)),
+               // The reader of the native client path takes it, for an enum of an object that isn't there.
+               MethodCallExpression call => !IsPropertyRead(call) && (IsClientMethod(call) || acceptsConsumedToString || !IsOverriddenToString(call)),
                MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: { } receiver }
                    when Nullable.GetUnderlyingType(receiver.Type) is not null => IsClientComputedLeaf(receiver, acceptsConsumedToString),
                MemberExpression member => !IsPropertyRead(member),

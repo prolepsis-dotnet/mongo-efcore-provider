@@ -664,13 +664,9 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
         return true;
     }
 
-    // Client-evaluated computed leaf. Every scalar property access becomes a document read and the rest (string/Math calls,
-    // Length, arithmetic, comparisons, casts, conditionals, coalesces) runs client-side as written, so every operand reads
-    // its own value. C# answers what EF answers except where EF propagates a null that C# dereferences: a string instance
-    // call on a null receiver answers null where its result is nullable (NullPropagatingReceiverRewriter), and where the
-    // value is read nullable (a nullable cast, or the leaf's own reference type) the cast answers null when a document
-    // read it null-propagates from is null (NullPropagatingCastRewriter). A non-nullable value over a null
-    // (`p.Name.Length`) throws, as EF does. Declines if any entity reference is left, and over a retained pushed-down
+    // Client-evaluated computed leaf: every scalar property access becomes a document read, so every operand reads its own value, and the rest (string/Math calls,
+    // Length, arithmetic, comparisons, casts, conditionals, coalesces) runs client-side with the nulls of the server (NullPropagatingEvaluator). A null that is left for a
+    // value that can't be null throws, as EF does. Declines if any entity reference is left, and over a retained pushed-down
     // Select (Distinct, set op): the driver then returns projected documents lacking the properties the leaf reads.
     private bool TryBindClientComputedLeaf(Expression? mappedExpression, Type resultType, [NotNullWhen(true)] out Expression? result)
     {
@@ -684,179 +680,156 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
             return false;
         }
 
-        var rewriter = new ClientPropertyReadRewriter(this);
-        var rewritten = rewriter.Visit(mappedExpression);
-        if (rewriter.Unresolved)
+        var evaluator = new NullPropagatingEvaluator(this);
+        var value = evaluator.Evaluate(mappedExpression);
+        if (evaluator.Unresolved)
         {
             return false;
         }
 
-        var body = rewritten.ConvertIfRequired(resultType);
-        var propagator = new NullPropagatingCastRewriter(rewriter.Reads);
-        result = propagator.Visit(body);
-        if (!resultType.IsValueType)
-        {
-            // A reference-typed leaf (`p.Name.Length.ToString()`) has no cast to carry the null.
-            result = propagator.Guard(body, result);
-        }
-
-        result = new NullPropagatingReceiverRewriter(rewriter.Reads).Visit(result)!;
+        result = (value.Type.IsNullableValueType() && resultType.IsValueType && !resultType.IsNullableValueType()
+            ? Expression.Property(value, nameof(Nullable<int>.Value))
+            : value).ConvertIfRequired(resultType);
         return true;
     }
 
-    // `receiver == null ? null : receiver.M(args)` for every string instance call with a nullable result, evaluating the
-    // receiver once. The Length of a null string throws what a native read of it throws. Document reads are left alone.
-    private sealed class NullPropagatingReceiverRewriter(IReadOnlySet<Expression> reads) : ExpressionVisitor
+    // Rewrites a computed leaf so that it answers what the server does where a value is null, or isn't there because the reference or the owned object that it belongs to is
+    // missing, also if its type can't be null (`(int?)o.Customer.Since.Year`): every value is read as a nullable, and an operator, a member or a call of a null is null.
+    // As on the server and with C#'s lifted operators, a comparison with a null is false (`!=` is true), a null test takes the other branch, a null text in a concatenation is
+    // empty, and a call that answers a bool is false. What is returned can have the nullable form of the type of the node.
+    private sealed class NullPropagatingEvaluator(MongoMixedProjectionBindingRemovingExpressionVisitor owner)
     {
-        public override Expression? Visit(Expression? node)
-            => node is not null && reads.Contains(node) ? node : base.Visit(node);
-
-        protected override Expression VisitMember(MemberExpression node)
-        {
-            if (!IsStringLength(node) || node.Expression is not { } source)
-            {
-                return base.VisitMember(node);
-            }
-
-            var value = Expression.Variable(typeof(string), "receiver");
-            return Expression.Block(
-                node.Type,
-                [value],
-                Expression.Assign(value, Visit(source)!),
-                Expression.Condition(
-                    Expression.Equal(value, Expression.Constant(null, typeof(string))),
-                    Expression.Property(Expression.Constant(null, typeof(int?)), nameof(Nullable<int>.Value)),
-                    node.Update(value)));
-        }
-
-        protected override Expression VisitMethodCall(MethodCallExpression node)
-        {
-            var visited = base.VisitMethodCall(node);
-            if (visited is not MethodCallExpression { Object: { } receiver } call
-                || receiver.Type != typeof(string)
-                || call.Method.DeclaringType != typeof(string)
-                || (call.Type.IsValueType && !call.Type.IsNullableValueType()))
-            {
-                return visited;
-            }
-
-            var value = Expression.Variable(typeof(string), "receiver");
-            return Expression.Block(
-                call.Type,
-                [value],
-                Expression.Assign(value, receiver),
-                Expression.Condition(
-                    Expression.Equal(value, Expression.Constant(null, typeof(string))),
-                    Expression.Constant(null, call.Type),
-                    call.Update(value, call.Arguments)));
-        }
-    }
-
-    // Makes each nullable cast `(int?)e` in a client-evaluated leaf answer null when EF's value of `e` is null, derivable
-    // (and sound) only from document reads that force it: a read, and every null-propagating operator over one (Length, the
-    // native string operators, arithmetic, numeric casts, ToString). Anything else (conditional, coalesce, concatenation,
-    // comparison) contributes no read and is evaluated as written. Null-checking the reads rather than an operator's
-    // receiver keeps the check itself from dereferencing a null (`(int?)p.Name.Trim().Length`).
-    private sealed class NullPropagatingCastRewriter(IReadOnlySet<Expression> reads) : ExpressionVisitor
-    {
-        private static readonly HashSet<string> NullPropagatingStringMethods =
-        [
-            nameof(string.Substring), nameof(string.Trim), nameof(string.TrimStart), nameof(string.TrimEnd),
-            nameof(string.ToUpper), nameof(string.ToLower), nameof(string.ToUpperInvariant),
-            nameof(string.ToLowerInvariant), nameof(string.Replace), nameof(string.IndexOf)
-        ];
-
-        protected override Expression VisitUnary(UnaryExpression node)
-        {
-            var visited = base.VisitUnary(node);
-            return node.NodeType is ExpressionType.Convert or ExpressionType.ConvertChecked
-                   && node.Type.IsNullableValueType()
-                   && node.Operand.Type.IsValueType
-                   && !node.Operand.Type.IsNullableValueType()
-                ? Guard(node.Operand, visited)
-                : visited;
-        }
-
-        // `original` is the pre-rewrite operand (its read nodes are shared with `rewritten`, which is nullable).
-        internal Expression Guard(Expression original, Expression rewritten)
-        {
-            var anyNull = NullForcingValues(original).Distinct()
-                .Select(read => (Expression)Expression.Equal(read, Expression.Constant(null, read.Type)))
-                .Aggregate((Expression?)null, (acc, isNull) => acc is null ? isNull : Expression.OrElse(acc, isNull));
-            return anyNull is null
-                ? rewritten
-                : Expression.Condition(anyNull, Expression.Constant(null, rewritten.Type), rewritten);
-        }
-
-        private IEnumerable<Expression> NullForcingValues(Expression node)
-            => node switch
-            {
-                // A member of an optional complex value (CreateGetScalarExpression).
-                MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: ConditionalExpression value } when reads.Contains(node) => [value],
-                _ when reads.Contains(node) => node.Type.IsNullableType()
-                    ? [node]
-                    // A value that can't be null itself has none when the complex or owned value it belongs to isn't there.
-                    : BsonBinding.TryGetNestedDocumentOfRead(node, out var document) ? [document] : [],
-                MemberExpression { Expression: { } receiver } member when IsStringLength(member) => NullForcingValues(receiver),
-                // A null argument EF propagates is one C# throws on; Replace's new value may be null in C# (it removes).
-                MethodCallExpression { Object: { } receiver } call
-                    when call.Method.DeclaringType == typeof(string) && NullPropagatingStringMethods.Contains(call.Method.Name)
-                    => NullForcingValues(receiver).Concat(
-                        (call.Method.Name == nameof(string.Replace) ? call.Arguments.Take(1) : call.Arguments)
-                        .SelectMany(NullForcingValues)),
-                MethodCallExpression { Object: { } receiver, Method.Name: nameof(ToString), Arguments.Count: 0 }
-                    when receiver.Type.IsValueType && !receiver.Type.IsNullableValueType()
-                    => NullForcingValues(receiver),
-                UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked
-                    or ExpressionType.Negate or ExpressionType.NegateChecked or ExpressionType.UnaryPlus } unary
-                    when unary.Operand.Type.IsValueType
-                    => NullForcingValues(unary.Operand),
-                BinaryExpression { NodeType: ExpressionType.Add or ExpressionType.AddChecked or ExpressionType.Subtract
-                    or ExpressionType.SubtractChecked or ExpressionType.Multiply or ExpressionType.MultiplyChecked
-                    or ExpressionType.Divide or ExpressionType.Modulo } arithmetic
-                    when arithmetic.Left.Type.IsValueType && arithmetic.Right.Type.IsValueType
-                    => NullForcingValues(arithmetic.Left).Concat(NullForcingValues(arithmetic.Right)),
-                _ => []
-            };
-    }
-
-    private static bool IsStringLength(MemberExpression member)
-        => member.Member.Name == nameof(string.Length) && member.Member.DeclaringType == typeof(string);
-
-    // Replaces each scalar property access with its document read; anything else still referencing an entity marks the
-    // leaf unresolved.
-    private sealed class ClientPropertyReadRewriter(MongoMixedProjectionBindingRemovingExpressionVisitor owner) : ExpressionVisitor
-    {
+        // Whether something still references an entity.
         internal bool Unresolved { get; private set; }
 
-        internal HashSet<Expression> Reads { get; } = [];
-
-        protected override Expression VisitMember(MemberExpression node)
+        internal Expression Evaluate(Expression node)
         {
-            if (IsStringLength(node) && node.Expression is { } receiver)
+            switch (node)
             {
-                return node.Update(Visit(receiver));
-            }
+                case ConstantExpression:
+                    return node;
 
-            return TryRead(node) ?? base.VisitMember(node);
+                case MemberExpression member:
+                    return TryRead(member) ?? EvaluateMember(member);
+
+                case MethodCallExpression call:
+                    return call.TryGetEFPropertyArguments(out _, out _) ? TryRead(call) ?? MarkUnresolved(call) : EvaluateCall(call);
+
+                case ConditionalExpression conditional:
+                    var (ifTrue, ifFalse) = Align(Evaluate(conditional.IfTrue), Evaluate(conditional.IfFalse));
+                    return Expression.Condition(EvaluateTest(conditional.Test), ifTrue, ifFalse);
+
+                case BinaryExpression { NodeType: ExpressionType.AndAlso or ExpressionType.OrElse } condition:
+                    return Expression.MakeBinary(condition.NodeType, EvaluateTest(condition.Left), EvaluateTest(condition.Right));
+
+                case BinaryExpression binary:
+                    var (left, right) = Align(Evaluate(binary.Left), Evaluate(binary.Right));
+                    return Expression.MakeBinary(binary.NodeType, left, right, liftToNull: false, binary.Method);
+
+                // A bool of an owned object that isn't there counts as false. MissingBoolNegation has rewritten one of a missing reference.
+                case UnaryExpression { NodeType: ExpressionType.Not } not when owner.TryReadScalarProperty(not.Operand, typeof(bool), out var flag) && not.Operand.Type == typeof(bool):
+                    return not.Update(flag);
+
+                case UnaryExpression unary:
+                    var operand = Evaluate(unary.Operand);
+                    return Expression.MakeUnary(
+                        unary.NodeType, operand, operand.Type.IsNullableType() && unary.Type.IsValueType ? unary.Type.MakeNullable() : unary.Type, unary.Method);
+
+                default:
+                    return MarkUnresolved(node);
+            }
         }
 
-        protected override Expression VisitMethodCall(MethodCallExpression node)
-            => node.TryGetEFPropertyArguments(out _, out _) ? TryRead(node) ?? MarkUnresolved(node) : base.VisitMethodCall(node);
+        private Expression EvaluateTest(Expression node)
+            => Evaluate(node) is var test && test.Type == typeof(bool?) ? Expression.Coalesce(test, Expression.Constant(false)) : test;
 
-        protected override Expression VisitParameter(ParameterExpression node) => MarkUnresolved(node);
-
-        protected override Expression VisitExtension(Expression node) => MarkUnresolved(node);
-
-        private Expression? TryRead(Expression node)
+        private Expression EvaluateMember(MemberExpression node)
         {
-            if (!owner.TryReadScalarProperty(node, node.Type, out var read))
+            if (node.Expression is not { } source)
             {
-                return null;
+                return node;
             }
 
-            Reads.Add(read);
-            return read;
+            var receiver = Evaluate(source);
+            return source.Type.IsNullableValueType()
+                ? node.Update(receiver)
+                : PropagateNull(node.Type, [receiver], [true], values => node.Update(values[0]));
+        }
+
+        private Expression EvaluateCall(MethodCallExpression node)
+        {
+            var parameters = node.Method.GetParameters();
+            var operands = node.Arguments.Select(Evaluate).ToList();
+
+            // .NET throws for most null arguments of a string's methods. Replace removes the text if the new one is null, and CompareTo and Equals compare with a null.
+            var isTextCall = node.Object?.Type == typeof(string) && node.Method.Name is not (nameof(string.CompareTo) or nameof(string.Equals));
+            var propagates = parameters.Select(
+                (p, i) => p.ParameterType.IsValueType
+                    ? !p.ParameterType.IsNullableValueType()
+                    : isTextCall && node.Arguments[i] is not ConstantExpression && !(i == 1 && node.Method.Name == nameof(string.Replace))).ToList();
+            if (node.Object is { } instance)
+            {
+                operands.Insert(0, Evaluate(instance));
+                propagates.Insert(0, !instance.Type.IsNullableValueType());
+            }
+
+            return PropagateNull(node.Type, operands, propagates, values => node.Object is null ? node.Update(null, values) : node.Update(values[0], values.Skip(1)));
+        }
+
+        // `operand == null ? null : create(operand)`, for each operand that can be null and that propagates it, evaluating each operand once.
+        private static Expression PropagateNull(
+            Type type, IReadOnlyList<Expression> operands, IReadOnlyList<bool> propagates, Func<IReadOnlyList<Expression>, Expression> create)
+        {
+            var variables = new List<ParameterExpression>();
+            var assignments = new List<Expression>();
+            var values = new List<Expression>();
+            Expression? anyNull = null;
+            for (var i = 0; i < operands.Count; i++)
+            {
+                if (!propagates[i] || !operands[i].Type.IsNullableType() || operands[i] is ConstantExpression { Value: not null })
+                {
+                    values.Add(operands[i]);
+                    continue;
+                }
+
+                var variable = Expression.Variable(operands[i].Type);
+                var isNull = Expression.Equal(variable, Expression.Constant(null, variable.Type));
+                variables.Add(variable);
+                assignments.Add(Expression.Assign(variable, operands[i]));
+                values.Add(variable.Type.IsNullableValueType() ? Expression.Property(variable, nameof(Nullable<int>.Value)) : variable);
+                anyNull = anyNull is null ? isNull : Expression.OrElse(anyNull, isNull);
+            }
+
+            var result = create(values);
+            if (anyNull is null)
+            {
+                return result;
+            }
+
+            var resultType = type == typeof(bool) ? type : type.MakeNullable();
+            return Expression.Block(
+                resultType,
+                variables,
+                [
+                    .. assignments,
+                    Expression.Condition(
+                        anyNull,
+                        type == typeof(bool) ? Expression.Constant(false) : Expression.Constant(null, resultType),
+                        result.ConvertIfRequired(resultType))
+                ]);
+        }
+
+        // If one of two values of the same type can be null, both have the nullable type.
+        private static (Expression, Expression) Align(Expression left, Expression right)
+            => left.Type != right.Type && left.Type.UnwrapNullableType() == right.Type.UnwrapNullableType()
+                ? (left.ConvertIfRequired(left.Type.MakeNullable()), right.ConvertIfRequired(right.Type.MakeNullable()))
+                : (left, right);
+
+        // `(int?)(x.Score.Value + 1)` throws for a null, as in C#.
+        private Expression? TryRead(Expression node)
+        {
+            var isValueOfNullable = node is MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: { } source } && source.Type.IsNullableValueType();
+            return owner.TryReadScalarProperty(node, isValueOfNullable ? node.Type : node.Type.MakeNullable(), out var read) ? read : null;
         }
 
         private Expression MarkUnresolved(Expression node)
@@ -895,11 +868,11 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
             : visited;
     }
 
-    // Reads a property as a value of its own. If the document belongs to a joined entity (or to something it owns) and the join matched nothing,
-    // a value that can be null is null, also when the property can't be; any other value can't be read.
+    // Reads a property as a value of its own. If the document isn't there (a join that matched nothing, an owned object), a value that can be null is null, also when the
+    // property can't be. Any other value of a joined entity, or of something it owns, can't be read if the join matched nothing.
     private Expression CreateGetScalarExpression(Expression document, IProperty property, Type type)
     {
-        // The same goes for a member of an optional complex value that isn't there. NullPropagatingCastRewriter knows this form of it.
+        // The same goes for a member of an optional complex value that isn't there.
         if (property.ClrType.IsValueType
             && !property.ClrType.IsNullableValueType()
             && MongoAggregationExpressionRenderer.OptionalComplexAncestorCount(property) > 0)
@@ -910,6 +883,11 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
                 Expression.Constant(null, nullableType),
                 CreateGetValueExpression(document, property, property.ClrType).ConvertIfRequired(nullableType));
             return (type.IsNullableType() ? (Expression)value : Expression.Property(value, nameof(Nullable<int>.Value))).ConvertIfRequired(type);
+        }
+
+        if (type.IsNullableType() && !property.IsOwnedTypeKey() && document is MethodCallExpression)
+        {
+            return BsonBinding.CreateGetNullablePropertyValue(document, property).ConvertIfRequired(type);
         }
 
         var isStoredKey = property.IsStoredOwnedTypeKey();

@@ -1130,6 +1130,9 @@ Shapers and projections:
 - **The mixed reader reads a computed scalar leaf whole** (`IsClientComputedLeaf`, `TryBindClientComputedLeaf`);
   operand-by-operand binding makes every operand read as the last one bound. Ambiguous member-less construction arguments
   are recorded in `AliasedConstructionMembers` and the mixed reader declines them loudly.
+  `NullPropagatingEvaluator` evaluates it with the server's nulls: it reads every value as a nullable and passes a null on through each operator, member and call, so
+  that `new Row(o.Name, (int?)o.Customer.Since.Year)` gives what the same value gives in an anonymous type, also if the customer or an owned object is missing (#545).
+  Only an explicit `.Value` of a null throws, and a null that is left for a type that can't be null. A value of the root document is read with its own type.
 - **A ternary over constructions is read whole only if its type's class map reads each member by name**
   (`IsMisreadWholeValueLeaf`, called by every binder staging a ternary/coalesce leaf; `Id` maps to `_id`, so
   `new P { Id = ... }` would throw FormatException). Otherwise only the test is staged and the shaper evaluates the

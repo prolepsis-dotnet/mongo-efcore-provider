@@ -449,30 +449,6 @@ internal static class BsonBinding
         = typeof(BsonBinding).GetMethods(BindingFlags.Static | BindingFlags.NonPublic)
             .Single(mi => mi.Name == nameof(GetKindAwareElementValueAtPath));
 
-    /// <summary>
-    /// The document of an owned or joined entity that <paramref name="read"/> takes a property's value from, as <see langword="null"/> if it is not
-    /// there: the value then reads as <c>default</c>, or throws if the join matched nothing (<see cref="TryRequireJoinedDocument"/>).
-    /// </summary>
-    internal static bool TryGetNestedDocumentOfRead(Expression read, [NotNullWhen(true)] out Expression? document)
-    {
-        document = read.RemoveConvert() is MethodCallExpression { Method: { IsGenericMethod: true } method, Arguments: [MethodCallExpression source, _] }
-                   && method.GetGenericMethodDefinition() == GetPropertyValueMethodInfo
-                   && (source.Method == GetBsonDocumentMethodInfo || source.Method == RequireReferenceDocumentMethodInfo)
-            ? WithoutRequiredReference(source)
-            : null;
-        return document is not null;
-
-        // Undoes TryRequireJoinedDocument, so that testing the document for null doesn't throw.
-        static Expression WithoutRequiredReference(Expression document)
-            => document is not MethodCallExpression call
-                ? document
-                : call.Method == RequireReferenceDocumentMethodInfo
-                    ? Expression.Call(null, ReferenceDocumentOrNullMethodInfo, call.Arguments)
-                    : call.Method == GetBsonDocumentMethodInfo
-                        ? call.Update(null, [WithoutRequiredReference(call.Arguments[0]), .. call.Arguments.Skip(1)])
-                        : call;
-    }
-
     internal static T? GetPropertyValue<T>(BsonDocument? document, PropertyReadInfo property)
     {
         // A null parent document means the owning entity is absent (e.g. a nested optional reference whose $lookup

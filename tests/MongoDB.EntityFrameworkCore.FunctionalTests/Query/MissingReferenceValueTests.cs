@@ -14,6 +14,7 @@
  */
 
 using Microsoft.EntityFrameworkCore;
+using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
@@ -96,6 +97,77 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
         Assert.Equal(expected(Fixture.Orders), query(db));
     }
 
+    // Computed from values of a reference, of an object that it owns, and of an object that the order owns, any of which can be missing (#545)
+    private static readonly Dictionary<string, (LambdaExpression Value, Func<Order, object?> Expected)> ComputedValues = new()
+    {
+        ["Date_part"] = Value(o => (int?)o.Customer!.Since.Year, o => o.Customer?.Since.Year),
+        ["Date_part_owned"] = Value(o => (int?)o.Home!.Since.Year, o => o.Home?.Since.Year),
+        ["Date_part_owned_by_the_reference"] = Value(o => (int?)o.Customer!.Home!.Since.Year, o => o.Customer?.Home?.Since.Year),
+        ["Date_part_of_a_reference_of_a_reference"] = Value(o => (int?)o.Customer!.Parent!.Since.Year, o => o.Customer?.Parent?.Since.Year),
+        ["Date_part_after_a_null_check"] = Value(o => o.Customer == null ? null : (int?)o.Customer.Since.Year, o => o.Customer?.Since.Year),
+        ["Date"] = Value(o => (DateTime?)o.Customer!.Since.AddDays(1).Date, o => o.Customer?.Since.AddDays(1).Date),
+        ["Date_owned"] = Value(o => (DateTime?)o.Home!.Since.AddDays(1), o => o.Home?.Since.AddDays(1)),
+        ["Day_of_the_week"] = Value(o => (DayOfWeek?)o.Home!.Since.DayOfWeek, o => o.Home?.Since.DayOfWeek),
+        ["Date_part_or_a_default"] = Value(o => (int?)o.Customer!.Since.Year ?? -1, o => o.Customer?.Since.Year ?? -1),
+        ["Date_part_owned_or_a_default"] = Value(o => (int?)o.Home!.Since.Year ?? -1, o => o.Home?.Since.Year ?? -1),
+        ["Math"] = Value(o => (int?)Math.Abs(o.Customer!.Rank), o => o.Customer?.Rank),
+        ["Math_owned"] = Value(o => (int?)Math.Abs(o.Home!.Number), o => o.Home?.Number),
+        ["Math_with_a_constant"] = Value(o => (int?)(Math.Abs(o.Customer!.Rank) + 1), o => o.Customer?.Rank + 1),
+        ["Text"] = Value(o => "r" + o.Customer!.Rank, o => "r" + o.Customer?.Rank),
+        ["Text_owned"] = Value(o => "r" + o.Home!.Number, o => "r" + o.Home?.Number),
+        ["Text_of_two_values"] = Value(o => o.Customer!.Rank + "-" + o.Home!.Number, o => o.Customer?.Rank + "-" + o.Home?.Number),
+        ["Text_with_a_date_part"] = Value(o => "r" + o.Home!.Since.Year, o => "r" + o.Home?.Since.Year),
+        ["Text_of_a_number"] = Value(o => o.Customer!.Rank.ToString(), o => o.Customer?.Rank.ToString()),
+        ["Text_of_an_enum"] = Value(o => o.Customer!.Level.ToString(), o => o.Customer?.Level.ToString()),
+        ["Condition"] = Value(o => o.Customer!.Active ? (int?)o.Customer.Rank : null, o => o.Customer?.Active == true ? o.Customer.Rank : null),
+        ["Condition_with_a_comparison"] = Value(o => o.Customer!.Rank < 2 ? "low" : "other", o => o.Customer?.Rank < 2 ? "low" : "other"),
+        ["Condition_with_a_comparison_owned"] = Value(o => o.Home!.Number < 2 ? "low" : "other", o => o.Home?.Number < 2 ? "low" : "other"),
+        ["Condition_with_an_enum"] = Value(o => o.Customer!.Level == Level.Low ? 1 : 0, o => o.Customer?.Level == Level.Low ? 1 : 0),
+        ["Condition_with_two_tests"] = Value(o => o.Customer!.Active || o.Customer.Rank > 1 ? 1 : 0, o => o.Customer?.Active == true || o.Customer?.Rank > 1 ? 1 : 0),
+        ["Condition_inside_the_cast"] = Value(o => (int?)(o.Home!.Number < 4 ? o.Home.Number : 9), o => o.Home?.Number < 4 ? o.Home.Number : 9),
+        ["Condition_with_a_part_of_a_text"] = Value(o => o.Customer!.Name!.StartsWith("c1") ? 1 : 0, o => o.Customer?.Name?.StartsWith("c1") == true ? 1 : 0)
+    };
+
+    public static TheoryData<string, bool, MongoQueryProvider> ComputedCases
+    {
+        get
+        {
+            var cases = new TheoryData<string, bool, MongoQueryProvider>();
+            foreach (var name in ComputedValues.Keys)
+            {
+                foreach (var besideTheEntity in new[] { false, true })
+                {
+                    cases.Add(name, besideTheEntity, MongoQueryProvider.NativeOnly);
+                    cases.Add(name, besideTheEntity, MongoQueryProvider.Native);
+                }
+            }
+
+            return cases;
+        }
+    }
+
+    [Theory, MemberData(nameof(ComputedCases))]
+    public void A_computed_value_matches_the_query_over_objects(string name, bool besideTheEntity, MongoQueryProvider mode)
+    {
+        using var db = fixture.Create(mode);
+        var (value, expected) = ComputedValues[name];
+        var read = typeof(MissingReferenceValueTests).GetMethod(nameof(ReadComputed), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+        Assert.Equal(Fixture.Orders.Select(expected), (IEnumerable<object?>)read.MakeGenericMethod(value.ReturnType).Invoke(null, [db, value, besideTheEntity])!);
+    }
+
+    // `new Row<T>(o.Name, value)` or `new Tuple<Order, T>(o, value)`
+    private static List<object?> ReadComputed<T>(Db db, Expression<Func<Order, T>> value, bool besideTheEntity)
+    {
+        var order = value.Parameters[0];
+        var orders = db.Orders.OrderBy(o => o.Id);
+        return besideTheEntity
+            ? orders.Select(Expression.Lambda<Func<Order, Tuple<Order, T>>>(Expression.New(typeof(Tuple<Order, T>).GetConstructors()[0], order, value.Body), order))
+                .AsEnumerable().Select(r => (object?)r.Item2).ToList()
+            : orders.Select(Expression.Lambda<Func<Order, Row<T>>>(
+                    Expression.New(typeof(Row<T>).GetConstructor([typeof(string), typeof(T)])!, Expression.Property(order, nameof(Order.Name)), value.Body), order))
+                .AsEnumerable().Select(r => (object?)r.Value).ToList();
+    }
+
     [Fact]
     public void A_value_that_cannot_be_null_throws()
     {
@@ -106,6 +178,11 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
             Throws(() => db.Orders.Select(o => new Row<int>(o.Name, o.Customer!.Rank + 1)).ToList());
             Throws(() => db.Orders.Select(o => new Row<Level>(o.Name, o.Customer!.Level)).ToList());
             Throws(() => db.Orders.Select(o => new Row<int>(o.Name, o.Customer!.Home!.Number)).ToList());
+            Throws(() => db.Orders.Select(o => new Row<int>(o.Name, o.Customer!.Since.Year)).ToList());
+            Throws(() => db.Orders.Select(o => new Row<int>(o.Name, Math.Abs(o.Customer!.Rank))).ToList());
+            Throws(() => db.Orders.Select(o => new Tuple<Order, int>(o, o.Home!.Since.Year)).ToList());
+            Throws(() => db.Orders.Select(o => new Tuple<Order, int>(o, o.Home!.Number + 1)).ToList());
+            Throws(() => db.Orders.Select(o => new Tuple<Order, int?>(o, (int?)(o.CustomerId!.Value + 1))).ToList());
         }
 
         static void Throws(Func<object> query)
@@ -131,6 +208,9 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
         Func<IQueryable<Order>, IEnumerable<object?>> query, Func<List<Order>, IEnumerable<object?>> expected)
         => (db => query(db.Orders).AsEnumerable().OrderBy(r => r!.ToString(), StringComparer.Ordinal), x => expected(x).OrderBy(r => r!.ToString(), StringComparer.Ordinal));
 
+    private static (LambdaExpression, Func<Order, object?>) Value<T>(Expression<Func<Order, T>> value, Func<Order, object?> expected)
+        => (value, expected);
+
     public record Row<T>(string? Name, T Value);
 
     public enum Level { Low, High }
@@ -138,6 +218,7 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
     public class Home
     {
         public int Number { get; set; }
+        public DateTime Since { get; set; } = new(2019, 5, 6, 0, 0, 0, DateTimeKind.Utc);
     }
 
     public class Customer
