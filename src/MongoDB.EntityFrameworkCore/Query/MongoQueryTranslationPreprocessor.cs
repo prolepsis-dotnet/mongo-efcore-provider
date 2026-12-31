@@ -32,13 +32,18 @@ namespace MongoDB.EntityFrameworkCore.Query;
 /// <inheritdoc />
 public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
 {
+    private readonly LeftJoinedRowNullChecks _leftJoinedRows;
+
     /// <inheritdoc />
     public MongoQueryTranslationPreprocessor(
         QueryTranslationPreprocessorDependencies dependencies,
         QueryCompilationContext queryCompilationContext)
         : base(dependencies, queryCompilationContext)
-    {
-    }
+        => _leftJoinedRows = new LeftJoinedRowNullChecks(queryCompilationContext.Model);
+
+    /// <inheritdoc />
+    public override Expression NormalizeQueryableMethod(Expression expression)
+        => _leftJoinedRows.MarkRows(base.NormalizeQueryableMethod(expression));
 
     /// <inheritdoc />
     public override Expression Process(Expression query)
@@ -104,7 +109,9 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
 
         var withoutNullChecks = CapturedObjectNullCheck.Hide(query);
         var hidesNullChecks = !ReferenceEquals(withoutNullChecks, query);
-        query = base.Process(withoutNullChecks);
+        query = _leftJoinedRows.Resolve(
+            Expand(withoutNullChecks),
+            addMissingRows: QueryCompilationContext is MongoQueryCompilationContext { QueryProvider: not Infrastructure.MongoQueryProvider.DriverLinq });
         // Again, for a member of a captured object that a Select put in the row: only now is it read from the object itself.
         query = ParameterExpressionEvaluatingVisitor.Evaluate(
             query, QueryCompilationContext, Dependencies.EvaluatableExpressionFilter, onlyMembersOfValues: true);
@@ -130,6 +137,20 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
         query = VectorSearchReplacer.ReplaceVectorSearchCalls(query, removed);
 
         return query;
+    }
+
+    private Expression Expand(Expression query)
+    {
+        try
+        {
+            return base.Process(query);
+        }
+        catch (InvalidOperationException) when (_leftJoinedRows.StopMarking())
+        {
+            // Refused: once more, for a message that shows the query without the marks.
+            base.Process(query);
+            throw;
+        }
     }
 
     /// <summary>
