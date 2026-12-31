@@ -1114,7 +1114,9 @@ Shapers and projections:
   navigation expansion, and it is then translated as an anonymous type is, also inside another object (`new { R = new Row(o.Name) }`). `Tuple.Create` and a tuple's
   constructor are the same. Only for a type that a set operation takes, of which an operator reads a member, or that is inside another object,
   and whose every constructor in the query matches. Rows that are taken whole (`OrderBy(r => r)`, `r == other`, `GroupBy(x => x.R)`, `g.Max()`) aren't marked, because the type decides how they
-  compare, nor are those before a `Select` after a set operation, which only the driver translates, nor for a last `Select` over a `Distinct`, which the shaper evaluates.
+  compare, nor for a last `Select` over a `Distinct`, which the shaper evaluates. Nor are the rows of a set operation before a join or a `SelectMany`, or before a `Select` whose
+  values an operator reads (`Select(r => r.Year).Max()`, a `Distinct`, another set operation): only the driver translates those, and not if the rows have members
+  (`TakeRowsBeforeSelectWhole`). Remove that with the fallback.
   A member of any other row that a constructor makes (`Select(o => new Row(o.Name)).Distinct()`) isn't known to be the argument, whatever its name, so an operator
   that reads one is refused (`MongoGrouping.HasConstructedRows`, #400), as it is over a join. In a last `Select` the shaper constructs the object and reads the member.
   No document has such a member, nor one of an object that a method or a conditional gives: never look for an element with its name (`IsMemberOfDocument`),

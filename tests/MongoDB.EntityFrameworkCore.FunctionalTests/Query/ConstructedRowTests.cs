@@ -205,8 +205,34 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
 
     public sealed class InheritsName(string name) : Named(name);
 
+    private static IQueryable<PlaceRow> Places(IQueryable<Order> q)
+        => q.Select(o => new PlaceRow(o.Country, o.Year)).Concat(q.Select(o => new PlaceRow(o.City, o.Id)));
+
     private static readonly Dictionary<string, Func<IQueryable<Order>, object?>> Translated = new()
     {
+        // A `Select` after a set operation, and an operator before or after it that reads the rows.
+        ["Concat, Where, member"] = q => Places(q).Where(r => r.Year > 3).Select(r => r.Country).ToList(),
+        ["Concat, OrderBy, Take, member"] = q => Places(q).OrderBy(r => r.Year).ThenBy(r => r.Country).Take(3).Select(r => r.Year * 2).ToList(),
+        ["Concat, member, Where"] = q => Places(q).Select(r => r.Country).Where(c => c != "US").ToList(),
+        ["Concat, member, OrderBy, First"] = q => Places(q).Select(r => r.Country).OrderBy(c => c).First(),
+        ["Concat, member, GroupBy"] = q => Places(q).Select(r => r.Country).GroupBy(c => c).Select(g => new { g.Key, N = g.Count() }).ToList(),
+        ["Concat, member, Any"] = q => Places(q).Select(r => r.Country).Any(c => c == "London"),
+        ["Concat, member, Max of a computed value"] = q => Places(q).Select(r => r.Year).Max(y => y + 1),
+        ["Concat, members, Where"] = q => Places(q).Select(r => new { r.Country, Y = r.Year }).Where(r => r.Y > 3).ToList(),
+        ["Concat, another row, Where"] = q => Places(q).Select(r => new CountRow(r.Country, r.Year)).Where(r => r.N > 3).ToList(),
+        ["Union, member, Where"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Union(q.Select(o => new PlaceRow(o.City, o.Year))).Select(r => r.Year).Where(y => y > 2020).ToList(),
+        ["Except, member, Where"] = q => q.Select(o => new PlaceRow(o.City, o.Year)).Except(q.Select(o => new PlaceRow(o.Country, o.Year))).Select(r => r.Country).Where(c => c != "x").ToList(),
+        ["Concat of tuples, member, Where"] = q => q.Select(o => Tuple.Create(o.Country, o.Year)).Concat(q.Select(o => Tuple.Create(o.City, o.Id))).Select(t => t.Item2).Where(y => y > 3).ToList(),
+        ["Concat of ValueTuples, Where, member"] = q => q.Select(o => new ValueTuple<string, int>(o.Country, o.Year)).Concat(q.Select(o => new ValueTuple<string, int>(o.City, o.Id))).Where(t => t.Item2 > 3).Select(t => t.Item1).ToList(),
+        ["row in another, Concat, member"] = q => q.Select(o => new { R = new PlaceRow(o.Country, o.Year) }).Concat(q.Select(o => new { R = new PlaceRow(o.City, o.Id) })).Select(x => x.R.Country).ToList(),
+        ["row in another, Union, computed"] = q => q.Select(o => new { R = new PlaceRow(o.Country, o.Year) }).Union(q.Select(o => new { R = new PlaceRow(o.City, o.Id) })).Select(x => x.R.Year + 1).ToList(),
+
+        // The other way to write what only the driver translates, below.
+        ["Concat, Max of a member"] = q => Places(q).Max(r => r.Year),
+        ["Concat, Sum of a member"] = q => Places(q).Sum(r => r.Year),
+        ["Concat, Any with a member"] = q => Places(q).Any(r => r.Country == "UK"),
+        ["Concat of members, Distinct"] = q => q.Select(o => o.Country).Concat(q.Select(o => o.City)).Distinct().ToList(),
+
         ["Concat, member"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Concat(q.Select(o => new PlaceRow(o.City, o.Year))).Select(r => r.Country).ToList(),
         ["member after a tag"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Concat(q.Select(o => new PlaceRow(o.City, o.Year))).TagWith("x").Select(r => r.Country).ToList(),
         ["Concat"] = q => q.Select(o => new NameRow(o.Country)).Concat(q.Select(o => new NameRow(o.City))).ToList(),
@@ -401,6 +427,40 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
         ["one row or another"] = q => q.Select(o => o.Year > 2020 ? new NameRow(o.Country) : new NameRow(o.City)).Distinct().Where(r => r.Name == "UK").ToList()
     };
 
+    // An operator that reads the values of a `Select` after a set operation. The rows stay as they are, because the driver can translate that, and neither can
+    // if they have members.
+    private static readonly Dictionary<string, Func<IQueryable<Order>, object?>> TranslatedByDriver = new()
+    {
+        ["Max"] = q => Places(q).Select(r => r.Year).Max(),
+        ["Min"] = q => Places(q).Select(r => r.Year).Min(),
+        ["Sum"] = q => Places(q).Select(r => r.Year).Sum(),
+        ["Average"] = q => Places(q).Select(r => r.Year).Average(),
+        ["Contains"] = q => Places(q).Select(r => r.Country).Contains("UK"),
+        ["Distinct"] = q => Places(q).Select(r => r.Country).Distinct().ToList(),
+        ["Concat"] = q => Places(q).Select(r => r.Country).Concat(q.Select(o => o.City)).ToList(),
+        ["second operand"] = q => q.Select(o => o.City).Concat(Places(q).Select(r => r.Country)).ToList(),
+        ["Where, Distinct"] = q => Places(q).Select(r => r.Country).Where(c => c != "US").Distinct().ToList(),
+        ["OrderBy, Take, Sum"] = q => Places(q).Select(r => r.Year).OrderBy(y => y).Take(2).Sum(),
+        ["Select, Max"] = q => Places(q).Select(r => r.Year).Select(y => y * 2).Max(),
+        ["Join"] = q => Places(q).Join(q, r => r.Year, o => o.Id, (r, o) => new { r.Country, o.Id }).ToList(),
+        ["member, Join"] = q => Places(q).Select(r => r.Year).Join(q, y => y, o => o.Id, (y, o) => new { y, o.City }).ToList()
+    };
+
+    public static TheoryData<string> TranslatedByDriverNames => new(TranslatedByDriver.Keys);
+
+    [Theory]
+    [MemberData(nameof(TranslatedByDriverNames))]
+    public void What_reads_the_values_of_a_Select_after_a_set_operation_needs_the_driver(string name)
+    {
+        using (var native = fixture.CreateContext())
+        {
+            Assert.Throws<NativeTranslationNotSupportedException>(() => TranslatedByDriver[name](native.Orders.AsNoTracking()));
+        }
+
+        using var db = fixture.CreateContext(MongoQueryProvider.Native);
+        Assert.Equal(Text(TranslatedByDriver[name](Fixture.Orders().AsQueryable())), Text(TranslatedByDriver[name](db.Orders.AsNoTracking())));
+    }
+
     public static TheoryData<string> TranslatedNames => new(Translated.Keys);
     public static TheoryData<string> RefusedNames => new(Refused.Keys);
 
@@ -438,6 +498,10 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
         Assert.Equal("KU", Assert.Single(db.Orders.Select(o => new Backwards(o.Country)).Distinct().Where(b => b.Name == "UK").ToList()).Name);
         // Without an operator that reads the rows, the constructor decides.
         Assert.Equal(["KU", "SU", "ocanoM"], db.Orders.Select(o => new Backwards(o.Country)).Distinct().Select(b => b.Name).ToList().Order(StringComparer.Ordinal));
+        Assert.Equal(
+            ["KU", "SU", "ocanoM"],
+            db.Orders.Where(o => o.Id < 5).Select(o => new Backwards(o.Country)).Union(db.Orders.Where(o => o.Id == 5).Select(o => new Backwards(o.Country)))
+                .Select(b => b.Name).ToList().Distinct().Order(StringComparer.Ordinal));
     }
 
     public class Context(DbContextOptions options) : DbContext(options)

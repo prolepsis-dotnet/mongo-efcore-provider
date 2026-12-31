@@ -58,6 +58,12 @@ internal sealed class ConstructedRowMembers : ExpressionVisitor
         nameof(Queryable.LongCount)
     ];
 
+    // These read the values of a `Select` before them, unless they have a selector of their own: `Max(x => x.Year)`.
+    private static readonly HashSet<string> ValueOperators =
+    [
+        nameof(Queryable.Max), nameof(Queryable.Min), nameof(Queryable.Sum), nameof(Queryable.Average), nameof(Queryable.Contains), nameof(Queryable.Distinct)
+    ];
+
     private readonly Dictionary<Type, IReadOnlyDictionary<ConstructorInfo, MemberInfo[]>> _rowTypes;
 
     private ConstructedRowMembers(Dictionary<Type, IReadOnlyDictionary<ConstructorInfo, MemberInfo[]>> rowTypes)
@@ -172,6 +178,13 @@ internal sealed class ConstructedRowMembers : ExpressionVisitor
             if (RowSelector(node) is { } selector)
                 FindConstructions(selector.Body, outer: null);
 
+            // `Sum()` and `Average()` are not generic.
+            if (node.Method.DeclaringType == typeof(Queryable) && ReadsValues(node))
+            {
+                foreach (var source in node.Arguments)
+                    TakeRowsBeforeSelectWhole(source);
+            }
+
             // Of a query, or of the rows of a group: `g.Max()`.
             if ((node.Method.DeclaringType == typeof(Queryable) || node.Method.DeclaringType == typeof(Enumerable)) && node.Method.IsGenericMethod)
                 FindReads(node);
@@ -243,7 +256,7 @@ internal sealed class ConstructedRowMembers : ExpressionVisitor
             else if (RowOperators.Contains(call.Method.Name))
             {
                 // Not translated for rows with members, in any mode, and the driver can do it for these.
-                if (FollowsSetOperation(call.Arguments[0]))
+                if (call.Method.Name != nameof(Queryable.Select) && FollowsSetOperation(call.Arguments[0]))
                     _takenWhole.Add(rowType);
 
                 if (call != _readByShaper)
@@ -283,6 +296,32 @@ internal sealed class ConstructedRowMembers : ExpressionVisitor
             {
                 foreach (var argument in type.GetGenericArguments())
                     TakeWhole(argument);
+            }
+        }
+
+        private static bool ReadsValues(MethodCallExpression call)
+            => SetOperations.Contains(call.Method.Name)
+               || RowOperators.Contains(call.Method.Name) && call.Method.Name != nameof(Queryable.Select)
+               || ValueOperators.Contains(call.Method.Name) && call.Arguments.All(a => a.NodeType != ExpressionType.Quote);
+
+        // The rows of a set operation of which a `Select` makes the values. Such a query isn't translated for rows with members, in any mode, and the driver can
+        // do it for these: `rows.Concat(others).Select(r => r.Year).Max()`.
+        private void TakeRowsBeforeSelectWhole(Expression values)
+        {
+            while (values is MethodCallExpression { Arguments.Count: > 0 } call && typeof(IQueryable).IsAssignableFrom(call.Arguments[0].Type)
+                   && !SetOperations.Contains(call.Method.Name) && call.Method.Name != nameof(Queryable.GroupBy))
+            {
+                if (call.Method.Name == nameof(Queryable.Select))
+                {
+                    if (FollowsSetOperation(call.Arguments[0]))
+                        _takenWhole.Add(call.Method.GetGenericArguments()[0]);
+                }
+                else if (RowOperators.Contains(call.Method.Name))
+                {
+                    return;
+                }
+
+                values = call.Arguments[0];
             }
         }
 
