@@ -70,24 +70,13 @@ public class MaxAndMinOverNoRowsTests(MaxAndMinOverNoRowsTests.Fixture fixture) 
         ["Average"] = q => q.Where(o => o.Id > 100).Average(o => o.Rank),
     };
 
-    public static TheoryData<string, MongoQueryProvider> Cases => All(Queries.Keys);
-    public static TheoryData<string, MongoQueryProvider> RefusedCases => All(Refused.Keys);
-
-    private static TheoryData<string, MongoQueryProvider> All(IEnumerable<string> names)
-    {
-        var cases = new TheoryData<string, MongoQueryProvider>();
-        foreach (var name in names)
-        {
-            cases.Add(name, MongoQueryProvider.NativeOnly);
-        }
-
-        return cases;
-    }
+    public static TheoryData<string> Cases => new(Queries.Keys);
+    public static TheoryData<string> RefusedCases => new(Refused.Keys);
 
     [Theory, MemberData(nameof(Cases))]
-    public void Gives_what_LINQ_to_objects_gives(string name, MongoQueryProvider mode)
+    public void Gives_what_LINQ_to_objects_gives(string name)
     {
-        using var db = fixture.Create(mode);
+        using var db = fixture.Create(MongoQueryProvider.NativeOnly);
         Assert.Equal(Queries[name](Fixture.Orders.Select(WithoutNullObject).AsQueryable()), Queries[name](db.Orders));
 
         // C# would throw for `o.Home.City` without a Home; in a query it is null.
@@ -99,9 +88,9 @@ public class MaxAndMinOverNoRowsTests(MaxAndMinOverNoRowsTests.Fixture fixture) 
     }
 
     [Theory, MemberData(nameof(RefusedCases))]
-    public void Throws_for_a_type_that_cannot_be_null(string name, MongoQueryProvider mode)
+    public void Throws_for_a_type_that_cannot_be_null(string name)
     {
-        using var db = fixture.Create(mode);
+        using var db = fixture.Create(MongoQueryProvider.NativeOnly);
         Assert.Throws<InvalidOperationException>(() => Refused[name](Fixture.Orders.AsQueryable()));
         Assert.Contains("no elements", Assert.Throws<InvalidOperationException>(() => Refused[name](db.Orders)).Message);
     }

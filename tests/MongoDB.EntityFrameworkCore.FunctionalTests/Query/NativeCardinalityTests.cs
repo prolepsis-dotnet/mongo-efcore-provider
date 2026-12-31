@@ -616,12 +616,8 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
         // The first two rows are active and the third (excluded by Take(2)) isn't, so ignoring the Take would
         // answer false.
         using var db = CreateBoolContext(
-            [true, true, false], MongoQueryProvider.NativeOnly, nameof(All_after_Take_goes_native_and_is_correct) + "native");
+            [true, true, false], MongoQueryProvider.NativeOnly, nameof(All_after_Take_goes_native_and_is_correct));
         Assert.True(db.Entities.Take(2).All(e => e.IsActive));
-
-        using var nativeOnly = CreateBoolContext(
-            [true, true, false], MongoQueryProvider.NativeOnly, nameof(All_after_Take_goes_native_and_is_correct) + "only");
-        Assert.True(nativeOnly.Entities.Take(2).All(e => e.IsActive)); // succeeds under NativeOnly => went native
     }
 
     [Fact]
@@ -669,12 +665,8 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     public void Select_bare_scalar_First_goes_native()
     {
         using var nativeOnly = CreateContext(
-            [1, 2, 3], MongoQueryProvider.NativeOnly, nameof(Select_bare_scalar_First_goes_native) + "only");
+            [1, 2, 3], MongoQueryProvider.NativeOnly, nameof(Select_bare_scalar_First_goes_native));
         Assert.Equal(1, nativeOnly.Entities.OrderBy(e => e.Value).Select(e => e.Value).First());
-
-        using var native = CreateContext(
-            [1, 2, 3], MongoQueryProvider.NativeOnly, nameof(Select_bare_scalar_First_goes_native) + "native");
-        Assert.Equal(1, native.Entities.OrderBy(e => e.Value).Select(e => e.Value).First());
     }
 
     [Fact]

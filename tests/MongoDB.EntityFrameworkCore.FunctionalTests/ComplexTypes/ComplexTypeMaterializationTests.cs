@@ -30,7 +30,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 /// <summary>
 /// Materializing entities that have complex properties, and whole complex values (bare, inside anonymous types, beside
 /// the entity), with the one-pass streaming materializer and the DOM shaper. Each query shape runs under
-/// <see cref="MongoQueryProvider.NativeOnly"/> and <see cref="MongoQueryProvider.Native"/> against a hand-written answer.
+/// <see cref="MongoQueryProvider.NativeOnly"/> against a hand-written answer.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -316,26 +316,23 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         "concat_bare", "union_bare", "union_anon", "intersect_bare", "except_bare", "concat_struct"
     ];
 
-    // Every mode's outcome as one line, so a failure reports both at once.
-    private static string Outcomes(Func<MongoQueryProvider, List<string>> run)
-        => string.Join(" || ", new[] { MongoQueryProvider.NativeOnly }.Select(mode =>
+    private static string Outcome(Func<MongoQueryProvider, List<string>> run)
+    {
+        try
         {
-            try
-            {
-                return $"{mode}: rows [{string.Join("; ", run(mode))}]";
-            }
-            catch (Exception e)
-            {
-                return $"{mode}: {e.GetType().Name}: {e.Message}";
-            }
-        }));
+            return $"rows [{string.Join("; ", run(MongoQueryProvider.NativeOnly))}]";
+        }
+        catch (Exception e)
+        {
+            return $"{e.GetType().Name}: {e.Message}";
+        }
+    }
 
     private const string ComplexOperandRefusal = "cannot be the operand of";
 
     private static void AssertOperandRefused(Func<MongoQueryProvider, List<string>> run, string operatorName)
     {
-        var outcomes = Outcomes(run).Split(" || ");
-        var outcome = outcomes.Single(o => o.StartsWith(":"));
+        var outcome = Outcome(run);
         Assert.True(
             outcome.StartsWith("NotSupportedException: ")
             && outcome.Contains($"cannot be the operand of '{operatorName}'"),
@@ -437,7 +434,7 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
     {
         // Outcomes measured and pinned (clear and loud; never rows built from a missing element).
         var collection = SeedCustomers(nameof(Other_value_reading_operators_over_a_complex_value_never_return_wrong_rows) + shape);
-        var outcome = Outcomes(m => Customers(collection, m, q => shape switch
+        var outcome = Outcome(m => Customers(collection, m, q => shape switch
         {
             "contains" => new[] { q.Select(c => c.Address).Contains(new MAddress()).ToString() },
             "all" => new[] { q.Select(c => c.Address).All(a => a.Floor > 0).ToString() },

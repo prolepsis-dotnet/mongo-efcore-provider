@@ -279,9 +279,9 @@ public class NativeStringSequenceProjectionTests(TemporaryDatabaseFixture databa
             });
 
     [Fact]
-    public void FirstOrDefault_over_string_projection_goes_native_in_every_mode()
+    public void FirstOrDefault_over_string_projection_goes_native()
     {
-        var collection = Seed(nameof(FirstOrDefault_over_string_projection_goes_native_in_every_mode));
+        var collection = Seed(nameof(FirstOrDefault_over_string_projection_goes_native));
         collection.Seed(new Row { Id = ObjectId.GenerateNewId(), Label = "c", City = "" });
 
         using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
@@ -301,19 +301,12 @@ public class NativeStringSequenceProjectionTests(TemporaryDatabaseFixture databa
         var collection = Seed(nameof(Distinct_over_FirstOrDefault_projection_dedupes_the_characters));
         collection.Seed(new Row { Id = ObjectId.GenerateNewId(), Label = "c", City = "Lisbon" });
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(collection, mode);
-            char[]? result = null;
-            var ex = Record.Exception(() => result = db.Entities.Select(x => x.City.FirstOrDefault()).Distinct().ToArray());
-            if (ex is null)
-                Assert.Equal(['B', 'L'], result!.Order());
-            else if (mode == MongoQueryProvider.NativeOnly)
-                Assert.IsType<MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(ex);
-            else
-                // The driver-LINQ fallback cannot translate this shape at all ("StringSerializer must implement
-                // IBsonArraySerializer") — a loud failure, never duplicated rows, which is all this test guards.
-                Assert.IsType<InvalidOperationException>(ex);
-        }
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        char[]? result = null;
+        var ex = Record.Exception(() => result = db.Entities.Select(x => x.City.FirstOrDefault()).Distinct().ToArray());
+        if (ex is null)
+            Assert.Equal(['B', 'L'], result!.Order());
+        else
+            Assert.IsType<MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(ex);
     }
 }

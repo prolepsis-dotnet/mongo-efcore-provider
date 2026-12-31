@@ -200,11 +200,11 @@ public class NativeOfTypeTests(TemporaryDatabaseFixture database) : IClassFixtur
     }
 
     [Fact]
-    public void Non_TPH_OfType_falls_back_gracefully_and_works_across_modes()
+    public void Non_TPH_OfType_returns_the_entities_of_the_type()
     {
         // No discriminator property, so TryBuildDiscriminatorPredicate declines; pins that OfType still returns
-        // correct results in every query provider.
-        var collection = database.NewCollection<Animal>(nameof(Non_TPH_OfType_falls_back_gracefully_and_works_across_modes));
+        // correct results.
+        var collection = database.NewCollection<Animal>(nameof(Non_TPH_OfType_returns_the_entities_of_the_type));
 
         using (var db = MakeAnimalContext(collection, MongoQueryProvider.NativeOnly, NoDiscriminatorModel))
         {
@@ -222,13 +222,6 @@ public class NativeOfTypeTests(TemporaryDatabaseFixture database) : IClassFixtur
             var cats = RunOfTypeQuery(nativeDb);
             Assert.Single(cats);
             Assert.All(cats, c => Assert.IsType<Cat>(c));
-            Assert.Equal("Cat 1", cats[0].Name);
-        }
-
-        using (var nativeOnlyDb = MakeAnimalContext(collection, MongoQueryProvider.NativeOnly, NoDiscriminatorModel))
-        {
-            var cats = RunOfTypeQuery(nativeOnlyDb);
-            Assert.Single(cats);
             Assert.Equal("Cat 1", cats[0].Name);
         }
     }

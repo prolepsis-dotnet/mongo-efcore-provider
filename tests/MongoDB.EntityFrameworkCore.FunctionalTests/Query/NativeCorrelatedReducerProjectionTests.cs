@@ -172,13 +172,11 @@ public class NativeCorrelatedReducerProjectionTests(TemporaryDatabaseFixture dat
         Assert.Equal("Sequence contains no elements", ex.Message);
     }
 
-    /// <summary>Throw-on-empty under the default <see cref="MongoQueryProvider.Native"/> mode too, not just
-    /// <c>NativeOnly</c>.</summary>
     [Fact]
-    public void First_over_empty_reference_collection_throws_under_default_native_mode()
+    public void First_over_empty_reference_collection_throws_synchronously()
     {
         using var db = CreateContext(
-            MongoQueryProvider.NativeOnly, nameof(First_over_empty_reference_collection_throws_under_default_native_mode),
+            MongoQueryProvider.NativeOnly, nameof(First_over_empty_reference_collection_throws_synchronously),
             out _, out var withoutMethods);
 
         var query = db.Animals
@@ -403,10 +401,10 @@ public class NativeCorrelatedReducerProjectionTests(TemporaryDatabaseFixture dat
     [InlineData("Tracked")]
     [InlineData("NoTracking")]
     [InlineData("NoTrackingWithIdentityResolution")]
-    public void A_scalar_selector_returns_the_stored_value_in_every_query_mode_and_tracking_behavior(string tracking)
+    public void A_scalar_selector_returns_the_stored_value_in_every_tracking_behavior(string tracking)
     {
         using var db = CreateContext(
-            MongoQueryProvider.NativeOnly, nameof(A_scalar_selector_returns_the_stored_value_in_every_query_mode_and_tracking_behavior) + tracking,
+            MongoQueryProvider.NativeOnly, nameof(A_scalar_selector_returns_the_stored_value_in_every_tracking_behavior) + tracking,
             out var withMethods, out _);
 
         var tracked = db.IdentificationMethods.Single(m => m.AnimalId == withMethods && m.Rank == 2);

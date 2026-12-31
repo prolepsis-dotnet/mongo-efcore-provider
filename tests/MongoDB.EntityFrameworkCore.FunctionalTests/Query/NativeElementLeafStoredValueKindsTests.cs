@@ -381,9 +381,9 @@ public class NativeElementLeafStoredValueKindsTests(TemporaryDatabaseFixture dat
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void Owned_members_in_selector_in_every_query_mode(bool tracked)
+    public void Owned_members_in_selector(bool tracked)
     {
-        using var db = CreateContext(nameof(Owned_members_in_selector_in_every_query_mode) + tracked, out var owner, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(nameof(Owned_members_in_selector) + tracked, out var owner, MongoQueryProvider.NativeOnly);
 
         var tattoo = db.Items.Single(i => i.OwnerId == owner && i.Rank == 2);
         tattoo.Detail.Label = "Unsaved label";

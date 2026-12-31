@@ -33,18 +33,14 @@ public class JoinFromSelectedEntityTests(JoinFromSelectedEntityTests.Fixture fix
 {
     public enum Outcome
     {
-        /// <summary>Right in both modes.</summary>
+        /// <summary>Right.</summary>
         Translated,
 
-        /// <summary>Right in <c>Native</c>, through the driver, and refused in <c>NativeOnly</c>.</summary>
-        FallsBack,
-
-        /// <summary>Refused in both modes.</summary>
+        /// <summary>Refused.</summary>
         Refused
     }
 
     private const Outcome Translated = Outcome.Translated;
-    private const Outcome FallsBack = Outcome.FallsBack;
     private const Outcome Refused = Outcome.Refused;
 
     private static readonly Dictionary<string, (Outcome Outcome, Func<Source, object?> Query)> Queries = new()
@@ -54,22 +50,22 @@ public class JoinFromSelectedEntityTests(JoinFromSelectedEntityTests.Fixture fix
         ["mothers paged OfType, own"] = (Refused, s => Mothers(s).Take(9).OfType<Dog>().Select(d => d.Name).ToList()),
         ["mothers paged OfType, rows"] = (Refused, s => Mothers(s).Take(9).OfType<Dog>().ToList().Select(d => d.Name)),
         ["mothers paged OfType, Count"] = (Refused, s => Mothers(s).Take(9).OfType<Dog>().Count()),
-        ["mothers paged Distinct, own and ref"] = (FallsBack, s => Mothers(s).Take(9).Distinct().Select(d => new { d.Name, K = d.Home.Name }).ToList()),
-        ["mothers paged Distinct, rows"] = (FallsBack, s => Mothers(s).Take(9).Distinct().ToList().Select(d => d.Name)),
-        ["mothers paged, rows"] = (FallsBack, s => Mothers(s).Take(9).ToList().Select(d => d.Name)),
+        ["mothers paged Distinct, own and ref"] = (Refused, s => Mothers(s).Take(9).Distinct().Select(d => new { d.Name, K = d.Home.Name }).ToList()),
+        ["mothers paged Distinct, rows"] = (Refused, s => Mothers(s).Take(9).Distinct().ToList().Select(d => d.Name)),
+        ["mothers paged, rows"] = (Refused, s => Mothers(s).Take(9).ToList().Select(d => d.Name)),
         ["mothers paged, own"] = (Translated, s => Mothers(s).Take(9).Select(d => d.Name).ToList()),
         ["mothers paged, own and ref"] = (Translated, s => Mothers(s).Take(9).Select(d => new { d.Name, K = d.Home.Name }).ToList()),
         ["mothers OfType"] = (Refused, s => Mothers(s).OfType<Dog>().Select(d => new { d.Name, K = d.Kennel.Name }).ToList()),
         ["mothers of one join, paged, OfType"] = (Refused, s => MothersOfOneJoin(s).Take(9).OfType<Dog>().Select(d => new { d.Name, K = d.Kennel.Name }).ToList()),
-        ["mothers of one join, paged, Distinct"] = (FallsBack, s => MothersOfOneJoin(s).Take(9).Distinct().Select(d => new { d.Name, K = d.Home.Name }).ToList()),
+        ["mothers of one join, paged, Distinct"] = (Refused, s => MothersOfOneJoin(s).Take(9).Distinct().Select(d => new { d.Name, K = d.Home.Name }).ToList()),
         ["sorted Include"] = (Translated, s => Joined(s).OfType<Dog>().OrderBy(d => d.Name).Include(d => d.Kennel).ToList().Select(WithKennel)),
         ["filtered Include"] = (Translated, s => Joined(s).OfType<Dog>().Where(d => d.Id > 2).Include(d => d.Kennel).ToList().Select(WithKennel)),
         ["Include"] = (Translated, s => Joined(s).OfType<Dog>().Include(d => d.Kennel).ToList().Select(WithKennel)),
         ["Include, sorted"] = (Translated, s => Joined(s).OfType<Dog>().Include(d => d.Kennel).OrderBy(d => d.Name).ToList().Select(WithKennel)),
         ["Include, First"] = (Translated, s => new[] { Joined(s).OfType<Dog>().Include(d => d.Kennel).OrderByDescending(d => d.Id).First() }.Select(WithKennel)),
         ["Include, paged"] = (Translated, s => Joined(s).OfType<Dog>().Include(d => d.Kennel).OrderBy(d => d.Id).Take(2).ToList().Select(WithKennel)),
-        ["distinct Include"] = (FallsBack, s => s.Animals.Where(a => a.Clinic.Name == "c5").Distinct().Include(a => a.Home).ToList().Select(WithHome)),
-        ["distinct ref"] = (FallsBack, s => s.Animals.Where(a => a.Clinic.Name == "c5").Distinct().Select(a => a.Home.Name).ToList()),
+        ["distinct Include"] = (Refused, s => s.Animals.Where(a => a.Clinic.Name == "c5").Distinct().Include(a => a.Home).ToList().Select(WithHome)),
+        ["distinct ref"] = (Refused, s => s.Animals.Where(a => a.Clinic.Name == "c5").Distinct().Select(a => a.Home.Name).ToList()),
         ["sorted ref"] = (Translated, s => Joined(s).OfType<Dog>().OrderBy(d => d.Name).Select(d => d.Kennel.Name).ToList()),
         ["sorted whole ref"] = (Translated, s => Joined(s).OfType<Dog>().OrderBy(d => d.Name).Select(d => d.Kennel).ToList().Select(k => k.Name)),
         ["sorted own and ref"] = (Translated, s => Joined(s).OfType<Dog>().OrderBy(d => d.Name).Select(d => new { d, d.Kennel }).ToList().Select(x => WithKennel(x.d))),
@@ -91,17 +87,16 @@ public class JoinFromSelectedEntityTests(JoinFromSelectedEntityTests.Fixture fix
 
     public static IEnumerable<object[]> Cases
         => from query in Queries.Keys
-           from mode in new[] { MongoQueryProvider.NativeOnly }
-           select new object[] { query, mode };
+           select new object[] { query };
 
     [Theory]
     [MemberData(nameof(Cases))]
-    public void Gives_what_LINQ_to_objects_gives_or_is_refused(string name, MongoQueryProvider mode)
+    public void Gives_what_LINQ_to_objects_gives_or_is_refused(string name)
     {
         var (outcome, query) = Queries[name];
-        using var db = fixture.Create(mode);
+        using var db = fixture.Create(MongoQueryProvider.NativeOnly);
         Source source = new(db.Set<Animal>(), db.Set<Clinic>(), InMemory: false);
-        if (outcome == Refused || outcome == FallsBack && mode == MongoQueryProvider.NativeOnly)
+        if (outcome == Refused)
         {
             var message = Assert.ThrowsAny<InvalidOperationException>(() => Text(query(source))).Message;
             Assert.Contains("could not be translated", message);

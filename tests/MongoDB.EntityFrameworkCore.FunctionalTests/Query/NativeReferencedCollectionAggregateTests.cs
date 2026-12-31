@@ -33,7 +33,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// slice 1. Hand-computed over raw seeds, including a customer with no orders (the empty group) and orders whose
 /// customer is dangling or null (never counted).
 /// <para>
-/// <see cref="MongoQueryProvider.NativeOnly"/> and <see cref="MongoQueryProvider.Native"/> must answer exactly.
+/// <see cref="MongoQueryProvider.NativeOnly"/> must answer exactly.
 /// </para>
 /// </summary>
 public class NativeReferencedCollectionAggregateTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>

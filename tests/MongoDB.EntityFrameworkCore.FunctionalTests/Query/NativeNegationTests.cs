@@ -200,14 +200,6 @@ public class NativeNegationTests(TemporaryDatabaseFixture database) : IClassFixt
                 .ToList().Select(x => x.Label).OrderBy(l => l).ToList();
             Assert.Equal(["p2", "p3"], nativeOnlyLabels);
         }
-
-        using (var native = CreateLogicalFlagContext(collection, [], MongoQueryProvider.NativeOnly))
-        {
-            var nativeLabels = native.Entities.AsNoTracking().Where(x => !(x.Flag && x.Other))
-                .ToList().Select(x => x.Label).OrderBy(l => l).ToList();
-
-            Assert.Equal(["p2", "p3"], nativeLabels);
-        }
     }
 
     // Same shape, OrElse form: !(x.Flag || x.Other). Truth table over the same seed:
@@ -226,14 +218,6 @@ public class NativeNegationTests(TemporaryDatabaseFixture database) : IClassFixt
             var nativeOnlyLabels = nativeOnly.Entities.AsNoTracking().Where(x => !(x.Flag || x.Other))
                 .ToList().Select(x => x.Label).OrderBy(l => l).ToList();
             Assert.Equal(["p3"], nativeOnlyLabels);
-        }
-
-        using (var native = CreateLogicalFlagContext(collection, [], MongoQueryProvider.NativeOnly))
-        {
-            var nativeLabels = native.Entities.AsNoTracking().Where(x => !(x.Flag || x.Other))
-                .ToList().Select(x => x.Label).OrderBy(l => l).ToList();
-
-            Assert.Equal(["p3"], nativeLabels);
         }
     }
 

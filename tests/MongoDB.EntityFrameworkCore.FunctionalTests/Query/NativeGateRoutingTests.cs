@@ -29,8 +29,8 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
 /// Native-gate parity tests for mis-routing: the gate claiming a query is native-eligible when the native
-/// pipeline can't reproduce LINQ semantics. Each shape gets a results test (hand-written expectations under
-/// <see cref="MongoQueryProvider.Native"/>) and a routing test under
+/// pipeline can't reproduce LINQ semantics. Each shape gets a results test (hand-written
+/// expectations) and a routing test, both under
 /// <see cref="MongoQueryProvider.NativeOnly"/>, the only reliable routing signal (MQL shape can't prove it).
 /// </summary>
 public class NativeGateRoutingTests(TemporaryDatabaseFixture database)

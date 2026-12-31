@@ -1014,15 +1014,14 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
         return (db.Shipments.ToList(), db.Rates.ToList(), db.Slots.ToList());
     }
 
-    public static IEnumerable<object[]> AllModesByObjectIdConfiguration()
-        => from mode in new[] { MongoQueryProvider.NativeOnly }
-           from explicitInstances in new[] { false, true }
-           select new object[] { mode, explicitInstances };
+    public static IEnumerable<object[]> ObjectIdConfigurations()
+        => from explicitInstances in new[] { false, true }
+           select new object[] { explicitInstances };
 
     [Theory]
-    [MemberData(nameof(AllModesByObjectIdConfiguration))]
+    [MemberData(nameof(ObjectIdConfigurations))]
     public void String_key_stored_as_ObjectId_on_both_sides_stays_native_and_matches_oracle(
-        MongoQueryProvider mode, bool explicitInstances)
+        bool explicitInstances)
     {
         List<OidP> oidPs;
         List<OidQ> oidQs;
@@ -1032,7 +1031,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
             oidQs = seed.OidQs.ToList();
         }
 
-        using var db = CreateContext(mode, out var spy);
+        using var db = CreateContext(MongoQueryProvider.NativeOnly, out var spy);
         // HasConversion<ObjectId>() shares one cached converter instance; explicit `new StringToObjectIdConverter()`
         // per side does not.
         var joined = explicitInstances

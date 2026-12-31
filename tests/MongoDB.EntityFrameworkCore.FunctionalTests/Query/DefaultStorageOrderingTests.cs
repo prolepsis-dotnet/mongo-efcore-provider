@@ -251,12 +251,11 @@ public class DefaultStorageOrderingTests(TemporaryDatabaseFixture database) : IC
     private static string Keys(IQueryable<Holder> query)
         => string.Join(" ", query.ToList().Select(x => x.Key));
 
-    // The default provider falls back to driver LINQ for what the native translator declines, and must refuse the same.
     [Theory, MemberData(nameof(SpanShapeNames))]
-    public void TimeSpan_shape_answers_or_is_refused_with_the_fallback(string name)
+    public void TimeSpan_shape_answers_as_LINQ_to_objects_or_is_refused(string name)
     {
         var rows = Spans.Select((v, i) => new Row<TimeSpan> { Key = i, Value = v }).ToArray();
-        var collection = database.NewCollection<Row<TimeSpan>>("Fallback" + name);
+        var collection = database.NewCollection<Row<TimeSpan>>("Shape" + name);
         collection.Seed(rows);
         using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
 

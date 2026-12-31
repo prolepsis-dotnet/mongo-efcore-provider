@@ -173,48 +173,38 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
         ["Contains"] = q => q.Select(d => d.Name).Contains("Rex")
     };
 
-    // After paging, a reference of the dog is a join after the OfType: read by a Select it is translated, and by another operator it is refused in both modes, because
-    // the driver would find no rows.
+    // After paging, a reference of the dog is a join after the OfType: read by a Select it is translated, and by another operator it is refused.
     private static readonly string[] ReadsReferenceInOperator =
     [
         "reference", "references, paged", "references, First", "reference sorted", "reference grouped", "reference Max", "reference Count",
         "reference joined"
     ];
 
-    private static IEnumerable<string> Refused(string rows, MongoQueryProvider mode)
-        => (rows, mode) switch
+    private static IEnumerable<string> Refused(string rows)
+        => rows switch
         {
-            ("not joined, paged", _) => [],
-            (not ("outer, paged" or "outer of two, paged"), _) => [],
             // Paging after two joins is not translated.
-            ("outer of two, paged", MongoQueryProvider.Native) =>
-            [
-                .. ReadsReferenceInOperator, "Include", "Include, sorted", "Include, filtered", "reference projected", "reference and its own",
-                "reference and itself", "reference and itself twice", "whole reference", "optional reference", "whole optional reference",
-                "two references", "two references together", "references, distinct"
-            ],
-            ("outer of two, paged", _) => Tails.Keys,
-            (_, MongoQueryProvider.Native) => ReadsReferenceInOperator,
-            _ =>
+            "outer of two, paged" => Tails.Keys,
+            "outer, paged" =>
             [
                 .. ReadsReferenceInOperator, "Count, filtered", "Where", "Select itself", "sorted", "sorted, First", "paged", "Include, sorted",
                 "Include, filtered", "Distinct"
-            ]
+            ],
+            _ => []
         };
 
     public static IEnumerable<object[]> Cases
         => from rows in Rows.Keys
-           from mode in new[] { MongoQueryProvider.NativeOnly }
-           select new object[] { rows, mode };
+           select new object[] { rows };
 
     [Theory]
     [MemberData(nameof(Cases))]
-    public void Gives_the_rows_of_the_type(string rows, MongoQueryProvider mode)
+    public void Gives_the_rows_of_the_type(string rows)
     {
         List<string> wrong = [], refused = [];
         foreach (var (name, tail) in Tails)
         {
-            using var db = fixture.CreateContext(mode);
+            using var db = fixture.CreateContext(MongoQueryProvider.NativeOnly);
             var expected = Text(tail(Rows[rows](Fixture.Objects).OfType<Dog>()));
             try
             {
@@ -241,21 +231,20 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
             refused.Remove("reference grouped");
         }
 
-        Assert.Equal(string.Join(", ", Refused(rows, mode).Order()), string.Join(", ", refused.Order()));
+        Assert.Equal(string.Join(", ", Refused(rows).Order()), string.Join(", ", refused.Order()));
     }
 
     public static IEnumerable<object[]> ShapeCases
         => from shape in Shapes.Keys
            from filters in new[] { false, true }
-           from mode in new[] { MongoQueryProvider.NativeOnly }
            where !(filters && shape == "composite key") // Not translated for an entity with a query filter, with or without an OfType.
-           select new object[] { shape, filters, mode };
+           select new object[] { shape, filters };
 
     [Theory]
     [MemberData(nameof(ShapeCases))]
-    public void Gives_the_rows_of_each_shape(string shape, bool filters, MongoQueryProvider mode)
+    public void Gives_the_rows_of_each_shape(string shape, bool filters)
     {
-        using var db = filters ? fixture.CreateContext<FilteredDb>(mode, o => new FilteredDb(o)) : fixture.CreateContext(mode);
+        using var db = filters ? fixture.CreateContext<FilteredDb>(MongoQueryProvider.NativeOnly, o => new FilteredDb(o)) : fixture.CreateContext(MongoQueryProvider.NativeOnly);
         var objects = Fixture.Objects;
         if (filters)
         {
@@ -264,11 +253,10 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
 
         Source source = new(db.Animals, db.Clinics, db.Visits);
         // The entity is selected from the pair of a filter ahead of the Select, not by the join.
-        if (shape is "query syntax, filtered" or "query syntax, filtered by the joined" or "left join in query syntax"
-            && (filters || mode == MongoQueryProvider.NativeOnly))
+        if (shape is "query syntax, filtered" or "query syntax, filtered by the joined" or "left join in query syntax")
         {
             var message = Assert.ThrowsAny<InvalidOperationException>(() => Text(Shapes[shape](source))).Message;
-            Assert.Contains(filters && mode == MongoQueryProvider.Native ? "filters its inner side" : "could not be translated", message);
+            Assert.Contains("could not be translated", message);
             return;
         }
 

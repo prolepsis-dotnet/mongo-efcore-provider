@@ -49,7 +49,7 @@ public class RequiredNavigationUnwindTests(TemporaryDatabaseFixture database)
 
     // Over a dangling foreign key the query must return the right rows, not merely succeed.
     [Fact]
-    public void Required_single_reference_Include_excludes_dangling_foreign_key_in_every_mode()
+    public void Required_single_reference_Include_after_a_sort_excludes_dangling_foreign_key()
     {
         using var db = CreateContext(MongoQueryProvider.NativeOnly);
 

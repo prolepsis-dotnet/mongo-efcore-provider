@@ -117,25 +117,8 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     public void GroupBy_computed_key_goes_native_under_native_only()
     {
         // A computed key (o.OrderDate.Year) translates via TryTranslateValue, so NativeOnly doesn't throw.
-        // Data correctness: GroupBy_computed_key_runs_under_native.
         using var db = CreateContext(SeedOrders(), MongoQueryProvider.NativeOnly,
             nameof(GroupBy_computed_key_goes_native_under_native_only));
-
-        var result = db.Entities
-            .GroupBy(o => o.OrderDate.Year)
-            .Select(g => new { g.Key, C = g.Count() })
-            .AsEnumerable()
-            .OrderBy(r => r.Key)
-            .ToList();
-
-        Assert.Equal([(2020, 3), (2021, 2)], result.Select(r => (r.Key, r.C)).ToArray());
-    }
-
-    [Fact]
-    public void GroupBy_computed_key_runs_under_native()
-    {
-        using var db = CreateContext(SeedOrders(), MongoQueryProvider.NativeOnly,
-            nameof(GroupBy_computed_key_runs_under_native));
 
         var result = db.Entities
             .GroupBy(o => o.OrderDate.Year)
@@ -1628,12 +1611,8 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
                 .ToArray();
 
         using var nativeDb = CreateContext(seed, MongoQueryProvider.NativeOnly,
-            nameof(GroupBy_nested_anonymous_key_Key_member_inside_accumulator) + "N");
+            nameof(GroupBy_nested_anonymous_key_Key_member_inside_accumulator));
         Assert.Equal(expected, Run(nativeDb));
-
-        using var nativeOnlyDb = CreateContext(seed, MongoQueryProvider.NativeOnly,
-            nameof(GroupBy_nested_anonymous_key_Key_member_inside_accumulator) + "NO");
-        Assert.Equal(expected, Run(nativeOnlyDb));
     }
 
     private class CountryYearKey
@@ -3345,7 +3324,6 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
 
         var native = Run(MongoQueryProvider.NativeOnly, viaEntities: false);
         Assert.Equal(expected, native);
-        Assert.Equal(expected, Run(MongoQueryProvider.NativeOnly, viaEntities: false));
     }
 
     [Fact]

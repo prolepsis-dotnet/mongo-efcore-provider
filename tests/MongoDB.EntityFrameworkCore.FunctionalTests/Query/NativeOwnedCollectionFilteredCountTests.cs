@@ -351,17 +351,10 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
             nameof(Correlated_element_predicate_now_goes_native_via_two_scope_translator_and_returns_correct_rows),
             Row("x", new BsonArray { PostDoc(rank: 1, heading: "h") }));
 
-        // Wrong-rows check runs first, in its own block, so it is independently load-bearing: a by-name
-        // resolution compares the element's Title to itself and returns the row.
+        // A by-name resolution compares the element's Title to itself and returns the row.
         using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
         {
             // "p" (PostDoc's Title) != "x", so the correct answer is no rows.
-            Assert.Empty(db.Entities.AsNoTracking().Where(b => b.Posts.Count(p => p.Title == b.Title) > 0).ToList());
-        }
-
-        // Correlation to the immediate enclosing scope goes native; still returns the correct (empty) result.
-        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
-        {
             Assert.Empty(db.Entities.AsNoTracking().Where(b => b.Posts.Count(p => p.Title == b.Title) > 0).ToList());
         }
     }
@@ -432,7 +425,7 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
             Assert.Equal(["empty", "none", "one"], titles);
         }
 
-        // The well-formed subset under Native.
+        // The well-formed subset.
         using (var native = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
         {
             var nativeTitles = native.Entities.AsNoTracking()
@@ -467,10 +460,10 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
     // The primitive-collection `Tags.Count(pred)` and `Posts.Where(pred).Count()` (not fused into Count(pred) by EF) are computed by the
     // server in every mode.
     [Fact]
-    public void Primitive_and_where_count_filtered_projections_match_in_every_mode()
+    public void Primitive_and_where_count_filtered_projections_match()
     {
         var collection = Seed(
-            nameof(Primitive_and_where_count_filtered_projections_match_in_every_mode),
+            nameof(Primitive_and_where_count_filtered_projections_match),
             Row("x", new BsonArray { PostDoc(rank: 1, heading: "hello") }),
             RowWithTags("y", "a", "bb"));
 
@@ -836,10 +829,10 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
 
     // Bare spelling Select(b => b.Posts.Count(pred)) goes native as a tier-2 leaf (`_v` / Synthetic).
     [Fact]
-    public void Bare_filtered_count_projection_returns_correct_values_under_Native()
+    public void Bare_filtered_count_projection_returns_correct_values()
     {
         var collection = Seed(
-            nameof(Bare_filtered_count_projection_returns_correct_values_under_Native), MatchRows());
+            nameof(Bare_filtered_count_projection_returns_correct_values), MatchRows());
 
         using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
         var counts = db.Entities.AsNoTracking()
@@ -880,9 +873,8 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
 
         Assert.Equal(
             [
-                ("NativeOnly direct", expected),
-                ("Native direct", expected),
-                ("Native late-decline", expected)
+                ("direct", expected),
+                ("late-decline", expected)
             ],
             legs);
     }
@@ -914,10 +906,10 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
     // A captured-local predicate goes native in every mode (an ordinary pipeline parameter). Oracle is in-memory LINQ
     // over the same Expression; valid because Rank is never missing/null.
     [Fact]
-    public void Bare_filtered_count_projection_with_a_captured_parameter_goes_native_in_every_mode()
+    public void Bare_filtered_count_projection_with_a_captured_parameter_goes_native()
     {
         var collection = Seed(
-            nameof(Bare_filtered_count_projection_with_a_captured_parameter_goes_native_in_every_mode),
+            nameof(Bare_filtered_count_projection_with_a_captured_parameter_goes_native),
             PrefixedMatchRows());
         var threshold = 0;
         var prefix = "m_";
@@ -954,9 +946,8 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
 
         Assert.Equal(
             [
-                ("NativeOnly direct", expected),
-                ("Native direct", expected),
-                ("Native late-decline", expected)
+                ("direct", expected),
+                ("late-decline", expected)
             ],
             legs);
     }

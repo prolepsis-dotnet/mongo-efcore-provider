@@ -597,19 +597,6 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
             Assert.Equal("NYC", nativeOnlyRow.Address.City);
             Assert.Equal("10001", nativeOnlyRow.Address.Zip);
         }
-
-        using (var native = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
-        {
-            var results = native.Entities.AsNoTracking()
-                .Where(b => b.Title.StartsWith(titlePrefix))
-                .Select(b => new { b.Address, b.Title })
-                .ToList();
-
-            var row = Assert.Single(results);
-            Assert.Equal("Alpha", row.Title);
-            Assert.Equal("NYC", row.Address.City);
-            Assert.Equal("10001", row.Address.Zip);
-        }
     }
 
     // A renamed member ("Addr") stages the owned element under its own name with a DocumentPath alias override

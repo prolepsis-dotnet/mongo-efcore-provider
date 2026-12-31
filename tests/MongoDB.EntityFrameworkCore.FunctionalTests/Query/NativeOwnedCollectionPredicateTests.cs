@@ -430,13 +430,6 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
         }
 
         Assert.Equal(["match"], native);
-
-        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
-        {
-            var nativeOnly = db.Entities.AsNoTracking().Where(b => b.Tags.Any(t => t == "x"))
-                .ToList().Select(b => b.Title).OrderBy(t => t).ToList();
-            Assert.Equal(["match"], nativeOnly);
-        }
     }
 
     [Fact]

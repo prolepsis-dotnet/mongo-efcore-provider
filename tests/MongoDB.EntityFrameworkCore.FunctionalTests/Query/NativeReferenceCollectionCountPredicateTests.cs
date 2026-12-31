@@ -257,11 +257,11 @@ public class NativeReferenceCollectionCountPredicateTests(TemporaryDatabaseFixtu
     // The predicate lives in the inner MongoSelectDefinition.PostJoinOps, so IsBareCollectionScan must check
     // PostJoinOps; otherwise the inner reads as bare and the filter is silently dropped.
     [Fact]
-    public void Count_predicate_on_join_inner_side_declines_cleanly_in_every_mode()
+    public void Count_predicate_on_join_inner_side_declines_cleanly()
     {
         var seed = SeedThreeOwnersAndOrders();
         using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
-            nameof(Count_predicate_on_join_inner_side_declines_cleanly_in_every_mode));
+            nameof(Count_predicate_on_join_inner_side_declines_cleanly));
 
         // Must decline in every mode, like the non-count control case (`o.Name != "Carol"`).
         AssertDeclinesCleanly(() =>
@@ -275,11 +275,11 @@ public class NativeReferenceCollectionCountPredicateTests(TemporaryDatabaseFixtu
     // the SelectMany's $lookup/$unwind, corrupting reads with a BSON type mismatch. This shape is unsupported in
     // every mode, so Route declines when `_unwindSources.Count > 0`.
     [Fact]
-    public void Count_predicate_before_correlated_SelectMany_declines_cleanly_in_every_mode()
+    public void Count_predicate_before_correlated_SelectMany_declines_cleanly()
     {
         var seed = SeedThreeOwnersAndOrders();
         using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
-            nameof(Count_predicate_before_correlated_SelectMany_declines_cleanly_in_every_mode));
+            nameof(Count_predicate_before_correlated_SelectMany_declines_cleanly));
 
         // ThrowsAny isn't enough: the hazard is a BSON-deserialize crash (InvalidCastException / FormatException)
         // instead of a clean decline, and ThrowsAny accepts either.

@@ -83,7 +83,6 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
             .ToList();
 
         Assert.Equal(inMemoryResult, nativeOnlyResult.Select(r => (r.Label, r.DT)));
-        Assert.Equal(nativeOnlyResult.Select(r => (r.Label, r.DT)), nativeOnlyResult.Select(r => (r.Label, r.DT)));
     }
 
     [Theory]

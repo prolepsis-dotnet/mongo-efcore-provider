@@ -1033,9 +1033,9 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     }
 
     [Fact]
-    public void Distinct_operand_union_under_Native_returns_the_deduplicated_names()
+    public void Distinct_operand_union_returns_the_deduplicated_names()
     {
-        var collection = SeedCollection(nameof(Distinct_operand_union_under_Native_returns_the_deduplicated_names));
+        var collection = SeedCollection(nameof(Distinct_operand_union_returns_the_deduplicated_names));
         using var nativeDb = Make(collection, MongoQueryProvider.NativeOnly);
 
         List<string> Run(SingleEntityDbContext<Item> db) =>
@@ -1080,9 +1080,9 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     }
 
     [Fact]
-    public void GroupBy_select_operand_union_under_Native_returns_the_combined_groups()
+    public void GroupBy_select_operand_union_returns_the_combined_groups()
     {
-        var collection = SeedCollection(nameof(GroupBy_select_operand_union_under_Native_returns_the_combined_groups));
+        var collection = SeedCollection(nameof(GroupBy_select_operand_union_returns_the_combined_groups));
         using var nativeDb = Make(collection, MongoQueryProvider.NativeOnly);
 
         List<(int Key, int Count)> Run(SingleEntityDbContext<Item> db) =>
@@ -1420,10 +1420,6 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
                 .Union(nativeOnlyDb.Entities.Select(i => i.Name)).ToList();
             Assert.Equal(5, namesOnly.Count);
         }
-
-        using var nativeDb = Make(collection, MongoQueryProvider.NativeOnly);
-        Assert.Equal(5, nativeDb.Entities.Select(i => i.Name)
-            .Union(nativeDb.Entities.Select(i => i.Name)).ToList().Count);
     }
 
     // A computed-leaf operand (`new { Doubled = i.Value * 2 }`) populates Projection, so the set op goes native;

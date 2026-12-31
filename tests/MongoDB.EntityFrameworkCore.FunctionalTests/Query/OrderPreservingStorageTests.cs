@@ -38,7 +38,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// </summary>
 /// <remarks>
 /// Stored forms are seeded as <see cref="BsonDocument"/> (the driver's POCO serializer ignores the converters). Answered cases run under
-/// <see cref="MongoQueryProvider.Native"/> and <see cref="MongoQueryProvider.NativeOnly"/> against an
+/// <see cref="MongoQueryProvider.NativeOnly"/> against an
 /// oracle computed in memory over the materialized entities; refusals are asserted under <see cref="MongoQueryProvider.NativeOnly"/>.
 /// </remarks>
 public class OrderPreservingStorageTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
@@ -179,25 +179,23 @@ public class OrderPreservingStorageTests(TemporaryDatabaseFixture database) : IC
         ["Undeclared_Max"] = q => q.Max(e => e.Undeclared)
     };
 
-    private static readonly MongoQueryProvider[] Modes = [MongoQueryProvider.NativeOnly];
-
     public static IEnumerable<object[]> SupportedCases()
-        => from query in Supported.Keys from mode in Modes select new object[] { query, mode };
+        => from query in Supported.Keys select new object[] { query };
 
     public static IEnumerable<object[]> StillRefusedCases()
         => from query in StillRefused.Keys select new object[] { query };
 
     public static IEnumerable<object[]> LeakCases()
-        => from query in Leaks.Keys.Concat(UnderscoreParameters.Keys) from mode in Modes select new object[] { query, mode };
+        => from query in Leaks.Keys.Concat(UnderscoreParameters.Keys) select new object[] { query };
 
     public static IEnumerable<object[]> UndeclaredCases()
         => from query in Undeclared.Keys select new object[] { query };
 
     [Theory]
     [MemberData(nameof(SupportedCases))]
-    public void Declared_or_built_in_order_preserving_storage_runs_on_the_server_and_is_correct(string query, MongoQueryProvider mode)
+    public void Declared_or_built_in_order_preserving_storage_runs_on_the_server_and_is_correct(string query)
     {
-        var (oracle, run) = Arrange(query, Supported[query], mode);
+        var (oracle, run) = Arrange(query, Supported[query], MongoQueryProvider.NativeOnly);
 
         Assert.Equal(oracle, run());
     }
@@ -214,10 +212,10 @@ public class OrderPreservingStorageTests(TemporaryDatabaseFixture database) : IC
 
     [Theory]
     [MemberData(nameof(LeakCases))]
-    public void Declaration_does_not_leak_into_values_that_mix_or_add_stored_forms(string query, MongoQueryProvider mode)
+    public void Declaration_does_not_leak_into_values_that_mix_or_add_stored_forms(string query)
     {
         var shape = Leaks.TryGetValue(query, out var leak) ? leak : UnderscoreParameters[query];
-        var (oracle, run) = Arrange(query, shape, mode);
+        var (oracle, run) = Arrange(query, shape, MongoQueryProvider.NativeOnly);
 
         // Correct or loud, never a stored-form answer. (A Concat of the property with itself is correct.)
         var ex = Record.Exception(run);

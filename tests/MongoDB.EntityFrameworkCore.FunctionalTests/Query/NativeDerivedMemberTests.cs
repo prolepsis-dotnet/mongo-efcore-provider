@@ -265,9 +265,9 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
             z => z.Set<Place>().Include(p => p.Natives.OrderByDescending(a => (a as Fox)!.Lives).Take(1)), MongoQueryProvider.NativeOnly));
     }
 
-    // The fallback looks the joined entities up without the filter, which returned the entities it hides.
+    // Looking the joined entities up without the filter would return the entities it hides.
     [Fact]
-    public void The_fallback_refuses_a_reference_chain_with_a_query_filter()
+    public void A_reference_chain_with_a_query_filter_is_refused()
     {
         using var zoo = fixture.CreateFilteredContext(MongoQueryProvider.NativeOnly);
         Assert.Throws<NativeTranslationNotSupportedException>(() => zoo.Visits.Include(v => v.Guide!.Kennel).ToList());
@@ -335,7 +335,7 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
 
     // The native translator doesn't compare a joined entity with a value yet.
     [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
+    [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.DriverLinq)]
     public void Comparing_a_cast_reference_with_a_value_compares_the_type(MongoQueryProvider mode)
     {
@@ -356,7 +356,7 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
 
     // An abstract type has no discriminator value here, which must not match a trip without a vehicle.
     [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
+    [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.DriverLinq)]
     public void A_missing_reference_is_not_of_an_abstract_type(MongoQueryProvider mode)
     {

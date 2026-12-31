@@ -146,16 +146,11 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
         {
             var results = nativeOnly.Entities.Select(c => new { c.Name, P = c.Age * c.Score })
                 .OrderBy(r => r.Name).ToList();
-            Assert.Equal([14, 400, -14], results.Select(r => r.P).ToArray());
+            Assert.Equal([("Alice", 14), ("Bob", 400), ("Carol", -14)], results.Select(r => (r.Name, r.P)));
 
             var mql = Mql(logs);
             Assert.Contains("$multiply", mql);
         }
-
-        using var native = CreateContext(collection, [], MongoQueryProvider.NativeOnly);
-        var nativeResults = native.Entities.Select(c => new { c.Name, P = c.Age * c.Score })
-            .OrderBy(r => r.Name).ToList();
-        Assert.Equal([("Alice", 14), ("Bob", 400), ("Carol", -14)], nativeResults.Select(r => (r.Name, r.P)));
     }
 
     [Fact]
@@ -167,16 +162,11 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
         {
             var results = nativeOnly.Entities.Select(c => new { c.Name, D = c.Age - c.Score })
                 .OrderBy(r => r.Name).ToList();
-            Assert.Equal([5, 0, -9], results.Select(r => r.D).ToArray());
+            Assert.Equal([("Alice", 5), ("Bob", 0), ("Carol", -9)], results.Select(r => (r.Name, r.D)));
 
             var mql = Mql(logs);
             Assert.Contains("$subtract", mql);
         }
-
-        using var native = CreateContext(collection, [], MongoQueryProvider.NativeOnly);
-        var nativeResults = native.Entities.Select(c => new { c.Name, D = c.Age - c.Score })
-            .OrderBy(r => r.Name).ToList();
-        Assert.Equal([("Alice", 5), ("Bob", 0), ("Carol", -9)], nativeResults.Select(r => (r.Name, r.D)));
     }
 
     [Fact]
@@ -188,16 +178,11 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
         {
             var results = nativeOnly.Entities.Select(c => new { c.Name, S = c.Age + c.Score })
                 .OrderBy(r => r.Name).ToList();
-            Assert.Equal([9, 40, -5], results.Select(r => r.S).ToArray());
+            Assert.Equal([("Alice", 9), ("Bob", 40), ("Carol", -5)], results.Select(r => (r.Name, r.S)));
 
             var mql = Mql(logs);
             Assert.Contains("$add", mql);
         }
-
-        using var native = CreateContext(collection, [], MongoQueryProvider.NativeOnly);
-        var nativeResults = native.Entities.Select(c => new { c.Name, S = c.Age + c.Score })
-            .OrderBy(r => r.Name).ToList();
-        Assert.Equal([("Alice", 9), ("Bob", 40), ("Carol", -5)], nativeResults.Select(r => (r.Name, r.S)));
     }
 
     [Fact]
@@ -209,16 +194,11 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
         {
             var results = nativeOnly.Entities.Select(c => new { c.Name, M = c.Age % c.Score })
                 .OrderBy(r => r.Name).ToList();
-            Assert.Equal([1, 0, -1], results.Select(r => r.M).ToArray());
+            Assert.Equal([("Alice", 1), ("Bob", 0), ("Carol", -1)], results.Select(r => (r.Name, r.M)));
 
             var mql = Mql(logs);
             Assert.Contains("$mod", mql);
         }
-
-        using var native = CreateContext(collection, [], MongoQueryProvider.NativeOnly);
-        var nativeResults = native.Entities.Select(c => new { c.Name, M = c.Age % c.Score })
-            .OrderBy(r => r.Name).ToList();
-        Assert.Equal([("Alice", 1), ("Bob", 0), ("Carol", -1)], nativeResults.Select(r => (r.Name, r.M)));
     }
 
     [Fact]
@@ -232,16 +212,11 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
             // which TryTranslateValue must unwrap (allowNumericWidening: true) to go native.
             var results = nativeOnly.Entities.Select(c => new { c.Name, R = c.Weight / c.Score })
                 .OrderBy(r => r.Name).ToList();
-            Assert.Equal([35.0, 10.0, 17.5], results.Select(r => r.R).ToArray());
+            Assert.Equal([("Alice", 35.0), ("Bob", 10.0), ("Carol", 17.5)], results.Select(r => (r.Name, r.R)));
 
             var mql = Mql(logs);
             Assert.Contains("$divide", mql);
         }
-
-        using var native = CreateContext(collection, [], MongoQueryProvider.NativeOnly);
-        var nativeResults = native.Entities.Select(c => new { c.Name, R = c.Weight / c.Score })
-            .OrderBy(r => r.Name).ToList();
-        Assert.Equal([("Alice", 35.0), ("Bob", 10.0), ("Carol", 17.5)], nativeResults.Select(r => (r.Name, r.R)));
     }
 
     [Fact]
@@ -253,17 +228,11 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
         {
             var results = nativeOnly.Entities.Select(c => new { c.Name, T = c.Age * c.Score })
                 .OrderBy(r => r.Name).ToList();
-            Assert.Equal(["Alice", "Bob", "Carol"], results.Select(r => r.Name).ToArray());
-            Assert.Equal([14, 400, -14], results.Select(r => r.T).ToArray());
+            Assert.Equal([("Alice", 14), ("Bob", 400), ("Carol", -14)], results.Select(r => (r.Name, r.T)));
 
             var mql = Mql(logs);
             Assert.Contains("$multiply", mql);
         }
-
-        using var native = CreateContext(collection, [], MongoQueryProvider.NativeOnly);
-        var nativeResults = native.Entities.Select(c => new { c.Name, T = c.Age * c.Score })
-            .OrderBy(r => r.Name).ToList();
-        Assert.Equal([("Alice", 14), ("Bob", 400), ("Carol", -14)], nativeResults.Select(r => (r.Name, r.T)));
     }
 
     [Fact]
@@ -276,30 +245,23 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
             var results = nativeOnly.Entities.Select(c => new { c.Name, X = c.MaybeAge * 2 })
                 .OrderBy(r => r.Name).ToList();
             Assert.Equal(["Alice", "Bob", "Carol"], results.Select(r => r.Name).ToArray());
+            // Bob's MaybeAge is null → the product must be null, not 0 or thrown.
+            Assert.Null(results.Single(r => r.Name == "Bob").X);
+            Assert.Equal(14, results.Single(r => r.Name == "Alice").X);
+            Assert.Equal(-14, results.Single(r => r.Name == "Carol").X);
 
             var mql = Mql(logs);
             Assert.Contains("$multiply", mql);
         }
-
-        using var native = CreateContext(collection, [], MongoQueryProvider.NativeOnly);
-
-        var nativeResults = native.Entities.Select(c => new { c.Name, X = c.MaybeAge * 2 })
-            .OrderBy(r => r.Name).ToList();
-
-        Assert.Equal(["Alice", "Bob", "Carol"], nativeResults.Select(r => r.Name).ToArray());
-        // Bob's MaybeAge is null → the product must be null, not 0 or thrown.
-        Assert.Null(nativeResults.Single(r => r.Name == "Bob").X);
-        Assert.Equal(14, nativeResults.Single(r => r.Name == "Alice").X);
-        Assert.Equal(-14, nativeResults.Single(r => r.Name == "Carol").X);
     }
 
     // Entity leaf + plain scalar member sibling: the Route == Projection branch mustn't depend on the sibling being
     // a BinaryExpression.
     [Fact]
-    public void Mixed_whole_entity_and_scalar_member_leaf_works_in_every_mode()
+    public void Mixed_whole_entity_and_scalar_member_leaf_works()
     {
         var (collection, logs) = SeedCustomers(
-            nameof(Mixed_whole_entity_and_scalar_member_leaf_works_in_every_mode));
+            nameof(Mixed_whole_entity_and_scalar_member_leaf_works));
         using var db = CreateContext(collection, logs, MongoQueryProvider.NativeOnly);
 
         var results = db.Entities.Select(c => new { Entity = c, Name = c.Name })
@@ -312,10 +274,10 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
 
     // Entity leaf + owned-collection .Count sibling: the whole-entity and count-leaf branches in one NewExpression.
     [Fact]
-    public void Mixed_whole_entity_and_owned_collection_count_leaf_works_in_every_mode()
+    public void Mixed_whole_entity_and_owned_collection_count_leaf_works()
     {
         var (collection, logs) = SeedCustomersWithPosts(
-            nameof(Mixed_whole_entity_and_owned_collection_count_leaf_works_in_every_mode));
+            nameof(Mixed_whole_entity_and_owned_collection_count_leaf_works));
         using var db = CreateContext(collection, logs, MongoQueryProvider.NativeOnly, CustomerWithPostsModel);
 
         var results = db.Entities.Select(c => new { c, PostCount = c.Posts.Count })
@@ -442,10 +404,10 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
     // Degenerate `new { c }` (Route == Projection) side by side with bare `Select(c => c)` (Route == WholeEntity), so
     // a change conflating the two routes breaks one of them.
     [Fact]
-    public void Wrapped_and_bare_whole_entity_leaves_both_go_native_and_work_in_every_mode()
+    public void Wrapped_and_bare_whole_entity_leaves_both_go_native_and_work()
     {
         var (collection, logs) = SeedCustomers(
-            nameof(Wrapped_and_bare_whole_entity_leaves_both_go_native_and_work_in_every_mode));
+            nameof(Wrapped_and_bare_whole_entity_leaves_both_go_native_and_work));
 
         using (var wrapped = CreateContext(collection, logs, MongoQueryProvider.NativeOnly))
         {
@@ -505,11 +467,6 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
             Assert.Equal([3, 6, -3], results.Select(r => r.X).ToArray());
             Assert.Contains("$toLong", Mql(logs));
         }
-
-        using var native = CreateContext(collection, [], MongoQueryProvider.NativeOnly);
-        Assert.Equal([3, 6, -3],
-            native.Entities.Select(c => new { c.Name, X = c.Age / c.Score })
-                .ToList().OrderBy(r => r.Name).Select(r => r.X).ToArray());
     }
 
     // The server would answer null for a part that isn't there, where .NET throws, so the client evaluates a Split.
@@ -557,11 +514,11 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
         Assert.Equal([14, 400, -14], results.Select(r => r.Total).ToArray());
     }
 
-    // Whole-entity + computed leaf under default Native.
+    // Whole-entity + computed leaf.
     [Fact]
-    public void Mixed_whole_entity_and_computed_leaf_works_in_every_mode()
+    public void Mixed_whole_entity_and_computed_leaf_works()
     {
-        var (collection, _) = SeedCustomers(nameof(Mixed_whole_entity_and_computed_leaf_works_in_every_mode));
+        var (collection, _) = SeedCustomers(nameof(Mixed_whole_entity_and_computed_leaf_works));
         using var db = CreateContext(collection, [], MongoQueryProvider.NativeOnly);
 
         var results = db.Entities.Select(c => new { c, Total = c.Age * c.Score }).OrderBy(r => r.c.Name).ToList();

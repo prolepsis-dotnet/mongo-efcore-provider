@@ -81,11 +81,11 @@ public class NativeCompositionSeamAuditTests(TemporaryDatabaseFixture database) 
     }
 
     [Fact]
-    public void Union_then_SelectMany_hard_fails_cleanly_in_every_mode()
+    public void Union_then_SelectMany_hard_fails_cleanly()
     {
         // Must hard-fail in every mode, never silently return whole outer rows.
         var seed = SeedOwners();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(Union_then_SelectMany_hard_fails_cleanly_in_every_mode));
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(Union_then_SelectMany_hard_fails_cleanly));
 
         Assert.ThrowsAny<Exception>(() =>
             db.Entities.Where(o => o.Name == "Alice")
@@ -95,10 +95,10 @@ public class NativeCompositionSeamAuditTests(TemporaryDatabaseFixture database) 
     }
 
     [Fact]
-    public void Concat_then_SelectMany_hard_fails_cleanly_in_every_mode()
+    public void Concat_then_SelectMany_hard_fails_cleanly()
     {
         var seed = SeedOwners();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(Concat_then_SelectMany_hard_fails_cleanly_in_every_mode));
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(Concat_then_SelectMany_hard_fails_cleanly));
 
         Assert.ThrowsAny<Exception>(() =>
             db.Entities.Where(o => o.Name == "Alice")
@@ -216,7 +216,7 @@ public class NativeCompositionSeamAuditTests(TemporaryDatabaseFixture database) 
     }
 
     [Fact]
-    public void Include_collection_then_owned_SelectMany_returns_correct_results_under_Native()
+    public void Include_collection_then_owned_SelectMany_returns_correct_results()
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var blogsName = TemporaryDatabaseFixtureBase.CreateCollectionName("SeamBlogs") + suffix;

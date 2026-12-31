@@ -198,19 +198,6 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
             Assert.Equal("Ada", nativeOnlyRow.Copy.Author);
             Assert.Equal(3, nativeOnlyRow.Rank);
         }
-
-        using (var native = CreateContext(collection, MongoQueryProvider.NativeOnly))
-        {
-            var results = native.Entities.AsNoTracking()
-                .Where(b => b.Title.StartsWith(titlePrefix))
-                .Select(b => new { Copy = new BookCopy { Id = b.Id, Title = b.Title, Author = b.Author }, b.Rank })
-                .ToList();
-
-            var row = Assert.Single(results);
-            Assert.Equal("Alpha", row.Copy.Title);
-            Assert.Equal("Ada", row.Copy.Author);
-            Assert.Equal(3, row.Rank);
-        }
     }
 
     // A computed member inside the construction means it is not a sub-document leaf: it is flattened into the enclosing

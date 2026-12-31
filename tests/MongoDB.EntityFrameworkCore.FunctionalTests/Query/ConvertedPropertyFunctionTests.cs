@@ -36,7 +36,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// </summary>
 /// <remarks>
 /// <c>Name</c> converts <c>v =&gt; "pfx-" + v</c> and <c>Num</c> converts <c>v =&gt; v * 2</c>; each case is run under
-/// <see cref="MongoQueryProvider.Native"/> and <see cref="MongoQueryProvider.NativeOnly"/>
+/// <see cref="MongoQueryProvider.NativeOnly"/>
 /// against an oracle computed in memory over the materialized entities.
 /// </remarks>
 public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
@@ -142,16 +142,14 @@ public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) :
         ["Select_numeric_cast_plus"] = q => q.OrderBy(x => x.Seq).Select(x => x.Wide + 1).ToList()
     };
 
-    private static readonly MongoQueryProvider[] Modes = [MongoQueryProvider.NativeOnly];
-
     public static IEnumerable<object[]> RefusedCases()
         => from query in RefusedQueries.Keys select new object[] { query };
 
     public static IEnumerable<object[]> NotRefusedCases()
-        => from query in NotRefusedQueries.Keys from mode in Modes select new object[] { query, mode };
+        => from query in NotRefusedQueries.Keys select new object[] { query };
 
     public static IEnumerable<object[]> AllowedCases()
-        => from query in AllowedQueries.Keys from mode in Modes select new object[] { query, mode };
+        => from query in AllowedQueries.Keys select new object[] { query };
 
     [Theory]
     [MemberData(nameof(RefusedCases))]
@@ -177,18 +175,18 @@ public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) :
 
     [Theory]
     [MemberData(nameof(AllowedCases))]
-    public void Reading_or_comparing_converted_property_keeps_working(string query, MongoQueryProvider mode)
+    public void Reading_or_comparing_converted_property_keeps_working(string query)
     {
-        var (oracle, run) = Arrange(query, AllowedQueries[query], mode);
+        var (oracle, run) = Arrange(query, AllowedQueries[query], MongoQueryProvider.NativeOnly);
 
         Assert.Equal(oracle, run());
     }
 
     [Theory]
     [MemberData(nameof(NotRefusedCases))]
-    public void Function_over_exactly_stored_property_is_not_refused(string query, MongoQueryProvider mode)
+    public void Function_over_exactly_stored_property_is_not_refused(string query)
     {
-        var (oracle, run) = Arrange(query, NotRefusedQueries[query], mode);
+        var (oracle, run) = Arrange(query, NotRefusedQueries[query], MongoQueryProvider.NativeOnly);
 
         var ex = Record.Exception(run);
         if (ex is null)
@@ -206,12 +204,9 @@ public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) :
     {
         var name = Seed(nameof(ExecuteDelete_by_the_instant_of_a_converted_property_deletes_nothing));
 
-        foreach (var mode in Modes)
-        {
-            using var db = CreateContext(database.OpenCollection<Item>(name), mode);
-            Assert.NotNull(Record.Exception(() => db.Entities.Where(x => x.Sent.UtcDateTime < Cutoff).ExecuteDelete()));
-            Assert.Equal(Rows.Length, db.Entities.Count());
-        }
+        using var db = CreateContext(database.OpenCollection<Item>(name), MongoQueryProvider.NativeOnly);
+        Assert.NotNull(Record.Exception(() => db.Entities.Where(x => x.Sent.UtcDateTime < Cutoff).ExecuteDelete()));
+        Assert.Equal(Rows.Length, db.Entities.Count());
     }
 #endif
 

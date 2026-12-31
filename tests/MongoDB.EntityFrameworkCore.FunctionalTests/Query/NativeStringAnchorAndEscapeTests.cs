@@ -46,9 +46,9 @@ public class NativeStringAnchorAndEscapeTests(TemporaryDatabaseFixture database)
             ("match", "report.pdf"), ("lf", "report.pdf\n"), ("crlf", "report.pdf\r\n"), ("other", "report.txt"));
         var suffix = ".pdf";
 
-        AssertBothModes(collection, x => x.S.EndsWith(".pdf"), "match");
-        AssertBothModes(collection, x => x.S.EndsWith(suffix), "match");
-        AssertBothModes(collection, x => !x.S.EndsWith(suffix), "lf", "crlf", "other");
+        AssertMatches(collection, x => x.S.EndsWith(".pdf"), "match");
+        AssertMatches(collection, x => x.S.EndsWith(suffix), "match");
+        AssertMatches(collection, x => !x.S.EndsWith(suffix), "lf", "crlf", "other");
     }
 
     [Fact]
@@ -58,8 +58,8 @@ public class NativeStringAnchorAndEscapeTests(TemporaryDatabaseFixture database)
             nameof(Like_does_not_match_before_a_trailing_newline_and_percent_spans_newlines),
             ("match", "ABC"), ("lf", "ABC\n"), ("crlf", "ABC\r\n"), ("short", "AB"), ("multiline", "A\nB\nC"));
 
-        AssertBothModes(collection, x => EF.Functions.Like(x.S, "AB_"), "match");
-        AssertBothModes(collection, x => EF.Functions.Like(x.S, "A%C"), "match", "multiline");
+        AssertMatches(collection, x => EF.Functions.Like(x.S, "AB_"), "match");
+        AssertMatches(collection, x => EF.Functions.Like(x.S, "A%C"), "match", "multiline");
     }
 
     [Theory]
@@ -87,10 +87,10 @@ public class NativeStringAnchorAndEscapeTests(TemporaryDatabaseFixture database)
             ("prefix", term + "tail"), ("suffix", "head" + term), ("middle", "head" + term + "tail"), ("exact", term),
             ("decoy", "aab"), ("decoy2", "ab"), ("decoy3", "a"), ("decoy4", "abc"), ("decoy5", "headtail"));
 
-        AssertBothModes(collection, x => x.S.StartsWith(term), "prefix", "exact");
-        AssertBothModes(collection, x => x.S.EndsWith(term), "suffix", "exact");
-        AssertBothModes(collection, x => x.S.Contains(term), "prefix", "suffix", "middle", "exact");
-        AssertBothModes(collection, x => x.S == term, "exact");
+        AssertMatches(collection, x => x.S.StartsWith(term), "prefix", "exact");
+        AssertMatches(collection, x => x.S.EndsWith(term), "suffix", "exact");
+        AssertMatches(collection, x => x.S.Contains(term), "prefix", "suffix", "middle", "exact");
+        AssertMatches(collection, x => x.S == term, "exact");
     }
 
     [Fact]
@@ -100,7 +100,7 @@ public class NativeStringAnchorAndEscapeTests(TemporaryDatabaseFixture database)
             nameof(Like_treats_regex_metacharacters_as_literals),
             ("match", "a.zzz[x]Q(\0"), ("dot", "aXzzz[x]Q(\0"), ("class", "a.zzzxQ(\0"));
 
-        AssertBothModes(collection, x => EF.Functions.Like(x.S, "a.%[x]_(\0"), "match");
+        AssertMatches(collection, x => EF.Functions.Like(x.S, "a.%[x]_(\0"), "match");
     }
 
 #if !EF8 // The provider has no ExecuteDelete/ExecuteUpdate translation on EF8.
@@ -171,9 +171,9 @@ public class NativeStringAnchorAndEscapeTests(TemporaryDatabaseFixture database)
             nameof(Anchors_hold_in_a_projection_and_under_or),
             ("match", "report.pdf"), ("lf", "report.pdf\n"), ("other", "report.txt"));
 
-        AssertBothModes(collection, x => x.S.EndsWith(".pdf") || x.Label == "other", "match", "other");
-        AssertBothModes(collection, x => EF.Functions.Like(x.S, "report.pd_") || x.Label == "other", "match", "other");
-        AssertBothModes(collection, x => !(x.S.EndsWith(".pdf") || x.Label == "other"), "lf");
+        AssertMatches(collection, x => x.S.EndsWith(".pdf") || x.Label == "other", "match", "other");
+        AssertMatches(collection, x => EF.Functions.Like(x.S, "report.pd_") || x.Label == "other", "match", "other");
+        AssertMatches(collection, x => !(x.S.EndsWith(".pdf") || x.Label == "other"), "lf");
 
         // NativeOnly refuses a non-entity projection, so Native it is (these go through the driver bridge).
         {
@@ -198,21 +198,21 @@ public class NativeStringAnchorAndEscapeTests(TemporaryDatabaseFixture database)
         switch (method)
         {
             case "startsWith":
-                AssertBothModes(collection, x => x.S.StartsWith(term, StringComparison.OrdinalIgnoreCase),
+                AssertMatches(collection, x => x.S.StartsWith(term, StringComparison.OrdinalIgnoreCase),
                     "exact", "upper", "lower", "pre", "lfstart");
-                AssertBothModes(collection, x => x.S.StartsWith(term, StringComparison.OrdinalIgnoreCase) || x.Label == "decoy",
+                AssertMatches(collection, x => x.S.StartsWith(term, StringComparison.OrdinalIgnoreCase) || x.Label == "decoy",
                     "exact", "upper", "lower", "pre", "lfstart", "decoy");
                 break;
             case "endsWith":
-                AssertBothModes(collection, x => x.S.EndsWith(term, StringComparison.OrdinalIgnoreCase),
+                AssertMatches(collection, x => x.S.EndsWith(term, StringComparison.OrdinalIgnoreCase),
                     "exact", "upper", "lower", "suf");
-                AssertBothModes(collection, x => x.S.EndsWith(term, StringComparison.OrdinalIgnoreCase) || x.Label == "decoy",
+                AssertMatches(collection, x => x.S.EndsWith(term, StringComparison.OrdinalIgnoreCase) || x.Label == "decoy",
                     "exact", "upper", "lower", "suf", "decoy");
                 break;
             default:
-                AssertBothModes(collection, x => x.S.Contains(term, StringComparison.OrdinalIgnoreCase),
+                AssertMatches(collection, x => x.S.Contains(term, StringComparison.OrdinalIgnoreCase),
                     "exact", "upper", "lower", "lf", "lfstart", "pre", "suf", "mid");
-                AssertBothModes(collection, x => x.S.Contains(term, StringComparison.OrdinalIgnoreCase) || x.Label == "decoy",
+                AssertMatches(collection, x => x.S.Contains(term, StringComparison.OrdinalIgnoreCase) || x.Label == "decoy",
                     "exact", "upper", "lower", "lf", "lfstart", "pre", "suf", "mid", "decoy");
                 break;
         }
@@ -240,7 +240,7 @@ public class NativeStringAnchorAndEscapeTests(TemporaryDatabaseFixture database)
         => collection.FindAll().Select(x => x["Label"].AsString).OrderBy(x => x, StringComparer.Ordinal).ToArray();
 #endif
 
-    private static void AssertBothModes(
+    private static void AssertMatches(
         TestCollection<Row> collection,
         System.Linq.Expressions.Expression<Func<Row, bool>> predicate,
         params string[] expectedLabels)

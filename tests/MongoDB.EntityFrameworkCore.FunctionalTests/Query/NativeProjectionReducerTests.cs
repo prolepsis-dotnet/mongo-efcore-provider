@@ -31,8 +31,8 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// Projection-binding fallbacks that must not crash:
 ///
 /// Bare <c>First</c>/<c>FirstOrDefault</c>/<c>Single</c>/<c>SingleOrDefault</c>/<c>Any</c> over a materialized
-/// owned-collection leaf (e.g. <c>Select(b => b.Posts.First().Heading)</c>) fold client-side under
-/// <see cref="MongoQueryProvider.Native"/>, like the Count/LongCount arms in <see cref="NativeOwnedCollectionCountTests"/>;
+/// owned-collection leaf (e.g. <c>Select(b => b.Posts.First().Heading)</c>) fold client-side,
+/// like the Count/LongCount arms in <see cref="NativeOwnedCollectionCountTests"/>;
 /// they are not natively representable.
 ///
 /// A filtered <c>Count(pred)</c> under a pure arithmetic/cast spine (e.g.

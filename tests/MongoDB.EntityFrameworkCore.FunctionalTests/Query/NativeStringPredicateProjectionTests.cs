@@ -219,9 +219,9 @@ public class NativeStringPredicateProjectionTests(TemporaryDatabaseFixture datab
     }
 
     [Fact]
-    public void Mixed_whole_entity_projection_with_a_Substring_member_is_correct_in_every_mode()
+    public void Mixed_whole_entity_projection_with_a_Substring_member_is_correct()
     {
-        var (context, rows) = Seed(nameof(Mixed_whole_entity_projection_with_a_Substring_member_is_correct_in_every_mode), nameof(MongoQueryProvider.NativeOnly));
+        var (context, rows) = Seed(nameof(Mixed_whole_entity_projection_with_a_Substring_member_is_correct), nameof(MongoQueryProvider.NativeOnly));
         using (context)
         {
             var result = context.Entities.Where(x => x.Order < 2).OrderBy(x => x.Order)
@@ -232,9 +232,9 @@ public class NativeStringPredicateProjectionTests(TemporaryDatabaseFixture datab
     }
 
     [Fact]
-    public void Mixed_whole_entity_projection_with_a_predicate_member_is_correct_in_every_mode()
+    public void Mixed_whole_entity_projection_with_a_predicate_member_is_correct()
     {
-        var (context, rows) = Seed(nameof(Mixed_whole_entity_projection_with_a_predicate_member_is_correct_in_every_mode), nameof(MongoQueryProvider.NativeOnly));
+        var (context, rows) = Seed(nameof(Mixed_whole_entity_projection_with_a_predicate_member_is_correct), nameof(MongoQueryProvider.NativeOnly));
         using (context)
         {
             var result = context.Entities.Where(x => x.Order < 3).OrderBy(x => x.Order)
@@ -245,9 +245,9 @@ public class NativeStringPredicateProjectionTests(TemporaryDatabaseFixture datab
     }
 
     [Fact]
-    public void Bare_string_FirstOrDefault_is_correct_in_every_mode()
+    public void Bare_string_FirstOrDefault_is_correct()
     {
-        var (context, rows) = Seed(nameof(Bare_string_FirstOrDefault_is_correct_in_every_mode), nameof(MongoQueryProvider.NativeOnly));
+        var (context, rows) = Seed(nameof(Bare_string_FirstOrDefault_is_correct), nameof(MongoQueryProvider.NativeOnly));
         using (context)
         {
             Assert.Equal(rows.Where(r => r.Order < 3).Select(r => r.Text!.FirstOrDefault()),
@@ -256,9 +256,9 @@ public class NativeStringPredicateProjectionTests(TemporaryDatabaseFixture datab
     }
 
     [Fact]
-    public void Bare_and_wrapped_computed_leaves_are_correct_in_every_mode()
+    public void Bare_and_wrapped_computed_leaves_are_correct()
     {
-        var (context, rows) = Seed(nameof(Bare_and_wrapped_computed_leaves_are_correct_in_every_mode), nameof(MongoQueryProvider.NativeOnly));
+        var (context, rows) = Seed(nameof(Bare_and_wrapped_computed_leaves_are_correct), nameof(MongoQueryProvider.NativeOnly));
         using (context)
         {
             Assert.Equal(rows.Where(r => r.Order < 2).Select(r => r.Text!.Substring(1, 2)),

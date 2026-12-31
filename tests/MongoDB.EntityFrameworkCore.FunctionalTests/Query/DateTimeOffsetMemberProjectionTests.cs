@@ -292,24 +292,7 @@ public class DateTimeOffsetMemberProjectionTests(TemporaryDatabaseFixture databa
         Assert.Contains("DateTimeOffset.ToString()", exception.Message);
     }
 
-    public static TheoryData<string, MongoQueryProvider> ConcatenationShapes => CreateConcatenationShapes();
-
-    private static TheoryData<string, MongoQueryProvider> CreateConcatenationShapes()
-    {
-        var data = new TheoryData<string, MongoQueryProvider>();
-        foreach (var shape in ConcatenationQueries.Keys)
-        {
-            // A filter or a sort is evaluated by the server, so only the refusal is left to assert there.
-            if (shape is not ("where" or "order_by"))
-            {
-                data.Add(shape, MongoQueryProvider.NativeOnly);
-            }
-
-            data.Add(shape, MongoQueryProvider.NativeOnly);
-        }
-
-        return data;
-    }
+    public static TheoryData<string> ConcatenationShapes => new(ConcatenationQueries.Keys);
 
     // Each concatenation boxes the DateTimeOffset operand (the object overloads of string.Concat), which both paths
     // render as $toString over the stored sub-document: BSON JSON, or no matching rows in a predicate (EF-217).
@@ -328,9 +311,9 @@ public class DateTimeOffsetMemberProjectionTests(TemporaryDatabaseFixture databa
     };
 
     [Theory, MemberData(nameof(ConcatenationShapes))]
-    public void Concatenating_DateTimeOffset_never_gives_bson_json(string shape, MongoQueryProvider mode)
+    public void Concatenating_DateTimeOffset_never_gives_bson_json(string shape)
     {
-        using var db = CreateModeContext(mode, $"Concatenating_DateTimeOffset_{shape}_{mode}");
+        using var db = CreateModeContext(MongoQueryProvider.NativeOnly, $"Concatenating_DateTimeOffset_{shape}");
 
         if (shape is not ("where" or "order_by"))
         {
@@ -340,7 +323,7 @@ public class DateTimeOffsetMemberProjectionTests(TemporaryDatabaseFixture databa
             return;
         }
 
-        var exception = AssertLoud(mode, () => ConcatenationQueries[shape](db.Entities));
+        var exception = AssertLoud(MongoQueryProvider.NativeOnly, () => ConcatenationQueries[shape](db.Entities));
         Assert.Contains("Concatenating a DateTimeOffset", exception.Message);
     }
 

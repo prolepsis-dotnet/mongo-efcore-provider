@@ -354,7 +354,7 @@ public class ContainsAfterJoinTests(ContainsAfterJoinTests.Fixture fixture) : IC
         [
             ("found", s => s.Customers.Where(c => c.Sponsor != null && c.Rank > 0).OfType<Boss>().Where(c => 6 / c.Rank > c.Orders.Count).Select(c => c.Orders.Count + 1).Contains(2), true),
             ("not found", s => s.Customers.Where(c => c.Sponsor != null && c.Rank > 0).OfType<Boss>().Where(c => 6 / c.Rank > c.Orders.Count).Select(c => c.Orders.Count + 1).Contains(1), false)
-        ], MongoQueryProvider.NativeOnly);
+        ], MongoQueryProvider.Native);
 
     // A parameter that isn't the value of a member, or two that are for one: the constructor computes something else, or can.
     [Fact]
@@ -381,7 +381,7 @@ public class ContainsAfterJoinTests(ContainsAfterJoinTests.Fixture fixture) : IC
             // The server would divide by the rank of an order that the filter leaves out.
             ("quotient, sorted", s => PaidByAnn(s).OrderBy(q => q).Contains(1), true),
             ("quotient, sorted, not found", s => PaidByAnn(s).OrderBy(q => q).Contains(9), false)
-        ], MongoQueryProvider.NativeOnly);
+        ], MongoQueryProvider.Native);
 
     private static IQueryable<int> PaidByAnn(Source s)
         => s.Orders.GroupJoin(s.Customers, o => o.PayerId, c => c.Id, (o, cs) => new { o, cs })

@@ -199,9 +199,9 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
     }
 
     [Fact]
-    public void Bare_primitive_collection_projection_is_correct_under_native()
+    public void Bare_primitive_collection_projection_is_correct()
     {
-        var collection = SeedRagged(nameof(Bare_primitive_collection_projection_is_correct_under_native));
+        var collection = SeedRagged(nameof(Bare_primitive_collection_projection_is_correct));
 
         using var native = CreateContext(collection, MongoQueryProvider.NativeOnly);
 
@@ -236,9 +236,9 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
     }
 
     [Fact]
-    public void Bare_owned_collection_projection_is_correct_under_native()
+    public void Bare_owned_collection_projection_is_correct()
     {
-        var collection = SeedRagged(nameof(Bare_owned_collection_projection_is_correct_under_native));
+        var collection = SeedRagged(nameof(Bare_owned_collection_projection_is_correct));
 
         using var native = CreateContext(collection, MongoQueryProvider.NativeOnly);
 

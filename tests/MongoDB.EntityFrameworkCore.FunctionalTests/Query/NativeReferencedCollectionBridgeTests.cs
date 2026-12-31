@@ -212,7 +212,7 @@ public class NativeReferencedCollectionBridgeTests(TemporaryDatabaseFixture data
             .AsEnumerable().Select(z => z.Id + ":" + z.V).OrderBy(s => s).ToList();
 
     [Fact]
-    public void Parameterized_predicate_is_read_per_execution_in_every_mode()
+    public void Parameterized_predicate_is_read_per_execution()
     {
         var names = Seed();
         using var db = Create(names, MongoQueryProvider.NativeOnly);

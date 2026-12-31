@@ -867,12 +867,12 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     }
 
     [Fact]
-    public void Filtered_owned_computed_operator_hard_fails_in_every_mode()
+    public void Filtered_owned_computed_operator_hard_fails()
     {
         // An unsupported filter operator (ToUpper over a computed receiver) declines, so the query throws.
         var seed = SeedOwners();
         using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
-            nameof(Filtered_owned_computed_operator_hard_fails_in_every_mode));
+            nameof(Filtered_owned_computed_operator_hard_fails));
         Assert.ThrowsAny<Exception>(() =>
             db.Entities.SelectMany(o => o.Items.Where(i => i.Name.Trim().ToUpper() == "WIDGET"), (o, i) => new { o.Name, i.Price }).ToList());
     }
@@ -1511,10 +1511,10 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     }
 
     [Fact]
-    public void Nested_reference_selectmany_whole_outer_owner_result_still_declines_cleanly_in_every_mode()
+    public void Nested_reference_selectmany_whole_outer_owner_result_still_declines_cleanly()
     {
         using var db = CreateNestContext(MongoQueryProvider.NativeOnly,
-            nameof(Nested_reference_selectmany_whole_outer_owner_result_still_declines_cleanly_in_every_mode),
+            nameof(Nested_reference_selectmany_whole_outer_owner_result_still_declines_cleanly),
             out _, out _, out _);
 
         Assert.ThrowsAny<Exception>(() =>
@@ -1543,10 +1543,10 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     }
 
     [Fact]
-    public void Nested_reference_selectmany_third_level_still_hard_fails_in_every_mode()
+    public void Nested_reference_selectmany_third_level_still_hard_fails()
     {
         using var db = CreateNestContext(MongoQueryProvider.NativeOnly,
-            nameof(Nested_reference_selectmany_third_level_still_hard_fails_in_every_mode),
+            nameof(Nested_reference_selectmany_third_level_still_hard_fails),
             out _, out _, out _);
 
         Assert.ThrowsAny<Exception>(() =>
@@ -2283,12 +2283,12 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     }
 
     [Fact]
-    public void Reference_form_computed_filter_operator_hard_fails_in_every_mode()
+    public void Reference_form_computed_filter_operator_hard_fails()
     {
         // Unsupported filter operator (ToUpper over a computed receiver): the inner-scope translator rejects it, so hard-fail in every
         // mode.
         using var db = CreateRefContext(MongoQueryProvider.NativeOnly,
-            nameof(Reference_form_computed_filter_operator_hard_fails_in_every_mode), out _, out _);
+            nameof(Reference_form_computed_filter_operator_hard_fails), out _, out _);
 
         Assert.ThrowsAny<Exception>(() =>
             db.Owners.SelectMany(o => o.Refs.Where(r => r.Tag.Trim().ToUpper() == "WIDGET"), (o, r) => new { o.Name, r.Tag }).ToList());
@@ -2474,22 +2474,22 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     }
 
     [Fact]
-    public void Reference_form_followed_by_GroupBy_hard_fails_in_every_mode()
+    public void Reference_form_followed_by_GroupBy_hard_fails()
     {
         // GroupBy after SelectMany throws for both owned and reference forms.
-        using var db = CreateRefContext(MongoQueryProvider.NativeOnly, nameof(Reference_form_followed_by_GroupBy_hard_fails_in_every_mode), out _, out _);
+        using var db = CreateRefContext(MongoQueryProvider.NativeOnly, nameof(Reference_form_followed_by_GroupBy_hard_fails), out _, out _);
 
         Assert.ThrowsAny<Exception>(() =>
             db.Owners.SelectMany(o => o.Refs, (o, r) => new { o.Name, r.Tag }).GroupBy(x => x.Name).ToList());
     }
 
     [Fact]
-    public void Reference_form_followed_by_another_SelectMany_hard_fails_in_every_mode()
+    public void Reference_form_followed_by_another_SelectMany_hard_fails()
     {
         // The second SelectMany's collection selector (`new[] { x.Tag }`) matches no NativeSelectManyBinder entry
         // point, so TranslateSelectMany returns null without MarkNotNativelyRepresentable(): EF's translation
         // failure fires at translation time, identically in all modes.
-        using var db = CreateRefContext(MongoQueryProvider.NativeOnly, nameof(Reference_form_followed_by_another_SelectMany_hard_fails_in_every_mode), out _, out _);
+        using var db = CreateRefContext(MongoQueryProvider.NativeOnly, nameof(Reference_form_followed_by_another_SelectMany_hard_fails), out _, out _);
 
         Assert.Throws<InvalidOperationException>(() =>
             db.Owners.SelectMany(o => o.Refs, (o, r) => new { o.Name, r.Tag }).SelectMany(x => new[] { x.Tag }).ToList());
@@ -2500,13 +2500,13 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     private static bool ClientPredicate(RefOwner owner) => owner.Name.Length > 0;
 
     [Fact]
-    public void Reference_SelectMany_after_client_OrderBy_fails_translation_in_every_mode()
+    public void Reference_SelectMany_after_client_OrderBy_fails_translation()
     {
         // The client-method OrderBy makes the source non-native. TranslateSelectMany declines up front, so the result is
         // EF's standard translation failure
         // rather than a bare "Operation is not valid due to the current state of the object" from the shaper compile.
         using var db = CreateRefContext(
-            MongoQueryProvider.NativeOnly, nameof(Reference_SelectMany_after_client_OrderBy_fails_translation_in_every_mode), out _, out _);
+            MongoQueryProvider.NativeOnly, nameof(Reference_SelectMany_after_client_OrderBy_fails_translation), out _, out _);
 
         var ex = Assert.Throws<InvalidOperationException>(() =>
             db.Owners.OrderBy(o => ClientKey(o)).SelectMany(o => o.Refs).Distinct().Select(r => r.Tag).ToList());
@@ -2514,10 +2514,10 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     }
 
     [Fact]
-    public void Reference_form_after_client_Where_fails_translation_in_every_mode()
+    public void Reference_form_after_client_Where_fails_translation()
     {
         using var db = CreateRefContext(
-            MongoQueryProvider.NativeOnly, nameof(Reference_form_after_client_Where_fails_translation_in_every_mode), out _, out _);
+            MongoQueryProvider.NativeOnly, nameof(Reference_form_after_client_Where_fails_translation), out _, out _);
 
         var ex = Assert.Throws<InvalidOperationException>(() =>
             db.Owners.Where(o => ClientPredicate(o))
@@ -2574,13 +2574,13 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     }
 
     [Fact]
-    public void Bare_SelectMany_tracking_query_throws_InvalidOperationException_in_every_mode()
+    public void Bare_SelectMany_tracking_query_throws_InvalidOperationException()
     {
         // Tracking bare `SelectMany(o => o.Items)`: routes native, but EF Core's own "owned entity without its owner"
         // guard fires at materializer injection, so all modes throw the same
         // InvalidOperationException. The tracking contract is EF Core's, not the provider's.
         using var db = CreateContext(SeedOwners(), MongoQueryProvider.NativeOnly,
-            nameof(Bare_SelectMany_tracking_query_throws_InvalidOperationException_in_every_mode));
+            nameof(Bare_SelectMany_tracking_query_throws_InvalidOperationException));
 
         Assert.Throws<InvalidOperationException>(() => db.Entities.SelectMany(o => o.Items).ToList());
     }
@@ -2707,11 +2707,11 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     }
 
     [Fact]
-    public void GroupBy_after_SelectMany_hard_fails_in_every_mode()
+    public void GroupBy_after_SelectMany_hard_fails()
     {
         // TranslateGroupBy reads HasTerminalOperator directly (before setting IsGroupBy) and marks the query
         // non-native.
-        using var db = CreateContext(SeedOwners(), MongoQueryProvider.NativeOnly, nameof(GroupBy_after_SelectMany_hard_fails_in_every_mode));
+        using var db = CreateContext(SeedOwners(), MongoQueryProvider.NativeOnly, nameof(GroupBy_after_SelectMany_hard_fails));
 
         Assert.ThrowsAny<Exception>(() =>
             db.Entities
@@ -2721,11 +2721,11 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     }
 
     [Fact]
-    public void Another_SelectMany_after_SelectMany_hard_fails_in_every_mode()
+    public void Another_SelectMany_after_SelectMany_hard_fails()
     {
         // `new[] { r.Name }` isn't a nested Queryable.Select, so NativeSelectManyBinder.TryBind rejects it: hard fail.
         using var db = CreateContext(SeedOwners(), MongoQueryProvider.NativeOnly,
-            nameof(Another_SelectMany_after_SelectMany_hard_fails_in_every_mode));
+            nameof(Another_SelectMany_after_SelectMany_hard_fails));
 
         Assert.Throws<InvalidOperationException>(() =>
             db.Entities
@@ -2806,7 +2806,7 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     }
 
     [Fact]
-    public void Whole_outer_entity_form_still_declines_cleanly_in_every_mode()
+    public void Whole_outer_entity_form_still_declines_cleanly()
     {
         // Whole-outer form (`select o`): IsWholeInnerEntitySelector requires Member.Name == "Inner", so this declines
         // with NotSupportedException at translation time in every mode, regardless of tracking. $replaceRoot re-rooting
@@ -2814,22 +2814,22 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
         var seed = SeedOwners();
 
         using var querySyntaxDb = CreateContext(seed, MongoQueryProvider.NativeOnly,
-            nameof(Whole_outer_entity_form_still_declines_cleanly_in_every_mode) + "QuerySyntax");
+            nameof(Whole_outer_entity_form_still_declines_cleanly) + "QuerySyntax");
         Assert.Throws<NotSupportedException>(() =>
             (from o in querySyntaxDb.Entities.AsNoTracking() from i in o.Items select o).ToList());
     }
 
     [Fact]
-    public void Whole_outer_entity_explicit_method_call_form_declines_cleanly_in_every_mode()
+    public void Whole_outer_entity_explicit_method_call_form_declines_cleanly()
     {
         // The explicit spelling `SelectMany(o => o.Items, (o, i) => o)` also gets the TransparentIdentifier wrap and
         // trailing `ti => ti.Outer` Select (verified on EF8/EF9/EF10), so it reaches the same whole-outer guard and
         // declines cleanly (EF-354). Reference counterpart:
-        // Reference_form_whole_outer_result_still_declines_cleanly_in_every_mode.
+        // Reference_form_whole_outer_result_still_declines_cleanly.
         var seed = SeedOwners();
 
         using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
-            nameof(Whole_outer_entity_explicit_method_call_form_declines_cleanly_in_every_mode));
+            nameof(Whole_outer_entity_explicit_method_call_form_declines_cleanly));
 
         var ex = Assert.Throws<NotSupportedException>(() =>
             db.Entities.AsNoTracking().SelectMany(o => o.Items, (o, i) => o).ToList());
@@ -3339,12 +3339,12 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     }
 
     [Fact]
-    public void Explicit_result_selector_form_followed_by_GroupBy_hard_fails_in_every_mode()
+    public void Explicit_result_selector_form_followed_by_GroupBy_hard_fails()
     {
         // Unlike Where/OrderBy/Skip/Take/Count, GroupBy over a by-index SelectMany projection throws, whichever form
         // produced it.
         using var db = CreateContext(SeedOwners(), MongoQueryProvider.NativeOnly,
-            nameof(Explicit_result_selector_form_followed_by_GroupBy_hard_fails_in_every_mode));
+            nameof(Explicit_result_selector_form_followed_by_GroupBy_hard_fails));
 
         Assert.ThrowsAny<Exception>(() =>
             db.Entities
@@ -3354,12 +3354,12 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     }
 
     [Fact]
-    public void Explicit_result_selector_form_followed_by_another_SelectMany_hard_fails_in_every_mode()
+    public void Explicit_result_selector_form_followed_by_another_SelectMany_hard_fails()
     {
         // A second SelectMany over `new[] { r.Name }` hard-fails in every mode: NativeSelectManyBinder.TryBind
         // rejects it.
         using var db = CreateContext(SeedOwners(), MongoQueryProvider.NativeOnly,
-            nameof(Explicit_result_selector_form_followed_by_another_SelectMany_hard_fails_in_every_mode));
+            nameof(Explicit_result_selector_form_followed_by_another_SelectMany_hard_fails));
 
         Assert.Throws<InvalidOperationException>(() =>
             db.Entities
@@ -3395,20 +3395,20 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     }
 
     [Fact]
-    public void Whole_inner_entity_form_tracking_query_throws_InvalidOperationException_in_every_mode()
+    public void Whole_inner_entity_form_tracking_query_throws_InvalidOperationException()
     {
         // Tracking explicit-result-selector and query-syntax spellings (1-arg is covered by
-        // Bare_SelectMany_tracking_query_throws_InvalidOperationException_in_every_mode): EF Core's own owned-tracking
+        // Bare_SelectMany_tracking_query_throws_InvalidOperationException): EF Core's own owned-tracking
         // guard throws the same InvalidOperationException in every mode.
         var seed = SeedOwners();
 
         using var explicitDb = CreateContext(seed, MongoQueryProvider.NativeOnly,
-            nameof(Whole_inner_entity_form_tracking_query_throws_InvalidOperationException_in_every_mode) + "Explicit");
+            nameof(Whole_inner_entity_form_tracking_query_throws_InvalidOperationException) + "Explicit");
         Assert.Throws<InvalidOperationException>(() =>
             explicitDb.Entities.SelectMany(o => o.Items, (o, i) => i).ToList());
 
         using var querySyntaxDb = CreateContext(seed, MongoQueryProvider.NativeOnly,
-            nameof(Whole_inner_entity_form_tracking_query_throws_InvalidOperationException_in_every_mode) + "QuerySyntax");
+            nameof(Whole_inner_entity_form_tracking_query_throws_InvalidOperationException) + "QuerySyntax");
         Assert.Throws<InvalidOperationException>(() =>
             (from o in querySyntaxDb.Entities from i in o.Items select i).ToList());
     }
@@ -3438,13 +3438,13 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     }
 
     [Fact]
-    public void Reference_form_bare_entity_with_cross_collection_autoinclude_declines_cleanly_in_every_mode()
+    public void Reference_form_bare_entity_with_cross_collection_autoinclude_declines_cleanly()
     {
         // A reference element eager-loading a cross-collection navigation (EagerChild.Detail): nav-expansion adds a join, so the
         // selector becomes a two-hop `Include(ti.Outer.Inner, ...)`. IsWholeElementRepresentable refuses the element, because nothing
         // would load the navigation.
         using var db = CreateEagerRefContext(MongoQueryProvider.NativeOnly,
-            nameof(Reference_form_bare_entity_with_cross_collection_autoinclude_declines_cleanly_in_every_mode));
+            nameof(Reference_form_bare_entity_with_cross_collection_autoinclude_declines_cleanly));
         Assert.Throws<NotSupportedException>(() => db.Parents.SelectMany(p => p.EagerChildren).ToList());
     }
 
@@ -3460,10 +3460,10 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     }
 
     [Fact]
-    public void Reference_form_whole_outer_result_still_declines_cleanly_in_every_mode()
+    public void Reference_form_whole_outer_result_still_declines_cleanly()
     {
         using var db = CreateRefContext(MongoQueryProvider.NativeOnly,
-            nameof(Reference_form_whole_outer_result_still_declines_cleanly_in_every_mode), out _, out _);
+            nameof(Reference_form_whole_outer_result_still_declines_cleanly), out _, out _);
         Assert.Throws<NotSupportedException>(() => db.Owners.SelectMany(o => o.Refs, (o, r) => o).ToList());
     }
 

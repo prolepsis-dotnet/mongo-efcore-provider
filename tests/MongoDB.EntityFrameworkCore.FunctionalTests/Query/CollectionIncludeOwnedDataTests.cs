@@ -322,7 +322,7 @@ public class CollectionIncludeOwnedDataTests(TemporaryDatabaseFixture database) 
             string.Join(" ", source.IgnoreAutoIncludes().ToList().Single().Kids.OrderBy(k => k.Id).Select(Describe)));
     }
 
-    public static readonly TheoryData<bool> AllModes = new()
+    public static readonly TheoryData<bool> Tracked = new()
     {
         true, false,
     };
@@ -338,7 +338,7 @@ public class CollectionIncludeOwnedDataTests(TemporaryDatabaseFixture database) 
         => string.Join(" ", kids.OrderBy(k => k.Id).Select(Describe));
 
     [Theory]
-    [MemberData(nameof(AllModes))]
+    [MemberData(nameof(Tracked))]
     public void Projected_entities_have_their_owned_types(bool tracked)
     {
         using var db = CreateContext(MongoQueryProvider.NativeOnly, tracked);
@@ -348,7 +348,7 @@ public class CollectionIncludeOwnedDataTests(TemporaryDatabaseFixture database) 
     }
 
     [Theory]
-    [MemberData(nameof(AllModes))]
+    [MemberData(nameof(Tracked))]
     public void Projected_collection_that_is_not_translated_is_refused(bool tracked)
     {
         using var db = CreateContext(MongoQueryProvider.NativeOnly, tracked);
@@ -369,7 +369,7 @@ public class CollectionIncludeOwnedDataTests(TemporaryDatabaseFixture database) 
     }
 
     [Theory]
-    [MemberData(nameof(AllModes))]
+    [MemberData(nameof(Tracked))]
     public void Projected_entities_of_the_root_type_have_their_own_owned_types(bool tracked)
     {
         using var db = CreateContext(MongoQueryProvider.NativeOnly, tracked);
@@ -379,7 +379,7 @@ public class CollectionIncludeOwnedDataTests(TemporaryDatabaseFixture database) 
     }
 
     [Theory]
-    [MemberData(nameof(AllModes))]
+    [MemberData(nameof(Tracked))]
     public void Automatic_includes_of_projected_entities_are_loaded_or_refused(bool tracked)
     {
         using (var db = CreateContext(MongoQueryProvider.NativeOnly, tracked, mb => mb.Entity<Kid>().Navigation(x => x.Region).AutoInclude()))
@@ -397,7 +397,7 @@ public class CollectionIncludeOwnedDataTests(TemporaryDatabaseFixture database) 
     }
 
     [Theory]
-    [MemberData(nameof(AllModes))]
+    [MemberData(nameof(Tracked))]
     public void Query_filter_of_an_automatically_included_collection_of_projected_entities_is_applied(bool tracked)
     {
         var name = "car";
@@ -412,7 +412,7 @@ public class CollectionIncludeOwnedDataTests(TemporaryDatabaseFixture database) 
     }
 
     [Theory]
-    [MemberData(nameof(AllModes))]
+    [MemberData(nameof(Tracked))]
     public void Missing_required_owned_type_of_a_projected_entity_throws(bool tracked)
     {
         // As for a query of the entities themselves.
@@ -441,7 +441,7 @@ public class CollectionIncludeOwnedDataTests(TemporaryDatabaseFixture database) 
     }
 
     [Theory]
-    [MemberData(nameof(AllModes))]
+    [MemberData(nameof(Tracked))]
     public void Projected_entities_that_are_streamed_have_their_owned_types(bool tracked)
     {
         using var db = CreateContext(MongoQueryProvider.NativeOnly, tracked);

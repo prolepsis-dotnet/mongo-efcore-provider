@@ -293,7 +293,7 @@ public class Ef373InterleavedPagingTests(TemporaryDatabaseFixture database)
         Assert.True(midLookup >= 0, mql);
         Assert.True(leafLookup >= 0, mql);
         Assert.True(sort >= 0, mql);
-        Assert.Equal(mode == MongoQueryProvider.Native, sort < midLookup);
+        Assert.True(sort < midLookup, mql);
         Assert.True(sort < leafLookup, mql);
     }
 

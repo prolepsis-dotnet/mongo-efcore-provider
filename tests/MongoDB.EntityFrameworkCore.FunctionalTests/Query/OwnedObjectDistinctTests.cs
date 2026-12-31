@@ -349,11 +349,6 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
                 foreach (var grouping in Groupings.Keys)
                 {
                     cases.Add(rows, grouping);
-                    // Without a Distinct, the driver could answer what isn't translated.
-                    if (rows is "union" or "concat")
-                    {
-                        cases.Add(rows, grouping);
-                    }
                 }
             }
 

@@ -110,7 +110,7 @@ public class QueryProviderGateIncludeTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Reference_include_goes_native_under_Native_mode()
+    public void Reference_include_goes_native()
     {
         var customersName = TemporaryDatabaseFixtureBase.CreateCollectionName("GateCustomers") + Guid.NewGuid().ToString("N")[..8];
         var ordersName = TemporaryDatabaseFixtureBase.CreateCollectionName("GateOrders") + Guid.NewGuid().ToString("N")[..8];

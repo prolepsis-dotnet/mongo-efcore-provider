@@ -312,8 +312,7 @@ public class ComplexElementArrayContainsTests(TemporaryDatabaseFixture database)
         foreach (var (label, query, expected) in ServedCases())
         {
             var rows = Expected(withNullElements: true, expected);
-            Assert.True(rows.SequenceEqual(Run(collection, MongoQueryProvider.NativeOnly, query, label)), $"NativeOnly: {label}");
-            Assert.True(rows.SequenceEqual(Run(collection, MongoQueryProvider.NativeOnly, query, label)), $"Native: {label}");
+            Assert.True(rows.SequenceEqual(Run(collection, MongoQueryProvider.NativeOnly, query, label)), label);
         }
     }
 
@@ -325,8 +324,7 @@ public class ComplexElementArrayContainsTests(TemporaryDatabaseFixture database)
         foreach (var (label, query, expected) in ServedCases())
         {
             var rows = Expected(withNullElements: false, expected);
-            Assert.True(rows.SequenceEqual(Run(collection, MongoQueryProvider.NativeOnly, query, label)), $"NativeOnly: {label}");
-            Assert.True(rows.SequenceEqual(Run(collection, MongoQueryProvider.NativeOnly, query, label)), $"Native: {label}");
+            Assert.True(rows.SequenceEqual(Run(collection, MongoQueryProvider.NativeOnly, query, label)), label);
         }
     }
 

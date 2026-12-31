@@ -69,14 +69,11 @@ public class NativeGroupByDateFromStoredNumbersTests(TemporaryDatabaseFixture da
     {
         var collection = NewCollection(name, Periods());
 
-        foreach (var mode in translated ? new[] { MongoQueryProvider.NativeOnly } : [MongoQueryProvider.NativeOnly])
-        {
-            using var db = CreateContext(collection, mode);
-            if (translated)
-                Assert.Equal(Rows(query(Periods().AsQueryable())), Rows(query(db.Entities)));
-            else
-                Assert.Contains("could not be translated", Assert.ThrowsAny<InvalidOperationException>(() => Rows(query(db.Entities))).Message);
-        }
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        if (translated)
+            Assert.Equal(Rows(query(Periods().AsQueryable())), Rows(query(db.Entities)));
+        else
+            Assert.Contains("could not be translated", Assert.ThrowsAny<InvalidOperationException>(() => Rows(query(db.Entities))).Message);
     }
 
     public static TheoryData<string, Func<IQueryable<Period>, IEnumerable>, Action<Period>> Mistakes()

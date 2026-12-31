@@ -179,10 +179,10 @@ public class Ef362OwnedHopArrayProjectionTests(TemporaryDatabaseFixture database
     }
 
     [Fact]
-    public void Owned_hop_renamed_SCALAR_leaf_alongside_the_array_leaf_reads_from_its_path_in_every_mode()
+    public void Owned_hop_renamed_SCALAR_leaf_alongside_the_array_leaf_reads_from_its_path()
     {
         // `Town = b.Home.City`: the member name differs from the path, so the alias override maps Town -> "Home.City".
-        var collection = Seed(nameof(Owned_hop_renamed_SCALAR_leaf_alongside_the_array_leaf_reads_from_its_path_in_every_mode));
+        var collection = Seed(nameof(Owned_hop_renamed_SCALAR_leaf_alongside_the_array_leaf_reads_from_its_path));
 
         static List<string> Run(SingleEntityDbContext<NestedOwnerBlog> db)
             => db.Entities.AsNoTracking().OrderBy(b => b.Title)

@@ -248,9 +248,8 @@ public class NativeCollectionIncludeBesideOwnedTests(TemporaryDatabaseFixture da
     private static string Describe(Kid k)
         => k.Name + ":" + (k.Badge is null ? "-" : k.Badge.Code ?? "empty badge") + (k.Toys.Count == 0 ? "" : $"[{string.Join(" ", k.Toys.Select(t => t.Name))}]");
 
-    // Runs `query` in both modes and returns the NativeOnly rows; Native must produce the same rows. NativeOnly also runs without
-    // tracking, unless `trackingOnly`.
-    private string[] RunAllModes<TEntity>(
+    // Runs `query` and returns its rows. It also runs without tracking, unless `trackingOnly`, and has to give the same rows.
+    private string[] RunAllTrackingBehaviors<TEntity>(
         string test, Func<BesideDbContext, IQueryable<TEntity>> query, Func<TEntity, string> describe,
         bool trackingOnly = false)
         where TEntity : class
@@ -264,7 +263,6 @@ public class NativeCollectionIncludeBesideOwnedTests(TemporaryDatabaseFixture da
         }
 
         var rows = Run(MongoQueryProvider.NativeOnly);
-        Assert.Equal(rows, Run(MongoQueryProvider.NativeOnly));
 
         if (!trackingOnly)
         {
@@ -276,7 +274,7 @@ public class NativeCollectionIncludeBesideOwnedTests(TemporaryDatabaseFixture da
     }
 
     private string[] RunOwners(string test, Func<BesideDbContext, IQueryable<Owner>> query, bool trackingOnly = false)
-        => RunAllModes(test, query, Describe, trackingOnly);
+        => RunAllTrackingBehaviors(test, query, Describe, trackingOnly);
 
     private static string[] Names(string[] rows)
         => rows.Select(r => r.Split('|')[0]).ToArray();
@@ -392,13 +390,12 @@ public class NativeCollectionIncludeBesideOwnedTests(TemporaryDatabaseFixture da
         Assert.Equal(expected.Split(','), Names(native));
         Assert.All(native, r => Assert.Equal(
             r.StartsWith("ann") ? Ann + "|k11:b11,k12:-||-" : r.StartsWith("bob") ? "bob|-|-||k21:b21||-" : "cat|-|-||k31:-||-", r));
-        Assert.Equal(native, Run(MongoQueryProvider.NativeOnly));
     }
 
     [Fact]
     public void Collection_ThenInclude_off_a_reference_whose_target_has_owned_navigations()
     {
-        var rows = RunAllModes(nameof(Collection_ThenInclude_off_a_reference_whose_target_has_owned_navigations),
+        var rows = RunAllTrackingBehaviors(nameof(Collection_ThenInclude_off_a_reference_whose_target_has_owned_navigations),
             db => db.Kids.Include(k => k.Owner).ThenInclude(o => o!.Kids).OrderBy(k => k.Id),
             k => $"{Describe(k)} <- {(k.Owner is null ? "-" : Describe(k.Owner))}",
             trackingOnly: true); // EF refuses an Include cycle in a plain no-tracking query
@@ -410,7 +407,7 @@ public class NativeCollectionIncludeBesideOwnedTests(TemporaryDatabaseFixture da
     [Fact]
     public void Reference_ThenInclude_off_a_reference_whose_target_has_owned_navigations()
     {
-        var rows = RunAllModes(nameof(Reference_ThenInclude_off_a_reference_whose_target_has_owned_navigations),
+        var rows = RunAllTrackingBehaviors(nameof(Reference_ThenInclude_off_a_reference_whose_target_has_owned_navigations),
             db => db.Kids.Include(k => k.Owner).ThenInclude(o => o!.Mentor).OrderBy(k => k.Id),
             k => $"{k.Name}:{k.Badge?.Code ?? "-"} <- {(k.Owner is null ? "-" : Names([Describe(k.Owner)])[0] + "/" + k.Owner.Address?.City + "/" + k.Owner.Mentor?.Name)}");
 
@@ -420,7 +417,7 @@ public class NativeCollectionIncludeBesideOwnedTests(TemporaryDatabaseFixture da
     [Fact]
     public void Projected_children_without_their_owned_reference_read_it_as_null()
     {
-        var rows = RunAllModes(nameof(Projected_children_without_their_owned_reference_read_it_as_null),
+        var rows = RunAllTrackingBehaviors(nameof(Projected_children_without_their_owned_reference_read_it_as_null),
             db => db.Owners.OrderBy(o => o.Id).Select(o => new { o.Name, Kids = o.Kids.OrderBy(k => k.Id).ToList() }),
             r => $"{r.Name}:{string.Join(",", r.Kids.Select(Describe))}");
 

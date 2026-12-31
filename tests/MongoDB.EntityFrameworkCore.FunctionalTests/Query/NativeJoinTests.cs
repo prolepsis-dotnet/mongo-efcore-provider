@@ -1763,20 +1763,6 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         var seed = SeedOwnersAndOrders();
         var namePrefix = "A"; // a captured local, not a constant — a genuine query parameter
 
-        using (var nativeOnly = CreateContext(seed, MongoQueryProvider.NativeOnly,
-                   nameof(Whole_entity_leaves_behind_a_parameterized_where_reads_correct_values) + "_nativeOnly"))
-        {
-            var nativeOnlyResult = nativeOnly.Owners
-                .Join(nativeOnly.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r })
-                .Where(x => x.o.Name.StartsWith(namePrefix))
-                .Select(x => new { x.o, x.r })
-                .AsEnumerable()
-                .OrderBy(x => x.o.Name).ThenBy(x => x.r.Total)
-                .Select(x => (x.o.Name, x.o.Region, x.r.Id, x.r.OwnerId, x.r.Total))
-                .ToList();
-            Assert.Equal(2, nativeOnlyResult.Count);
-        }
-
         using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
             nameof(Whole_entity_leaves_behind_a_parameterized_where_reads_correct_values), out var spyLogger);
 
@@ -1871,17 +1857,6 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     {
         var seed = SeedOwnersAndOrders();
         var namePrefix = "A"; // a captured local, not a constant — a genuine query parameter
-
-        using (var nativeOnly = CreateContext(seed, MongoQueryProvider.NativeOnly,
-                   nameof(Whole_entity_leaf_and_dotted_scalar_leaf_together_behind_a_parameterized_where) + "_nativeOnly"))
-        {
-            var nativeOnlyRows = nativeOnly.Owners
-                .Join(nativeOnly.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r })
-                .Where(x => x.o.Name.StartsWith(namePrefix))
-                .Select(x => new { x.r, T = x.r.Total })
-                .ToList();
-            Assert.Equal(2, nativeOnlyRows.Count);
-        }
 
         using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
             nameof(Whole_entity_leaf_and_dotted_scalar_leaf_together_behind_a_parameterized_where), out var spyLogger);
@@ -2086,12 +2061,8 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         Assert.Equal(isLeftOuter, expected.Any(x => x.Total == null));
 
         using var native = CreateContext(seed, MongoQueryProvider.NativeOnly,
-            nameof(Collection_Include_on_the_inner_side_of_a_join_reads_the_inner_entitys_own_collection) + shape + "_native");
+            nameof(Collection_Include_on_the_inner_side_of_a_join_reads_the_inner_entitys_own_collection) + shape);
         Assert.Equal(expected, Run(native));
-
-        using var nativeOnly = CreateContext(seed, MongoQueryProvider.NativeOnly,
-            nameof(Collection_Include_on_the_inner_side_of_a_join_reads_the_inner_entitys_own_collection) + shape + "_nativeOnly");
-        Assert.Equal(expected, Run(nativeOnly));
     }
 
     [Fact]
@@ -2516,13 +2487,11 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
 
     public static IEnumerable<object[]> JoinOracleCases()
     {
-        // Each case runs the same expression tree against the DbSets and the in-memory seed. The bool says whether it
-        // should succeed under NativeOnly.
+        // Each case runs the same expression tree against the DbSets and the in-memory seed.
         yield return
         [
             (Func<IQueryable<Owner>, IQueryable<Order>, IQueryable<object>>)((owners, orders) =>
-                owners.Join(orders, o => o.Id, r => r.OwnerId, (o, r) => new { o.Name, r.Total })),
-            true
+                owners.Join(orders, o => o.Id, r => r.OwnerId, (o, r) => new { o.Name, r.Total }))
         ];
 #if !EF8 && !EF9
         // Queryable.LeftJoin only dispatches on EF10; EF8/EF9's nav-expansion rejects it before the provider.
@@ -2530,8 +2499,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         [
             (Func<IQueryable<Owner>, IQueryable<Order>, IQueryable<object>>)((owners, orders) =>
                 owners.LeftJoin(orders, o => o.Id, r => r.OwnerId,
-                    (o, r) => new { o.Name, Total = r == null ? (decimal?)null : r.Total })),
-            true
+                    (o, r) => new { o.Name, Total = r == null ? (decimal?)null : r.Total }))
         ];
 #endif
     }
@@ -2539,10 +2507,9 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     [Theory]
     [MemberData(nameof(JoinOracleCases))]
     public void Join_result_matches_in_memory_oracle_including_unmatched_rows(
-        Func<IQueryable<Owner>, IQueryable<Order>, IQueryable<object>> query, bool goesNativeUnderNativeOnly)
+        Func<IQueryable<Owner>, IQueryable<Order>, IQueryable<object>> query)
     {
-        // Seed: a matched Owner, an order-less Owner, and a dangling-FK Order. Asserts the oracle under Native and,
-        // under NativeOnly, either the oracle (proving native) or a clean decline per the case's flag.
+        // Seed: a matched Owner, an order-less Owner, and a dangling-FK Order.
         var seed = SeedOwnersAndOrdersWithUnmatchedRows();
 
         // dynamic because JoinOracleCases erases the result shape to IQueryable<object>.
@@ -2551,28 +2518,12 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
             .ToList();
 
         using var dbNative = CreateContext(seed, MongoQueryProvider.NativeOnly,
-            nameof(Join_result_matches_in_memory_oracle_including_unmatched_rows) + "_native");
+            nameof(Join_result_matches_in_memory_oracle_including_unmatched_rows));
 
         var nativeModeResult = query(dbNative.Owners, dbNative.Orders).AsEnumerable()
             .OrderBy(x => ((dynamic)x).Name).ThenBy(x => ((dynamic)x).Total)
             .ToList();
         Assert.Equal(oracleResult, nativeModeResult);
-
-        using var dbNativeOnly = CreateContext(seed, MongoQueryProvider.NativeOnly,
-            nameof(Join_result_matches_in_memory_oracle_including_unmatched_rows) + "_nativeOnly");
-
-        if (goesNativeUnderNativeOnly)
-        {
-            var nativeOnlyResult = query(dbNativeOnly.Owners, dbNativeOnly.Orders).AsEnumerable()
-                .OrderBy(x => ((dynamic)x).Name).ThenBy(x => ((dynamic)x).Total)
-                .ToList();
-            Assert.Equal(oracleResult, nativeOnlyResult);
-        }
-        else
-        {
-            Assert.Throws<NativeTranslationNotSupportedException>(() =>
-                query(dbNativeOnly.Owners, dbNativeOnly.Orders).AsEnumerable().ToList());
-        }
     }
 
     // A parameter-free Select body (`Select(e => "Foo")`) over a single inner join must keep the $lookup/$unwind, so

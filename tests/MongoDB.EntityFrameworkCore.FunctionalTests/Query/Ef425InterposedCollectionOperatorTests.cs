@@ -94,12 +94,12 @@ public class Ef425InterposedCollectionOperatorTests(TemporaryDatabaseFixture dat
     }
 
     /// <summary>
-    /// Asserts a clean decline in every mode with a message naming the interposed operator.
+    /// Asserts a clean decline with a message naming the interposed operator.
     /// </summary>
     /// <remarks>
     /// The operator-name check discriminates: the old <see cref="ArgumentException"/> messages did not name it.
     /// </remarks>
-    private void AssertDeclinesCleanlyInEveryMode(
+    private void AssertDeclinesCleanly(
         TestCollection<Blog> collection,
         string operatorName,
         Func<IQueryable<Blog>, IQueryable<object>> query)
@@ -113,9 +113,9 @@ public class Ef425InterposedCollectionOperatorTests(TemporaryDatabaseFixture dat
     }
 
     /// <summary>
-    /// Asserts that the server applies the operator to the stored array in every mode. <c>Distinct</c> has no defined order.
+    /// Asserts that the server applies the operator to the stored array. <c>Distinct</c> has no defined order.
     /// </summary>
-    private void AssertServedInEveryMode(
+    private void AssertServed(
         TestCollection<Blog> collection,
         Func<IQueryable<Blog>, IQueryable<List<string?>>> query,
         string[] expected,
@@ -129,11 +129,11 @@ public class Ef425InterposedCollectionOperatorTests(TemporaryDatabaseFixture dat
     }
 
     [Fact]
-    public void Interposed_Distinct_is_served_in_every_mode()
+    public void Interposed_Distinct_is_served()
     {
-        var collection = Seed(nameof(Interposed_Distinct_is_served_in_every_mode));
+        var collection = Seed(nameof(Interposed_Distinct_is_served));
 
-        AssertServedInEveryMode(
+        AssertServed(
             collection,
             q => q.Select(b => b.Posts.Select(p => p.Heading).Distinct().ToList()),
             ["", "a,b"],
@@ -141,23 +141,23 @@ public class Ef425InterposedCollectionOperatorTests(TemporaryDatabaseFixture dat
     }
 
     [Fact]
-    public void Interposed_Take_is_served_in_every_mode()
+    public void Interposed_Take_is_served()
     {
         // EF pushes the projection inside Take.
-        var collection = Seed(nameof(Interposed_Take_is_served_in_every_mode));
+        var collection = Seed(nameof(Interposed_Take_is_served));
 
-        AssertServedInEveryMode(
+        AssertServed(
             collection,
             q => q.Select(b => b.Posts.Select(p => p.Heading).Take(2).ToList()),
             ["", "a,b"]);
     }
 
     [Fact]
-    public void Interposed_Reverse_is_served_in_every_mode()
+    public void Interposed_Reverse_is_served()
     {
-        var collection = Seed(nameof(Interposed_Reverse_is_served_in_every_mode));
+        var collection = Seed(nameof(Interposed_Reverse_is_served));
 
-        AssertServedInEveryMode(
+        AssertServed(
             collection,
             q => q.Select(b => b.Posts.Select(p => p.Heading).Reverse().ToList()),
             ["", "b,b,a"]);
@@ -170,7 +170,7 @@ public class Ef425InterposedCollectionOperatorTests(TemporaryDatabaseFixture dat
         // EF Core moves DefaultIfEmpty ahead of the Select here, so it applies to documents, which have no default.
         var collection = Seed(nameof(Interposed_DefaultIfEmpty_declines_cleanly_in_every_mode));
 
-        AssertDeclinesCleanlyInEveryMode(
+        AssertDeclinesCleanly(
             collection,
             "DefaultIfEmpty",
             q => q.Select(b => b.Posts.Select(p => p.Heading).DefaultIfEmpty().ToList()).Cast<object>());
@@ -189,12 +189,12 @@ public class Ef425InterposedCollectionOperatorTests(TemporaryDatabaseFixture dat
 #endif
 
     [Fact]
-    public void Interposed_Concat_declines_cleanly_in_every_mode()
+    public void Interposed_Concat_declines_cleanly()
     {
         // EF Core itself refuses this one, before the provider sees it.
-        var collection = Seed(nameof(Interposed_Concat_declines_cleanly_in_every_mode));
+        var collection = Seed(nameof(Interposed_Concat_declines_cleanly));
 
-        AssertDeclinesCleanlyInEveryMode(
+        AssertDeclinesCleanly(
             collection,
             "Concat",
             q => q.Select(b => b.Posts.Select(p => p.Heading).Concat(new[] {"z"}).ToList()).Cast<object>());

@@ -478,7 +478,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         // for $set). Unwrapped, `0` would render as a pure exclusion returning whole documents.
         var (collection, _) = Seed(nameof(Bare_constant_leaf_now_goes_native_via_the_project_literal_wrap));
 
-        // (1) Native, with the `$literal`-wrapped shape, asserted in both directions.
+        // The `$literal`-wrapped shape, asserted in both directions.
         using (var db = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, out var spy))
         {
             Assert.Equal([0, 0, 0, 0, 0],
@@ -487,12 +487,6 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
             var mql = spy.GetLogMessageByEventId(MongoEventId.ExecutedMqlQuery)!;
             Assert.Contains("\"_v\" : { \"$literal\" : 0 }", mql);
             Assert.DoesNotContain("\"_v\" : 0", mql);
-        }
-
-        using (var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly))
-        {
-            Assert.Equal([0, 0, 0, 0, 0],
-                nativeOnly.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => 0).ToList());
         }
     }
 
@@ -538,18 +532,10 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
             () => db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
                 .Select(b => b.Posts.Count).ToList())));
 
-        using (var nativeOnly = CreateSetContext(collection, MongoQueryProvider.NativeOnly))
-        {
-            legs.Add(("NativeOnly", LegOutcome(
-                () => nativeOnly.Entities.AsNoTracking().OrderBy(b => b.Title)
-                    .Select(b => b.Posts.Count).ToList())));
-        }
-
         Assert.Equal(
             [
-                ("Native direct", expected),
-                ("Native captured filter", expected),
-                ("NativeOnly", expected)
+                ("direct", expected),
+                ("captured filter", expected)
             ],
             legs);
     }
@@ -581,9 +567,8 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
 
         Assert.Equal(
             [
-                ("NativeOnly direct", expected),
-                ("Native direct", expected),
-                ("Native captured filter", expected)
+                ("direct", expected),
+                ("captured filter", expected)
             ],
             legs);
     }
@@ -782,18 +767,10 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
             () => db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
                 .Select(b => b.Home.Notes.Count).ToList())));
 
-        using (var nativeOnly = CreateHopContext(collection, MongoQueryProvider.NativeOnly))
-        {
-            legs.Add(("NativeOnly", LegOutcome(
-                () => nativeOnly.Entities.AsNoTracking().OrderBy(b => b.Title)
-                    .Select(b => b.Home.Notes.Count).ToList())));
-        }
-
         Assert.Equal(
             [
-                ("Native direct", expected),
-                ("Native captured filter", expected),
-                ("NativeOnly", expected)
+                ("direct", expected),
+                ("captured filter", expected)
             ],
             legs);
     }
@@ -819,18 +796,10 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
             () => db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
                 .Select(b => b.Home.Notes.Count(n => n.Text == "n0")).ToList())));
 
-        using (var nativeOnly = CreateHopContext(collection, MongoQueryProvider.NativeOnly))
-        {
-            legs.Add(("NativeOnly", LegOutcome(
-                () => nativeOnly.Entities.AsNoTracking().OrderBy(b => b.Title)
-                    .Select(b => b.Home.Notes.Count(n => n.Text == "n0")).ToList())));
-        }
-
         Assert.Equal(
             [
-                ("Native direct", expected),
-                ("Native captured filter", expected),
-                ("NativeOnly", expected)
+                ("direct", expected),
+                ("captured filter", expected)
             ],
             legs);
     }
@@ -862,9 +831,8 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
 
         Assert.Equal(
             [
-                ("NativeOnly direct", expected),
-                ("Native direct", expected),
-                ("Native captured filter", expected)
+                ("direct", expected),
+                ("captured filter", expected)
             ],
             legs);
     }

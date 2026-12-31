@@ -228,9 +228,9 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     }
 
     [Fact]
-    public void Owned_array_leaf_projection_under_Native_returns_the_seeded_rows()
+    public void Owned_array_leaf_projection_returns_the_seeded_rows()
     {
-        var collection = SeedKeyed(nameof(Owned_array_leaf_projection_under_Native_returns_the_seeded_rows));
+        var collection = SeedKeyed(nameof(Owned_array_leaf_projection_returns_the_seeded_rows));
 
         // Headings are compared as a joined string: a ValueTuple compares a string?[] member by reference, so
         // arrays never compare equal across two result sets. "<null>" keeps a null heading distinct from "".
@@ -249,9 +249,9 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     // A renamed alias (`P = b.Posts`, alias "P" vs. element "Posts") stages the array under its document path with an
     // alias override (member -> path), which the alias-addressed shaper reads.
     [Fact]
-    public void Renamed_array_alias_goes_native_and_returns_correct_data_in_every_mode()
+    public void Renamed_array_alias_goes_native_and_returns_correct_data()
     {
-        var collection = SeedKeyed(nameof(Renamed_array_alias_goes_native_and_returns_correct_data_in_every_mode));
+        var collection = SeedKeyed(nameof(Renamed_array_alias_goes_native_and_returns_correct_data));
 
         static List<(string Title, int Count)> Run(SingleEntityDbContext<Blog> db)
             => db.Entities.AsNoTracking().OrderBy(b => b.Title)
@@ -288,9 +288,6 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
             Assert.Equal(new[] {0, 1, 2}, actual.Select(r => r.Count));
             Assert.Equal(new[] {"", "n1", "n2|n3"}, actual.Select(r => r.Texts));
         }
-
-        using var nativeOnly = CreateNestedOwnerContext(collection, MongoQueryProvider.NativeOnly);
-        Assert.Equal(new[] {"", "n1", "n2|n3"}, Run(nativeOnly).Select(r => r.Texts));
     }
 
     // With a shadow-key owned collection the element shaper reads the owner's key out of the row. A $project
@@ -414,9 +411,9 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     }
 
     [Fact]
-    public void Array_leaf_with_a_lazy_inverse_owner_navigation_returns_the_seeded_rows_under_Native()
+    public void Array_leaf_with_a_lazy_inverse_owner_navigation_returns_the_seeded_rows()
     {
-        var collection = SeedOwnerRef(nameof(Array_leaf_with_a_lazy_inverse_owner_navigation_returns_the_seeded_rows_under_Native));
+        var collection = SeedOwnerRef(nameof(Array_leaf_with_a_lazy_inverse_owner_navigation_returns_the_seeded_rows));
 
         static List<(string Title, int Count, string Headings)> Run(SingleEntityDbContext<OwnerRefBlog> db)
             => db.Entities.AsNoTracking().OrderBy(b => b.Title)
@@ -487,9 +484,9 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     // EF.Property with a renamed alias is declined like `Mine = b.Posts`: the admissibility rule checks the alias
     // regardless of how the member access is spelled.
     [Fact]
-    public void EF_Property_spelling_with_a_renamed_alias_goes_native_and_returns_correct_data_in_every_mode()
+    public void EF_Property_spelling_with_a_renamed_alias_goes_native_and_returns_correct_data()
     {
-        var collection = SeedKeyed(nameof(EF_Property_spelling_with_a_renamed_alias_goes_native_and_returns_correct_data_in_every_mode));
+        var collection = SeedKeyed(nameof(EF_Property_spelling_with_a_renamed_alias_goes_native_and_returns_correct_data));
 
         // Contents, not just counts, on both legs: a decline could return the right count with the wrong elements.
         static List<(string Title, int Count, string Headings)> Run(SingleEntityDbContext<Blog> db)
@@ -608,9 +605,9 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     // EF Core's own owned-tracking guard (StructuralTypeMaterializerInjector.Inject, run from CompileShapedQuery
     // regardless of routing) throws the same InvalidOperationException in Native and NativeOnly.
     [Fact]
-    public void Tracking_query_with_an_array_leaf_throws_EF_Cores_owned_tracking_guard_in_every_mode()
+    public void Tracking_query_with_an_array_leaf_throws_EF_Cores_owned_tracking_guard()
     {
-        var collection = SeedKeyed(nameof(Tracking_query_with_an_array_leaf_throws_EF_Cores_owned_tracking_guard_in_every_mode));
+        var collection = SeedKeyed(nameof(Tracking_query_with_an_array_leaf_throws_EF_Cores_owned_tracking_guard));
 
         using var db = CreateContext(collection, KeyedModel, MongoQueryProvider.NativeOnly);
         var ex = Assert.Throws<InvalidOperationException>(
@@ -639,9 +636,9 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     }
 
     [Fact]
-    public void Owned_array_leaf_with_a_shadow_key_element_returns_the_seeded_rows_under_Native()
+    public void Owned_array_leaf_with_a_shadow_key_element_returns_the_seeded_rows()
     {
-        var collection = SeedShadow(nameof(Owned_array_leaf_with_a_shadow_key_element_returns_the_seeded_rows_under_Native));
+        var collection = SeedShadow(nameof(Owned_array_leaf_with_a_shadow_key_element_returns_the_seeded_rows));
 
         static List<(string Title, int Count, string Headings)> Run(SingleEntityDbContext<Blog> db)
             => db.Set<Blog>().AsNoTracking().OrderBy(b => b.Title)
@@ -810,10 +807,10 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     // shape rather than marking it non-native: EF Core's translation failure, the same InvalidOperationException
     // in every mode. The exception type of an unsupported shape isn't contract; re-measure if it changes.
     [Fact]
-    public void Array_leaf_in_a_projected_intersect_or_except_operand_hard_fails_in_every_mode()
+    public void Array_leaf_in_a_projected_intersect_or_except_operand_hard_fails()
     {
         var collection = SeedProjectionValueTwins(
-            nameof(Array_leaf_in_a_projected_intersect_or_except_operand_hard_fails_in_every_mode));
+            nameof(Array_leaf_in_a_projected_intersect_or_except_operand_hard_fails));
 
         static IQueryable<Blog> Left(SingleEntityDbContext<Blog> db)
             => db.Set<Blog>().AsNoTracking().Where(b => b.Rank == 1);
@@ -997,9 +994,9 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     // A root's key has element name "_id" but alias "Id". IsWholeDocumentReadableLeaf admits any property-backed
     // leaf regardless of alias, because it is resolved through its IProperty.
     [Fact]
-    public void Primary_key_sibling_now_goes_native_and_returns_correct_data_in_every_mode()
+    public void Primary_key_sibling_now_goes_native_and_returns_correct_data()
     {
-        var collection = SeedKeyed(nameof(Primary_key_sibling_now_goes_native_and_returns_correct_data_in_every_mode));
+        var collection = SeedKeyed(nameof(Primary_key_sibling_now_goes_native_and_returns_correct_data));
 
         static List<(string Title, int Count)> Run(SingleEntityDbContext<Blog> db)
             => db.Entities.AsNoTracking().OrderBy(b => b.Title)
@@ -1021,9 +1018,6 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
         {
             Assert.Equal(expected, Run(native));
         }
-
-        using var nativeOnly = CreateContext(collection, KeyedModel, MongoQueryProvider.NativeOnly);
-        Assert.Equal(expected, Run(nativeOnly));
     }
 
     [Fact]
@@ -1044,9 +1038,6 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
         {
             Assert.Equal(expected, Run(native));
         }
-
-        using var nativeOnly = CreateContext(collection, KeyedModel, MongoQueryProvider.NativeOnly);
-        Assert.Equal(expected, Run(nativeOnly));
     }
 
     private static SingleEntityDbContext<Blog> CreateContext(

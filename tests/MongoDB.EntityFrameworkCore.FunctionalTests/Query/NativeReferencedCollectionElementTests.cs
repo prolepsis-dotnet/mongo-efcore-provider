@@ -333,7 +333,7 @@ public class NativeReferencedCollectionElementTests(TemporaryDatabaseFixture dat
     [InlineData("Tracked")]
     [InlineData("NoTracking")]
     [InlineData("NoTrackingWithIdentityResolution")]
-    public void A_scalar_selector_of_a_list_returns_the_stored_value_in_every_query_mode_and_tracking_behavior(string tracking)
+    public void A_scalar_selector_of_a_list_returns_the_stored_value_in_every_tracking_behavior(string tracking)
     {
         var names = Seed();
         using var db = Create(names, MongoQueryProvider.NativeOnly, withNavigation: true);

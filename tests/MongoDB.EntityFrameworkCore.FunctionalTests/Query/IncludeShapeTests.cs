@@ -125,20 +125,13 @@ public class IncludeShapeTests(IncludeShapeTests.Data data) : IClassFixture<Incl
         var graph = Data.CreateTrips();
         var expected = Dump(Apply(graph.Trips.AsQueryable(), graph.Bags.AsQueryable()).ToList(), pathList);
 
-        // The fallback answers sibling collections of a joined entity as well, and has to agree.
-        MongoQueryProvider[] modes = source == "join" && paths == "Bags Notes"
-            ? [MongoQueryProvider.NativeOnly]
-            : [MongoQueryProvider.NativeOnly];
-        foreach (var mode in modes)
+        foreach (var tracking in new[] { false, true })
         {
-            foreach (var tracking in new[] { false, true })
-            {
-                using var db = data.CreateContext(mode);
-                db.ChangeTracker.QueryTrackingBehavior = tracking ? QueryTrackingBehavior.TrackAll : QueryTrackingBehavior.NoTracking;
+            using var db = data.CreateContext(MongoQueryProvider.NativeOnly);
+            db.ChangeTracker.QueryTrackingBehavior = tracking ? QueryTrackingBehavior.TrackAll : QueryTrackingBehavior.NoTracking;
 
-                var actual = Dump(Include(Apply(db.Trips, db.Bags), pathList).ToList(), pathList);
-                Assert.True(expected == actual, $"{mode}, tracking {tracking}\nExpected:\n{expected}\nActual:\n{actual}");
-            }
+            var actual = Dump(Include(Apply(db.Trips, db.Bags), pathList).ToList(), pathList);
+            Assert.True(expected == actual, $"tracking {tracking}\nExpected:\n{expected}\nActual:\n{actual}");
         }
 
         IQueryable<Trip> Apply(IQueryable<Trip> trips, IQueryable<Bag> bags)
@@ -318,11 +311,6 @@ public class IncludeShapeTests(IncludeShapeTests.Data data) : IClassFixture<Incl
 
     private void Check(string source, string paths)
     {
-        // The fallback answers sibling collections of a joined entity as well, and has to agree.
-        MongoQueryProvider[] modes = source == "join" && paths is "Items Tags" or "Items Tags Marks"
-            ? [MongoQueryProvider.NativeOnly]
-            : [MongoQueryProvider.NativeOnly];
-
         const string special = "Special:";
         var pathList = paths.Split(' ').Select(p => p.StartsWith(special, StringComparison.Ordinal) ? p[special.Length..] : p).ToArray();
         var isSpecial = paths.StartsWith(special, StringComparison.Ordinal);
@@ -331,18 +319,15 @@ public class IncludeShapeTests(IncludeShapeTests.Data data) : IClassFixture<Incl
         var expected = Dump(
             isSpecial ? graph.Nodes.OfType<SpecialNode>().ToList() : Apply(source, graph.Nodes.AsQueryable(), graph.Items.AsQueryable()).ToList(), pathList);
 
-        foreach (var mode in modes)
+        foreach (var tracking in new[] { false, true })
         {
-            foreach (var tracking in new[] { false, true })
-            {
-                using var db = data.CreateContext(mode);
-                db.ChangeTracker.QueryTrackingBehavior = tracking ? QueryTrackingBehavior.TrackAll : QueryTrackingBehavior.NoTracking;
+            using var db = data.CreateContext(MongoQueryProvider.NativeOnly);
+            db.ChangeTracker.QueryTrackingBehavior = tracking ? QueryTrackingBehavior.TrackAll : QueryTrackingBehavior.NoTracking;
 
-                IReadOnlyList<Node> actual = isSpecial
-                    ? Include(db.Nodes.OfType<SpecialNode>().OrderBy(n => n.Id), pathList).ToList()
-                    : Include(Apply(source, db.Nodes, db.Items), pathList).ToList();
-                Assert.True(expected == Dump(actual, pathList), $"{mode}, tracking {tracking}\nExpected:\n{expected}\nActual:\n{Dump(actual, pathList)}");
-            }
+            IReadOnlyList<Node> actual = isSpecial
+                ? Include(db.Nodes.OfType<SpecialNode>().OrderBy(n => n.Id), pathList).ToList()
+                : Include(Apply(source, db.Nodes, db.Items), pathList).ToList();
+            Assert.True(expected == Dump(actual, pathList), $"tracking {tracking}\nExpected:\n{expected}\nActual:\n{Dump(actual, pathList)}");
         }
     }
 

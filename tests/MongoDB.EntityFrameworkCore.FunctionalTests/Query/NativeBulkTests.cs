@@ -30,9 +30,8 @@ using Xunit;
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
-/// ExecuteUpdate/ExecuteDelete rendered by the provider's own translator (<see cref="MongoQueryProvider.Native"/> and
-/// <see cref="MongoQueryProvider.NativeOnly"/>): the filter, the self-referencing values and the phase-1 id query are BSON built from
-/// the native IR, with each execution's parameter values, and never from the driver's LINQ.
+/// ExecuteUpdate/ExecuteDelete rendered by the provider's own translator (<see cref="MongoQueryProvider.NativeOnly"/>): the
+/// filter, the self-referencing values and the phase-1 id query are BSON built from the native IR, with each execution's parameter values, and never from the driver's LINQ.
 /// </summary>
 public class NativeBulkTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {

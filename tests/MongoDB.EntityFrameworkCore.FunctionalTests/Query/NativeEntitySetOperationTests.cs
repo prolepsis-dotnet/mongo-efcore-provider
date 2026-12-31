@@ -461,9 +461,9 @@ public class NativeEntitySetOperationTests(NativeSetOperationOperandTests.Fixtur
         Assert.Equal(3, db.Orders.Where(o => o.Owner!.Name == "Alice").Concat(db.Orders.Where(o => o.Id == 3)).Count(o => o.Owner!.Name == "Alice"));
     }
 
-    // What can't be translated after the set operation has no fallback either, because the driver doesn't know the joins of the operands.
+    // The message names the operand that joins, not the owned objects.
     [Fact]
-    public void Operands_with_joins_have_no_fallback()
+    public void An_untranslated_operator_over_operands_with_joins_names_the_joins()
     {
         using var db = CreateContext(MongoQueryProvider.NativeOnly);
 

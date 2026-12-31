@@ -363,13 +363,6 @@ public class NativeMaterializerOnePassTests(TemporaryDatabaseFixture database)
             Assert.Equal(i, native[i].Value);
             Assert.False(native[i].Disposed);
         }
-
-        using (var ctx = CreateContext(collection, MongoQueryProvider.NativeOnly))
-        {
-            var nativeOnly = ctx.Entities.AsNoTracking().OrderBy(e => e.Value).ToList();
-            Assert.Equal(5, nativeOnly.Count);
-            Assert.All(nativeOnly, e => Assert.False(e.Disposed));
-        }
     }
 
     [Fact]
@@ -404,12 +397,6 @@ public class NativeMaterializerOnePassTests(TemporaryDatabaseFixture database)
         using (var native = CreateContext(collection, MongoQueryProvider.NativeOnly))
         {
             var exception = Assert.Throws<InvalidOperationException>(() => native.Entities.AsNoTracking().ToList());
-            Assert.Equal(expected, exception.Message);
-        }
-
-        using (var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly))
-        {
-            var exception = Assert.Throws<InvalidOperationException>(() => nativeOnly.Entities.AsNoTracking().ToList());
             Assert.Equal(expected, exception.Message);
         }
     }

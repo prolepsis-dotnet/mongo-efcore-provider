@@ -457,9 +457,9 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
     }
 
     [Fact]
-    public void Wrapped_count_projection_under_Native_reads_zero_for_ragged_arrays()
+    public void Wrapped_count_projection_reads_zero_for_ragged_arrays()
     {
-        var ragged = SeedLengths(nameof(Wrapped_count_projection_under_Native_reads_zero_for_ragged_arrays));
+        var ragged = SeedLengths(nameof(Wrapped_count_projection_reads_zero_for_ragged_arrays));
 
         using var db = CreateContext(ragged, MongoQueryProvider.NativeOnly, BlogModel);
         var rows = db.Entities.AsNoTracking()
@@ -591,9 +591,8 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
 
         Assert.Equal(
             [
-                ("NativeOnly direct", expected),
-                ("Native direct", expected),
-                ("Native captured filter", expected),
+                ("direct", expected),
+                ("captured filter", expected),
                 ("NativeOnly MQL", "$project=True $size=True $ifNull=True N=False _v=True empty=False")
             ],
             legs);
@@ -609,17 +608,8 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         var collection = SeedLengths(
             nameof(Bare_embedded_collection_Count_projection_returns_zero_for_a_missing_or_null_array));
 
-        var legs = new List<(string Leg, string Outcome)>();
         using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
-        legs.Add(("NativeOnly", LegOutcome(
-            () => db.Entities.AsNoTracking().Select(b => b.Posts.Count).ToList().OrderBy(n => n).ToList())));
-
-        Assert.Equal(
-            [
-                ("Native", "[0,0,0,1,2,3]"),
-                ("NativeOnly", "[0,0,0,1,2,3]")
-            ],
-            legs);
+        Assert.Equal([0, 0, 0, 1, 2, 3], db.Entities.AsNoTracking().Select(b => b.Posts.Count).ToList().Order());
     }
 
     [Fact]
@@ -1035,11 +1025,9 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
 
         Assert.Equal(
             [
-                ("NativeOnly wrapped", expected),
-                ("NativeOnly bare", expected),
-                ("Native wrapped", expected),
-                ("Native bare", expected),
-                ("Native bare captured filter", expected),
+                ("wrapped", expected),
+                ("bare", expected),
+                ("bare captured filter", expected),
                 ("NativeOnly wrapped alias", "N=True _v=False"),
                 ("NativeOnly bare alias", "N=False _v=True")
             ],
