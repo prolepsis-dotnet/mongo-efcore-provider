@@ -123,9 +123,9 @@ public class NativeGroupByParityTests(TemporaryDatabaseFixture database) : IClas
             .Union(r.GroupBy(x => x.StatusString).Select(g => new { g.Key, N = g.Count() })).ToList(),
         ["converted key concat then filter"] = r => r.GroupBy(x => x.StatusString).Select(g => new { g.Key, N = g.Count() })
             .Concat(r.GroupBy(x => x.StatusString).Select(g => new { g.Key, N = g.Count() })).Where(x => x.Key == Status.New).ToList(),
-        ["converted first concat constant"] = r => r.GroupBy(x => x.Country)
+        ["converted first concat last"] = r => r.GroupBy(x => x.Country)
             .Select(g => new { g.Key, F = g.OrderBy(o => o.Id).Select(o => o.StatusString).First() })
-            .Concat(r.GroupBy(x => x.Country).Select(g => new { g.Key, F = Status.Shipped })).ToList(),
+            .Concat(r.GroupBy(x => x.Country).Select(g => new { g.Key, F = g.OrderBy(o => o.Id).Select(o => o.StatusString).Last() })).ToList(),
         ["converted list concat"] = r => r.GroupBy(x => x.Country)
             .Select(g => new { g.Key, L = g.OrderBy(o => o.Id).Select(o => o.StatusString).ToList() })
             .Concat(r.GroupBy(x => x.Country)

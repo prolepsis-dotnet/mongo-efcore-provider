@@ -1242,6 +1242,7 @@ Shapers and projections:
     there is tested with `o.Lines.Skip(position - 1).Take(1).Any(l => l.Product != null)`, because the translator can't compare an owned object of an item with null.
   - A converted member of an array item is a leaf only in a `new object[] { .. }`, which is what `GetDatabaseValues` projects, and is read through its
     property. `Distinct` and set operations decline it (`MongoArrayItemExpression.IsReadThroughProperty`), because their output loses the property.
+    Those over an item of a group (`g.OrderBy(..).First().Code`) keep it (`NativeGroupByBinder.ValuePropertyOf`, `StoredField`), as do the other operators.
   - Anything else, such as an element without its position, is still refused (`UnstoredOwnedKeyRefusal`). The key of a type that is owned in several places
     has another name for each owner, so the refusal looks only at the mappings that have a property with the name that is read.
 - **A constant or captured value beside no property** (a branch of `?:` or `??`) is sent as its type is stored by default

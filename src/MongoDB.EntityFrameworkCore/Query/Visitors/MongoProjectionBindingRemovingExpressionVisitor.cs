@@ -1216,6 +1216,11 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                     // `(Level?)o.Customer.Level` is null without a customer, although the property is required.
                     _elementDocument is null
                     && (memberType.IsNullableType() || NativeGroupByBinder.MayLackKeyPart(_queryExpression.Select, element.Path))),
+            MongoArrayItemExpression { IsReadThroughProperty: true, Value.Property: { } property } item
+                => BsonBinding.CreateGetPropertyValueAtPath(
+                    _elementDocument ?? DocParameter, [..path, memberName], property,
+                    PropertyReadType(property, readsValueOfNullable ? memberType.MakeNullable() : memberType),
+                    nullReadsAsDefault: item.IsOrDefault && memberType.IsNullableType()),
             // `(int?)x.Level`: the converted value has the type of the number, but it can be null.
             _ => ReadDocumentConstructionMemberGeneric(
                 construction, path, memberName,
@@ -1431,6 +1436,13 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             return false;
         }
 
+        // `(decimal)(decimal)x.Rank` and `(decimal)(decimal?)x.Rank` are `(decimal)x.Rank`.
+        while (castLeaf.Operand is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } inner
+               && inner.Type.UnwrapNullableType() == type)
+        {
+            castLeaf = inner;
+        }
+
         if (castLeaf.Operand.Type.UnwrapNullableType() == type)
         {
             read = property.IsNullable
@@ -1510,9 +1522,10 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         foreach (var projection in _queryExpression.Select.Projection)
         {
             if (projection.Alias == alias
-                && projection.Expression is MongoArrayItemExpression { IsReadThroughProperty: true, Value.Property: { } property })
+                && projection.Expression is MongoArrayItemExpression { IsReadThroughProperty: true, Value.Property: { } property } item)
             {
-                read = BsonBinding.CreateGetScalarProjectionValueExpression(DocParameter, alias, property, type);
+                read = BsonBinding.CreateGetScalarProjectionValueExpression(
+                    DocParameter, alias, property, type, item.IsOrDefault && type.IsNullableType() || ReadsNullOfAnOperand(alias, type));
                 return true;
             }
         }

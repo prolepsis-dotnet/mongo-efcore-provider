@@ -164,7 +164,8 @@ internal sealed partial class MongoExpressionTranslator
         }
 
         return new MongoArrayItemExpression(
-            document.Array, document.Index, ForProperty(property, node.Type), JoinPath(document.MemberPath ?? "", string.Join(".", resolved.Segments)));
+            document.Array, document.Index, ForProperty(property, node.Type), JoinPath(document.MemberPath ?? "", string.Join(".", resolved.Segments)),
+            isOrDefault: document.IsOrDefault);
     }
 
     // The member chain read from an element access: its root-first names, and the access itself.
@@ -225,7 +226,7 @@ internal sealed partial class MongoExpressionTranslator
             defaultValue = serializedDefault;
         }
 
-        item = new MongoArrayItemExpression(array, index, value, memberPath, defaultValue);
+        item = new MongoArrayItemExpression(array, index, value, memberPath, defaultValue, orDefault);
         return true;
     }
 
