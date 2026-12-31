@@ -207,6 +207,8 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
 
     private static readonly Dictionary<string, Func<IQueryable<Order>, object?>> Translated = new()
     {
+        ["Concat, member"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Concat(q.Select(o => new PlaceRow(o.City, o.Year))).Select(r => r.Country).ToList(),
+        ["member after a tag"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Concat(q.Select(o => new PlaceRow(o.City, o.Year))).TagWith("x").Select(r => r.Country).ToList(),
         ["Concat"] = q => q.Select(o => new NameRow(o.Country)).Concat(q.Select(o => new NameRow(o.City))).ToList(),
         ["Union"] = q => q.Select(o => new NameRow(o.Country)).Union(q.Select(o => new NameRow(o.City))).ToList(),
         ["Intersect"] = q => q.Select(o => new NameRow(o.Country)).Intersect(q.Select(o => new NameRow(o.City))).ToList(),
@@ -367,7 +369,6 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
     {
         ["no such parameter, Where"] = q => q.Select(o => new Renamed(o.Country)).Distinct().Where(r => r.Name == "US").ToList(),
         ["no such parameter, Union"] = q => q.Select(o => new Renamed(o.Country)).Union(q.Select(o => new Renamed(o.City))).ToList(),
-        ["Concat, member"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Concat(q.Select(o => new PlaceRow(o.City, o.Year))).Select(r => r.Country).ToList(),
         ["computed member"] = q => q.Select(o => new PlaceClass(o.Country, o.Year)).Distinct().Where(r => r.Age > 9).ToList(),
         ["sorted by the row"] = q => q.Select(o => new Sortable(o.City)).Distinct().OrderBy(r => r).ToList(),
         ["sorted by the row and a member"] = q => q.Select(o => new Sortable(o.City)).Distinct().Where(r => r.Name != "NYC").OrderBy(r => r).ToList(),
@@ -375,7 +376,6 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
         ["greatest row after a Union"] = q => q.Select(o => new Sortable(o.City)).Union(q.Select(o => new Sortable(o.Country))).Max(),
         ["compared by reference"] = q => q.Select(o => new ByReference(o.City)).Distinct().Where(r => r.Name != "" && r == new ByReference("NYC")).ToList(),
         ["compared with a row"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Distinct().Where(r => r == new PlaceRow("UK", 2021)).ToList(),
-        ["member after a tag"] = q => q.Select(o => new PlaceRow(o.Country, o.Year)).Concat(q.Select(o => new PlaceRow(o.City, o.Year))).TagWith("x").Select(r => r.Country).ToList(),
         ["grouped by a row in another"] = q => q.Select(o => new ByReference(o.City)).Where(r => r.Name != "").Select(r => new { R = r }).GroupBy(x => x.R).Select(g => g.Count()).ToList(),
         ["grouped by another with a row"] = q => q.Select(o => new ByReference(o.City)).Where(r => r.Name != "").Select(r => new { R = r }).GroupBy(x => x).Select(g => g.Count()).ToList(),
         ["sorted by a row in another"] = q => q.Select(o => new Sortable(o.City)).Where(r => r.Name != "").Select(r => new { R = r }).OrderBy(x => x.R).ToList(),
@@ -438,15 +438,6 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
         Assert.Equal("KU", Assert.Single(db.Orders.Select(o => new Backwards(o.Country)).Distinct().Where(b => b.Name == "UK").ToList()).Name);
         // Without an operator that reads the rows, the constructor decides.
         Assert.Equal(["KU", "SU", "ocanoM"], db.Orders.Select(o => new Backwards(o.Country)).Distinct().Select(b => b.Name).ToList().Order(StringComparer.Ordinal));
-    }
-
-    [Fact]
-    public void A_member_after_a_set_operation_is_still_read_through_the_driver()
-    {
-        using var db = fixture.CreateContext(MongoQueryProvider.Native);
-        var query = Refused["Concat, member"];
-
-        Assert.Equal(Text(query(Fixture.Orders().AsQueryable())), Text(query(db.Orders.AsNoTracking())));
     }
 
     public class Context(DbContextOptions options) : DbContext(options)
