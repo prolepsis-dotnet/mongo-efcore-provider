@@ -170,12 +170,21 @@ public class SetOperationSmallIntegerTests(SetOperationSmallIntegerTests.Fixture
         Add("Max of a ??", q => q.Max(x => x.MaybeLevelAsLong ?? Level.High));
         Add("Where on a ??", q => q.Where(x => (x.MaybeLevelAsLong ?? Level.High) == Level.High).Select(x => x.Id).ToList());
         Add("Where on a quotient", q => q.Where(x => (int)x.LevelAsDouble / 2 == 1).Select(x => x.Id).ToList());
+        // A null in the list of a group is not 0.
+        Add("a cast to nullable in a group's list", q => GroupList(q, x => new { x.Id, W = (int?)x.MaybeLevelAsLong }));
+        Add("a cast to nullable long in a group's list", q => GroupList(q, x => new { x.Id, W = (long?)x.MaybeLevel }));
+        Add("a sum of a nullable in a group's list", q => GroupList(q, x => new { x.Id, W = (int?)x.MaybeLevelAsLong + 1 }));
+        Add("a ?: with a null in a group's list", q => GroupList(q, x => new { x.Id, W = x.Id > 1 ? (int?)x.MaybeLevelAsLong : null }));
         Add("Distinct of a ?:", q => q.Select(x => x.Id > 1 ? x.LevelAsLong : Level.High).Distinct().ToList());
         return queries;
 
         static IQueryable<KeyAndMax> GroupMax(IQueryable<Item> q)
             => q.Select(x => new KeyAndMax { K = x.Name, V = x.IntAsLong })
                 .Concat(q.GroupBy(x => x.Name).Select(g => new KeyAndMax { K = g.Key, V = g.Max(x => x.IntAsLong) }));
+
+        static List<string> GroupList<T>(IQueryable<Item> q, Expression<Func<Item, T>> selector)
+            => q.GroupBy(x => x.Name).Select(g => new { g.Key, L = g.AsQueryable().Select(selector).ToList() }).AsEnumerable()
+                .SelectMany(g => g.L.Select(v => g.Key + v)).ToList();
 
         void Add(string name, Func<IQueryable<Item>, object?> query)
             => queries.Add(name, query);
