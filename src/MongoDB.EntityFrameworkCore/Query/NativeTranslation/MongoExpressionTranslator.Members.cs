@@ -671,13 +671,18 @@ internal sealed partial class MongoExpressionTranslator
             ? MongoProjectedAliasScope.TypeOf(projection.Expression, viewType)
             : projection.Expression.Type;
         var scalarType = readType.UnwrapNullableType();
-        var isGroupedNumber = scope is { IsSetOperation: true, IsGrouped: true } && IsNumericType(viewType) && IsNumericType(scalarType);
+        var isCastNumber = scope.IsSetOperation
+                           && scope.HasValueInEveryRow(projection.Alias, viewType)
+                           && scope.Types(projection.Alias, viewType).All(type => MongoProjectedAliasScope.HoldsWholeNumber(type, viewType));
+        var isGroupedNumber = isCastNumber || scope is { IsSetOperation: true, IsGrouped: true } && IsNumericType(viewType) && IsNumericType(scalarType);
         if (scalarType != viewType.UnwrapNullableType() && !isGroupedNumber)
             return false;
 
         // No IProperty: a constant/parameter compared with the alias serializes by CLR type (BsonValue.Create),
         // which throws for e.g. Guid, so admit only types it maps to their default stored form.
-        if (!IsRawComparableAliasType(scalarType) && !isGroupedNumber)
+        // A small or an unsigned integer in its default form is a number there too.
+        if (!IsRawComparableAliasType(scalarType) && !isGroupedNumber
+            && !(StoredOrdering.ComputationTypeOf(scalarType) is not null && scope.HasDefaultStorage(projection.Alias)))
             return false;
 
         if (scope.IsSetOperation)
@@ -687,7 +692,7 @@ internal sealed partial class MongoExpressionTranslator
                 || !scope.HasValueInEveryRow(projection.Alias, viewType)
                 || !scope.HasDefaultStorage(projection.Alias)
                 || scope.Types(projection.Alias, viewType).Any(
-                    type => type.UnwrapNullableType() != scalarType && !(isGroupedNumber && IsNumericType(type))))
+                    type => type.UnwrapNullableType() != scalarType && !isCastNumber && !(isGroupedNumber && IsNumericType(type))))
             {
                 return false;
             }
@@ -716,7 +721,7 @@ internal sealed partial class MongoExpressionTranslator
 
     // Scalar CLR types BsonValue.Create maps to the form the default serializer stores. Enums are admitted because
     // a C# enum comparison arrives as a Convert to the underlying integer. Deliberately narrower than
-    // NativeGroupByBinder.IsPushableScalarElementType (no typed serializer to read back); byte/short/float unverified.
+    // NativeGroupByBinder.IsPushableScalarElementType (no typed serializer to read back); a small integer is admitted by TryResolveProjectedAlias.
     internal static bool IsRawComparableAliasType(Type type)
         => type == typeof(string) || type == typeof(bool) || type == typeof(int) || type == typeof(long)
            || type == typeof(double) || type == typeof(decimal) || type == typeof(DateTime)

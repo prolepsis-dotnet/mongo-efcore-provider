@@ -73,14 +73,14 @@ public class StoredSmallIntegerComputationTests(TemporaryDatabaseFixture databas
         [
             new()
             {
-                Id = 1, Other = 3, StoredInt = 3, Group = 0,
+                Id = 1, Level = Level.High, Other = 3, StoredInt = 3, Group = 0,
                 Short = short.MaxValue, Byte = byte.MaxValue, SByte = sbyte.MaxValue, UShort = ushort.MaxValue, UInt = uint.MaxValue / 2,
                 MaybeShort = null, MaybeByte = null, MaybeSByte = null, MaybeUShort = null, MaybeUInt = null,
                 Parts = [new() { Short = 3, Byte = 3, SByte = 3, UShort = 3, UInt = 3 }]
             },
             new()
             {
-                Id = 2, Other = 1, StoredInt = 1, Group = 1,
+                Id = 2, Level = Level.Medium, Other = 1, StoredInt = 1, Group = 1,
                 Short = -3, Byte = 3, SByte = -3, UShort = 3, UInt = 3,
                 MaybeShort = 0, MaybeByte = 0, MaybeSByte = 0, MaybeUShort = 0, MaybeUInt = 0,
                 Parts = [new() { Short = 8, Byte = 8, SByte = 8, UShort = 8, UInt = 8 }, new() { Short = 1, Byte = 1, SByte = 1, UShort = 1, UInt = 1 }]
@@ -94,7 +94,7 @@ public class StoredSmallIntegerComputationTests(TemporaryDatabaseFixture databas
             },
             new()
             {
-                Id = 4, Other = 5, StoredInt = 5, Group = 1,
+                Id = 4, Level = Level.High, Other = 5, StoredInt = 5, Group = 1,
                 Short = 9, Byte = 9, SByte = 9, UShort = 9, UInt = 9,
                 MaybeShort = 3, MaybeByte = 3, MaybeSByte = 3, MaybeUShort = 3, MaybeUInt = 3,
                 Parts = [new() { Short = 5, Byte = 5, SByte = 5, UShort = 5, UInt = 5 }]
@@ -273,6 +273,13 @@ public class StoredSmallIntegerComputationTests(TemporaryDatabaseFixture databas
         ["UInt_list_Sum"] = q => q.Where(r => r.Parts.Sum(p => (long)p.UInt) > 5).OrderBy(r => r.Id).Select(r => r.Id).ToList(),
         ["UInt_joined"] = q => q.Join(q, r => r.Id, o => o.Other, (r, o) => new { r, o }).Where(j => j.o.UInt / 2 == 1).Select(j => j.o.Id).OrderBy(i => i).ToList(),
         ["UInt_select"] = q => q.OrderBy(r => r.Id).Select(r => new { r.Id, V = r.UInt / 2 + 1 }).ToList(),
+        ["Enum_compare_computed"] = q => q.Where(r => (int)r.Level + 1 > 1).OrderBy(r => r.Id).Select(r => r.Id).ToList(),
+        ["Enum_divide"] = q => q.Where(r => (int)r.Level / 2 == 1).OrderBy(r => r.Id).Select(r => r.Id).ToList(),
+        ["Enum_sort_computed"] = q => q.OrderBy(r => (int)r.Level % 2).ThenBy(r => r.Id).Select(r => r.Id).ToList(),
+        ["Enum_Sum"] = q => q.Sum(r => (int)r.Level),
+        ["Enum_Average_half"] = q => q.Average(r => (int)r.Level / 2),
+        ["Enum_group_computed"] = q => q.GroupBy(r => (int)r.Level / 2).Select(g => new { g.Key, N = g.Count() }).OrderBy(g => g.Key).ToList(),
+        ["Enum_group_Sum"] = q => q.GroupBy(r => r.Group).Select(g => new { g.Key, V = g.Sum(r => (int)r.Level) }).OrderBy(g => g.Key).ToList(),
         ["Short_Select_Max"] = q => q.Select(r => r.Short).Max(),
         ["Short_Select_Max_nullable"] = q => q.Select(r => r.MaybeShort).Max(),
         ["Short_Distinct_Max"] = q => q.Select(r => r.Short).Distinct().Max(),
@@ -367,8 +374,6 @@ public class StoredSmallIntegerComputationTests(TemporaryDatabaseFixture databas
 
         Assert.Throws<NativeTranslationNotSupportedException>(() => rows.Where(r => r.ULong + 1 > 3).ToList());
         Assert.Throws<NativeTranslationNotSupportedException>(() => rows.Where(r => r.Float + 1 > 3).ToList());
-        Assert.Throws<NativeTranslationNotSupportedException>(() => rows.Where(r => (int)r.Level + 1 > 1).ToList());
-        Assert.Throws<NativeTranslationNotSupportedException>(() => rows.OrderBy(r => (int)r.Level % 2).ToList());
     }
 
     // The server's $max skips the null that the conversion of a missing number is, where .NET would throw. It is the same for an int.

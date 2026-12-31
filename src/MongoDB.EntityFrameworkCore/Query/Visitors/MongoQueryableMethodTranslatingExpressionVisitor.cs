@@ -1440,6 +1440,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
                      mongoQueryExpression, selector.Parameters[0], selector.Body, out bareValueLeaf))
              // Read back whole by alias; see NativeProjectionBinder.IsMisreadWholeValueLeaf.
              && !NativeProjectionBinder.IsMisreadWholeValueLeaf(bareValueLeaf!)
+             && !(mongoQueryExpression.AllowsComputedLeafBesideDocument && MongoExpressionTranslator.ConvertsStoredEnum(bareValueLeaf!))
              // A non-nullable Length/IndexOf over an unmatched (or null) inner string: throw on null, or decline
              // where an operator may absorb the null; the same single classification as the wrapped arm.
              && MongoAggregationExpressionRenderer.ClassifyNonNullableValueRead(
