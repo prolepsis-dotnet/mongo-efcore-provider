@@ -53,6 +53,12 @@ internal sealed class MongoDocumentConstructionExpression : MongoExpression
     /// </summary>
     public IReadOnlyCollection<string> ValuesOfNullable { get; }
 
+    /// <summary>What the member <paramref name="memberName"/> was translated from, if that is known. Only to be looked at: nothing is bound by the name.</summary>
+    public Expression? SourceOf(string memberName)
+        => OriginalExpression.TryGetProjectionMembers(out var sources, allowPositionalConstructorArguments: true)
+            ? sources.FirstOrDefault(m => m.MemberName == memberName).Value
+            : null;
+
     /// <summary>
     /// The non-nullable members that are read from the document of an optional reference, <c>new { o.Customer!.Rank }</c>. They are missing where the reference is, and nothing
     /// says so to an operator that reads one, as <see cref="MongoProjection.ThrowsWhenUnmatched"/> does for a value outside an object.

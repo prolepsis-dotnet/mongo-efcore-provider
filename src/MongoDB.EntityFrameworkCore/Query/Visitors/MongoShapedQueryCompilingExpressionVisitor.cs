@@ -1454,6 +1454,8 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         long l when targetType == typeof(int) => checked((int)l),
         double d when targetType == typeof(int) => checked((int)d),
         double d when targetType == typeof(long) => checked((long)d),
+        // `Select(o => o.Level ?? Level.Low).Max()`
+        int or long when targetType.IsEnum => Enum.ToObject(targetType, mapped),
         _ => Convert.ChangeType(mapped, targetType)
     };
 

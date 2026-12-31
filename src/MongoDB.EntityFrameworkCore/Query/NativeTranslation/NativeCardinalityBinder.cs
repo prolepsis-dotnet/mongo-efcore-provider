@@ -123,7 +123,14 @@ internal static class NativeCardinalityBinder
         while (sourceShaper is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } convert)
             sourceShaper = convert.Operand;
 
-        return sourceShaper is ProjectionBindingExpression ? projection : null;
+        // `Select(o => o.Score ?? 0)`: the server computes the whole value, which the shaper reads by its alias. Not one that can be null where C# throws: the operator would
+        // leave it out, or take it for less than every number. (The null of a function of a text, ThrowsOnNull, is left out as EF does.)
+        return sourceShaper is ProjectionBindingExpression
+               || sourceShaper is NativeComputedLeafExpression
+               && projection is { ThrowsWhenUnmatched: false, ReadsOptionalReference: false }
+               && !(projection.Source is { } source && NativeGroupByBinder.ReadsNullOfNullableAsValue(source, projection.Expression))
+            ? projection
+            : null;
     }
 
     /// <summary>
@@ -494,7 +501,10 @@ internal static class NativeCardinalityBinder
 
             // The server sorts every text after every number.
             if (op is MongoAggregateOperator.Min or MongoAggregateOperator.Max
-                && MongoExpressionTranslator.MixesCharForms(selector is null && bareSourceProjection is { } bare ? bare.Expression : operand))
+                && (selector is null && bareSourceProjection is { } bare ? bare.Expression : operand) is { } reduced
+                && (MongoExpressionTranslator.MixesCharForms(reduced)
+                    // Nor is the order of the texts that a TimeSpan is stored as that of the values.
+                    || StoredOrdering.IsTimeSpanText(reduced)))
                 return false;
 
             // Min/Max reduce the stored value, so an operand whose server ordering differs from the CLR one (a string-stored TimeSpan) declines (NativeAggregateReadBack).

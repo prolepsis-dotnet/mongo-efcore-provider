@@ -575,13 +575,16 @@ internal static class NativeSlotPopulator
     private static bool TryTranslateJoinedSortKey(
         NativeJoinScopeTranslator.JoinedBody joined, Expression body, [NotNullWhen(true)] out MongoExpression? key)
     {
-        if (joined.Translator.TryTranslateField(joined.Body, out var field))
+        if (joined.Translator.TryTranslateField(joined.Body, out var field) && StoredOrdering.SortKeyPreservesClrOrdering(field))
         {
             key = field;
+            return true;
         }
-        else if (!joined.TryTranslateValue(out key)
-                 || !MongoAggregationExpressionRenderer.CanRender(key)
-                 || !TryProbeBareValueRenders(key, UnwrapBoxingToObjectType(body)))
+
+        // Also a number that is stored as text, which is converted.
+        if (!joined.TryTranslateValue(out key)
+            || !MongoAggregationExpressionRenderer.CanRender(key)
+            || !TryProbeBareValueRenders(key, UnwrapBoxingToObjectType(body)))
         {
             return false;
         }

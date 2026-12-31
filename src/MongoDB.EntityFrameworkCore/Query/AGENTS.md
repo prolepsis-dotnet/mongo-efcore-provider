@@ -622,6 +622,12 @@ Scope, joins, grouping:
 - **Operators after a grouped `Select` resolve by its output alias** (`MongoProjectedAliasScope`), never key-part name or entity property, and are
   recorded in `PostGroupOps` after the flatten `$project`, also over a join.
 - **A grouping, or the rows of a projected set op, can be grouped once more** (`PriorStage`); a third level declines.
+  A `Distinct` of groups is such a second grouping, unless the rows have the whole key in them: they are distinct already, so it adds nothing
+  (`TryBindDistinctOfGroups`) and the rows can also be an operand of a set op, which a second grouping can't. It is declined if the reader casts a value
+  in a way that can make two of them one (`(float)g.Key`, `MongoProjection.CastByReader`).
+- **A column of a `Distinct` keeps what its alias doesn't say** (`MongoGroupingKeyPart`): that its null is one C# throws for (`ReadsNullStrictly`: a joined document that
+  isn't there, `o.Score.Value`), so that a `GroupBy` of the rows doesn't make a group of 0 from it, the property it is stored as (`StoredProperty`), and that the reader casts it (`CastByReader`).
+  An operator that would hide such a null (a comparison, `$max` over whole rows, `Math.Max`) is declined; one that passes it on is read strictly.
 - **A null has to stay distinguishable.** A value read as non-nullable that the server can make null is flagged `ThrowsOnNull` and read strictly, as
   LINQ throws; where a filter or sort would answer instead of throwing, or where only an outer value is read strictly, it declines. A pushed list
   keeps a missing value as null.
@@ -830,7 +836,7 @@ Rendering (null/missing/dialect semantics):
   groups, aggregates, set operations and bulk operations. In a final `Select` the client evaluates it, in the time zone of the computer.
   - A part of a date in the rows of a `GroupBy`, `Distinct` or set operation (`x.Last.Year`): the row doesn't tell the property, so ask what the value was made from
     (`IsStoredAsUtc`), also through an earlier grouping. Refused: a value made from the clock or a captured date, whose kind decides what it shows, and one of an
-    optional reference that can be missing (`MongoGroupingKeyPart.MayBeUnmatched`), whose null would be read as 0.
+    optional reference that can be missing (`MongoGroupingKeyPart.ReadsNullStrictly`), whose null would be read as 0.
   - In `(x.Sent ?? day).Hour` a captured `day` is sent as the time that it shows (`DateTimeOffsetBoundKind.ClockTime`). `.Date` gives a date again, which is compared with
     instants, so off UTC it throws for a `day` that isn't UTC, and it is refused for the clock.
 - **A projection that is the whole row is marked** (`MongoProjection.IsRow`, `Select(o => o.Date)`): its alias is no member. A `DateTime` has a `Date` of its own (#556). Set it

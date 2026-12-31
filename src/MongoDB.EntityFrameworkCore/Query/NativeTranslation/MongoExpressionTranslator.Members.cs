@@ -72,10 +72,10 @@ internal sealed partial class MongoExpressionTranslator
         // A bare-scalar Distinct's parameter (`Select(o => o.Country).Distinct().OrderBy(x => x.IndexOf(term))`)
         // resolves by identity to the sole field-backed key part; a computed sole key declines.
         if (SelfParam is not null && ReferenceEquals(node, SelfParam)
-            && DistinctAliasScope is { Accumulators.Count: 0, HasConstructedRows: false, Key: [{ FieldRef: MongoFieldExpression soleField } soleKeyPart] }
-            && IsBareScalarKeyParameter(soleField, node))
+            && DistinctAliasScope is { Accumulators.Count: 0, HasConstructedRows: false, Key: [{ StoredProperty: { } soleProperty } soleKeyPart] }
+            && IsBareScalarKeyParameter(soleKeyPart.FieldRef, node))
         {
-            property = soleField.Property;
+            property = soleProperty;
             fieldPath = soleKeyPart.Name!;
             isOuter = false;
             return true;
@@ -110,8 +110,8 @@ internal sealed partial class MongoExpressionTranslator
                      && mqlField.Arguments is [var mqlReceiver, ConstantExpression { Value: string mqlElementName }, _]:
                 return TryResolveMqlField(mqlField, mqlReceiver, mqlElementName, out property, out fieldPath, out isOuter);
 
-            case var made when DistinctAliasScope is { } rows && FindDistinctKeyPart(rows, made, root: null) is { FieldRef: MongoFieldExpression madeField } madePart:
-                property = madeField.Property;
+            case var made when DistinctAliasScope is { } rows && FindDistinctKeyPart(rows, made, root: null) is { StoredProperty: { } madeProperty } madePart:
+                property = madeProperty;
                 fieldPath = madePart.Name!;
                 return true;
 
@@ -150,10 +150,10 @@ internal sealed partial class MongoExpressionTranslator
         // decline, not fall through to a same-named entity property.
         if (!isOuter && DistinctAliasScope is { } distinctScope)
         {
-            if (FindDistinctKeyPart(distinctScope, param.Type, [memberName]) is not { FieldRef: MongoFieldExpression aliasField } part)
+            if (FindDistinctKeyPart(distinctScope, param.Type, [memberName]) is not { StoredProperty: { } aliasProperty } part)
                 return false;
 
-            property = aliasField.Property;
+            property = aliasProperty;
             fieldPath = part.Name!;
             return true;
         }
@@ -479,6 +479,10 @@ internal sealed partial class MongoExpressionTranslator
         {
             if (rows.Key.FirstOrDefault(p => p.MemberPath == path) is { } part)
             {
+                // The server has the value before the cast.
+                if (part.CastByReader && NativeGroupByBinder.IsMemberCastByReader(part.FieldRef, names.Skip(i)))
+                    return null;
+
                 foreach (var name in names.Skip(i))
                 {
                     if (part.FieldRef is not MongoDocumentConstructionExpression made
@@ -487,7 +491,13 @@ internal sealed partial class MongoExpressionTranslator
                         || made.MembersOfOptionalReference.Contains(name))
                         return null;
 
-                    part = new MongoGroupingKeyPart(part.Name + "." + name, value, part.ThrowsOnNull);
+                    part = new MongoGroupingKeyPart(
+                        part.Name + "." + name, value, part.ThrowsOnNull,
+                        ReadsNullStrictly: part.ReadsNullStrictly
+                                           || made.SourceOf(name) is { } source
+                                           && (NativeGroupByBinder.ReadsNullOfNullableAsValue(source, value)
+                                               || source.Type.IsValueType && !source.Type.IsNullableValueType() && value is not MongoFieldExpression
+                                               && MongoAggregationExpressionRenderer.IsNullForAbsentValue(value)));
                 }
 
                 return part;
@@ -512,6 +522,18 @@ internal sealed partial class MongoExpressionTranslator
 
         return names.Count > 0 && node is ParameterExpression parameter && (root is null || ReferenceEquals(parameter, root)) ? names : null;
     }
+
+    /// <summary>
+    /// Whether <paramref name="node"/> is a value of a row of a <c>Distinct</c> that is null where C# throws (<see cref="MongoGroupingKeyPart.ReadsNullStrictly"/>): a
+    /// member of the row, or the row itself.
+    /// </summary>
+    internal bool IsStrictlyReadRowValue(Expression node)
+        => DistinctAliasScope is { HasConstructedRows: false } rows
+           && node.Type.IsValueType
+           && !node.Type.IsNullableValueType()
+           && (node is ParameterExpression
+               ? rows is { Accumulators.Count: 0, Key: [{ ReadsNullStrictly: true }] }
+               : FindDistinctKeyPart(rows, node, root: null) is { ReadsNullStrictly: true });
 
     private static ParameterExpression RootOf(Expression node)
     {
@@ -551,7 +573,7 @@ internal sealed partial class MongoExpressionTranslator
         // is that key's alias. With accumulators in scope it would be ambiguous between key and aggregate, so it
         // declines; the type check keeps a one-member wrapper projection from binding to the scalar alias.
         if (SelfParam is not null && ReferenceEquals(node, SelfParam)
-            && DistinctAliasScope is { Accumulators.Count: 0, HasConstructedRows: false, Key: [{ FieldRef: not MongoFieldExpression } computedKeyPart] }
+            && DistinctAliasScope is { Accumulators.Count: 0, HasConstructedRows: false, Key: [{ StoredProperty: null } computedKeyPart] }
             && IsBareScalarKeyParameter(computedKeyPart.FieldRef, node))
         {
             // Carry ThrowsOnNull so a null-propagated non-nullable key (`e.Label.Length`) keeps its null guard and the
@@ -566,7 +588,7 @@ internal sealed partial class MongoExpressionTranslator
             return false;
 
         var isTopLevel = node is MemberExpression { Expression: ParameterExpression };
-        if (FindDistinctKeyPart(scope, node, root: null) is { FieldRef: not MongoFieldExpression } part
+        if (FindDistinctKeyPart(scope, node, root: null) is { StoredProperty: null } part
             && (isTopLevel || part.FieldRef is not MongoDocumentConstructionExpression))
         {
             fieldRef = new MongoElementRefExpression(
@@ -601,7 +623,7 @@ internal sealed partial class MongoExpressionTranslator
     private static bool IsStoredAsUtc(MongoGrouping rows, Expression node)
     {
         var part = node is ParameterExpression ? rows.Key is [var row] ? row : null : FindDistinctKeyPart(rows, node, root: null);
-        return part is { MayBeUnmatched: false, FieldRef: var source and not MongoElementRefExpression { ValueProperty: null } }
+        return part is { ReadsNullStrictly: false, CastByReader: false, FieldRef: var source and not MongoElementRefExpression { ValueProperty: null } }
                && !NativeDateTimeKindReadBack.HoldsClockOrCapturedDate(source)
                && AllFieldsDefaultSerialized(source)
                && !NativeDateTimeKindReadBack.ReferencesKindSensitiveProperty(source)
@@ -619,6 +641,16 @@ internal sealed partial class MongoExpressionTranslator
             return false;
 
         if (projection.Expression is MongoDocumentConstructionExpression)
+            return false;
+
+        // `(float)g.Key` in an operand of a set operation, also in an object there: the element holds the value before the cast.
+        if (scope.IsSetOperation
+            && scope.Operands.Any(
+                operand => operand.Projection.Any(
+                    p => p.CastByReader
+                         && (p.Alias == projection.Alias
+                             || projection.Alias.StartsWith(p.Alias + ".", StringComparison.Ordinal)
+                             && NativeGroupByBinder.IsMemberCastByReader(p.Expression, projection.Alias[(p.Alias.Length + 1)..].Split('.'))))))
             return false;
 
         // A strict grouped accumulator (NativeGroupByBinder, #73): a comparison would silently drop the null group that reading this output must
@@ -683,7 +715,7 @@ internal sealed partial class MongoExpressionTranslator
     // Scalar CLR types BsonValue.Create maps to the form the default serializer stores. Enums are admitted because
     // a C# enum comparison arrives as a Convert to the underlying integer. Deliberately narrower than
     // NativeGroupByBinder.IsPushableScalarElementType (no typed serializer to read back); byte/short/float unverified.
-    private static bool IsRawComparableAliasType(Type type)
+    internal static bool IsRawComparableAliasType(Type type)
         => type == typeof(string) || type == typeof(bool) || type == typeof(int) || type == typeof(long)
            || type == typeof(double) || type == typeof(decimal) || type == typeof(DateTime)
            || type == typeof(MongoDB.Bson.ObjectId) || type.IsEnum;

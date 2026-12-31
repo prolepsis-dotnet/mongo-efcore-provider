@@ -408,6 +408,56 @@ internal static partial class NativeGroupByBinder
         return false;
     }
 
+    // Whether a member of the result, or of an object in it, has a source and a value that satisfy the predicate.
+    private static bool AnyMember(Expression source, MongoExpression value, Func<Expression, MongoExpression, bool> predicate)
+        => value is MongoDocumentConstructionExpression made
+            ? source.TryGetProjectionMembers(out var members, allowPositionalConstructorArguments: true)
+              && members.Any(m => made.Members.FirstOrDefault(v => v.MemberName == m.MemberName).Value is { } member && AnyMember(m.Value, member, predicate))
+            : predicate(source, value);
+
+    // What the server can't truncate is a plain reference still.
+    private static bool IsCastByReader(Expression source, MongoExpression value)
+        => IsRoundedByReader(source) || value is MongoElementRefExpression && IsTruncated(source);
+
+    /// <summary>
+    /// Whether the reader casts the member <paramref name="names"/> of <paramref name="value"/>, an object with a value that it does (<see cref="MongoProjection.CastByReader"/>).
+    /// </summary>
+    internal static bool IsMemberCastByReader(MongoExpression value, IEnumerable<string> names)
+    {
+        Expression? source = null;
+        foreach (var name in names)
+        {
+            if (value is not MongoDocumentConstructionExpression made
+                || made.SourceOf(name) is not { } memberSource
+                || made.Members.FirstOrDefault(m => m.MemberName == name).Value is not { } member)
+                return true;
+
+            source = memberSource;
+            value = member;
+        }
+
+        return source is null
+               || value is MongoDocumentConstructionExpression
+               || IsRoundedByReader(source)
+               || value is MongoElementRefExpression or MongoFieldExpression && IsTruncated(source);
+    }
+
+    // `(float)g.Key`: the server has no such type, so the reader casts, and two values can become one. So it does a decimal to a double. Not said of whole numbers, which are exact up to 2^24.
+    private static bool IsRoundedByReader(Expression value)
+    {
+        while (value is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Operand: var operand })
+        {
+            var from = operand.Type.UnwrapNullableType();
+            if (value.Type.UnwrapNullableType() is var to
+                && (to == typeof(float) && (from == typeof(double) || from == typeof(decimal)) || to == typeof(double) && from == typeof(decimal)))
+                return true;
+
+            value = operand;
+        }
+
+        return false;
+    }
+
     // Also an enum.
     private static bool IsWholeNumber(Type type)
         => Type.GetTypeCode(type.UnwrapNullableType()) is >= TypeCode.SByte and <= TypeCode.UInt64;
@@ -453,7 +503,10 @@ internal static partial class NativeGroupByBinder
         protected override Expression VisitMember(MemberExpression node)
         {
             if (!IsNonNullableValueType(node.Type) || !TryResolveKeyAccess(node, scope, out _, out var source))
+            {
+                _found |= !node.ReferencesParameter(scope.GroupingParameter) && scope.Translator.IsStrictlyReadRowValue(node);
                 return base.VisitMember(node);
+            }
 
             Visit(GroupNullableValueRewriter.Rewrite(source));
             return node;
@@ -463,9 +516,13 @@ internal static partial class NativeGroupByBinder
         {
             // `g.Max(o => ..)` and `g.Select(o => ..).Max()`. A sum of nothing is 0.
             if (IsNonNullableValueType(node.Type)
+                && (node.Method.DeclaringType == typeof(Queryable) || node.Method.DeclaringType == typeof(Enumerable))
                 && node.Method.Name is nameof(Queryable.Min) or nameof(Queryable.Max) or nameof(Queryable.Average))
             {
-                var argument = node.Arguments is [MethodCallExpression { Method.Name: nameof(Queryable.Select), Arguments: [_, var projection] }] ? projection
+                var values = node.Arguments is [MethodCallExpression { Method.Name: nameof(Queryable.Distinct), Arguments: [var repeated] }]
+                    ? repeated
+                    : node.Arguments[0];
+                var argument = node.Arguments.Count == 1 && values is MethodCallExpression { Method.Name: nameof(Queryable.Select), Arguments: [_, var projection] } ? projection
                     : node.Arguments is [_, var reduced] ? reduced
                     : null;
                 if (argument?.UnwrapLambdaFromQuote() is { } selector)
@@ -473,6 +530,13 @@ internal static partial class NativeGroupByBinder
             }
 
             return base.VisitMethodCall(node);
+        }
+
+        // The row of a Distinct over single values.
+        protected override Expression VisitParameter(ParameterExpression node)
+        {
+            _found |= !ReferenceEquals(node, scope.GroupingParameter) && scope.Translator.IsStrictlyReadRowValue(node);
+            return node;
         }
 
         protected override Expression VisitUnary(UnaryExpression node)
@@ -1018,7 +1082,7 @@ internal static partial class NativeGroupByBinder
 
     private static bool TryTranslateElementValue(
         Expression body, GroupBindingScope scope,
-        [NotNullWhen(true)] out MongoExpression? value, [NotNullWhen(true)] out MongoArrayElementInfo? element)
+        [NotNullWhen(true)] out MongoExpression? value, [NotNullWhen(true)] out MongoArrayElementInfo? element, bool isMember = false)
     {
         value = null;
         element = null;
@@ -1028,7 +1092,7 @@ internal static partial class NativeGroupByBinder
             var memberValues = new List<(string, MongoExpression)>();
             foreach (var (name, member) in members)
             {
-                if (!TryTranslateElementValue(member, scope, out var memberValue, out _))
+                if (!TryTranslateElementValue(member, scope, out var memberValue, out _, isMember: true))
                     return false;
 
                 memberValues.Add((name, memberValue));
@@ -1072,8 +1136,11 @@ internal static partial class NativeGroupByBinder
 
         // As for a pushed list (TryBindPushAccumulator): a value that is null where C# has none.
         var isNonNullable = IsNonNullableValueType(body.Type);
+        // The null of a nullable property in an object reaches the reader, which throws for it, also through arithmetic: `new { V = x.Score.Value + 1 }`. A single value can be
+        // counted without being read.
+        var hidesNull = isMember && IsArithmeticOverFields(value) ? scope.Translator.ReadsRowValueUnguarded(body) : scope.Translator.ReadsRowValueStrictly(body);
         if ((isNonNullable || ConditionFinder.Contains(body)) && scope.Translator.MayReadAnUnmatchedJoinSide(body)
-            || isNonNullable && scope.Translator.ReadsThroughOptionalObject(body)
+            || isNonNullable && (scope.Translator.ReadsThroughOptionalObject(body) || hidesNull)
             || MongoAggregationExpressionRenderer.ReadsNullAsDefault(body.Type, value)
             || scope.Translator.MayMiscomputeAnUnmatchedJoinSide(body, value))
             return false;
@@ -1083,6 +1150,10 @@ internal static partial class NativeGroupByBinder
 
         return true;
     }
+
+    private static bool IsArithmeticOverFields(MongoExpression value)
+        => value is MongoFieldExpression or MongoConstantExpression or MongoParameterExpression
+           || value is MongoBinaryExpression { IsArithmetic: true } arithmetic && IsArithmeticOverFields(arithmetic.Left) && IsArithmeticOverFields(arithmetic.Right);
 
     // $push skips a missing value, which C# has as null.
     private static MongoExpression ReadNullSafe(MongoExpression value)

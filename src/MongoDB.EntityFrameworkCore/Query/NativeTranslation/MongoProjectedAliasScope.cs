@@ -54,6 +54,13 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
     }
 
     /// <summary>
+    /// Whether the reader casts a value of the rows of <paramref name="select"/>, in any operand of a set operation, in a way that can make two of them one
+    /// (<see cref="MongoProjection.CastByReader"/>). The server can't compare the rows then.
+    /// </summary>
+    public static bool HoldsValueCastByReader(MongoSelectDefinition select)
+        => For(parameter: null, select).Operands.Any(operand => operand.Projection.Any(p => p.CastByReader));
+
+    /// <summary>
     /// Whether a <c>GroupBy</c> reads the rows. Numbers of any type can then be a key or be aggregated, also where an operand stores a narrower one
     /// (<c>(long)x.Value</c>): the server groups equal numbers together.
     /// </summary>

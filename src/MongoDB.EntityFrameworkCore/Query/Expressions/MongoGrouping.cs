@@ -57,15 +57,27 @@ internal sealed class MongoGrouping(
 /// flatten restores MISSING from it.
 /// </param>
 /// <param name="RowPath">Of a <c>Distinct</c>: <see cref="MongoProjection.RowPath"/> of the projection that the part comes from.</param>
+/// <param name="ReadsNullStrictly">
+/// Of a <c>Distinct</c>: the value has a non-nullable type, but is null where C# throws, because the document that it is in isn't there (<c>o.Customer.Rank</c>) or it is
+/// the value of a nullable one (<c>o.Score.Value</c>). A <c>GroupBy</c> of the rows must not take the null for a value.
+/// </param>
+/// <param name="ConvertedProperty">
+/// Of a <c>Distinct</c>: the property that the value has to be read through, where <paramref name="FieldRef"/> is not the property's field itself.
+/// </param>
+/// <param name="CastByReader">Of a <c>Distinct</c> of groups: <see cref="MongoProjection.CastByReader"/> of the projection that the part comes from.</param>
 /// <param name="IsRow">Of a <c>Distinct</c>: <see cref="MongoProjection.IsRow"/> of the projection that the part comes from.</param>
-/// <param name="MayBeUnmatched">Of a <c>Distinct</c>: <see cref="MongoProjection.ThrowsWhenUnmatched"/> of the projection that the part comes from.</param>
 internal sealed record MongoGroupingKeyPart(
-    string? Name, MongoExpression FieldRef, bool ThrowsOnNull = false, bool MarksMissing = false, string? RowPath = null, bool IsRow = false,
-    bool MayBeUnmatched = false)
+    string? Name, MongoExpression FieldRef, bool ThrowsOnNull = false, bool MarksMissing = false, string? RowPath = null,
+    bool ReadsNullStrictly = false, Microsoft.EntityFrameworkCore.Metadata.IProperty? ConvertedProperty = null, bool CastByReader = false,
+    bool IsRow = false)
 {
+    /// <summary>The property that the value is stored as, if it is the value of one.</summary>
+    public Microsoft.EntityFrameworkCore.Metadata.IProperty? StoredProperty
+        => (FieldRef as MongoFieldExpression)?.Property ?? ConvertedProperty;
+
     /// <summary>Whether the rows of a <c>Distinct</c> are this value alone, <c>Select(o => o.Rank).Distinct()</c>, and there is one in each.</summary>
     public bool IsValueOfRow
-        => IsRow && !MayBeUnmatched && (FieldRef.Type.IsValueType || FieldRef.Type == typeof(string));
+        => IsRow && !ReadsNullStrictly && !CastByReader && (FieldRef.Type.IsValueType || FieldRef.Type == typeof(string));
 
     /// <summary>The path in the row of a <c>Distinct</c> of the member that the part is for.</summary>
     public string? MemberPath

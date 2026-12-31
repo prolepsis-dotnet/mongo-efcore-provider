@@ -98,7 +98,10 @@ public class NativeGroupedDatePartTests(TemporaryDatabaseFixture database) : ICl
         ["value, Distinct, Take, Sum"] = q => new object?[] { q.Select(d => d.Id).Distinct().OrderBy(x => x).Take(3).Sum(x => x * 2) },
         ["value, Distinct, Take, Max"] = q => new object?[] { q.Select(d => d.Name).Distinct().OrderBy(x => x).Take(2).Max(x => x.Length) },
         ["computed value, Distinct, GroupBy"] = q => q.Select(d => d.Id + 1).Distinct().GroupBy(x => x % 2).Select(g => new { g.Key, N = g.Count() }),
-        ["converted value, Distinct, GroupBy itself"] = q => q.Select(d => d.Shifted).Distinct().GroupBy(x => x).Select(g => new { g.Key, N = g.Count() })
+        ["converted value, Distinct, GroupBy itself"] = q => q.Select(d => d.Shifted).Distinct().GroupBy(x => x).Select(g => new { g.Key, N = g.Count() }),
+        ["value of a reference, Distinct, GroupBy"] = q => q.Where(d => d.Boss != null).Select(d => d.Boss!.Number).Distinct().GroupBy(x => x % 2).Select(g => new { g.Key, N = g.Count() }),
+        // The entity isn't there. The row of the Distinct isn't the document that the query began with.
+        ["entity, Distinct, GroupBy null"] = q => q.Where(d => d.Boss != null).Select(d => d.Boss!.Boss).Distinct().GroupBy(x => x == null).Select(g => new { g.Key, N = g.Count() })
     };
 
     // The server would take the part from the stored time, which isn't the local one, or can't take it from a text.
@@ -139,9 +142,6 @@ public class NativeGroupedDatePartTests(TemporaryDatabaseFixture database) : ICl
         // The rows without a boss have no value, which would be read as 0.
         ["Distinct of a missing date, GroupBy"] = q => q.Select(d => new { D = d.Boss!.Date }).Distinct().GroupBy(x => x.D.Year).Select(g => new { g.Key, N = g.Count() }),
         ["Distinct of a missing date alone, GroupBy"] = q => q.Select(d => d.Boss!.Date).Distinct().GroupBy(x => x.Year).Select(g => new { g.Key, N = g.Count() }),
-        ["Distinct of a missing number, GroupBy"] = q => q.Select(d => new { R = d.Boss!.Number }).Distinct().GroupBy(x => x.R % 2).Select(g => new { g.Key, N = g.Count() }),
-        ["Distinct of a missing number alone, GroupBy"] = q => q.Select(d => d.Boss!.Number).Distinct().GroupBy(x => x % 2).Select(g => new { g.Key, N = g.Count() }),
-        ["Distinct of an entity, GroupBy null"] = q => q.Select(d => d.Boss!.Boss).Distinct().GroupBy(x => x == null).Select(g => new { g.Key, N = g.Count() }),
         ["max of a text"] = q => q.GroupBy(d => d.Name).Select(g => new { g.Key, Last = g.Max(d => d.Text) }).Where(x => x.Last.Year == 2020),
         ["text key"] = q => q.GroupBy(d => d.Text).Select(g => new { g.Key, N = g.Count() }).Where(x => x.Key.Year == 2020)
     };
@@ -175,6 +175,18 @@ public class NativeGroupedDatePartTests(TemporaryDatabaseFixture database) : ICl
         Assert.ThrowsAny<Exception>(
             () => db.Rows.AsNoTracking().Select(d => new { d.Id, L = d.Number == 1 ? d.Date : (DateTime?)null }).Distinct()
                 .GroupBy(x => x.L!.Value.Year).Select(g => new { g.Key, N = g.Count() }).ToList());
+    }
+
+    [Fact]
+    public void A_missing_number_in_the_rows_of_a_Distinct_is_not_read_as_0()
+    {
+        using var db = CreateContext();
+        var rows = db.Rows.AsNoTracking();
+
+        Assert.Throws<InvalidOperationException>(
+            () => rows.Select(d => new { R = d.Boss!.Number }).Distinct().GroupBy(x => x.R % 2).Select(g => new { g.Key, N = g.Count() }).ToList());
+        Assert.Throws<InvalidOperationException>(
+            () => rows.Select(d => d.Boss!.Number).Distinct().GroupBy(x => x % 2).Select(g => new { g.Key, N = g.Count() }).ToList());
     }
 
     private Db CreateContext()

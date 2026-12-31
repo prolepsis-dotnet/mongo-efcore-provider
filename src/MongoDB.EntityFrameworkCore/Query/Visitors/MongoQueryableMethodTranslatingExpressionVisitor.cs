@@ -2111,6 +2111,9 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         // The rows a set operation over projected operands combines are whole projected documents: deduplicated as its own Union would.
         if (select is { IsProjectedSetOpOutput: true, HasStringSequenceProjectionLeaf: false })
         {
+            if (MongoProjectedAliasScope.HoldsValueCastByReader(select))
+                return false;
+
             select.AppendDistinct();
             return true;
         }
@@ -2351,6 +2354,10 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
 
         var mongoQueryExpression = (MongoQueryExpression)source.QueryExpression;
 
+        // `Select(o => new { o.Rank, o.Score }).Distinct().GroupBy(x => x)`: the row is grouped by its members.
+        if (mongoQueryExpression.Select.IsProjectedDistinctOutput && ReferenceEquals(keySelector.Body, keySelector.Parameters[0]))
+            keySelector = Expression.Lambda(WriteOutMembers(keySelector.Body), keySelector.Parameters);
+
         mongoQueryExpression.Select.GroupsBareConstructedDateGroupRows
             |= mongoQueryExpression.Select.IsConstructedDateGroupMisreadBy(source.ShaperExpression);
 
@@ -2432,6 +2439,16 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         var keyShaper = ReplacingExpressionVisitor.Replace(keySelector.Parameters[0], source.ShaperExpression, keySelector.Body);
         var groupByShaper = new GroupByShaperExpression(keyShaper, source);
         return source.UpdateShaperExpression(groupByShaper);
+    }
+
+    // `new { x.Rank, x.Score }` for a row `x` of an anonymous type, also for the objects in it.
+    private static Expression WriteOutMembers(Expression row)
+    {
+        if (!MongoElementSelectorRewriter.IsAnonymousType(row.Type) || row.Type.GetConstructors() is not [var constructor])
+            return row;
+
+        var members = constructor.GetParameters().Select(p => row.Type.GetProperty(p.Name!)!).ToList();
+        return Expression.New(constructor, members.Select(m => WriteOutMembers(Expression.Property(row, m))), members);
     }
 
     protected override ShapedQueryExpression? TranslateLastOrDefault(ShapedQueryExpression source, LambdaExpression? predicate,
