@@ -2496,7 +2496,7 @@ internal static class NativeProjectionBinder
 
         // The native pipeline reads a missing array as an empty one. The driver's fails.
         bool IsSafeSubtree(MongoExpression expression)
-            => IsArrayFreeComputedSubtree(expression, allowSizes: runsNatively);
+            => IsArrayFreeComputedSubtree(expression, allowSizes: runsNatively, isFinalSelect: runsNatively);
 
         switch (leaf)
         {
@@ -2535,7 +2535,8 @@ internal static class NativeProjectionBinder
                 break;
 
             case MongoClockOffsetExpression:
-            case MongoDateAddExpression when MongoClockExpression.IsOnlySourceOf(leaf):
+            // `x.When.AddDays(1)`, if an operator reads it (IsMovedDateOfServer).
+            case MongoDateAddExpression when IsSafeSubtree(leaf):
                 break;
 
             case MongoMathExpression when IsSafeSubtree(leaf):
@@ -2653,9 +2654,10 @@ internal static class NativeProjectionBinder
     /// <summary>
     /// Whether every node renders without touching an array. An allow-list, so unknown node kinds and the size kinds fail closed. Needed because a top-node gate isn't enough: <c>b.Posts.Count * 2</c> has an
     /// arithmetic top node, but its un-stripped driver fallback renders a bare <c>$size</c> that aborts on a missing/null array, and <see cref="NullCoalesceSyntheticBareCountBody"/> only rewrites a body that is the count.
-    /// <paramref name="allowSizes"/> is for a query that runs natively, whose <c>$size</c> doesn't abort.
+    /// <paramref name="allowSizes"/> is for a query that runs natively, whose <c>$size</c> doesn't abort. If <paramref name="isFinalSelect"/>, no operator reads
+    /// the value, so the client can compute it.
     /// </summary>
-    internal static bool IsArrayFreeComputedSubtree(MongoExpression expression, bool allowSizes = false)
+    internal static bool IsArrayFreeComputedSubtree(MongoExpression expression, bool allowSizes = false, bool isFinalSelect = false)
         => expression switch
         {
             MongoBinaryExpression or MongoUnaryExpression or MongoConvertExpression or MongoConditionalExpression or MongoCoalesceExpression
@@ -2664,8 +2666,12 @@ internal static class NativeProjectionBinder
                 or MongoStringCompareExpression
                 or MongoStringFirstOrLastExpression or MongoStringLengthExpression or MongoStringIndexOfExpression or MongoRegexExpression
                 or MongoInExpression { Values: MongoConstantExpression }
-                => expression.Children.All(child => IsArrayFreeComputedSubtree(child, allowSizes)),
-            MongoDateAddExpression => MongoClockExpression.IsOnlySourceOf(expression),
+                => expression.Children.All(child => IsArrayFreeComputedSubtree(child, allowSizes, isFinalSelect)),
+            MongoDateAddExpression moved
+                => MongoClockExpression.IsOnlySourceOf(moved)
+                   || !isFinalSelect
+                   && IsMovedDateOfServer(moved)
+                   && moved.Children.All(child => IsArrayFreeComputedSubtree(child, allowSizes)),
             // A regex Field can be a Distinct alias ref; an element ref is a plain path read (never $size), so it can't abort a fallback on a missing array.
             MongoElementRefExpression => true,
             MongoFieldExpression or MongoConstantExpression or MongoParameterExpression or MongoClockExpression => true,
@@ -2678,6 +2684,18 @@ internal static class NativeProjectionBinder
             MongoSizeExpression or MongoFilteredSizeExpression => allowSizes && MongoAggregationExpressionRenderer.CanRender(expression),
             _ => false
         };
+
+    /// <summary>
+    /// Whether the server can compute a moved date (<c>x.When.AddDays(1)</c>) that an operator reads, such as a <c>Distinct</c>, and it is read back as .NET has it. Not one that
+    /// starts from a captured date, which is sent as an instant: its kind is only known when the query runs. Nor from a <c>Local</c> property, or a <c>DateTimeOffset</c>.
+    /// </summary>
+    /// <remarks>
+    /// In a final <c>Select</c> the client computes it, and none of this is a limit. <c>$dateAdd</c> also fails for an amount that isn't a whole number.
+    /// </remarks>
+    private static bool IsMovedDateOfServer(MongoDateAddExpression moved)
+        => moved.Type.UnwrapNullableType() == typeof(DateTime)
+           && !NativeDateTimeKindReadBack.HoldsClockOrCapturedDate(moved.StartDate)
+           && !NativeDateTimeKindReadBack.ReferencesKindSensitiveProperty(moved.StartDate);
 
     /// <summary>
     /// Whether <paramref name="expression"/> is, or is computed from, a value read from a stored array. The read side binds such a leaf whole
