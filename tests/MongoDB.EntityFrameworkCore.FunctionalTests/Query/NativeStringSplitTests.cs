@@ -362,6 +362,38 @@ public class NativeStringSplitTests(TemporaryDatabaseFixture database) : IClassF
         Assert.Throws<ArgumentOutOfRangeException>(() => db.Entities.Select(r => new { r.Id, P = r.Text.Split(' ', StringSplitOptions.None)[1] }).ToList());
     }
 
+    // The client splits as .NET does, so any array will do, and a part that isn't there throws.
+    [Fact]
+    public void A_final_Select_over_joined_rows_is_evaluated_as_in_NET()
+    {
+        var collection = Seed();
+        char[] spaces = [' '];
+        char[] two = [' ', '.'];
+        char[]? none = null;
+        using var db = Create(collection);
+
+        AssertSame(collection, q => q.Join(q, r => r.Id, o => o.Id, (r, o) => new { r.Id, P = o.Text.Split(two).Length > 1 ? "many" : "one" })
+            .AsEnumerable().OrderBy(p => p.Id).ToList());
+        AssertSame(collection, q => q.Join(q, r => r.Id, o => o.Id, (r, o) => new { r.Id, P = o.Text.Split(none).Length > 1 ? "many" : "one" })
+            .AsEnumerable().OrderBy(p => p.Id).ToList());
+        AssertSame(collection, q => q.Join(q, r => r.Id, o => o.Id, (r, o) => new { r.Id, P = r.Text.Split(two).Contains("x") ? o.Text : "none" })
+            .AsEnumerable().OrderBy(p => p.Id).ToList());
+        AssertSame(collection, q => q.Join(q, r => r.Id, o => o.Id, (r, o) => new { r.Id, P = r.Position == 0 ? r.Text.Split(two).First() : o.Word })
+            .AsEnumerable().OrderBy(p => p.Id).ToList());
+        AssertSame(collection, q => q.SelectMany(r => r.Parts, (r, p) => new { r.Id, P = p.Text.Split(two).Length + r.Position })
+            .AsEnumerable().OrderBy(p => p.Id).ThenBy(p => p.P).ToList());
+        AssertSame(collection, q => q.SelectMany(r => r.Parts, (r, p) => new { r.Id, P = r.Text.Split(two)[0] + r.Word })
+            .AsEnumerable().OrderBy(p => p.Id).ToList());
+
+        Assert.ThrowsAny<ArgumentException>(
+            () => db.Entities.Join(db.Entities, r => r.Id, o => o.Id, (r, o) => new { r.Id, P = o.Text.Split(spaces)[1] == "x" ? "a" : "b" }).ToList());
+        Assert.ThrowsAny<ArgumentException>(
+            () => db.Entities.Join(db.Entities, r => r.Id, o => o.Id, (r, o) => new { r.Id, P = o.Text.Split(' ', StringSplitOptions.None)[1] == "x" ? "a" : "b" })
+                .ToList());
+        Assert.Throws<NullReferenceException>(
+            () => db.Entities.Join(db.Entities, r => r.Id, o => o.Id, (r, o) => new { r.Id, P = o.Maybe!.Split(spaces).Length > 1 ? 1 : 0 }).ToList());
+    }
+
     [Fact]
     public void What_the_server_would_split_in_another_way_is_refused()
     {

@@ -831,7 +831,9 @@ Rendering (null/missing/dialect semantics):
   - Only one constant or captured separator, also as an array of one (`Split(new[] { ' ' })`). A captured one that is null or empty fails when
     the query runs, because .NET doesn't split then, and so does a captured array that doesn't hold exactly one separator (`SeparatorText`).
   - The number of parts of a null text is null, like its `Length`, or `Length < 3` would match it (`MongoArrayAggregateExpression.CountedText`).
-  - A final `Select` is left to the client, which throws as .NET does (`BelongsOnClientInSelect` with the query). The results of a `GroupBy` are the server's.
+  - A final `Select` is left to the client, which throws as .NET does (`BelongsOnClientInSelect` with the query, `SplitsInFinalSelect` for a part of a joined row's value). The
+    results of a `GroupBy` are the server's.
+  - `Any` and `All` over the parts of a null text answer as over an empty array, as for a stored array: `!x.Text.Split(..).Any()` matches a null text.
   - The array itself isn't projected for an operator that reads the rows: .NET compares two arrays by reference.
 - **`$toLower`/`$toUpper` are never emitted natively** (ASCII-only): `Where` becomes an anchored case-insensitive regex;
   `Select` projects the raw string and re-applies the mapping client-side. After such a leaf

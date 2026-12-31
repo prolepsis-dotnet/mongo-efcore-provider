@@ -1234,6 +1234,31 @@ internal sealed partial class MongoExpressionTranslator
         return finder.Found;
     }
 
+    /// <summary>Whether <paramref name="expression"/> splits a text in a <c>Select</c> of <paramref name="query"/> whose rows no operator reads.</summary>
+    internal static bool SplitsInFinalSelect(MongoQueryExpression query, Expression expression)
+    {
+        if (!query.AllowsComputedLeafBesideDocument)
+            return false;
+
+        var finder = new SplitFinder();
+        finder.Visit(expression);
+        return finder.Found;
+    }
+
+    private sealed class SplitFinder : System.Linq.Expressions.ExpressionVisitor
+    {
+        public bool Found { get; private set; }
+
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+        {
+            Found |= IsSplit(node);
+            return base.VisitMethodCall(node);
+        }
+
+        protected override Expression VisitExtension(Expression node)
+            => node;
+    }
+
     private sealed class ClientInSelectFinder(bool orConcatenatesOtherText, bool orSplits = false) : System.Linq.Expressions.ExpressionVisitor
     {
         public bool Found { get; private set; }
