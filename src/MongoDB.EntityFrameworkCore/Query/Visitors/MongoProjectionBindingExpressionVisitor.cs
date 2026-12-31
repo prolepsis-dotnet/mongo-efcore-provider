@@ -792,6 +792,12 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                 return node;
             }
 
+            // `x.O == null`, which only the evaluator of the native client path answers.
+            if (acceptsConsumedToString && NullPropagatingEvaluator.TryGetNullCheckedKey(node, out _))
+            {
+                return node;
+            }
+
             switch (node)
             {
                 case NewExpression construction when acceptsConsumedToString && IsConstructedTime(construction):
