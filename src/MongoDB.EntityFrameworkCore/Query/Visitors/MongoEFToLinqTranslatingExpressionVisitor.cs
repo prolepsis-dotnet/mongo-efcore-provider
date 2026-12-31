@@ -1754,28 +1754,38 @@ internal sealed partial class MongoEFToLinqTranslatingExpressionVisitor : System
             };
     }
 
-    // `lists.Contains(x.Tags)` with a null in the list: a null in `$in` also matches an array that has a null item (#510), so it is compared by itself.
+    // `lists.Contains(x.Tags)` with a null in the list: a null in `$in` also matches an array that has a null item (#510), so the null is compared by
+    // itself too. The whole list stays in front, because only its `$in` can use an index; in the aggregation dialect that doesn't take a missing array.
     // Null if it isn't such a list.
     private Expression? WholeArrayIsInListWithNull(Expression list, Expression array)
     {
         if (list.RemoveConvert() is not ConstantExpression { Value: System.Collections.IEnumerable items }
-            || items.Cast<object?>().All(item => item is not null)
             || WholeArrayIsNull(array, Expression.Constant(null, array.Type)) is not { } isNull)
         {
             return null;
         }
 
-        var others = (System.Collections.IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(array.Type))!;
+        // Read once: it can be an iterator that gives its items only one time.
+        var all = (System.Collections.IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(array.Type))!;
+        var others = (System.Collections.IList)Activator.CreateInstance(all.GetType())!;
         foreach (var item in items)
         {
+            if (item is not null && !array.Type.IsInstanceOfType(item))
+                return null;
+
+            all.Add(item);
             if (item is not null)
                 others.Add(item);
         }
 
-        return others.Count == 0
-            ? isNull
-            : Expression.OrElse(
-                Expression.Call(EnumerableContainsMethod.MakeGenericMethod(array.Type), Expression.Constant(others), array), isNull);
+        if (others.Count == all.Count)
+            return IsIn(all);
+
+        var isInAll = Expression.OrElse(IsIn(all), Expression.Call(IsMissingMethod.MakeGenericMethod(array.Type), array.RemoveConvert()));
+        return Expression.AndAlso(isInAll, others.Count == 0 ? isNull : Expression.OrElse(IsIn(others), isNull));
+
+        Expression IsIn(System.Collections.IList values)
+            => Expression.Call(EnumerableContainsMethod.MakeGenericMethod(array.Type), Expression.Constant(values), array);
     }
 
     // The filter language of $vectorSearch has no $expr.

@@ -19,6 +19,7 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Logging;
 using MongoDB.Bson;
+using MongoDB.Driver;
 using MongoDB.Driver.Linq;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
@@ -203,6 +204,53 @@ public class ArrayWithNullItemTests(TemporaryDatabaseFixture database) : IClassF
         Assert.Equal([1, 3, 6], isNotIn(db, ["a", "b"], null).ToList());
         Assert.Equal([2, 6], isIn(db, ["a", "b"], [null]).ToList());
         Assert.Equal([1, 3, 4, 5], isNotIn(db, ["a", "b"], [null]).ToList());
+
+        foreach (var (a, b, expected) in new (List<string?>?, List<string?>?, int[])[] { (["a", "b"], null, [2, 4, 5]), (["a", "b"], [null], [2, 6]), (null, null, [4, 5]) })
+        {
+            Assert.Equal(expected, db.Items.Where(x => new[] { a, b }.Contains(x.Tags)).OrderBy(x => x.Id).Select(x => x.Id).ToList());
+            Assert.Equal(
+                Enumerable.Range(1, 6).Except(expected),
+                db.Items.Where(x => !new[] { a, b }.Contains(x.Tags)).OrderBy(x => x.Id).Select(x => x.Id).ToList());
+        }
+    }
+
+    // The driver path needs $expr for the null, which can't use an index, so it keeps the $in beside it.
+    [Theory]
+    [InlineData(MongoQueryProvider.NativeOnly)]
+    [InlineData(MongoQueryProvider.DriverLinq)]
+    public void An_index_finds_the_arrays_of_a_list_that_is_read_once(MongoQueryProvider mode)
+    {
+        var (loggerFactory, spyLogger) = SpyLoggerProvider.Create();
+        var collection = "arraysWithNullIndex" + mode;
+        using var db = CreateContext(mode, collection, loggerFactory);
+        var items = database.MongoDatabase.GetCollection<BsonDocument>(collection);
+        items.Indexes.CreateOne(new CreateIndexModel<BsonDocument>("{ Tags: 1 }"));
+        items.InsertMany(Enumerable.Range(100, 50).Select(id => new BsonDocument { { "_id", id }, { "_t", "Item" }, { "Tags", new BsonArray { "other" } } }));
+
+        foreach (var (lists, expected) in new (List<string?>?[], int[])[] { ([["a", "b"], null], [2, 4, 5]), ([["a", "b"]], [2]), ([null], [4, 5]) })
+        {
+            var unread = new Queue<List<string?>?[]>([lists]);
+            var once = Once();
+            Assert.Equal(expected, db.Items.Where(x => once.Contains(x.Tags)).Select(x => x.Id).ToList().Order());
+
+            var mql = spyLogger.GetLogMessagesByEventId(MongoEventId.ExecutedMqlQuery)[^1];
+            var pipeline = MongoDB.Bson.Serialization.BsonSerializer.Deserialize<BsonArray>(mql[(mql.IndexOf(".aggregate(", StringComparison.Ordinal) + 11)..mql.LastIndexOf(')')]);
+            var explained = database.MongoDatabase.RunCommand<BsonDocument>(new BsonDocument
+            {
+                { "explain", new BsonDocument { { "aggregate", collection }, { "pipeline", pipeline }, { "cursor", new BsonDocument() } } },
+                { "verbosity", "executionStats" }
+            });
+            var examined = System.Text.RegularExpressions.Regex.Match(explained.ToJson(), "\"totalDocsExamined\" : (\\d+)").Groups[1].Value;
+            Assert.True(examined != "" && int.Parse(examined) <= 15, $"{examined} documents examined by {mql}");
+
+            IEnumerable<List<string?>?> Once()
+            {
+                foreach (var list in unread.Dequeue())
+                {
+                    yield return list;
+                }
+            }
+        }
     }
 
     // LINQ to objects throws for a call on null.
