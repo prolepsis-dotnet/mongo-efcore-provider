@@ -72,6 +72,15 @@ public class NullTextInProjectedRowsTests(NullTextInProjectedRowsTests.Fixture f
     }
 
 
+    private static readonly List<int> Lengths = [3];
+
+    public static T Tap<T>(T value, Action<T> action)
+    {
+        action(value);
+        return value;
+    }
+
+    public static string MemberOf(Expression<Func<Row, string>> member) => ((MemberExpression)member.Body).Member.Name;
     public static string Describe(string? text) => text ?? "none";
     public static int Twice(int value) => 2 * value;
     public static int TwiceOf(in int value) => 2 * value;
@@ -107,6 +116,7 @@ public class NullTextInProjectedRowsTests(NullTextInProjectedRowsTests.Fixture f
         ["StartsWith, negated"] = (Of(x => !x.Name.StartsWith("a")), "false", "true"),
         ["StartsWith, conditional"] = (Of(x => x.Name.StartsWith("a") ? 1 : 2), "1", "2"),
         ["Equals"] = (Of(x => x.Name.Equals("ann")), "true", "false"),
+        ["Contains in a list"] = (Of(x => Lengths.Contains(x.Name.Length)), "true", "false"),
         ["CompareTo"] = (Of(x => x.Name.CompareTo("b")), "-1", "-1"),
         ["method"] = (Of(x => Describe(x.Name)), "\"ann\"", "\"none\""),
         ["method over Trim"] = (Of(x => Describe(x.Name.Trim())), "\"ann\"", "\"none\""),
@@ -131,6 +141,7 @@ public class NullTextInProjectedRowsTests(NullTextInProjectedRowsTests.Fixture f
         ["length, Math"] = Of(x => Math.Max(x.Name.Length, 2)),
         ["IndexOf"] = Of(x => x.Name.IndexOf("n")),
         ["character"] = Of(x => x.Name[0]),
+        ["length, unboxed"] = Of(x => (int)(object)x.Name.Length),
         ["number"] = Of(x => x.Score!.Value),
     };
 
@@ -175,6 +186,8 @@ public class NullTextInProjectedRowsTests(NullTextInProjectedRowsTests.Fixture f
         using var db = fixture.CreateContext();
         var rows = db.Orders.Select(o => new { o.Id, Name = o.Name!, o.Score, o.At, o.Status }).Distinct().Where(x => x.Id == 1);
         char[]? separators = null;
+        string? separator = null;
+        var log = new List<string>();
         System.Globalization.CultureInfo? culture = null;
         Func<int, string> text = i => "f" + i;
 
@@ -186,6 +199,11 @@ public class NullTextInProjectedRowsTests(NullTextInProjectedRowsTests.Fixture f
         Assert.Equal(1, rows.Select(x => (int)(object)x.Status).Single());
         Assert.Equal(Status.Paid, rows.Select(x => (Status)(object)x.Id).Single());
         Assert.Equal(1, rows.Select(x => ((Rank)x.Score).Value).Single());
+        Assert.Equal(1, rows.Select(x => (Rank?)x.Score!.Value).Single()!.Value.Value);
+        Assert.Equal(["ann"], rows.Select(x => x.Name.Split(separator, StringSplitOptions.None)).Single());
+        Assert.Equal("ann", rows.Select(x => Tap(x.Name, n => log.Add(n))).Single());
+        Assert.Equal(["ann"], log);
+        Assert.Equal("Name1", rows.Select(x => MemberOf(r => r.Name) + x.Id).Single());
         Assert.Equal("m1+3", rows.Select(x => new Money("m1") + x.Name.Length).Single());
         Assert.True(rows.Select(x => new Money("m1") > x.Name.Length).Single());
         Assert.Equal("f3", rows.Select(x => text(x.Name.Length)).Single());
@@ -201,6 +219,7 @@ public class NullTextInProjectedRowsTests(NullTextInProjectedRowsTests.Fixture f
         Func<int, string> text = i => "f" + i;
 
         AssertNullThrows(() => names.Select(x => text(x.Length)).ToList());
+        AssertNullThrows(() => names.Select(x => Convert.ToInt32((object)x.Length)).ToList());
         AssertNullThrows(() => names.Select(x => Describe(x).Select(c => c + x.Length).ToList()).ToList());
         AssertNullThrows(() => names.Select(x => new List<int> { x.Length }).ToList());
     }

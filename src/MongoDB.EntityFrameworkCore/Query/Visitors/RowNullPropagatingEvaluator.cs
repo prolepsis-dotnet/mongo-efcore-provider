@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
@@ -77,13 +78,18 @@ internal sealed class RowNullPropagatingEvaluator : NullPropagatingEvaluator
             case NewArrayExpression array:
                 return array.Update(array.Expressions.Select(EvaluateAsTyped));
 
+            // A method reads the expression tree of a quoted lambda, and one without a result has none that could be null.
+            case UnaryExpression { NodeType: ExpressionType.Quote }:
+            case LambdaExpression action when action.ReturnType == typeof(void):
+                return node;
+
             case LambdaExpression lambda:
                 return Expression.Lambda(lambda.Type, EvaluateAsTyped(lambda.Body), lambda.Name, lambda.TailCall, lambda.Parameters);
 
             case InvocationExpression invocation:
                 return invocation.Update(invocation.Expression, invocation.Arguments.Select(EvaluateAsTyped));
 
-            case MethodCallExpression call when !IsFunction(call.Method):
+            case MethodCallExpression call when !IsFunction(call.Method) && !IsContains(call):
                 return call.Object is null
                     ? call.Update(null, call.Arguments.Select(EvaluateAsTyped))
                     : PropagateNull(
@@ -106,6 +112,14 @@ internal sealed class RowNullPropagatingEvaluator : NullPropagatingEvaluator
             case UnaryExpression cast when cast.Type.IsNullableValueType() && EvaluateCastOfValue(cast) is { } nullable:
                 return nullable;
 
+            // Unboxing throws for a null, `(int)(object)x.Name.Length`.
+            case UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Method: null, Operand.Type.IsValueType: false } unboxed
+                when unboxed.Type.IsValueType && !unboxed.Type.IsNullableValueType():
+                return unboxed.Update(EvaluateAsTyped(unboxed.Operand));
+
+            case TypeBinaryExpression test:
+                return test.Update(Evaluate(test.Expression));
+
             case UnaryExpression unary when !IsChanged(unary.Operand):
                 return unary.Update(Evaluate(unary.Operand));
 
@@ -125,11 +139,18 @@ internal sealed class RowNullPropagatingEvaluator : NullPropagatingEvaluator
     private bool IsChanged(Expression node)
         => Evaluate(node).Type != node.Type;
 
+    // `ids.Contains(x.Name.Length)` is a test, which is false for a null.
+    private static bool IsContains(MethodCallExpression call)
+        => call.Method.Name == nameof(Enumerable.Contains)
+           && call.Type == typeof(bool)
+           && (call.Method.DeclaringType == typeof(Enumerable) || call.Object is { } list && typeof(IEnumerable).IsAssignableFrom(list.Type));
+
     // Whether a null can be passed on instead of calling it. Tuple.Create or a delegate gives something else than a value computed from its arguments.
     private static bool IsFunction(MethodInfo? method)
         => method?.DeclaringType is not { } type
            || type.Assembly == typeof(object).Assembly
-           && (type.IsValueType || type == typeof(string) || type == typeof(object) || type == typeof(Enum) || type == typeof(Math) || type == typeof(MathF) || type == typeof(Convert));
+           && (type.IsValueType || type == typeof(string) || type == typeof(object) || type == typeof(Math) || type == typeof(MathF)
+               || (type == typeof(Enum) || type == typeof(Convert)) && method.GetParameters().All(p => p.ParameterType != typeof(object)));
 
     // EF Core supports no other kind of binding.
     private MemberBinding EvaluateBinding(MemberBinding binding)

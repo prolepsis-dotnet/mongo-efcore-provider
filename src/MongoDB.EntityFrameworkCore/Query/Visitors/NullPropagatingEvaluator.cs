@@ -113,7 +113,8 @@ internal class NullPropagatingEvaluator(Func<Expression, Type, Expression?> read
         => node switch
         {
             MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: { } source } when source.Type.IsNullableValueType() => Evaluate(source),
-            UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } cast when cast.Type.IsValueType && EvaluateCastOfValue(cast.Operand) is { } value
+            UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } cast
+                when cast.Type.IsValueType && (cast.Method is null || cast.Method.DeclaringType?.Assembly == typeof(object).Assembly) && EvaluateCastOfValue(cast.Operand) is { } value
                 => Expression.MakeUnary(cast.NodeType, value, cast.Type.MakeNullable(), cast.Method),
             _ => null
         };
@@ -155,12 +156,13 @@ internal class NullPropagatingEvaluator(Func<Expression, Type, Expression?> read
         var parameters = node.Method.GetParameters();
         var operands = node.Arguments.Select(Evaluate).ToList();
 
-        // .NET throws for most null texts given to a string's methods, but not for null separators or a null culture. Replace removes the text if the new one is null.
+        // .NET throws for most null texts given to a string's methods, but not for null separators or a null culture, and Split takes a null text too. Replace removes the text if the new one is null.
         var isTextCall = node.Object?.Type == typeof(string);
         var propagates = parameters.Select(
             (p, i) => p.ParameterType.IsValueType
                 ? !p.ParameterType.IsNullableValueType()
-                : isTextCall && p.ParameterType == typeof(string) && node.Arguments[i] is not ConstantExpression && !(i == 1 && node.Method.Name == nameof(string.Replace))).ToList();
+                : isTextCall && p.ParameterType == typeof(string) && node.Arguments[i] is not ConstantExpression && node.Method.Name != nameof(string.Split)
+                    && !(i == 1 && node.Method.Name == nameof(string.Replace))).ToList();
         if (node.Object is { } instance)
         {
             operands.Insert(0, Evaluate(instance));
