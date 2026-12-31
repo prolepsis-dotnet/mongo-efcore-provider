@@ -48,7 +48,8 @@ internal sealed class PlaceholderTable
     /// stands for a value. What is substituted for it is always in a value position (<c>$eq</c>, <c>$literal</c>, ...),
     /// so a substituted document is never read as an operator. The exceptions build the operator themselves and only place the
     /// parameter's value inside it: <see cref="CreateRegexPlaceholder"/>, <see cref="CreateStringComparisonPlaceholder"/>,
-    /// <see cref="CreateBitTestPlaceholder"/>, <see cref="TryMakeArrayEquality"/> and <see cref="TryMakeArrayMembership"/>.
+    /// <see cref="CreateBitTestPlaceholder"/>, <see cref="TryMakeArrayEquality"/>, <see cref="TryMakeArrayMembership"/> and
+    /// <see cref="TryMakeNestedArrayMembership"/>.
     /// </remarks>
     internal const string SentinelKey = "__mongoef_param__";
 
@@ -68,6 +69,14 @@ internal sealed class PlaceholderTable
     {
         /// <summary>Set if the sentinel stands for the operators that compare an array with the value, and not for the value.</summary>
         public MongoBinaryOperator? ArrayEquality { get; init; }
+
+        /// <summary>With <see cref="ArrayEquality"/>, whether the items of the array can be arrays.</summary>
+        public bool ItemsCanBeArrays { get; init; }
+
+        /// <summary>
+        /// Set if the sentinel stands for the filters of which one matches if the array at this path is among the values, and not for the values.
+        /// </summary>
+        public string? NestedArrayMembershipPath { get; init; }
 
         /// <summary>
         /// Set if the sentinel stands for the operators that look for an array among the values, and not for the values: whether it is negated.
@@ -178,12 +187,12 @@ internal sealed class PlaceholderTable
     /// Build time <see cref="MongoQueryLanguageRenderer.ArrayEqualityOperators"/> builds it, because null needs different operators. False if
     /// it isn't a placeholder.
     /// </summary>
-    public bool TryMakeArrayEquality(BsonValue sentinel, MongoBinaryOperator comparison)
+    public bool TryMakeArrayEquality(BsonValue sentinel, MongoBinaryOperator comparison, bool itemsCanBeArrays)
     {
         if (!TryGetPlaceholderIndex(sentinel, out var index))
             return false;
 
-        _entries[index] = _entries[index] with { ArrayEquality = comparison };
+        _entries[index] = _entries[index] with { ArrayEquality = comparison, ItemsCanBeArrays = itemsCanBeArrays };
         return true;
     }
 
@@ -197,6 +206,19 @@ internal sealed class PlaceholderTable
             return false;
 
         _entries[index] = _entries[index] with { ArrayMembershipNegated = negated };
+        return true;
+    }
+
+    /// <summary>
+    /// As <see cref="TryMakeArrayMembership"/>, for an array at <paramref name="path"/> whose items can be arrays: the sentinel stands for the array of
+    /// filters of a <c>$or</c> or <c>$nor</c>, which <see cref="MongoQueryLanguageRenderer.NestedArrayMembershipFilters"/> builds.
+    /// </summary>
+    public bool TryMakeNestedArrayMembership(BsonValue sentinel, string path)
+    {
+        if (!TryGetPlaceholderIndex(sentinel, out var index))
+            return false;
+
+        _entries[index] = _entries[index] with { NestedArrayMembershipPath = path };
         return true;
     }
 

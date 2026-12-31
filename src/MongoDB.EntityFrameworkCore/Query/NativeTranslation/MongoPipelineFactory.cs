@@ -1146,7 +1146,10 @@ internal sealed class MongoPipelineFactory
             var parameterValue = SerializeParameter(index, parameterValues);
             return _placeholders.Entries[index] switch
             {
-                { ArrayEquality: { } comparison } => MongoQueryLanguageRenderer.ArrayEqualityOperators(comparison, parameterValue),
+                { ArrayEquality: { } comparison } entry
+                    => MongoQueryLanguageRenderer.ArrayEqualityOperators(comparison, parameterValue, entry.ItemsCanBeArrays),
+                { NestedArrayMembershipPath: { } path }
+                    => MongoQueryLanguageRenderer.NestedArrayMembershipFilters(path, parameterValue.AsBsonArray),
                 { ArrayMembershipNegated: { } negated }
                     => MongoQueryLanguageRenderer.ArrayMembershipOperators(negated, parameterValue.AsBsonArray),
                 _ => parameterValue

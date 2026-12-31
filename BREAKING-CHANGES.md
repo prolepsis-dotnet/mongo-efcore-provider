@@ -399,6 +399,32 @@ The same goes for `lists.Contains(x.Tags)` when one of the `lists` is `null`.
 
 To find the arrays that contain `null` too, say so: `Where(x => x.Tags == null || x.Tags.Contains(null))`.
 
+### An array of arrays is not equal to one of its items
+
+This applies to the native query provider, which is the default.
+
+#### Old behavior
+
+A filter that compared a whole array of arrays with a value also matched the documents in which one of the items has that value:
+
+```csharp
+// { _id: 1, Nested: [] }, { _id: 2, Nested: [[]] }
+List<List<string>> empty = [];
+db.Items.Where(x => x.Nested == empty);                  // returned documents 1 and 2
+db.Items.Where(x => x.Nested == empty).ExecuteDelete();  // deleted both
+db.Items.Where(x => x.Nested != empty);                  // returned neither
+```
+
+The same was true of `lists.Contains(x.Nested)`. A property that a value converter stores as an array was equal to `null` if one of its items was.
+
+#### New behavior
+
+Only the array itself is compared.
+
+#### Mitigations
+
+To look for an item, use `x.Nested.Any(n => n.Count == 0)`, for example.
+
 ### A `bool` of a missing reference is neither true nor false
 
 This applies to the native query provider, which is the default.
