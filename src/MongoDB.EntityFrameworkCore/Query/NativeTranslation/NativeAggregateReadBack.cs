@@ -83,12 +83,13 @@ internal static class NativeAggregateReadBack
     /// <summary>
     /// Whether <paramref name="cardinality"/> reduces a value of an optional reference, projected
     /// (<see cref="MongoProjection.ThrowsWhenUnmatched"/>) or selected by the aggregate itself. A reference that isn't there is ordinary data: the reduction skips it, as SQL's
-    /// <c>MIN</c>/<c>MAX</c> do, and throws when it leaves no value (<see cref="ReadWrappedValue"/>).
+    /// <c>MIN</c>/<c>MAX</c> do, and throws when it leaves no value (<see cref="ReadWrappedValue"/>). Not a value that throws for any null
+    /// (<see cref="MongoProjection.ThrowsOnNull"/>): the null can be that of a <c>.Value</c>.
     /// </summary>
     internal static bool SkipsUnmatched(MongoSelectDefinition select, MongoCardinality cardinality)
         => cardinality.SkipsUnmatched
            || cardinality.Selector is MongoElementRefExpression { Path: var alias }
-           && select.Projection.Any(p => p.Alias == alias && p.ThrowsWhenUnmatched);
+           && select.Projection.Any(p => p.Alias == alias && p is { ThrowsWhenUnmatched: true, ThrowsOnNull: false });
 
     /// <summary>
     /// Whether a non-nullable <c>Min</c>/<c>Max</c> over the computed, possibly null <paramref name="operand"/> can be answered by throwing
@@ -103,7 +104,7 @@ internal static class NativeAggregateReadBack
         if (operand is MongoElementRefExpression { Path: var alias } reference
             && select.Projection.FirstOrDefault(p => p.Alias == alias) is { } projection)
         {
-            if (projection.ThrowsWhenUnmatched)
+            if (projection is { ThrowsWhenUnmatched: true, ThrowsOnNull: false })
                 return false;
 
             // A reference flagged ThrowsOnNull already says that the null propagates to it; its projection may only be the flattening of a key.

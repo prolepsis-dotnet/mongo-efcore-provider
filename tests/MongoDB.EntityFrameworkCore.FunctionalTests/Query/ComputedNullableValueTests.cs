@@ -50,6 +50,15 @@ public class ComputedNullableValueTests(TemporaryDatabaseFixture database) : ICl
         ["many_computed_distinct_average"] = Same(q => q.Where(o => o.Score != null).SelectMany(o => o.Lines, (o, l) => new { o.Name, V = o.Score!.Value + l.Qty }).Distinct().GroupBy(x => x.Name).Select(g => new { g.Key, S = g.Average(x => x.V) })),
         ["many_computed_distinct_count"] = Same(q => q.Where(o => o.Score != null).SelectMany(o => o.Lines, (o, l) => new { o.Name, V = o.Score!.Value + l.Qty }).Distinct().GroupBy(x => x.Name).Select(g => new { g.Key, S = g.Count(x => x.V > 3) })),
 
+        // Null for a missing joined document too, and refused for that (#580)
+        ["reference_computed_max"] = Same(q => q.Where(o => o.Score != null && o.Customer != null).Select(o => o.Score!.Value + Math.Max(o.Customer!.Rank, 0)).Max()),
+        ["reference_computed_min"] = Same(q => q.Where(o => o.Score != null && o.Customer != null).Select(o => o.Score!.Value + Math.Max(o.Customer!.Rank, 0)).Min()),
+        ["reference_computed_concat_max"] = Same(q => q.Where(o => o.Score != null && o.Customer != null).Select(o => o.Score!.Value + Math.Max(o.Customer!.Rank, 0)).Concat(q.Where(o => o.Score != null && o.Customer != null).Select(o => o.Score!.Value + Math.Max(o.Customer!.Rank, 0))).Max()),
+        ["reference_computed_concat_min"] = Same(q => q.Where(o => o.Score != null && o.Customer != null).Select(o => o.Score!.Value + Math.Max(o.Customer!.Rank, 0)).Concat(q.Select(o => o.Rank)).Min()),
+        ["reference_computed_concat_max_second"] = Same(q => q.Select(o => o.Rank).Concat(q.Where(o => o.Score != null && o.Customer != null).Select(o => o.Score!.Value + Math.Max(o.Customer!.Rank, 0))).Max()),
+        ["left_join_computed_max"] = Same(q => (from o in q.Where(o => o.Score != null) join p in q on o.Id equals p.Id into j from p in j.DefaultIfEmpty() select o.Score!.Value + Math.Max(p.Rank, 0)).Max()),
+        ["many_computed_nullable_intersect"] = Same(q => q.Select(o => new { o.Id, V = (int?)2 }).Intersect(q.SelectMany(o => o.Lines, (o, l) => new { o.Id, V = o.Score + l.Qty }))),
+
         // A key of a group
         ["key_where"] = (q => Keys(q).Where(x => x.Key!.Value > 1), q => Keys(q).Where(x => x.Key > 1)),
         ["key_where_less"] = (q => Keys(q).Where(x => x.Key!.Value < 2), q => Keys(q).Where(x => x.Key < 2)),
@@ -238,6 +247,15 @@ public class ComputedNullableValueTests(TemporaryDatabaseFixture database) : ICl
         ["many_computed_left_join"] = q => (from o in q.Where(o => o.Score != null) from l in o.Lines join p in q.Where(o => o.Id < 2) on l.Qty equals p.Id into j from p in j.DefaultIfEmpty() select new { V = o.Score!.Value + Math.Max(p.Rank, 0) }).ToList(),
         ["left_join_computed"] = q => (from o in q.Where(o => o.Score != null) join p in q.Where(o => o.Id < 2) on o.Id equals p.Id into j from p in j.DefaultIfEmpty() select new { V = o.Score!.Value + Math.Max(p.Rank, 0) }).ToList(),
         ["many_computed_member"] = q => q.SelectMany(o => o.Lines, (o, l) => new { o.Id, V = l.Disc!.Value + 1 }).ToList(),
+        ["reference_computed_concat_max_second"] = q => q.Select(o => o.Rank).Concat(q.Select(o => o.Score!.Value + Math.Max(o.Customer!.Rank, 0))).Max(),
+        ["reference_computed_max_null"] = q => q.Where(o => o.Customer != null).Select(o => o.Score!.Value + Math.Max(o.Customer!.Rank, 0)).Max(),
+        ["reference_computed_min_null"] = q => q.Where(o => o.Customer != null).Select(o => o.Score!.Value + Math.Max(o.Customer!.Rank, 0)).Min(),
+        ["reference_computed_concat_max_null"] = q => q.Where(o => o.Score != null && o.Customer != null).Select(o => o.Score!.Value + Math.Max(o.Customer!.Rank, 0)).Concat(q.Where(o => o.Customer != null).Select(o => o.Score!.Value + Math.Max(o.Customer!.Rank, 0))).Max(),
+        ["reference_computed_concat_min_null"] = q => q.Where(o => o.Customer != null).Select(o => o.Score!.Value + Math.Max(o.Customer!.Rank, 0)).Concat(q.Select(o => o.Rank)).Min(),
+        ["reference_computed_max_missing"] = q => q.Where(o => o.Score != null).Select(o => o.Score!.Value + Math.Max(o.Customer!.Rank, 0)).Max(),
+        ["reference_computed_min_missing"] = q => q.Where(o => o.Score != null).Select(o => o.Score!.Value + Math.Max(o.Customer!.Rank, 0)).Min(),
+        ["reference_computed_concat_max_missing"] = q => q.Where(o => o.Score != null && o.Customer != null).Select(o => o.Score!.Value + Math.Max(o.Customer!.Rank, 0)).Concat(q.Where(o => o.Score != null).Select(o => o.Score!.Value + Math.Max(o.Customer!.Rank, 0))).Max(),
+        ["reference_computed_concat_min_missing"] = q => q.Where(o => o.Score != null).Select(o => o.Score!.Value + Math.Max(o.Customer!.Rank, 0)).Concat(q.Select(o => o.Rank)).Min(),
         ["key"] = q => Keys(q).Select(x => new { V = x.Key!.Value }).ToList(),
         ["key_computed"] = q => Keys(q).Select(x => new { V = x.Key!.Value + 1 }).ToList(),
         ["key_group_by"] = q => Keys(q).GroupBy(x => x.Key!.Value).Select(g => new { g.Key, N = g.Count() }).ToList(),
