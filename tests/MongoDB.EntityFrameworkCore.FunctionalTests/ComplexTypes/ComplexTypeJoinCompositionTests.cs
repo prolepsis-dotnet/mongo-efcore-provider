@@ -159,8 +159,7 @@ public class ComplexTypeJoinCompositionTests(TemporaryDatabaseFixture database) 
 
     [Fact]
     public void Inner_entity_with_complex_values_beside_complex_leaves_in_a_join_projection()
-        // The mixed reader used to read the root's `x.o.Ship.City` off a root `Ship` the {_outer, _inner} document doesn't
-        // have (empty leaves); a hop's source now takes the `_outer` redirect (ResolveWholeDocumentSource).
+        // The root's `x.o.Ship.City` is read from the root document, beside an entity read from a joined one.
         => Native(Shop(db => [.. db.Orders.Join(db.Clients, o => o.ClientId, c => (ObjectId?)c.Id, (o, c) => new { o, c })
                 .OrderBy(x => x.o.Rank).Select(x => new { x.c, x.o.Ship.City }).ToList().Select(x => Fmt(x.c) + "#" + x.City)]),
             "Ann|Paris/1/75/1|Rome/2/-/2#Rome", "Ann|Paris/1/75/1|Rome/2/-/2#Paris", "Hid|Hidden/5/-/4|Paris/5/-/4#Hidden",
@@ -346,8 +345,7 @@ public class ComplexTypeJoinCompositionTests(TemporaryDatabaseFixture database) 
 
     [Fact]
     public void Owned_hop_beside_a_whole_joined_entity_reads_the_outer_document()
-        // Owned analogue of the complex-hop `_outer` redirect: `x.k.Home.City` beside the whole joined client used to read a
-        // root `Home` the {_outer, _inner} document doesn't have (null; pre-existing for owned).
+        // The owned analogue: `x.k.Home.City` is read from the root document, beside the whole joined client.
         => Native(Parcels(db => [.. db.Couriers.Join(db.Clients, k => k.ClientId, c => (ObjectId?)c.Id, (k, c) => new { k, c })
                 .Select(x => new { x.c, x.k.Home.City }).ToList().Select(x => x.c.Name + "#" + x.City).Order()]),
             "Ann#Lima", "Bob#Rome");

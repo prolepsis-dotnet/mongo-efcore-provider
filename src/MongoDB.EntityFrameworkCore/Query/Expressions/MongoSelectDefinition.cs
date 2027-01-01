@@ -1408,7 +1408,7 @@ internal sealed class MongoSelectDefinition
     /// <summary>
     /// Whether <see cref="MarkNotNativelyRepresentable"/> was called. Not the same as <c>Route == NotTranslated</c>, which is
     /// also true while a candidate join is unconfirmed. A join-confirming arm checks this before registering a
-    /// <c>$lookup</c>, since registration flips <c>UsesDriverJoinFields</c> and would change an already-destined fallback's document shape.
+    /// <c>$lookup</c>: the query is refused already.
     /// </summary>
     internal bool HasUnsupportedOperator => _hasUnsupportedOperator;
 

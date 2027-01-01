@@ -848,8 +848,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
                     "A collection Include can't follow a GroupBy, Distinct or aggregate.");
         }
         // A bare `x.Outer`/`x.Inner` selector over an eligible single-level join, recorded as an unconfirmed candidate.
-        // Confirming here rather than in TranslateJoinCore defers AddLookup until the consuming Select is known; registering
-        // eagerly would flip UsesDriverJoinFields and change the driver-LINQ fallback's document shape.
+        // Confirming here rather than in TranslateJoinCore defers AddLookup until the consuming Select is known.
         // Depth-1 only; a root leaf over a chain is the next arm.
         else if (IsTransparentIdentifierMemberAccessSelector(selector)
                  && mongoQueryExpression.Select.JoinScope is { Levels.Count: 1 } bareLeafScope

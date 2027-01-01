@@ -125,17 +125,10 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
         {
             case RootReferenceExpression:
                 ownerPath = "";
-                if (QueryExpression.UsesDriverJoinFields)
-                {
-                    ownerPath = "_outer.";
-                    lookup.PrefixLocalField("_outer");
-                }
-
                 break;
             case ObjectAccessExpression { AccessExpression: RootReferenceExpression } joined:
-                var joinedPath = QueryExpression.UsesDriverJoinFields ? "_inner" : joined.Name;
-                ownerPath = $"{joinedPath}.";
-                lookup.ReadLocalFieldThrough(joinedPath, QueryExpression.IsJoinedDocumentOptional(joinedPath));
+                ownerPath = $"{joined.Name}.";
+                lookup.ReadLocalFieldThrough(joined.Name, QueryExpression.IsJoinedDocumentOptional(joined.Name));
                 break;
             default:
                 throw new InvalidOperationException(CoreStrings.TranslationFailed(methodCallExpression.Print()));

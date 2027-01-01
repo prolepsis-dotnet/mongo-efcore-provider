@@ -527,7 +527,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
                 var referenceAliases = GetStreamingReferenceAliases(mongoQueryExpression);
                 var requiredReferences = referenceAliases.Keys.Any(key => key.ParentAlias != null)
                     ? []
-                    : mongoQueryExpression.GetStreamingReferenceLookups()
+                    : mongoQueryExpression.GetPendingLookups()
                         .Where(lookup => lookup.CanBeFilteredOnClient && !mongoQueryExpression.Select.IsRemovedByDistinct(lookup))
                         .Select(lookup => lookup.Navigation!)
                         .ToList();
@@ -1106,14 +1106,15 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
     internal static NativeDisposition ClassifyNativeDisposition(
         NativeRoute route,
         bool isHardDecline,
-        bool hasUnboundVectorSearch)
+        bool hasUnboundVectorSearch,
+        bool hasJoinWithoutLookup)
     {
         if (isHardDecline)
         {
             return NativeDisposition.HardDecline;
         }
 
-        if (route == NativeRoute.NotTranslated || hasUnboundVectorSearch)
+        if (route == NativeRoute.NotTranslated || hasUnboundVectorSearch || hasJoinWithoutLookup)
         {
             return NativeDisposition.Refused;
         }
@@ -1129,7 +1130,8 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         => ClassifyNativeDisposition(
             q.Select.Route,
             q.Select.IsHardDecline,
-            q.CapturedExpression.ContainsVectorSearch() && q.Select.VectorSearch is null);
+            q.CapturedExpression.ContainsVectorSearch() && q.Select.VectorSearch is null,
+            q.HasJoinWithoutLookup);
 
     /// <summary>
     /// Streaming gate: whether every pending lookup is one the streaming reader reads (a reference from a root-level
@@ -1142,7 +1144,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
     /// </summary>
     private bool AllPendingLookupsAreStreamable(MongoQueryExpression mongoQueryExpression)
     {
-        var referenceLookups = mongoQueryExpression.GetStreamingReferenceLookups();
+        var referenceLookups = mongoQueryExpression.GetPendingLookups();
 
         if (mongoQueryExpression.IsJoinQuery
             && referenceLookups.Count < mongoQueryExpression.InnerCollections.Count)
@@ -1266,7 +1268,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
     internal static IReadOnlyDictionary<(string? ParentAlias, INavigation Navigation), string> GetStreamingReferenceAliases(
         MongoQueryExpression mongoQueryExpression)
     {
-        var lookups = mongoQueryExpression.GetStreamingReferenceLookups();
+        var lookups = mongoQueryExpression.GetPendingLookups();
         var aliases = new Dictionary<(string?, INavigation), string>();
 
         // A join of the query can have the navigation of an Include, and its document can be another one, so the Include's comes last.
@@ -1330,7 +1332,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
     {
         var rootEntityType = mongoQueryExpression.CollectionExpression.EntityType;
         var aliases = new Dictionary<INavigation, string>();
-        foreach (var lookup in mongoQueryExpression.GetStreamingReferenceLookups())
+        foreach (var lookup in mongoQueryExpression.GetPendingLookups())
         {
             if (IsStreamableCollectionLookup(lookup, rootEntityType) && lookup.As != LookupExpression.GetLookupAlias(lookup.Navigation!))
             {
@@ -1345,7 +1347,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
     internal static IReadOnlyCollection<INavigation> GetStreamingLookupCollections(MongoQueryExpression mongoQueryExpression)
     {
         var rootEntityType = mongoQueryExpression.CollectionExpression.EntityType;
-        var lookups = mongoQueryExpression.GetStreamingReferenceLookups();
+        var lookups = mongoQueryExpression.GetPendingLookups();
         return lookups
             .Where(lookup => IsStreamableCollectionLookup(lookup, rootEntityType)
                              || (lookup.Navigation is { IsCollection: true } && FindThenIncludeParent(lookup, lookups) != null))

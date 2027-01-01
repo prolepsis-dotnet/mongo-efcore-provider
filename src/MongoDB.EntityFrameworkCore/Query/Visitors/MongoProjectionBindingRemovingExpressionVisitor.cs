@@ -744,14 +744,12 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                         {
                             case ObjectAccessExpression crossCollectionAccess
                                 when IsCrossCollectionAccess(crossCollectionAccess):
-                                // Cross-collection Include result: under "_inner" in driver-native LeftJoin mode, or its own
-                                // "_lookup_<Navigation>" field in flat $lookup + $unwind mode (derived from the projection node,
-                                // never mutable global state). Under a collection Include the parent RootReference is bound to the
-                                // per-element document: read the joined field from that, not the query root.
+                                // Cross-collection Include result: its own "_lookup_<Navigation>" field. Under a collection Include the
+                                // parent RootReference is bound to the per-element document: read the joined field from that, not the
+                                // query root.
                                 innerAccessExpression = GetCrossCollectionRootDocument(crossCollectionAccess);
-                                fieldName = GetCrossCollectionFieldName(crossCollectionAccess);
-                                // fieldRequired = false also makes a native LeftJoin's unmatched Inner row read as a null
-                                // reference navigation (the joined field is absent for it).
+                                fieldName = crossCollectionAccess.Name;
+                                // An unmatched left-outer row reads as a null reference navigation (the joined field is absent for it).
                                 fieldRequired = false;
                                 break;
                             // Embedded sub-document access: navigation-less ObjectAccessExpressions exist only for
@@ -761,11 +759,6 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                                 _ownerMappings[accessExpression] =
                                     (embeddedNavigation.DeclaringEntityType, innerAccessExpression);
                                 fieldRequired = innerObjectAccessExpression.Required;
-                                break;
-                            case RootReferenceExpression when _queryExpression.UsesDriverJoinFields:
-                                // For driver-native LeftJoin Includes, the root entity is under "_outer".
-                                innerAccessExpression = DocParameter;
-                                fieldName = "_outer";
                                 break;
                             case RootReferenceExpression:
                                 innerAccessExpression = DocParameter;
@@ -1003,7 +996,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
 
     /// <summary>
     /// Whether an <see cref="ObjectAccessExpression"/> refers to a cross-collection Include result
-    /// (a separate document joined in via the driver's native LeftJoin or via $lookup + $unwind),
+    /// (a separate document joined in via $lookup + $unwind),
     /// as opposed to an embedded sub-document accessed in place. Cross-collection results live at the
     /// root of the joined BsonDocument; embedded navigations are nested under their containing element.
     /// </summary>
@@ -1014,7 +1007,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     /// <summary>
     /// Read the document of the joined <paramref name="entityType"/> from the row, <see langword="null"/> when the join matched nothing.
     /// </summary>
-    protected Expression CreateGetJoinedDocument(string fieldName, IEntityType entityType)
+    private Expression CreateGetJoinedDocument(string fieldName, IEntityType entityType)
     {
         var document = CreateGetValueExpression(DocParameter, fieldName, false, typeof(BsonDocument));
         return entityType.FindPrimaryKey() is { } key
@@ -1031,23 +1024,6 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     }
 
     /// <summary>
-    /// Determine the root-level BsonDocument field a cross-collection Include result is read from.
-    /// The decision comes from the projection node itself plus the query's computed
-    /// <see cref="MongoQueryExpression.UsesDriverJoinFields"/> flag — the single source of truth —
-    /// not from any mutable per-translation state:
-    /// <list type="bullet">
-    /// <item>driver-native LeftJoin mode: the lone joined reference is under "_inner";</item>
-    /// <item>flat $lookup + $unwind mode: each join is under its own "_lookup_&lt;Navigation&gt;" alias,
-    /// which is exactly the alias baked into the access expression's <see cref="ObjectAccessExpression.Name"/>.</item>
-    /// <item>a reference of a collection's element: under that alias in the element's document, in either mode.</item>
-    /// </list>
-    /// </summary>
-    private string GetCrossCollectionFieldName(ObjectAccessExpression accessExpression)
-        => _queryExpression.UsesDriverJoinFields && GetCrossCollectionRootDocument(accessExpression) == DocParameter
-            ? "_inner"
-            : accessExpression.Name;
-
-    /// <summary>
     /// Determine the <see cref="BsonDocument"/> a cross-collection Include result is read from. For a
     /// top-level cross-collection Include this is the query root document (<see cref="DocParameter"/>).
     /// For a cross-collection reference nested under a collection Include (e.g.
@@ -1058,7 +1034,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     private Expression GetCrossCollectionRootDocument(ObjectAccessExpression accessExpression)
     {
         // Redirect only when nested under a collection Include (parent RootReference is for a non-root entity whose element
-        // document is bound); top-level Includes and driver-native LeftJoin chains read from the absolute root.
+        // document is bound); top-level Includes read from the absolute root.
         if (accessExpression.AccessExpression is RootReferenceExpression { EntityType: var parentType, Identity: var parentIdentity }
             && (parentIdentity is not null || parentType != _queryExpression.CollectionExpression.EntityType)
             && _projectionBindings.TryGetValue(accessExpression.AccessExpression, out var elementDocument))
@@ -1750,15 +1726,12 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         {
             innerExpression = docExpression switch
             {
-                // Driver-native LeftJoin Includes keep the root entity under "_outer".
-                RootReferenceExpression when _queryExpression.UsesDriverJoinFields
-                    => CreateGetValueExpression(DocParameter, "_outer", required, typeof(BsonDocument)),
                 RootReferenceExpression => CreateGetValueExpression(DocParameter, null, required, typeof(BsonDocument)),
-                // Cross-collection Include results sit at the document root, under "_inner" or "_lookup_<Navigation>".
+                // Cross-collection Include results sit at the document root, under "_lookup_<Navigation>".
                 ObjectAccessExpression crossCollectionAccess when IsCrossCollectionAccess(crossCollectionAccess)
                     => CreateGetValueExpression(
                         GetCrossCollectionRootDocument(crossCollectionAccess),
-                        GetCrossCollectionFieldName(crossCollectionAccess), false, typeof(BsonDocument)),
+                        crossCollectionAccess.Name, false, typeof(BsonDocument)),
                 ObjectAccessExpression docAccessExpression => CreateGetValueExpression(docAccessExpression.AccessExpression,
                     docAccessExpression.Name, required, typeof(BsonDocument)),
                 _ => innerExpression
@@ -1893,22 +1866,13 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             && owner.FindComplexProperty(name) is { } complexProperty)
         {
             return ComplexTypeMaterializationBuilder.CreateGetElement(
-                CreateGetValueExpression(ResolveWholeDocumentSource(ownerDocument), (string?)null, false, typeof(BsonDocument)),
+                CreateGetValueExpression(ownerDocument, (string?)null, false, typeof(BsonDocument)),
                 complexProperty.GetElementName());
         }
 
         throw new InvalidOperationException(
             $"The projected complex value '{ExpressionShapePrinter.PrintQuery(bound)}' could not be located in the document.");
     }
-
-    /// <summary>
-    /// The document a field access resolved to (<see cref="TryResolveFieldAccessSource"/>), as a whole-document reader reads
-    /// it; the mixed reader redirects the root to <c>"_outer"</c> under driver join fields. Also applied to the source of
-    /// every owned/complex hop, so a root hop (<c>o.Ship.City</c>) reads <c>_outer.Ship</c>, not a root <c>Ship</c> that the
-    /// joined document doesn't have.
-    /// </summary>
-    protected virtual Expression ResolveWholeDocumentSource(Expression documentExpression)
-        => documentExpression;
 
     protected ResolvedFieldAccess TryResolveFieldAccess(Expression? expression)
     {
@@ -2001,8 +1965,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         if (expression is StructuralTypeShaperExpression { StructuralType: IEntityType shaperEntityType } shaper)
         {
             // The query root's own shaper (bound to the root projection member), also when it is typed as a derived type
-            // after OfType<TDerived>(): its members live in the root document (DocParameter; a mixed reader redirects it to
-            // "_outer" under driver join fields). Decided by the binding, not the CLR type: in a join over the root's own
+            // after OfType<TDerived>(): its members live in the root document (DocParameter). Decided by the binding, not the CLR type: in a join over the root's own
             // hierarchy the joined side may have the same (derived) type. The same holds for the root's OWN type: in a join
             // (a same-type reference navigation `p.Referrer!.Badge`, the inner side of a self-join) a shaper of the root's
             // CLR type may be the joined row, so outside the root's binding it reads the joined document.
@@ -2013,15 +1976,10 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             }
 
             // A non-root entity shaper in a join query is the join's inner side: read from the joined sub-document, not the
-            // query root, which has no such field and would materialise null (EF-352). Driver-native join: the lone
-            // reference under "_inner"; flat $lookup+$unwind: each join in its own "_lookup_<Navigation>".
+            // query root, which has no such field and would materialise null (EF-352). Each join
+            // has its own "_lookup_<Navigation>".
             if (_queryExpression.IsJoinQuery)
             {
-                if (_queryExpression.UsesDriverJoinFields)
-                {
-                    return (shaperEntityType, CreateGetJoinedDocument("_inner", shaperEntityType));
-                }
-
                 var joinField = _queryExpression.GetPendingLookups()
                     .FirstOrDefault(l => l.TargetEntityType == shaperEntityType)?.As;
                 if (joinField != null)
@@ -2125,7 +2083,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
 
         var elementName = navigation.TargetEntityType.GetContainingElementName() ?? navigation.Name;
         var navDocumentExpression =
-            CreateGetValueExpression(ResolveWholeDocumentSource(navSource.DocumentExpression), elementName, false, typeof(BsonDocument));
+            CreateGetValueExpression(navSource.DocumentExpression, elementName, false, typeof(BsonDocument));
         return (navigation.TargetEntityType, navDocumentExpression);
     }
 
@@ -2144,7 +2102,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         }
 
         var complexDocumentExpression =
-            CreateGetValueExpression(ResolveWholeDocumentSource(source.DocumentExpression), elementName, false, typeof(BsonDocument));
+            CreateGetValueExpression(source.DocumentExpression, elementName, false, typeof(BsonDocument));
         return (complexProperty.ComplexType, complexDocumentExpression);
     }
 

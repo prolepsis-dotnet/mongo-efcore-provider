@@ -957,76 +957,56 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                         // double-scopes the path).
                         var plainLookupAlias = lookup.As;
 
-                        // When a LeftJoin restructures the document (_outer/_inner) for a cross-collection reference declaring
-                        // entity, the $lookup localField must be prefixed with the inner sub-document path.
-                        if (QueryExpression.UsesDriverJoinFields)
+                        // Chained reference navigations are root-level $lookup+$unwind stages
+                        // aliased "_lookup_<Nav>". A trailing collection Include declared on one of
+                        // those intermediates needs the "_lookup_<Nav>." prefix on localField and "as".
+                        // A collection Include on the inner side of a Join/LeftJoin over a collection navigation isn't
+                        // found by the reference-only match below; emitted at root it would match the outer _id and every
+                        // collection would come back empty. Nest the $lookup inside the join's sub-pipeline instead, which
+                        // also avoids a phantom "_lookup_<Join>" document for an unmatched left-outer row (a key-less
+                        // entity instead of null).
+                        var isDeclaringDocumentKnown = TryGetDeclaringDocument(includeExpression, out var declaringLookup);
+                        if (declaringLookup is { Navigation.IsCollection: true, ForceUnwind: true } declaringJoinLookup)
                         {
-                            var declaringType = includableNavigation.DeclaringEntityType;
-                            var rootType = QueryExpression.CollectionExpression.EntityType;
-                            if (declaringType == rootType || declaringType.IsOwned())
+                            ExtractNestedIncludePipeline(
+                                includeExpression.NavigationExpression, lookup, includableNavigation.TargetEntityType);
+
+                            // The same Include can be visited once per projection member; nest only once.
+                            var nestedLookupDocument = BuildLookupDocument(lookup);
+                            if (!declaringJoinLookup.PipelineStages.Contains(nestedLookupDocument))
                             {
-                                lookup.PrefixLocalField("_outer");
-                                lookup.As = $"_outer.{lookup.As}";
+                                declaringJoinLookup.PipelineStages.Add(nestedLookupDocument);
                             }
-                            else
+
+                            if (declaringJoinLookup.PipelineKind == LookupPipelineKind.None)
                             {
-                                lookup.ReadLocalFieldThrough("_inner", QueryExpression.IsJoinedDocumentOptional("_inner"));
-                                lookup.As = $"_inner.{lookup.As}";
+                                declaringJoinLookup.PipelineKind = LookupPipelineKind.NestedInclude;
                             }
+
+                            return RewriteCollectionIncludeForLookup(includeExpression, includableNavigation, plainLookupAlias);
                         }
-                        else
+
+                        // The entity says which joined document it is read from. Its type doesn't: several references can have one target,
+                        // and a join can have the root's type.
+                        var intermediateLookup = declaringLookup;
+                        if (!isDeclaringDocumentKnown)
                         {
-                            // Flat multi-lookup mode: chained reference navigations are root-level $lookup+$unwind stages
-                            // aliased "_lookup_<Nav>", not _outer/_inner. A trailing collection Include declared on one of
-                            // those intermediates needs the "_lookup_<Nav>." prefix on localField and "as".
-                            // A collection Include on the inner side of a Join/LeftJoin over a collection navigation isn't
-                            // found by the reference-only match below; emitted at root it would match the outer _id and every
-                            // collection would come back empty. Nest the $lookup inside the join's sub-pipeline instead, which
-                            // also avoids a phantom "_lookup_<Join>" document for an unmatched left-outer row (a key-less
-                            // entity instead of null).
-                            var isDeclaringDocumentKnown = TryGetDeclaringDocument(includeExpression, out var declaringLookup);
-                            if (declaringLookup is { Navigation.IsCollection: true, ForceUnwind: true } declaringJoinLookup)
+                            var intermediateMatches = QueryExpression.GetPendingLookups().Where(
+                                l => l.IsCollectionIncludeIntermediateFor(includableNavigation.DeclaringEntityType)).ToList();
+
+                            // Guessing would prefix the wrong "_lookup_<Nav>." path and return wrong results, so fail.
+                            if (intermediateMatches.Count > 1)
                             {
-                                ExtractNestedIncludePipeline(
-                                    includeExpression.NavigationExpression, lookup, includableNavigation.TargetEntityType);
-
-                                // The same Include can be visited once per projection member; nest only once.
-                                var nestedLookupDocument = BuildLookupDocument(lookup);
-                                if (!declaringJoinLookup.PipelineStages.Contains(nestedLookupDocument))
-                                {
-                                    declaringJoinLookup.PipelineStages.Add(nestedLookupDocument);
-                                }
-
-                                if (declaringJoinLookup.PipelineKind == LookupPipelineKind.None)
-                                {
-                                    declaringJoinLookup.PipelineKind = LookupPipelineKind.NestedInclude;
-                                }
-
-                                return RewriteCollectionIncludeForLookup(includeExpression, includableNavigation, plainLookupAlias);
+                                throw CreateTranslationFailedException(extensionExpression);
                             }
 
-                            // The entity says which joined document it is read from. Its type doesn't: several references can have one target,
-                            // and a join can have the root's type.
-                            var intermediateLookup = declaringLookup;
-                            if (!isDeclaringDocumentKnown)
-                            {
-                                var intermediateMatches = QueryExpression.GetPendingLookups().Where(
-                                    l => l.IsCollectionIncludeIntermediateFor(includableNavigation.DeclaringEntityType)).ToList();
+                            intermediateLookup = intermediateMatches.SingleOrDefault();
+                        }
 
-                                // Guessing would prefix the wrong "_lookup_<Nav>." path and return wrong results, so fail.
-                                if (intermediateMatches.Count > 1)
-                                {
-                                    throw CreateTranslationFailedException(extensionExpression);
-                                }
-
-                                intermediateLookup = intermediateMatches.SingleOrDefault();
-                            }
-
-                            if (intermediateLookup != null)
-                            {
-                                lookup.ReadLocalFieldThrough(intermediateLookup.As, intermediateLookup.PreserveNullAndEmptyArrays);
-                                lookup.As = $"{intermediateLookup.As}.{lookup.As}";
-                            }
+                        if (intermediateLookup != null)
+                        {
+                            lookup.ReadLocalFieldThrough(intermediateLookup.As, intermediateLookup.PreserveNullAndEmptyArrays);
+                            lookup.As = $"{intermediateLookup.As}.{lookup.As}";
                         }
 
                         ExtractNestedIncludePipeline(includeExpression.NavigationExpression, lookup, includableNavigation.TargetEntityType);

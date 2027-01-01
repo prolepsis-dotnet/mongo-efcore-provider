@@ -998,12 +998,9 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             navigation = null;
         }
 
-        // Document-shape decision (single source of truth): the driver's native LeftJoin ({ _outer, _inner }) is viable only for
-        // a SINGLE reference join; a second cross-collection join flattens to root-level $lookup + $unwind fields
-        // ("_lookup_<Navigation>"). Rather than toggle a flag, register the forced-unwind lookups and let
-        // MongoQueryExpression.UsesDriverJoinFields derive from that state, so it never contradicts the emitted pipeline.
-        // Each cross-collection projection carries its OWNING navigation and a stable alias; the shaper derives the field it
-        // reads from that plus UsesDriverJoinFields, so the projection is never retroactively rewritten.
+        // Each cross-collection projection carries its OWNING navigation and a stable alias, which is the root-level field ("_lookup_<Navigation>")
+        // that the join's $lookup writes and the shaper reads. A lone join registers its lookup when the consuming Select is bound; a second one
+        // registers both below.
         // An anonymous-type key (EF-436) never resolves a navigation (GetKeySelectorTargetObject of a `new` is null) and is built
         // here as a navigation-less raw-key $lookup over every member pair.
         List<(JoinKeyField Outer, JoinKeyField Inner)>? anonymousKeyPairs = null;
@@ -1067,8 +1064,6 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             }
         }
 
-        // For the lone driver-native reference the shaper maps this alias to "_inner"; in flat mode it
-        // reads this "_lookup_<Navigation>" field directly.
         var lookupAlias = joinInfo.Alias;
 
         Expression parentAccess = new RootReferenceExpression(outerEntityType);

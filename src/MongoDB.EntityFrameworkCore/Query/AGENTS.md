@@ -120,8 +120,7 @@ Scope, joins, grouping:
 - **A shaper binding lives as long as its variable** (`_projectionBindings`, scoped by `VisitBlock` and the `IncludeExpression` case). `bsonDocN`/`bsonArrayN`
   is declared by the block that assigns it, so a sibling member (`new { p, Kids = p.Kids.ToList() }`) reads from the row's document, not from the entity's
   variable. Don't lift the variables to the lambda to share them: a sibling evaluated before the entity would read null.
-- **A projected collection's `$lookup` goes in its owner's document** (`TryBindProjectedCollectionNavigation`): the root or `_lookup_<Nav>`. (`_outer` and
-  `_inner`, which the code still writes under `UsesDriverJoinFields`, are in no pipeline that the lowerer makes.) When the join matched nothing, `$lookup` creates the owner's document to
+- **A projected collection's `$lookup` goes in its owner's document** (`TryBindProjectedCollectionNavigation`): the root or `_lookup_<Nav>`. When the join matched nothing, `$lookup` creates the owner's document to
   hold the (empty) array: the shaper reads a joined document with no key as no entity, and its arrays as empty (`GetJoinedBsonArray`).
   A scalar of it, or of what it owns, is null if the type in the query can be null (`CreateGetScalarExpression`): reading it by the property's own type
   first makes it `0`. If the type can't be null, the placeholder throws. Which joined entity a scalar belongs to is resolved where the leaf is registered
@@ -135,7 +134,7 @@ Scope, joins, grouping:
   which can use the foreign key's index, unless the key can also be null in a joined document that is there (`join k on c.Region equals k.Region`). That still
   matches null, so the guard then tests whether the joined document has an `_id`. There is no guard where the foreign field is never null, as from the dependent side.
   The references inside an included collection (`NativeIncludeScopes`) prefix the key themselves: `ExcludesNullLocalKey` covers a missing one there.
-- **A reference of a collection's element is read from the element's document under its own alias**, never `_inner` (`GetCrossCollectionFieldName`).
+- **A reference of a collection's element is read from the element's document under its own alias** (`GetCrossCollectionRootDocument`).
 - **Includes over joins are recognized in one place, by position** (`TryGetJoinedIncludes`, `TryConfirmJoinedIncludes`). nav-expansion adds one join for
   every reference `Include`, and the include reads that join (`ti.Outer.Inner`), so the join is `Joins[k-1]` of the scope it names. Never look for it by
   navigation or by type: two references can have one target, and one navigation can be reached through several parents. The joins no include reads are the
@@ -996,7 +995,7 @@ Rendering (null/missing/dialect semantics):
   the pre-existing one of its scalar analogue. Complex types are new
   in this slice, so none of this changes released behaviour.
   The wording of every complex-type refusal (model validation, bulk setters, materialization, the whole-value operand and GroupBy
-  refusals, the null-element scanner and bulk allow-list, the serializers) lives in `ComplexTypeRefusals`; call sites pick the
+  refusals, the bulk allow-list, the serializers) lives in `ComplexTypeRefusals`; call sites pick the
   exception type. Tests assert on the text, so edit it there, not inline.
   The query root's own shaper (bound to THIS query's empty projection member) resolves to the root document even when
   typed as a derived type after `OfType` and even in a join (`IsRootProjectionShaper`, by binding not CLR type); any other
