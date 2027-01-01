@@ -350,7 +350,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
                 ((MongoQueryExpression)shapedQueryExpression.QueryExpression).Select.MarkLastSkipNegativeIsEmpty();
 
             if (sourceHasCaseMappingLeaf && methodDefinition == QueryableMethods.Distinct
-                && ((MongoQueryExpression)shapedQueryExpression.QueryExpression).Select is { Route: not NativeRoute.Fallback } distinctSelect)
+                && ((MongoQueryExpression)shapedQueryExpression.QueryExpression).Select is { Route: not NativeRoute.NotTranslated } distinctSelect)
             {
                 distinctSelect.ClientDistinct = true;
             }
@@ -1265,7 +1265,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         if (!mongoQueryExpression.AllowsComputedLeafBesideDocument
             || !select.IsProjectedDistinctOutput && !select.IsFinalizedKeyedGroupOutput && !select.IsProjectedSetOpOutput
             || select.Cardinality != null
-            || select.Route == NativeRoute.Fallback
+            || select.Route == NativeRoute.NotTranslated
             || select.EvaluatesProjectionOnClient
             || !IsFinalSelect(selector)
             // An entity that comes back from a Distinct can lack owned data, which a later save would then erase (#252, #254).
@@ -2142,14 +2142,14 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
     #region Methods that just require shaper reshaping
 
     protected override ShapedQueryExpression TranslateAll(ShapedQueryExpression source, LambdaExpression predicate)
-        => BindAggregateOrFallback(source, MongoAggregateOperator.All, null, predicate, typeof(bool));
+        => BindAggregate(source, MongoAggregateOperator.All, null, predicate, typeof(bool));
 
     protected override ShapedQueryExpression TranslateAny(ShapedQueryExpression source, LambdaExpression? predicate)
-        => BindAggregateOrFallback(source, MongoAggregateOperator.Any, null, predicate, typeof(bool));
+        => BindAggregate(source, MongoAggregateOperator.Any, null, predicate, typeof(bool));
 
     protected override ShapedQueryExpression TranslateAverage(ShapedQueryExpression source, LambdaExpression? selector,
         Type resultType)
-        => BindAggregateOrFallback(source, MongoAggregateOperator.Average, selector, null, resultType);
+        => BindAggregate(source, MongoAggregateOperator.Average, selector, null, resultType);
 
     protected override ShapedQueryExpression TranslateCast(ShapedQueryExpression source, Type castType)
         => ReshapeShaperExpression(source, castType);
@@ -2223,28 +2223,28 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
 #endif
 
     protected override ShapedQueryExpression TranslateCount(ShapedQueryExpression source, LambdaExpression? predicate)
-        => BindAggregateOrFallback(source, MongoAggregateOperator.Count, null, predicate, typeof(int));
+        => BindAggregate(source, MongoAggregateOperator.Count, null, predicate, typeof(int));
 
     protected override ShapedQueryExpression TranslateLongCount(ShapedQueryExpression source, LambdaExpression? predicate)
-        => BindAggregateOrFallback(source, MongoAggregateOperator.LongCount, null, predicate, typeof(long));
+        => BindAggregate(source, MongoAggregateOperator.LongCount, null, predicate, typeof(long));
 
     protected override ShapedQueryExpression TranslateMax(ShapedQueryExpression source, LambdaExpression? selector,
         Type resultType)
-        => BindAggregateOrFallback(source, MongoAggregateOperator.Max, selector, null, resultType);
+        => BindAggregate(source, MongoAggregateOperator.Max, selector, null, resultType);
 
     protected override ShapedQueryExpression TranslateMin(ShapedQueryExpression source, LambdaExpression? selector,
         Type resultType)
-        => BindAggregateOrFallback(source, MongoAggregateOperator.Min, selector, null, resultType);
+        => BindAggregate(source, MongoAggregateOperator.Min, selector, null, resultType);
 
     protected override ShapedQueryExpression TranslateSum(ShapedQueryExpression source, LambdaExpression? selector,
         Type resultType)
-        => BindAggregateOrFallback(source, MongoAggregateOperator.Sum, selector, null, resultType);
+        => BindAggregate(source, MongoAggregateOperator.Sum, selector, null, resultType);
 
     /// <summary>
     /// Binds a scalar aggregate via <see cref="NativeCardinalityBinder.TryBindAggregate"/>, marking the query non-native on
     /// failure; reshapes to <paramref name="resultType"/> either way.
     /// </summary>
-    private static ShapedQueryExpression BindAggregateOrFallback(ShapedQueryExpression source, MongoAggregateOperator op,
+    private static ShapedQueryExpression BindAggregate(ShapedQueryExpression source, MongoAggregateOperator op,
         LambdaExpression? selector, LambdaExpression? predicate, Type resultType)
     {
         var mongoQ = (MongoQueryExpression)source.QueryExpression;

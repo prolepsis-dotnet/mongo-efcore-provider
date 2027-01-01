@@ -819,7 +819,7 @@ internal sealed class MongoSelectDefinition
 
     /// <summary>
     /// <see langword="true"/> once a <c>GroupBy</c> has been seen, whether or not it bound natively; used to hard-decline
-    /// a grouped source feeding a Join-family operator (see <see cref="IsGroupByFallbackUnsafe"/>).
+    /// a grouped source feeding a Join-family operator (see <see cref="IsGroupByWithJoin"/>).
     /// </summary>
     internal bool IsGroupBy { get; set; }
 
@@ -1373,19 +1373,19 @@ internal sealed class MongoSelectDefinition
         => IsUnwindTerminalOnly && Projection.Count == 0 && Cardinality == null
            && UnwindSources is [{ Kind: MongoUnwindSourceKind.Reference, IsJoin: false, WholeElement: false }];
 
-    private bool _isGroupByFallbackUnsafe;
+    private bool _isGroupByWithJoin;
 
     /// <summary>
     /// <see langword="true"/> when a <c>GroupBy</c> is combined with a Join-family operator producing a non-entity result.
     /// The driver-LINQ fallback silently returns empty joined entities, so the gate throws under <c>Native</c>/<c>NativeOnly</c>
     /// (explicit <c>DriverLinq</c> is left alone).
     /// </summary>
-    internal bool IsGroupByFallbackUnsafe => _isGroupByFallbackUnsafe;
+    internal bool IsGroupByWithJoin => _isGroupByWithJoin;
 
-    /// <summary>Sets <see cref="IsGroupByFallbackUnsafe"/> and marks the query non-native.</summary>
-    internal void MarkGroupByFallbackUnsafe()
+    /// <summary>Sets <see cref="IsGroupByWithJoin"/> and marks the query non-native.</summary>
+    internal void MarkGroupByWithJoin()
     {
-        _isGroupByFallbackUnsafe = true;
+        _isGroupByWithJoin = true;
         MarkNotNativelyRepresentable("A GroupBy is combined with a Join.");
     }
 
@@ -1411,15 +1411,15 @@ internal sealed class MongoSelectDefinition
     internal bool HasNoFallback => HasDistinctOfOwnedValues || HasUnreadableSetOperands;
 
     /// <summary>The driver-LINQ fallback is known to return wrong rows; the gate hard-declines.</summary>
-    internal bool IsFallbackWrongData
-        => _isGroupByFallbackUnsafe || HasNoFallback && Route == NativeRoute.Fallback;
+    internal bool IsHardDecline
+        => _isGroupByWithJoin || HasNoFallback && Route == NativeRoute.NotTranslated;
 
     /// <summary>Copies wrong-data provenance from a join's inner select; the gate reads only the outermost select, so a nested offending shape would silently run the fallback.</summary>
-    internal void PropagateFallbackWrongDataFrom(MongoSelectDefinition inner)
+    internal void InheritHardDeclineFrom(MongoSelectDefinition inner)
     {
-        if (inner._isGroupByFallbackUnsafe)
+        if (inner._isGroupByWithJoin)
         {
-            MarkGroupByFallbackUnsafe();
+            MarkGroupByWithJoin();
         }
 
         HasDistinctOfOwnedValues |= inner.HasDistinctOfOwnedValues;
@@ -1427,7 +1427,7 @@ internal sealed class MongoSelectDefinition
 
     private bool _hasUnsupportedOperator;
 
-    /// <summary>Records a shape the native path cannot handle, forcing <see cref="Route"/> to <see cref="NativeRoute.Fallback"/>. Never unset.</summary>
+    /// <summary>Records a shape the native path cannot handle, forcing <see cref="Route"/> to <see cref="NativeRoute.NotTranslated"/>. Never unset.</summary>
     /// <param name="reason">
     /// What can't be translated, as a sentence for the refusal's message. The first one is kept. It may name members and operators,
     /// never a constant or a parameter's value (print an expression with <see cref="ExpressionShapePrinter"/>).
@@ -1440,7 +1440,7 @@ internal sealed class MongoSelectDefinition
 
     private string? _declineReason;
 
-    /// <summary>Why <see cref="Route"/> is <see cref="NativeRoute.Fallback"/>, as far as it is known.</summary>
+    /// <summary>Why <see cref="Route"/> is <see cref="NativeRoute.NotTranslated"/>, as far as it is known.</summary>
     internal string? DeclineReason
         => _declineReason
            ?? (HasUnconfirmedCandidateJoin ? "A join in the query can't be translated."
@@ -1550,16 +1550,16 @@ internal sealed class MongoSelectDefinition
 
     /// <summary>
     /// The authoritative slot/projection representability decision; the gate's <c>ClassifyNativeDisposition</c> layers
-    /// vector search and <see cref="IsGroupByFallbackUnsafe"/> on top. Fallback is forced by an unsupported operator, an
+    /// vector search and <see cref="IsGroupByWithJoin"/> on top. Fallback is forced by an unsupported operator, an
     /// unconfirmed candidate join, or a <see cref="ReferenceCollectionCountPredicateConfirmed"/> predicate combined with an
     /// unwind (a SelectMany's <c>$lookup</c> can land on the same path, corrupting the read side).
     /// </summary>
     internal NativeRoute Route
         => _hasUnsupportedOperator || HasUnconfirmedCandidateJoin
             || _referenceCollectionCountPredicateConfirmed && (IsUncombinedSetOp || _unwindSources.Count > 0)
-            ? NativeRoute.Fallback
+            ? NativeRoute.NotTranslated
             // A GroupBy key was bound but no aggregate Select finalized it: fall back rather than emit an ungrouped scan.
-            : PendingGroupKey != null && Grouping == null ? NativeRoute.Fallback
+            : PendingGroupKey != null && Grouping == null ? NativeRoute.NotTranslated
             : Cardinality?.Aggregate != null ? NativeRoute.ScalarAggregate
             : Grouping != null && !GroupsToWholeDocument ? NativeRoute.GroupBy
             : _projections.Count > 0 ? NativeRoute.Projection
@@ -1584,7 +1584,7 @@ internal enum ProjectionAliasTier
 internal enum NativeRoute
 {
     /// <summary>Not natively representable — use the driver-LINQ fallback (or throw under NativeOnly).</summary>
-    Fallback,
+    NotTranslated,
 
     /// <summary>Native pipeline over whole-entity results.</summary>
     WholeEntity,

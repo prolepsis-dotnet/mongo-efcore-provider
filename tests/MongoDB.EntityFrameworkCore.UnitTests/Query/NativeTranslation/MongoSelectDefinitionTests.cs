@@ -196,41 +196,41 @@ public class MongoSelectDefinitionTests
     {
         var s = new MongoSelectDefinition();
 
-        Assert.False(s.IsFallbackWrongData);
-        Assert.False(s.IsGroupByFallbackUnsafe);
+        Assert.False(s.IsHardDecline);
+        Assert.False(s.IsGroupByWithJoin);
     }
 
     [Fact]
     public void MarkGroupByFallbackUnsafe_sets_the_flag_and_forces_fallback_route()
     {
         var s = new MongoSelectDefinition();
-        s.MarkGroupByFallbackUnsafe();
+        s.MarkGroupByWithJoin();
 
-        Assert.True(s.IsGroupByFallbackUnsafe);
-        Assert.True(s.IsFallbackWrongData);
-        Assert.Equal(NativeRoute.Fallback, s.Route);
+        Assert.True(s.IsGroupByWithJoin);
+        Assert.True(s.IsHardDecline);
+        Assert.Equal(NativeRoute.NotTranslated, s.Route);
     }
 
     [Fact]
     public void PropagateFallbackWrongDataFrom_copies_the_GroupBy_provenance()
     {
         var groupByInner = new MongoSelectDefinition();
-        groupByInner.MarkGroupByFallbackUnsafe();
+        groupByInner.MarkGroupByWithJoin();
         var outer = new MongoSelectDefinition();
-        outer.PropagateFallbackWrongDataFrom(groupByInner);
+        outer.InheritHardDeclineFrom(groupByInner);
 
-        Assert.True(outer.IsGroupByFallbackUnsafe);
-        Assert.True(outer.IsFallbackWrongData);
-        Assert.Equal(NativeRoute.Fallback, outer.Route);
+        Assert.True(outer.IsGroupByWithJoin);
+        Assert.True(outer.IsHardDecline);
+        Assert.Equal(NativeRoute.NotTranslated, outer.Route);
     }
 
     [Fact]
     public void PropagateFallbackWrongDataFrom_a_clean_inner_is_a_no_op()
     {
         var outer = new MongoSelectDefinition();
-        outer.PropagateFallbackWrongDataFrom(new MongoSelectDefinition());
+        outer.InheritHardDeclineFrom(new MongoSelectDefinition());
 
-        Assert.False(outer.IsFallbackWrongData);
+        Assert.False(outer.IsHardDecline);
         Assert.Equal(NativeRoute.WholeEntity, outer.Route);
     }
 
@@ -254,7 +254,7 @@ public class MongoSelectDefinitionTests
         select.AddProjection(new MongoProjection("a", new MongoConstantExpression(1, null)));
         select.MarkNotNativelyRepresentable("test");
 
-        Assert.Equal(NativeRoute.Fallback, select.Route);
+        Assert.Equal(NativeRoute.NotTranslated, select.Route);
     }
 
     [Fact]
@@ -296,7 +296,7 @@ public class MongoSelectDefinitionTests
             new[] { new MongoGroupAccumulator("Count", "$sum", null) });
         select.MarkNotNativelyRepresentable("test");
 
-        Assert.Equal(NativeRoute.Fallback, select.Route);
+        Assert.Equal(NativeRoute.NotTranslated, select.Route);
     }
 
     [Fact]
@@ -379,7 +379,7 @@ public class MongoSelectDefinitionTests
         select.MarkSawCandidateReferenceIncludeJoin();
 
         Assert.True(select.HasUnconfirmedCandidateJoin);
-        Assert.Equal(NativeRoute.Fallback, select.Route);
+        Assert.Equal(NativeRoute.NotTranslated, select.Route);
     }
 
     [Fact]
@@ -403,7 +403,7 @@ public class MongoSelectDefinitionTests
         select.MarkReferenceIncludeConfirmed();
 
         Assert.True(select.HasUnconfirmedCandidateJoin);
-        Assert.Equal(NativeRoute.Fallback, select.Route);
+        Assert.Equal(NativeRoute.NotTranslated, select.Route);
     }
 
     [Fact]
@@ -428,7 +428,7 @@ public class MongoSelectDefinitionTests
         select.MarkReferenceIncludeConfirmed();
 
         Assert.True(select.HasUnconfirmedCandidateJoin);
-        Assert.Equal(NativeRoute.Fallback, select.Route);
+        Assert.Equal(NativeRoute.NotTranslated, select.Route);
     }
 
     [Fact]

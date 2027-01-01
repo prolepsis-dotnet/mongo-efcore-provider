@@ -22,7 +22,7 @@ The QMTEV populates the native IR (`MongoSelectDefinition`) via `Native*Binder`s
 `HardDecline` names a cause of its own.
 
 The template is built once at compile time; only `factory.Build(parameterValues)` runs per execution. `Select.Route` is
-the authoritative is-native signal; `NativeRoute.Fallback` means that there is no translation. `MongoExpression.VisitChildren` is a no-op. A question about a
+the authoritative is-native signal; `NativeRoute.NotTranslated` means that there is no translation. `MongoExpression.VisitChildren` is a no-op. A question about a
 whole tree walks `MongoExpression.Children` (`AnyNode`, or a `switch` with arms for the nodes that need a rule and `Children.All/Any` for the rest), and a
 check that keeps a query safe answers "unsafe" for a node it doesn't know. A renderer or rewriter is still a hand-written `switch`.
 `MongoQueryTranslationPreprocessor` lifts `VectorSearch` out before nav-expansion (which crashes on it) and re-inserts
@@ -611,7 +611,7 @@ Scope, joins, grouping:
   - A projection, projected `Distinct` or grouping of the combined entities can be a projected operand (`a.Concat(b).Select(..).Union(..)`):
     `MakeCombinedEntitiesTheSource` moves the set operation of entities to a query of its own, in `FirstOperand`, and what is left is lowered like any other
     projected operand, on either side. It runs only after every check has passed.
-  - An operand with joins sets `HasUnreadableSetOperands`, so that a refusal of the query is a `HardDecline` that names it (`HasNoFallback`, `IsFallbackWrongData`).
+  - An operand with joins sets `HasUnreadableSetOperands`, so that a refusal of the query is a `HardDecline` that names it (`HasNoFallback`, `IsHardDecline`).
 - **A `Distinct` over the root of a join or a chain compares the root alone**: it `$unset`s the documents of every join before it (`MongoDistinctOp.ExcludeFields`),
   and runs after all of them, also when no operator read them. A join that can drop rows is refused after it.
 - **A terminal `Contains` over one value is a filter on the rows as they are at that point** (`TryBindContains`): behind every `$lookup`, also one that only

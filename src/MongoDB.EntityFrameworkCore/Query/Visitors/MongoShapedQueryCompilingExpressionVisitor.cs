@@ -215,7 +215,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         {
             throw QueryRefusal.Explicit(
                 ((MongoQueryCompilationContext)QueryCompilationContext).OriginalExpression,
-                mongoQueryExpression.Select.IsGroupByFallbackUnsafe
+                mongoQueryExpression.Select.IsGroupByWithJoin
                     ? "Query combines GroupBy with a Join, which can't be translated. Join first, or group in memory after 'AsEnumerable()'."
                     : $"{mongoQueryExpression.Select.DeclineReason} "
                       + (mongoQueryExpression.Select.HasUnreadableSetOperands
@@ -272,7 +272,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
     {
         // A grouping with no bound aggregate projection still carries the placeholder GroupByShaperExpression, which VerifyNoClientConstant
         // would reject: surface the coverage decision first.
-        if (mongoQueryExpression.Select.Route == NativeRoute.Fallback
+        if (mongoQueryExpression.Select.Route == NativeRoute.NotTranslated
             && shapedQueryExpression.ShaperExpression is GroupByShaperExpression)
         {
             throw Refusal(mongoQueryExpression, "The query groups without a supported aggregate projection.");
@@ -1113,7 +1113,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
             return NativeDisposition.HardDecline;
         }
 
-        if (route == NativeRoute.Fallback || hasUnboundVectorSearch)
+        if (route == NativeRoute.NotTranslated || hasUnboundVectorSearch)
         {
             return NativeDisposition.Refused;
         }
@@ -1128,7 +1128,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
     internal static NativeDisposition ClassifyNativeDisposition(MongoQueryExpression q)
         => ClassifyNativeDisposition(
             q.Select.Route,
-            q.Select.IsFallbackWrongData,
+            q.Select.IsHardDecline,
             q.CapturedExpression.ContainsVectorSearch() && q.Select.VectorSearch is null);
 
     /// <summary>

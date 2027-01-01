@@ -217,8 +217,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             HasUnreadableSetOperands = HasLookups(mongo1) || HasLookups(mongo2)
         };
         select.AppendSetOperation(new MongoSetOperation(kind, mongo2, operandsProjected: false));
-        select.PropagateFallbackWrongDataFrom(mongo1.Select);
-        select.PropagateFallbackWrongDataFrom(mongo2.Select);
+        select.InheritHardDeclineFrom(mongo1.Select);
+        select.InheritHardDeclineFrom(mongo2.Select);
 
         var combined = new MongoQueryExpression(mongo1.CollectionExpression.EntityType, select);
         return new ShapedQueryExpression(

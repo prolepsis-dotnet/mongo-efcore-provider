@@ -50,7 +50,7 @@ public class NativeDispositionTests
 
     [Fact]
     public void Fallback_route_is_refused()
-        => Assert.Equal(NativeDisposition.Refused, Classify(NativeRoute.Fallback));
+        => Assert.Equal(NativeDisposition.Refused, Classify(NativeRoute.NotTranslated));
 
     // Silent-drop guard: an unbound VectorSearch must not classify Native, or the lowerer emits no $vectorSearch
     // stage and returns rows in insertion order without error.
@@ -68,11 +68,11 @@ public class NativeDispositionTests
     public void A_hard_decline_is_one()
         => Assert.Equal(
             NativeDisposition.HardDecline,
-            Classify(NativeRoute.Fallback, isHardDecline: true));
+            Classify(NativeRoute.NotTranslated, isHardDecline: true));
 
     [Fact]
     public void Hard_decline_takes_precedence_over_unbound_vector_search()
         => Assert.Equal(
             NativeDisposition.HardDecline,
-            Classify(NativeRoute.Fallback, isHardDecline: true, hasUnboundVectorSearch: true));
+            Classify(NativeRoute.NotTranslated, isHardDecline: true, hasUnboundVectorSearch: true));
 }

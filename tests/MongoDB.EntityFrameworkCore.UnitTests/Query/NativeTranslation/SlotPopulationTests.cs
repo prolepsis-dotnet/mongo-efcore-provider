@@ -205,7 +205,7 @@ public class SlotPopulationTests
         Assert.Collection(mongoQ.Select.PipelineOps,
             o => Assert.IsType<MongoLimitOp>(o),
             o => Assert.IsType<MongoMatchOp>(o));
-        Assert.False(mongoQ.Select.Route == NativeRoute.Fallback);
+        Assert.False(mongoQ.Select.Route == NativeRoute.NotTranslated);
         Assert.NotNull(mongoQ.CapturedExpression);
     }
 
@@ -220,7 +220,7 @@ public class SlotPopulationTests
         Assert.Collection(mongoQ.Select.PipelineOps,
             o => Assert.IsType<MongoLimitOp>(o),
             o => Assert.IsType<MongoSkipOp>(o));
-        Assert.False(mongoQ.Select.Route == NativeRoute.Fallback);
+        Assert.False(mongoQ.Select.Route == NativeRoute.NotTranslated);
     }
 
     [Fact]
@@ -231,7 +231,7 @@ public class SlotPopulationTests
         Assert.Collection(mongoQ.Select.PipelineOps,
             o => Assert.IsType<MongoSkipOp>(o),
             o => Assert.IsType<MongoMatchOp>(o));
-        Assert.False(mongoQ.Select.Route == NativeRoute.Fallback);
+        Assert.False(mongoQ.Select.Route == NativeRoute.NotTranslated);
     }
 
     [Fact]
@@ -243,7 +243,7 @@ public class SlotPopulationTests
             o => Assert.IsType<MongoSkipOp>(o),
             o => Assert.IsType<MongoLimitOp>(o),
             o => Assert.IsType<MongoSkipOp>(o));
-        Assert.False(mongoQ.Select.Route == NativeRoute.Fallback);
+        Assert.False(mongoQ.Select.Route == NativeRoute.NotTranslated);
     }
 
     // Uses a narrowing cast with no MQL conversion operator ($toShort doesn't exist; see
@@ -419,7 +419,7 @@ public class SlotPopulationTests
         Assert.True(navigation.TargetEntityType.IsOwned());
         Assert.True(navigation.TargetEntityType.IsDocumentRoot());
 
-        Assert.Equal(NativeRoute.Fallback, mongoQuery.Select.Route);
+        Assert.Equal(NativeRoute.NotTranslated, mongoQuery.Select.Route);
         Assert.Empty(mongoQuery.Select.Projection);
     }
 
@@ -523,7 +523,7 @@ public class SlotPopulationTests
         // so no accumulator is produced; the query must still translate and fall back rather than hard-throw.
         var mongoQuery = TranslateToMongoQuery<Customer>(q => q.GroupBy(c => c.Age));
 
-        Assert.Equal(NativeRoute.Fallback, mongoQuery.Select.Route);
+        Assert.Equal(NativeRoute.NotTranslated, mongoQuery.Select.Route);
         Assert.NotNull(mongoQuery.CapturedExpression);
     }
 

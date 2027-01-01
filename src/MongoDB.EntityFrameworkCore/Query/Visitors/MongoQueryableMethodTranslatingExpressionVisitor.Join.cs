@@ -192,7 +192,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         // entities, so mark it fallback-unsafe to fail cleanly.
         if (outerQueryExpression.Select.HasGroupBy || innerQueryExpression.Select.HasGroupBy)
         {
-            outerQueryExpression.Select.MarkGroupByFallbackUnsafe();
+            outerQueryExpression.Select.MarkGroupByWithJoin();
         }
         // A join over a projected Distinct can't be native either (the lowerer's group branch would drop the
         // join), but its fallback is correct, so just mark non-native. See MongoSelectDefinition.IsDistinct.
@@ -204,7 +204,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
 
         // The gate only reads the outermost MongoQueryExpression, so propagate a wrong-data verdict from an inner
         // subquery (EF-344).
-        outerQueryExpression.Select.PropagateFallbackWrongDataFrom(innerQueryExpression.Select);
+        outerQueryExpression.Select.InheritHardDeclineFrom(innerQueryExpression.Select);
 
         // The rows of a join are a TransparentIdentifier until a Select takes an entity out of them.
         var selectedEntity = outerQueryExpression.Joins.Count > 0
