@@ -55,6 +55,7 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
         query = FinalPredicateHoistingVisitor.Hoist(query);
         query = new EntityFrameworkDetourExpressionVisitor(QueryCompilationContext).Visit(query);
         query = new LocalCollectionFilterFoldingVisitor(QueryCompilationContext).Visit(query);
+        query = new EqualsNullRewriter().Visit(query);
         query = new NullableConversionRewriter().Visit(query);
         query = new InterfaceMemberRewriter().Visit(query);
         query = new NamedPropertyTextRewriter(QueryCompilationContext.Model).Visit(query);
@@ -115,6 +116,7 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
 #if EF8 || EF9
         query = LambdaParameterRenamer.Rename(query);
 #endif
+        query = new EqualsNullRewriter().Visit(query);
         query = new InterfaceMemberRewriter().Visit(query);
         query = new NamedPropertyTextRewriter(QueryCompilationContext.Model).Visit(query);
         query = new DowncastEqualityRewriter(QueryCompilationContext, hasParameters: true).Visit(query);
