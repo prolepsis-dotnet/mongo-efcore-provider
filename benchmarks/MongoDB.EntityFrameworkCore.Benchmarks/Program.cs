@@ -11,6 +11,10 @@ if (args.Contains("--server-only"))
 if (args.Contains("--profile"))
     return ProfileHarness.Run(args);
 
+// Compares the data of the hand-written code and of EF, then runs every benchmark once. Measures nothing.
+if (args.Contains("--check"))
+    return BenchmarkCheck.Run(args);
+
 if (args.Contains("--verify-native"))
 {
     var conn = Environment.GetEnvironmentVariable("MONGODB_URI") ?? "mongodb://localhost:27017";

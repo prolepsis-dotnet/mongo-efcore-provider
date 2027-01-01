@@ -30,9 +30,8 @@ internal static class ServerOnly
 
             long Raw(BsonDocument[] stages)
             {
-                var pipe = PipelineDefinition<BsonDocument, RawBsonDocument>.Create(stages);
                 long bytes = 0;
-                using var cur = articles.Aggregate(pipe);
+                using var cur = articles.Aggregate<RawBsonDocument>(stages);
                 while (cur.MoveNext()) foreach (var d in cur.Current) bytes += d.Slice.Length;
                 return bytes;
             }
@@ -98,9 +97,8 @@ internal static class ServerOnly
 
             long Raw(BsonDocument[] stages)
             {
-                var pipe = PipelineDefinition<BsonDocument, RawBsonDocument>.Create(stages);
                 long bytes = 0;
-                using var cur = reviews.Aggregate(pipe);
+                using var cur = reviews.Aggregate<RawBsonDocument>(stages);
                 while (cur.MoveNext()) foreach (var d in cur.Current) bytes += d.Slice.Length;
                 return bytes;
             }

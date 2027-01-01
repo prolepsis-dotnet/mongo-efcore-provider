@@ -3,7 +3,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Whippet;
-using MongoDB.Whippet.Linq;
 
 namespace MongoDB.EntityFrameworkCore.Benchmarks;
 
@@ -19,7 +18,7 @@ public class SingleResultBenchmarks
     private DbContextOptions<BenchmarkDbContext> _efOptionsNative = null!;
     // Pooled: a benchmark op takes a context from the pool and returns it on dispose, as an application using AddDbContextPool does.
     private IDbContextFactory<BenchmarkDbContext> _nativeFactory = null!;
-    private IMongoCollection<FlatItem> _flatColl = null!;
+    private IMongoCollection<BsonDocument> _flatColl = null!;
     private MongoClient _client = null!;
     private string _dbName = null!;
     private ObjectId _id;
@@ -44,27 +43,25 @@ public class SingleResultBenchmarks
             BenchmarkSeeder.Seed(ctx, flatCount: N, productCount: 100, reviewCount: 100);
         }
 
-        _flatColl = _client.GetDatabase(_dbName).GetCollection<FlatItem>("FlatItems");
-        _id = _flatColl.Find(FilterDefinition<FlatItem>.Empty).Skip(N / 2).Limit(1).Project(f => f.Id).First();
+        _flatColl = _client.GetDatabase(_dbName).GetCollection<BsonDocument>("FlatItems");
+        _id = ByHand.IdAt(_flatColl, N / 2);
 
         Validate();
     }
 
     private void Validate()
     {
-        var expected = _flatColl.AsQueryable().First(f => f.Id == _id).Name;
-
         using var ctx = new BenchmarkDbContext(_efOptionsNative);
         var query = ctx.FlatItems.AsNoTracking();
 
-        if (query.First(f => f.Id == _id).Name != expected
-            || query.Single(f => f.Id == _id).Name != expected
-            || query.Where(f => f.Id == _id).Take(1).ToList().Single().Name != expected
-            || query.Where(f => f.Active).FirstOrDefault() is null)
-        {
-            throw new InvalidOperationException("Single-result mismatch.");
-        }
+        SameData.Check("FirstById", First(_id, 1), query.First(f => f.Id == _id));
+        SameData.Check("SingleById", First(_id, 2), query.Single(f => f.Id == _id));
+        SameData.Check("FirstOrDefaultWhere", _flatColl.ToList(ByHand.FlatItem, ByHand.FirstActive)[0], query.Where(f => f.Active).FirstOrDefault()!);
+        SameData.Check("Take1ToList", _flatColl.ToList(ByHand.FlatItem, ByHand.FirstActive), query.Where(f => f.Active).Take(1).ToList());
     }
+
+    // The limit is 1 for First and 2 for Single, which has to see that there is no second row.
+    private FlatItem First(ObjectId id, int limit) => _flatColl.ToList(ByHand.FlatItem, ByHand.ById(id, limit)).Single();
 
     [GlobalCleanup]
     public void Cleanup()
@@ -74,8 +71,8 @@ public class SingleResultBenchmarks
     }
 
     // ----- First(f => f.Id == id) -----
-    [Benchmark] public string FirstById_DriverOnly()
-        => _flatColl.AsQueryable().First(f => f.Id == _id).Name;
+    [Benchmark] public string FirstById_HandWritten()
+        => First(_id, 1).Name;
 
     [Benchmark] public string FirstById_EF_Native()
     { using var ctx = _nativeFactory.CreateDbContext(); return ctx.FlatItems.AsNoTracking().First(f => f.Id == _id).Name; }
@@ -84,22 +81,22 @@ public class SingleResultBenchmarks
     { using var ctx = _nativeFactory.CreateDbContext(); return ctx.FlatItems.First(f => f.Id == _id).Name; }
 
     // ----- Single(f => f.Id == id) -----
-    [Benchmark] public string SingleById_DriverOnly()
-        => _flatColl.AsQueryable().Single(f => f.Id == _id).Name;
+    [Benchmark] public string SingleById_HandWritten()
+        => First(_id, 2).Name;
 
     [Benchmark] public string SingleById_EF_Native()
     { using var ctx = _nativeFactory.CreateDbContext(); return ctx.FlatItems.AsNoTracking().Single(f => f.Id == _id).Name; }
 
     // ----- Where(f => f.Active).FirstOrDefault() (a scan that stops at the first match) -----
-    [Benchmark] public string FirstOrDefaultWhere_DriverOnly()
-        => _flatColl.AsQueryable().Where(f => f.Active).FirstOrDefault()!.Name;
+    [Benchmark] public string FirstOrDefaultWhere_HandWritten()
+        => _flatColl.ToList(ByHand.FlatItem, ByHand.FirstActive)[0].Name;
 
     [Benchmark] public string FirstOrDefaultWhere_EF_Native()
     { using var ctx = _nativeFactory.CreateDbContext(); return ctx.FlatItems.AsNoTracking().Where(f => f.Active).FirstOrDefault()!.Name; }
 
     // ----- Where(f => f.Active).Take(1).ToList(): an enumerable query that can return at most one row -----
-    [Benchmark] public int Take1ToList_DriverOnly()
-        => _flatColl.AsQueryable().Where(f => f.Active).Take(1).ToList().Count;
+    [Benchmark] public int Take1ToList_HandWritten()
+        => _flatColl.ToList(ByHand.FlatItem, ByHand.FirstActive).Count;
 
     [Benchmark] public int Take1ToList_EF_Native()
     { using var ctx = _nativeFactory.CreateDbContext(); return ctx.FlatItems.AsNoTracking().Where(f => f.Active).Take(1).ToList().Count; }
