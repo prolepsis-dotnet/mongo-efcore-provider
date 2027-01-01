@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -88,23 +87,23 @@ public class NativeMemberlessConstructionCaseMappingTests(TemporaryDatabaseFixtu
     [Fact]
     public void KeyValuePair_with_a_case_mapped_argument()
     {
-        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new KeyValuePair<string, string?>(x.S!.ToUpper(), x.T))
+        AssertRows(q => q.Select(x => new KeyValuePair<string, string?>(x.S!.ToUpper(), x.T))
                 .AsEnumerable().Select(x => Show(x.Key) + ":" + Show(x.Value)),
             ["ABC:b", "<null>:<null>", "<null>:<null>", "ÉCOLE:é"]);
-        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new KeyValuePair<string?, string>(x.T, x.S!.ToLowerInvariant()))
+        AssertRows(q => q.Select(x => new KeyValuePair<string?, string>(x.T, x.S!.ToLowerInvariant()))
                 .AsEnumerable().Select(x => Show(x.Key) + ":" + Show(x.Value)),
             ["b:abc", "<null>:<null>", "<null>:<null>", "é:école"]);
     }
 
     [Fact]
     public void Tuple_with_a_case_mapped_argument()
-        => AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new Tuple<string, string?>(x.S!.ToUpperInvariant(), x.T))
+        => AssertRows(q => q.Select(x => new Tuple<string, string?>(x.S!.ToUpperInvariant(), x.T))
                 .AsEnumerable().Select(x => Show(x.Item1) + ":" + Show(x.Item2)),
             ["ABC:b", "<null>:<null>", "<null>:<null>", "ÉCOLE:é"]);
 
     [Fact]
     public void Positional_record_with_a_case_mapped_argument()
-        => AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new PRec(x.S!.ToUpper(), x.T))
+        => AssertRows(q => q.Select(x => new PRec(x.S!.ToUpper(), x.T))
                 .AsEnumerable().Select(x => Show(x.S) + ":" + Show(x.T)),
             ["ABC:b", "<null>:<null>", "<null>:<null>", "ÉCOLE:é"]);
 
@@ -112,10 +111,10 @@ public class NativeMemberlessConstructionCaseMappingTests(TemporaryDatabaseFixtu
     [Fact]
     public void Repeated_and_computed_receiver_case_mappings_in_a_member_less_construction()
     {
-        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new KeyValuePair<string, string>(x.S!.ToLower().ToUpper(), x.S!.ToLower()))
+        AssertRows(q => q.Select(x => new KeyValuePair<string, string>(x.S!.ToLower().ToUpper(), x.S!.ToLower()))
                 .AsEnumerable().Select(x => Show(x.Key) + ":" + Show(x.Value)),
             ["ABC:abc", "<null>:<null>", "<null>:<null>", "ÉCOLE:école"]);
-        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new KeyValuePair<string, string?>(x.S!.Trim().ToUpper(), x.T))
+        AssertRows(q => q.Select(x => new KeyValuePair<string, string?>(x.S!.Trim().ToUpper(), x.T))
                 .AsEnumerable().Select(x => Show(x.Key) + ":" + Show(x.Value)),
             ["ABC:b", "<null>:<null>", "<null>:<null>", "ÉCOLE:é"]);
     }
@@ -123,7 +122,7 @@ public class NativeMemberlessConstructionCaseMappingTests(TemporaryDatabaseFixtu
     // Parameters that name no member: native in Native/NativeOnly.
     [Fact]
     public void Constructor_only_dto_with_a_case_mapped_argument()
-        => AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new CDto(x.S!.ToUpper(), x.N * 2))
+        => AssertRows(q => q.Select(x => new CDto(x.S!.ToUpper(), x.N * 2))
                 .AsEnumerable().Select(x => Show(x.Upper) + ":" + x.Doubled),
             ["ABC:6", "<null>:6", "<null>:6", "ÉCOLE:6"]);
 
@@ -132,27 +131,27 @@ public class NativeMemberlessConstructionCaseMappingTests(TemporaryDatabaseFixtu
     [Fact]
     public void Constructor_only_dto_with_nullable_arguments_and_a_case_mapped_argument()
     {
-        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new CDto2(x.S!.ToUpper(), x.T))
+        AssertRows(q => q.Select(x => new CDto2(x.S!.ToUpper(), x.T))
                 .AsEnumerable().Select(x => Show(x.A) + ":" + Show(x.B)),
             ["ABC:b", "<null>:<null>", "<null>:<null>", "ÉCOLE:é"]);
-        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new CDto2(x.T, x.S!.ToLower().ToUpperInvariant()))
+        AssertRows(q => q.Select(x => new CDto2(x.T, x.S!.ToLower().ToUpperInvariant()))
                 .AsEnumerable().Select(x => Show(x.A) + ":" + Show(x.B)),
             ["b:ABC", "<null>:<null>", "<null>:<null>", "é:ÉCOLE"]);
     }
 
     [Fact]
     public void Single_argument_constructor_only_dto_with_a_case_mapped_argument()
-        => AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new CDto1(x.S!.ToUpper()))
+        => AssertRows(q => q.Select(x => new CDto1(x.S!.ToUpper()))
                 .AsEnumerable().Select(x => Show(x.Upper)),
             ["ABC", "<null>", "<null>", "ÉCOLE"]);
 
     [Fact]
     public void Anonymous_type_and_member_init_dto_with_a_case_mapped_member()
     {
-        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { U = x.S!.ToUpper(), x.T })
+        AssertRows(q => q.Select(x => new { U = x.S!.ToUpper(), x.T })
                 .AsEnumerable().Select(x => Show(x.U) + ":" + Show(x.T)),
             ["ABC:b", "<null>:<null>", "<null>:<null>", "ÉCOLE:é"]);
-        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new MDto { U = x.S!.ToUpper(), T = x.T })
+        AssertRows(q => q.Select(x => new MDto { U = x.S!.ToUpper(), T = x.T })
                 .AsEnumerable().Select(x => Show(x.U) + ":" + Show(x.T)),
             ["ABC:b", "<null>:<null>", "<null>:<null>", "ÉCOLE:é"]);
     }
@@ -162,10 +161,10 @@ public class NativeMemberlessConstructionCaseMappingTests(TemporaryDatabaseFixtu
     public void Member_less_construction_nested_in_an_anonymous_type()
     {
         string[] expected = ["ABC:b:3", "<null>:<null>:3", "<null>:<null>:3", "ÉCOLE:é:3"];
-        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { K = new KeyValuePair<string, string?>(x.S!.ToUpper(), x.T), x.N })
+        AssertRows(q => q.Select(x => new { K = new KeyValuePair<string, string?>(x.S!.ToUpper(), x.T), x.N })
                 .AsEnumerable().Select(x => Show(x.K.Key) + ":" + Show(x.K.Value) + ":" + x.N),
             expected);
-        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { R = new PRec(x.S!.ToUpper(), x.T), x.N })
+        AssertRows(q => q.Select(x => new { R = new PRec(x.S!.ToUpper(), x.T), x.N })
                 .AsEnumerable().Select(x => Show(x.R.S) + ":" + Show(x.R.T) + ":" + x.N),
             expected);
     }
@@ -174,22 +173,21 @@ public class NativeMemberlessConstructionCaseMappingTests(TemporaryDatabaseFixtu
 
     // Each row answers the oracle, or throws NativeOnly's decline.
     private void AssertRows(
-        string mode,
         Func<IQueryable<Row>, IEnumerable<string>> query,
         string[] expected,
         [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
-        var collection = Seed(name + mode);
+        var collection = Seed(name);
         var labels = new[] { "value", "null", "missing", "accent" };
         var actual = new List<string>();
         foreach (var label in labels)
         {
-            using var db = CreateContext(collection, Enum.Parse<MongoQueryProvider>(mode));
+            using var db = CreateContext(collection);
             try
             {
                 actual.Add(string.Join(",", query(db.Entities.AsNoTracking().Where(x => x.Label == label)).ToList()));
             }
-            catch (NativeTranslationNotSupportedException) when (mode == nameof(MongoQueryProvider.NativeOnly))
+            catch (NativeTranslationNotSupportedException)
             {
                 actual.Add(Throws);
             }
@@ -214,12 +212,11 @@ public class NativeMemberlessConstructionCaseMappingTests(TemporaryDatabaseFixtu
         return database.OpenCollection<Row>(collectionName);
     }
 
-    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 }

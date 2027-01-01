@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -124,9 +123,9 @@ public class NativeCollectionIncludeBesideOwnedTests(TemporaryDatabaseFixture da
         public int OwnerId { get; set; }
     }
 
-    private class BesideDbContext(TemporaryDatabaseFixture database, string suffix, MongoQueryProvider mode)
+    private class BesideDbContext(TemporaryDatabaseFixture database, string suffix)
         : DbContext(new DbContextOptionsBuilder<BesideDbContext>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, b => b.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options)
@@ -256,20 +255,20 @@ public class NativeCollectionIncludeBesideOwnedTests(TemporaryDatabaseFixture da
     {
         var suffix = Seed(test);
 
-        string[] Run(MongoQueryProvider mode, Func<IQueryable<TEntity>, IQueryable<TEntity>>? tracking = null)
+        string[] Run(Func<IQueryable<TEntity>, IQueryable<TEntity>>? tracking = null)
         {
-            using var db = new BesideDbContext(database, suffix, mode);
+            using var db = new BesideDbContext(database, suffix);
             return (tracking ?? (q => q))(query(db)).ToList().Select(describe).ToArray();
         }
 
-        var rows = Run(MongoQueryProvider.NativeOnly);
+        var rows = Run();
 
         if (!trackingOnly)
         {
-            Assert.Equal(rows, Run(MongoQueryProvider.NativeOnly, q => q.AsNoTracking()));
+            Assert.Equal(rows, Run(q => q.AsNoTracking()));
         }
 
-        Assert.Equal(rows, Run(MongoQueryProvider.NativeOnly, q => q.AsNoTrackingWithIdentityResolution()));
+        Assert.Equal(rows, Run(q => q.AsNoTrackingWithIdentityResolution()));
         return rows;
     }
 
@@ -352,7 +351,7 @@ public class NativeCollectionIncludeBesideOwnedTests(TemporaryDatabaseFixture da
     [Fact]
     public void Filter_in_an_Include_of_an_entity_with_an_owned_navigation_is_applied_or_refused_not_ignored()
     {
-        using var db = new BesideDbContext(database, Seed("FilterRefused"), MongoQueryProvider.NativeOnly);
+        using var db = new BesideDbContext(database, Seed("FilterRefused"));
         var query = db.Owners.Include(o => o.Kids.Where(k => k.Age > 6));
 
         var ages = query.ToList().SelectMany(o => o.Kids).Select(k => k.Age).ToList();
@@ -371,9 +370,9 @@ public class NativeCollectionIncludeBesideOwnedTests(TemporaryDatabaseFixture da
         var suffix = Seed(operation);
 
         // Only ann is in both operands.
-        string[] Run(MongoQueryProvider mode)
+        string[] Run()
         {
-            using var db = new BesideDbContext(database, suffix, mode);
+            using var db = new BesideDbContext(database, suffix);
             var left = db.Owners.Where(o => o.Id == 1 || o.Id == 3).Include(o => o.Kids);
             var right = db.Owners.Where(o => o.Id == 1 || o.Id == 2).Include(o => o.Kids);
             var query = operation switch
@@ -386,7 +385,7 @@ public class NativeCollectionIncludeBesideOwnedTests(TemporaryDatabaseFixture da
             return query.AsNoTracking().ToList().Select(Describe).Order(StringComparer.Ordinal).ToArray();
         }
 
-        var native = Run(MongoQueryProvider.NativeOnly);
+        var native = Run();
         Assert.Equal(expected.Split(','), Names(native));
         Assert.All(native, r => Assert.Equal(
             r.StartsWith("ann") ? Ann + "|k11:b11,k12:-||-" : r.StartsWith("bob") ? "bob|-|-||k21:b21||-" : "cat|-|-||k31:-||-", r));

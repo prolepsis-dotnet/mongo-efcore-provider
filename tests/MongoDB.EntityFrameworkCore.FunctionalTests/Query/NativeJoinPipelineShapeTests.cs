@@ -27,7 +27,6 @@ using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -344,7 +343,6 @@ public class NativeJoinPipelineShapeTests(TemporaryDatabaseFixture database) : I
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .UseLoggerFactory(loggerFactory)
                 .EnableSensitiveDataLogging();
-            new MongoDbContextOptionsBuilder(optionsBuilder).UseQueryProvider(MongoQueryProvider.NativeOnly);
             return optionsBuilder.Options;
         }
 

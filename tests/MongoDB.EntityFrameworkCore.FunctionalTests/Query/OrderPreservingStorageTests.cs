@@ -25,7 +25,6 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -37,9 +36,8 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// computation, or a key that mixes the property with another value is still refused.
 /// </summary>
 /// <remarks>
-/// Stored forms are seeded as <see cref="BsonDocument"/> (the driver's POCO serializer ignores the converters). Answered cases run under
-/// <see cref="MongoQueryProvider.NativeOnly"/> against an
-/// oracle computed in memory over the materialized entities; refusals are asserted under <see cref="MongoQueryProvider.NativeOnly"/>.
+/// Stored forms are seeded as <see cref="BsonDocument"/> (the driver's POCO serializer ignores the converters). Answered cases are
+/// compared with an oracle computed in memory over the materialized entities.
 /// </remarks>
 public class OrderPreservingStorageTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -195,7 +193,7 @@ public class OrderPreservingStorageTests(TemporaryDatabaseFixture database) : IC
     [MemberData(nameof(SupportedCases))]
     public void Declared_or_built_in_order_preserving_storage_runs_on_the_server_and_is_correct(string query)
     {
-        var (oracle, run) = Arrange(query, Supported[query], MongoQueryProvider.NativeOnly);
+        var (oracle, run) = Arrange(query, Supported[query]);
 
         Assert.Equal(oracle, run());
     }
@@ -204,7 +202,7 @@ public class OrderPreservingStorageTests(TemporaryDatabaseFixture database) : IC
     [MemberData(nameof(StillRefusedCases))]
     public void Declaration_does_not_cover_sums_computations_or_mixed_keys(string query)
     {
-        var (_, run) = Arrange(query, StillRefused[query], MongoQueryProvider.NativeOnly);
+        var (_, run) = Arrange(query, StillRefused[query]);
 
         var message = Assert.Throws<NativeTranslationNotSupportedException>(() => run()).Message;
         Assert.Contains("Doc.Declared'", message);
@@ -215,7 +213,7 @@ public class OrderPreservingStorageTests(TemporaryDatabaseFixture database) : IC
     public void Declaration_does_not_leak_into_values_that_mix_or_add_stored_forms(string query)
     {
         var shape = Leaks.TryGetValue(query, out var leak) ? leak : UnderscoreParameters[query];
-        var (oracle, run) = Arrange(query, shape, MongoQueryProvider.NativeOnly);
+        var (oracle, run) = Arrange(query, shape);
 
         // Correct or loud, never a stored-form answer. (A Concat of the property with itself is correct.)
         var ex = Record.Exception(run);
@@ -234,7 +232,7 @@ public class OrderPreservingStorageTests(TemporaryDatabaseFixture database) : IC
     public void Values_that_mix_or_add_stored_forms_are_refused(string query)
     {
         var shape = Leaks.TryGetValue(query, out var leak) ? leak : UnderscoreParameters[query];
-        var (_, run) = Arrange(query, shape, MongoQueryProvider.NativeOnly);
+        var (_, run) = Arrange(query, shape);
 
         Assert.Throws<NativeTranslationNotSupportedException>(() => run());
     }
@@ -243,7 +241,7 @@ public class OrderPreservingStorageTests(TemporaryDatabaseFixture database) : IC
     [MemberData(nameof(UndeclaredCases))]
     public void Undeclared_converter_is_refused_and_the_message_names_the_opt_out(string query)
     {
-        var (_, run) = Arrange(query, Undeclared[query], MongoQueryProvider.NativeOnly);
+        var (_, run) = Arrange(query, Undeclared[query]);
 
         var message = Assert.Throws<NativeTranslationNotSupportedException>(() => run()).Message;
         Assert.Contains("Doc.Undeclared'", message);
@@ -256,7 +254,7 @@ public class OrderPreservingStorageTests(TemporaryDatabaseFixture database) : IC
     {
         var collection = database.OpenCollection<Doc>(
             TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(Declaration_can_be_set_and_removed_through_the_model)));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         var entity = db.Model.FindEntityType(typeof(Doc))!;
         Assert.True(entity.FindProperty(nameof(Doc.Declared))!.IsOrderPreservingStorage());
@@ -272,9 +270,9 @@ public class OrderPreservingStorageTests(TemporaryDatabaseFixture database) : IC
         Assert.False(property.Metadata.IsOrderPreservingStorage());
     }
 
-    private (string Oracle, Func<string> Run) Arrange(string query, Func<IQueryable<Doc>, object> shape, MongoQueryProvider mode)
+    private (string Oracle, Func<string> Run) Arrange(string query, Func<IQueryable<Doc>, object> shape)
     {
-        var name = TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(OrderPreservingStorageTests), query, mode)
+        var name = TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(OrderPreservingStorageTests), query)
                    + Guid.NewGuid().ToString("N")[..8];
 
         database.MongoDatabase.GetCollection<BsonDocument>(name).InsertMany(
@@ -294,7 +292,7 @@ public class OrderPreservingStorageTests(TemporaryDatabaseFixture database) : IC
 
         var collection = database.OpenCollection<Doc>(name);
 
-        using var materializing = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var materializing = CreateContext(collection);
         var entities = materializing.Entities.AsNoTracking().OrderBy(e => e.Seq).ToList();
         Assert.Equal(Values, entities.Select(e => e.Declared));
         Assert.Equal(Slots, entities.Select(e => e.Strong.Value));
@@ -304,12 +302,12 @@ public class OrderPreservingStorageTests(TemporaryDatabaseFixture database) : IC
 
         return (oracle, () =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return Normalize(shape(db.Entities.AsNoTracking()));
         });
     }
 
-    private static SingleEntityDbContext<Doc> CreateContext(TestCollection<Doc> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Doc> CreateContext(TestCollection<Doc> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: mb =>
@@ -326,7 +324,6 @@ public class OrderPreservingStorageTests(TemporaryDatabaseFixture database) : IC
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private static string Normalize(object? value)

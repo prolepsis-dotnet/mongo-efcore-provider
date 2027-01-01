@@ -578,13 +578,6 @@ internal static class ContainsOverComputedValueRewriter
             return ReferenceEquals(guard.Visit(original), original) && !guard._canDiffer;
         }
 
-        public static bool DividesByVariable(Expression value)
-        {
-            var finder = new DivisionFinder();
-            finder.Visit(value);
-            return finder.Found;
-        }
-
         // A captured value isn't known.
         public static bool IsNeverZero(Expression divisor)
             => WithoutWidening(divisor) is ConstantExpression constant && ToNumber(constant) is not null and not 0 || IsPositive(divisor);
@@ -777,17 +770,6 @@ internal static class ContainsOverComputedValueRewriter
                     _parameters.Add(node);
 
                 return node;
-            }
-        }
-
-        private sealed class DivisionFinder : ExpressionVisitor
-        {
-            public bool Found { get; private set; }
-
-            protected override Expression VisitBinary(BinaryExpression node)
-            {
-                Found |= IsByVariable(node);
-                return base.VisitBinary(node);
             }
         }
     }

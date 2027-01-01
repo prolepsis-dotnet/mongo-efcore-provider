@@ -22,7 +22,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 
@@ -70,7 +69,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
     }
 
     private static SingleEntityDbContext<T> CreateContext<T>(
-        TestCollection<T> collection, MongoQueryProvider mode, Action<ModelBuilder>? model = null)
+        TestCollection<T> collection, Action<ModelBuilder>? model = null)
         where T : class
         => SingleEntityDbContext.Create(
             collection,
@@ -78,7 +77,6 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     [Fact]
@@ -88,7 +86,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         var raw = collection.Raw;
         raw.InsertOne(new BsonDocument { { "_id", ObjectId.GenerateNewId() } });
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         var ex = Assert.Throws<InvalidOperationException>(() => db.Entities.ToList());
         Assert.Equal("Document element is missing for required non-nullable property 'Score'.", ex.Message);
     }
@@ -100,7 +98,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         var raw = collection.Raw;
         raw.InsertOne(new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Score", BsonNull.Value } });
 
-        using var native = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var native = CreateContext(collection);
         var score = native.Entities.ToList().Single().Score;
         Assert.Equal(default, score);
     }
@@ -112,7 +110,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         var raw = collection.Raw;
         raw.InsertOne(new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Score", 7 }, { "Bonus", BsonNull.Value } });
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         Assert.Null(db.Entities.ToList().Single().Bonus);
     }
 
@@ -136,7 +134,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         doc[element] = BsonNull.Value;
         raw.InsertOne(doc);
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         var ex = Assert.Throws<InvalidOperationException>(() => db.Entities.ToList());
         Assert.Equal($"Document element is null for required non-nullable property '{element}'.", ex.Message);
     }
@@ -147,7 +145,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         var collection = database.NewCollection<Scored>();
         collection.Seed(new Scored { Id = ObjectId.GenerateNewId(), Score = 42, Bonus = 5 });
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         var entity = db.Entities.ToList().Single();
 
         Assert.Equal(42, entity.Score);
@@ -171,7 +169,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         Action<ModelBuilder> model = mb => mb.Entity<WithOwned>().OwnsOne(e => e.Stats);
 
         // InvalidOperationException from the streaming materializer, not NativeTranslationNotSupportedException.
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, model);
+        using var db = CreateContext(collection, model);
         Assert.Throws<InvalidOperationException>(() => db.Entities.ToList());
     }
 
@@ -189,7 +187,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         Action<ModelBuilder> model = mb => mb.Entity<WithOwned>().OwnsOne(e => e.Stats);
 
         // A present-but-null required owned scalar materializes to default(T).
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, model);
+        using var db = CreateContext(collection, model);
         Assert.Equal(0, db.Entities.ToList().Single().Stats.Score);
     }
 
@@ -200,9 +198,9 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         var collection = database.NewCollection<StringKeyed>();
         collection.Seed([new StringKeyed { Id = "ab", Label = "x" }, new StringKeyed { Id = "abcde", Label = null }]);
 
-        var result = NativeModeAssert.NativeRows(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var context = CreateContext(collection, mode, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+            using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
             return context.Entities.OrderBy(e => e.Id).Select(e => new { e.Id, L = e.Id.Length + 5 }).ToList();
         });
 
@@ -219,34 +217,34 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         var nullCollection = database.NewCollection<StringKeyed>(nameof(Nullable_non_key_string_length_expression_projection_goes_native_and_throws_on_null) + "_null");
         nullCollection.Seed([new StringKeyed { Id = "ab", Label = "x" }, new StringKeyed { Id = "abcde", Label = null }]);
 
-        var result = NativeModeAssert.NativeRows(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var context = CreateContext(collection, mode, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+            using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
             return context.Entities.OrderBy(e => e.Id).Select(e => new { e.Id, L = e.Label!.Length + 5 }).ToList();
         });
         Assert.Equal([("ab", 6), ("abcde", 7)], result.Select(r => (r.Id, r.L)));
 
-        AssertThrowsNullableObjectMustHaveAValue(mode =>
+        AssertThrowsNullableObjectMustHaveAValue(() =>
         {
-            using var context = CreateContext(nullCollection, mode, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+            using var context = CreateContext(nullCollection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
             _ = context.Entities.OrderBy(e => e.Id).Select(e => new { e.Id, L = e.Label!.Length + 5 }).ToList();
         });
     }
 
     // EF's own message for reading a null through Nullable<T>.Value, which is what EF relational throws for a null
     // behind a non-nullable projected type (upstream Non_nullable_property_through_optional_navigation).
-    private static void AssertThrowsNullableObjectMustHaveAValue(Action<MongoQueryProvider> run)
+    private static void AssertThrowsNullableObjectMustHaveAValue(Action run)
     {
-        var exception = Assert.Throws<InvalidOperationException>(() => run(MongoQueryProvider.NativeOnly));
+        var exception = Assert.Throws<InvalidOperationException>(() => run());
         NullableValueMessage.AssertIs(exception.Message);
     }
 
     // Each shape reads a null-propagated scalar (Length/IndexOf over a nullable string) behind a non-nullable type. The
     // result is widened to long client-side, after ToList, so one theory covers int and long leaves.
     private static List<long> RunNullableStringScalarShape(
-        TestCollection<StringKeyed> collection, MongoQueryProvider mode, string shape)
+        TestCollection<StringKeyed> collection, string shape)
     {
-        using var context = CreateContext(collection, mode, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+        using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
         var ordered = context.Entities.OrderBy(e => e.Id);
         return shape switch
         {
@@ -272,7 +270,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         var collection = database.NewCollection<StringKeyed>(values: [shape]);
         collection.Seed([new StringKeyed { Id = "ab", Label = "x" }, new StringKeyed { Id = "abcde", Label = "yy" }]);
 
-        var result = NativeModeAssert.NativeRows(mode => RunNullableStringScalarShape(collection, mode, shape));
+        var result = NativeModeAssert.NativeRows(() => RunNullableStringScalarShape(collection, shape));
 
         Assert.Equal(expected, result);
     }
@@ -289,7 +287,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         var collection = database.NewCollection<StringKeyed>(values: [shape]);
         collection.Seed([new StringKeyed { Id = "ab", Label = "x" }, new StringKeyed { Id = "abcde", Label = null }]);
 
-        AssertThrowsNullableObjectMustHaveAValue(mode => RunNullableStringScalarShape(collection, mode, shape));
+        AssertThrowsNullableObjectMustHaveAValue(() => RunNullableStringScalarShape(collection, shape));
     }
 
     // $max/$min skip a null operand and Math.Sign's $switch orders a null below 0, so the server answers a non-null
@@ -304,7 +302,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         var collection = database.NewCollection<StringKeyed>(values: [function]);
         collection.Seed([new StringKeyed { Id = "ab", Label = "x" }, new StringKeyed { Id = "abcde", Label = null }]);
 
-        using var context = CreateContext(collection, MongoQueryProvider.NativeOnly, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+        using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
         List<int> Run(IQueryable<StringKeyed> rows) => function switch
         {
             "Max" => rows.Select(e => new { V = Math.Max(e.Label!.Length, e.Id.Length) }).ToList().Select(r => r.V).ToList(),
@@ -323,7 +321,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         var collection = database.NewCollection<StringKeyed>();
         collection.Seed([new StringKeyed { Id = "ab", Label = "x" }, new StringKeyed { Id = "abcde", Label = null }]);
 
-        using var context = CreateContext(collection, MongoQueryProvider.NativeOnly, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+        using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
         var result = context.Entities.OrderBy(e => e.Id).Select(e => new { L = (int?)e.Label!.Length }).ToList();
 
         Assert.Equal([1, null], result.Select(r => r.L));
@@ -337,9 +335,9 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         var collection = database.NewCollection<StringKeyed>();
         collection.Seed([new StringKeyed { Id = "ab", Label = "x" }, new StringKeyed { Id = "abcde", Label = null }]);
 
-        AssertThrowsNullableObjectMustHaveAValue(mode =>
+        AssertThrowsNullableObjectMustHaveAValue(() =>
         {
-            using var context = CreateContext(collection, mode, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+            using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
             _ = context.Entities.Select(e => new { e.Label!.Length }).Distinct().ToList();
         });
     }
@@ -352,9 +350,9 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         var collection = database.NewCollection<StringKeyed>();
         collection.Seed([new StringKeyed { Id = "ab", Label = "x" }, new StringKeyed { Id = "abcde", Label = null }]);
 
-        AssertThrowsNullableObjectMustHaveAValue(mode =>
+        AssertThrowsNullableObjectMustHaveAValue(() =>
         {
-            using var context = CreateContext(collection, mode, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+            using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
             _ = context.Entities.Select(e => new { L = e.Id.Length })
                 .Union(context.Entities.Select(e => new { L = e.Label!.Length }))
                 .ToList();
@@ -372,7 +370,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         var collection = database.NewCollection<StringKeyed>(values: [op]);
         collection.Seed([new StringKeyed { Id = "ab", Label = null }, new StringKeyed { Id = "abcde", Label = null }]);
 
-        using var context = CreateContext(collection, MongoQueryProvider.NativeOnly, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+        using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
         var lengths = context.Entities.Select(e => e.Label!.Length);
         AssertThrowsOnNull(() => op switch
         {
@@ -389,9 +387,9 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         var collection = database.NewCollection<StringKeyed>();
         collection.Seed([new StringKeyed { Id = "ab", Label = "x" }, new StringKeyed { Id = "abcde", Label = "yy" }]);
 
-        var result = NativeModeAssert.NativeRows(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var context = CreateContext(collection, mode, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+            using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
             return new List<int> { context.Entities.Select(e => e.Label!.Length).Sum() };
         });
 
@@ -404,7 +402,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
             new StringKeyed { Id = "ab", Label = "x" }, new StringKeyed { Id = "abc", Label = null },
             new StringKeyed { Id = "abcde", Label = "yy" }
         ]);
-        using var nativeOnly = CreateContext(mixed, MongoQueryProvider.NativeOnly, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+        using var nativeOnly = CreateContext(mixed, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
         Assert.Equal(3, nativeOnly.Entities.Select(e => e.Label!.Length).Sum());
     }
 
@@ -430,7 +428,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
     public void Selectorless_aggregate_over_distinct_nullable_string_length_never_reads_null_as_zero(string op)
     {
         var collection = CreateAllNullLabelCollection(nameof(Selectorless_aggregate_over_distinct_nullable_string_length_never_reads_null_as_zero), op);
-        using var context = CreateContext(collection, MongoQueryProvider.NativeOnly, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+        using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
         var lengths = context.Entities.Select(e => e.Label!.Length).Distinct();
         AssertThrowsOnNull(() => op switch
         {
@@ -448,7 +446,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
     public void Selector_aggregate_over_distinct_nullable_string_length_never_reads_null_as_zero(string op)
     {
         var collection = CreateAllNullLabelCollection(nameof(Selector_aggregate_over_distinct_nullable_string_length_never_reads_null_as_zero), op);
-        using var context = CreateContext(collection, MongoQueryProvider.NativeOnly, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+        using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
         var rows = context.Entities.Select(e => new { L = e.Label!.Length }).Distinct();
         AssertThrowsOnNull(() => op switch
         {
@@ -464,7 +462,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
     public void Nullable_selector_aggregate_over_distinct_nullable_string_length_reads_null()
     {
         var collection = CreateAllNullLabelCollection(nameof(Nullable_selector_aggregate_over_distinct_nullable_string_length_reads_null), "n");
-        using var context = CreateContext(collection, MongoQueryProvider.NativeOnly, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+        using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
         Assert.Null(context.Entities.Select(e => new { L = e.Label!.Length }).Distinct().Max(a => (int?)a.L));
     }
 
@@ -476,7 +474,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
     public void GroupBy_over_distinct_nullable_string_length_key_throws_on_null(string shape)
     {
         var collection = CreateAllNullLabelCollection(nameof(GroupBy_over_distinct_nullable_string_length_key_throws_on_null), shape);
-        using var context = CreateContext(collection, MongoQueryProvider.NativeOnly, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+        using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
         var rows = context.Entities.Select(e => new { e.Id, L = e.Label!.Length }).Distinct();
         var ex = Assert.Throws<InvalidOperationException>(() => shape switch
         {
@@ -495,7 +493,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
     public void GroupBy_over_distinct_nullable_string_length_declines(string shape)
     {
         var collection = CreateAllNullLabelCollection(nameof(GroupBy_over_distinct_nullable_string_length_declines), shape);
-        using var context = CreateContext(collection, MongoQueryProvider.NativeOnly, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+        using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
         var rows = context.Entities.Select(e => new { e.Id, L = e.Label!.Length }).Distinct();
         Assert.Throws<NativeTranslationNotSupportedException>(() => shape switch
         {
@@ -511,7 +509,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
     public void GroupBy_over_distinct_nullable_cast_of_string_length_reads_null()
     {
         var collection = CreateAllNullLabelCollection(nameof(GroupBy_over_distinct_nullable_cast_of_string_length_reads_null), "n");
-        using var context = CreateContext(collection, MongoQueryProvider.NativeOnly, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+        using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
         var result = context.Entities.Select(e => new { e.Id, L = e.Label!.Length }).Distinct()
             .GroupBy(x => (int?)x.L).Select(g => new { g.Key, C = g.Count() }).ToList();
         var group = Assert.Single(result);
@@ -527,7 +525,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
     {
         var collection = database.NewCollection<StringKeyed>();
         collection.Seed([new StringKeyed { Id = "ab", Label = "x" }, new StringKeyed { Id = "abcde", Label = null }]);
-        using var context = CreateContext(collection, MongoQueryProvider.NativeOnly, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+        using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
 
         var result = context.Entities.Select(e => new { L = e.Label!.Length }).Distinct().Where(x => x.L < 3).ToList();
 
@@ -541,7 +539,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
     {
         var collection = database.NewCollection<StringKeyed>();
         collection.Seed([new StringKeyed { Id = "ab", Label = "x" }, new StringKeyed { Id = "abcde", Label = null }]);
-        using var context = CreateContext(collection, MongoQueryProvider.NativeOnly, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+        using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
 
         var result = context.Entities.Select(e => e.Label!.Length).Distinct().Where(l => l < 3).ToList();
 
@@ -553,7 +551,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
     public void Aggregate_over_set_op_operand_nullable_string_length_never_reads_null_as_zero()
     {
         var collection = CreateAllNullLabelCollection(nameof(Aggregate_over_set_op_operand_nullable_string_length_never_reads_null_as_zero), "c");
-        using var context = CreateContext(collection, MongoQueryProvider.NativeOnly, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+        using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
         var exception = Assert.Throws<InvalidOperationException>(() => context.Entities.Where(e => e.Id == "none").Select(e => e.Id.Length)
             .Concat(context.Entities.Select(e => e.Label!.Length)).Max());
         NullableValueMessage.AssertIs(exception.Message);
@@ -572,9 +570,9 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
     }
 
     private class JoinDbContext(
-        TemporaryDatabaseFixture database, string owners, string pets, MongoQueryProvider mode)
+        TemporaryDatabaseFixture database, string owners, string pets)
         : DbContext(new DbContextOptionsBuilder<JoinDbContext>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, b => b.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, UncachedModelKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options)
@@ -610,9 +608,9 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         database.OpenCollection<JoinPet>(pets).Seed(
             [new JoinPet { Id = "pet1", OwnerId = "o1" }, new JoinPet { Id = "pet22", OwnerId = "o2" }]);
 
-        List<(string Name, int L)> Run(MongoQueryProvider mode)
+        List<(string Name, int L)> Run()
         {
-            using var context = new JoinDbContext(database, owners, pets, mode);
+            using var context = new JoinDbContext(database, owners, pets);
             return context.Owners
                 .GroupJoin(context.Pets, o => o.Id, p => p.OwnerId, (o, ps) => new { o, ps })
                 .SelectMany(x => x.ps.DefaultIfEmpty(), (x, p) => new { x.o.Name, L = p!.Id.Length + 5 })
@@ -626,7 +624,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         Assert.Equal([("A", 9), ("B", 10)], result);
 
         database.OpenCollection<JoinOwner>(owners).Seed(new JoinOwner { Id = "o3", Name = "C" });
-        AssertThrowsNullableObjectMustHaveAValue(mode => Run(mode));
+        AssertThrowsNullableObjectMustHaveAValue(() => Run());
     }
 
     // The bare-body join-scope arm (`... select p.Id.Length`, no wrapping `new`): an unmatched row must never read 0.
@@ -640,7 +638,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
             [new JoinOwner { Id = "o1", Name = "A" }, new JoinOwner { Id = "o2", Name = "B" }]);
         database.OpenCollection<JoinPet>(pets).Seed([new JoinPet { Id = "pet1", OwnerId = "o1" }]);
 
-        using var context = new JoinDbContext(database, owners, pets, MongoQueryProvider.NativeOnly);
+        using var context = new JoinDbContext(database, owners, pets);
         var exception = Assert.Throws<InvalidOperationException>(() => context.Owners
             .GroupJoin(context.Pets, o => o.Id, p => p.OwnerId, (o, ps) => new { o, ps })
             .SelectMany(x => x.ps.DefaultIfEmpty(), (x, p) => p!.Id.Length)

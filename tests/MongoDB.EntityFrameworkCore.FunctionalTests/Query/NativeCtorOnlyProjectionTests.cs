@@ -22,7 +22,6 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 using Xunit;
 
@@ -31,7 +30,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 public class NativeCtorOnlyProjectionTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
     private static SingleEntityDbContext<T> CreateContext<T>(
-        TestCollection<T> collection, MongoQueryProvider mode, Action<ModelBuilder>? modelBuilderAction = null)
+        TestCollection<T> collection, Action<ModelBuilder>? modelBuilderAction = null)
         where T : class
         => SingleEntityDbContext.Create(
             collection,
@@ -39,7 +38,6 @@ public class NativeCtorOnlyProjectionTests(TemporaryDatabaseFixture database) : 
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private string UniqueCollectionName(string name)
@@ -73,7 +71,7 @@ public class NativeCtorOnlyProjectionTests(TemporaryDatabaseFixture database) : 
     public void Select_with_whole_entity_ctor_only_dto_goes_native()
     {
         var collection = SeedCustomers(nameof(Select_with_whole_entity_ctor_only_dto_goes_native));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         // Succeeding under NativeOnly proves it went native (NativeRoute.WholeEntity, no $project).
         var results = db.Entities.Select(x => new CustomerDtoWithEntityInCtor(x)).ToList();
@@ -87,7 +85,7 @@ public class NativeCtorOnlyProjectionTests(TemporaryDatabaseFixture database) : 
     public void Select_with_whole_entity_ctor_only_dto_composed_with_take_goes_native()
     {
         var collection = SeedCustomers(nameof(Select_with_whole_entity_ctor_only_dto_composed_with_take_goes_native));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         // VisitProjectedQuery's WholeEntity branch must stay correct with a composed terminal ($limit) after the
         // ctor-wrap Select.
@@ -109,7 +107,7 @@ public class NativeCtorOnlyProjectionTests(TemporaryDatabaseFixture database) : 
     public void Select_with_scalar_ctor_only_dto_goes_native()
     {
         var collection = SeedCustomers(nameof(Select_with_scalar_ctor_only_dto_goes_native));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         var results = db.Entities.Select(x => new IdWrapper(x.CustomerID)).ToList();
 
@@ -155,7 +153,7 @@ public class NativeCtorOnlyProjectionTests(TemporaryDatabaseFixture database) : 
     public void Select_with_owned_nav_entity_ctor_only_dto_reads_the_owned_entity()
     {
         var collection = SeedBlogWithAddress(nameof(Select_with_owned_nav_entity_ctor_only_dto_reads_the_owned_entity));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
 
         // AsNoTracking: a tracking query rejects projecting an owned entity without its owner (EF constraint).
         var results = db.Entities.AsNoTracking().Select(b => new AddressDto(b.Address)).ToList();
@@ -177,7 +175,7 @@ public class NativeCtorOnlyProjectionTests(TemporaryDatabaseFixture database) : 
     public void Select_with_two_argument_ctor_only_dto_goes_native()
     {
         var collection = SeedCustomers(nameof(Select_with_two_argument_ctor_only_dto_goes_native));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         // Succeeding under NativeOnly proves it went native.
         var results = db.Entities.Select(x => new TwoArgDto(x.CustomerID, x.CustomerID)).ToList();
@@ -227,9 +225,9 @@ public class NativeCtorOnlyProjectionTests(TemporaryDatabaseFixture database) : 
     {
         var collection = SeedPeople(nameof(Whole_entity_into_object_array_goes_native));
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.OrderBy(p => p.Name).Select(p => new object[] { p }).ToList()
                 .Select(row => $"{row.Length}:{Describe((Person)row[0])}")
                 .ToList();
@@ -243,9 +241,9 @@ public class NativeCtorOnlyProjectionTests(TemporaryDatabaseFixture database) : 
     {
         var collection = SeedPeople(nameof(Whole_entity_into_object_list_goes_native));
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.OrderBy(p => p.Name).Select(p => new List<object> { p }).ToList()
                 .Select(row => $"{row.Count}:{Describe((Person)row[0])}")
                 .ToList();
@@ -259,9 +257,9 @@ public class NativeCtorOnlyProjectionTests(TemporaryDatabaseFixture database) : 
     {
         var collection = SeedPeople(nameof(Whole_entity_ctor_argument_with_member_assignment_goes_native));
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.OrderBy(p => p.Name).Select(p => new PersonWrapper(p) { Town = p.City }).ToList()
                 .Select(w => $"{Describe(w.Person)}/{w.Town ?? "<null>"}")
                 .ToList();
@@ -277,7 +275,7 @@ public class NativeCtorOnlyProjectionTests(TemporaryDatabaseFixture database) : 
     public void Whole_entity_in_client_construction_is_the_tracked_instance(int shape)
     {
         var collection = SeedPeople(nameof(Whole_entity_in_client_construction_is_the_tracked_instance) + shape);
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         // Loaded first, so identity resolution must hand back this very instance from the construction query.
         var ann = db.Entities.Single(p => p.Name == "Ann");
@@ -304,7 +302,7 @@ public class NativeCtorOnlyProjectionTests(TemporaryDatabaseFixture database) : 
     {
         var collection = SeedBlogWithAddress(
             nameof(Whole_entity_and_its_owned_reference_into_object_array_is_evaluated_on_the_client));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
 
         var row = Assert.Single(db.Entities.Select(b => new object[] { b, b.Address }).ToList());
         Assert.Equal("Alpha", Assert.IsType<Blog>(row[0]).Title);
@@ -319,9 +317,9 @@ public class NativeCtorOnlyProjectionTests(TemporaryDatabaseFixture database) : 
     {
         var collection = SeedPeople(nameof(Scalar_only_array_construction_is_not_fetched_as_whole_documents));
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.OrderBy(p => p.Name).Select(p => new[] { p.Name }).ToList()
                 .Select(row => string.Join(",", row))
                 .ToList();
@@ -337,7 +335,6 @@ public class NativeCtorOnlyProjectionTests(TemporaryDatabaseFixture database) : 
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
                 b.EnableSensitiveDataLogging();
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
             });
         _ = loggingDb.Entities.Select(p => new[] { p.Name }).ToList();
         Assert.Contains("\"_ctorArg0\" : \"$Name\"", spy.GetLogMessageByEventId(MongoEventId.ExecutedMqlQuery)!);
@@ -349,7 +346,7 @@ public class NativeCtorOnlyProjectionTests(TemporaryDatabaseFixture database) : 
     public void Whole_entity_object_array_union_declines()
     {
         var collection = SeedPeople(nameof(Whole_entity_object_array_union_declines));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         Assert.Throws<NativeTranslationNotSupportedException>(
             () => db.Entities.Where(p => p.Name == "Ann").Select(p => new object[] { p })

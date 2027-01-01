@@ -22,7 +22,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -57,11 +56,10 @@ public class NativeLocalCollectionContainsTests(TemporaryDatabaseFixture databas
         return collection;
     }
 
-    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(collection, optionsBuilderAction: b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
         });
 
     /// <summary>Runs <paramref name="query"/> through <c>NativeModeAssert.NativeRows</c>; returns the sorted Names.</summary>
@@ -69,9 +67,9 @@ public class NativeLocalCollectionContainsTests(TemporaryDatabaseFixture databas
         string name, Func<IQueryable<Row>, IQueryable<Row>> query, bool allowEmpty = false)
     {
         var collection = Seed(name);
-        return NativeModeAssert.NativeRows(mode =>
+        return NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return query(db.Entities).Select(r => r.Name).AsEnumerable().Order().ToList();
         }, allowEmpty);
     }
@@ -134,21 +132,18 @@ public class NativeLocalCollectionContainsTests(TemporaryDatabaseFixture databas
     public void Filtered_parameter_collection_is_re_evaluated_per_execution()
     {
         var collection = Seed(nameof(Filtered_parameter_collection_is_re_evaluated_per_execution));
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly })
+        var id = "a";
+        using (var db = CreateContext(collection))
         {
-            var id = "a";
-            using (var db = CreateContext(collection, mode))
-            {
-                Assert.Equal(["a"], db.Entities.Where(r => new List<string?> { "zzz", id }.Where(n => n != null).Contains(r.Name))
-                    .Select(r => r.Name).ToList());
-            }
+            Assert.Equal(["a"], db.Entities.Where(r => new List<string?> { "zzz", id }.Where(n => n != null).Contains(r.Name))
+                .Select(r => r.Name).ToList());
+        }
 
-            id = "b";
-            using (var db = CreateContext(collection, mode))
-            {
-                Assert.Equal(["b"], db.Entities.Where(r => new List<string?> { "zzz", id }.Where(n => n != null).Contains(r.Name))
-                    .Select(r => r.Name).ToList());
-            }
+        id = "b";
+        using (var db = CreateContext(collection))
+        {
+            Assert.Equal(["b"], db.Entities.Where(r => new List<string?> { "zzz", id }.Where(n => n != null).Contains(r.Name))
+                .Select(r => r.Name).ToList());
         }
     }
 
@@ -157,15 +152,12 @@ public class NativeLocalCollectionContainsTests(TemporaryDatabaseFixture databas
     {
         var names = new List<string> { "a", "b" };
         var collection = Seed(nameof(Filter_capturing_another_variable_is_evaluated_per_execution));
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly })
+        foreach (var (excluded, expected) in new[] { ("a", "b"), ("b", "a") })
         {
-            foreach (var (excluded, expected) in new[] { ("a", "b"), ("b", "a") })
-            {
-                using var db = CreateContext(collection, mode);
-                Assert.Equal(
-                    [expected],
-                    db.Entities.Where(r => names.Where(n => n != excluded).Contains(r.Name)).Select(r => r.Name).ToList());
-            }
+            using var db = CreateContext(collection);
+            Assert.Equal(
+                [expected],
+                db.Entities.Where(r => names.Where(n => n != excluded).Contains(r.Name)).Select(r => r.Name).ToList());
         }
     }
 
@@ -177,7 +169,7 @@ public class NativeLocalCollectionContainsTests(TemporaryDatabaseFixture databas
     {
         var pairs = new[] { Tuple.Create(Guid.Empty, 1) };
         var collection = Seed(nameof(Tuple_contains_with_guid_decimal_and_datetime_elements_matches_stored_values_natively));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         var r0 = db.Entities.Where(r => pairs.Contains(Tuple.Create(r.G, r.A))).Select(r => r.Name).ToList();
         Assert.Equal(["a", "c"], r0.Order());
         var dPairs = new[] { Tuple.Create(0m, 1) };
@@ -200,7 +192,7 @@ public class NativeLocalCollectionContainsTests(TemporaryDatabaseFixture databas
     public void Negated_contains_over_prepopulated_user_collection_is_refused()
     {
         var collection = Seed(nameof(Negated_contains_over_prepopulated_user_collection_is_refused));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         Assert.Throws<MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(
             () => db.Entities.Where(r => !new PrePopulatedNames().Contains(r.Name)).Select(r => r.Name).ToList());
     }
@@ -222,9 +214,9 @@ public class NativeLocalCollectionContainsTests(TemporaryDatabaseFixture databas
         ]);
 
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = CreateContext(collection, mode);
+                using var db = CreateContext(collection);
                 return db.Entities
                     .Where(r => new[] { past, future }.Where(d => d > DateTime.UtcNow).Contains(r.T))
                     .Select(r => r.Name).ToList();
@@ -239,9 +231,9 @@ public class NativeLocalCollectionContainsTests(TemporaryDatabaseFixture databas
 
         // Main's answer: no row stores a value derived from the moment of the query, and nothing throws.
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = CreateContext(collection, mode);
+                using var db = CreateContext(collection);
                 return db.Entities
                     .Where(r => new[] { DateTime.UtcNow.AddYears(-50), DateTime.UtcNow.AddYears(50) }
                         .Where(d => d > DateTime.UtcNow).Contains(r.T))

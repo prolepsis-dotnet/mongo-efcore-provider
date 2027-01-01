@@ -24,7 +24,6 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -47,7 +46,7 @@ public class ElementLeafCoverageGapTests(TemporaryDatabaseFixture database) : IC
     }
 
     private static SingleEntityDbContext<Owner> CreateOwners(
-        TestCollection<Owner> collection, MongoQueryProvider mode, QueryTrackingBehavior tracking)
+        TestCollection<Owner> collection, QueryTrackingBehavior tracking)
         => SingleEntityDbContext.Create(
             collection,
             mb => mb.Entity<Owner>().OwnsMany(e => e.Kids, o => o.HasElementName("Kids")),
@@ -55,7 +54,6 @@ public class ElementLeafCoverageGapTests(TemporaryDatabaseFixture database) : IC
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
                 b.UseQueryTrackingBehavior(tracking);
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private static string Describe(Owner owner) => owner.Name + "!";
@@ -80,13 +78,13 @@ public class ElementLeafCoverageGapTests(TemporaryDatabaseFixture database) : IC
     {
         var name = TemporaryDatabaseFixtureBase.CreateCollectionName("gapWholeDoc") + Guid.NewGuid().ToString("N")[..8];
         var collection = database.OpenCollection<Owner>(name);
-        using (var seed = CreateOwners(collection, MongoQueryProvider.NativeOnly, QueryTrackingBehavior.TrackAll))
+        using (var seed = CreateOwners(collection, QueryTrackingBehavior.TrackAll))
         {
             seed.Entities.Add(new Owner { Id = 1, Name = "x", Kids = [new Kid { W = 1 }, new Kid { W = 2 }] });
             seed.SaveChanges();
         }
 
-        using var db = CreateOwners(collection, MongoQueryProvider.NativeOnly, tracking);
+        using var db = CreateOwners(collection, tracking);
         if (tracking == QueryTrackingBehavior.TrackAll)
             db.Entities.Single(e => e.Id == 1).Kids[1].W = 99; // unsaved: a stored-value Select must not see it
 
@@ -131,7 +129,7 @@ public class ElementLeafCoverageGapTests(TemporaryDatabaseFixture database) : IC
         public Animal Animal { get; set; } = null!;
     }
 
-    private AnimalDbContext CreateAnimals(MongoQueryProvider mode, string name, out ObjectId rex, out ObjectId fido)
+    private AnimalDbContext CreateAnimals(string name, out ObjectId rex, out ObjectId fido)
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var animals = TemporaryDatabaseFixtureBase.CreateCollectionName(name) + "A" + suffix;
@@ -148,14 +146,14 @@ public class ElementLeafCoverageGapTests(TemporaryDatabaseFixture database) : IC
             new Method { Id = ObjectId.GenerateNewId(), Name = "Chip", Rank = 1, Active = true, AnimalId = rex },
             new Method { Id = ObjectId.GenerateNewId(), Name = "Tattoo", Rank = 2, Active = false, AnimalId = rex }
         ]);
-        return new AnimalDbContext(database, animals, methods, mode);
+        return new AnimalDbContext(database, animals, methods);
     }
 
     /// <summary>A negated element leaf is an operator the shaper evaluates over what the leaf read (<c>IsClientOperator</c>: Not).</summary>
     [Fact]
     public void Not_over_an_element_leaf_is_evaluated_by_the_shaper()
     {
-        using var db = CreateAnimals(MongoQueryProvider.NativeOnly, nameof(Not_over_an_element_leaf_is_evaluated_by_the_shaper), out var rex, out _);
+        using var db = CreateAnimals(nameof(Not_over_an_element_leaf_is_evaluated_by_the_shaper), out var rex, out _);
 
         var first = db.Animals.Where(a => a.Id == rex)
             .Select(a => new { a.Name, Inactive = !a.Methods.OrderBy(m => m.Rank).First().Active }).Single();
@@ -170,7 +168,7 @@ public class ElementLeafCoverageGapTests(TemporaryDatabaseFixture database) : IC
     [Fact]
     public void A_numeric_cast_over_an_element_leaf_is_evaluated_by_the_shaper()
     {
-        using var db = CreateAnimals(MongoQueryProvider.NativeOnly, nameof(A_numeric_cast_over_an_element_leaf_is_evaluated_by_the_shaper), out var rex, out _);
+        using var db = CreateAnimals(nameof(A_numeric_cast_over_an_element_leaf_is_evaluated_by_the_shaper), out var rex, out _);
 
         var row = db.Animals.Where(a => a.Id == rex)
             .Select(a => new { Half = (double)a.Methods.OrderBy(m => m.Rank).Last().Rank / 4 }).Single();
@@ -184,7 +182,7 @@ public class ElementLeafCoverageGapTests(TemporaryDatabaseFixture database) : IC
     [Fact]
     public void Admitted_terminals_as_operands_in_one_query()
     {
-        using var db = CreateAnimals(MongoQueryProvider.NativeOnly, nameof(Admitted_terminals_as_operands_in_one_query), out var rex, out _);
+        using var db = CreateAnimals(nameof(Admitted_terminals_as_operands_in_one_query), out var rex, out _);
 
         var row = db.Animals.Where(a => a.Id == rex)
             .Select(a => new
@@ -208,7 +206,7 @@ public class ElementLeafCoverageGapTests(TemporaryDatabaseFixture database) : IC
     [InlineData("ElementAtOrDefault")]
     public void Every_OrDefault_terminal_under_an_operator_is_refused(string terminal)
     {
-        using var db = CreateAnimals(MongoQueryProvider.NativeOnly, nameof(Every_OrDefault_terminal_under_an_operator_is_refused) + terminal, out var rex, out _);
+        using var db = CreateAnimals(nameof(Every_OrDefault_terminal_under_an_operator_is_refused) + terminal, out var rex, out _);
         var query = db.Animals.Where(a => a.Id == rex);
 
         var exception = Assert.Throws<InvalidOperationException>(
@@ -226,7 +224,7 @@ public class ElementLeafCoverageGapTests(TemporaryDatabaseFixture database) : IC
     [Fact]
     public void An_outer_condition_that_is_not_a_stored_comparison_is_named()
     {
-        using var db = CreateAnimals(MongoQueryProvider.NativeOnly, nameof(An_outer_condition_that_is_not_a_stored_comparison_is_named), out _, out _);
+        using var db = CreateAnimals(nameof(An_outer_condition_that_is_not_a_stored_comparison_is_named), out _, out _);
 
         // The outer property is stored as a string (a converter), so it is not a default-stored property the lookup can gate on.
         var exception = Assert.Throws<InvalidOperationException>(
@@ -242,10 +240,10 @@ public class ElementLeafCoverageGapTests(TemporaryDatabaseFixture database) : IC
         private readonly string _animals;
         private readonly string _methods;
 
-        public AnimalDbContext(TemporaryDatabaseFixture database, string animals, string methods, MongoQueryProvider mode)
+        public AnimalDbContext(TemporaryDatabaseFixture database, string animals, string methods)
             : base(
                 new DbContextOptionsBuilder<AnimalDbContext>()
-                    .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, b => b.UseQueryProvider(mode))
+                    .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                     .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                     .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                     .Options)

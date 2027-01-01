@@ -46,19 +46,12 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
     private readonly IEntityType _rootEntityType;
     private readonly ParameterExpression _docParameter;
 
-    private readonly bool _ownerKeyMayBeAbsent;
-    private readonly bool _pushedDownSelectRetained;
     private readonly bool _refusesUnresolvedLeaves;
 
     /// <param name="rootEntityType">The root entity type being materialized.</param>
     /// <param name="queryExpression">The query being materialized.</param>
     /// <param name="docParameter">The parameter holding the current document.</param>
     /// <param name="trackingBehavior">The query tracking behavior.</param>
-    /// <param name="pushedDownSelectRetained">
-    /// <see langword="true"/> when the projecting <c>Select</c> could not be stripped because an operator composes over its
-    /// result (<c>Distinct</c>, <c>Union</c>, ...). The driver then returns projected documents keyed by member name, which
-    /// carry an owned-reference leaf's sub-document but not its owner's key.
-    /// </param>
     /// <param name="refusesUnresolvedLeaves">
     /// <see langword="true"/> to throw <see cref="NativeTranslationNotSupportedException"/> for a value that can't be found in a whole document. Otherwise it is
     /// read from an element with the name of the result member, which only projected documents have.
@@ -68,172 +61,17 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
         MongoQueryExpression queryExpression,
         ParameterExpression docParameter,
         QueryTrackingBehavior trackingBehavior,
-        bool pushedDownSelectRetained = false,
         bool refusesUnresolvedLeaves = false)
         : base(rootEntityType, queryExpression, docParameter, trackingBehavior)
     {
         _queryExpression = queryExpression;
         _rootEntityType = rootEntityType;
         _docParameter = docParameter;
-
-        // The owned key only feeds identity: under NoTracking it's unobservable (TrackAll already rejects an owned
-        // entity projected without its owner), but identity resolution would merge every row onto the placeholder.
-        _ownerKeyMayBeAbsent = pushedDownSelectRetained && trackingBehavior == QueryTrackingBehavior.NoTracking;
-        _pushedDownSelectRetained = pushedDownSelectRetained;
         _refusesUnresolvedLeaves = refusesUnresolvedLeaves;
     }
 
     /// <inheritdoc />
     protected override bool ReadsUnprojectedDocuments => true;
-
-    /// <inheritdoc />
-    protected override bool OwnerKeyMayBeAbsent => _ownerKeyMayBeAbsent;
-
-    /// <inheritdoc />
-    protected override string? ResolveProjectedOwnedReferenceAlias(INavigation navigation)
-    {
-        if (!_pushedDownSelectRetained || _queryExpression.Select.JoinScope is not null || _queryExpression.UsesDriverJoinFields
-            || _queryExpression.CapturedExpression is not { } captured
-            || !_rootEntityType.IsAssignableFrom(navigation.DeclaringEntityType))
-        {
-            return null;
-        }
-
-        var finder = new RetainedSelectMemberFinder(navigation.Name);
-        finder.Visit(captured);
-        return finder.Ambiguous ? null : finder.Alias;
-    }
-
-    // Whether the retained Select assigns `member` a case-mapping call (`V = x.S.ToUpper()`).
-    private sealed class RetainedSelectCaseMappingFinder(string member) : System.Linq.Expressions.ExpressionVisitor
-    {
-        private bool _found;
-
-        // Whether any Select in the chain assigns a member named `member`: the key the driver writes it under. A Select that was
-        // stripped (the outer rename) leaves the documents keyed by the inner Select's names.
-        public static bool AssignsMember(Expression captured, string member)
-        {
-            var finder = new RetainedSelectCaseMappingFinder(member) { _collectAny = true };
-            finder.Visit(captured);
-            return finder._found;
-        }
-
-        private bool _collectAny;
-
-        public static bool Maps(Expression captured, string member)
-        {
-            var finder = new RetainedSelectCaseMappingFinder(member);
-            finder.Visit(captured);
-            return finder._found;
-        }
-
-        protected override Expression VisitMethodCall(MethodCallExpression node)
-        {
-            if (node.Method.Name == nameof(Queryable.Select) && node.Arguments.Count == 2
-                && node.Arguments[1].UnwrapLambdaFromQuote() is { Parameters.Count: 1 } selector)
-            {
-                switch (selector.Body)
-                {
-                    case NewExpression { Members: { } members } newExpression:
-                        for (var i = 0; i < members.Count; i++)
-                        {
-                            Check(members[i].Name, newExpression.Arguments[i]);
-                        }
-
-                        break;
-
-                    case MemberInitExpression memberInit:
-                        foreach (var binding in memberInit.Bindings.OfType<MemberAssignment>())
-                        {
-                            Check(binding.Member.Name, binding.Expression);
-                        }
-
-                        break;
-                }
-            }
-
-            return base.VisitMethodCall(node);
-        }
-
-        private void Check(string name, Expression value)
-        {
-            while (value is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } convert)
-            {
-                value = convert.Operand;
-            }
-
-            if (name == member && (_collectAny
-                              || (value is MethodCallExpression call
-                                  && (NativeCaseMapping.IsCaseMappingCall(call) || NativeCaseMapping.IsClientStringChainStep(call)))
-                              || (value is BinaryExpression concat && NativeCaseMapping.TryMatchClientStringConcat(concat, out _, out _, out _))))
-            {
-                _found = true;
-            }
-        }
-    }
-
-    // The member the retained `Select(x => new { R = x.O, ... })` assigns the navigation `O` to: the key the driver's $project writes it under.
-    private sealed class RetainedSelectMemberFinder(string navigationName) : System.Linq.Expressions.ExpressionVisitor
-    {
-        public string? Alias { get; private set; }
-
-        public bool Ambiguous { get; private set; }
-
-        protected override Expression VisitMethodCall(MethodCallExpression node)
-        {
-            if (node.Method.Name == nameof(Queryable.Select) && node.Arguments.Count == 2
-                && node.Arguments[1].UnwrapLambdaFromQuote() is { Parameters.Count: 1 } selector)
-            {
-                switch (selector.Body)
-                {
-                    case NewExpression { Members: { } members } newExpression:
-                        for (var i = 0; i < members.Count; i++)
-                        {
-                            Record(members[i].Name, newExpression.Arguments[i], selector.Parameters[0]);
-                        }
-
-                        break;
-
-                    case MemberInitExpression memberInit:
-                        foreach (var binding in memberInit.Bindings.OfType<MemberAssignment>())
-                        {
-                            Record(binding.Member.Name, binding.Expression, selector.Parameters[0]);
-                        }
-
-                        break;
-                }
-            }
-
-            return base.VisitMethodCall(node);
-        }
-
-        private void Record(string member, Expression value, ParameterExpression parameter)
-        {
-            while (value is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } convert)
-            {
-                value = convert.Operand;
-            }
-
-            var matches = value switch
-            {
-                MemberExpression { Expression: var owner, Member.Name: var name } => owner == parameter && name == navigationName,
-                MethodCallExpression { Method: var efProperty, Arguments: [{ } source, ConstantExpression { Value: string efName }, ..] }
-                    => efProperty.IsEFPropertyMethod() && source == parameter && efName == navigationName,
-                _ => false
-            };
-
-            if (matches)
-            {
-                // The same member in two Selects (a Union of identical projections) is one key; a different one is ambiguous.
-                if (Alias is not null && Alias != member)
-                {
-                    Ambiguous = true;
-                }
-
-                Alias = member;
-            }
-        }
-    }
 
     protected override Expression VisitExtension(Expression extensionExpression)
     {
@@ -370,38 +208,6 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
 
                 ThrowIfComputedMember(sourceExpression);
 
-                // A case mapping the driver's retained Select evaluates server-side answers "" for a null source where C# (and EF's null
-                // propagation) answers null; the projected document no longer holds the raw value to re-apply it to (EF-469). Fail loudly.
-                if (_pushedDownSelectRetained
-                    && alias is not null
-                    && _queryExpression.Select.JoinScope is null
-                    && !_queryExpression.UsesDriverJoinFields
-                    && _queryExpression.CapturedExpression is { } retainedCaptured
-                    && RetainedSelectCaseMappingFinder.Maps(retainedCaptured, alias))
-                {
-                    throw new InvalidOperationException(
-                        $"The projected value '{alias}' applies ToLower/ToUpper to a string under a Select that an operator (Distinct, a set "
-                        + "operation) composes over: the server answers an empty string for a null source where .NET answers null. Apply the case "
-                        + "mapping after 'AsEnumerable()' instead.");
-                }
-
-                // Over a retained pushed-down Select the driver returns projected documents keyed by member name, so a plain root
-                // property reads from its member's key through the property's own serializer (EF-469); its natural element name
-                // (`S` for `V = x.S`) is absent. Only a bare field: a computed leaf declined above.
-                if (_pushedDownSelectRetained
-                    && alias is not null
-                    && _queryExpression.Select.JoinScope is null
-                    && !_queryExpression.UsesDriverJoinFields
-                    && fieldAccess.Property != null
-                    && _queryExpression.CapturedExpression is { } retainedMembers
-                    && RetainedSelectCaseMappingFinder.AssignsMember(retainedMembers, alias)
-                    && (fieldAccess.DocumentExpression is null || ReferenceEquals(fieldAccess.DocumentExpression, _docParameter)))
-                {
-                    return BsonBinding.CreateGetPropertyValueAtPath(
-                            _docParameter, [alias], fieldAccess.Property, projectionBindingExpression.Type)
-                        .ConvertIfRequired(projectionBindingExpression.Type);
-                }
-
                 if (fieldAccess.Property != null)
                 {
                     if (fieldAccess.DocumentExpression is ParameterExpression parameterExpression
@@ -453,8 +259,7 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
     // as a nullable type gives null (#248). The documents of a driver Join are whole too.
     private void ThrowIfComputedMember(Expression? source)
     {
-        if ((!_pushedDownSelectRetained || _queryExpression.Select.JoinScope is not null || _queryExpression.UsesDriverJoinFields)
-            && source.RemoveConvert() is MemberExpression { Member.DeclaringType: { } declaringType } member
+        if (source.RemoveConvert() is MemberExpression { Member.DeclaringType: { } declaringType } member
             && (declaringType.Namespace == nameof(System) && Nullable.GetUnderlyingType(declaringType) is null
                 || !MongoProjectionBindingExpressionVisitor.IsMemberOfDocument(member)))
         {
@@ -667,16 +472,12 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
 
     // Client-evaluated computed leaf: every scalar property access becomes a document read, so every operand reads its own value, and the rest (string/Math calls,
     // Length, arithmetic, comparisons, casts, conditionals, coalesces) runs client-side with the nulls of the server (NullPropagatingEvaluator). A null that is left for a
-    // value that can't be null throws, as EF does. Declines if any entity reference is left, and over a retained pushed-down
-    // Select (Distinct, set op): the driver then returns projected documents lacking the properties the leaf reads.
+    // value that can't be null throws, as EF does. Declines if any entity reference is left.
     private bool TryBindClientComputedLeaf(Expression? mappedExpression, Type resultType, [NotNullWhen(true)] out Expression? result)
     {
         result = null;
 
-        // Stricter than TryBindArithmeticLeaf's guard (which admits a driver Join's whole { _outer, _inner } documents): any
-        // retained Select declines here, leaving a Join's arithmetic leaf to TryBindArithmeticLeaf after this arm.
-        if (_pushedDownSelectRetained
-            || mappedExpression is null || !MongoProjectionBindingExpressionVisitor.IsClientComputedLeaf(mappedExpression, acceptsConsumedToString: true))
+        if (mappedExpression is null || !MongoProjectionBindingExpressionVisitor.IsClientComputedLeaf(mappedExpression, acceptsConsumedToString: true))
         {
             return false;
         }
@@ -812,8 +613,8 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
     /// <see cref="MongoProjectionBindingExpressionVisitor"/> registers such a leaf as the raw
     /// <see cref="BinaryExpression"/> (not decomposed into independent operand bindings — see its arithmetic
     /// case), because the mapped projection is stored once per <c>ProjectionMember</c> and decomposing would
-    /// have both operands clobber that single slot. In this mixed path the driver-LINQ Select was stripped
-    /// (full <see cref="BsonDocument"/>s come back), so the arithmetic must be evaluated client-side: each
+    /// have both operands clobber that single slot. In this mixed path
+    /// full <see cref="BsonDocument"/>s come back, so the arithmetic must be evaluated client-side: each
     /// operand is resolved to a document read (recursing for nested arithmetic) and the same operator is
     /// rebuilt over the resolved reads. Returns <see langword="false"/> for anything that is not such an
     /// arithmetic leaf so the caller can fall back to its other resolution paths.
@@ -821,15 +622,6 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
     private bool TryBindArithmeticLeaf(Expression? mappedExpression, Type resultType, [NotNullWhen(true)] out Expression? result)
     {
         result = null;
-
-        // Over a retained pushed-down Select the driver returns projected documents ({ R, V }) lacking the operands' source
-        // elements: every operand would read as missing and the leaf answer a silently wrong value (EF-460). Decline so the
-        // query fails loudly (the projected value can't be read by name: $concat answers null where C# treats null as empty).
-        // The flag is also set for a driver Join, whose documents are whole ({ _outer, _inner }) and keep client re-evaluation.
-        if (_pushedDownSelectRetained && _queryExpression.Select.JoinScope is null && !_queryExpression.UsesDriverJoinFields)
-        {
-            return false;
-        }
 
         if (mappedExpression is not BinaryExpression binaryExpression
             || !NativeProjectionBinder.IsArithmeticLeafShape(binaryExpression))

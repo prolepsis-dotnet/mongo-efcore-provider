@@ -27,7 +27,6 @@ using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -256,7 +255,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
     [Fact]
     public void Inner_join_on_three_member_anonymous_key_matches_oracle_including_null_and_missing_parts()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, out var spy);
+        using var db = CreateContext(out var spy);
         var (shipments, rates, _) = Materialize();
 
         var actual = db.Shipments
@@ -280,7 +279,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
     [Fact]
     public void Left_join_on_anonymous_key_matches_oracle()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, out _);
+        using var db = CreateContext(out _);
         var (shipments, rates, _) = Materialize();
 
         var actual = (from s in db.Shipments
@@ -304,7 +303,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
     {
         // Unlike a bare `s.Region equals r.Region` (where C# never matches null keys), a one-member anonymous key
         // matches null to null; the localField/foreignField form treats null and missing alike, which is exactly that.
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, out _);
+        using var db = CreateContext(out _);
         var (shipments, rates, _) = Materialize();
 
         var actual = db.Shipments
@@ -321,7 +320,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
     [Fact]
     public void EF_Property_members_are_simple_properties()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, out _);
+        using var db = CreateContext(out _);
         var (shipments, rates, _) = Materialize();
 
         var actual = db.Shipments
@@ -341,7 +340,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
     [Fact]
     public void Anonymous_key_onto_composite_primary_key_components_matches_oracle()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, out var spy);
+        using var db = CreateContext(out var spy);
         var (_, rates, slots) = Materialize();
 
         var actual = db.Rates
@@ -361,7 +360,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
     [Fact]
     public void Chained_join_with_anonymous_key_off_the_prior_hop_matches_oracle()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, out _);
+        using var db = CreateContext(out _);
         var (shipments, rates, slots) = Materialize();
 
         var actual = db.Shipments
@@ -402,7 +401,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
         var (tagPs, tagQs, kindPs, kindQs, _) = MaterializeStorageShapes();
         List<ConvP> convPs;
         List<ConvQ> convQs;
-        using (var seed = CreateContext(MongoQueryProvider.NativeOnly, out _))
+        using (var seed = CreateContext(out _))
         {
             convPs = seed.ConvPs.ToList();
             convQs = seed.ConvQs.ToList();
@@ -498,7 +497,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
                 break;
         }
 
-        using (var nativeOnly = CreateContext(MongoQueryProvider.NativeOnly, out _))
+        using (var nativeOnly = CreateContext(out _))
         {
             Assert.Throws<NativeTranslationNotSupportedException>(() => Run(nativeOnly));
         }
@@ -507,7 +506,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
     [Fact]
     public void Both_sides_with_the_same_converter_stay_native_and_match_oracle()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, out var spy);
+        using var db = CreateContext(out var spy);
         var (_, _, kindPs, _, kindRs) = MaterializeStorageShapes();
 
         var actual = db.KindPs
@@ -528,7 +527,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
     [Fact]
     public void Provider_type_conversion_and_explicit_equivalent_converter_stay_native_and_match_oracle()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, out var spy);
+        using var db = CreateContext(out var spy);
         var (_, _, kindPs, _, kindRs) = MaterializeStorageShapes();
 
         var actual = db.KindPs
@@ -550,13 +549,13 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
     {
         List<ConvP> convPs;
         List<ConvQ> convQs;
-        using (var seed = CreateContext(MongoQueryProvider.NativeOnly, out _))
+        using (var seed = CreateContext(out _))
         {
             convPs = seed.ConvPs.ToList();
             convQs = seed.ConvQs.ToList();
         }
 
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, out var spy);
+        using var db = CreateContext(out var spy);
         var actual = db.ConvPs
             .Join(db.ConvQs, p => new { p.Zone, p.Code3 }, q => new { q.Zone, q.Code3 }, (p, q) => new { p.Id, Q = q.Id })
             .AsEnumerable().Select(x => $"{x.Id}:{x.Q}").OrderBy(x => x).ToList();
@@ -575,7 +574,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
     public void GroupJoin_with_Sum_over_the_grouping_matches_the_in_memory_oracle()
     {
         var (shipments, rates, _) = Materialize();
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, out _);
+        using var db = CreateContext(out _);
 
         var actual = db.Shipments
             .GroupJoin(db.Rates, s => s.Id, r => r.Zone, (s, g) => new { s.Id, Sum = g.Sum(r => r.Price) })
@@ -612,7 +611,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
     public void GroupJoin_Count_on_a_three_member_anonymous_key_matches_the_oracle()
     {
         var (shipments, rates, _) = Materialize();
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, out var spy);
+        using var db = CreateContext(out var spy);
 
         var actual = db.Shipments
             .GroupJoin(db.Rates, s => new { s.Region, s.Zone, s.Bay }, r => new { r.Region, r.Zone, r.Bay }, (s, g) => new { s.Id, N = g.Count() })
@@ -651,7 +650,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
     public void GroupJoin_Sum_and_Any_on_a_two_member_anonymous_key_match_the_oracle()
     {
         var (shipments, rates, _) = Materialize();
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, out _);
+        using var db = CreateContext(out _);
 
         var actual = db.Shipments
             .GroupJoin(db.Rates, s => new { s.Region, s.Zone }, r => new { r.Region, r.Zone },
@@ -679,7 +678,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
     public void Explicit_subquery_on_two_equalities_counts_by_both()
     {
         var (shipments, rates, _) = Materialize();
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, out _);
+        using var db = CreateContext(out _);
 
         // No `!= null` guard here, so C# semantics: a null Region equals a null Region.
         var actual = db.Shipments
@@ -697,7 +696,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
     public void Where_and_OrderBy_over_a_composite_correlated_aggregate()
     {
         var (shipments, rates, _) = Materialize();
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, out _);
+        using var db = CreateContext(out _);
 
         var actual = db.Shipments
             .Where(s => db.Rates.Where(r => r.Region == s.Region && r.Zone == s.Zone && r.Bay == s.Bay).Any(r => r.Price > 100))
@@ -716,7 +715,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
     public void A_filtered_group_on_a_composite_key_reads_its_parameter_per_execution()
     {
         var (shipments, rates, _) = Materialize();
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, out _);
+        using var db = CreateContext(out _);
 
         // One context and one lambda shape, so the second run hits the compiled-query cache: a filter value baked into the plan would
         // repeat the first run's answer.
@@ -744,7 +743,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
     public void A_guard_on_one_part_of_an_explicit_composite_correlation_excludes_only_that_part()
     {
         var (shipments, rates, _) = Materialize();
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, out _);
+        using var db = CreateContext(out _);
 
         // Region is guarded (a null Region matches nothing); Bay is not (a null or missing Bay equals a null or missing Bay).
         var actual = db.Shipments
@@ -771,7 +770,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
     public void Element_leaves_over_a_composite_correlation_match_the_oracle()
     {
         var (shipments, rates, _) = Materialize();
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, out _);
+        using var db = CreateContext(out _);
 
         var actual = db.Shipments
             .Select(s => new
@@ -802,7 +801,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
     public void Explicit_subquery_with_an_element_constant_beside_the_key_equality()
     {
         var (shipments, rates, _) = Materialize();
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, out _);
+        using var db = CreateContext(out _);
 
         var actual = db.Shipments
             .Select(s => new { s.Id, N = db.Rates.Where(r => r.Region == s.Region && r.Zone == 1).Count() })
@@ -819,7 +818,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
     public void Explicit_subquery_with_a_computed_element_condition_beside_the_key_equality()
     {
         var (shipments, rates, _) = Materialize();
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, out _);
+        using var db = CreateContext(out _);
 
         var actual = db.Shipments
             .Select(s => new { s.Id, Total = db.Rates.Where(r => r.Region == s.Region && r.Zone + 1 == 2).Sum(r => r.Price) })
@@ -836,7 +835,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
     public void Explicit_subquery_with_an_element_parameter_reads_it_per_execution()
     {
         var (shipments, rates, _) = Materialize();
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, out _);
+        using var db = CreateContext(out _);
 
         // One context and one lambda shape, so the second run hits the compiled-query cache.
         var answers = new List<List<int>>();
@@ -860,7 +859,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
     public void Explicit_subquery_with_a_condition_on_the_outer_row_gates_the_group()
     {
         var (shipments, rates, _) = Materialize();
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, out _);
+        using var db = CreateContext(out _);
 
         var actual = db.Shipments
             .Select(s => new { s.Id, N = db.Rates.Where(r => r.Region == s.Region && s.Zone == 1).Count() })
@@ -879,7 +878,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
     public void Explicit_subquery_with_an_outer_parameter_condition_reads_it_per_execution()
     {
         var (shipments, rates, _) = Materialize();
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, out _);
+        using var db = CreateContext(out _);
 
         var answers = new List<List<int>>();
         foreach (var zone in new[] { 1, 2 })
@@ -902,7 +901,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
     public void GroupJoin_with_a_constant_in_the_key_that_is_an_element_condition()
     {
         var (shipments, rates, _) = Materialize();
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, out _);
+        using var db = CreateContext(out _);
 
         // `1 == r.Zone`: EF10 writes it as a conjunct of the rewritten correlation, EF8 and EF9 as a member of the whole anonymous key.
         var actual = db.Shipments
@@ -926,7 +925,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
     public void GroupJoin_with_a_computed_inner_key_part_against_a_constant()
     {
         var (shipments, rates, _) = Materialize();
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, out _);
+        using var db = CreateContext(out _);
 
         var actual = db.Shipments
             .GroupJoin(db.Rates, s => new { s.Region, Z = 2 }, r => new { r.Region, Z = r.Zone + 1 }, (s, g) => new { s.Id, Total = g.Sum(r => r.Price) })
@@ -949,7 +948,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
     public void GroupJoin_with_a_constant_in_the_key_that_is_a_condition_on_the_outer_row()
     {
         var (shipments, rates, _) = Materialize();
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, out _);
+        using var db = CreateContext(out _);
 
         // `s.Zone == 1`: shipments of another zone have an empty group.
         var actual = db.Shipments
@@ -978,7 +977,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
     [InlineData("AnOrInsteadOfAnAnd")]
     public void Malformed_composite_correlations_decline_loudly(string shape)
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, out _);
+        using var db = CreateContext(out _);
 
         Assert.ThrowsAny<Exception>(() => (shape switch
         {
@@ -1000,7 +999,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
     [Fact]
     public void A_further_conjunct_in_the_correlation_is_never_dropped()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, out _);
+        using var db = CreateContext(out _);
 
         // `r.Price > 100` is not part of the key, so the correlation is not recognized: the query is refused rather than counted by the keys alone.
         Assert.ThrowsAny<Exception>(() => db.Shipments
@@ -1010,7 +1009,7 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
 
     private (List<Shipment> Shipments, List<Rate> Rates, List<Slot> Slots) Materialize()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, out _);
+        using var db = CreateContext(out _);
         return (db.Shipments.ToList(), db.Rates.ToList(), db.Slots.ToList());
     }
 
@@ -1025,13 +1024,13 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
     {
         List<OidP> oidPs;
         List<OidQ> oidQs;
-        using (var seed = CreateContext(MongoQueryProvider.NativeOnly, out _))
+        using (var seed = CreateContext(out _))
         {
             oidPs = seed.OidPs.ToList();
             oidQs = seed.OidQs.ToList();
         }
 
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, out var spy);
+        using var db = CreateContext(out var spy);
         // HasConversion<ObjectId>() shares one cached converter instance; explicit `new StringToObjectIdConverter()`
         // per side does not.
         var joined = explicitInstances
@@ -1049,13 +1048,13 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
 
     private (List<TagP>, List<TagQ>, List<KindP>, List<KindQ>, List<KindR>) MaterializeStorageShapes()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, out _);
+        using var db = CreateContext(out _);
         return (db.TagPs.ToList(), db.TagQs.ToList(), db.KindPs.ToList(), db.KindQs.ToList(), db.KindRs.ToList());
     }
 
     private string? _collectionSuffix;
 
-    private NativeAnonymousKeyJoinTestsContext CreateContext(MongoQueryProvider mode, out SpyLoggerProvider spy)
+    private NativeAnonymousKeyJoinTestsContext CreateContext(out SpyLoggerProvider spy)
     {
         if (_collectionSuffix == null)
         {
@@ -1076,13 +1075,13 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
 
         var (loggerFactory, provider) = SpyLoggerProvider.Create();
         spy = provider;
-        return new NativeAnonymousKeyJoinTestsContext(database, _collectionSuffix, mode, loggerFactory);
+        return new NativeAnonymousKeyJoinTestsContext(database, _collectionSuffix, loggerFactory);
     }
 
     private sealed class NativeAnonymousKeyJoinTestsContext(
-        TemporaryDatabaseFixture database, string suffix, MongoQueryProvider mode, ILoggerFactory loggerFactory)
+        TemporaryDatabaseFixture database, string suffix, ILoggerFactory loggerFactory)
         : DbContext(new DbContextOptionsBuilder<NativeAnonymousKeyJoinTestsContext>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, b => b.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .UseLoggerFactory(loggerFactory)
             .EnableSensitiveDataLogging()
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()

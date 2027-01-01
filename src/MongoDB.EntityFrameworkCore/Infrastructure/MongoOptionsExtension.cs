@@ -55,7 +55,6 @@ public class MongoOptionsExtension : IDbContextOptionsExtension
         KeyVaultNamespace = copyFrom.KeyVaultNamespace;
         KmsProviders = copyFrom.KmsProviders;
         QueryableEncryptionSchemaMode = copyFrom.QueryableEncryptionSchemaMode;
-        QueryProvider = copyFrom.QueryProvider;
         MaxRetryCount = copyFrom.MaxRetryCount;
         MaxRetryDelay = copyFrom.MaxRetryDelay;
     }
@@ -229,30 +228,6 @@ public class MongoOptionsExtension : IDbContextOptionsExtension
     }
 
     /// <summary>
-    /// Gets the <see cref="MongoQueryProvider"/> that controls how LINQ queries are translated.
-    /// </summary>
-    public MongoQueryProvider QueryProvider { get; private set; } = DefaultQueryProvider;
-
-    /// <summary>
-    /// Process-wide default for <see cref="QueryProvider"/>; test infrastructure only (InternalsVisibleTo).
-    /// </summary>
-    internal static MongoQueryProvider DefaultQueryProvider { get; set; } = MongoQueryProvider.Native;
-
-    /// <summary>
-    /// Specifies the <see cref="MongoQueryProvider"/> to use when translating LINQ queries.
-    /// </summary>
-    /// <param name="queryProvider">The <see cref="MongoQueryProvider"/> to use.</param>
-    /// <returns>The <see cref="MongoOptionsExtension"/> to continue chaining configuration.</returns>
-    public virtual MongoOptionsExtension WithQueryProvider(MongoQueryProvider queryProvider)
-    {
-        Check.IsDefinedOrNull<MongoQueryProvider>(queryProvider);
-
-        var clone = Clone();
-        clone.QueryProvider = queryProvider;
-        return clone;
-    }
-
-    /// <summary>
     /// The maximum number of times a unit of work is retried after a transient transaction failure, or <see langword="null"/> if
     /// retrying is not enabled (the default).
     /// </summary>
@@ -332,7 +307,7 @@ public class MongoOptionsExtension : IDbContextOptionsExtension
         /// <inheritdoc/>
         public override int GetServiceProviderHashCode()
         {
-            _serviceProviderHash ??= HashCode.Combine(Extension.ConnectionString, Extension.DatabaseName, Extension.QueryProvider);
+            _serviceProviderHash ??= HashCode.Combine(Extension.ConnectionString, Extension.DatabaseName);
             return _serviceProviderHash.Value;
         }
 
@@ -343,8 +318,7 @@ public class MongoOptionsExtension : IDbContextOptionsExtension
                && Extension.MongoClient == otherInfo.Extension.MongoClient
                && (Extension.ClientSettings == otherInfo.Extension.ClientSettings ||
                    Extension.ClientSettings != null && Extension.ClientSettings.Equals(otherInfo.Extension.ClientSettings))
-               && Extension.DatabaseName == otherInfo.Extension.DatabaseName
-               && Extension.QueryProvider == otherInfo.Extension.QueryProvider;
+               && Extension.DatabaseName == otherInfo.Extension.DatabaseName;
 
         /// <inheritdoc/>
         public override void PopulateDebugInfo(IDictionary<string, string> debugInfo)
@@ -353,7 +327,6 @@ public class MongoOptionsExtension : IDbContextOptionsExtension
             AddDebugInfo(debugInfo, nameof(MongoClient), Extension.MongoClient);
             AddDebugInfo(debugInfo, nameof(ClientSettings), Extension.ClientSettings);
             AddDebugInfo(debugInfo, nameof(DatabaseName), Extension.DatabaseName);
-            AddDebugInfo(debugInfo, nameof(QueryProvider), Extension.QueryProvider);
             AddDebugInfo(debugInfo, nameof(MaxRetryCount), Extension.MaxRetryCount);
             AddDebugInfo(debugInfo, nameof(MaxRetryDelay), Extension.MaxRetryDelay);
         }
@@ -385,11 +358,6 @@ public class MongoOptionsExtension : IDbContextOptionsExtension
             }
 
             builder.Append("DatabaseName=").Append(Extension.DatabaseName).Append(' ');
-
-            if (Extension.QueryProvider != MongoQueryProvider.Native)
-            {
-                builder.Append("QueryProvider=").Append(Extension.QueryProvider).Append(' ');
-            }
 
             if (Extension.MaxRetryCount is { } maxRetryCount)
             {

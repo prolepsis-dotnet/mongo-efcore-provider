@@ -22,7 +22,6 @@ using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -49,9 +48,9 @@ public class NativeRelabelCastProjectionTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Widening_cast_over_a_string_stored_int_goes_native_and_reads_the_number()
         => NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(Seed(), mode);
+                using var db = Create(Seed());
                 return db.Entities.AsNoTracking().OrderBy(x => x.Id).Select(x => (long)x.IntAsString).ToList();
             },
             [7L, 12L]);
@@ -59,9 +58,9 @@ public class NativeRelabelCastProjectionTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Nullable_lift_over_a_string_stored_int_goes_native_and_reads_the_number()
         => NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(Seed(), mode);
+                using var db = Create(Seed());
                 return db.Entities.AsNoTracking().OrderBy(x => x.Id).Select(x => (int?)x.IntAsString).ToList();
             },
             [7, 12]);
@@ -69,9 +68,9 @@ public class NativeRelabelCastProjectionTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Widening_cast_in_an_anonymous_member_goes_native()
         => NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(Seed(), mode);
+                using var db = Create(Seed());
                 return db.Entities.AsNoTracking().OrderBy(x => x.Id)
                     .Select(x => new { Wide = (long)x.IntAsString, x.Id }).AsEnumerable()
                     .Select(x => $"{x.Id}:{x.Wide}").ToList();
@@ -81,9 +80,9 @@ public class NativeRelabelCastProjectionTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Narrowing_cast_over_a_string_stored_long_goes_native_and_reads_the_number()
         => NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(Seed(), mode);
+                using var db = Create(Seed());
                 return db.Entities.AsNoTracking().OrderBy(x => x.Id).Select(x => (int)x.LongAsString).ToList();
             },
             [70, 120]);
@@ -93,31 +92,30 @@ public class NativeRelabelCastProjectionTests(TemporaryDatabaseFixture database)
     public void Narrowing_cast_over_a_string_stored_long_that_is_too_large_throws()
     {
         var collection = Seed();
-        using (var seed = Create(collection, MongoQueryProvider.NativeOnly))
+        using (var seed = Create(collection))
         {
             seed.Add(new Row { Id = 3, LongAsString = int.MaxValue + 1L });
             seed.SaveChanges();
         }
 
-        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        using var db = Create(collection);
         var exception = Assert.ThrowsAny<Exception>(() => db.Entities.Select(x => (int)x.LongAsString).ToList());
         Assert.Contains("overflow", exception.Message);
     }
 
-    private static SingleEntityDbContext<Row> Create(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> Create(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private TestCollection<Row> Seed()
     {
         var name = TemporaryDatabaseFixtureBase.CreateCollectionName("relabel") + Guid.NewGuid().ToString("N")[..8];
         var collection = database.OpenCollection<Row>(name);
-        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        using var db = Create(collection);
         db.Entities.AddRange(
             new Row { Id = 1, IntAsString = 7, LongAsString = 70 },
             new Row { Id = 2, IntAsString = 12, LongAsString = 120 });

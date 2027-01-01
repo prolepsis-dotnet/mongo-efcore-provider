@@ -107,11 +107,11 @@ public class ComplexTypeNullPropagationTests(TemporaryDatabaseFixture database) 
     /// n4: Nick MISSING, Main {M, R4, 4}, Opt MISSING, [$Name(Street s, Floor 4, Units [c]), null], Posts [{s}], Owned
     /// MISSING.
     /// </summary>
-    private Func<MongoQueryProvider, List<string>> People(Func<IQueryable<Person>, IQueryable<Person>> filter,
+    private Func<List<string>> People(Func<IQueryable<Person>, IQueryable<Person>> filter,
         [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
         var collection = Seed(name);
-        return mode => Run(collection, mode, db => [.. filter(db.People).Select(p => p.Name).ToList().Order(StringComparer.Ordinal)]);
+        return () => Run(collection, db => [.. filter(db.People).Select(p => p.Name).ToList().Order(StringComparer.Ordinal)]);
     }
 
     private string Seed(string name)
@@ -147,14 +147,13 @@ public class ComplexTypeNullPropagationTests(TemporaryDatabaseFixture database) 
         return collection;
     }
 
-    private List<string> Run(string collection, MongoQueryProvider mode, Func<PeopleContext, List<string>> query, IMongoClient? client = null)
+    private List<string> Run(string collection, Func<PeopleContext, List<string>> query, IMongoClient? client = null)
     {
         var builder = new DbContextOptionsBuilder<PeopleContext>()
             .UseMongoDB(client ?? database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking)
             .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-        new MongoDbContextOptionsBuilder(builder).UseQueryProvider(mode);
         using var db = new PeopleContext(builder.Options, collection);
         return query(db);
     }
@@ -165,7 +164,7 @@ public class ComplexTypeNullPropagationTests(TemporaryDatabaseFixture database) 
         var collection = Seed(name + "_mql");
         using var capture = new CommandCapture(database);
         capture.Clear();
-        Run(collection, MongoQueryProvider.NativeOnly, db => [.. filter(db.People).Select(p => p.Name)],
+        Run(collection, db => [.. filter(db.People).Select(p => p.Name)],
             capture.Collection(database.OpenCollection<Person>(collection)).Database.Client);
         return Assert.Single(capture.Named("aggregate"))["pipeline"].ToJson();
     }

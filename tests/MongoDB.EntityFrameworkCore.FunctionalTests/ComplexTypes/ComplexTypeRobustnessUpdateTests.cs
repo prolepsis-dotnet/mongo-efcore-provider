@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Metadata;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
@@ -75,14 +74,12 @@ public class ComplexTypeRobustnessUpdateTests(TemporaryDatabaseFixture database)
     private static SingleEntityDbContext<T> Context<T>(
         TestCollection<T> collection,
         Action<ModelBuilder> configure,
-        MongoQueryProvider mode = MongoQueryProvider.NativeOnly,
         QueryTrackingBehavior tracking = QueryTrackingBehavior.TrackAll)
         where T : class
         => SingleEntityDbContext.Create(collection, configure, null, b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
             b.UseQueryTrackingBehavior(tracking);
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
         });
 
     private static Addr A(string city, int zip, double lat = 0) => new() { City = city, Zip = zip, Geo = new GeoPoint { Lat = lat, Lon = -lat } };
@@ -121,7 +118,7 @@ public class ComplexTypeRobustnessUpdateTests(TemporaryDatabaseFixture database)
         var results = new Dictionary<QueryTrackingBehavior, List<string>>();
         foreach (var tracking in new[] { QueryTrackingBehavior.TrackAll, QueryTrackingBehavior.NoTracking, QueryTrackingBehavior.NoTrackingWithIdentityResolution })
         {
-            using var db = Context(collection, ConfigurePerson, MongoQueryProvider.NativeOnly, tracking);
+            using var db = Context(collection, ConfigurePerson, tracking);
             var rows = db.Entities.OrderBy(p => p.Name).ToList().Select(Fmt).ToList();
             if (results.TryGetValue(tracking, out var first))
             {
@@ -152,7 +149,7 @@ public class ComplexTypeRobustnessUpdateTests(TemporaryDatabaseFixture database)
     public void Identity_resolution_resolves_entities_but_never_aliases_complex_values(QueryTrackingBehavior tracking)
     {
         var collection = SeedPeople(nameof(Identity_resolution_resolves_entities_but_never_aliases_complex_values) + tracking);
-        using var db = Context(collection, ConfigurePerson, MongoQueryProvider.NativeOnly, tracking);
+        using var db = Context(collection, ConfigurePerson, tracking);
 
         var first = db.Entities.OrderBy(p => p.Name).ToList();
         var second = db.Entities.OrderBy(p => p.Name).ToList();
@@ -184,7 +181,7 @@ public class ComplexTypeRobustnessUpdateTests(TemporaryDatabaseFixture database)
         using var capture = new CommandCapture(database);
         var captured = capture.Collection(collection);
 
-        using (var db = Context(captured, ConfigurePerson, MongoQueryProvider.NativeOnly))
+        using (var db = Context(captured, ConfigurePerson))
         {
             var people = db.Entities.OrderBy(p => p.Name).ToList();
             capture.Clear();
@@ -295,7 +292,7 @@ public class ComplexTypeRobustnessUpdateTests(TemporaryDatabaseFixture database)
 
     // One options instance (one internal service provider: one BsonSerializerFactory singleton, one compiled-query
     // cache) shared by both context types, so the caches are shared and only model identity separates the two.
-    private DbContextOptions SharedOptions(MongoQueryProvider mode = MongoQueryProvider.NativeOnly, bool keyByCollection = false)
+    private DbContextOptions SharedOptions(bool keyByCollection = false)
     {
         var builder = new DbContextOptionsBuilder()
             .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
@@ -305,7 +302,6 @@ public class ComplexTypeRobustnessUpdateTests(TemporaryDatabaseFixture database)
             builder.ReplaceService<IModelCacheKeyFactory, CollectionCacheKeyFactory>();
         }
 
-        new MongoDbContextOptionsBuilder(builder).UseQueryProvider(mode);
         return builder.Options;
     }
 
@@ -324,7 +320,7 @@ public class ComplexTypeRobustnessUpdateTests(TemporaryDatabaseFixture database)
     {
         var collectionA = Collection<Person>("CacheA");
         var collectionB = Collection<Person>("CacheB");
-        var options = SharedOptions(MongoQueryProvider.NativeOnly, keyByCollection: true);
+        var options = SharedOptions(keyByCollection: true);
         var nameA = collectionA.CollectionNamespace.CollectionName;
         var nameB = collectionB.CollectionNamespace.CollectionName;
 
@@ -457,7 +453,6 @@ public class ComplexTypeRobustnessUpdateTests(TemporaryDatabaseFixture database)
             .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, FlagCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-        new MongoDbContextOptionsBuilder(builder).UseQueryProvider(MongoQueryProvider.NativeOnly);
         var options = builder.Options;
 
         const int iterations = 300;
@@ -520,7 +515,7 @@ public class ComplexTypeRobustnessUpdateTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedPeople();
         {
-            using var db = Context(collection, ConfigurePerson, MongoQueryProvider.NativeOnly);
+            using var db = Context(collection, ConfigurePerson);
 
             List<string> ByHome(Addr? value) => db.Entities.Where(p => p.Home == value).Select(p => p.Name).ToList();
             List<string> ByGeo(GeoPoint geo) => db.Entities.Where(p => p.Home.Geo.Equals(geo)).Select(p => p.Name).ToList();
@@ -536,7 +531,7 @@ public class ComplexTypeRobustnessUpdateTests(TemporaryDatabaseFixture database)
         }
 
         var compiled = EF.CompileQuery((SingleEntityDbContext<Person> db, Addr value) => db.Entities.Where(p => p.Work == value).Select(p => p.Name));
-        using (var db = Context(collection, ConfigurePerson, MongoQueryProvider.NativeOnly))
+        using (var db = Context(collection, ConfigurePerson))
         {
             Assert.Equal(["a"], compiled(db, A("Rome", 2)).ToList());
             Assert.Equal(["b"], compiled(db, A("Oslo", 4)).ToList());
@@ -741,7 +736,6 @@ public class ComplexTypeRobustnessUpdateTests(TemporaryDatabaseFixture database)
             .UseMongoDB(capture.Collection(owners).Database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-        new MongoDbContextOptionsBuilder(options).UseQueryProvider(MongoQueryProvider.NativeOnly);
         using var db = new LinesContext(options.Options, owners.CollectionNamespace.CollectionName, lines.CollectionNamespace.CollectionName);
 
         capture.Clear();

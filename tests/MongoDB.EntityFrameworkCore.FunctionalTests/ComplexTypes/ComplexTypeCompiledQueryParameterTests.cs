@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 
@@ -93,14 +92,13 @@ public class ComplexTypeCompiledQueryParameterTests(TemporaryDatabaseFixture dat
         return collection;
     }
 
-    private ShopContext Context(string collection, MongoQueryProvider mode)
+    private ShopContext Context(string collection)
     {
         var builder = new DbContextOptionsBuilder<ShopContext>()
             .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking)
             .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-        new MongoDbContextOptionsBuilder(builder).UseQueryProvider(mode);
         return new ShopContext(builder.Options, collection);
     }
 
@@ -109,7 +107,7 @@ public class ComplexTypeCompiledQueryParameterTests(TemporaryDatabaseFixture dat
         [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
         var collection = Seed(name);
-        using var db = Context(collection, MongoQueryProvider.NativeOnly);
+        using var db = Context(collection);
         var compiled = EF.CompileQuery(query);
         var rows = compiled(db, Probe).Order(StringComparer.Ordinal).ToList();
         Assert.True(expected.SequenceEqual(rows), $"expected [{string.Join(", ", expected)}], got [{string.Join(", ", rows)}]");
@@ -140,7 +138,7 @@ public class ComplexTypeCompiledQueryParameterTests(TemporaryDatabaseFixture dat
         foreach (var (query, expected) in new[] { (ComplexEquality, "ann"), (ComplexNotEqual, "bob") })
         {
             var collection = Seed(nameof(Whole_complex_value_equal_to_a_compiled_entity_parameters_value) + expected);
-            using var db = Context(collection, MongoQueryProvider.NativeOnly);
+            using var db = Context(collection);
             Assert.Equal(expected, Assert.Single(EF.CompileQuery(query)(db, Probe).ToList()));
         }
     }

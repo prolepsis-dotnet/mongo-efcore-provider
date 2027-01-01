@@ -20,7 +20,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -472,7 +471,7 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
     public void Rows_of_a_constructor_are_read_by_the_names_of_its_parameters(string name)
     {
         var expected = Text(Translated[name](Fixture.Orders().AsQueryable()));
-        using var db = fixture.CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = fixture.CreateContext();
         Assert.Equal(expected, Text(Translated[name](db.Orders.AsNoTracking())));
     }
 
@@ -537,10 +536,10 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
             await db.SaveChangesAsync();
         }
 
-        public Context CreateContext(MongoQueryProvider mode = MongoQueryProvider.NativeOnly)
+        public Context CreateContext()
             => new(
                 new DbContextOptionsBuilder()
-                    .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                    .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName)
                     .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                     .Options);
     }

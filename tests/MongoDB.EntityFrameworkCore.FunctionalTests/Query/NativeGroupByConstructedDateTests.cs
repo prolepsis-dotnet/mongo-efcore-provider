@@ -17,7 +17,6 @@ using System.Collections;
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using MongoDB.Driver;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -211,7 +210,7 @@ public class NativeGroupByConstructedDateTests(TemporaryDatabaseFixture database
     [MemberData(nameof(Queries))]
     public void Groups_by_a_constructed_date_as_over_objects(string name, Func<IQueryable<Order>, IEnumerable> query)
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, name);
+        using var db = CreateContext(name);
         Assert.Equal(Rows(query(Orders.AsQueryable())), Rows(query(db.Entities)));
     }
 
@@ -223,7 +222,7 @@ public class NativeGroupByConstructedDateTests(TemporaryDatabaseFixture database
             database.TestServer.SupportsSortArray || name is not ("groups of entities" or "first of the group"),
             "Sorting the elements needs $sortArray (server 5.2+).");
 
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, name);
+        using var db = CreateContext(name);
         List<string> actual;
         try
         {
@@ -246,7 +245,7 @@ public class NativeGroupByConstructedDateTests(TemporaryDatabaseFixture database
     {
         Assert.ThrowsAny<Exception>(() => Rows(query(Orders.AsQueryable())));
 
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, name);
+        using var db = CreateContext(name);
         Assert.ThrowsAny<Exception>(() => Rows(query(db.Entities)));
     }
 
@@ -282,14 +281,14 @@ public class NativeGroupByConstructedDateTests(TemporaryDatabaseFixture database
     [MemberData(nameof(QueriesOfBareValuesThatCannotBeTranslated))]
     public void Does_not_fall_back_for_bare_values(string name, Func<IQueryable<Order>, IEnumerable> query)
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, "bare " + name);
+        using var db = CreateContext("bare " + name);
         Assert.Contains("could not be translated", Assert.ThrowsAny<InvalidOperationException>(() => Rows(query(db.Entities))).Message);
     }
 
     [Fact]
     public void Refuses_to_compare_the_key_with_the_clock()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, nameof(Refuses_to_compare_the_key_with_the_clock));
+        using var db = CreateContext(nameof(Refuses_to_compare_the_key_with_the_clock));
         var groups = db.Entities.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Where(g => g.Key < DateTime.UtcNow);
 
         Assert.ThrowsAny<InvalidOperationException>(() => groups.Select(g => g.Key).Count());
@@ -353,7 +352,7 @@ public class NativeGroupByConstructedDateTests(TemporaryDatabaseFixture database
         Assert.Throws<ArgumentOutOfRangeException>(() => Rows(query(Orders.AsQueryable())));
         Assert.Empty(Rows(query(Orders.Where(o => o.Id > 99).AsQueryable())));
 
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, name);
+        using var db = CreateContext(name);
         Assert.Throws<MongoCommandException>(() => Rows(query(db.Entities)));
         Assert.Empty(Rows(query(db.Entities.Where(o => o.Id > 99))));
     }
@@ -369,7 +368,7 @@ public class NativeGroupByConstructedDateTests(TemporaryDatabaseFixture database
 
         void AssertRefused(string name, Func<IQueryable<Order>, IEnumerable> query)
         {
-            using var db = CreateContext(MongoQueryProvider.NativeOnly, name);
+            using var db = CreateContext(name);
             Assert.Contains("could not be translated", Assert.ThrowsAny<InvalidOperationException>(() => Rows(query(db.Entities))).Message);
         }
     }
@@ -381,7 +380,7 @@ public class NativeGroupByConstructedDateTests(TemporaryDatabaseFixture database
             context.Entities.GroupBy(o => new DateTime((int)year!, o.PlacedAt.Month, 1)).Select(g => new { g.Key, N = g.Count() }));
         var value = EF.CompileQuery((SingleEntityDbContext<Order> context, int? year) =>
             context.Entities.GroupBy(o => new DateTime(year!.Value, o.PlacedAt.Month, 1)).Select(g => new { g.Key, N = g.Count() }));
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, nameof(Does_not_read_a_null_variable_as_a_date));
+        using var db = CreateContext(nameof(Does_not_read_a_null_variable_as_a_date));
 
         Assert.ThrowsAny<InvalidOperationException>(() => cast(db, null).ToList());
         Assert.ThrowsAny<InvalidOperationException>(() => value(db, null).ToList());
@@ -405,7 +404,7 @@ public class NativeGroupByConstructedDateTests(TemporaryDatabaseFixture database
     [Fact]
     public void Checks_a_variable_each_time_the_query_runs()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, nameof(Checks_a_variable_each_time_the_query_runs));
+        using var db = CreateContext(nameof(Checks_a_variable_each_time_the_query_runs));
 
         Assert.Equal([new(2023, 2, 10), new(2023, 7, 10)], Keys(2023, 10));
         Assert.Equal([new(2022, 2, 28), new(2022, 7, 28)], Keys(2022, 28));
@@ -420,7 +419,7 @@ public class NativeGroupByConstructedDateTests(TemporaryDatabaseFixture database
     [Fact]
     public void Select_Distinct_and_GroupBy_agree()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, nameof(Select_Distinct_and_GroupBy_agree));
+        using var db = CreateContext(nameof(Select_Distinct_and_GroupBy_agree));
 
         var selected = db.Entities.Select(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).ToList();
         var distinct = db.Entities.Select(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Distinct().ToList();
@@ -439,7 +438,7 @@ public class NativeGroupByConstructedDateTests(TemporaryDatabaseFixture database
     [Fact]
     public void Sorts_by_the_key()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, nameof(Sorts_by_the_key));
+        using var db = CreateContext(nameof(Sorts_by_the_key));
 
         Assert.Equal(
             Orders.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).OrderByDescending(g => g.Key).Select(g => g.Key),
@@ -461,9 +460,9 @@ public class NativeGroupByConstructedDateTests(TemporaryDatabaseFixture database
             _ => "{" + string.Join(", ", value.GetType().GetProperties().Select(p => p.Name + "=" + Describe(p.GetValue(value)))) + "}"
         };
 
-    private SingleEntityDbContext<Order> CreateContext(MongoQueryProvider mode, string name)
+    private SingleEntityDbContext<Order> CreateContext(string name)
     {
-        var collection = database.NewCollection<Order>(prefix: $"{mode}_{name.Replace(' ', '_').Replace(",", "")}");
+        var collection = database.NewCollection<Order>(prefix: $"{name.Replace(' ', '_').Replace(",", "")}");
         collection.Seed(Orders);
         return SingleEntityDbContext.Create(
             collection,
@@ -471,7 +470,6 @@ public class NativeGroupByConstructedDateTests(TemporaryDatabaseFixture database
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
     }
 

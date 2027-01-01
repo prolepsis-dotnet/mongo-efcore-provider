@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -112,9 +111,9 @@ public class NativeReferenceIncludeBesideOwnedTests(TemporaryDatabaseFixture dat
         public DbSet<Reply> Replies { get; set; } = null!;
         public DbSet<Product> Products { get; set; } = null!;
 
-        public BesideDbContext(TemporaryDatabaseFixture database, string suffix, MongoQueryProvider mode)
+        public BesideDbContext(TemporaryDatabaseFixture database, string suffix)
             : base(new DbContextOptionsBuilder<BesideDbContext>()
-                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, b => b.UseQueryProvider(mode))
+                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .Options)
@@ -251,13 +250,13 @@ public class NativeReferenceIncludeBesideOwnedTests(TemporaryDatabaseFixture dat
     {
         var suffix = Seed(test);
 
-        string[] Run(MongoQueryProvider mode)
+        string[] Run()
         {
-            using var db = new BesideDbContext(database, suffix, mode);
+            using var db = new BesideDbContext(database, suffix);
             return query(db).Select(Describe).ToArray();
         }
 
-        return Run(MongoQueryProvider.NativeOnly);
+        return Run();
     }
 
     [Fact]
@@ -326,16 +325,16 @@ public class NativeReferenceIncludeBesideOwnedTests(TemporaryDatabaseFixture dat
     {
         var suffix = Seed(nameof(Include_beside_owned_navigations_tracked_and_no_tracking));
 
-        string[] Run(MongoQueryProvider mode, Func<IQueryable<Item>, IQueryable<Item>> shape)
+        string[] Run(Func<IQueryable<Item>, IQueryable<Item>> shape)
         {
-            using var db = new BesideDbContext(database, suffix, mode);
+            using var db = new BesideDbContext(database, suffix);
             return shape(db.Items.Include(i => i.Account).OrderBy(i => i.Title)).ToList().Select(Describe).ToArray();
         }
 
         var expected = Expected("t1", "t2", "t3", "t4", "t5");
-        Assert.Equal(expected, Run(MongoQueryProvider.NativeOnly, q => q));
-        Assert.Equal(expected, Run(MongoQueryProvider.NativeOnly, q => q.AsNoTracking()));
-        Assert.Equal(expected, Run(MongoQueryProvider.NativeOnly, q => q.AsNoTrackingWithIdentityResolution()));
+        Assert.Equal(expected, Run(q => q));
+        Assert.Equal(expected, Run(q => q.AsNoTracking()));
+        Assert.Equal(expected, Run(q => q.AsNoTrackingWithIdentityResolution()));
     }
 
     [Fact]
@@ -360,9 +359,9 @@ public class NativeReferenceIncludeBesideOwnedTests(TemporaryDatabaseFixture dat
         // (an admission that ignored the nested include would answer air/-).
         var suffix = Seed(nameof(A_reference_hosted_by_the_owned_sibling_beside_the_reference_Include_loads_the_carrier));
 
-        string[] Run(MongoQueryProvider mode, bool thenInclude)
+        string[] Run(bool thenInclude)
         {
-            using var db = new BesideDbContext(database, suffix, mode);
+            using var db = new BesideDbContext(database, suffix);
             var query = thenInclude
                 ? db.Items.Include(i => i.Account).Include(i => i.Shipping).ThenInclude(s => s.Carrier)
                 : db.Items.Include(i => i.Account).Include(i => i.Shipping.Carrier);
@@ -374,7 +373,7 @@ public class NativeReferenceIncludeBesideOwnedTests(TemporaryDatabaseFixture dat
 
         foreach (var thenInclude in new[] { false, true })
         {
-            Assert.Equal(expected, Run(MongoQueryProvider.NativeOnly, thenInclude));
+            Assert.Equal(expected, Run(thenInclude));
         }
     }
 
@@ -385,7 +384,7 @@ public class NativeReferenceIncludeBesideOwnedTests(TemporaryDatabaseFixture dat
         // refuse it rather than return rows whose Product is silently null (an admission treating the owned collection as transparent
         // would).
         var suffix = Seed(nameof(A_reference_hosted_by_an_owned_collection_element_beside_the_reference_Include_is_refused));
-        using var db = new BesideDbContext(database, suffix, MongoQueryProvider.NativeOnly);
+        using var db = new BesideDbContext(database, suffix);
 
         Assert.ThrowsAny<Exception>(() =>
             db.Items.Include(i => i.Account).Include(i => i.Lines).ThenInclude(l => l.Product).OrderBy(i => i.Title).ToList());

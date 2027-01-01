@@ -59,7 +59,7 @@ public class NativeDispositionTests
         => Assert.Equal(NativeDisposition.Refused, Classify(NativeRoute.WholeEntity, hasUnboundVectorSearch: true));
 
     // Degenerate at this level (same as WholeEntity_is_native); the real check that bound vector search goes
-    // native is NativeVectorSearchTests under MongoQueryProvider.NativeOnly.
+    // native is NativeVectorSearchTests.
     [Fact]
     public void Bound_vector_search_is_native()
         => Assert.Equal(NativeDisposition.Native, Classify(NativeRoute.WholeEntity, hasUnboundVectorSearch: false));

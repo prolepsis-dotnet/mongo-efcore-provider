@@ -17,7 +17,6 @@ using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -31,27 +30,27 @@ public class LambdaParameterNameTests(TemporaryDatabaseFixture database) : IClas
     {
         var least = 1;
         var numbers = new List<int> { 1, 3 };
-        Check(MongoQueryProvider.NativeOnly, q => q.Where(__e => __e.A > 1).Select(e => e.Id));
-        Check(MongoQueryProvider.NativeOnly, q => q.Where(__e => __e.A > least && numbers.Contains(__e.Id)).Select(__e => __e.Id));
-        Check(MongoQueryProvider.NativeOnly, q => q.Where(__e => __e.A > __e.B).Select(__e => __e.Id));
-        Check(MongoQueryProvider.NativeOnly, q => q.OrderBy(__e => __e.A).ThenByDescending(__e => __e.Id).Select(__e => __e.A));
-        Check(MongoQueryProvider.NativeOnly, q => q.OrderBy(e => e.Id).Select(__e => new { __e.A, Sum = __e.A + __e.B, Next = Next(__e.A) }));
-        Check(MongoQueryProvider.NativeOnly, q => q.OrderBy(e => e.Id).Select(__ => __.A));
-        Check(MongoQueryProvider.NativeOnly, q => q.Where(__e => __e.Parts.Any(__p => __p.Size > __e.A)).Select(__e => __e.Id));
-        Check(MongoQueryProvider.NativeOnly, q => q.OrderBy(__e => __e.Id).SelectMany(__e => __e.Parts, (__e, __p) => new { __e.Id, __p.Size }));
-        Check(MongoQueryProvider.NativeOnly, q => q.GroupBy(__e => __e.B).Select(__g => new { __g.Key, Max = __g.Max(__e => __e.A) }).OrderBy(__r => __r.Key));
-        Check(MongoQueryProvider.NativeOnly, q => q.GroupBy(__e => __e.B, __e => __e.A, (__k, __v) => new { __k, Sum = __v.Sum() }).OrderBy(__r => __r.__k));
-        Check(MongoQueryProvider.NativeOnly, q => q.Join(q, __o => __o.Id, __i => __i.A, (__o, __i) => new { Outer = __o.Id, Inner = __i.Id }).OrderBy(__r => __r.Outer).ThenBy(__r => __r.Inner));
-        Check(MongoQueryProvider.NativeOnly, q => q.Select(__e => __e.A).Distinct().OrderBy(__a => __a));
-        Check(MongoQueryProvider.NativeOnly, q => new[] { q.Count(__e => __e.A > least) });
-        Check(MongoQueryProvider.NativeOnly, q => new[] { q.Max(__e => __e.A) });
-        Check(MongoQueryProvider.NativeOnly, q => new[] { q.OrderBy(__e => __e.Id).First(__e => __e.A > least).Id });
+        Check(q => q.Where(__e => __e.A > 1).Select(e => e.Id));
+        Check(q => q.Where(__e => __e.A > least && numbers.Contains(__e.Id)).Select(__e => __e.Id));
+        Check(q => q.Where(__e => __e.A > __e.B).Select(__e => __e.Id));
+        Check(q => q.OrderBy(__e => __e.A).ThenByDescending(__e => __e.Id).Select(__e => __e.A));
+        Check(q => q.OrderBy(e => e.Id).Select(__e => new { __e.A, Sum = __e.A + __e.B, Next = Next(__e.A) }));
+        Check(q => q.OrderBy(e => e.Id).Select(__ => __.A));
+        Check(q => q.Where(__e => __e.Parts.Any(__p => __p.Size > __e.A)).Select(__e => __e.Id));
+        Check(q => q.OrderBy(__e => __e.Id).SelectMany(__e => __e.Parts, (__e, __p) => new { __e.Id, __p.Size }));
+        Check(q => q.GroupBy(__e => __e.B).Select(__g => new { __g.Key, Max = __g.Max(__e => __e.A) }).OrderBy(__r => __r.Key));
+        Check(q => q.GroupBy(__e => __e.B, __e => __e.A, (__k, __v) => new { __k, Sum = __v.Sum() }).OrderBy(__r => __r.__k));
+        Check(q => q.Join(q, __o => __o.Id, __i => __i.A, (__o, __i) => new { Outer = __o.Id, Inner = __i.Id }).OrderBy(__r => __r.Outer).ThenBy(__r => __r.Inner));
+        Check(q => q.Select(__e => __e.A).Distinct().OrderBy(__a => __a));
+        Check(q => new[] { q.Count(__e => __e.A > least) });
+        Check(q => new[] { q.Max(__e => __e.A) });
+        Check(q => new[] { q.OrderBy(__e => __e.Id).First(__e => __e.A > least).Id });
     }
 
     [Fact]
     public void In_a_compiled_query()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateContext();
         var query = EF.CompileQuery((ItemContext __db, int __least) => __db.Items.Where(__e => __e.A > __least).OrderBy(__e => __e.Id).Select(__e => __e.Id));
 
         Assert.Equal(Items().Where(e => e.A > 1).Select(e => e.Id), query(db, 1));
@@ -61,7 +60,7 @@ public class LambdaParameterNameTests(TemporaryDatabaseFixture database) : IClas
     [Fact]
     public void In_a_query_filter()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, filtered: true);
+        using var db = CreateContext(filtered: true);
 
         Assert.Equal([2, 3], db.Items.OrderBy(e => e.Id).Select(e => e.Id).ToList());
         Assert.Equal([3], db.Items.Where(__e => __e.A == 3).Select(__e => __e.Id).ToList());
@@ -71,7 +70,7 @@ public class LambdaParameterNameTests(TemporaryDatabaseFixture database) : IClas
     [Fact]
     public void In_a_bulk_operation()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, collection: "Bulk");
+        using var db = CreateContext(collection: "Bulk");
 
         Assert.Equal(1, db.Items.Where(__e => __e.A == 3).ExecuteUpdate(__s => __s.SetProperty(__e => __e.B, __e => __e.A + 10)));
         Assert.Equal(13, db.Items.AsNoTracking().Single(__e => __e.A == 3).B);
@@ -91,9 +90,9 @@ public class LambdaParameterNameTests(TemporaryDatabaseFixture database) : IClas
             new() { Id = 3, A = 3, B = 1, Parts = [] }
         ];
 
-    private void Check<T>(MongoQueryProvider mode, Func<IQueryable<Item>, IEnumerable<T>> query, [CallerArgumentExpression(nameof(query))] string text = "")
+    private void Check<T>(Func<IQueryable<Item>, IEnumerable<T>> query, [CallerArgumentExpression(nameof(query))] string text = "")
     {
-        using var db = CreateContext(mode);
+        using var db = CreateContext();
         var expected = query(Items().AsQueryable()).ToList();
         try
         {
@@ -105,10 +104,10 @@ public class LambdaParameterNameTests(TemporaryDatabaseFixture database) : IClas
         }
     }
 
-    private ItemContext CreateContext(MongoQueryProvider mode, bool filtered = false, string collection = "Items")
+    private ItemContext CreateContext(bool filtered = false, string collection = "Items")
     {
         var options = new DbContextOptionsBuilder().UseMongoDB(
-                database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning)).Options;
         var context = new ItemContext(options, filtered, collection);

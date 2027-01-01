@@ -21,7 +21,6 @@ using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -204,7 +203,7 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
         List<string> wrong = [], refused = [];
         foreach (var (name, tail) in Tails)
         {
-            using var db = fixture.CreateContext(MongoQueryProvider.NativeOnly);
+            using var db = fixture.CreateContext();
             var expected = Text(tail(Rows[rows](Fixture.Objects).OfType<Dog>()));
             try
             {
@@ -244,7 +243,7 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
     [MemberData(nameof(ShapeCases))]
     public void Gives_the_rows_of_each_shape(string shape, bool filters)
     {
-        using var db = filters ? fixture.CreateContext<FilteredDb>(MongoQueryProvider.NativeOnly, o => new FilteredDb(o)) : fixture.CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = filters ? fixture.CreateContext<FilteredDb>(o => new FilteredDb(o)) : fixture.CreateContext();
         var objects = Fixture.Objects;
         if (filters)
         {
@@ -266,7 +265,7 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
     [Fact]
     public void Compares_the_row_with_an_entity_before_OfType()
     {
-        using var db = fixture.CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = fixture.CreateContext();
         Animal dog = new Dog { Id = 4 }, cat = new Cat { Id = 1 };
         List<Animal> some = [dog, cat, new Dog { Id = 2 }];
         var animals = db.Animals.Join(db.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a);
@@ -291,7 +290,7 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
     [Fact]
     public void Does_not_take_another_comparison_for_one_by_key()
     {
-        using var db = fixture.CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = fixture.CreateContext();
         Animal animal = new Dog { Id = 4, Name = "Rex" };
         Dog dog = new() { Id = 4 };
         var animals = db.Animals.Join(db.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a);
@@ -312,7 +311,7 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
     [Fact]
     public void Reads_a_key_and_a_filter_by_EF_Property()
     {
-        using var db = fixture.CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = fixture.CreateContext();
 
         var ids = db.Animals.Join(db.Clinics, a => EF.Property<int>(a, "ClinicId"), c => c.Id, (a, c) => a)
             .Where(a => EF.Property<string>(a, "Name") == "Rex").OfType<Dog>().Where(d => d.Bark == "wuff").Select(d => d.Id).ToList();
@@ -324,7 +323,7 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
     [Fact]
     public void Bulk_operations_are_refused()
     {
-        using var db = fixture.CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = fixture.CreateContext();
         var dogs = db.Animals.Join(db.Clinics, a => a.ClinicId, c => c.Id, (a, c) => a).OfType<Dog>().Where(d => d.Id < 0);
 
         Assert.Throws<InvalidOperationException>(() => dogs.ExecuteDelete());
@@ -339,7 +338,7 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
         {
             foreach (var (name, tail) in Tails)
             {
-                using var db = fixture.CreateContext(MongoQueryProvider.NativeOnly);
+                using var db = fixture.CreateContext();
                 var message = Assert.Throws<InvalidOperationException>(
                     () => Text(tail(rows(new(db.Animals, db.Clinics, db.Visits)).OfType<Dog>()))).Message;
                 Assert.True(message.Contains("'OfType<Dog>' can't be applied to an entity that is reached through a join"), name + ": " + message);
@@ -468,7 +467,7 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
         public override async ValueTask InitializeAsync()
         {
             await base.InitializeAsync();
-            await using var db = CreateContext(MongoQueryProvider.NativeOnly);
+            await using var db = CreateContext();
             var (animals, clinics, visits) = Objects;
             // The visits have the animals of one call.
             db.AddRange(clinics);
@@ -477,12 +476,12 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
             await db.SaveChangesAsync();
         }
 
-        public Db CreateContext(MongoQueryProvider mode)
-            => CreateContext<Db>(mode, o => new Db(o));
+        public Db CreateContext()
+            => CreateContext<Db>(o => new Db(o));
 
-        internal TContext CreateContext<TContext>(MongoQueryProvider mode, Func<DbContextOptions<TContext>, TContext> create) where TContext : DbContext
+        internal TContext CreateContext<TContext>(Func<DbContextOptions<TContext>, TContext> create) where TContext : DbContext
             => create(new DbContextOptionsBuilder<TContext>()
-                .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .Options);
     }

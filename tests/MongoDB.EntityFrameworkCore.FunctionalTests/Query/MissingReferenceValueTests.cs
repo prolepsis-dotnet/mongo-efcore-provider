@@ -18,7 +18,6 @@ using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -212,7 +211,7 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
     [Theory, MemberData(nameof(Cases))]
     public void Matches_the_query_over_objects(string name)
     {
-        using var db = fixture.Create(MongoQueryProvider.NativeOnly);
+        using var db = fixture.Create();
         var (query, expected) = Queries[name];
         Assert.Equal(expected(Fixture.Orders), query(db));
     }
@@ -287,7 +286,7 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
     [Theory, MemberData(nameof(ComputedCases))]
     public void A_computed_value_matches_the_query_over_objects(string name, bool besideTheEntity)
     {
-        using var db = fixture.Create(MongoQueryProvider.NativeOnly);
+        using var db = fixture.Create();
         var (value, expected) = ComputedValues[name];
         var read = typeof(MissingReferenceValueTests).GetMethod(nameof(ReadComputed), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
         Assert.Equal(Fixture.Orders.Select(expected), (IEnumerable<object?>)read.MakeGenericMethod(value.ReturnType).Invoke(null, [db, value, besideTheEntity])!);
@@ -309,7 +308,7 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
     [Fact]
     public void Computed_values_of_the_row_itself_are_unchanged()
     {
-        using var db = fixture.Create(MongoQueryProvider.NativeOnly);
+        using var db = fixture.Create();
         var day = TimeSpan.FromDays(1);
         Assert.Equal(
             Fixture.Customers.Select(c => new { A = c.Since + TimeSpan.FromDays(1), B = c.Since - day, C = (c.Since - TimeSpan.FromDays(1)).Year.ToString(), D = ~c.Rank, E = new DateTime(c.Since.Year, 1, 1) }),
@@ -320,7 +319,7 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
     [Fact]
     public void A_stored_null_of_a_required_value_is_its_default()
     {
-        using var db = fixture.Create(MongoQueryProvider.NativeOnly);
+        using var db = fixture.Create();
         var incomplete = db.Incomplete.Where(i => i.Home != null);
         Assert.Equal(0, incomplete.Single().Home!.Number);
         Assert.Equal(0, incomplete.Select(i => new Tuple<Incomplete, int?>(i, (int?)i.Home!.Number)).Single().Item2);
@@ -332,7 +331,7 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
     [Fact]
     public void An_argument_is_not_evaluated_for_a_null_text()
     {
-        using var db = fixture.Create(MongoQueryProvider.NativeOnly);
+        using var db = fixture.Create();
         Assert.Equal(
             [null, null],
             db.Orders.Where(o => o.Name == null || o.Id == 3).OrderByDescending(o => o.Id).Select(o => new Tuple<Order, int?>(o, (int?)o.Customer!.Name!.IndexOf("n", 0 / (o.Id - o.Id))))
@@ -342,7 +341,7 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
     [Fact]
     public void A_value_that_cannot_be_null_throws()
     {
-        using var db = fixture.Create(MongoQueryProvider.NativeOnly);
+        using var db = fixture.Create();
         Throws(() => db.Orders.Select(o => new Row<int>(o.Name, o.Customer!.Rank)).ToList());
         Throws(() => db.Orders.Select(o => new Row<int>(o.Name, o.Customer!.Rank + 1)).ToList());
         Throws(() => db.Orders.Select(o => new Row<Level>(o.Name, o.Customer!.Level)).ToList());
@@ -372,7 +371,7 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
     [Fact]
     public void A_required_value_that_a_document_lacks_is_null_in_a_nullable_member_of_the_key()
     {
-        using var db = fixture.Create(MongoQueryProvider.NativeOnly);
+        using var db = fixture.Create();
         Assert.Null(Assert.Single(db.Incomplete.Where(o => o.Home == null).GroupBy(o => new { L = (Level?)o.Level }).Select(g => g.Key).ToList()).L);
         Assert.Null(Assert.Single(db.Incomplete.Where(o => o.Home == null).GroupBy(o => new { o.Code }).Select(g => g.Key).ToList()).Code);
         Assert.Null(Assert.Single(db.Incomplete.Where(o => o.Home == null).GroupBy(o => new { o.Code }).Select(g => g.Key.Code).ToList()));
@@ -382,7 +381,7 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
     [Fact]
     public void Max_of_a_required_value_that_a_document_lacks_is_the_other_value()
     {
-        using var db = fixture.Create(MongoQueryProvider.NativeOnly);
+        using var db = fixture.Create();
         var rows = db.Incomplete.OrderBy(o => o.Id);
         Assert.Equal([null, 5], rows.Select(o => new { V = (int?)Math.Max(o.Home!.Number, 5) }).AsEnumerable().Select(r => r.V));
         Assert.Equal([null, 5], rows.Select(o => new { V = (int?)Math.Max(o.Id > 0 ? o.Home!.Number : 0, 5) }).AsEnumerable().Select(r => r.V));
@@ -521,7 +520,7 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
         public override async ValueTask InitializeAsync()
         {
             await base.InitializeAsync();
-            await using var db = Create(MongoQueryProvider.NativeOnly);
+            await using var db = Create();
             db.AddRange(Orders);
             await db.SaveChangesAsync();
             var time = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
@@ -533,9 +532,9 @@ public class MissingReferenceValueTests(MissingReferenceValueTests.Fixture fixtu
             ]);
         }
 
-        public Db Create(MongoQueryProvider mode)
+        public Db Create()
             => new(new DbContextOptionsBuilder<Db>()
-                .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning)).Options);
     }
 }
