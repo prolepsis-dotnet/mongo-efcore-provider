@@ -1942,7 +1942,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         var mongoQ = (MongoQueryExpression)source.QueryExpression;
         // OwnedDistinctRewriter left it: the driver would return null for the objects.
         mongoQ.Select.HasDistinctOfOwnedValues |= mongoQ.Select.Projection.Any(p => p.Expression is MongoElementRefExpression { OwnedValue: not null });
-        if (!NativeGroupByBinder.TryBindDistinctFromProjection(mongoQ, source.ShaperExpression) && !TryBindWholeEntityDistinct(mongoQ))
+        if (HasObjectsStoredEqual(source.ShaperExpression, mongoQ)
+            || !NativeGroupByBinder.TryBindDistinctFromProjection(mongoQ, source.ShaperExpression) && !TryBindWholeEntityDistinct(mongoQ))
             mongoQ.Select.MarkNotNativelyRepresentable(
                     "'Distinct' can't be applied to these values.");
         return source; // shaper unchanged: either path leaves the existing shaper (projection or entity) valid

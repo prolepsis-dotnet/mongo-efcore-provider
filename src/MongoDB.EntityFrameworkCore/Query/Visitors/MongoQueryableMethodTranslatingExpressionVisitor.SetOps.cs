@@ -102,6 +102,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
                  && NewObjectsHaveOneMemberOrder(mongo1.Select, mongo2.Select))
                 // Aligned bare scalars already require default serialization on both sides (ReadsOnlyDefaultSerializedFields).
                 || (alignBareScalarAliases = CanAlignBareScalarAliases(source1, mongo1, source2, mongo2)))
+            && TryReadObjectsAlike(kind, source1.ShaperExpression, mongo1, source2.ShaperExpression, mongo2)
             && TryStoreCharsAlike(mongo1.Select, mongo2.Select))
         {
             foreach (var operand in new[] { mongo1, mongo2 })
@@ -579,6 +580,130 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
                 : expression.Type != typeof(string)
                   && expression.Type != typeof(byte[])
                   && typeof(System.Collections.IEnumerable).IsAssignableFrom(expression.Type);
+    }
+
+    // `(object)o.Price` is read as the type that source1 boxes (CreateAliasRead), on source2's rows too. Where source2 boxes another type, only what is
+    // stored can tell which one a row has, so the values of all operands must be stored as the type that they have in C#. And all but Concat compare the
+    // values, so those of two types may not be stored alike. `alias` is that of the projection that has the value, which for a member of a nested object is
+    // the member's too; null for a bare one.
+    private static bool TryReadObjectsAlike(
+        MongoSetOperationKind kind, Expression shaper1, MongoQueryExpression mongo1, Expression shaper2, MongoQueryExpression mongo2, string? alias = null)
+    {
+        if (TryGetObjectMembers(shaper1, mongo1, out var members1) && TryGetObjectMembers(shaper2, mongo2, out var members2))
+        {
+            return members1.All(
+                m1 => members2.FirstOrDefault(m2 => m2.MemberName == m1.MemberName).Value is not { } value2
+                      || TryReadObjectsAlike(kind, m1.Value, mongo1, value2, mongo2, m1.MemberName));
+        }
+
+        // Only one is an `object` in `new object[] { o.Id }` and `new object[] { o.Name }`: a string isn't cast.
+        if (shaper1.Type != typeof(object) && shaper2.Type != typeof(object))
+            return true;
+
+        var (value1, value2) = (mongo1.GetProjected(shaper1), mongo2.GetProjected(shaper2));
+        var (types1, types2) = (TypesOf(value1, mongo1), TypesOf(value2, mongo2));
+        var types = types1.Union(types2).ToHashSet();
+        if (kind != MongoSetOperationKind.Concat && StoredSerialization.CanBeStoredEqual(types))
+            return false;
+
+        // The rows of Intersect and Except are all source1's.
+        if (kind is MongoSetOperationKind.Intersect or MongoSetOperationKind.Except || types2.Count == 0)
+            return true;
+
+        var isStoredAsItsType = !mongo1.ObjectsStoredAsOtherType.Contains(value1) && IsStoredAsItsType(value1, mongo1.Select, alias)
+                                && !mongo2.ObjectsStoredAsOtherType.Contains(value2) && IsStoredAsItsType(value2, mongo2.Select, alias);
+        if (types.Count == 1)
+        {
+            // For the next operand.
+            if (!isStoredAsItsType)
+                mongo1.ObjectsStoredAsOtherType.Add(value1);
+            // Only a null in the first one, which doesn't tell the type.
+            return isStoredAsItsType || types1.Count > 0;
+        }
+
+        // A binding of the value's own type isn't read through `object`.
+        if (shaper1.RemoveConvert() is not ProjectionBindingExpression binding || binding.Type != typeof(object))
+            return false;
+
+        mongo1.ObjectsOfManyTypes[value1] = types;
+        if (!isStoredAsItsType || mongo2.UnreadableObjects.Contains(value2))
+            mongo1.UnreadableObjects.Add(value1);
+        return true;
+    }
+
+    // Whether the rows have an object whose values of two types the server would take for equal, as in `numbers.Concat(longs).Distinct()`.
+    private static bool HasObjectsStoredEqual(Expression shaper, MongoQueryExpression mongo)
+        => TryGetObjectMembers(shaper, mongo, out var members)
+            ? members.Any(m => HasObjectsStoredEqual(m.Value, mongo))
+            : shaper.Type == typeof(object) && StoredSerialization.CanBeStoredEqual(TypesOf(mongo.GetProjected(shaper), mongo));
+
+    // A nested object of a grouped result is projected as one.
+    private static bool TryGetObjectMembers(
+        Expression shaper, MongoQueryExpression mongo, out IReadOnlyList<(string MemberName, Expression Value)> members)
+        => (mongo.GetProjected(shaper) is MongoDocumentConstructionExpression construction ? construction.OriginalExpression : shaper.RemoveConvert())
+            .TryGetProjectionMembers(out members, allowPositionalConstructorArguments: true, allowContainerElements: true);
+
+    private static IReadOnlySet<Type> TypesOf(Expression value, MongoQueryExpression mongo)
+        => mongo.ObjectsOfManyTypes.GetValueOrDefault(value) ?? StoredSerialization.TypesOfObject(value);
+
+    /// <summary>
+    /// Whether <paramref name="value"/>, which <paramref name="select"/> projects as an <see cref="object"/> under <paramref name="alias"/> (null for a bare one),
+    /// is read as the type that it has in C# from what the server gives, whichever of its types a row has.
+    /// </summary>
+    internal static bool IsStoredAsItsType(Expression value, MongoSelectDefinition select, string? alias)
+    {
+        // The key of a grouping of other rows than documents is made of what an earlier stage gives.
+        var keys = new GroupKeyReplacer(select.PriorStage is null && select.PriorRows.Count == 0 ? select.PendingGroupKeySelector : null);
+        return StoredSerialization.IsReadAsItsTypeWithoutSerializer(keys.Visit(value))
+               && !keys.HasUnknownKey
+               // All of them if the nested object is projected as one.
+               && select.Projection.Where(p => p.Alias == alias || !select.Projection.Any(other => other.Alias == alias)).All(
+                   p => (StoredField(select, p.Expression) is not { } field || StoredSerialization.HasDefaultKeySerialization(field.Property))
+                        // A DateTime of another kind than UTC is stored like any other.
+                        && (!StoredSerialization.TypesOfObject(value).Contains(typeof(DateTime))
+                            || NativeDateTimeKindReadBack.FindForProjectionAlias(select, p.Alias) is null
+                            && !NativeDateTimeKindReadBack.IsKindSensitiveProjection(select, p.Expression)));
+    }
+
+    // Puts what a group is grouped by in the place of `g.Key`, which doesn't tell that the key is `(long)o.Count`, which is an int, or a quotient, a long.
+    private sealed class GroupKeyReplacer(LambdaExpression? keySelector) : ExpressionVisitor
+    {
+        public bool HasUnknownKey { get; private set; }
+
+        protected override Expression VisitMember(MemberExpression node)
+        {
+            if (node.Member is { Name: nameof(IGrouping<int, int>.Key), DeclaringType: { IsGenericType: true } type }
+                && type.GetGenericTypeDefinition() == typeof(IGrouping<,>))
+            {
+                HasUnknownKey |= keySelector is null;
+                return keySelector?.Body is { } key && key.Type == node.Type ? key : node;
+            }
+
+            var target = node.Expression is null ? null : Visit(node.Expression);
+            if (target is null || target == node.Expression)
+                return node;
+
+            // `g.Key.Count` of a constructed key.
+            if (FindMember(target, node.Member.Name) is { } value && value.Type == node.Type)
+                return value;
+
+            // `g.Key.Year`, `g.Key.Length`, `g.Key.Value`
+            HasUnknownKey |= target.Type != typeof(string) && !target.Type.IsValueType || target is NewExpression { Arguments.Count: > 0 } or MemberInitExpression;
+            return node.Update(target);
+        }
+
+        private static Expression? FindMember(Expression construction, string name)
+            => construction.TryGetProjectionMembers(out var members)
+                ? members.FirstOrDefault(m => m.MemberName == name).Value
+                // A record: each argument is the property of its name.
+                : construction is NewExpression { Members: null, Constructor: { } constructor } made
+                  && Array.FindIndex(constructor.GetParameters(), p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)) is >= 0 and var index
+                    ? made.Arguments[index]
+                    : null;
+
+        // The shapers of entities aren't looked into.
+        protected override Expression VisitExtension(Expression node)
+            => node;
     }
 
     // A character of a string is text, and any other char a number, so the combine would never find them equal. A constant or captured character
