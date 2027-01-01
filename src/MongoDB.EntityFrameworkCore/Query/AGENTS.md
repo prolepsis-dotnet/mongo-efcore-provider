@@ -920,6 +920,10 @@ Rendering (null/missing/dialect semantics):
 - **EF8 and EF9 include an entity's owned navigations also where only a complex property is read** (`Include(b, b.Owned).Complex.Year`).
   `MongoQueryTranslationPreprocessor.ComplexMemberIncludeRemover` removes such an include; EF10 and EF11 don't add it. Without this, every projection of a complex member
   or value of an entity with an owned navigation is refused natively.
+- **A projected converted value is read through its property, also under a cast that changes no value** (`(decimal?)o.Customer.Fee`, `(object)o.Fee`), or the reader returns
+  what is stored, without an error (#618). `TryResolveFieldAccess` doesn't find the property of a joined document, so its reads ask the projection
+  (`TryCreateJoinScopeLiftedRead`) or the key of a `Distinct` (`TryCreateGroupValueRead`) for it. Test with a converter that changes the number: reading by
+  type is lenient, and right by chance for a number or an enum that is stored as text.
 - **Two converted properties can be compared if they are stored alike** (`AreFieldsStoredAlike`: the same CLR type, representation and converter); `<` and `>`
   also need a stored form that is ordered like the values. `AllFieldsDefaultSerialized` accepts such a comparison, because its result is a bool, so it can
   be projected, sorted and grouped by. C# compares enums as numbers; `TryUnwrapEnumRelabel` takes that conversion off again.
