@@ -924,6 +924,8 @@ Rendering (null/missing/dialect semantics):
   what is stored, without an error (#618). `TryResolveFieldAccess` doesn't find the property of a joined document, so its reads ask the projection
   (`TryCreateJoinScopeLiftedRead`) or the key of a `Distinct` for it (`MongoGroupingKeyPart.StoredProperty`: the key of an optional reference's value isn't the field itself). Test with a converter that changes the number: reading by
   type is lenient, and right by chance for a number or an enum that is stored as text.
+- **A value selected as `object` is read by the type that the query boxes** (`(object)o.Price`, `(object)g.Key`; `CreateAliasRead`, `FindBoxedType`), or the reader returns what is stored, without
+  an error: a `Decimal128`, or an `int` for an enum (#624). The type comes from the C# expression, not from the staged field, which has lost a cast such as `(object)(int)o.Level`.
 - **Two converted properties can be compared if they are stored alike** (`AreFieldsStoredAlike`: the same CLR type, representation and converter); `<` and `>`
   also need a stored form that is ordered like the values. `AllFieldsDefaultSerialized` accepts such a comparison, because its result is a bool, so it can
   be projected, sorted and grouped by. C# compares enums as numbers; `TryUnwrapEnumRelabel` takes that conversion off again.

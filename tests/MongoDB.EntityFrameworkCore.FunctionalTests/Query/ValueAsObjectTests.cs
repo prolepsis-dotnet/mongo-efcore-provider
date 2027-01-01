@@ -1,0 +1,317 @@
+/* Copyright 2023-present MongoDB Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Linq.Expressions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using MongoDB.EntityFrameworkCore.Extensions;
+using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
+using MongoDB.EntityFrameworkCore.Infrastructure;
+
+namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
+
+/// <summary>
+/// A value that is selected as <see cref="object"/> has the type of the property, not that of what is stored: a <c>decimal</c> is not a
+/// <c>Decimal128</c>, and an enum is not an <c>int</c> (#624).
+/// </summary>
+public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixture<ValueAsObjectTests.Fixture>
+{
+    public enum Level
+    {
+        Low,
+        High
+    }
+
+    public class Values
+    {
+        public decimal Decimal { get; set; }
+        public float Float { get; set; }
+        public short Short { get; set; }
+        public byte Byte { get; set; }
+        public uint UInt { get; set; }
+        public char Char { get; set; }
+        public Level Level { get; set; }
+        public DateOnly DateOnly { get; set; }
+        public TimeOnly TimeOnly { get; set; }
+        public TimeSpan TimeSpan { get; set; }
+        public DateTimeOffset Offset { get; set; }
+        public int Int { get; set; }
+        public DateTime DateTime { get; set; }
+        public DateTime Local { get; set; }
+        public Guid Guid { get; set; }
+        public string Text { get; set; } = "";
+
+        public decimal? MaybeDecimal { get; set; }
+        public float? MaybeFloat { get; set; }
+        public short? MaybeShort { get; set; }
+        public Level? MaybeLevel { get; set; }
+        public DateOnly? MaybeDateOnly { get; set; }
+        public TimeSpan? MaybeTimeSpan { get; set; }
+        public DateTimeOffset? MaybeOffset { get; set; }
+    }
+
+    public class Order : Values
+    {
+        public int Id { get; set; }
+        public int? CustomerId { get; set; }
+        public Customer? Customer { get; set; }
+        public Values? Box { get; set; }
+
+        // Stored in cents, and as its name.
+        public decimal Cents { get; set; } = 7.5m;
+        public Level Named { get; set; } = Level.High;
+    }
+
+    public class Customer : Values
+    {
+        public int Id { get; set; }
+        public List<Order> Orders { get; set; } = [];
+    }
+
+    public class Cell
+    {
+        public int Id { get; set; }
+        public object? Value { get; set; }
+    }
+
+    public record Pair(int Id, object? Value);
+
+    public static TheoryData<string> Properties
+        => new(typeof(Values).GetProperties().Select(p => p.Name));
+
+    // Order 1 has every value, a box and a customer. Order 2 has neither, and none of the optional values.
+    [Theory]
+    [MemberData(nameof(Properties))]
+    public void A_property(string name)
+        => AssertValues(o => o, name, hasOwner: true);
+
+    [Theory]
+    [MemberData(nameof(Properties))]
+    public void A_property_of_an_owned_object(string name)
+        => AssertValues(o => o.Box!, name, hasOwner: false);
+
+    [Theory]
+    [MemberData(nameof(Properties))]
+    public void A_property_of_a_reference(string name)
+        => AssertValues(o => o.Customer!, name, hasOwner: false);
+
+    [Fact]
+    public void A_cast_or_computed_value()
+    {
+        using var db = fixture.CreateContext();
+        var orders = db.Orders.OrderBy(o => o.Id);
+
+        Assert.Equal([1, 1], orders.Select(o => (object)(int)o.Level));
+        Assert.Equal([1, null], orders.Select(o => (object?)(int?)o.MaybeLevel));
+        Assert.Equal([16L, 6L], orders.Select(o => (object)(long)o.Int));
+        Assert.Equal([12.5m, 2.5m], orders.Select(o => (object)(o.Decimal + 1)));
+        Assert.Equal([2.5m, null], orders.Select(o => (object?)(o.MaybeDecimal + 1)));
+        Assert.Equal([11.5m, null], orders.Select(o => o.Box == null ? null : (object)o.Box.Decimal));
+        Assert.Equal([11.5m, 0m], orders.Select(o => o.Id == 1 ? (object)o.Decimal : 0m));
+        Assert.Equal([13m], db.Orders.GroupBy(o => o.Level).Select(g => (object)g.Sum(o => o.Decimal)));
+        Assert.Equal([11.5m], db.Orders.GroupBy(o => o.Level).Select(g => new { V = (object)g.Max(o => o.Decimal) }).ToList().Select(r => r.V));
+    }
+
+    [Fact]
+    public void A_converted_property()
+    {
+        using var db = fixture.CreateContext();
+        var orders = db.Orders.OrderBy(o => o.Id);
+
+        Assert.Equal([7.5m, 7.5m], orders.Select(o => (object)o.Cents));
+        Assert.Equal([Level.High, Level.High], orders.Select(o => new { V = (object)o.Named }).ToList().Select(r => r.V));
+        Assert.Equal([7.5m], db.Orders.GroupBy(o => o.Cents).Select(g => (object)g.Key));
+    }
+
+    private void AssertValues(Expression<Func<Order, Values>> owner, string name, bool hasOwner)
+    {
+        using var db = fixture.CreateContext();
+        var orders = db.Orders.OrderBy(o => o.Id);
+        var property = typeof(Values).GetProperty(name)!;
+        var value = Expression.Lambda<Func<Order, object?>>(
+            Expression.Convert(Expression.Property(owner.Body, property), typeof(object)), owner.Parameters);
+        object? first = property.GetValue(Fixture.Full(new Values()));
+        object? second = hasOwner ? property.GetValue(Fixture.Required(new Values())) : null;
+        object?[] expected = [first, second];
+        var failures = new List<string>();
+
+        Check("value", () => orders.Select(value).ToList());
+        Check("class", () => orders.Select(Row((id, v) => new Cell { Id = id, Value = v })).ToList().Select(r => r.Value));
+        Check("record", () => orders.Select(Row((id, v) => new Pair(id, v))).ToList().Select(r => r.Value));
+        Check("anonymous type", () => orders.Select(Row((id, v) => new { Id = id, V = v })).ToList().Select(r => r.V));
+        Check("nested", () => orders.Select(Row((id, v) => new { Id = id, X = new { V = v } })).ToList().Select(r => r.X.V));
+        if (hasOwner)
+        {
+            Check("array", () => orders.Select(Row((id, v) => new object?[] { id, v })).ToList().Select(r => r[1]));
+        }
+
+        Check("beside the entity", () => orders.Select(Beside((o, v) => new { o, V = v })).ToList().Select(r => r.V));
+        Check("Take", () => orders.Take(2).Select(Row((id, v) => new { Id = id, V = v })).ToList().Select(r => r.V));
+        Check("Take after", () => orders.Select(Row((id, v) => new { Id = id, V = v })).Take(2).ToList().Select(r => r.V));
+        Check("Where after", () => orders.Select(Row((id, v) => new { Id = id, V = v })).Where(r => r.Id > 0).ToList().Select(r => r.V));
+        Check("Select after", () => orders.Select(Row((id, v) => new { Id = id, V = v })).Select(r => new { W = r.V }).ToList().Select(r => r.W));
+        Check("Distinct", () => db.Orders.Select(Row((id, v) => new { Id = id, V = v })).Distinct().ToList().OrderBy(r => r.Id).Select(r => r.V));
+        Check("Distinct value", () => db.Orders.Select(value).Distinct().ToList(), distinct: true);
+        Check("Concat", () => db.Orders.Where(o => o.Id == 1).Select(Row((id, v) => new { Id = id, V = v }))
+            .Concat(db.Orders.Where(o => o.Id == 2).Select(Row((id, v) => new { Id = id, V = v }))).ToList().OrderBy(r => r.Id).Select(r => r.V));
+        Check("First", () => [orders.Select(value).First(), orders.Where(o => o.Id == 2).Select(value).Single()]);
+        CheckKey();
+
+        Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
+
+        Expression<Func<Order, T>> Row<T>(Expression<Func<int, object?, T>> result)
+            => Expression.Lambda<Func<Order, T>>(
+                new Replacer(new()
+                {
+                    [result.Parameters[0]] = Expression.Property(owner.Parameters[0], nameof(Order.Id)),
+                    [result.Parameters[1]] = value.Body
+                }).Visit(result.Body)!, owner.Parameters);
+
+        Expression<Func<Order, T>> Beside<T>(Expression<Func<Order, object?, T>> result)
+            => Expression.Lambda<Func<Order, T>>(
+                new Replacer(new() { [result.Parameters[0]] = owner.Parameters[0], [result.Parameters[1]] = value.Body })
+                    .Visit(result.Body)!, owner.Parameters);
+
+        void CheckKey()
+            => typeof(ValueAsObjectTests).GetMethod(nameof(KeysAsObject), System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!
+                .MakeGenericMethod(Nullable(property.PropertyType))
+                .Invoke(null, [db, Expression.Convert(Expression.Property(owner.Body, property), Nullable(property.PropertyType)), owner.Parameters[0],
+                    (Action<string, Func<IEnumerable<object?>>>)((shape, query) => Check(shape, query, distinct: true))]);
+
+        void Check(string shape, Func<IEnumerable<object?>> query, bool distinct = false)
+        {
+            string actual;
+            try
+            {
+                actual = Describe(query());
+            }
+            catch (Exception e)
+            {
+                actual = e.GetType().Name + ": " + e.Message.Split('\n')[0];
+            }
+
+            if (actual != Describe(expected))
+            {
+                failures.Add($"{shape}: {Describe(expected)} expected, but {actual}");
+            }
+
+            string Describe(IEnumerable<object?> values)
+            {
+                var texts = values.Select(v => v is null ? "null" : $"{v.GetType().Name} {(v is DateTime d ? d.ToString("O") : v)}");
+                return string.Join(" | ", distinct ? texts.Distinct().Order(StringComparer.Ordinal) : texts);
+            }
+        }
+    }
+
+    private static Type Nullable(Type type)
+        => type.IsValueType && System.Nullable.GetUnderlyingType(type) is null ? typeof(Nullable<>).MakeGenericType(type) : type;
+
+    private static void KeysAsObject<T>(Context db, Expression key, ParameterExpression order, Action<string, Func<IEnumerable<object?>>> check)
+    {
+        var groups = db.Orders.GroupBy(Expression.Lambda<Func<Order, T>>(key, order));
+        check("g.Key", () => groups.Select(g => (object?)g.Key).ToList());
+        check("g.Key member", () => groups.Select(g => new { V = (object?)g.Key, N = g.Count() }).ToList().Select(r => r.V));
+        check("cast after Distinct", () => db.Orders.Select(Expression.Lambda<Func<Order, T>>(key, order)).Distinct().Select(v => (object?)v).ToList());
+    }
+
+    private class Replacer(Dictionary<Expression, Expression> replacements) : ExpressionVisitor
+    {
+        public override Expression? Visit(Expression? node)
+            => node is not null && replacements.TryGetValue(node, out var replacement) ? replacement : base.Visit(node);
+    }
+
+    public class Context(DbContextOptions options) : DbContext(options)
+    {
+        public DbSet<Order> Orders => Set<Order>();
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<Customer>(b =>
+            {
+                b.Property(c => c.Id).ValueGeneratedNever();
+                b.Property(c => c.Local).HasDateTimeKind(DateTimeKind.Local);
+            });
+            modelBuilder.Entity<Order>(b =>
+            {
+                b.Property(o => o.Id).ValueGeneratedNever();
+                b.Property(o => o.Local).HasDateTimeKind(DateTimeKind.Local);
+                b.Property(o => o.Cents).HasConversion(v => (long)(v * 100), v => v / 100m);
+                b.Property(o => o.Named).HasConversion<string>();
+                b.HasOne(o => o.Customer).WithMany(c => c.Orders).HasForeignKey(o => o.CustomerId);
+                b.OwnsOne(o => o.Box, x => x.Property(v => v.Local).HasDateTimeKind(DateTimeKind.Local));
+            });
+        }
+    }
+
+    public class Fixture : TemporaryDatabaseFixture
+    {
+        public override async System.Threading.Tasks.ValueTask InitializeAsync()
+        {
+            await base.InitializeAsync();
+
+            await using var db = CreateContext();
+            db.Add(Full(new Customer { Id = 1 }));
+            db.Add(Full(new Order { Id = 1, CustomerId = 1, Box = Full(new Values()) }));
+            db.Add(Required(new Order { Id = 2 }));
+            await db.SaveChangesAsync();
+        }
+
+        internal static T Required<T>(T values)
+            where T : Values
+        {
+            values.Decimal = 1.5m;
+            values.Float = 2.5f;
+            values.Short = 3;
+            values.Byte = 4;
+            values.UInt = 5;
+            values.Char = 'c';
+            values.Level = Level.High;
+            values.DateOnly = new DateOnly(2020, 1, 2);
+            values.TimeOnly = new TimeOnly(3, 4, 5);
+            values.TimeSpan = new TimeSpan(6, 7, 8);
+            values.Offset = new DateTimeOffset(2020, 1, 2, 3, 4, 5, TimeSpan.FromHours(2));
+            values.Int = 6;
+            values.DateTime = new DateTime(2020, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+            values.Local = new DateTime(2020, 1, 2, 3, 4, 5, DateTimeKind.Utc).ToLocalTime();
+            values.Guid = new Guid("01020304-0506-0708-090a-0b0c0d0e0f10");
+            values.Text = "text";
+            return values;
+        }
+
+        internal static T Full<T>(T values)
+            where T : Values
+        {
+            Required(values);
+            values.Decimal = 11.5m;
+            values.Int = 16;
+            values.MaybeDecimal = 1.5m;
+            values.MaybeFloat = 2.5f;
+            values.MaybeShort = 3;
+            values.MaybeLevel = Level.High;
+            values.MaybeDateOnly = new DateOnly(2020, 1, 2);
+            values.MaybeTimeSpan = new TimeSpan(6, 7, 8);
+            values.MaybeOffset = new DateTimeOffset(2020, 1, 2, 3, 4, 5, TimeSpan.FromHours(2));
+            return values;
+        }
+
+        public Context CreateContext()
+            => new(new DbContextOptionsBuilder()
+                .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
+                .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(MongoQueryProvider.NativeOnly)).Options);
+    }
+}

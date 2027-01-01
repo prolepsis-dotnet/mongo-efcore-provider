@@ -1679,6 +1679,32 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             Expression.Default(type),
             CreateStrictAliasRead(alias, type));
 
+    // The type of the value that `expression` boxes, if it is the same for every row.
+    private static Type? FindBoxedType(Expression expression)
+    {
+        switch (expression)
+        {
+            case { Type.IsValueType: true }:
+                return expression.Type.UnwrapNullableType();
+            case UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } convert:
+                return FindBoxedType(convert.Operand);
+            case ConditionalExpression conditional:
+                return FindCommonType(conditional.IfTrue, conditional.IfFalse);
+            case BinaryExpression { NodeType: ExpressionType.Coalesce } coalesce:
+                return FindCommonType(coalesce.Left, coalesce.Right);
+            default:
+                return null;
+        }
+
+        static Type? FindCommonType(Expression first, Expression second)
+            => IsNull(first) ? FindBoxedType(second)
+                : IsNull(second) || FindBoxedType(first) == FindBoxedType(second) ? FindBoxedType(first)
+                : null;
+
+        static bool IsNull(Expression value)
+            => value.RemoveConvert() is ConstantExpression { Value: null };
+    }
+
     /// <summary>
     /// Reads a projection output by alias through the generic serializer for <paramref name="type"/>. An alias holding the
     /// unchanged value of a Local-kind DateTime property (GroupBy key, <c>$min</c>/<c>$max</c>, cast or join-scope leaf)
@@ -1686,6 +1712,14 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     /// </summary>
     private Expression CreateAliasRead(string alias, Type type)
     {
+        // `(object)o.Price`: read as what it is, and boxed. `object` has no serializer that knows the type, only what is stored (a Decimal128).
+        if (type == typeof(object)
+            && _queryExpression.Projection.FirstOrDefault(p => p.Alias == alias) is { } boxed
+            && FindBoxedType(boxed.Expression) is { } boxedType)
+        {
+            return CreateAliasRead(alias, boxedType.MakeNullable()).ConvertIfRequired(type);
+        }
+
         var valueType = type.UnwrapNullableType();
         if (valueType == typeof(float) || valueType == typeof(double))
             return ReadMissingGroupValueAsDefault(
