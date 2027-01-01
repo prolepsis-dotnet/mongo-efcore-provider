@@ -22,17 +22,14 @@ using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 /// <summary>
-/// A query the native path declines must not be served by the driver-LINQ fallback when, inside a complex
-/// collection's element scope, it holds a shape the driver evaluates wrongly over a NULL element (EF10 writes a null
-/// element as BSON null; in a <c>$map</c>/<c>$filter</c> scope its members are MISSING, which the driver's aggregation
-/// operators order below every value and never equate with null, where the native path reads every member as null). Such a
-/// query is refused at the compile-time gate under <see cref="MongoQueryProvider.Native"/> instead of silently returning
-/// wrong rows; explicit <see cref="MongoQueryProvider.DriverLinq"/> is the user's opt-in and runs the driver.
+/// Finds a shape inside a complex collection's element scope that is evaluated wrongly over a NULL element unless it is guarded
+/// (EF10 writes a null element as BSON null; in a <c>$map</c>/<c>$filter</c> scope its members are MISSING, which aggregation
+/// operators order below every value and never equate with null, where a query reads every member as null). A bulk operation
+/// with such a shape is refused instead of silently changing the wrong documents.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -44,50 +41,21 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// even over a collection that holds no null element today.
 /// </para>
 /// <para>
-/// Only reached once the gate has committed to the fallback, so a shape the native path serves is never refused. Owned
-/// collections (an <see cref="IEntityType"/> element) are untouched: EF never stores a null owned element.
+/// Owned collections (an <see cref="IEntityType"/> element) are untouched: EF never stores a null owned element.
 /// </para>
 /// </remarks>
 internal static class ComplexElementNullGuardRefusal
 {
     /// <summary>
-    /// Throws <see cref="NativeTranslationNotSupportedException"/> when <paramref name="captured"/>, about to run on
-    /// driver-LINQ, holds a null-guard-requiring shape in a complex collection's element scope. A no-op under
-    /// <see cref="MongoQueryProvider.DriverLinq"/>.
-    /// </summary>
-    internal static void ThrowIfDriverLinqMisreadsNullElements(Expression? captured, IModel model, MongoQueryProvider mode)
-    {
-        if (mode == MongoQueryProvider.DriverLinq)
-        {
-            return;
-        }
-
-        if (Find(captured, model) is not { } found)
-        {
-            return;
-        }
-
-        if (found.Shape == CollectionNullCheckShape)
-        {
-            throw new NativeTranslationNotSupportedException(
-                ComplexTypeRefusals.CollectionComparedWithNullOnDriverLinq(found.Collection));
-        }
-
-        throw new NativeTranslationNotSupportedException(
-            ComplexTypeRefusals.NullElementOnDriverLinq(found.Shape, found.Collection));
-    }
-
-    /// <summary>
-    /// The <see cref="Find"/> shape for a complex COLLECTION compared with <see langword="null"/>: the driver
-    /// renders <c>r.Detours == null</c> as <c>{Detours: null}</c>, which also matches <c>[null]</c> (EF10 writes a null
-    /// element as BSON null) and, for a required collection, a missing or null array (which reads as empty). The native
-    /// path declines such a comparison, so under <see cref="MongoQueryProvider.Native"/> the fallback would serve those rows.
+    /// The <see cref="Find"/> shape for a complex COLLECTION compared with <see langword="null"/>:
+    /// <c>{Detours: null}</c> also matches <c>[null]</c> (EF10 writes a null
+    /// element as BSON null) and, for a required collection, a missing or null array (which reads as empty).
     /// </summary>
     internal const string CollectionNullCheckShape = "a comparison of the collection with null";
 
     /// <summary>
     /// The <see cref="Find"/> shape for <c>Contains</c> over a primitive collection member of a complex element
-    /// (<c>m.Nums.Contains(5)</c>): over a null element the driver's <c>$in</c> gets a missing array and fails the query.
+    /// (<c>m.Nums.Contains(5)</c>): over a null element <c>$in</c> gets a missing array and fails the query.
     /// </summary>
     internal const string MemberContainsShape = "a membership test over a collection member of the element";
 
@@ -108,23 +76,19 @@ internal static class ComplexElementNullGuardRefusal
     }
 
     /// <summary>
-    /// Bulk <c>ExecuteUpdate</c>/<c>ExecuteDelete</c>: the filter and every <c>SetProperty</c> value always run
-    /// on the driver-LINQ bridge, so a complex-element read the driver evaluates differently from the native null-element rule would update
-    /// or DELETE rows the equivalent query excludes. Throws <see cref="NativeTranslationNotSupportedException"/> unless every
-    /// read of a complex collection's element in <paramref name="expressions"/> is one the driver provably answers like the native path
-    /// (the strict allow-list, <see cref="Finder"/>); a no-op under explicit <see cref="MongoQueryProvider.DriverLinq"/>, where
-    /// the matching query runs on the driver too.
+    /// Bulk <c>ExecuteUpdate</c>/<c>ExecuteDelete</c>: a complex-element read in the filter or a <c>SetProperty</c>
+    /// value that doesn't follow the null-element rule would update or DELETE rows the equivalent query excludes. Throws <see cref="NativeTranslationNotSupportedException"/> unless every
+    /// read of a complex collection's element in <paramref name="expressions"/> is on the strict allow-list (<see cref="Finder"/>).
     /// </summary>
     /// <param name="expressions">The bulk source chain and each setter value.</param>
     /// <param name="model">The model.</param>
-    /// <param name="mode">The context's query provider.</param>
     /// <param name="parameterValue">
     /// The value of a query parameter for this execution (by name), so a comparand known non-null at run time is admitted.
     /// </param>
     internal static void ThrowIfBulkMisreadsNullElements(
-        IEnumerable<Expression?> expressions, IModel model, MongoQueryProvider mode, Func<string, object?> parameterValue)
+        IEnumerable<Expression?> expressions, IModel model, Func<string, object?> parameterValue)
     {
-        if (mode == MongoQueryProvider.DriverLinq || FindForBulk(expressions, model, parameterValue) is not { } found)
+        if (FindForBulk(expressions, model, parameterValue) is not { } found)
         {
             return;
         }

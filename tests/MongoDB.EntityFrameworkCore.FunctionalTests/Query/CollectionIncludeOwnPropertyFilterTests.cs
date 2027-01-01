@@ -21,7 +21,6 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -85,9 +84,9 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
 
     public class Cat : Pet;
 
-    public class FilterDbContext(TemporaryDatabaseFixture database, string suffix, MongoQueryProvider mode, string model = "")
+    public class FilterDbContext(TemporaryDatabaseFixture database, string suffix, string model = "")
         : DbContext(new DbContextOptionsBuilder<FilterDbContext>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, b => b.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, KeyFactory>()
             .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options)
@@ -149,10 +148,9 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
         }
     }
 
-    public static readonly TheoryData<MongoQueryProvider, bool> Modes = new()
+    public static readonly TheoryData<bool> Modes = new()
     {
-        { MongoQueryProvider.NativeOnly, true }, { MongoQueryProvider.NativeOnly, false },
-        { MongoQueryProvider.Native, true }, { MongoQueryProvider.Native, false }
+        true, false
     };
 
     // Owner 1 has kids 1-5 and owner 2 has kid 6. Kid 1 mentors 2 and 3, and kid 2 mentors 1.
@@ -199,9 +197,9 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void User_filter_is_applied_with_a_constant_and_a_captured_value(MongoQueryProvider mode, bool tracked)
+    public void User_filter_is_applied_with_a_constant_and_a_captured_value(bool tracked)
     {
-        using var db = new FilterDbContext(database, SharedData(), mode);
+        using var db = new FilterDbContext(database, SharedData());
         var minAge = 6;
 
         Assert.Equal(["2 3", "6"], Load(db.Owners.Include(o => o.Kids.Where(k => k.Age > 6)), tracked).Select(Ids));
@@ -211,13 +209,13 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void User_filter_reads_a_captured_value_on_every_execution(MongoQueryProvider mode, bool tracked)
+    public void User_filter_reads_a_captured_value_on_every_execution(bool tracked)
     {
         var suffix = SharedData();
 
         string Run(int minAge)
         {
-            using var db = new FilterDbContext(database, suffix, mode);
+            using var db = new FilterDbContext(database, suffix);
             return Ids(Load(db.Owners.Include(o => o.Kids.Where(k => k.Age > minAge)), tracked)[0]);
         }
 
@@ -228,9 +226,9 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Compiled_query_reads_its_argument_on_every_execution(MongoQueryProvider mode, bool tracked)
+    public void Compiled_query_reads_its_argument_on_every_execution(bool tracked)
     {
-        using var db = new FilterDbContext(database, SharedData(), mode);
+        using var db = new FilterDbContext(database, SharedData());
         db.ChangeTracker.QueryTrackingBehavior = tracked ? QueryTrackingBehavior.TrackAll : QueryTrackingBehavior.NoTracking;
         var query = EF.CompileQuery((FilterDbContext c, int minAge)
             => c.Owners.OrderBy(o => o.Id).Include(o => o.Kids.Where(k => k.Age > minAge)));
@@ -242,13 +240,13 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Query_filter_reads_each_contexts_value(MongoQueryProvider mode, bool tracked)
+    public void Query_filter_reads_each_contexts_value(bool tracked)
     {
         var suffix = SharedData();
 
         string Run(int minAge)
         {
-            using var db = new FilterDbContext(database, suffix, mode, "KidAge") { MinAge = minAge };
+            using var db = new FilterDbContext(database, suffix, "KidAge") { MinAge = minAge };
             return Ids(Load(db.Owners.Include(o => o.Kids), tracked)[0]);
         }
 
@@ -256,15 +254,15 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
         Assert.Equal("2", Run(9));
         Assert.Equal("1 2 3 4 5", Run(0));
 
-        using var unfiltered = new FilterDbContext(database, suffix, mode, "KidAge") { MinAge = 9 };
+        using var unfiltered = new FilterDbContext(database, suffix, "KidAge") { MinAge = 9 };
         Assert.Equal("1 2 3 4 5", Ids(Load(unfiltered.Owners.IgnoreQueryFilters().Include(o => o.Kids), tracked)[0]));
     }
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Query_filter_keeps_the_same_entities_at_the_root_and_in_an_include(MongoQueryProvider mode, bool tracked)
+    public void Query_filter_keeps_the_same_entities_at_the_root_and_in_an_include(bool tracked)
     {
-        using var db = new FilterDbContext(database, SharedData(), mode, "KidName");
+        using var db = new FilterDbContext(database, SharedData(), "KidName");
 
         // Kids 2 and 4 have no name.
         Assert.Equal([2, 3, 4, 5], db.Kids.AsNoTracking().Where(k => k.OwnerId == 1).ToList().Select(k => k.Id).Order());
@@ -273,17 +271,17 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void User_filter_and_query_filter_are_both_applied(MongoQueryProvider mode, bool tracked)
+    public void User_filter_and_query_filter_are_both_applied(bool tracked)
     {
-        using var db = new FilterDbContext(database, SharedData(), mode, "KidAge") { MinAge = 5 };
+        using var db = new FilterDbContext(database, SharedData(), "KidAge") { MinAge = 5 };
         Assert.Equal("1 3", Ids(Load(db.Owners.Include(o => o.Kids.Where(k => k.Active)), tracked)[0]));
     }
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Filter_runs_where_it_is_written_relative_to_ordering_and_paging(MongoQueryProvider mode, bool tracked)
+    public void Filter_runs_where_it_is_written_relative_to_ordering_and_paging(bool tracked)
     {
-        using var db = new FilterDbContext(database, SharedData(), mode);
+        using var db = new FilterDbContext(database, SharedData());
         var minAge = 4;
 
         void AssertIds(string expected, IQueryable<Owner> query)
@@ -305,21 +303,21 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Query_filter_runs_before_paging(MongoQueryProvider mode, bool tracked)
+    public void Query_filter_runs_before_paging(bool tracked)
     {
-        using var db = new FilterDbContext(database, SharedData(), mode, "KidAge") { MinAge = 4 };
+        using var db = new FilterDbContext(database, SharedData(), "KidAge") { MinAge = 4 };
         Assert.Equal("1 3", Ids(Load(db.Owners.Include(o => o.Kids.OrderBy(k => k.Age).Take(2)), tracked)[0]));
     }
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Filter_on_a_nested_collection_is_applied(MongoQueryProvider mode, bool tracked)
+    public void Filter_on_a_nested_collection_is_applied(bool tracked)
     {
         var suffix = SharedData();
 
         string Run(int minAge, int minPrice)
         {
-            using var db = new FilterDbContext(database, suffix, mode);
+            using var db = new FilterDbContext(database, suffix);
             return IdsAndToys(Load(
                 db.Owners.Include(o => o.Kids.Where(k => k.Age > minAge).OrderBy(k => k.Id))
                     .ThenInclude(k => k.Toys.Where(t => t.Price > minPrice).OrderBy(t => t.Id)), tracked)[0]);
@@ -331,13 +329,13 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Filter_only_on_a_nested_collection_is_applied(MongoQueryProvider mode, bool tracked)
+    public void Filter_only_on_a_nested_collection_is_applied(bool tracked)
     {
         var suffix = SharedData();
 
         string Run(int minPrice)
         {
-            using var db = new FilterDbContext(database, suffix, mode, "ToyPrice") { MinPrice = minPrice };
+            using var db = new FilterDbContext(database, suffix, "ToyPrice") { MinPrice = minPrice };
             var result = IdsAndToys(Load(db.Owners.Include(o => o.Kids).ThenInclude(k => k.Toys), tracked)[0]);
 
             // The rest of the query reads the same elements, with or without the nested filter.
@@ -355,9 +353,9 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Filter_on_a_self_reference_is_applied(MongoQueryProvider mode, bool tracked)
+    public void Filter_on_a_self_reference_is_applied(bool tracked)
     {
-        using var db = new FilterDbContext(database, SharedData(), mode);
+        using var db = new FilterDbContext(database, SharedData());
         var minAge = 8;
         IQueryable<Kid> query = db.Kids.Where(k => k.Id == 1)
             .Include(k => k.Students.Where(s => s.Age < minAge)).ThenInclude(s => s.Toys);
@@ -369,9 +367,9 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Filter_on_a_derived_type_is_applied_with_its_discriminator(MongoQueryProvider mode, bool tracked)
+    public void Filter_on_a_derived_type_is_applied_with_its_discriminator(bool tracked)
     {
-        using var db = new FilterDbContext(database, SharedData(), mode);
+        using var db = new FilterDbContext(database, SharedData());
         var minAge = 6;
         Assert.Equal([2], Load(db.Owners.Include(o => o.Dogs.Where(d => d.Age > minAge)), tracked)[0].Dogs.Select(d => d.Id));
         Assert.Equal([2, 3], Load(db.Owners.Include(o => o.Pets.Where(d => d.Age > minAge)), tracked: false)[0].Pets.Select(d => d.Id));
@@ -379,9 +377,9 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Filter_on_a_collection_included_through_a_reference_is_applied(MongoQueryProvider mode, bool tracked)
+    public void Filter_on_a_collection_included_through_a_reference_is_applied(bool tracked)
     {
-        using var db = new FilterDbContext(database, SharedData(), mode);
+        using var db = new FilterDbContext(database, SharedData());
         var minPrice = 15;
 
         string Describe(IQueryable<Kid> query)
@@ -400,11 +398,11 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Included_entities_keep_their_owned_types(MongoQueryProvider mode, bool tracked)
+    public void Included_entities_keep_their_owned_types(bool tracked)
     {
         var suffix = Seed();
         var level = 1;
-        using (var db = new FilterDbContext(database, suffix, mode))
+        using (var db = new FilterDbContext(database, suffix))
         {
             // The badge is read by the filter too, and kid 4 has none.
             var kids = Load(db.Owners.Include(o => o.Kids.Where(k => k.Badge!.Level > level)), tracked)[0].Kids;
@@ -428,10 +426,10 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Filter_does_not_change_what_the_rest_of_the_query_reads(MongoQueryProvider mode, bool tracked)
+    public void Filter_does_not_change_what_the_rest_of_the_query_reads(bool tracked)
     {
         // The root's own operators read the whole collection, whatever the Include keeps of it.
-        using var db = new FilterDbContext(database, SharedData(), mode);
+        using var db = new FilterDbContext(database, SharedData());
         var minAge = 6;
 
         void AssertIds(IQueryable<Owner> query)
@@ -448,9 +446,9 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public async Task Filter_is_applied_by_other_ways_to_run_the_query(MongoQueryProvider mode, bool tracked)
+    public async Task Filter_is_applied_by_other_ways_to_run_the_query(bool tracked)
     {
-        using var db = new FilterDbContext(database, SharedData(), mode);
+        using var db = new FilterDbContext(database, SharedData());
         db.ChangeTracker.QueryTrackingBehavior = tracked ? QueryTrackingBehavior.TrackAll : QueryTrackingBehavior.NoTracking;
         var minAge = 6;
         var query = db.Owners.Include(o => o.Kids.Where(k => k.Age > minAge));
@@ -462,13 +460,13 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Null_handling_of_an_own_property_is_that_of_the_root(MongoQueryProvider mode, bool tracked)
+    public void Null_handling_of_an_own_property_is_that_of_the_root(bool tracked)
     {
         var suffix = SharedData();
         string? noName = null;
         var names = new[] { "north", null };
 
-        AssertFilters(suffix, mode, tracked,
+        AssertFilters(suffix, tracked,
         [
             ("1 2 3 4 5", k => k.Id > 0),
             ("2 4", k => k.Name == null),
@@ -513,9 +511,9 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Null_handling_of_a_missing_owned_reference_is_that_of_the_root(MongoQueryProvider mode, bool tracked)
+    public void Null_handling_of_a_missing_owned_reference_is_that_of_the_root(bool tracked)
         // Kid 4 has no badge. MongoDB sorts a missing value below every number.
-        => AssertFilters(SharedData(), mode, tracked,
+        => AssertFilters(SharedData(), tracked,
         [
             ("1 2 3", k => k.Badge!.Level < k.Age),
             ("1 2 3", k => k.Badge!.Level <= k.Age),
@@ -533,7 +531,7 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
         ]);
 
     private void AssertFilters(
-        string suffix, MongoQueryProvider mode, bool tracked, (string Expected, Expression<Func<Kid, bool>> Filter)[] cases)
+        string suffix, bool tracked, (string Expected, Expression<Func<Kid, bool>> Filter)[] cases)
     {
         var mismatches = new List<string>();
         foreach (var (expected, filter) in cases)
@@ -541,7 +539,7 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
             string actual;
             try
             {
-                using var db = new FilterDbContext(database, suffix, mode);
+                using var db = new FilterDbContext(database, suffix);
                 Expression<Func<Owner, IEnumerable<Kid>>> kids = o => o.Kids;
                 var where = Expression.Call(typeof(Enumerable), nameof(Enumerable.Where), [typeof(Kid)], kids.Body, filter);
                 var include = Expression.Lambda<Func<Owner, IEnumerable<Kid>>>(where, kids.Parameters);
@@ -555,7 +553,7 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
             string root;
             try
             {
-                using var db = new FilterDbContext(database, suffix, mode);
+                using var db = new FilterDbContext(database, suffix);
                 root = string.Join(" ", db.Kids.AsNoTracking().Where(k => k.OwnerId == 1).Where(filter).ToList().Select(k => k.Id).Order());
             }
             catch (Exception e)

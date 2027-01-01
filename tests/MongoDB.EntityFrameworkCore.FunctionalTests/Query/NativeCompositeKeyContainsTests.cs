@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -66,9 +65,9 @@ public class NativeCompositeKeyContainsTests(TemporaryDatabaseFixture database) 
     {
         var collection = Seed();
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(collection, mode);
+                using var db = Create(collection);
                 var asList = new List<Doc> { One, Two3 };
                 var q = db.Entities.AsNoTracking();
                 q = shape switch
@@ -92,26 +91,23 @@ public class NativeCompositeKeyContainsTests(TemporaryDatabaseFixture database) 
     public void One_compiled_plan_serves_lists_of_different_lengths()
     {
         var collection = Seed();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            // ONE context: both runs must hit the same compiled query for the clause array to be built per execution.
-            using var db = Create(collection, mode);
-            var wanted = new List<Doc> { One, Two2, Two3 };
+        // ONE context: both runs must hit the same compiled query for the clause array to be built per execution.
+        using var db = Create(collection);
+        var wanted = new List<Doc> { One, Two2, Two3 };
 
-            List<string> Run() => db.Entities.AsNoTracking().Where(e => wanted.Contains(e)).OrderBy(e => e.Label)
-                .Select(e => e.Label).ToList();
+        List<string> Run() => db.Entities.AsNoTracking().Where(e => wanted.Contains(e)).OrderBy(e => e.Label)
+            .Select(e => e.Label).ToList();
 
-            NativeModeAssert.TwiceWithDifferentValues(
-                _ => Run(),
-                null, ["one", "two2", "two3"],
-                null, ["one", "two2", "two3"]);
+        NativeModeAssert.TwiceWithDifferentValues(
+            _ => Run(),
+            null, ["one", "two2", "two3"],
+            null, ["one", "two2", "two3"]);
 
-            wanted = new List<Doc> { Two2 };
-            Assert.Equal(["two2"], Run());
+        wanted = new List<Doc> { Two2 };
+        Assert.Equal(["two2"], Run());
 
-            wanted = [];
-            Assert.Empty(Run());
-        }
+        wanted = [];
+        Assert.Empty(Run());
     }
 
     [Fact]
@@ -121,7 +117,7 @@ public class NativeCompositeKeyContainsTests(TemporaryDatabaseFixture database) 
         var typed = database.OpenCollection<WideDoc>(name);
         var g1 = Guid.NewGuid();
         var g2 = Guid.NewGuid();
-        using (var seed = CreateWide(typed, MongoQueryProvider.NativeOnly))
+        using (var seed = CreateWide(typed))
         {
             seed.Entities.AddRange(
                 new WideDoc { Key1 = g1, Key2 = Tier.Low, Label = "g1-low" },
@@ -131,9 +127,9 @@ public class NativeCompositeKeyContainsTests(TemporaryDatabaseFixture database) 
         }
 
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = CreateWide(typed, mode);
+                using var db = CreateWide(typed);
                 var wanted = new List<WideDoc>
                 {
                     new() { Key1 = g1, Key2 = Tier.High }, new() { Key1 = g2, Key2 = Tier.Low }
@@ -144,31 +140,29 @@ public class NativeCompositeKeyContainsTests(TemporaryDatabaseFixture database) 
             ["g1-high", "g2-low"]);
     }
 
-    private static SingleEntityDbContext<Doc> Create(TestCollection<Doc> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Doc> Create(TestCollection<Doc> collection)
         => SingleEntityDbContext.Create(
             collection,
             mb => mb.Entity<Doc>().HasKey(e => new { e.Key1, e.Key2 }),
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
-    private static SingleEntityDbContext<WideDoc> CreateWide(TestCollection<WideDoc> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<WideDoc> CreateWide(TestCollection<WideDoc> collection)
         => SingleEntityDbContext.Create(
             collection,
             mb => mb.Entity<WideDoc>().HasKey(e => new { e.Key1, e.Key2 }),
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private TestCollection<Doc> Seed()
     {
         var name = TemporaryDatabaseFixtureBase.CreateCollectionName("compkeys") + Guid.NewGuid().ToString("N")[..8];
         var typed = database.OpenCollection<Doc>(name);
-        using var db = Create(typed, MongoQueryProvider.NativeOnly);
+        using var db = Create(typed);
         db.Entities.AddRange(
             new Doc { Key1 = "one", Key2 = 1, Label = "one" },
             new Doc { Key1 = "two", Key2 = 2, Label = "two2" },

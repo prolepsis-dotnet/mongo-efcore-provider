@@ -22,7 +22,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -60,10 +59,8 @@ public class NativeJoinScopeConditionalProjectionTests(TemporaryDatabaseFixture 
         public string? Name { get; set; }
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Bare_nav_null_check_ternary_over_a_reference_join_matches_oracle(MongoQueryProvider mode)
+    [Fact]
+    public void Bare_nav_null_check_ternary_over_a_reference_join_matches_oracle()
     {
         var (ordersName, customersName, regionsName) =
             CreateCollectionNames(nameof(Bare_nav_null_check_ternary_over_a_reference_join_matches_oracle));
@@ -75,7 +72,7 @@ public class NativeJoinScopeConditionalProjectionTests(TemporaryDatabaseFixture 
         // CustomerId).
         var danglingCustomerId = ObjectId.GenerateNewId();
 
-        using (var seed = new JoinScopeDbContext(database, ordersName, customersName, regionsName, MongoQueryProvider.NativeOnly))
+        using (var seed = new JoinScopeDbContext(database, ordersName, customersName, regionsName))
         {
             seed.Set<Customer>().Add(new Customer { Id = matchedCustomerId, Name = "Alfreds" });
             seed.Set<Order>().AddRange(
@@ -84,7 +81,7 @@ public class NativeJoinScopeConditionalProjectionTests(TemporaryDatabaseFixture 
             seed.SaveChanges();
         }
 
-        using var db = new JoinScopeDbContext(database, ordersName, customersName, regionsName, mode);
+        using var db = new JoinScopeDbContext(database, ordersName, customersName, regionsName);
 
         var actual = db.Set<Order>()
             .OrderBy(o => o.OrderNo)
@@ -111,10 +108,8 @@ public class NativeJoinScopeConditionalProjectionTests(TemporaryDatabaseFixture 
         Assert.Contains(NoneSentinel, actual);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Bare_nav_null_check_ternary_over_a_two_level_chain_matches_oracle(MongoQueryProvider mode)
+    [Fact]
+    public void Bare_nav_null_check_ternary_over_a_two_level_chain_matches_oracle()
     {
         var (ordersName, customersName, regionsName) =
             CreateCollectionNames(nameof(Bare_nav_null_check_ternary_over_a_two_level_chain_matches_oracle));
@@ -127,7 +122,7 @@ public class NativeJoinScopeConditionalProjectionTests(TemporaryDatabaseFixture 
         var orderWithRegionId = ObjectId.GenerateNewId();
         var orderWithoutRegionId = ObjectId.GenerateNewId();
 
-        using (var seed = new JoinScopeDbContext(database, ordersName, customersName, regionsName, MongoQueryProvider.NativeOnly))
+        using (var seed = new JoinScopeDbContext(database, ordersName, customersName, regionsName))
         {
             seed.Set<Region>().Add(new Region { Id = matchedRegionId, Name = "Western Europe" });
             seed.Set<Customer>().AddRange(
@@ -139,7 +134,7 @@ public class NativeJoinScopeConditionalProjectionTests(TemporaryDatabaseFixture 
             seed.SaveChanges();
         }
 
-        using var db = new JoinScopeDbContext(database, ordersName, customersName, regionsName, mode);
+        using var db = new JoinScopeDbContext(database, ordersName, customersName, regionsName);
 
         // Two-level chain: level 1 (Order -> Customer) is a plain Join, level 2 (Customer -> Region) a LeftJoin;
         // the null check targets the second level's Inner side.
@@ -182,10 +177,8 @@ public class NativeJoinScopeConditionalProjectionTests(TemporaryDatabaseFixture 
         Assert.Equal(NoneSentinel, actual[1]);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void OrderBy_bare_nav_null_check_ternary_matches_oracle(MongoQueryProvider mode)
+    [Fact]
+    public void OrderBy_bare_nav_null_check_ternary_matches_oracle()
     {
         var (ordersName, customersName, regionsName) =
             CreateCollectionNames(nameof(OrderBy_bare_nav_null_check_ternary_matches_oracle));
@@ -197,7 +190,7 @@ public class NativeJoinScopeConditionalProjectionTests(TemporaryDatabaseFixture 
         // A dangling FK: generated but never inserted into Customers, so the $lookup finds no match.
         var danglingCustomerId = ObjectId.GenerateNewId();
 
-        using (var seed = new JoinScopeDbContext(database, ordersName, customersName, regionsName, MongoQueryProvider.NativeOnly))
+        using (var seed = new JoinScopeDbContext(database, ordersName, customersName, regionsName))
         {
             seed.Set<Customer>().Add(new Customer { Id = matchedCustomerId, Name = "Bravo" });
             seed.Set<Order>().AddRange(
@@ -207,7 +200,7 @@ public class NativeJoinScopeConditionalProjectionTests(TemporaryDatabaseFixture 
             seed.SaveChanges();
         }
 
-        using var db = new JoinScopeDbContext(database, ordersName, customersName, regionsName, mode);
+        using var db = new JoinScopeDbContext(database, ordersName, customersName, regionsName);
 
         var actual = db.Set<Order>()
             .OrderBy(o => o.Customer != null ? o.Customer.Name : NoneSentinel)
@@ -250,9 +243,9 @@ public class NativeJoinScopeConditionalProjectionTests(TemporaryDatabaseFixture 
         var (ordersName, customersName, regionsName) = SeedNullCheckRows(
             nameof(Bare_entity_null_check_over_a_reference_join_goes_native) + isNotNull);
 
-        var actual = NativeModeAssert.NativeRows(mode =>
+        var actual = NativeModeAssert.NativeRows(() =>
         {
-            using var db = new JoinScopeDbContext(database, ordersName, customersName, regionsName, mode);
+            using var db = new JoinScopeDbContext(database, ordersName, customersName, regionsName);
             var query = db.Set<Order>().OrderBy(o => o.OrderNo);
             return isNotNull
                 ? query.Select(o => o.Customer != null).ToList()
@@ -272,9 +265,9 @@ public class NativeJoinScopeConditionalProjectionTests(TemporaryDatabaseFixture 
         var (ordersName, customersName, regionsName) = SeedNullCheckRows(
             nameof(Wrapped_entity_null_check_over_a_reference_join_goes_native) + isNotNull);
 
-        var actual = NativeModeAssert.NativeRows(mode =>
+        var actual = NativeModeAssert.NativeRows(() =>
         {
-            using var db = new JoinScopeDbContext(database, ordersName, customersName, regionsName, mode);
+            using var db = new JoinScopeDbContext(database, ordersName, customersName, regionsName);
             var query = db.Set<Order>().OrderBy(o => o.OrderNo);
             return isNotNull
                 ? query.Select(o => new { o.OrderNo, Check = o.Customer != null }).AsEnumerable()
@@ -296,9 +289,9 @@ public class NativeJoinScopeConditionalProjectionTests(TemporaryDatabaseFixture 
         var (ordersName, customersName, regionsName) = SeedNullCheckRows(
             nameof(Bare_entity_null_check_over_a_two_level_chain_goes_native));
 
-        var actual = NativeModeAssert.NativeRows(mode =>
+        var actual = NativeModeAssert.NativeRows(() =>
         {
-            using var db = new JoinScopeDbContext(database, ordersName, customersName, regionsName, mode);
+            using var db = new JoinScopeDbContext(database, ordersName, customersName, regionsName);
             return db.Set<Order>().OrderBy(o => o.OrderNo).Select(o => o.Customer!.Region == null).ToList();
         });
 
@@ -312,9 +305,9 @@ public class NativeJoinScopeConditionalProjectionTests(TemporaryDatabaseFixture 
         var (ordersName, customersName, regionsName) = SeedNullCheckRows(
             nameof(Wrapped_entity_null_check_over_a_two_level_chain_goes_native));
 
-        var actual = NativeModeAssert.NativeRows(mode =>
+        var actual = NativeModeAssert.NativeRows(() =>
         {
-            using var db = new JoinScopeDbContext(database, ordersName, customersName, regionsName, mode);
+            using var db = new JoinScopeDbContext(database, ordersName, customersName, regionsName);
             return db.Set<Order>().OrderBy(o => o.OrderNo)
                 .Select(o => new { o.OrderNo, NoCustomer = o.Customer == null, NoRegion = o.Customer!.Region == null })
                 .AsEnumerable().Select(x => x.OrderNo + ":" + x.NoCustomer + ":" + x.NoRegion).ToList();
@@ -329,9 +322,9 @@ public class NativeJoinScopeConditionalProjectionTests(TemporaryDatabaseFixture 
         var (ordersName, customersName, regionsName) = SeedNullCheckRows(
             nameof(Wrapped_entity_null_check_beside_a_whole_entity));
 
-        var actual = NativeModeAssert.NativeRows(mode =>
+        var actual = NativeModeAssert.NativeRows(() =>
         {
-            using var db = new JoinScopeDbContext(database, ordersName, customersName, regionsName, mode);
+            using var db = new JoinScopeDbContext(database, ordersName, customersName, regionsName);
             return db.Set<Order>().OrderBy(o => o.OrderNo)
                 .Select(o => new { Order = o, NoCustomer = o.Customer == null })
                 .AsEnumerable().Select(x => x.Order.OrderNo + ":" + x.NoCustomer).ToList();
@@ -349,9 +342,9 @@ public class NativeJoinScopeConditionalProjectionTests(TemporaryDatabaseFixture 
         var (ordersName, customersName, regionsName) = SeedNullCheckRows(
             nameof(Bare_entity_null_check_over_an_inner_join_is_served_natively) + isNotNull);
 
-        NativeModeAssert.NativeAndExpected(mode =>
+        NativeModeAssert.NativeAndExpected(() =>
         {
-            using var db = new JoinScopeDbContext(database, ordersName, customersName, regionsName, mode);
+            using var db = new JoinScopeDbContext(database, ordersName, customersName, regionsName);
             var joined = db.Set<Order>()
                 .Join(db.Set<Customer>(), o => o.CustomerId, c => (ObjectId?)c.Id, (o, c) => new { o, c })
                 .OrderBy(x => x.o.OrderNo);
@@ -369,7 +362,7 @@ public class NativeJoinScopeConditionalProjectionTests(TemporaryDatabaseFixture 
         var regionId = ObjectId.GenerateNewId();
         var customerId = ObjectId.GenerateNewId();
 
-        using var seed = new JoinScopeDbContext(database, names.Orders, names.Customers, names.Regions, MongoQueryProvider.NativeOnly);
+        using var seed = new JoinScopeDbContext(database, names.Orders, names.Customers, names.Regions);
         seed.Set<Region>().Add(new Region { Id = regionId, Name = "Western Europe" });
         seed.Set<Customer>().Add(new Customer { Id = customerId, Name = "Alfreds", RegionId = regionId });
         seed.Set<Order>().AddRange(
@@ -386,15 +379,15 @@ public class NativeJoinScopeConditionalProjectionTests(TemporaryDatabaseFixture 
     // and (for the left-left chains) an order whose customer is dangling, so level 1 is unmatched too. Every
     // unmatched row must read the ternary's ELSE value, never a bare null or a default.
     [Theory]
-    [InlineData(MongoQueryProvider.Native, "JoinThenLeftJoinBareTernary")]
-    [InlineData(MongoQueryProvider.Native, "LeftJoinThenLeftJoinBareTernary")]
-    [InlineData(MongoQueryProvider.Native, "LeftJoinThenLeftJoinFirstLevelTernary")]
-    [InlineData(MongoQueryProvider.Native, "LeftJoinThenLeftJoinWrappedTernary")]
-    [InlineData(MongoQueryProvider.Native, "LeftJoinThenLeftJoinResultSelectorTernary")]
-    [InlineData(MongoQueryProvider.Native, "JoinThenLeftJoinResultSelectorTernary")]
-    [InlineData(MongoQueryProvider.Native, "TwoHopNavigationTernary")]
-    [InlineData(MongoQueryProvider.Native, "TwoHopNavigationWrappedTernary")]
-    public void Nav_null_check_ternary_over_a_two_level_LeftJoin_chain_matches_oracle(MongoQueryProvider mode, string shape)
+    [InlineData("JoinThenLeftJoinBareTernary")]
+    [InlineData("LeftJoinThenLeftJoinBareTernary")]
+    [InlineData("LeftJoinThenLeftJoinFirstLevelTernary")]
+    [InlineData("LeftJoinThenLeftJoinWrappedTernary")]
+    [InlineData("LeftJoinThenLeftJoinResultSelectorTernary")]
+    [InlineData("JoinThenLeftJoinResultSelectorTernary")]
+    [InlineData("TwoHopNavigationTernary")]
+    [InlineData("TwoHopNavigationWrappedTernary")]
+    public void Nav_null_check_ternary_over_a_two_level_LeftJoin_chain_matches_oracle(string shape)
     {
         var (ordersName, customersName, regionsName) =
             CreateCollectionNames(nameof(Nav_null_check_ternary_over_a_two_level_LeftJoin_chain_matches_oracle) + shape);
@@ -406,7 +399,7 @@ public class NativeJoinScopeConditionalProjectionTests(TemporaryDatabaseFixture 
         var danglingRegionCustomerId = ObjectId.GenerateNewId();
         var nullRegionCustomerId = ObjectId.GenerateNewId();
 
-        using (var seed = new JoinScopeDbContext(database, ordersName, customersName, regionsName, MongoQueryProvider.NativeOnly))
+        using (var seed = new JoinScopeDbContext(database, ordersName, customersName, regionsName))
         {
             seed.Set<Region>().Add(new Region { Id = matchedRegionId, Name = "Western Europe" });
             seed.Set<Customer>().AddRange(
@@ -421,10 +414,10 @@ public class NativeJoinScopeConditionalProjectionTests(TemporaryDatabaseFixture 
             seed.SaveChanges();
         }
 
-        using var db = new JoinScopeDbContext(database, ordersName, customersName, regionsName, mode);
+        using var db = new JoinScopeDbContext(database, ordersName, customersName, regionsName);
         var actual = RunTwoLevelLeftJoinTernary(db.Set<Order>(), db.Set<Customer>(), db.Set<Region>(), shape);
 
-        using var oracleDb = new JoinScopeDbContext(database, ordersName, customersName, regionsName, MongoQueryProvider.NativeOnly);
+        using var oracleDb = new JoinScopeDbContext(database, ordersName, customersName, regionsName);
         var expected = RunTwoLevelLeftJoinTernaryOracle(
             oracleDb.Set<Order>().AsNoTracking().ToList(),
             oracleDb.Set<Customer>().AsNoTracking().ToList(),
@@ -535,10 +528,9 @@ public class NativeJoinScopeConditionalProjectionTests(TemporaryDatabaseFixture 
 
         public JoinScopeDbContext(
             TemporaryDatabaseFixture database, string ordersCollection, string customersCollection,
-            string regionsCollection, MongoQueryProvider mode)
+            string regionsCollection)
             : base(new DbContextOptionsBuilder<JoinScopeDbContext>()
-                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName,
-                    b => b.UseQueryProvider(mode))
+                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .Options)

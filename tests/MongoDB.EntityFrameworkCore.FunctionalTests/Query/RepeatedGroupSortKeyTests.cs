@@ -16,7 +16,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -47,15 +46,14 @@ public class RepeatedGroupSortKeyTests(RepeatedGroupSortKeyTests.Fixture fixture
         ["Behind_a_cast_to_a_whole_number_after_the_Select"] = q => q.GroupBy(o => o.Price).Select(g => new { P = g.Key }).OrderByDescending(r => (int)r.P).ThenBy(r => r.P),
     };
 
-    public static TheoryData<string, MongoQueryProvider> Cases
+    public static TheoryData<string> Cases
     {
         get
         {
-            var cases = new TheoryData<string, MongoQueryProvider>();
+            var cases = new TheoryData<string>();
             foreach (var name in Queries.Keys)
             {
-                cases.Add(name, MongoQueryProvider.NativeOnly);
-                cases.Add(name, MongoQueryProvider.Native);
+                cases.Add(name);
             }
 
             return cases;
@@ -63,19 +61,17 @@ public class RepeatedGroupSortKeyTests(RepeatedGroupSortKeyTests.Fixture fixture
     }
 
     [Theory, MemberData(nameof(Cases))]
-    public void Gives_what_LINQ_to_objects_gives(string name, MongoQueryProvider mode)
+    public void Gives_what_LINQ_to_objects_gives(string name)
     {
-        using var db = fixture.Create(mode);
+        using var db = fixture.Create();
         Assert.Equal(Queries[name](Fixture.Orders.AsQueryable()).ToList(), Queries[name](db.Orders).ToList());
     }
 
     // Three pairs of these values are the same double, and the second key decides their order. The $sort can't have both keys, so the query has to fail.
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void A_cast_that_loses_digits_does_not_drop_the_second_key(MongoQueryProvider mode)
+    [Fact]
+    public void A_cast_that_loses_digits_does_not_drop_the_second_key()
     {
-        using var db = fixture.Create(mode);
+        using var db = fixture.Create();
         Assert.Throws<InvalidOperationException>(
             () => db.Orders.GroupBy(o => o.Id + (1L << 53)).OrderBy(g => (double)g.Key).ThenByDescending(g => g.Key).Select(g => g.Key).ToList());
         Assert.Throws<InvalidOperationException>(
@@ -114,14 +110,14 @@ public class RepeatedGroupSortKeyTests(RepeatedGroupSortKeyTests.Fixture fixture
         public override async ValueTask InitializeAsync()
         {
             await base.InitializeAsync();
-            await using var db = Create(MongoQueryProvider.NativeOnly);
+            await using var db = Create();
             db.AddRange(Orders);
             await db.SaveChangesAsync();
         }
 
-        public Db Create(MongoQueryProvider mode)
+        public Db Create()
             => new(new DbContextOptionsBuilder<Db>()
-                .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning)).Options);
     }
 }

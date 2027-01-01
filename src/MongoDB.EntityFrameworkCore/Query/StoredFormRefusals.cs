@@ -26,7 +26,6 @@ using Microsoft.EntityFrameworkCore.Query;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 using MongoDB.EntityFrameworkCore.Query.Visitors;
-using static MongoDB.EntityFrameworkCore.Query.Visitors.MongoEFToLinqTranslatingExpressionVisitor;
 
 namespace MongoDB.EntityFrameworkCore.Query;
 
@@ -39,11 +38,19 @@ namespace MongoDB.EntityFrameworkCore.Query;
 //
 // The whole key/operand is walked (casts, ??, ?:, arithmetic, members of a projected element, g.Key back to the GroupBy key selector,
 // Concat/Union sources). A construct the walk can't classify is refused when the query reads any such property, so an unknown shape never passes.
-/// <remarks>
-/// <paramref name="readStoredForm"/> is set for a bulk update, which reads a number stored as a string as that string.
-/// </remarks>
-internal sealed class StoredFormRefusals(IModel model, bool readStoredForm)
+internal sealed class StoredFormRefusals(IModel model)
 {
+    private static LambdaExpression? UnwrapLambda(Expression expression)
+        => expression switch
+        {
+            UnaryExpression { NodeType: ExpressionType.Quote, Operand: LambdaExpression quoted } => quoted,
+            LambdaExpression lambda => lambda,
+            _ => null
+        };
+
+    private static bool IsQueryableOrEnumerable(MethodInfo method)
+        => method.DeclaringType == typeof(Queryable) || method.DeclaringType == typeof(Enumerable);
+
     private enum StoredOrderingUse
     {
         Comparison,
@@ -55,9 +62,6 @@ internal sealed class StoredFormRefusals(IModel model, bool readStoredForm)
         // A server-side function of the value (EF-465): a string method, Length, a date part, arithmetic.
         Computation
     }
-
-    // Set when only the reason for a refusal of the native translator is wanted, which tests a converted bool by comparing it.
-    private bool _explainsNativeRefusal;
 
     // Lambda parameter -> the sequence(s) whose elements it ranges over; collected once per query root.
     private Dictionary<ParameterExpression, Expression[]>? _storedOrderingParameterSources;
@@ -77,7 +81,7 @@ internal sealed class StoredFormRefusals(IModel model, bool readStoredForm)
     /// </summary>
     public static string? Find(IModel model, Expression query)
     {
-        var refusals = new StoredFormRefusals(model, readStoredForm: false) { _explainsNativeRefusal = true };
+        var refusals = new StoredFormRefusals(model);
         refusals.SetQueryRoots(query);
         try
         {
@@ -322,7 +326,7 @@ internal sealed class StoredFormRefusals(IModel model, bool readStoredForm)
     private bool PreservesStoredOrdering(IProperty property, StoredOrderingUse use, bool allowDeclared)
     {
         // The $convert read is wired for entity properties only: a complex leaf is compared in its stored form, so it keeps the refusal.
-        if (!readStoredForm && property.DeclaringType is not IComplexType && StoredValueConversion.RequiresConversion(property))
+        if (property.DeclaringType is not IComplexType && StoredValueConversion.RequiresConversion(property))
         {
             return true;
         }
@@ -369,17 +373,9 @@ internal sealed class StoredFormRefusals(IModel model, bool readStoredForm)
 
             case UnaryExpression { NodeType: ExpressionType.ArrayLength, Operand: var array } when array.Type == typeof(byte[]):
                 ThrowIfReadsStoredOrdering(array, StoredOrderingUse.Computation, nameof(Array.Length));
-                // The driver takes it for an array: its $size matches no binary value, and the negation of that matches every one (#297).
-                if (!_explainsNativeRefusal)
-                    throw new NotSupportedException(QueryLimitations.ByteArrayLength);
-
                 break;
 
-            // A bool tested by truthiness: a converted one (stored "1"/"0", both truthy) takes the wrong branch (EF-466).
             case ConditionalExpression conditional:
-                if (!_explainsNativeRefusal)
-                    ThrowIfReadsStoredOrdering(conditional.Test, StoredOrderingUse.Computation, "conditional test");
-
                 // `(x.NFlag ?? false) ? a : b`: the coalesce yields the stored value of a converted bool? when it is present.
                 if (StripConverts(conditional.Test) is BinaryExpression { NodeType: ExpressionType.Coalesce } coalesceTest)
                 {
@@ -546,7 +542,7 @@ internal sealed class StoredFormRefusals(IModel model, bool readStoredForm)
             var type = value.Type.UnwrapNullableType();
 
             // The native translator writes these, or has .NET write them, so they aren't why it declined.
-            if (_explainsNativeRefusal && (MongoValueTextExpression.CanWrite(type) || !BulkTextFormRefusal.ReadsRow(value)))
+            if (MongoValueTextExpression.CanWrite(type) || !BulkTextFormRefusal.ReadsRow(value))
             {
                 continue;
             }

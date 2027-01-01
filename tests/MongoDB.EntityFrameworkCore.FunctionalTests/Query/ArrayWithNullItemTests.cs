@@ -24,7 +24,6 @@ using MongoDB.Driver.Linq;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -33,13 +32,10 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// </summary>
 public class ArrayWithNullItemTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void Queries(MongoQueryProvider mode)
+    [Fact]
+    public void Queries()
     {
-        using var db = CreateContext(mode, "arraysWithNull");
+        using var db = CreateContext("arraysWithNull");
         var failures = new List<string>();
         List<string?>? noTags = null;
         int?[]? noNumbers = null;
@@ -53,12 +49,6 @@ public class ArrayWithNullItemTests(TemporaryDatabaseFixture database) : IClassF
         Filter("cast", x => (object?)x.Tags == null);
         Filter("static Equals with a variable", x => object.Equals(x.Tags, noTags));
         Filter("not static Equals with a variable", x => !object.Equals(noTags, x.Tags));
-        if (mode != MongoQueryProvider.NativeOnly)
-        {
-            // Refused natively.
-            Filter("static Equals", x => Equals(x.Tags, null));
-            Filter("not static Equals", x => !Equals(x.Tags, null));
-        }
         Filter("numbers", x => x.Numbers == null);
         Filter("numbers with a variable", x => x.Numbers != noNumbers);
         Filter("items that can't be null", x => x.Plain == null);
@@ -84,14 +74,10 @@ public class ArrayWithNullItemTests(TemporaryDatabaseFixture database) : IClassF
         Check("count", q => new[] { q.Count(x => x.Tags == null), q.Count(x => x.Tags != null) }.AsQueryable());
 #if EF10 || EF11
         Filter("dictionary", x => x.Lists == null);
-        if (mode != MongoQueryProvider.DriverLinq)
-        {
-            // The driver translates an entry of the dictionary, but not whether it is there.
-            Filter("entry of a dictionary", x => x.Lists != null && x.Lists["k"] == null);
-            Filter("no entry of a dictionary", x => x.Lists != null && x.Lists["k"] != null);
-            Filter("entry of a dictionary with a variable", x => x.Lists != null && x.Lists["k"] == noTags);
-            Filter("no entry of a dictionary with a variable", x => x.Lists != null && x.Lists["k"] != noTags);
-        }
+        Filter("entry of a dictionary", x => x.Lists != null && x.Lists["k"] == null);
+        Filter("no entry of a dictionary", x => x.Lists != null && x.Lists["k"] != null);
+        Filter("entry of a dictionary with a variable", x => x.Lists != null && x.Lists["k"] == noTags);
+        Filter("no entry of a dictionary with a variable", x => x.Lists != null && x.Lists["k"] != noTags);
 #endif
 
         Assert.True(failures.Count == 0, string.Join("\n", failures));
@@ -123,13 +109,10 @@ public class ArrayWithNullItemTests(TemporaryDatabaseFixture database) : IClassF
     }
 
     // An array is equal to one with the same items on the server, and not in LINQ to objects.
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void The_same_query_with_an_array_and_with_null(MongoQueryProvider mode)
+    [Fact]
+    public void The_same_query_with_an_array_and_with_null()
     {
-        using var db = CreateContext(mode, "arraysWithNull");
+        using var db = CreateContext("arraysWithNull");
 
         Assert.Equal([2], Equal(["a", "b"]));
         Assert.Equal([4, 5], Equal(null));
@@ -147,13 +130,10 @@ public class ArrayWithNullItemTests(TemporaryDatabaseFixture database) : IClassF
     }
 
     // Compared with the items one by one: an array is equal to one with the same items on the server, and not in LINQ to objects.
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void A_list_that_has_null_contains_the_array(MongoQueryProvider mode)
+    [Fact]
+    public void A_list_that_has_null_contains_the_array()
     {
-        using var db = CreateContext(mode, "arraysWithNull");
+        using var db = CreateContext("arraysWithNull");
         List<string?> ab = ["a", "b"];
         List<string?> withNull = [null, "a"];
         List<string?> onlyNull = [null];
@@ -194,7 +174,7 @@ public class ArrayWithNullItemTests(TemporaryDatabaseFixture database) : IClassF
     [Fact]
     public void A_list_of_parameters_contains_the_array()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, "arraysWithNull");
+        using var db = CreateContext("arraysWithNull");
         var isIn = EF.CompileQuery((Db c, List<string?>? a, List<string?>? b)
             => c.Items.Where(x => new[] { a, b }.Contains(x.Tags)).OrderBy(x => x.Id).Select(x => x.Id));
         var isNotIn = EF.CompileQuery((Db c, List<string?>? a, List<string?>? b)
@@ -215,14 +195,12 @@ public class ArrayWithNullItemTests(TemporaryDatabaseFixture database) : IClassF
     }
 
     // The driver path needs $expr for the null, which can't use an index, so it keeps the $in beside it.
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void An_index_finds_the_arrays_of_a_list_that_is_read_once(MongoQueryProvider mode)
+    [Fact]
+    public void An_index_finds_the_arrays_of_a_list_that_is_read_once()
     {
         var (loggerFactory, spyLogger) = SpyLoggerProvider.Create();
-        var collection = "arraysWithNullIndex" + mode;
-        using var db = CreateContext(mode, collection, loggerFactory);
+        var collection = "arraysWithNullIndex";
+        using var db = CreateContext(collection, loggerFactory);
         var items = database.MongoDatabase.GetCollection<BsonDocument>(collection);
         items.Indexes.CreateOne(new CreateIndexModel<BsonDocument>("{ Tags: 1 }"));
         items.InsertMany(Enumerable.Range(100, 50).Select(id => new BsonDocument { { "_id", id }, { "_t", "Item" }, { "Tags", new BsonArray { "other" } } }));
@@ -254,13 +232,10 @@ public class ArrayWithNullItemTests(TemporaryDatabaseFixture database) : IClassF
     }
 
     // LINQ to objects throws for a call on null.
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void Equals_called_on_the_array(MongoQueryProvider mode)
+    [Fact]
+    public void Equals_called_on_the_array()
     {
-        using var db = CreateContext(mode, "arraysWithNull");
+        using var db = CreateContext("arraysWithNull");
         List<string?>? tags = null;
         Assert.Equal([4, 5], db.Items.Where(x => x.Tags!.Equals(tags)).OrderBy(x => x.Id).Select(x => x.Id).ToList());
         Assert.Equal([1, 2, 3, 6], db.Items.Where(x => !x.Tags!.Equals(tags)).OrderBy(x => x.Id).Select(x => x.Id).ToList());
@@ -268,13 +243,10 @@ public class ArrayWithNullItemTests(TemporaryDatabaseFixture database) : IClassF
         Assert.Equal([2], db.Items.Where(x => x.Tags!.Equals(tags)).OrderBy(x => x.Id).Select(x => x.Id).ToList());
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void A_member_of_a_derived_type(MongoQueryProvider mode)
+    [Fact]
+    public void A_member_of_a_derived_type()
     {
-        using var db = CreateContext(mode, "arraysWithNull");
+        using var db = CreateContext("arraysWithNull");
         Assert.Equal([4], db.Items.Where(x => x is SpecialItem && (x as SpecialItem)!.SpecialTags == null).Select(x => x.Id).ToList());
         Assert.Equal([2, 6], db.Items
             .Where(x => x is SpecialItem && (x as SpecialItem)!.SpecialTags != null).OrderBy(x => x.Id).Select(x => x.Id).ToList());
@@ -286,7 +258,7 @@ public class ArrayWithNullItemTests(TemporaryDatabaseFixture database) : IClassF
     public void A_null_check_is_a_plain_filter()
     {
         var (loggerFactory, spyLogger) = SpyLoggerProvider.Create();
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, "arraysWithNull", loggerFactory);
+        using var db = CreateContext("arraysWithNull", loggerFactory);
         List<string?>? tags = null;
 
         AssertFilter("""{ "Tags" : { "$eq" : null, "$not" : { "$type" : "array" } } }""", x => x.Tags == null);
@@ -316,50 +288,20 @@ public class ArrayWithNullItemTests(TemporaryDatabaseFixture database) : IClassF
         }
     }
 
-    // Neither has an element of the document that can be missing, so the bridge can't ask whether one is. Only the driver translates Truncate.
-    [Fact]
-    public void An_item_of_an_array_and_a_computed_array_in_a_query_that_falls_back()
-    {
-        using var db = CreateContext(MongoQueryProvider.Native, "arraysWithNull");
-        var hour = new DateTime(2024, 1, 1, 5, 0, 0, DateTimeKind.Utc);
-        var rows = db.Items.Where(x => x.Id != 5 && x.When.Truncate(DateTimeUnit.Hour) == hour);
-        Assert.Equal([1, 2, 3, 6], rows.Where(x => x.Parts[0].Tags != null).OrderBy(x => x.Id).Select(x => x.Id).ToList());
-        Assert.Equal([4], rows.Where(x => x.Parts[0].Tags == null).OrderBy(x => x.Id).Select(x => x.Id).ToList());
-        Assert.Equal([4], rows.Where(x => (x.Id > 0 ? x.Tags : x.Part.Tags) == null).OrderBy(x => x.Id).Select(x => x.Id).ToList());
-    }
-
-    // Only the driver translates Truncate.
-    [Fact]
-    public void A_query_that_falls_back()
-    {
-        using var db = CreateContext(MongoQueryProvider.Native, "arraysWithNull");
-        var hour = new DateTime(2024, 1, 1, 5, 0, 0, DateTimeKind.Utc);
-        var rows = db.Items.Where(x => x.When.Truncate(DateTimeUnit.Hour) == hour);
-        Assert.Equal([4, 5], rows.Where(x => x.Tags == null).OrderBy(x => x.Id).Select(x => x.Id).ToList());
-        Assert.Equal([1, 2, 3, 6], rows.Where(x => x.Tags != null).OrderBy(x => x.Id).Select(x => x.Id).ToList());
-        List<List<string?>?> lists = [["a", "b"], null];
-        Assert.Equal([2, 4, 5], rows.Where(x => lists.Contains(x.Tags)).OrderBy(x => x.Id).Select(x => x.Id).ToList());
-        Assert.Equal([1, 3, 6], rows.Where(x => !lists.Contains(x.Tags)).OrderBy(x => x.Id).Select(x => x.Id).ToList());
-    }
-
 #if !EF8
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void ExecuteDelete_with_a_list_that_has_null_keeps_an_array_with_a_null_item(MongoQueryProvider mode)
+    [Fact]
+    public void ExecuteDelete_with_a_list_that_has_null_keeps_an_array_with_a_null_item()
     {
-        using var db = CreateContext(mode, "arraysWithNullBulkList" + mode);
+        using var db = CreateContext("arraysWithNullBulkList");
         List<List<string?>?> lists = [["a", "b"], null];
         Assert.Equal(3, db.Items.Where(x => lists.Contains(x.Tags)).ExecuteDelete());
         Assert.Equal([1, 3, 6], db.Items.OrderBy(x => x.Id).Select(x => x.Id).ToList());
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void ExecuteDelete_keeps_an_array_with_a_null_item(MongoQueryProvider mode)
+    [Fact]
+    public void ExecuteDelete_keeps_an_array_with_a_null_item()
     {
-        using var db = CreateContext(mode, "arraysWithNullBulk" + mode);
+        using var db = CreateContext("arraysWithNullBulk");
         List<string?>? noTags = null;
         Assert.Equal(1, db.Items.Where(x => x.Id != 5 && x.Tags == null).ExecuteDelete());
         Assert.Equal(1, db.Items.Where(x => x.Tags == noTags).ExecuteDelete());
@@ -371,7 +313,7 @@ public class ArrayWithNullItemTests(TemporaryDatabaseFixture database) : IClassF
     [Fact]
     public void ExecuteDelete_compares_an_entry_of_a_dictionary_with_a_variable()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, "arraysWithNullBulkEntry");
+        using var db = CreateContext("arraysWithNullBulkEntry");
         List<string?>? tags = null;
         Assert.Equal(1, db.Items.Where(x => x.Lists != null && x.Lists["k"] == tags).ExecuteDelete());
         tags = ["a", "b"];
@@ -402,14 +344,13 @@ public class ArrayWithNullItemTests(TemporaryDatabaseFixture database) : IClassF
         return item;
     }
 
-    private Db CreateContext(MongoQueryProvider mode, string collection, ILoggerFactory? loggerFactory = null)
+    private Db CreateContext(string collection, ILoggerFactory? loggerFactory = null)
     {
         var options = new DbContextOptionsBuilder<Db>()
             .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             // The model depends on the name of the collection.
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-        new MongoDbContextOptionsBuilder(options).UseQueryProvider(mode);
         if (loggerFactory != null)
         {
             options.UseLoggerFactory(loggerFactory).EnableSensitiveDataLogging();

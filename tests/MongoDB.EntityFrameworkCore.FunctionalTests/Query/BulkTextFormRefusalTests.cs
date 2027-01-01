@@ -94,8 +94,6 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         mb.Entity<Item>().OwnsOne(e => e.Second, b => b.Property<DateOnly>("Extra"));
     };
 
-    public static TheoryData<MongoQueryProvider> NativeModes => new() { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly };
-
     private static readonly string[] Cases =
     [
         "flags", "char", "date", "date format", "DateOnly", "TimeOnly", "concat flags", "concat char", "concat date", "concat captured date",
@@ -153,28 +151,26 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         };
     }
 
-    public static TheoryData<string, MongoQueryProvider> RefusedValues
+    public static TheoryData<string> RefusedValues
     {
         get
         {
-            var data = new TheoryData<string, MongoQueryProvider>();
+            var data = new TheoryData<string>();
             foreach (var name in Cases)
             {
-                data.Add(name, MongoQueryProvider.Native);
-                data.Add(name, MongoQueryProvider.NativeOnly);
+                data.Add(name);
             }
 
             return data;
         }
     }
 
-    private SingleEntityDbContext<Item> Seed(MongoQueryProvider mode, out IMongoCollection<BsonDocument> raw)
+    private SingleEntityDbContext<Item> Seed(out IMongoCollection<BsonDocument> raw)
     {
         var collection = database.NewCollection<Item>(values: [Guid.NewGuid().ToString("N")]);
         var db = SingleEntityDbContext.Create(collection, ConfigureModel, null, b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
         });
         db.Add(new Item
         {
@@ -208,25 +204,24 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
 
     [Theory]
     [MemberData(nameof(RefusedValues))]
-    public void Update_refuses_a_value_whose_server_text_differs(string name, MongoQueryProvider mode)
+    public void Update_refuses_a_value_whose_server_text_differs(string name)
     {
-        using var db = Seed(mode, out var raw);
+        using var db = Seed(out var raw);
 
         var exception = Assert.ThrowsAny<InvalidOperationException>(
             () => SetOut(db.Entities, ValueFor(name)));
 
-        // A refusal, not a driver failure. NativeOnly may refuse first, for having no native translation. EF11 puts the reason in the
+        // A refusal, not a driver failure. EF11 puts the reason in the
         // inner exception.
         Assert.True(
-            exception.ToString().Contains("different text") || exception.ToString().Contains("only ASCII") || exception.ToString().Contains("don't fall back"), exception.ToString());
+            exception.ToString().Contains("different text") || exception.ToString().Contains("only ASCII") || exception.ToString().Contains("use SaveChanges instead"), exception.ToString());
         Assert.Equal("", raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Out"].AsString);
     }
 
-    [Theory]
-    [MemberData(nameof(NativeModes))]
-    public void Delete_refuses_a_filter_whose_server_text_differs(MongoQueryProvider mode)
+    [Fact]
+    public void Delete_refuses_a_filter_whose_server_text_differs()
     {
-        using var db = Seed(mode, out var raw);
+        using var db = Seed(out var raw);
 
         // In .NET this matches nothing; on the server the text is "97", so it would delete the row.
         Assert.ThrowsAny<InvalidOperationException>(() => db.Entities.Where(i => i.Letter.ToString() != "a").ExecuteDelete());
@@ -238,11 +233,10 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
     }
 
     // #535: in .NET none of these matches the row. On the server the text of the date is another, so each would delete it.
-    [Theory]
-    [MemberData(nameof(NativeModes))]
-    public void Delete_refuses_a_filter_with_a_date_as_an_object(MongoQueryProvider mode)
+    [Fact]
+    public void Delete_refuses_a_filter_with_a_date_as_an_object()
     {
-        using var db = Seed(mode, out var raw);
+        using var db = Seed(out var raw);
         var text = "n" + db.Entities.AsNoTracking().Single().When;
 
         Assert.ThrowsAny<InvalidOperationException>(
@@ -256,11 +250,10 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
     }
 
     // #535: .NET writes the text of a captured value before the query runs.
-    [Theory]
-    [MemberData(nameof(NativeModes))]
-    public void A_captured_object_has_its_NET_text(MongoQueryProvider mode)
+    [Fact]
+    public void A_captured_object_has_its_NET_text()
     {
-        using var db = Seed(mode, out var raw);
+        using var db = Seed(out var raw);
         var when = new DateTime(2024, 3, 15, 13, 45, 0, DateTimeKind.Utc);
 
         object[] values =
@@ -296,11 +289,10 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
     }
 
     // #535: the type of the property counts, not the one that EF.Property is asked for.
-    [Theory]
-    [MemberData(nameof(NativeModes))]
-    public void A_property_read_by_name_as_an_object_has_the_text_of_its_type(MongoQueryProvider mode)
+    [Fact]
+    public void A_property_read_by_name_as_an_object_has_the_text_of_its_type()
     {
-        using var db = Seed(mode, out var raw);
+        using var db = Seed(out var raw);
 
         Assert.Equal(1, SetOut(db.Entities, i => i.Name + EF.Property<object>(i, "Kind")));
         Assert.Equal("nB", raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Out"].AsString);
@@ -325,11 +317,10 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         Assert.ThrowsAny<Exception>(() => db.Entities.Count(i => i.Name + EF.Property<object>(i, "Marks") == "nRed, Blue"));
     }
 
-    [Theory]
-    [MemberData(nameof(NativeModes))]
-    public void A_value_cast_more_than_once_keeps_the_type_below_the_casts(MongoQueryProvider mode)
+    [Fact]
+    public void A_value_cast_more_than_once_keeps_the_type_below_the_casts()
     {
-        using var db = Seed(mode, out var raw);
+        using var db = Seed(out var raw);
         var when = db.Entities.AsNoTracking().Single().When;
 
         Assert.Equal(0, db.Entities.Where(i => i.Name + (object)(object)(int)i.Kind != "n1").ExecuteDelete());
@@ -342,19 +333,18 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
     }
 
     [Fact]
-    public void An_interface_in_a_choice_is_still_computed_with_driver_LINQ()
+    public void An_interface_in_a_choice_is_computed()
     {
-        using var db = Seed(MongoQueryProvider.DriverLinq, out _);
+        using var db = Seed(out _);
 
         Assert.Equal("n1", db.Entities.AsNoTracking().Select(i => new { i.Number, Text = i.Name + ((IComparable?)i.Parts.Count ?? i.Name) }).Single().Text);
     }
 
     // #543: the driver's BsonValue has no unsigned number, and made it -1.
-    [Theory]
-    [MemberData(nameof(NativeModes))]
-    public void A_captured_whole_number_keeps_its_value(MongoQueryProvider mode)
+    [Fact]
+    public void A_captured_whole_number_keeps_its_value()
     {
-        using var db = Seed(mode, out var raw);
+        using var db = Seed(out var raw);
 
         ulong large = ulong.MaxValue, next = long.MaxValue + 1UL, small = 5;
         foreach (var number in new ulong[] { large, next, long.MaxValue, small })
@@ -375,11 +365,10 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
     }
 
     // #543
-    [Theory]
-    [MemberData(nameof(NativeModes))]
-    public void A_captured_ulong_is_not_negative_in_a_computation(MongoQueryProvider mode)
+    [Fact]
+    public void A_captured_ulong_is_not_negative_in_a_computation()
     {
-        using var db = Seed(mode, out _);
+        using var db = Seed(out _);
 
         ulong large = ulong.MaxValue, next = long.MaxValue + 1UL, small = 5;
         Assert.Equal(0, db.Entities.Where(i => i.Total + 1 > large).ExecuteDelete());
@@ -390,11 +379,10 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
     }
 
     // The name of the enum instead of its number would delete the row, and a number that isn't turned into text fails the update.
-    [Theory]
-    [MemberData(nameof(NativeModes))]
-    public void A_choice_between_values_of_different_types_keeps_the_type_of_each(MongoQueryProvider mode)
+    [Fact]
+    public void A_choice_between_values_of_different_types_keeps_the_type_of_each()
     {
-        using var db = Seed(mode, out var raw);
+        using var db = Seed(out var raw);
         var number = 5;
 
         Assert.Equal(0, db.Entities.Where(i => i.Name + (i.Flag ? (object)(int)i.Kind : i.Name) != "n1").ExecuteDelete());
@@ -405,11 +393,10 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         Assert.Equal("n5", raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Out"].AsString);
     }
 
-    [Theory]
-    [MemberData(nameof(NativeModes))]
-    public void Delete_matches_the_text_of_a_bool_and_an_enum(MongoQueryProvider mode)
+    [Fact]
+    public void Delete_matches_the_text_of_a_bool_and_an_enum()
     {
-        using var db = Seed(mode, out _);
+        using var db = Seed(out _);
 
         Assert.Equal(0, db.Entities.Where(i => i.Flag.ToString() != "True").ExecuteDelete());
         Assert.Equal(0, db.Entities.Where(i => i.Name + i.Kind != "nB").ExecuteDelete());
@@ -418,11 +405,10 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         Assert.Equal(1, db.Entities.Where(i => i.Flag.ToString() == "True" && i.Kind.ToString().StartsWith("B")).ExecuteDelete());
     }
 
-    [Theory]
-    [MemberData(nameof(NativeModes))]
-    public void Update_still_writes_text_that_the_server_gets_right(MongoQueryProvider mode)
+    [Fact]
+    public void Update_still_writes_text_that_the_server_gets_right()
     {
-        using var db = Seed(mode, out var raw);
+        using var db = Seed(out var raw);
 
         void Check(Expression<Func<Item, string>> value, string expected)
         {
@@ -452,11 +438,10 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         Check(i => (i.Number > 0).ToString(), "True");
     }
 
-    [Theory]
-    [MemberData(nameof(NativeModes))]
-    public void Delete_refuses_a_case_change_that_only_the_server_would_make(MongoQueryProvider mode)
+    [Fact]
+    public void Delete_refuses_a_case_change_that_only_the_server_would_make()
     {
-        using var db = Seed(mode, out var raw);
+        using var db = Seed(out var raw);
         db.Entities.ExecuteUpdate(s => s.SetProperty(i => i.Name, "émile").SetProperty(i => i.Out, "ÉMILE"));
 
         // Each matches in .NET and not on the server, or the other way round.
@@ -466,11 +451,10 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         Assert.Equal(1, raw.CountDocuments(FilterDefinition<BsonDocument>.Empty));
     }
 
-    [Theory]
-    [MemberData(nameof(NativeModes))]
-    public void Delete_still_matches_a_case_change_against_a_known_value(MongoQueryProvider mode)
+    [Fact]
+    public void Delete_still_matches_a_case_change_against_a_known_value()
     {
-        using var db = Seed(mode, out _);
+        using var db = Seed(out _);
         db.Entities.ExecuteUpdate(s => s.SetProperty(i => i.Name, "émile"));
         var captured = "ÉMILE";
 
@@ -479,11 +463,10 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
     }
 
     // The text of an enum that is stored as a string is what is stored. The Guid needs MongoDB 8.0.
-    [Theory]
-    [MemberData(nameof(NativeModes))]
-    public void Update_still_writes_the_name_of_an_enum_stored_as_a_string_and_a_Guid(MongoQueryProvider mode)
+    [Fact]
+    public void Update_still_writes_the_name_of_an_enum_stored_as_a_string_and_a_Guid()
     {
-        using var db = Seed(mode, out var raw);
+        using var db = Seed(out var raw);
 
         db.Entities.ExecuteUpdate(s => s.SetProperty(i => i.Out, i => i.NamedKind.ToString()));
         Assert.Equal("B", raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Out"].AsString);

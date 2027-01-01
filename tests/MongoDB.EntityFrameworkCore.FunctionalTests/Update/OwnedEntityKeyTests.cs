@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using MongoDB.Bson;
 using MongoDB.Driver;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Metadata.Conventions;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Update;
@@ -381,34 +380,27 @@ public class OwnedEntityKeyTests(TemporaryDatabaseFixture database)
 
     private static T Echo<T>(T value) => value;
 
-    private static Action<DbContextOptionsBuilder> UseProvider(MongoQueryProvider queryProvider)
+    private static Action<DbContextOptionsBuilder> UseProvider()
         => options =>
         {
             options.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(options).UseQueryProvider(queryProvider);
         };
 
     // An entity takes the value from its owner. A query that reads only the property has no owner at hand.
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void Can_project_a_foreign_key_property_of_an_owned_entity(MongoQueryProvider queryProvider)
+    [Fact]
+    public void Can_project_a_foreign_key_property_of_an_owned_entity()
     {
-        var collection = database.NewCollection<Order>(values: queryProvider);
+        var collection = database.NewCollection<Order>();
         collection.Insert(ExpectedOrder(1), ExpectedOrder(2));
 
-        using var db = SingleEntityDbContext.Create<Order>(collection, OrderModel, optionsBuilderAction: UseProvider(queryProvider));
+        using var db = SingleEntityDbContext.Create<Order>(collection, OrderModel, optionsBuilderAction: UseProvider());
         var orders = db.Entities.OrderBy(o => o.Id);
 
         Assert.Equal([1, 2], orders.Select(o => new { o, X = o.First!.OrderId }).ToList().Select(r => r.X));
         Assert.Equal([1, 2], orders.AsNoTracking().Select(o => new { o.First, X = o.First!.OrderId }).ToList().Select(r => r.X));
         Assert.Equal([[1, 1], [2, 2]], orders.AsNoTracking().Select(o => o.Lines.Select(l => l.OrderId).ToList()).ToList());
-        if (queryProvider != MongoQueryProvider.DriverLinq)
-        {
-            Assert.Equal([1, 2], orders.Select(o => Echo(o.First!.OrderId)).ToList());
-            Assert.Equal([1, 2], orders.Select(o => Echo(EF.Property<int>(o.First!, "OrderId"))).ToList());
-        }
+        Assert.Equal([1, 2], orders.Select(o => Echo(o.First!.OrderId)).ToList());
+        Assert.Equal([1, 2], orders.Select(o => Echo(EF.Property<int>(o.First!, "OrderId"))).ToList());
     }
 
     public class Trip
@@ -422,14 +414,12 @@ public class OwnedEntityKeyTests(TemporaryDatabaseFixture database)
         public string TripId { get; set; } = null!;
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void Distinct_foreign_key_property_is_null_for_an_owner_without_the_owned_entity(MongoQueryProvider queryProvider)
+    [Fact]
+    public void Distinct_foreign_key_property_is_null_for_an_owner_without_the_owned_entity()
     {
-        var collection = database.NewCollection<Trip>(values: queryProvider);
+        var collection = database.NewCollection<Trip>();
         using var db = SingleEntityDbContext.Create<Trip>(
-            collection, modelBuilder => modelBuilder.Entity<Trip>().OwnsOne(t => t.First), optionsBuilderAction: UseProvider(queryProvider));
+            collection, modelBuilder => modelBuilder.Entity<Trip>().OwnsOne(t => t.First), optionsBuilderAction: UseProvider());
         db.AddRange(new Trip { Id = "a", First = new Stop() }, new Trip { Id = "b" });
         db.SaveChanges();
 

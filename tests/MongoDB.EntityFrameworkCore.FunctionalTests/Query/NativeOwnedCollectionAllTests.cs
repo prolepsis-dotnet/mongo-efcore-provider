@@ -24,7 +24,6 @@ using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -37,7 +36,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
     private static SingleEntityDbContext<T> CreateContext<T>(
-        TestCollection<T> collection, MongoQueryProvider mode, Action<ModelBuilder>? modelBuilderAction = null)
+        TestCollection<T> collection, Action<ModelBuilder>? modelBuilderAction = null)
         where T : class
         => SingleEntityDbContext.Create(
             collection,
@@ -45,12 +44,11 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     // MQL is captured via SpyLoggerProvider (TestMqlLoggerFactory/AssertMql exist only in SpecificationTests).
     private SingleEntityDbContext<T> CreateContextWithLogging<T>(
-        TestCollection<T> collection, MongoQueryProvider mode, Action<ModelBuilder>? modelBuilderAction,
+        TestCollection<T> collection, Action<ModelBuilder>? modelBuilderAction,
         out SpyLoggerProvider spyLogger)
         where T : class
     {
@@ -65,7 +63,6 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
                 b.EnableSensitiveDataLogging();
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
     }
 
@@ -222,24 +219,24 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
         => Seed(name, AllPassRow(), OneFailsRow(), MissingFieldRow(), NullFieldRow(), EmptyPostsRow());
 
     private List<string> RunTitles(
-        TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query, MongoQueryProvider mode)
+        TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
     {
-        using var db = CreateContext(collection, mode, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
         return query(db.Entities.AsNoTracking()).ToList().Select(b => b.Title).OrderBy(t => t).ToList();
     }
 
     private List<string> NativeTitles(
         TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
-        => NativeModeAssert.NativeRows(mode => RunTitles(collection, query, mode));
+        => NativeModeAssert.NativeRows(() => RunTitles(collection, query));
 
     private void AssertRefused(
         TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
-        => NativeModeAssert.Refused(mode => RunTitles(collection, query, mode));
+        => NativeModeAssert.Refused(() => RunTitles(collection, query));
 
     // Unlike NativeTitles, permits an empty result.
     private List<string> AssertNativeOnlyMatches(
         TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
-        => RunTitles(collection, query, MongoQueryProvider.NativeOnly);
+        => RunTitles(collection, query);
 
     [Fact]
     public void Owned_collection_All_goes_native()
@@ -311,7 +308,7 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
     public void Owned_collection_All_emits_a_negated_elem_match()
     {
         var collection = SeedWellFormed(nameof(Owned_collection_All_emits_a_negated_elem_match));
-        using var db = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, BlogModel, out var spyLogger);
+        using var db = CreateContextWithLogging(collection, BlogModel, out var spyLogger);
 
         _ = db.Entities.AsNoTracking().Where(b => b.Posts.All(p => p.Rank > 5)).ToList();
 
@@ -323,7 +320,7 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
     public void Owned_collection_All_with_a_conjunction_emits_a_de_morgan_or()
     {
         var collection = SeedWellFormed(nameof(Owned_collection_All_with_a_conjunction_emits_a_de_morgan_or));
-        using var db = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, BlogModel, out var spyLogger);
+        using var db = CreateContextWithLogging(collection, BlogModel, out var spyLogger);
 
         _ = db.Entities.AsNoTracking()
             .Where(b => b.Posts.All(p => p.Rank > 5 && p.Heading == "yes")).ToList();
@@ -388,7 +385,7 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
     public void Owned_collection_All_is_correct_for_a_tracking_query()
     {
         var collection = SeedWellFormed(nameof(Owned_collection_All_is_correct_for_a_tracking_query));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
 
         var titles = db.Entities.Where(b => b.Posts.All(p => p.Rank > 5))
             .ToList().Select(b => b.Title).OrderBy(t => t).ToList();
@@ -446,20 +443,13 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
             RowWithTags("emptyTags", new BsonArray()));
 
         List<string> native;
-        using (var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
+        using (var db = CreateContext(collection, BlogModel))
         {
             native = db.Entities.AsNoTracking().Where(b => b.Tags.All(t => t != "x"))
                 .ToList().Select(b => b.Title).OrderBy(t => t).ToList();
         }
 
         Assert.Equal(new[] { "emptyTags", "noX" }, native);
-
-        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
-        {
-            var nativeOnly = db.Entities.AsNoTracking().Where(b => b.Tags.All(t => t != "x"))
-                .ToList().Select(b => b.Title).OrderBy(t => t).ToList();
-            Assert.Equal(new[] { "emptyTags", "noX" }, nativeOnly);
-        }
     }
 
     [Fact]
@@ -474,7 +464,7 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
             RowWithTags("nullTag", new BsonArray { "x", BsonNull.Value }),
             RowWithTags("emptyTags", new BsonArray()));
 
-        Assert.Equal(["allX", "emptyTags"], RunTitles(collection, q => q.Where(b => b.Tags.All(t => t == "x")), MongoQueryProvider.NativeOnly));
+        Assert.Equal(["allX", "emptyTags"], RunTitles(collection, q => q.Where(b => b.Tags.All(t => t == "x"))));
     }
 
     // Differential matrix — the primary correctness bar for the negator
@@ -515,14 +505,14 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
         var collection = Seed($"diff_{name}", DifferentialRows());
 
         List<string> expected;
-        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
+        using (var db = CreateContext(collection, BlogModel))
         {
             expected = db.Entities.AsNoTracking().ToList()
                 .Where(predicate.Compile()).Select(b => b.Title).OrderBy(t => t).ToList();
         }
 
         List<string> actual;
-        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
+        using (var db = CreateContext(collection, BlogModel))
         {
             actual = db.Entities.AsNoTracking().Where(predicate).ToList()
                 .Select(b => b.Title).OrderBy(t => t).ToList();
@@ -608,14 +598,13 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
         mb.Entity<NestedRefBlog>().OwnsMany(b => b.Posts, p => p.OwnsOne(x => x.Author));
 
     private SingleEntityDbContext<NestedRefBlog> CreateNestedRefContext(
-        TestCollection<NestedRefBlog> collection, MongoQueryProvider mode)
+        TestCollection<NestedRefBlog> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: NestedRefBlogModel,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     [Fact]
@@ -628,7 +617,7 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
             UniqueCollectionName(nameof(Quantifier_element_predicate_through_nested_owned_reference_hop_goes_native)));
         var collection = database.OpenCollection<NestedRefBlog>(raw.CollectionNamespace.CollectionName);
 
-        using (var seedDb = CreateNestedRefContext(collection, MongoQueryProvider.NativeOnly))
+        using (var seedDb = CreateNestedRefContext(collection))
         {
             seedDb.Entities.Add(new NestedRefBlog
             {
@@ -643,7 +632,7 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
             seedDb.SaveChanges();
         }
 
-        using var db = CreateNestedRefContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateNestedRefContext(collection);
 
         var titles = db.Entities.AsNoTracking()
             .Where(b => b.Posts.Any(p => p.Author!.City == "Springfield"))
@@ -678,14 +667,13 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
             p.OwnsOne(x => x.Author, a => a.HasKey(x => new { x.City, x.Country })));
 
     private SingleEntityDbContext<NestedRefKeyedBlog> CreateNestedRefKeyedContext(
-        TestCollection<NestedRefKeyedBlog> collection, MongoQueryProvider mode)
+        TestCollection<NestedRefKeyedBlog> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: NestedRefKeyedBlogModel,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     [Fact]
@@ -698,7 +686,7 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
             UniqueCollectionName(nameof(Quantifier_element_predicate_through_nested_owned_reference_composite_key_leaf_goes_native)));
         var collection = database.OpenCollection<NestedRefKeyedBlog>(raw.CollectionNamespace.CollectionName);
 
-        using (var seedDb = CreateNestedRefKeyedContext(collection, MongoQueryProvider.NativeOnly))
+        using (var seedDb = CreateNestedRefKeyedContext(collection))
         {
             seedDb.Entities.Add(new NestedRefKeyedBlog
             {
@@ -719,7 +707,7 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
             seedDb.SaveChanges();
         }
 
-        using var db = CreateNestedRefKeyedContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateNestedRefKeyedContext(collection);
 
         var titles = db.Entities.AsNoTracking()
             .Where(b => b.Posts.Any(p => p.Author!.City == "Springfield"))

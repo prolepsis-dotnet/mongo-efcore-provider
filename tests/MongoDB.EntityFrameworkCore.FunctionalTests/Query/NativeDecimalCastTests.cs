@@ -22,7 +22,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -165,11 +164,8 @@ public class NativeDecimalCastTests(NativeDecimalCastTests.Fixture fixture) : IC
     {
         var expected = ToComparable(Queries[name]((large ? Large : Small).AsQueryable()));
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = fixture.CreateContext(mode, large);
-            Assert.Equal(expected, ToComparable(Queries[name](db.Set<Row>())));
-        }
+        using var db = fixture.CreateContext(large);
+        Assert.Equal(expected, ToComparable(Queries[name](db.Set<Row>())));
     }
 
     // The server calculates with 34 digits and .NET with 28, and the driver cuts off what doesn't fit, so the last digits can differ. 26 are compared.
@@ -206,16 +202,16 @@ public class NativeDecimalCastTests(NativeDecimalCastTests.Fixture fixture) : IC
             await base.InitializeAsync();
             foreach (var large in new[] { false, true })
             {
-                await using var db = CreateContext(MongoQueryProvider.NativeOnly, large);
+                await using var db = CreateContext(large);
                 db.AddRange(large ? Large : Small);
                 await db.SaveChangesAsync();
             }
         }
 
-        internal DbContext CreateContext(MongoQueryProvider mode, bool large)
+        internal DbContext CreateContext(bool large)
         {
             var options = new DbContextOptionsBuilder()
-                .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .Options;
             return large ? new LargeContext(options) : new SmallContext(options);

@@ -19,7 +19,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -70,9 +69,9 @@ public class CollectionInterfaceNavigationTests(TemporaryDatabaseFixture databas
         public string Name { get; set; } = "";
     }
 
-    private sealed class Db(TemporaryDatabaseFixture database, string suffix, MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    private sealed class Db(TemporaryDatabaseFixture database, string suffix, QueryTrackingBehavior tracking)
         : DbContext(new DbContextOptionsBuilder<Db>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, b => b.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .UseQueryTrackingBehavior(tracking)
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
@@ -122,16 +121,13 @@ public class CollectionInterfaceNavigationTests(TemporaryDatabaseFixture databas
     private static string Show(List<Fan> fans) => $"[{string.Join(",", fans.Select(f => f.Id))}]";
     private static string Show(IEnumerable<Colour> colours) => $"[{string.Join(",", colours.Select(c => c.Name))}]";
 
-    public static readonly TheoryData<MongoQueryProvider, QueryTrackingBehavior> Modes = new(
-        from mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native }
-        from tracking in new[] { QueryTrackingBehavior.TrackAll, QueryTrackingBehavior.NoTracking }
-        select (mode, tracking));
+    public static readonly TheoryData<QueryTrackingBehavior> TrackingBehaviors = [QueryTrackingBehavior.TrackAll, QueryTrackingBehavior.NoTracking];
 
     [Theory]
-    [MemberData(nameof(Modes))]
-    public void Collections_of_the_root(MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    [MemberData(nameof(TrackingBehaviors))]
+    public void Collections_of_the_root(QueryTrackingBehavior tracking)
     {
-        using var db = new Db(database, Seed(), mode, tracking);
+        using var db = new Db(database, Seed(), tracking);
 
         Assert.Equal(["[ann7,bob]", "[]"], db.Teams.OrderBy(t => t.Id).Select(t => t.Players.ToList()).ToList().Select(Show));
         Assert.Equal(["reds [ann7,bob]", "blues []"],
@@ -143,10 +139,10 @@ public class CollectionInterfaceNavigationTests(TemporaryDatabaseFixture databas
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
-    public void Collections_of_a_referenced_entity(MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    [MemberData(nameof(TrackingBehaviors))]
+    public void Collections_of_a_referenced_entity(QueryTrackingBehavior tracking)
     {
-        using var db = new Db(database, Seed(), mode, tracking);
+        using var db = new Db(database, Seed(), tracking);
 
         Assert.Equal(["[ann7,bob]", "[ann7,bob]", "[]"], db.Players.OrderBy(p => p.Id).Select(p => p.Team!.Players.ToList()).ToList().Select(Show));
         Assert.Equal(["ann [1,2] [5]", "bob [1,2] [5]", "cat [] []"],
@@ -158,10 +154,10 @@ public class CollectionInterfaceNavigationTests(TemporaryDatabaseFixture databas
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
-    public void Collections_of_both_sides_of_a_join(MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    [MemberData(nameof(TrackingBehaviors))]
+    public void Collections_of_both_sides_of_a_join(QueryTrackingBehavior tracking)
     {
-        using var db = new Db(database, Seed(), mode, tracking);
+        using var db = new Db(database, Seed(), tracking);
 
         Assert.Equal(["ann reds [ann7,bob] [1,2]", "bob reds [ann7,bob] [1,2]"],
             db.Teams.Join(db.Players, t => t.Id, p => p.TeamId, (t, p) => new { t.Name, Player = p.Name, Players = t.Players.ToList(), Matches = p.Team!.Matches.ToList() })
@@ -169,10 +165,10 @@ public class CollectionInterfaceNavigationTests(TemporaryDatabaseFixture databas
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
-    public void Owned_collection_of_a_referenced_entity(MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    [MemberData(nameof(TrackingBehaviors))]
+    public void Owned_collection_of_a_referenced_entity(QueryTrackingBehavior tracking)
     {
-        using var db = new Db(database, Seed(), mode, tracking);
+        using var db = new Db(database, Seed(), tracking);
 
         // Owned objects are tracked only with their owner.
         Assert.Equal(["[red,white] [red,white]", "[red,white] [red,white]", "[] []"],

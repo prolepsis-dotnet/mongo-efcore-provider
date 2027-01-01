@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -34,7 +33,7 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
     : IClassFixture<TemporaryDatabaseFixture>
 {
     private static SingleEntityDbContext<T> CreateContext<T>(
-        TestCollection<T> collection, MongoQueryProvider mode, Action<ModelBuilder>? modelBuilderAction = null)
+        TestCollection<T> collection, Action<ModelBuilder>? modelBuilderAction = null)
         where T : class
         => SingleEntityDbContext.Create(
             collection,
@@ -42,7 +41,6 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private string UniqueCollectionName(string name)
@@ -193,25 +191,25 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
         => Seed(name, MatchRow(), NoMatchRow(), EmptyPostsRow());
 
     private List<string> RunTitles(
-        TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query, MongoQueryProvider mode)
+        TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
     {
-        using var db = CreateContext(collection, mode, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
         return query(db.Entities.AsNoTracking()).ToList().Select(b => b.Title).OrderBy(t => t).ToList();
     }
 
     private List<string> NativeTitles(
         TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query, bool allowEmpty = false)
-        => NativeModeAssert.NativeRows(mode => RunTitles(collection, query, mode), allowEmpty);
+        => NativeModeAssert.NativeRows(() => RunTitles(collection, query), allowEmpty);
 
     // Unlike NativeTitles, permits an empty result.
     private List<string> AssertNativeOnlyMatches(
         TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
-        => RunTitles(collection, query, MongoQueryProvider.NativeOnly);
+        => RunTitles(collection, query);
 
     private void AssertRefused(
         TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
     {
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
         Assert.Throws<NativeTranslationNotSupportedException>(
             () => query(db.Entities.AsNoTracking()).ToList());
     }
@@ -381,7 +379,7 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
     {
         var collection = SeedBlogs(nameof(Owned_collection_Any_is_correct_when_tracked));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
         var blogs = db.Entities.Where(b => b.Posts.Any(p => p.Heading == "x")).ToList();
 
         Assert.Equal(["match"], blogs.Select(b => b.Title));
@@ -423,20 +421,13 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
         var collection = SeedBlogs(nameof(Primitive_collection_Any_now_goes_native_via_the_Contains_path));
 
         List<string> native;
-        using (var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
+        using (var db = CreateContext(collection, BlogModel))
         {
             native = db.Entities.AsNoTracking().Where(b => b.Tags.Any(t => t == "x"))
                 .ToList().Select(b => b.Title).OrderBy(t => t).ToList();
         }
 
         Assert.Equal(["match"], native);
-
-        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
-        {
-            var nativeOnly = db.Entities.AsNoTracking().Where(b => b.Tags.Any(t => t == "x"))
-                .ToList().Select(b => b.Title).OrderBy(t => t).ToList();
-            Assert.Equal(["match"], nativeOnly);
-        }
     }
 
     [Fact]
@@ -445,7 +436,7 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
         // Any filter inside an owned SelectMany: TryBuildOwnedInnerFilter resolves "Comments" relative to Post and
         // MongoFieldPrefixRewriter composes "Posts.Comments".
         var collection = SeedBlogs(nameof(Owned_SelectMany_with_an_inner_Any_filter_now_works));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
 
         var headings = db.Entities.AsNoTracking()
             .SelectMany(b => b.Posts.Where(p => p.Comments.Any(c => c.Text == "t")), (b, p) => new { p.Heading })

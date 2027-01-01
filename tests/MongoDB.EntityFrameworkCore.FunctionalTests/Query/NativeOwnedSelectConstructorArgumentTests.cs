@@ -22,7 +22,6 @@ using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -61,12 +60,10 @@ public class NativeOwnedSelectConstructorArgumentTests(TemporaryDatabaseFixture 
         public List<Info> Infos { get; } = infos;
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void A_computing_owned_select_as_a_constructor_argument_runs_the_selector(MongoQueryProvider mode)
+    [Fact]
+    public void A_computing_owned_select_as_a_constructor_argument_runs_the_selector()
     {
-        using var db = Create(Seed(), mode);
+        using var db = Create(Seed());
 
         var rows = db.Entities.OrderBy(r => r.Id)
             .Select(r => new Holder(r.Name, r.Kids.Select(k => new Info { W = k.W + 100, Label = k.Label + "!" }).ToList()))
@@ -75,12 +72,10 @@ public class NativeOwnedSelectConstructorArgumentTests(TemporaryDatabaseFixture 
         Assert.Equal(["x:103:c!,101:a!", "y:"], rows.Select(r => r.Name + ":" + string.Join(",", r.Infos.Select(i => $"{i.W}:{i.Label}"))));
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void A_computing_owned_select_in_a_tuple_runs_the_selector(MongoQueryProvider mode)
+    [Fact]
+    public void A_computing_owned_select_in_a_tuple_runs_the_selector()
     {
-        using var db = Create(Seed(), mode);
+        using var db = Create(Seed());
 
         var rows = db.Entities.OrderBy(r => r.Id)
             .Select(r => Tuple.Create(r.Name, r.Kids.Select(k => k.W + 100).ToList()))
@@ -92,7 +87,7 @@ public class NativeOwnedSelectConstructorArgumentTests(TemporaryDatabaseFixture 
     [Fact]
     public void An_owned_select_as_an_anonymous_type_member_still_runs_natively()
     {
-        using var db = Create(Seed(), MongoQueryProvider.NativeOnly);
+        using var db = Create(Seed());
 
         var rows = db.Entities.OrderBy(r => r.Id)
             .Select(r => new { r.Name, Ws = r.Kids.Select(k => k.W + 100).ToList() })
@@ -101,7 +96,7 @@ public class NativeOwnedSelectConstructorArgumentTests(TemporaryDatabaseFixture 
         Assert.Equal(["x:103,101", "y:"], rows.Select(r => r.Name + ":" + string.Join(",", r.Ws)));
     }
 
-    private static SingleEntityDbContext<Root> Create(TestCollection<Root> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Root> Create(TestCollection<Root> collection)
         => SingleEntityDbContext.Create(
             collection,
             mb => mb.Entity<Root>().OwnsMany(e => e.Kids),
@@ -109,14 +104,13 @@ public class NativeOwnedSelectConstructorArgumentTests(TemporaryDatabaseFixture 
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
                 b.UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking);
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private TestCollection<Root> Seed()
     {
         var collection = database.OpenCollection<Root>(
             TemporaryDatabaseFixtureBase.CreateCollectionName("ownedSelectCtorArg") + Guid.NewGuid().ToString("N")[..8]);
-        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        using var db = Create(collection);
         db.Entities.Add(new Root { Id = 1, Name = "x", Kids = [new Kid { W = 3, Label = "c" }, new Kid { W = 1, Label = "a" }] });
         db.Entities.Add(new Root { Id = 2, Name = "y", Kids = [] });
         db.SaveChanges();

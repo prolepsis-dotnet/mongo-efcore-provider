@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -49,206 +48,189 @@ public class NativeGroupByKeyCaseMappingTests(TemporaryDatabaseFixture database)
         public int C { get; set; }
     }
 
-    public static TheoryData<string> AllModes
-        => [nameof(MongoQueryProvider.Native), nameof(MongoQueryProvider.NativeOnly)];
-
     private static readonly string[] UpperKeyCounts = ["<null>:2", "ABC:1", "ÉCOLE:1"];
 
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void KeyValuePair_over_a_case_mapped_key(string mode)
-        => AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new KeyValuePair<string, int>(g.Key!.ToUpper(), g.Count()))
+    [Fact]
+    public void KeyValuePair_over_a_case_mapped_key()
+        => AssertGroups(q => q.GroupBy(x => x.S).Select(g => new KeyValuePair<string, int>(g.Key!.ToUpper(), g.Count()))
                 .AsEnumerable().Select(x => Show(x.Key) + ":" + x.Value),
             UpperKeyCounts, Everywhere);
 
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Anonymous_type_and_member_init_dto_over_a_case_mapped_key(string mode)
+    [Fact]
+    public void Anonymous_type_and_member_init_dto_over_a_case_mapped_key()
     {
-        AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToUpper(), C = g.Count() })
+        AssertGroups(q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToUpper(), C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.C),
             UpperKeyCounts, Everywhere);
-        AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new GroupDto { K = g.Key!.ToUpper(), C = g.Count() })
+        AssertGroups(q => q.GroupBy(x => x.S).Select(g => new GroupDto { K = g.Key!.ToUpper(), C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.C),
             UpperKeyCounts, Everywhere);
     }
 
     // Only nullable members: read off anything but the $group output (whole documents), each would silently be null.
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Only_nullable_members_beside_a_case_mapped_key(string mode)
-        => AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToUpper(), M = g.Max(x => x.S) })
+    [Fact]
+    public void Only_nullable_members_beside_a_case_mapped_key()
+        => AssertGroups(q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToUpper(), M = g.Max(x => x.S) })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + Show(x.M)),
             ["<null>:<null>", "ABC:Abc", "ÉCOLE:école"], Everywhere);
 
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Other_case_mappings_over_a_key(string mode)
+    [Fact]
+    public void Other_case_mappings_over_a_key()
     {
-        AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToLower(), C = g.Count() })
+        AssertGroups(q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToLower(), C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.C),
             ["<null>:2", "abc:1", "école:1"], Everywhere);
-        AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToUpperInvariant(), C = g.Count() })
+        AssertGroups(q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToUpperInvariant(), C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.C),
             UpperKeyCounts, Everywhere);
-        AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToLowerInvariant(), C = g.Count() })
+        AssertGroups(q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToLowerInvariant(), C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.C),
             ["<null>:2", "abc:1", "école:1"], Everywhere);
-        AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToLower().ToUpper(), R = g.Key, C = g.Count() })
+        AssertGroups(q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToLower().ToUpper(), R = g.Key, C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + Show(x.R) + ":" + x.C),
             ["<null>:<null>:2", "ABC:Abc:1", "ÉCOLE:école:1"], Everywhere);
     }
 
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Case_mapped_composite_key_member(string mode)
-        => AssertGroups(mode, q => q.GroupBy(x => new { A = x.S, x.N }).Select(g => new { K = g.Key.A!.ToUpper(), g.Key.N, C = g.Count() })
+    [Fact]
+    public void Case_mapped_composite_key_member()
+        => AssertGroups(q => q.GroupBy(x => new { A = x.S, x.N }).Select(g => new { K = g.Key.A!.ToUpper(), g.Key.N, C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.N + ":" + x.C),
             ["<null>:2:2", "ABC:1:1", "ÉCOLE:1:1"], Everywhere);
 
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Case_mapped_aggregate_result(string mode)
+    [Fact]
+    public void Case_mapped_aggregate_result()
     {
-        AssertGroups(mode, q => q.GroupBy(x => x.N).Select(g => new { g.Key, M = g.Max(x => x.S)!.ToUpper() })
+        AssertGroups(q => q.GroupBy(x => x.N).Select(g => new { g.Key, M = g.Max(x => x.S)!.ToUpper() })
                 .AsEnumerable().Select(x => x.Key + ":" + Show(x.M)),
             ["1:ÉCOLE", "2:<null>"], Everywhere);
-        AssertGroups(mode, q => q.GroupBy(x => x.N).Select(g => g.Min(x => x.S)!.ToLower())
+        AssertGroups(q => q.GroupBy(x => x.N).Select(g => g.Min(x => x.S)!.ToLower())
                 .AsEnumerable().Select(Show),
             ["<null>", "abc"], Everywhere);
     }
 
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Element_selector_overload(string mode)
-        => AssertGroups(mode, q => q.GroupBy(x => x.S, x => x.N).Select(g => new { K = g.Key!.ToUpper(), T = g.Sum() })
+    [Fact]
+    public void Element_selector_overload()
+        => AssertGroups(q => q.GroupBy(x => x.S, x => x.N).Select(g => new { K = g.Key!.ToUpper(), T = g.Sum() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.T),
             ["<null>:4", "ABC:1", "ÉCOLE:1"], Everywhere);
 
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Result_selector_overload(string mode)
-        => AssertGroups(mode, q => q.GroupBy(x => x.S, (k, g) => new { K = k!.ToUpper(), C = g.Count() })
+    [Fact]
+    public void Result_selector_overload()
+        => AssertGroups(q => q.GroupBy(x => x.S, (k, g) => new { K = k!.ToUpper(), C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.C),
             UpperKeyCounts, Everywhere);
 
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void After_a_Where(string mode)
-        => AssertGroups(mode, q => q.Where(x => x.Label != "value").GroupBy(x => x.S).Select(g => new { K = g.Key!.ToUpper(), C = g.Count() })
+    [Fact]
+    public void After_a_Where()
+        => AssertGroups(q => q.Where(x => x.Label != "value").GroupBy(x => x.S).Select(g => new { K = g.Key!.ToUpper(), C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.C),
             ["<null>:2", "ÉCOLE:1"], Everywhere);
 
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Bare_mapped_key(string mode)
-        => AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => g.Key!.ToUpper()).AsEnumerable().Select(Show),
+    [Fact]
+    public void Bare_mapped_key()
+        => AssertGroups(q => q.GroupBy(x => x.S).Select(g => g.Key!.ToUpper()).AsEnumerable().Select(Show),
             ["<null>", "ABC", "ÉCOLE"], Everywhere);
 
     // Refused: nothing can read the mapped value server-side.
-    [Theory]
-    [InlineData(nameof(MongoQueryProvider.NativeOnly))]
-    public void Shapes_with_no_native_case_mapping_throw(string mode)
+    [Fact]
+    public void Shapes_with_no_native_case_mapping_throw()
     {
         // The Where reads the mapped value.
-        AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToUpper(), C = g.Count() })
+        AssertGroups(q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToUpper(), C = g.Count() })
                 .Where(x => x.K == "ÉCOLE").AsEnumerable().Select(x => Show(x.K) + ":" + x.C),
             ["ÉCOLE:1"], Loud);
         // A case mapping inside a nested construction.
-        AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new { I = new { K = g.Key!.ToUpper() }, C = g.Count() })
+        AssertGroups(q => q.GroupBy(x => x.S).Select(g => new { I = new { K = g.Key!.ToUpper() }, C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.I.K) + ":" + x.C),
             UpperKeyCounts, Loud);
     }
 
     // A case mapping that isn't the whole projected member is refused (the server's $toUpper/$toLower are never
     // emitted). The expected values are what C# answers.
-    [Theory]
-    [InlineData(nameof(MongoQueryProvider.NativeOnly))]
-    public void Case_mapping_elsewhere_in_a_grouped_query_throws(string mode)
+    [Fact]
+    public void Case_mapping_elsewhere_in_a_grouped_query_throws()
     {
         // A concatenation with a literal is a step of the client chain, so it answers, with the mapping run client-side and a null key
         // staying null (the same composition NullSourceStringFunctionTests pins).
-        AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToUpper() + "!", C = g.Count() })
+        AssertGroups(q => q.GroupBy(x => x.S).Select(g => new { K = g.Key!.ToUpper() + "!", C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.C),
             ["<null>:2", "ABC!:1", "ÉCOLE!:1"], Everywhere);
         // In the key selector.
-        AssertGroups(mode, q => q.GroupBy(x => x.S!.ToUpper()).Select(g => new { g.Key, C = g.Count() })
+        AssertGroups(q => q.GroupBy(x => x.S!.ToUpper()).Select(g => new { g.Key, C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.Key) + ":" + x.C),
             ["<null>:2", "ABC:1", "ÉCOLE:1"], Loud);
         // In the element selector.
-        AssertGroups(mode, q => q.GroupBy(x => x.N, x => x.S!.ToUpper()).Select(g => new { g.Key, M = g.Max() })
+        AssertGroups(q => q.GroupBy(x => x.N, x => x.S!.ToUpper()).Select(g => new { g.Key, M = g.Max() })
                 .AsEnumerable().Select(x => x.Key + ":" + Show(x.M)),
             ["1:ÉCOLE", "2:<null>"], Loud);
         // In an accumulator operand.
-        AssertGroups(mode, q => q.GroupBy(x => x.N).Select(g => new { g.Key, M = g.Max(x => x.S!.ToUpper()) })
+        AssertGroups(q => q.GroupBy(x => x.N).Select(g => new { g.Key, M = g.Max(x => x.S!.ToUpper()) })
                 .AsEnumerable().Select(x => x.Key + ":" + Show(x.M)),
             ["1:ÉCOLE", "2:<null>"], Loud);
         // In a conditional.
-        AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new { K = g.Key == null ? "none" : g.Key.ToUpper(), C = g.Count() })
+        AssertGroups(q => q.GroupBy(x => x.S).Select(g => new { K = g.Key == null ? "none" : g.Key.ToUpper(), C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.C),
             ["ABC:1", "none:2", "ÉCOLE:1"], Loud);
         // In a Select feeding the GroupBy.
-        AssertGroups(mode, q => q.Select(x => new { U = x.S!.ToUpper(), x.N }).GroupBy(x => x.U).Select(g => new { g.Key, C = g.Count() })
+        AssertGroups(q => q.Select(x => new { U = x.S!.ToUpper(), x.N }).GroupBy(x => x.U).Select(g => new { g.Key, C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.Key) + ":" + x.C),
             ["<null>:2", "ABC:1", "ÉCOLE:1"], Loud);
         // In a Select that stays below the GroupBy (a Distinct materializes it; the one above is folded into the key).
-        AssertGroups(mode, q => q.Select(x => new { U = x.S!.ToUpper(), x.N }).Distinct().GroupBy(x => x.U).Select(g => new { g.Key, C = g.Count() })
+        AssertGroups(q => q.Select(x => new { U = x.S!.ToUpper(), x.N }).Distinct().GroupBy(x => x.U).Select(g => new { g.Key, C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.Key) + ":" + x.C),
             ["<null>:1", "ABC:1", "ÉCOLE:1"], Loud);
         // In a Select on the other side of a set op the GroupBy groups.
-        AssertGroups(mode, q => q.Select(x => new { U = x.S }).Concat(q.Select(x => new { U = (string?)x.S!.ToUpper() }))
+        AssertGroups(q => q.Select(x => new { U = x.S }).Concat(q.Select(x => new { U = (string?)x.S!.ToUpper() }))
                 .GroupBy(x => x.U).Select(g => new { g.Key, C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.Key) + ":" + x.C),
             ["<null>:4", "ABC:1", "Abc:1", "ÉCOLE:1", "école:1"], Loud);
-        AssertGroups(mode, q => q.Select(x => new { U = x.S }).Union(q.Select(x => new { U = (string?)x.S!.ToUpper() }))
+        AssertGroups(q => q.Select(x => new { U = x.S }).Union(q.Select(x => new { U = (string?)x.S!.ToUpper() }))
                 .GroupBy(x => x.U).Select(g => new { g.Key, C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.Key) + ":" + x.C),
             ["<null>:1", "ABC:1", "Abc:1", "ÉCOLE:1", "école:1"], Loud);
         // In an ungrouped Select a grouped result is combined with.
-        AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new { K = g.Key }).Concat(q.Select(x => new { K = (string?)x.S!.ToUpper() }))
+        AssertGroups(q => q.GroupBy(x => x.S).Select(g => new { K = g.Key }).Concat(q.Select(x => new { K = (string?)x.S!.ToUpper() }))
                 .AsEnumerable().Select(x => Show(x.K)),
             ["<null>", "<null>", "<null>", "ABC", "Abc", "ÉCOLE", "école"], Loud);
         // In a Where before the GroupBy, against another field (the server's ASCII-only $toUpper would drop école)...
-        AssertGroups(mode, q => q.Where(x => x.S!.ToUpper() == x.T).GroupBy(x => x.S).Select(g => new { g.Key, C = g.Count() })
+        AssertGroups(q => q.Where(x => x.S!.ToUpper() == x.T).GroupBy(x => x.S).Select(g => new { g.Key, C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.Key) + ":" + x.C),
             ["Abc:1", "école:1"], Loud);
         // ...or a constant: native (a case-insensitive regex).
-        AssertGroups(mode, q => q.Where(x => x.S!.ToUpper() == "ÉCOLE").GroupBy(x => x.S).Select(g => new { g.Key, C = g.Count() })
+        AssertGroups(q => q.Where(x => x.S!.ToUpper() == "ÉCOLE").GroupBy(x => x.S).Select(g => new { g.Key, C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.Key) + ":" + x.C),
             ["école:1"], Everywhere);
         // In a Where on the ungrouped side a grouped result is combined with.
-        AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new { K = g.Key })
+        AssertGroups(q => q.GroupBy(x => x.S).Select(g => new { K = g.Key })
                 .Concat(q.Where(x => x.S!.ToUpper() == x.T).Select(x => new { K = x.S }))
                 .AsEnumerable().Select(x => Show(x.K)),
             ["<null>", "Abc", "Abc", "école", "école"], Loud);
         // In an OrderBy before the GroupBy.
-        AssertGroups(mode, q => q.OrderBy(x => x.S!.ToUpper()).GroupBy(x => x.N).Select(g => new { g.Key, F = g.First().Label })
+        AssertGroups(q => q.OrderBy(x => x.S!.ToUpper()).GroupBy(x => x.N).Select(g => new { g.Key, F = g.First().Label })
                 .AsEnumerable().Select(x => x.Key + ":" + x.F),
             ["1:value", "2:null"], Loud);
         // Consumed by Length (C# throws for the null key; the server answers 0).
-        AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new { L = g.Key!.ToUpper().Length, C = g.Count() })
+        AssertGroups(q => q.GroupBy(x => x.S).Select(g => new { L = g.Key!.ToUpper().Length, C = g.Count() })
                 .AsEnumerable().Select(x => x.L + ":" + x.C),
             ["<throws>"], Loud);
     }
 
     // Ungrouped case mappings.
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Ungrouped_case_mapping_is_unaffected(string mode)
+    [Fact]
+    public void Ungrouped_case_mapping_is_unaffected()
     {
-        AssertGroups(mode, q => q.Select(x => x.S!.ToUpper()).AsEnumerable().Select(Show),
+        AssertGroups(q => q.Select(x => x.S!.ToUpper()).AsEnumerable().Select(Show),
             ["<null>", "<null>", "ABC", "ÉCOLE"], Everywhere);
-        AssertGroups(mode, q => q.Select(x => new { U = x.S!.ToLower(), x.N }).AsEnumerable().Select(x => Show(x.U) + ":" + x.N),
+        AssertGroups(q => q.Select(x => new { U = x.S!.ToLower(), x.N }).AsEnumerable().Select(x => Show(x.U) + ":" + x.N),
             ["<null>:2", "<null>:2", "abc:1", "école:1"], Everywhere);
-        AssertGroups(mode, q => q.Where(x => x.S!.ToUpper() == "ÉCOLE").AsEnumerable().Select(x => x.Label),
+        AssertGroups(q => q.Where(x => x.S!.ToUpper() == "ÉCOLE").AsEnumerable().Select(x => x.Label),
             ["accent"], Everywhere);
     }
 
     // Controls: no case mapping.
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Unmapped_key_control(string mode)
-        => AssertGroups(mode, q => q.GroupBy(x => x.S).Select(g => new { K = g.Key, C = g.Count() })
+    [Fact]
+    public void Unmapped_key_control()
+        => AssertGroups(q => q.GroupBy(x => x.S).Select(g => new { K = g.Key, C = g.Count() })
                 .AsEnumerable().Select(x => Show(x.K) + ":" + x.C),
             ["<null>:2", "Abc:1", "école:1"], Everywhere);
 
@@ -259,14 +241,13 @@ public class NativeGroupByKeyCaseMappingTests(TemporaryDatabaseFixture database)
     private static string Show(string? value) => value ?? "<null>";
 
     private void AssertGroups(
-        string mode,
         Func<IQueryable<Row>, IEnumerable<string>> query,
         string[] expected,
         int reach,
         [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
-        var collection = Seed(name + mode);
-        using var db = CreateContext(collection, Enum.Parse<MongoQueryProvider>(mode));
+        var collection = Seed(name);
+        using var db = CreateContext(collection);
         var source = db.Entities.AsNoTracking();
 
         if (reach == Loud)
@@ -291,12 +272,11 @@ public class NativeGroupByKeyCaseMappingTests(TemporaryDatabaseFixture database)
         return database.OpenCollection<Row>(collectionName);
     }
 
-    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 }

@@ -20,7 +20,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -81,10 +80,10 @@ public class RedundantDistinctTests(TemporaryDatabaseFixture database) : IClassF
         }
     }
 
-    private Context CreateContext(MongoQueryProvider mode, string suffix)
+    private Context CreateContext(string suffix)
         => new(
             new DbContextOptionsBuilder()
-                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, NoModelCache>()
                 .Options, suffix);
@@ -190,7 +189,7 @@ public class RedundantDistinctTests(TemporaryDatabaseFixture database) : IClassF
     private string Seed()
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, suffix);
+        using var db = CreateContext(suffix);
         db.AddRange(Owners.Select(o => new Owner { Id = o.Id, Name = o.Name }));
         db.AddRange(Items());
         db.SaveChanges();
@@ -204,11 +203,8 @@ public class RedundantDistinctTests(TemporaryDatabaseFixture database) : IClassF
         var expected = Text(Translated[name](ItemsWithOwners().AsQueryable()));
         var suffix = Seed();
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(mode, suffix);
-            Assert.Equal(expected, Text(Translated[name](db.Items.AsNoTracking())));
-        }
+        using var db = CreateContext(suffix);
+        Assert.Equal(expected, Text(Translated[name](db.Items.AsNoTracking())));
     }
 
     [Theory]
@@ -216,7 +212,7 @@ public class RedundantDistinctTests(TemporaryDatabaseFixture database) : IClassF
     public void A_Distinct_that_can_make_a_difference_stays(string name)
     {
         var suffix = Seed();
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, suffix);
+        using var db = CreateContext(suffix);
 
         var exception = Assert.ThrowsAny<Exception>(() => Refused[name](db.Items.AsNoTracking()));
         Assert.True(

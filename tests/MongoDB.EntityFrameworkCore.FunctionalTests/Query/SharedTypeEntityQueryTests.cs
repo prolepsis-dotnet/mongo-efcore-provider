@@ -22,7 +22,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -222,7 +221,6 @@ public class SharedTypeEntityQueryTests(TemporaryDatabaseFixture database) : ICl
             .UseMongoDB(database.MongoDatabase.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-        new MongoDbContextOptionsBuilder(builder).UseQueryProvider(MongoQueryProvider.NativeOnly);
         return new Context(builder.Options, suffix);
     }
 }

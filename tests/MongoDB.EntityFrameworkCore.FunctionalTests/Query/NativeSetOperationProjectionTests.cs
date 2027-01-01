@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -59,29 +58,29 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
 
     private static List<T> RunSorted<T>(
         TestCollection<Entity> collection, Func<SingleEntityDbContext<Entity>, IQueryable<T>> query, IComparer<T>? comparer = null)
-        => NativeModeAssert.NativeRows(mode =>
+        => NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return query(db).ToList().OrderBy(v => v, comparer ?? Comparer<T>.Default).ToList();
         });
 
     private static IEnumerable<string> Texts<T>(
         TestCollection<Entity> collection, Func<SingleEntityDbContext<Entity>, IQueryable<T>> query, Func<T, string> text)
-        => NativeModeAssert.NativeRows(mode =>
+        => NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return query(db).AsEnumerable().Select(text).OrderBy(v => v, StringComparer.Ordinal).ToList();
         });
 
     private static void AssertRefused<T>(
         TestCollection<Entity> collection, Func<SingleEntityDbContext<Entity>, IQueryable<T>> query)
     {
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         Assert.Throws<NativeTranslationNotSupportedException>(() => query(db).ToList());
     }
 
     private static SingleEntityDbContext<Entity> CreateContext(
-        TestCollection<Entity> collection, MongoQueryProvider mode, List<string>? logs = null)
+        TestCollection<Entity> collection, List<string>? logs = null)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
@@ -92,15 +91,14 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
                 }
 
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private List<int> Run(string name, Func<SingleEntityDbContext<Entity>, IQueryable<int>> query)
     {
         var collection = Seed(name);
-        return NativeModeAssert.NativeRows(mode =>
+        return NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return query(db).ToList().OrderBy(v => v).ToList();
         });
     }
@@ -166,7 +164,7 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
     {
         var collection = Seed(nameof(Union_of_column_and_computed_scalar_re_aliases_the_second_operand));
         var logs = new List<string>();
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, logs);
+        using var db = CreateContext(collection, logs);
 
         var result = db.Entities.Select(x => x.Id).Union(db.Entities.Select(x => x.N + 1)).ToList();
 
@@ -184,9 +182,9 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
     public void Union_of_two_member_anonymous_operands_goes_native()
     {
         var collection = Seed(nameof(Union_of_two_member_anonymous_operands_goes_native));
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.Select(x => new { x.Id, x.N })
                 .Union(db.Entities.Select(x => new { Id = x.N + 1, N = x.Id }))
                 .ToList().Select(v => v.Id + ":" + v.N).OrderBy(s => s, StringComparer.Ordinal).ToList();
@@ -199,9 +197,9 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
     public void Union_of_single_member_anonymous_operands_goes_native()
     {
         var collection = Seed(nameof(Union_of_single_member_anonymous_operands_goes_native));
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.Select(x => new { x.Id })
                 .Union(db.Entities.Select(x => new { Id = x.N + 1 }))
                 .ToList().Select(v => v.Id).OrderBy(v => v).ToList();
@@ -215,7 +213,7 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
     public void Concat_with_filtered_distinct_operand_of_a_different_alias()
     {
         var collection = Seed(nameof(Concat_with_filtered_distinct_operand_of_a_different_alias));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         var expected = db.Entities.ToList();
         Assert.Equal(
@@ -233,7 +231,7 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
         public int N { get; set; }
     }
 
-    private SingleEntityDbContext<Coded> CreateCodedContext(string name, MongoQueryProvider mode)
+    private SingleEntityDbContext<Coded> CreateCodedContext(string name)
     {
         var collectionName = TemporaryDatabaseFixtureBase.CreateCollectionName(name) + Guid.NewGuid().ToString("N")[..8];
         database.MongoDatabase.GetCollection<BsonDocument>(collectionName).InsertMany([
@@ -248,13 +246,12 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
     }
 
     private void AssertCodedSetOperationDeclines(string name, Func<SingleEntityDbContext<Coded>, IQueryable<int>> query)
     {
-        using var db = CreateCodedContext(name, MongoQueryProvider.NativeOnly);
+        using var db = CreateCodedContext(name);
         Assert.Throws<NativeTranslationNotSupportedException>(() => query(db).ToList());
     }
 
@@ -401,7 +398,7 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
     {
         var collection = SeedWithAnEight(nameof(Union_of_constant_and_column_reads_the_first_operand_from_the_document));
         var logs = new List<string>();
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, logs);
+        using var db = CreateContext(collection, logs);
 
         var result = db.Entities.Select(x => 8).Union(db.Entities.Select(x => x.N)).ToList();
 
@@ -417,7 +414,7 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
     // Ids {1, 2, 3, 4}; N + 1 = {11, 21, 2, 11}.
     private static List<T> RunNativeOnlySorted<T>(TestCollection<Entity> collection, Func<SingleEntityDbContext<Entity>, IQueryable<T>> query)
     {
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         return query(db).ToList().OrderBy(v => v).ToList();
     }
 
@@ -492,9 +489,9 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
     public void Union_of_grouped_constant_key_and_anonymous_column_operand_goes_native()
     {
         var collection = Seed(nameof(Union_of_grouped_constant_key_and_anonymous_column_operand_goes_native));
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.GroupBy(x => 8).Select(g => new { A = g.Key, C = g.Count() })
                 .Union(db.Entities.Select(x => new { A = x.Id, C = x.N }))
                 .ToList().Select(v => v.A + ":" + v.C).OrderBy(s => s, StringComparer.Ordinal).ToList();
@@ -566,7 +563,7 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
     public void Union_of_string_constructor_operands_with_a_constant_argument_declines()
     {
         var collection = SeedWithAnEight(nameof(Union_of_string_constructor_operands_with_a_constant_argument_declines));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         Assert.Throws<NativeTranslationNotSupportedException>(
             () => db.Entities.Select(x => new string('a', x.N)).Union(db.Entities.Select(x => new string('b', x.Id))).ToList());
     }
@@ -578,7 +575,7 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
     public void Union_with_a_client_evaluated_first_operand_declines()
     {
         var collection = SeedWithAnEight(nameof(Union_with_a_client_evaluated_first_operand_declines));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         Assert.Throws<NativeTranslationNotSupportedException>(
             () => db.Entities.Select(x => ClientTwice(x.N)).Union(db.Entities.Select(x => x.N)).ToList());
     }

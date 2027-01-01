@@ -25,7 +25,6 @@ using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.Driver;
 using MongoDB.Driver.Linq;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -61,13 +60,12 @@ public class NativeRepresentedStringMethodTests(TemporaryDatabaseFixture databas
         return database.OpenCollection<Doc>(name);
     }
 
-    private static SingleEntityDbContext<Doc> Create(TestCollection<Doc> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Doc> Create(TestCollection<Doc> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private static List<string> Run(SingleEntityDbContext<Doc> db, Expression<Func<Doc, bool>> predicate)
@@ -75,7 +73,7 @@ public class NativeRepresentedStringMethodTests(TemporaryDatabaseFixture databas
 
     private void AssertDeclined(Expression<Func<Doc, bool>> predicate)
     {
-        using var db = Create(Seed(), MongoQueryProvider.NativeOnly);
+        using var db = Create(Seed());
 
         Assert.Throws<NativeTranslationNotSupportedException>(() => Run(db, predicate));
     }
@@ -83,11 +81,8 @@ public class NativeRepresentedStringMethodTests(TemporaryDatabaseFixture databas
     private void AssertNativeAndExpected(Expression<Func<Doc, bool>> predicate, string[] expected)
     {
         var collection = Seed();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = Create(collection, mode);
-            Assert.Equal(expected, Run(db, predicate).OrderBy(x => x, StringComparer.Ordinal).ToArray());
-        }
+        using var db = Create(collection);
+        Assert.Equal(expected, Run(db, predicate).OrderBy(x => x, StringComparer.Ordinal).ToArray());
     }
 
     [Fact] public void StartsWith_declines() => AssertDeclined(d => d.Id.StartsWith("507f"));

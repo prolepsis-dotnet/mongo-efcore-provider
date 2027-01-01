@@ -19,7 +19,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -31,7 +30,7 @@ public class NativeStreamingSingleResultTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
 {
     private static SingleEntityDbContext<T> CreateContext<T>(
-        TestCollection<T> collection, MongoQueryProvider mode, Action<ModelBuilder>? model = null)
+        TestCollection<T> collection, Action<ModelBuilder>? model = null)
         where T : class
         => SingleEntityDbContext.Create(
             collection,
@@ -39,7 +38,6 @@ public class NativeStreamingSingleResultTests(TemporaryDatabaseFixture database)
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private class Order
@@ -93,9 +91,9 @@ public class NativeStreamingSingleResultTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedOrders();
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode, OrderModel);
+            using var db = CreateContext(collection, OrderModel);
             return new List<string>
             {
                 Describe(db.Entities.AsNoTracking().OrderBy(o => o.Id).First()),
@@ -120,9 +118,9 @@ public class NativeStreamingSingleResultTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedOrders();
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode, OrderModel);
+            using var db = CreateContext(collection, OrderModel);
             var scalar = db.Entities.AsNoTracking().OrderBy(o => o.Id).Select(o => o.Code).First();
             var pair = db.Entities.AsNoTracking().Where(o => o.Id == 2).Select(o => new { o.Code, Doubled = o.Count * 2 }).Single();
             var lines = db.Entities.AsNoTracking().Where(o => o.Id == 1).Select(o => new { o.Code, o.Lines }).Single();
@@ -146,16 +144,13 @@ public class NativeStreamingSingleResultTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedOrders();
 
-        foreach (var mode in new[] { MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(collection, mode, OrderModel);
+        using var db = CreateContext(collection, OrderModel);
 
-            Assert.Throws<InvalidOperationException>(() => db.Entities.AsNoTracking().First(o => o.Id == 99));
-            Assert.Throws<InvalidOperationException>(() => db.Entities.AsNoTracking().Single(o => o.Id == 99));
-            Assert.Throws<InvalidOperationException>(() => db.Entities.AsNoTracking().Single(o => o.Count == 20));
-            Assert.Throws<InvalidOperationException>(() => db.Entities.Single(o => o.Count == 20));
-            Assert.Throws<InvalidOperationException>(() => db.Entities.AsNoTracking().Where(o => o.Count == 20).Select(o => o.Code).Single());
-        }
+        Assert.Throws<InvalidOperationException>(() => db.Entities.AsNoTracking().First(o => o.Id == 99));
+        Assert.Throws<InvalidOperationException>(() => db.Entities.AsNoTracking().Single(o => o.Id == 99));
+        Assert.Throws<InvalidOperationException>(() => db.Entities.AsNoTracking().Single(o => o.Count == 20));
+        Assert.Throws<InvalidOperationException>(() => db.Entities.Single(o => o.Count == 20));
+        Assert.Throws<InvalidOperationException>(() => db.Entities.AsNoTracking().Where(o => o.Count == 20).Select(o => o.Code).Single());
     }
 
     [Fact]
@@ -163,9 +158,9 @@ public class NativeStreamingSingleResultTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedOrders();
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode, OrderModel);
+            using var db = CreateContext(collection, OrderModel);
             var first = db.Entities.Single(o => o.Id == 1);
             var again = db.Entities.First(o => o.Id == 1);
             var wrapped = db.Entities.Where(o => o.Id == 1).Select(o => new { Item = o, o.Code.Length }).Single();

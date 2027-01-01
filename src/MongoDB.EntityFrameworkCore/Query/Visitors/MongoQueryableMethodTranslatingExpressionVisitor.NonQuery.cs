@@ -262,8 +262,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         // reads the document. As above, a value that isn't a lambda is one the client has computed.
         if (!isSelfReferencing
             && IsQuotedLambda(valueExpression)
-            && RuntimeClock.ContainsClock(value)
-            && ((MongoQueryCompilationContext)QueryCompilationContext).QueryProvider != MongoQueryProvider.DriverLinq)
+            && RuntimeClock.ContainsClock(value))
         {
             if (property is not IProperty clockTarget || !StoredOrdering.PreservesClrValueForComputation(clockTarget))
             {

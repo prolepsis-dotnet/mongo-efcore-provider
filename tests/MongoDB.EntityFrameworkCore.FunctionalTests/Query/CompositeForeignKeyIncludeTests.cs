@@ -16,7 +16,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -27,85 +26,82 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 [XUnitCollection("QueryTests")]
 public class CompositeForeignKeyIncludeTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
-    public static TheoryData<MongoQueryProvider, bool> Modes
+    public static TheoryData<bool> Modes
         => new()
         {
-            { MongoQueryProvider.NativeOnly, true },
-            { MongoQueryProvider.NativeOnly, false },
-            { MongoQueryProvider.Native, true },
-            { MongoQueryProvider.Native, false },
+            true, false,
         };
 
     [Theory, MemberData(nameof(Modes))]
-    public void Collection_of_a_composite_primary_key(MongoQueryProvider mode, bool tracking)
+    public void Collection_of_a_composite_primary_key(bool tracking)
     {
-        using var db = CreateContext(mode, tracking);
+        using var db = CreateContext(tracking);
         Assert.Equal(["1.1:1", "1.2:2,3", "2.1:"],
             db.Crates.Include(c => c.Items).ToList().Select(c => $"{c.A}.{c.B}:{Ids(c.Items.Select(i => i.Id))}").Order());
     }
 
     [Theory, MemberData(nameof(Modes))]
-    public void Collection_of_an_alternate_key(MongoQueryProvider mode, bool tracking)
+    public void Collection_of_an_alternate_key(bool tracking)
     {
-        using var db = CreateContext(mode, tracking);
+        using var db = CreateContext(tracking);
         Assert.Equal(["1:1,2", "2:3", "3:"],
             db.Regions.Include(r => r.Shops).ToList().Select(r => $"{r.Id}:{Ids(r.Shops.Select(s => s.Id))}").Order());
     }
 
     [Theory, MemberData(nameof(Modes))]
-    public void Two_collections(MongoQueryProvider mode, bool tracking)
+    public void Two_collections(bool tracking)
     {
-        using var db = CreateContext(mode, tracking);
+        using var db = CreateContext(tracking);
         Assert.Equal(["1:1,2:1", "2:3:2", "3::"],
             db.Regions.Include(r => r.Shops).Include(r => r.Depots).ToList()
                 .Select(r => $"{r.Id}:{Ids(r.Shops.Select(s => s.Id))}:{Ids(r.Depots.Select(d => d.Id))}").Order());
     }
 
     [Theory, MemberData(nameof(Modes))]
-    public void Collection_of_a_reference_that_can_be_missing(MongoQueryProvider mode, bool tracking)
+    public void Collection_of_a_reference_that_can_be_missing(bool tracking)
     {
-        using var db = CreateContext(mode, tracking);
+        using var db = CreateContext(tracking);
         Assert.Equal(["1:1,2", "2:3", "3:none", "4:none"],
             db.Offices.Include(o => o.Region!.Shops).ToList()
                 .Select(o => $"{o.Id}:{(o.Region is null ? "none" : Ids(o.Region.Shops.Select(s => s.Id)))}").Order());
     }
 
     [Theory, MemberData(nameof(Modes))]
-    public void Collection_of_the_elements_of_a_collection(MongoQueryProvider mode, bool tracking)
+    public void Collection_of_the_elements_of_a_collection(bool tracking)
     {
-        using var db = CreateContext(mode, tracking);
+        using var db = CreateContext(tracking);
         Assert.Equal(["1:1[1,2] 2[3]", "2:3[]"],
             db.Countries.Include(c => c.Regions).ThenInclude(r => r.Shops).ToList()
                 .Select(c => $"{c.Id}:{string.Join(" ", c.Regions.OrderBy(r => r.Id).Select(r => $"{r.Id}[{Ids(r.Shops.Select(s => s.Id))}]"))}").Order());
     }
 
     [Theory, MemberData(nameof(Modes))]
-    public void Filtered_and_paged_collection(MongoQueryProvider mode, bool tracking)
+    public void Filtered_and_paged_collection(bool tracking)
     {
-        using var db = CreateContext(mode, tracking);
+        using var db = CreateContext(tracking);
         Assert.Equal(["1:2", "2:3", "3:"],
             db.Regions.Include(r => r.Shops.OrderByDescending(s => s.Id).Take(1)).ToList()
                 .Select(r => $"{r.Id}:{Ids(r.Shops.Select(s => s.Id))}").Order());
 
-        using var filtered = CreateContext(mode, tracking);
+        using var filtered = CreateContext(tracking);
         Assert.Equal(["1:2", "2:3", "3:"],
             filtered.Regions.Include(r => r.Shops.Where(s => s.Id > 1)).ToList()
                 .Select(r => $"{r.Id}:{Ids(r.Shops.Select(s => s.Id))}").Order());
     }
 
     [Theory, MemberData(nameof(Modes))]
-    public void Collection_of_an_entity_of_a_join(MongoQueryProvider mode, bool tracking)
+    public void Collection_of_an_entity_of_a_join(bool tracking)
     {
-        using var db = CreateContext(mode, tracking);
+        using var db = CreateContext(tracking);
         Assert.Equal(["1:1,2", "2:3"],
             (from o in db.Offices join r in db.Regions on o.RegionId equals r.Id select r).Include(r => r.Shops).ToList()
                 .Select(r => $"{r.Id}:{Ids(r.Shops.Select(s => s.Id))}").Order());
     }
 
     [Theory, MemberData(nameof(Modes))]
-    public void Join_on_one_part_of_the_key_compares_only_that_part(MongoQueryProvider mode, bool tracking)
+    public void Join_on_one_part_of_the_key_compares_only_that_part(bool tracking)
     {
-        using var db = CreateContext(mode, tracking);
+        using var db = CreateContext(tracking);
         Assert.Equal(["1-1", "1-2", "1-3", "1-4", "2-1", "2-2", "2-3", "2-4"],
             (from r in db.Regions join s in db.Shops on r.CountryId equals s.CountryId select new { r.Id, ShopId = s.Id }).ToList()
                 .Select(x => $"{x.Id}-{x.ShopId}").Order());
@@ -116,10 +112,10 @@ public class CompositeForeignKeyIncludeTests(TemporaryDatabaseFixture database) 
     private static readonly Lock SeedLock = new();
     private static bool _seeded;
 
-    private Context CreateContext(MongoQueryProvider mode, bool tracking)
+    private Context CreateContext(bool tracking)
     {
         var options = new DbContextOptionsBuilder<Context>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, b => b.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .UseQueryTrackingBehavior(tracking ? QueryTrackingBehavior.TrackAll : QueryTrackingBehavior.NoTracking)
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options;

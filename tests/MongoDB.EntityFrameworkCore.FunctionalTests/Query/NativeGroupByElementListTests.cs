@@ -19,7 +19,6 @@ using System.Linq;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -87,7 +86,6 @@ public class NativeGroupByElementListTests(TemporaryDatabaseFixture database) : 
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
             });
     }
 
@@ -211,7 +209,7 @@ public class NativeGroupByElementListTests(TemporaryDatabaseFixture database) : 
         var collection = database.OpenCollection<Animal>(collectionName);
         Action<ModelBuilder> model = mb => mb.Entity<Dog>().HasBaseType<Animal>();
         using var db = SingleEntityDbContext.Create(
-            collection, model, optionsBuilderAction: b => new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly));
+            collection, model);
         db.AddRange(
             new Animal { Id = 1, Home = "A" },
             new Dog { Id = 2, Home = "A", Tricks = 3 });
@@ -241,7 +239,7 @@ public class NativeGroupByElementListTests(TemporaryDatabaseFixture database) : 
                 mb.Entity<Parent>().Navigation(e => e.Children).AutoInclude();
         };
         using var db = SingleEntityDbContext.Create(
-            collection, model, optionsBuilderAction: b => new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly));
+            collection, model);
         db.Add(new Parent { Id = 1, Home = "A", Children = [new Child { Id = 1 }] });
         db.SaveChanges();
         db.ChangeTracker.Clear();

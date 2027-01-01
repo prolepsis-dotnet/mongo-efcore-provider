@@ -53,9 +53,7 @@ public class BulkComputedValueRangeTests(TemporaryDatabaseFixture database) : IC
         public bool On { get; set; }
     }
 
-    public static TheoryData<MongoQueryProvider> NativeModes => new() { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly };
-
-    private SingleEntityDbContext<Row> Seed(MongoQueryProvider mode, Row row, out IMongoCollection<BsonDocument> raw)
+    private SingleEntityDbContext<Row> Seed(Row row, out IMongoCollection<BsonDocument> raw)
     {
         var collection = database.NewCollection<Row>(values: [Guid.NewGuid().ToString("N")]);
         var db = SingleEntityDbContext.Create(collection, mb => mb.Entity<Row>(e =>
@@ -65,7 +63,6 @@ public class BulkComputedValueRangeTests(TemporaryDatabaseFixture database) : IC
         }), null, b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
         });
         db.Add(row);
         db.SaveChanges();
@@ -86,11 +83,10 @@ public class BulkComputedValueRangeTests(TemporaryDatabaseFixture database) : IC
             IntAsLong = int.MaxValue
         };
 
-    [Theory]
-    [MemberData(nameof(NativeModes))]
-    public void A_computed_integer_that_does_not_fit_fails_the_update(MongoQueryProvider mode)
+    [Fact]
+    public void A_computed_integer_that_does_not_fit_fails_the_update()
     {
-        using var db = Seed(mode, AtTheLimit(), out var raw);
+        using var db = Seed(AtTheLimit(), out var raw);
         var before = Stored(raw);
 
         AssertOverflow(rows => rows.ExecuteUpdate(s => s.SetProperty(r => r.Int, r => r.Int + 1)));
@@ -108,11 +104,10 @@ public class BulkComputedValueRangeTests(TemporaryDatabaseFixture database) : IC
             => Assert.ThrowsAny<MongoException>(() => update(db.Entities));
     }
 
-    [Theory]
-    [MemberData(nameof(NativeModes))]
-    public void A_computed_integer_is_stored_as_the_property_stores_it(MongoQueryProvider mode)
+    [Fact]
+    public void A_computed_integer_is_stored_as_the_property_stores_it()
     {
-        using var db = Seed(mode, new Row { _id = 1, Int = 3, Long = 3, IntAsLong = 3 }, out var raw);
+        using var db = Seed(new Row { _id = 1, Int = 3, Long = 3, IntAsLong = 3 }, out var raw);
 
         db.Entities.ExecuteUpdate(s => s
             .SetProperty(r => r.Int, r => r.Int * r.Int / 2)
@@ -127,11 +122,10 @@ public class BulkComputedValueRangeTests(TemporaryDatabaseFixture database) : IC
         Assert.Equal(new BsonInt64(4), stored["IntAsLong"]);
     }
 
-    [Theory]
-    [MemberData(nameof(NativeModes))]
-    public void A_computed_float_or_unsigned_value_is_refused_and_writes_nothing(MongoQueryProvider mode)
+    [Fact]
+    public void A_computed_float_or_unsigned_value_is_refused_and_writes_nothing()
     {
-        using var db = Seed(mode, new Row { _id = 1, Int = 100000, Float = 1.1f, Unsigned = 5 }, out var raw);
+        using var db = Seed(new Row { _id = 1, Int = 100000, Float = 1.1f, Unsigned = 5 }, out var raw);
         var before = Stored(raw);
 
         AssertRefused(rows => rows.ExecuteUpdate(s => s.SetProperty(r => r.Float, r => r.Float + 1)));
@@ -146,12 +140,11 @@ public class BulkComputedValueRangeTests(TemporaryDatabaseFixture database) : IC
             => Assert.Throws<InvalidOperationException>(() => update(db.Entities));
     }
 
-    [Theory]
-    [MemberData(nameof(NativeModes))]
-    public void A_value_that_is_already_in_range_is_written(MongoQueryProvider mode)
+    [Fact]
+    public void A_value_that_is_already_in_range_is_written()
     {
         var row = new Row { _id = 1, OtherFloat = 1.1f, OtherUnsigned = 7, Flags = Flags.A };
-        using var db = Seed(mode, row, out _);
+        using var db = Seed(row, out _);
         var constant = 2.5f;
 
         db.Entities.ExecuteUpdate(s => s
@@ -165,11 +158,10 @@ public class BulkComputedValueRangeTests(TemporaryDatabaseFixture database) : IC
         Assert.Equal(Flags.A | Flags.B, saved.Flags);
     }
 
-    [Theory]
-    [MemberData(nameof(NativeModes))]
-    public void A_computed_value_from_a_converted_bool_is_refused_and_writes_nothing(MongoQueryProvider mode)
+    [Fact]
+    public void A_computed_value_from_a_converted_bool_is_refused_and_writes_nothing()
     {
-        using var db = Seed(mode, new Row { _id = 1 }, out var raw);
+        using var db = Seed(new Row { _id = 1 }, out var raw);
         var before = Stored(raw);
 
         Assert.Throws<InvalidOperationException>(() => db.Entities.ExecuteUpdate(s => s.SetProperty(r => r.On, r => !r.Off)));

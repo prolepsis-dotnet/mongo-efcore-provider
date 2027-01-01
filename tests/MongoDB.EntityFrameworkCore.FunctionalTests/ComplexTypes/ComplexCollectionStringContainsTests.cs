@@ -73,11 +73,10 @@ public class ComplexCollectionStringContainsTests(TemporaryDatabaseFixture datab
     private static IMongoCollection<BsonDocument> Raw(TestCollection<Route> collection)
         => collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
 
-    private static SingleEntityDbContext<Route> Context(TestCollection<Route> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Route> Context(TestCollection<Route> collection)
         => SingleEntityDbContext.Create(collection, mb => mb.Entity<Route>().ComplexCollection(r => r.Stops), null, b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
         });
 
     private static void AssertUnchanged(TestCollection<Route> collection, BsonDocument[] seed)
@@ -104,7 +103,7 @@ public class ComplexCollectionStringContainsTests(TemporaryDatabaseFixture datab
     {
         var hay = "Oslo-Bergen";
         var (collection, seed) = Seed(nameof(Bulk_operations_with_a_string_Contains_of_an_element_member_are_refused_before_any_write));
-        using (var db = Context(collection, MongoQueryProvider.Native))
+        using (var db = Context(collection))
         {
             AssertRefused(() => db.Entities.Where(r => r.Stops.Any(s => hay.Contains(s.City))).ExecuteUpdate(s => s.SetProperty(r => r.Rank, -1)));
             AssertRefused(() => db.Entities.Where(r => r.Stops.Any(s => hay.Contains(s.City))).ExecuteDelete());
@@ -122,7 +121,7 @@ public class ComplexCollectionStringContainsTests(TemporaryDatabaseFixture datab
         // Control: a real non-nullable list (no null item) keeps the allow-listed atom. r-full and r-two hold Oslo.
         var cities = new List<string> { "Oslo" };
         var (collection, _) = Seed(nameof(Bulk_operations_with_a_list_Contains_of_an_element_member_are_still_admitted));
-        using (var db = Context(collection, MongoQueryProvider.Native))
+        using (var db = Context(collection))
         {
             Assert.Equal(2, db.Entities.Where(r => r.Stops.Any(s => cities.Contains(s.City))).ExecuteUpdate(s => s.SetProperty(r => r.Rank, -1)));
         }
@@ -138,9 +137,9 @@ public class ComplexCollectionStringContainsTests(TemporaryDatabaseFixture datab
         // doesn't match.
         var hay = "Oslo-Bergen";
         var (collection, _) = Seed(nameof(Query_with_a_string_Contains_of_an_element_member));
-        List<string> Run(MongoQueryProvider mode)
+        List<string> Run()
         {
-            using var db = Context(collection, mode);
+            using var db = Context(collection);
             return [.. db.Entities.Where(r => r.Stops.Any(s => hay.Contains(s.City))).Select(r => r.Name).ToList().Order(StringComparer.Ordinal)];
         }
 

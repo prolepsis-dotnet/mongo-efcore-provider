@@ -23,7 +23,6 @@ using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -98,43 +97,40 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     private static readonly Action<ModelBuilder> InterfaceBlogModel =
         mb => mb.Entity<InterfaceBlog>().OwnsMany(b => b.Posts);
 
-    private static SingleEntityDbContext<Blog> CreateContext(TestCollection<Blog> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Blog> CreateContext(TestCollection<Blog> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: BlogModel,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private static SingleEntityDbContext<InterfaceBlog> CreateInterfaceContext(
-        TestCollection<InterfaceBlog> collection, MongoQueryProvider mode)
+        TestCollection<InterfaceBlog> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: InterfaceBlogModel,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private static readonly Action<ModelBuilder> SetBlogModel = mb => mb.Entity<SetBlog>().OwnsMany(b => b.Posts);
 
     private static SingleEntityDbContext<SetBlog> CreateSetContext(
-        TestCollection<SetBlog> collection, MongoQueryProvider mode)
+        TestCollection<SetBlog> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: SetBlogModel,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     // FunctionalTests has no AssertMql (that's in SpecificationTests), so MQL is captured via SpyLoggerProvider.
     private static SingleEntityDbContext<Blog> CreateContextWithLogging(
-        TestCollection<Blog> collection, MongoQueryProvider mode, out SpyLoggerProvider spyLogger)
+        TestCollection<Blog> collection, out SpyLoggerProvider spyLogger)
     {
         var (loggerFactory, provider) = SpyLoggerProvider.Create();
         spyLogger = provider;
@@ -147,7 +143,6 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
                 b.EnableSensitiveDataLogging();
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
     }
 
@@ -236,13 +231,12 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     }
 
     private static SingleEntityDbContext<TaggedBlog> CreateTaggedContext(
-        TestCollection<TaggedBlog> collection, MongoQueryProvider mode)
+        TestCollection<TaggedBlog> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     //
@@ -271,14 +265,13 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         mb => mb.Entity<HopBlog>().OwnsOne(b => b.Home, h => h.OwnsMany(x => x.Notes));
 
     private static SingleEntityDbContext<HopBlog> CreateHopContext(
-        TestCollection<HopBlog> collection, MongoQueryProvider mode)
+        TestCollection<HopBlog> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: HopBlogModel,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private static BsonDocument HopRow(string title, BsonValue? notes)
@@ -346,12 +339,9 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         // All four states, read into. NativeOnly succeeding is the nativeness proof; Native must give the same values.
         var (collection, _) = Seed(nameof(Bare_count_projection_goes_native_for_every_array_state));
 
-        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native})
-        {
-            using var db = CreateContext(collection, mode);
-            Assert.Equal(ExpectedCounts,
-                db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Posts.Count).ToList());
-        }
+        using var db = CreateContext(collection);
+        Assert.Equal(ExpectedCounts,
+            db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Posts.Count).ToList());
     }
 
     [Fact]
@@ -361,13 +351,10 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         var (collection, _) = Seed(nameof(Bare_count_projection_answers_correctly_behind_a_captured_filter));
         var prefix = "p";
 
-        foreach (var mode in new[] {MongoQueryProvider.Native})
-        {
-            using var db = CreateContext(collection, mode);
-            Assert.Equal(ExpectedCounts,
-                db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
-                    .Select(b => b.Posts.Count).ToList());
-        }
+        using var db = CreateContext(collection);
+        Assert.Equal(ExpectedCounts,
+            db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
+                .Select(b => b.Posts.Count).ToList());
     }
 
     [Fact]
@@ -378,18 +365,15 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
             Seed(nameof(Bare_arithmetic_and_cast_projections_answer_correctly_behind_a_captured_filter));
         var prefix = "p";
 
-        foreach (var mode in new[] {MongoQueryProvider.Native})
-        {
-            using var db = CreateContext(collection, mode);
+        using var db = CreateContext(collection);
 
-            Assert.Equal(ExpectedDoubledRanks,
-                db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
-                    .Select(b => b.Rank * 2).ToList());
+        Assert.Equal(ExpectedDoubledRanks,
+            db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
+                .Select(b => b.Rank * 2).ToList());
 
-            Assert.Equal(ExpectedNarrowedWeights,
-                db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
-                    .Select(b => (int)b.Weight).ToList());
-        }
+        Assert.Equal(ExpectedNarrowedWeights,
+            db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
+                .Select(b => (int)b.Weight).ToList());
     }
 
     [Fact]
@@ -399,12 +383,9 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         // succeeding is the nativeness proof.
         var (collection, _) = Seed(nameof(Bare_arithmetic_projection_leaf_goes_native_for_every_array_state));
 
-        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native})
-        {
-            using var db = CreateContext(collection, mode);
-            Assert.Equal(ExpectedDoubledRanks,
-                db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Rank * 2).ToList());
-        }
+        using var db = CreateContext(collection);
+        Assert.Equal(ExpectedDoubledRanks,
+            db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Rank * 2).ToList());
     }
 
     [Fact]
@@ -416,17 +397,15 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         var factor = 3;
         var prefix = "p";
 
-        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native})
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             Assert.Equal(ExpectedTripledRanks,
                 db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Rank * factor).ToList());
         }
 
         // A captured local in the leaf as well as in the predicate.
-        foreach (var mode in new[] {MongoQueryProvider.Native})
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             Assert.Equal(ExpectedTripledRanks,
                 db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
                     .Select(b => b.Rank * factor).ToList());
@@ -439,12 +418,9 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         // $toInt touches no array. Weight is Rank + 0.5, so truncation gives 1 and 4 for 1.5 and 4.5, not 2 and 5.
         var (collection, _) = Seed(nameof(Bare_cast_projection_leaf_goes_native_for_every_array_state));
 
-        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native})
-        {
-            using var db = CreateContext(collection, mode);
-            Assert.Equal(ExpectedNarrowedWeights,
-                db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => (int)b.Weight).ToList());
-        }
+        using var db = CreateContext(collection);
+        Assert.Equal(ExpectedNarrowedWeights,
+            db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => (int)b.Weight).ToList());
     }
 
     [Fact]
@@ -453,14 +429,14 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         // Pins that the emit side chose the reserved alias, which is the one the shaper reads.
         var (collection, _) = Seed(nameof(Bare_computed_leaves_emit_the_reserved_underscore_v_alias));
 
-        using (var db = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, out var arithmeticSpy))
+        using (var db = CreateContextWithLogging(collection, out var arithmeticSpy))
         {
             _ = db.Entities.AsNoTracking().Select(b => b.Rank * 2).ToList();
             var mql = arithmeticSpy.GetLogMessageByEventId(MongoEventId.ExecutedMqlQuery)!;
             Assert.Contains("\"_v\" : { \"$multiply\"", mql);
         }
 
-        using (var db = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, out var castSpy))
+        using (var db = CreateContextWithLogging(collection, out var castSpy))
         {
             _ = db.Entities.AsNoTracking().Select(b => (int)b.Weight).ToList();
             var mql = castSpy.GetLogMessageByEventId(MongoEventId.ExecutedMqlQuery)!;
@@ -477,17 +453,14 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         var (collection, _) = Seed(nameof(Bare_arithmetic_over_a_collection_count_reads_a_missing_array_as_empty));
         var prefix = "p";
 
-        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native})
-        {
-            using var db = CreateContext(collection, mode);
+        using var db = CreateContext(collection);
 
-            Assert.Equal(ExpectedDoubledCounts,
-                db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Posts.Count * 2).ToList());
+        Assert.Equal(ExpectedDoubledCounts,
+            db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Posts.Count * 2).ToList());
 
-            Assert.Equal(ExpectedDoubledCounts,
-                db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
-                    .Select(b => b.Posts.Count * 2).ToList());
-        }
+        Assert.Equal(ExpectedDoubledCounts,
+            db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
+                .Select(b => b.Posts.Count * 2).ToList());
     }
 
     [Fact]
@@ -498,8 +471,8 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         // for $set). Unwrapped, `0` would render as a pure exclusion returning whole documents.
         var (collection, _) = Seed(nameof(Bare_constant_leaf_now_goes_native_via_the_project_literal_wrap));
 
-        // (1) Native, with the `$literal`-wrapped shape, asserted in both directions.
-        using (var db = CreateContextWithLogging(collection, MongoQueryProvider.Native, out var spy))
+        // The `$literal`-wrapped shape, asserted in both directions.
+        using (var db = CreateContextWithLogging(collection, out var spy))
         {
             Assert.Equal([0, 0, 0, 0, 0],
                 db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => 0).ToList());
@@ -507,12 +480,6 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
             var mql = spy.GetLogMessageByEventId(MongoEventId.ExecutedMqlQuery)!;
             Assert.Contains("\"_v\" : { \"$literal\" : 0 }", mql);
             Assert.DoesNotContain("\"_v\" : 0", mql);
-        }
-
-        using (var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly))
-        {
-            Assert.Equal([0, 0, 0, 0, 0],
-                nativeOnly.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => 0).ToList());
         }
     }
 
@@ -523,17 +490,15 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         var collection = SeedInterface(nameof(Interface_typed_collection_navigation_count_answers_correctly));
         var prefix = "p";
 
-        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native})
         {
-            using var db = CreateInterfaceContext(collection, mode);
+            using var db = CreateInterfaceContext(collection);
 
             Assert.Equal(ExpectedCounts,
                 db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Posts.Count).ToList());
         }
 
-        foreach (var mode in new[] {MongoQueryProvider.Native})
         {
-            using var db = CreateInterfaceContext(collection, mode);
+            using var db = CreateInterfaceContext(collection);
 
             Assert.Equal(ExpectedCounts,
                 db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
@@ -551,30 +516,19 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         var expected = "[" + string.Join(",", ExpectedCounts) + "]";
         var legs = new List<(string Leg, string Outcome)>();
 
-        foreach (var mode in new[] {MongoQueryProvider.Native})
-        {
-            using var db = CreateSetContext(collection, mode);
+        using var db = CreateSetContext(collection);
 
-            legs.Add(($"{mode} direct", LegOutcome(
-                () => db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Posts.Count).ToList())));
+        legs.Add(("direct", LegOutcome(
+            () => db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Posts.Count).ToList())));
 
-            legs.Add(($"{mode} captured filter", LegOutcome(
-                () => db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
-                    .Select(b => b.Posts.Count).ToList())));
-        }
-
-        using (var nativeOnly = CreateSetContext(collection, MongoQueryProvider.NativeOnly))
-        {
-            legs.Add(("NativeOnly", LegOutcome(
-                () => nativeOnly.Entities.AsNoTracking().OrderBy(b => b.Title)
-                    .Select(b => b.Posts.Count).ToList())));
-        }
+        legs.Add(("captured filter", LegOutcome(
+            () => db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
+                .Select(b => b.Posts.Count).ToList())));
 
         Assert.Equal(
             [
-                ("Native direct", expected),
-                ("Native captured filter", expected),
-                ("NativeOnly", expected)
+                ("direct", expected),
+                ("captured filter", expected)
             ],
             legs);
     }
@@ -590,27 +544,24 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         var expected = "[" + string.Join(",", ExpectedFilteredCounts) + "]";
         var legs = new List<(string Leg, string Outcome)>();
 
-        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native})
         {
-            using var db = CreateSetContext(collection, mode);
-            legs.Add(($"{mode} direct", LegOutcome(
+            using var db = CreateSetContext(collection);
+            legs.Add(("direct", LegOutcome(
                 () => db.Entities.AsNoTracking().OrderBy(b => b.Title)
                     .Select(b => b.Posts.Count(p => p.Heading == "h0")).ToList())));
         }
 
-        foreach (var mode in new[] {MongoQueryProvider.Native})
         {
-            using var db = CreateSetContext(collection, mode);
-            legs.Add(($"{mode} captured filter", LegOutcome(
+            using var db = CreateSetContext(collection);
+            legs.Add(("captured filter", LegOutcome(
                 () => db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
                     .Select(b => b.Posts.Count(p => p.Heading == "h0")).ToList())));
         }
 
         Assert.Equal(
             [
-                ("NativeOnly direct", expected),
-                ("Native direct", expected),
-                ("Native captured filter", expected)
+                ("direct", expected),
+                ("captured filter", expected)
             ],
             legs);
     }
@@ -623,14 +574,11 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         var (collection, _) = Seed(nameof(Bare_count_projection_under_a_cardinality_terminator_answers_correctly));
         var missingRowPrefix = "p3";
 
-        foreach (var mode in new[] {MongoQueryProvider.Native})
-        {
-            using var db = CreateContext(collection, mode);
+        using var db = CreateContext(collection);
 
-            Assert.Equal(0,
-                db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(missingRowPrefix))
-                    .Select(b => b.Posts.Count).First());
-        }
+        Assert.Equal(0,
+            db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(missingRowPrefix))
+                .Select(b => b.Posts.Count).First());
     }
 
     [Fact]
@@ -641,18 +589,16 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         var (collection, _) = Seed(nameof(Bare_filtered_count_leaf_goes_native_for_every_array_state));
         var prefix = "p";
 
-        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native})
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             Assert.Equal(ExpectedFilteredCounts,
                 db.Entities.AsNoTracking().OrderBy(b => b.Title)
                     .Select(b => b.Posts.Count(p => p.Heading == "h0")).ToList());
         }
 
         // The same behind a captured filter.
-        foreach (var mode in new[] {MongoQueryProvider.Native})
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             Assert.Equal(ExpectedFilteredCounts,
                 db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
                     .Select(b => b.Posts.Count(p => p.Heading == "h0")).ToList());
@@ -665,9 +611,8 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         // The MQL pin: values alone can't distinguish bare `{"$size": "$Posts"}` from `$size` over `$ifNull`.
         var (collection, _) = Seed(nameof(Bare_count_leaves_render_size_over_ifNull_natively));
 
-        foreach (var mode in new[] {MongoQueryProvider.NativeOnly})
         {
-            using var db = CreateContextWithLogging(collection, mode, out var spy);
+            using var db = CreateContextWithLogging(collection, out var spy);
             _ = db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Posts.Count).ToList();
             var mql = spy.GetLogMessageByEventId(MongoEventId.ExecutedMqlQuery)!;
 
@@ -676,7 +621,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         }
 
         // Filtered kind: native wraps `$filter`'s input in `$ifNull`.
-        using (var db = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, out var nativeSpy))
+        using (var db = CreateContextWithLogging(collection, out var nativeSpy))
         {
             _ = db.Entities.AsNoTracking().OrderBy(b => b.Title)
                 .Select(b => b.Posts.Count(p => p.Heading == "h0")).ToList();
@@ -694,18 +639,16 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
             Seed(nameof(Bare_count_leaf_under_a_COMPOSED_slot_operator_answers_correctly));
         var prefix = "p";
 
-        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native})
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             Assert.Equal(ExpectedCounts.Skip(1),
                 db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Posts.Count).Skip(1).ToList());
             Assert.Equal(ExpectedCounts.Take(3),
                 db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Posts.Count).Take(3).ToList());
         }
 
-        foreach (var mode in new[] {MongoQueryProvider.Native})
         {
-            using var db = CreateContextWithLogging(collection, mode, out var spy);
+            using var db = CreateContextWithLogging(collection, out var spy);
             Assert.Equal(ExpectedCounts.Skip(1),
                 db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
                     .Select(b => b.Posts.Count).Skip(1).ToList());
@@ -723,18 +666,16 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         var (collection, _) = Seed(nameof(Bare_count_leaf_spelled_as_the_Enumerable_extension_method_goes_native));
         var prefix = "p";
 
-        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native})
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             Assert.Equal(ExpectedCounts,
                 db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Posts.Count()).ToList());
             Assert.Equal(ExpectedCounts.Select(c => (long)c),
                 db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Posts.LongCount()).ToList());
         }
 
-        foreach (var mode in new[] {MongoQueryProvider.Native})
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             Assert.Equal(ExpectedCounts,
                 db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
                     .Select(b => b.Posts.Count()).ToList());
@@ -752,12 +693,9 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         // missing/null rows count as empty.
         var collection = SeedTagged(nameof(Primitive_collection_bare_count_is_counted_on_the_client));
 
-        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native})
-        {
-            using var db = CreateTaggedContext(collection, mode);
-            Assert.Equal(ExpectedCounts,
-                db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Tags.Count).ToList());
-        }
+        using var db = CreateTaggedContext(collection);
+        Assert.Equal(ExpectedCounts,
+            db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Tags.Count).ToList());
     }
 
     [Fact]
@@ -768,22 +706,19 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         var (collection, _) = Seed(nameof(Bare_count_leaf_under_a_REDUCING_operator_no_longer_aborts_on_a_ragged_array));
         var prefix = "p";
 
-        foreach (var mode in new[] {MongoQueryProvider.Native})
-        {
-            using var db = CreateContext(collection, mode);
+        using var db = CreateContext(collection);
 
-            var distinct = db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix))
-                .Select(b => b.Posts.Count).Distinct().ToList();
-            Assert.Equal([0, 1, 2], distinct.OrderBy(c => c).ToList());
+        var distinct = db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix))
+            .Select(b => b.Posts.Count).Distinct().ToList();
+        Assert.Equal([0, 1, 2], distinct.OrderBy(c => c).ToList());
 
-            var sum = db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix))
-                .Select(b => b.Posts.Count).Sum();
-            Assert.Equal(3, sum);
+        var sum = db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix))
+            .Select(b => b.Posts.Count).Sum();
+        Assert.Equal(3, sum);
 
-            var ordered = db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix))
-                .Select(b => b.Posts.Count).OrderBy(c => c).ToList();
-            Assert.Equal([0, 0, 0, 1, 2], ordered);
-        }
+        var ordered = db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix))
+            .Select(b => b.Posts.Count).OrderBy(c => c).ToList();
+        Assert.Equal([0, 0, 0, 1, 2], ordered);
     }
 
     [Fact]
@@ -815,30 +750,19 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         var expected = "[" + string.Join(",", ExpectedCounts) + "]";
         var legs = new List<(string Leg, string Outcome)>();
 
-        foreach (var mode in new[] {MongoQueryProvider.Native})
-        {
-            using var db = CreateHopContext(collection, mode);
+        using var db = CreateHopContext(collection);
 
-            legs.Add(($"{mode} direct", LegOutcome(
-                () => db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Home.Notes.Count).ToList())));
+        legs.Add(("direct", LegOutcome(
+            () => db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Home.Notes.Count).ToList())));
 
-            legs.Add(($"{mode} captured filter", LegOutcome(
-                () => db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
-                    .Select(b => b.Home.Notes.Count).ToList())));
-        }
-
-        using (var nativeOnly = CreateHopContext(collection, MongoQueryProvider.NativeOnly))
-        {
-            legs.Add(("NativeOnly", LegOutcome(
-                () => nativeOnly.Entities.AsNoTracking().OrderBy(b => b.Title)
-                    .Select(b => b.Home.Notes.Count).ToList())));
-        }
+        legs.Add(("captured filter", LegOutcome(
+            () => db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
+                .Select(b => b.Home.Notes.Count).ToList())));
 
         Assert.Equal(
             [
-                ("Native direct", expected),
-                ("Native captured filter", expected),
-                ("NativeOnly", expected)
+                ("direct", expected),
+                ("captured filter", expected)
             ],
             legs);
     }
@@ -854,31 +778,20 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         var expected = "[" + string.Join(",", ExpectedFilteredCounts) + "]";
         var legs = new List<(string Leg, string Outcome)>();
 
-        foreach (var mode in new[] {MongoQueryProvider.Native})
-        {
-            using var db = CreateHopContext(collection, mode);
+        using var db = CreateHopContext(collection);
 
-            legs.Add(($"{mode} direct", LegOutcome(
-                () => db.Entities.AsNoTracking().OrderBy(b => b.Title)
-                    .Select(b => b.Home.Notes.Count(n => n.Text == "n0")).ToList())));
+        legs.Add(("direct", LegOutcome(
+            () => db.Entities.AsNoTracking().OrderBy(b => b.Title)
+                .Select(b => b.Home.Notes.Count(n => n.Text == "n0")).ToList())));
 
-            legs.Add(($"{mode} captured filter", LegOutcome(
-                () => db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
-                    .Select(b => b.Home.Notes.Count(n => n.Text == "n0")).ToList())));
-        }
-
-        using (var nativeOnly = CreateHopContext(collection, MongoQueryProvider.NativeOnly))
-        {
-            legs.Add(("NativeOnly", LegOutcome(
-                () => nativeOnly.Entities.AsNoTracking().OrderBy(b => b.Title)
-                    .Select(b => b.Home.Notes.Count(n => n.Text == "n0")).ToList())));
-        }
+        legs.Add(("captured filter", LegOutcome(
+            () => db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
+                .Select(b => b.Home.Notes.Count(n => n.Text == "n0")).ToList())));
 
         Assert.Equal(
             [
-                ("Native direct", expected),
-                ("Native captured filter", expected),
-                ("NativeOnly", expected)
+                ("direct", expected),
+                ("captured filter", expected)
             ],
             legs);
     }
@@ -894,27 +807,24 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         var expected = "[" + string.Join(",", ExpectedFilteredCounts) + "]";
         var legs = new List<(string Leg, string Outcome)>();
 
-        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native})
         {
-            using var db = CreateContext(collection, mode);
-            legs.Add(($"{mode} direct", LegOutcome(
+            using var db = CreateContext(collection);
+            legs.Add(("direct", LegOutcome(
                 () => db.Entities.AsNoTracking().OrderBy(b => b.Title)
                     .Select(b => b.Posts.Count(p => p.Heading == heading)).ToList())));
         }
 
-        foreach (var mode in new[] {MongoQueryProvider.Native})
         {
-            using var db = CreateContext(collection, mode);
-            legs.Add(($"{mode} captured filter", LegOutcome(
+            using var db = CreateContext(collection);
+            legs.Add(("captured filter", LegOutcome(
                 () => db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
                     .Select(b => b.Posts.Count(p => p.Heading == heading)).ToList())));
         }
 
         Assert.Equal(
             [
-                ("NativeOnly direct", expected),
-                ("Native direct", expected),
-                ("Native captured filter", expected)
+                ("direct", expected),
+                ("captured filter", expected)
             ],
             legs);
     }
@@ -949,7 +859,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         // projection in the query (a projection-vs-projection comparison would test this code against itself).
         var (collection, _) = Seed(nameof(Whole_entity_materialization_is_the_oracle_for_every_array_state));
 
-        using var db = CreateContext(collection, MongoQueryProvider.Native);
+        using var db = CreateContext(collection);
 
         var oracle = db.Entities.AsNoTracking().ToList()
             .OrderBy(b => b.Title).Select(b => b.Posts.Count).ToList();
@@ -970,24 +880,24 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     {
         var (collection, _) = Seed(nameof(Negate_leaf_goes_native_bare_and_wrapped));
 
-        var bare = NativeModeAssert.NativeRows(mode =>
+        var bare = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => -b.Rank).ToList();
         });
         Assert.Equal(ExpectedNegatedRanks, bare);
 
-        var wrapped = NativeModeAssert.NativeRows(mode =>
+        var wrapped = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => new { N = -b.Rank }).ToList();
         });
         Assert.Equal(ExpectedNegatedRanks, wrapped.Select(r => r.N).ToArray());
 
         // A double operand, beside a plain member so the wrapped read is not the only leaf.
-        var doubles = NativeModeAssert.NativeRows(mode =>
+        var doubles = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title)
                 .Select(b => new { b.Title, W = -b.Weight }).ToList();
         });
@@ -1000,9 +910,9 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     {
         var (collection, _) = Seed(nameof(Widening_cast_over_negate_goes_native));
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => (long)-b.Rank).ToList();
         });
         Assert.Equal(ExpectedNegatedRanksAsLong, results);
@@ -1013,17 +923,17 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     {
         var (collection, _) = Seed(nameof(Negate_over_widening_cast_reads_the_server_value_once));
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => -(long)b.Rank).ToList();
         });
         Assert.All(results, r => Assert.True(r < 0)); // double negation would make these positive
         Assert.Equal(ExpectedNegatedRanksAsLong, results);
 
-        var wrapped = NativeModeAssert.NativeRows(mode =>
+        var wrapped = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => new { N = -(long)b.Rank }).ToList();
         });
         Assert.Equal(ExpectedNegatedRanksAsLong, wrapped.Select(r => r.N).ToArray());
@@ -1034,9 +944,9 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     {
         var (collection, _) = Seed(nameof(Widening_cast_over_arithmetic_goes_native));
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => (long)(b.Rank + b.Rank * 10)).ToList();
         });
         Assert.Equal([11L, 22L, 33L, 44L, 55L], results);
@@ -1049,15 +959,14 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         // from C#'s unchecked truncation), so the client evaluates it.
         var (collection, _) = Seed(nameof(Narrowing_cast_over_arithmetic_is_evaluated_on_the_client));
 
-        List<short> Run(MongoQueryProvider mode)
+        List<short> Run()
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title)
                 .Select(b => (short)(b.Rank + (long)b.Rank)).ToList();
         }
 
-        Assert.Equal([2, 4, 6, 8, 10], Run(MongoQueryProvider.NativeOnly));
-        Assert.Equal([2, 4, 6, 8, 10], Run(MongoQueryProvider.Native));
+        Assert.Equal([2, 4, 6, 8, 10], Run());
     }
 
     [Fact]
@@ -1068,9 +977,9 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         // $ifNull, so missing/null arrays read 0.
         var (collection, _) = Seed(nameof(Negate_over_a_collection_count_goes_native_wrapped_and_bare));
 
-        var wrapped = NativeModeAssert.NativeRows(mode =>
+        var wrapped = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title)
                 .Select(b => new { b.Title, N = -b.Posts.Count }).ToList();
         });
@@ -1079,9 +988,9 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
             wrapped.Select(r => (r.Title, r.N)));
 
         // Bare, it is a computed `_v` whose $size is over $ifNull too.
-        var bare = NativeModeAssert.NativeRows(mode =>
+        var bare = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => -b.Posts.Count).ToList();
         });
         Assert.Equal([-2, 0, 0, 0, -1], bare);
@@ -1094,24 +1003,21 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
             Seed(nameof(Negate_leaf_answers_correctly_beside_a_whole_entity_and_behind_a_captured_filter));
         var prefix = "p";
 
-        var mixed = NativeModeAssert.NativeRows(mode =>
+        var mixed = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => new { b, N = -b.Rank }).ToList()
                 .Select(r => (r.b.Title, r.N)).ToList();
         });
         Assert.Equal([("p1_two", -1), ("p2_empty", -2), ("p3_missing", -3), ("p4_null", -4), ("p5_one", -5)], mixed);
 
         // Behind a captured filter the shaper must still negate the value only once.
-        foreach (var mode in new[] {MongoQueryProvider.Native})
-        {
-            using var db = CreateContext(collection, mode);
-            Assert.Equal(ExpectedNegatedRanks,
-                db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
-                    .Select(b => -b.Rank).ToList());
-            Assert.Equal(ExpectedNegatedRanksAsLong,
-                db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
-                    .Select(b => new { N = -(long)b.Rank }).ToList().Select(r => r.N).ToArray());
-        }
+        using var db = CreateContext(collection);
+        Assert.Equal(ExpectedNegatedRanks,
+            db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
+                .Select(b => -b.Rank).ToList());
+        Assert.Equal(ExpectedNegatedRanksAsLong,
+            db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
+                .Select(b => new { N = -(long)b.Rank }).ToList().Select(r => r.N).ToArray());
     }
 }

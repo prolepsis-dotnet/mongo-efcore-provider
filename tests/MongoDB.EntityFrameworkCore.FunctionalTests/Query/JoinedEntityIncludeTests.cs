@@ -16,7 +16,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -26,12 +25,10 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 [XUnitCollection("QueryTests")]
 public class JoinedEntityIncludeTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Reference_of_an_included_element_is_loaded_beside_an_included_reference_with_a_collection(MongoQueryProvider mode)
+    [Fact]
+    public void Reference_of_an_included_element_is_loaded_beside_an_included_reference_with_a_collection()
     {
-        using var db = CreateContext(mode);
+        using var db = CreateContext();
 
         var orders = db.Orders
             .Include(o => o.Customer).ThenInclude(c => c!.Notes)
@@ -45,12 +42,10 @@ public class JoinedEntityIncludeTests(TemporaryDatabaseFixture database) : IClas
         Assert.Equal(["ink"], orders[2].Lines.Select(l => l.Product?.Name));
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Entity_reached_through_two_references_is_loaded_with_its_owned_type(MongoQueryProvider mode)
+    [Fact]
+    public void Entity_reached_through_two_references_is_loaded_with_its_owned_type()
     {
-        using var db = CreateContext(mode);
+        using var db = CreateContext();
 
         Assert.Equal(["north@N", "south@", null], db.Orders.OrderBy(o => o.Id).Select(o => o.Customer!.Region).ToList().Select(Describe));
 
@@ -60,12 +55,10 @@ public class JoinedEntityIncludeTests(TemporaryDatabaseFixture database) : IClas
         Assert.Equal([null, "north@N", "south@"], db.Orders.Select(o => o.Customer!.Region).Distinct().ToList().Select(Describe).Order());
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Selecting_an_entity_reached_through_two_references_with_its_own_include(MongoQueryProvider mode)
+    [Fact]
+    public void Selecting_an_entity_reached_through_two_references_with_its_own_include()
     {
-        using var db = CreateContext(mode);
+        using var db = CreateContext();
         var orders = db.Orders.AsNoTracking();
 
         Assert.Equal([null, "north@N:1", "south@:"],
@@ -92,10 +85,10 @@ public class JoinedEntityIncludeTests(TemporaryDatabaseFixture database) : IClas
     private static readonly Lock SeedLock = new();
     private static bool _seeded;
 
-    private Context CreateContext(MongoQueryProvider mode)
+    private Context CreateContext()
     {
         var options = new DbContextOptionsBuilder<Context>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, b => b.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options;
 

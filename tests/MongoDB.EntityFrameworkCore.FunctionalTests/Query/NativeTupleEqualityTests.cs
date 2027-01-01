@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -62,22 +61,21 @@ public class NativeTupleEqualityTests(TemporaryDatabaseFixture database) : IClas
         return database.OpenCollection<Doc>(collectionName);
     }
 
-    private static SingleEntityDbContext<Doc> CreateContext(TestCollection<Doc> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Doc> CreateContext(TestCollection<Doc> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private void Check(string name, Func<IQueryable<Doc>, IQueryable<Doc>> where, params string[] expected)
     {
         var collection = Seed(name);
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = CreateContext(collection, mode);
+                using var db = CreateContext(collection);
                 return where(db.Entities.AsNoTracking()).OrderBy(x => x.Code).Select(x => x.Code).ToList();
             },
             [.. expected]);
@@ -139,9 +137,9 @@ public class NativeTupleEqualityTests(TemporaryDatabaseFixture database) : IClas
     {
         var g = G1;
         var collection = Seed(nameof(Guid_element_against_computed_counterpart));
-        var result = NativeModeAssert.NativeRows(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking()
                 .Where(d => new Tuple<Guid, int>(g, d.N + 0) == new Tuple<Guid, int>(g, 1))
                 .OrderBy(d => d.Code).Select(d => d.Code).ToList();
@@ -149,13 +147,11 @@ public class NativeTupleEqualityTests(TemporaryDatabaseFixture database) : IClas
         Assert.Equal(["abc", "def"], result);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Tuple_with_guid_equals_twice_with_different_values(MongoQueryProvider mode)
+    [Fact]
+    public void Tuple_with_guid_equals_twice_with_different_values()
     {
-        var collection = Seed(nameof(Tuple_with_guid_equals_twice_with_different_values) + mode);
-        using var db = CreateContext(collection, mode);
+        var collection = Seed(nameof(Tuple_with_guid_equals_twice_with_different_values));
+        using var db = CreateContext(collection);
 
         NativeModeAssert.TwiceWithDifferentValues(
             p =>
@@ -168,13 +164,11 @@ public class NativeTupleEqualityTests(TemporaryDatabaseFixture database) : IClas
             G2, ["def"]);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Whole_tuple_parameter_twice_with_different_values(MongoQueryProvider mode)
+    [Fact]
+    public void Whole_tuple_parameter_twice_with_different_values()
     {
-        var collection = Seed(nameof(Whole_tuple_parameter_twice_with_different_values) + mode);
-        using var db = CreateContext(collection, mode);
+        var collection = Seed(nameof(Whole_tuple_parameter_twice_with_different_values));
+        using var db = CreateContext(collection);
 
         NativeModeAssert.TwiceWithDifferentValues(
             p =>

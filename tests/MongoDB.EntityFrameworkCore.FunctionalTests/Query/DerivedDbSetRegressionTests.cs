@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 using Xunit;
 
@@ -108,17 +107,13 @@ public class DerivedDbSetRegressionTests(TemporaryDatabaseFixture database)
     }
 
     // Two dogs, one of them a puppy, and a cat in kennel 1; only a cat in kennel 2.
-    private Func<AnimalContext> Seed(MongoQueryProvider? queryProvider = null)
+    private Func<AnimalContext> Seed()
     {
         var prefix = "d" + Guid.NewGuid().ToString("N")[..8] + "_";
         var builder = new DbContextOptionsBuilder<AnimalContext>()
             .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-        if (queryProvider is { } provider)
-        {
-            new MongoDbContextOptionsBuilder(builder).UseQueryProvider(provider);
-        }
 
         var options = builder.Options;
         using (var db = new AnimalContext(options, prefix))
@@ -145,7 +140,7 @@ public class DerivedDbSetRegressionTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Count_of_a_correlated_derived_set()
     {
-        using var db = Seed(MongoQueryProvider.NativeOnly)();
+        using var db = Seed()();
 
         var rows = db.Set<Kennel>()
             .OrderBy(k => k.Id)
@@ -158,7 +153,7 @@ public class DerivedDbSetRegressionTests(TemporaryDatabaseFixture database)
     [Fact]
     public void GroupJoin_count_over_a_derived_set()
     {
-        using var db = Seed(MongoQueryProvider.NativeOnly)();
+        using var db = Seed()();
 
         var rows = db.Set<Kennel>()
             .GroupJoin(db.Set<Dog>(), k => k.Id, d => d.KennelId, (k, dogs) => new { k.Id, Dogs = dogs.Count() })

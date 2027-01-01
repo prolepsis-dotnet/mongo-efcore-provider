@@ -21,7 +21,6 @@ using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 using Xunit;
 
@@ -97,7 +96,6 @@ public class NativeGroupByCtorProjectionTests(TemporaryDatabaseFixture database)
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
             });
 
         // Success under NativeOnly proves native. OrderBy is client-side because a server-side OrderBy over
@@ -133,7 +131,6 @@ public class NativeGroupByCtorProjectionTests(TemporaryDatabaseFixture database)
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
             });
 
         var results = db.Entities
@@ -173,23 +170,19 @@ public class NativeGroupByCtorProjectionTests(TemporaryDatabaseFixture database)
                 .Select(r => (r.Key.CustomerId, r.Sum))
                 .ToList();
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = SingleEntityDbContext.Create(
-                collection,
-                optionsBuilderAction: b =>
-                {
-                    b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                    new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
-                });
+        using var db = SingleEntityDbContext.Create(
+            collection,
+            optionsBuilderAction: b =>
+            {
+                b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
+            });
 
-            var results = Run(db);
-            Assert.Equal(2, results.Count);
-            Assert.Equal("A", results[0].CustomerId);
-            Assert.Equal(30m, results[0].Sum);
-            Assert.Equal("B", results[1].CustomerId);
-            Assert.Equal(5m, results[1].Sum);
-        }
+        var results = Run(db);
+        Assert.Equal(2, results.Count);
+        Assert.Equal("A", results[0].CustomerId);
+        Assert.Equal(30m, results[0].Sum);
+        Assert.Equal("B", results[1].CustomerId);
+        Assert.Equal(5m, results[1].Sum);
     }
 
     [Fact]
@@ -209,7 +202,6 @@ public class NativeGroupByCtorProjectionTests(TemporaryDatabaseFixture database)
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
             });
 
         var results = db.Entities

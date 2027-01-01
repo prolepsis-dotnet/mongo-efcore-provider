@@ -24,7 +24,6 @@ using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -39,12 +38,9 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 public class NativeElementLeafConstructorArgumentTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
 {
-    public static readonly TheoryData<MongoQueryProvider, QueryTrackingBehavior> ModesAndTracking = new()
+    public static readonly TheoryData<QueryTrackingBehavior> ModesAndTracking = new()
     {
-        { MongoQueryProvider.NativeOnly, QueryTrackingBehavior.NoTracking },
-        { MongoQueryProvider.NativeOnly, QueryTrackingBehavior.TrackAll },
-        { MongoQueryProvider.Native, QueryTrackingBehavior.NoTracking },
-        { MongoQueryProvider.Native, QueryTrackingBehavior.TrackAll },
+        QueryTrackingBehavior.NoTracking, QueryTrackingBehavior.TrackAll,
     };
 
     private class Animal
@@ -83,9 +79,9 @@ public class NativeElementLeafConstructorArgumentTests(TemporaryDatabaseFixture 
 
     [Theory]
     [MemberData(nameof(ModesAndTracking))]
-    public void A_correlation_only_leaf_as_a_constructor_argument_is_refused(MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    public void A_correlation_only_leaf_as_a_constructor_argument_is_refused(QueryTrackingBehavior tracking)
     {
-        using var db = CreateContext(mode, tracking, nameof(A_correlation_only_leaf_as_a_constructor_argument_is_refused));
+        using var db = CreateContext(tracking, nameof(A_correlation_only_leaf_as_a_constructor_argument_is_refused));
 
         AssertDeclined(() => db.Animals
             .Select(a => new Holder(a.Name, a.Methods.Select(m => new Info(m.Rank * 10, m.Name + "!")).ToList()))
@@ -94,9 +90,9 @@ public class NativeElementLeafConstructorArgumentTests(TemporaryDatabaseFixture 
 
     [Theory]
     [MemberData(nameof(ModesAndTracking))]
-    public void A_filtered_leaf_as_a_constructor_argument_is_refused(MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    public void A_filtered_leaf_as_a_constructor_argument_is_refused(QueryTrackingBehavior tracking)
     {
-        using var db = CreateContext(mode, tracking, nameof(A_filtered_leaf_as_a_constructor_argument_is_refused));
+        using var db = CreateContext(tracking, nameof(A_filtered_leaf_as_a_constructor_argument_is_refused));
 
         AssertDeclined(() => db.Animals
             .Select(a => new Holder(a.Name, a.Methods.Where(m => m.Rank > 0).Select(m => new Info(m.Rank * 10, m.Name + "!")).ToList()))
@@ -105,9 +101,9 @@ public class NativeElementLeafConstructorArgumentTests(TemporaryDatabaseFixture 
 
     [Theory]
     [MemberData(nameof(ModesAndTracking))]
-    public void A_leaf_in_a_positional_container_is_refused(MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    public void A_leaf_in_a_positional_container_is_refused(QueryTrackingBehavior tracking)
     {
-        using var db = CreateContext(mode, tracking, nameof(A_leaf_in_a_positional_container_is_refused));
+        using var db = CreateContext(tracking, nameof(A_leaf_in_a_positional_container_is_refused));
 
         AssertDeclined(() => db.Animals
             .Select(a => new object[] { a.Name, a.Methods.Where(m => m.Rank > 0).Select(m => new Info(m.Rank * 10, m.Name + "!")).ToList() })
@@ -116,9 +112,9 @@ public class NativeElementLeafConstructorArgumentTests(TemporaryDatabaseFixture 
 
     [Theory]
     [MemberData(nameof(ModesAndTracking))]
-    public void A_leaf_as_an_anonymous_type_member_runs_the_selector(MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    public void A_leaf_as_an_anonymous_type_member_runs_the_selector(QueryTrackingBehavior tracking)
     {
-        using var db = CreateContext(mode, tracking, nameof(A_leaf_as_an_anonymous_type_member_runs_the_selector));
+        using var db = CreateContext(tracking, nameof(A_leaf_as_an_anonymous_type_member_runs_the_selector));
 
         var correlationOnly = db.Animals
             .Select(a => new { a.Name, Infos = a.Methods.Select(m => new Info(m.Rank * 10, m.Name + "!")).ToList() })
@@ -135,9 +131,9 @@ public class NativeElementLeafConstructorArgumentTests(TemporaryDatabaseFixture 
 
     [Theory]
     [MemberData(nameof(ModesAndTracking))]
-    public void A_leaf_as_a_member_init_member_runs_the_selector(MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    public void A_leaf_as_a_member_init_member_runs_the_selector(QueryTrackingBehavior tracking)
     {
-        using var db = CreateContext(mode, tracking, nameof(A_leaf_as_a_member_init_member_runs_the_selector));
+        using var db = CreateContext(tracking, nameof(A_leaf_as_a_member_init_member_runs_the_selector));
 
         var correlationOnly = db.Animals
             .Select(a => new HolderDto { Name = a.Name, Infos = a.Methods.Select(m => new Info(m.Rank * 10, m.Name + "!")).ToList() })
@@ -167,9 +163,9 @@ public class NativeElementLeafConstructorArgumentTests(TemporaryDatabaseFixture 
     /// </summary>
     [Theory]
     [MemberData(nameof(ModesAndTracking))]
-    public void A_navigation_list_with_no_selector_as_a_constructor_argument_is_read(MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    public void A_navigation_list_with_no_selector_as_a_constructor_argument_is_read(QueryTrackingBehavior tracking)
     {
-        using var db = CreateContext(mode, tracking, nameof(A_navigation_list_with_no_selector_as_a_constructor_argument_is_read));
+        using var db = CreateContext(tracking, nameof(A_navigation_list_with_no_selector_as_a_constructor_argument_is_read));
 
         var query = db.Animals.Select(a => new PairE(a.Name, a.Methods.ToList()));
 
@@ -188,9 +184,9 @@ public class NativeElementLeafConstructorArgumentTests(TemporaryDatabaseFixture 
     /// <summary>A one-argument constructor is read through the bare-body path, which binds the leaf itself and runs the selector.</summary>
     [Theory]
     [MemberData(nameof(ModesAndTracking))]
-    public void A_leaf_as_the_only_constructor_argument_runs_the_selector(MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    public void A_leaf_as_the_only_constructor_argument_runs_the_selector(QueryTrackingBehavior tracking)
     {
-        using var db = CreateContext(mode, tracking, nameof(A_leaf_as_the_only_constructor_argument_runs_the_selector));
+        using var db = CreateContext(tracking, nameof(A_leaf_as_the_only_constructor_argument_runs_the_selector));
 
         var rows = db.Animals
             .Select(a => new OnlyInfos(a.Methods.Select(m => new Info(m.Rank * 10, m.Name + "!")).ToList()))
@@ -203,9 +199,9 @@ public class NativeElementLeafConstructorArgumentTests(TemporaryDatabaseFixture 
     /// <summary>A member-less construction nested in an anonymous type is not translated (no wrong rows); the leaf is not reached, so no reason is named.</summary>
     [Theory]
     [MemberData(nameof(ModesAndTracking))]
-    public void A_leaf_in_a_nested_member_less_construction_is_not_translated(MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    public void A_leaf_in_a_nested_member_less_construction_is_not_translated(QueryTrackingBehavior tracking)
     {
-        using var db = CreateContext(mode, tracking, nameof(A_leaf_in_a_nested_member_less_construction_is_not_translated));
+        using var db = CreateContext(tracking, nameof(A_leaf_in_a_nested_member_less_construction_is_not_translated));
 
         var exception = Assert.Throws<InvalidOperationException>(() => db.Animals
             .Select(a => new { a.Name, H = new Holder(a.Name, a.Methods.Select(m => new Info(m.Rank * 10, m.Name + "!")).ToList()) })
@@ -222,7 +218,7 @@ public class NativeElementLeafConstructorArgumentTests(TemporaryDatabaseFixture 
         Assert.Contains(ElementLeafDeclineReasons.ConstructorArgument, exception.Message);
     }
 
-    private AnimalDbContext CreateContext(MongoQueryProvider mode, QueryTrackingBehavior tracking, string name)
+    private AnimalDbContext CreateContext(QueryTrackingBehavior tracking, string name)
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var animals = TemporaryDatabaseFixtureBase.CreateCollectionName(name) + "A" + suffix;
@@ -240,14 +236,14 @@ public class NativeElementLeafConstructorArgumentTests(TemporaryDatabaseFixture 
             new Method { Id = ObjectId.GenerateNewId(), Name = "Tattoo", Rank = 2, AnimalId = rex },
         ]);
 
-        var db = new AnimalDbContext(database, animals, methods, mode);
+        var db = new AnimalDbContext(database, animals, methods);
         db.ChangeTracker.QueryTrackingBehavior = tracking;
         return db;
     }
 
-    private class AnimalDbContext(TemporaryDatabaseFixture database, string animals, string methods, MongoQueryProvider mode)
+    private class AnimalDbContext(TemporaryDatabaseFixture database, string animals, string methods)
         : DbContext(new DbContextOptionsBuilder<AnimalDbContext>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, b => b.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options)

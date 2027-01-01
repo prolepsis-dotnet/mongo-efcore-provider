@@ -19,7 +19,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -109,15 +108,14 @@ public class GroupByWholeObjectTests(TemporaryDatabaseFixture database) : IClass
         ["elements beside the owner"] = q => q.SelectMany(o => o.Lines, (o, l) => new { o, l }).GroupBy(r => new { r.l.Size, r.o.Own }).Select(g => new { A = g.Key.Size.W, B = g.Key.Own.W, N = g.Count() })
     };
 
-    public static TheoryData<string, MongoQueryProvider> Cases
+    public static TheoryData<string> Cases
     {
         get
         {
-            var cases = new TheoryData<string, MongoQueryProvider>();
+            var cases = new TheoryData<string>();
             foreach (var name in Queries.Keys)
             {
-                cases.Add(name, MongoQueryProvider.Native);
-                cases.Add(name, MongoQueryProvider.NativeOnly);
+                cases.Add(name);
             }
 
             return cases;
@@ -125,9 +123,9 @@ public class GroupByWholeObjectTests(TemporaryDatabaseFixture database) : IClass
     }
 
     [Theory, MemberData(nameof(Cases))]
-    public void Whole_objects_are_grouped_by_their_contents(string name, MongoQueryProvider provider)
+    public void Whole_objects_are_grouped_by_their_contents(string name)
     {
-        using var db = Create(provider);
+        using var db = Create();
 
         var expected = Queries[name](db.Orders.Include(o => o.Customer).Include(o => o.Other).AsNoTracking().ToList().Select(WithOther).AsQueryable());
         Assert.Equal(Show(expected), Show(Queries[name](db.Orders.AsNoTracking())));
@@ -142,12 +140,10 @@ public class GroupByWholeObjectTests(TemporaryDatabaseFixture database) : IClass
 
     // The objects of the key are in the form in which they are compared, and what identifies an object by a key of its own isn't its contents. The driver would
     // compare what is stored, so nothing is left to it.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void What_cannot_be_translated_is_refused(MongoQueryProvider provider)
+    [Fact]
+    public void What_cannot_be_translated_is_refused()
     {
-        using var db = Create(provider);
+        using var db = Create();
         var orders = db.Orders.AsNoTracking();
 
         Refuses(orders.GroupBy(o => o.Own).Select(g => new { g.Key, N = g.Count() }));
@@ -171,12 +167,10 @@ public class GroupByWholeObjectTests(TemporaryDatabaseFixture database) : IClass
     }
 
     // Not a group with a 0.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Reading_a_member_of_a_missing_object_throws(MongoQueryProvider provider)
+    [Fact]
+    public void Reading_a_member_of_a_missing_object_throws()
     {
-        using var db = Create(provider);
+        using var db = Create();
         var orders = db.Orders.AsNoTracking();
 
         Throws(orders.GroupBy(o => o.Opt).Select(g => new { g.Key!.W, N = g.Count() }));
@@ -194,7 +188,7 @@ public class GroupByWholeObjectTests(TemporaryDatabaseFixture database) : IClass
             ? string.Join(" ", rows.Cast<object>().Select(r => r.ToString()).Order())
             : result.ToString()!;
 
-    private Db Create(MongoQueryProvider provider, [CallerMemberName] string name = "")
+    private Db Create([CallerMemberName] string name = "")
     {
         name += Guid.NewGuid().ToString("N");
         string[] sizes = ["{ W: 1, height: null }", "{ W: 1 }", "{ height: 3, W: 1 }", "{ W: 7, height: null }", "{ W: 7, height: null }"];
@@ -208,7 +202,7 @@ public class GroupByWholeObjectTests(TemporaryDatabaseFixture database) : IClass
             BsonDocument.Parse("{ _id: 1, Name: 'n', Place: { W: 1, height: null } }"), BsonDocument.Parse("{ _id: 2, Name: 'm', Place: { W: 1 } }"),
             BsonDocument.Parse("{ _id: 3, Name: 'm', Place: { W: 4 } }")
         ]);
-        return new Db(database, name, provider);
+        return new Db(database, name);
     }
 
     public enum Kind { Big, Small }
@@ -291,7 +285,7 @@ public class GroupByWholeObjectTests(TemporaryDatabaseFixture database) : IClass
         public Box? Lid { get; set; }
     }
 
-    private sealed class Db(TemporaryDatabaseFixture fixture, string collection, MongoQueryProvider provider) : DbContext
+    private sealed class Db(TemporaryDatabaseFixture fixture, string collection) : DbContext
     {
         public DbSet<Order> Orders { get; set; } = null!;
         public DbSet<Customer> Customers { get; set; } = null!;
@@ -299,7 +293,7 @@ public class GroupByWholeObjectTests(TemporaryDatabaseFixture database) : IClass
         protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
             => optionsBuilder
                 .UseMongoDB(
-                    fixture.Client, fixture.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(provider))
+                    fixture.Client, fixture.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
 

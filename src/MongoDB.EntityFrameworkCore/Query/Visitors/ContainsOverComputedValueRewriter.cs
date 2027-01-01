@@ -45,12 +45,8 @@ internal static class ContainsOverComputedValueRewriter
 {
     /// <param name="query">The query.</param>
     /// <param name="model">The model.</param>
-    /// <param name="onlyIfNative">
-    /// Whether the rewritten query is only for the native translator. If that refuses it, the driver may still translate the original one.
-    /// </param>
-    public static Expression Rewrite(Expression query, IModel model, out bool onlyIfNative)
+    public static Expression Rewrite(Expression query, IModel model)
     {
-        onlyIfNative = false;
         if (query is not MethodCallExpression { Method.IsGenericMethod: true } contains
             || contains.Method.GetGenericMethodDefinition() != QueryableMethods.Contains
             || contains.Method.GetGenericArguments() is not [var type])
@@ -85,14 +81,12 @@ internal static class ContainsOverComputedValueRewriter
             && DivisionGuard.TryGuard(value, origin, out var guarded)
             && TryFilter(rows, Expression.Lambda(Expression.Equal(guarded, item), row), origin, model) is { } filtered)
         {
-            onlyIfNative = result is not null || reader.ReadsArgument || reader.ReadsMember || DivisionGuard.DividesByVariable(original);
             return Expression.Call(QueryableMethods.AnyWithoutPredicate.MakeGenericMethod(row.Type), filtered);
         }
 
         // Without a condition the translator still can't read the member back from the object.
-        onlyIfNative = result is not null || reader.ReadsArgument || reader.ReadsMember;
         return result is not null ? contains.Update(null, [result, item])
-            : onlyIfNative ? contains.Update(null, [Select(rows, Expression.Lambda(value, row)), item])
+            : reader.ReadsArgument || reader.ReadsMember ? contains.Update(null, [Select(rows, Expression.Lambda(value, row)), item])
             : query;
 
         static Expression Select(Expression source, LambdaExpression selector)
@@ -584,13 +578,6 @@ internal static class ContainsOverComputedValueRewriter
             return ReferenceEquals(guard.Visit(original), original) && !guard._canDiffer;
         }
 
-        public static bool DividesByVariable(Expression value)
-        {
-            var finder = new DivisionFinder();
-            finder.Visit(value);
-            return finder.Found;
-        }
-
         // A captured value isn't known.
         public static bool IsNeverZero(Expression divisor)
             => WithoutWidening(divisor) is ConstantExpression constant && ToNumber(constant) is not null and not 0 || IsPositive(divisor);
@@ -783,17 +770,6 @@ internal static class ContainsOverComputedValueRewriter
                     _parameters.Add(node);
 
                 return node;
-            }
-        }
-
-        private sealed class DivisionFinder : ExpressionVisitor
-        {
-            public bool Found { get; private set; }
-
-            protected override Expression VisitBinary(BinaryExpression node)
-            {
-                Found |= IsByVariable(node);
-                return base.VisitBinary(node);
             }
         }
     }

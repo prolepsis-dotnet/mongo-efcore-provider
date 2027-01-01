@@ -21,7 +21,6 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -166,10 +165,10 @@ public class NativeStreamingNestedShapeTests(TemporaryDatabaseFixture database)
         }
     }
 
-    private NestedContext Db(MongoQueryProvider mode, string suffix)
+    private NestedContext Db(string suffix)
         => new(
             new DbContextOptionsBuilder<NestedContext>()
-                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .Options,
@@ -178,7 +177,7 @@ public class NativeStreamingNestedShapeTests(TemporaryDatabaseFixture database)
     private string Seed()
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
-        using var seed = Db(MongoQueryProvider.Native, suffix);
+        using var seed = Db(suffix);
 
         seed.Products.AddRange(new Product { Id = 1, Title = "widget" }, new Product { Id = 2, Title = "gadget" });
         seed.People.AddRange(
@@ -247,15 +246,15 @@ public class NativeStreamingNestedShapeTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        using (var db = Db(MongoQueryProvider.NativeOnly, suffix))
+        using (var db = Db(suffix))
         {
             AssertStreams(db.Orders.AsNoTracking());
             AssertStreams(db.Orders);
         }
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             var untracked = db.Orders.AsNoTracking().OrderBy(o => o.Id).AsEnumerable().Select(Describe).ToList();
             var tracked = db.Orders.OrderBy(o => o.Id).AsEnumerable().Select(Describe).ToList();
             return untracked.Concat(tracked).Append($"entries={db.ChangeTracker.Entries().Count()}").ToList();
@@ -271,7 +270,7 @@ public class NativeStreamingNestedShapeTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        using var db = Db(MongoQueryProvider.NativeOnly, suffix);
+        using var db = Db(suffix);
         AssertStreams(db.Orders.AsNoTracking());
 
         // The navigation is not included, so it stays null, as it did.
@@ -287,15 +286,15 @@ public class NativeStreamingNestedShapeTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        using (var db = Db(MongoQueryProvider.NativeOnly, suffix))
+        using (var db = Db(suffix))
         {
             AssertStreams(db.Articles.AsNoTracking().Include(a => a.Author));
             AssertStreams(db.Articles.Include(a => a.Author));
         }
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             var untracked = db.Articles.AsNoTracking().Include(a => a.Author).OrderBy(a => a.Id).AsEnumerable()
                 .Select(a => $"{a.Title}={Describe(a.Author)}/{a.Stats?.Views.ToString() ?? "-"}[{string.Join("", a.Stats?.Notes ?? [])}]").ToList();
             var tracked = db.Articles.Include(a => a.Author).OrderBy(a => a.Id).AsEnumerable()
@@ -318,14 +317,14 @@ public class NativeStreamingNestedShapeTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        using (var db = Db(MongoQueryProvider.NativeOnly, suffix))
+        using (var db = Db(suffix))
         {
             AssertStreams(db.Categories.AsNoTracking().Include(c => c.Articles));
         }
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             return db.Categories.AsNoTracking().Include(c => c.Articles).OrderBy(c => c.Id).AsEnumerable()
                 .Select(c => $"{c.Name}:[{string.Join(",", c.Articles.OrderBy(a => a.Id).Select(a => a.Title))}]")
                 .ToList();
@@ -339,15 +338,15 @@ public class NativeStreamingNestedShapeTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        using (var db = Db(MongoQueryProvider.NativeOnly, suffix))
+        using (var db = Db(suffix))
         {
             AssertStreams(db.Categories.AsNoTracking().Include(c => c.Staff));
             AssertStreams(db.Categories.Include(c => c.Staff));
         }
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             var untracked = db.Categories.AsNoTracking().Include(c => c.Staff).OrderBy(c => c.Id).AsEnumerable()
                 .Select(c => $"{c.Name}:[{string.Join(",", c.Staff.OrderBy(p => p.Id).Select(Describe))}]").ToList();
             var tracked = db.Categories.Include(c => c.Staff).OrderBy(c => c.Id).AsEnumerable()

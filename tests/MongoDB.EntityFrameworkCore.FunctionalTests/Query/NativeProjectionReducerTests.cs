@@ -22,7 +22,6 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -31,8 +30,8 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// Projection-binding fallbacks that must not crash:
 ///
 /// Bare <c>First</c>/<c>FirstOrDefault</c>/<c>Single</c>/<c>SingleOrDefault</c>/<c>Any</c> over a materialized
-/// owned-collection leaf (e.g. <c>Select(b => b.Posts.First().Heading)</c>) fold client-side under
-/// <see cref="MongoQueryProvider.Native"/>, like the Count/LongCount arms in <see cref="NativeOwnedCollectionCountTests"/>;
+/// owned-collection leaf (e.g. <c>Select(b => b.Posts.First().Heading)</c>) fold client-side,
+/// like the Count/LongCount arms in <see cref="NativeOwnedCollectionCountTests"/>;
 /// they are not natively representable.
 ///
 /// A filtered <c>Count(pred)</c> under a pure arithmetic/cast spine (e.g.
@@ -42,7 +41,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 public class NativeProjectionReducerTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
     private static SingleEntityDbContext<T> CreateContext<T>(
-        TestCollection<T> collection, MongoQueryProvider mode, Action<ModelBuilder>? modelBuilderAction = null)
+        TestCollection<T> collection, Action<ModelBuilder>? modelBuilderAction = null)
         where T : class
         => SingleEntityDbContext.Create(
             collection,
@@ -50,7 +49,6 @@ public class NativeProjectionReducerTests(TemporaryDatabaseFixture database) : I
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private string UniqueCollectionName(string name)
@@ -108,7 +106,7 @@ public class NativeProjectionReducerTests(TemporaryDatabaseFixture database) : I
     public void Bare_collection_reducer_projection_leaf_no_longer_throws(string reducerName)
     {
         var collection = SeedForReducers(reducerName);
-        using var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
 
         var query = reducerName switch
         {
@@ -148,7 +146,7 @@ public class NativeProjectionReducerTests(TemporaryDatabaseFixture database) : I
     public void Bare_collection_Any_projection_leaf_no_longer_throws()
     {
         var collection = SeedForAny(nameof(Bare_collection_Any_projection_leaf_no_longer_throws));
-        using var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
 
         var result = db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Posts.Any()).ToList();
 
@@ -168,7 +166,7 @@ public class NativeProjectionReducerTests(TemporaryDatabaseFixture database) : I
 
         int[] expected = [0, 2, 4];
 
-        using (var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
+        using (var db = CreateContext(collection, BlogModel))
         {
             var results = db.Entities.AsNoTracking().OrderBy(b => b.Title)
                 .Select(b => b.Posts.Count(p => p.Rank > 0) * 2)
@@ -176,12 +174,5 @@ public class NativeProjectionReducerTests(TemporaryDatabaseFixture database) : I
             Assert.Equal(expected, results);
         }
 
-        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
-        {
-            var results = db.Entities.AsNoTracking().OrderBy(b => b.Title)
-                .Select(b => b.Posts.Count(p => p.Rank > 0) * 2)
-                .ToList();
-            Assert.Equal(expected, results);
-        }
     }
 }

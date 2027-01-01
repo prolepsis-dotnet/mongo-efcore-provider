@@ -21,7 +21,6 @@ using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -74,10 +73,10 @@ public class NativeClientFilteredReferenceIncludeTests(TemporaryDatabaseFixture 
         }
     }
 
-    private ArticleContext Db(MongoQueryProvider mode, string suffix, ILoggerFactory? loggerFactory = null)
+    private ArticleContext Db(string suffix, ILoggerFactory? loggerFactory = null)
     {
         var builder = new DbContextOptionsBuilder<ArticleContext>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
         if (loggerFactory != null)
@@ -127,9 +126,9 @@ public class NativeClientFilteredReferenceIncludeTests(TemporaryDatabaseFixture 
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             var query = tracked ? db.Articles.AsTracking() : db.Articles.AsNoTracking();
             return query.OrderBy(a => a.Id).Include(a => a.Category).Include(a => a.Author).ToList().Select(Describe).ToList();
         });
@@ -141,7 +140,7 @@ public class NativeClientFilteredReferenceIncludeTests(TemporaryDatabaseFixture 
     public async Task The_async_query_drops_them_too()
     {
         var suffix = Seed();
-        await using var db = Db(MongoQueryProvider.NativeOnly, suffix);
+        await using var db = Db(suffix);
 
         var results = await db.Articles.AsNoTracking().OrderBy(a => a.Id).Include(a => a.Category).Include(a => a.Author).ToListAsync();
 
@@ -152,7 +151,7 @@ public class NativeClientFilteredReferenceIncludeTests(TemporaryDatabaseFixture 
     public void A_tracked_query_tracks_nothing_of_a_dropped_document()
     {
         var suffix = Seed();
-        using var db = Db(MongoQueryProvider.NativeOnly, suffix);
+        using var db = Db(suffix);
 
         var results = db.Articles.AsTracking().OrderBy(a => a.Id).Include(a => a.Category).Include(a => a.Author).ToList();
 
@@ -169,7 +168,7 @@ public class NativeClientFilteredReferenceIncludeTests(TemporaryDatabaseFixture 
     {
         var suffix = Seed();
         var (loggerFactory, spy) = SpyLoggerProvider.Create();
-        using var db = Db(MongoQueryProvider.NativeOnly, suffix, loggerFactory);
+        using var db = Db(suffix, loggerFactory);
 
         var results = db.Articles.AsNoTracking().OrderBy(a => a.Id).Include(a => a.Category).Include(a => a.Author).ToList();
 
@@ -186,9 +185,9 @@ public class NativeClientFilteredReferenceIncludeTests(TemporaryDatabaseFixture 
         var suffix = Seed();
 
         // Skip(1).Take(2) pages over all seven documents (2 and 3), and document 3 then has no category.
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             return db.Articles.AsNoTracking().Include(a => a.Category).Include(a => a.Author).OrderBy(a => a.Id).Skip(1).Take(2)
                 .ToList().Select(Describe).ToList();
         });
@@ -202,9 +201,9 @@ public class NativeClientFilteredReferenceIncludeTests(TemporaryDatabaseFixture 
         var suffix = Seed();
         var (loggerFactory, spy) = SpyLoggerProvider.Create();
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix, mode == MongoQueryProvider.NativeOnly ? loggerFactory : null);
+            using var db = Db(suffix, loggerFactory);
             return db.Articles.AsNoTracking().Include(a => a.Category).OrderBy(a => a.Category.Name).ThenBy(a => a.Id)
                 .ToList().Select(a => $"{a.Id}:{a.Category.Name}").ToList();
         });
@@ -217,7 +216,7 @@ public class NativeClientFilteredReferenceIncludeTests(TemporaryDatabaseFixture 
     public void A_first_that_would_be_a_dropped_document_finds_none()
     {
         var suffix = Seed();
-        using var db = Db(MongoQueryProvider.NativeOnly, suffix);
+        using var db = Db(suffix);
 
         Assert.Null(db.Articles.AsNoTracking().Include(a => a.Category).Include(a => a.Author).FirstOrDefault(a => a.Id == 3));
         Assert.Throws<InvalidOperationException>(
@@ -258,41 +257,38 @@ public class NativeClientFilteredReferenceIncludeTests(TemporaryDatabaseFixture 
 
         foreach (var tracked in new[] { false, true })
         {
-            foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
+            using var db = Db(suffix);
+            var articles = (tracked ? db.Articles.AsTracking() : db.Articles.AsNoTracking()).Include(a => a.Category).Include(a => a.Author);
+
+            var article = name switch
             {
-                using var db = Db(mode, suffix);
-                var articles = (tracked ? db.Articles.AsTracking() : db.Articles.AsNoTracking()).Include(a => a.Category).Include(a => a.Author);
+                "First" => articles.OrderByDescending(a => a.Id).First(),
+                "FirstOrDefault" => articles.OrderByDescending(a => a.Id).FirstOrDefault(),
+                "First with a predicate" => articles.OrderBy(a => a.Id).First(a => a.Id > 2),
+                "First of the page after a skip" => articles.OrderBy(a => a.Id).Skip(2).First(),
+                "FirstOrDefault of a page of dropped documents" => articles.OrderBy(a => a.Id).Skip(2).Take(3).FirstOrDefault(),
+                "Last" => articles.Where(a => a.Id < 6).OrderBy(a => a.Id).Last(),
+                "Last without a sort" => articles.Where(a => a.Id < 6).Last(),
+                "LastOrDefault of a page" => articles.OrderBy(a => a.Id).Take(4).LastOrDefault(),
+                "Single" => articles.Single(a => twoDroppedAndOneNot.Contains(a.Id)),
+                "SingleOrDefault" => articles.SingleOrDefault(a => twoDroppedAndOneNot.Contains(a.Id)),
+                "SingleOrDefault that matches dropped documents only" => articles.SingleOrDefault(a => a.Id > 2 && a.Id < 6),
+                "First after a filter on the reference" => articles.Where(a => a.Category.Name == "c1").OrderByDescending(a => a.AuthorId)
+                    .ThenBy(a => a.Id).First(),
+                // Articles 4, 6 and 1, in this order; the author of article 4 is missing.
+                "FirstOrDefault of a page after a filter on the reference" => articles.Where(a => a.Category.Name == "c1")
+                    .OrderByDescending(a => a.AuthorId).ThenBy(a => a.Id).Take(2).FirstOrDefault(),
+                "FirstOrDefault of a dropped document after a filter on the reference" => articles.Where(a => a.Category.Name == "c1")
+                    .OrderByDescending(a => a.AuthorId).ThenBy(a => a.Id).Take(1).FirstOrDefault(),
+                _ => throw new ArgumentOutOfRangeException(nameof(name))
+            };
 
-                var article = name switch
-                {
-                    "First" => articles.OrderByDescending(a => a.Id).First(),
-                    "FirstOrDefault" => articles.OrderByDescending(a => a.Id).FirstOrDefault(),
-                    "First with a predicate" => articles.OrderBy(a => a.Id).First(a => a.Id > 2),
-                    "First of the page after a skip" => articles.OrderBy(a => a.Id).Skip(2).First(),
-                    "FirstOrDefault of a page of dropped documents" => articles.OrderBy(a => a.Id).Skip(2).Take(3).FirstOrDefault(),
-                    "Last" => articles.Where(a => a.Id < 6).OrderBy(a => a.Id).Last(),
-                    "Last without a sort" => articles.Where(a => a.Id < 6).Last(),
-                    "LastOrDefault of a page" => articles.OrderBy(a => a.Id).Take(4).LastOrDefault(),
-                    "Single" => articles.Single(a => twoDroppedAndOneNot.Contains(a.Id)),
-                    "SingleOrDefault" => articles.SingleOrDefault(a => twoDroppedAndOneNot.Contains(a.Id)),
-                    "SingleOrDefault that matches dropped documents only" => articles.SingleOrDefault(a => a.Id > 2 && a.Id < 6),
-                    "First after a filter on the reference" => articles.Where(a => a.Category.Name == "c1").OrderByDescending(a => a.AuthorId)
-                        .ThenBy(a => a.Id).First(),
-                    // Articles 4, 6 and 1, in this order; the author of article 4 is missing.
-                    "FirstOrDefault of a page after a filter on the reference" => articles.Where(a => a.Category.Name == "c1")
-                        .OrderByDescending(a => a.AuthorId).ThenBy(a => a.Id).Take(2).FirstOrDefault(),
-                    "FirstOrDefault of a dropped document after a filter on the reference" => articles.Where(a => a.Category.Name == "c1")
-                        .OrderByDescending(a => a.AuthorId).ThenBy(a => a.Id).Take(1).FirstOrDefault(),
-                    _ => throw new ArgumentOutOfRangeException(nameof(name))
-                };
-
-                Assert.Equal(expected, article?.Id);
-                Assert.Equal(tracked && article != null ? 3 : 0, db.ChangeTracker.Entries().Count());
-                if (article != null)
-                {
-                    Assert.NotNull(article.Category);
-                    Assert.NotNull(article.Author);
-                }
+            Assert.Equal(expected, article?.Id);
+            Assert.Equal(tracked && article != null ? 3 : 0, db.ChangeTracker.Entries().Count());
+            if (article != null)
+            {
+                Assert.NotNull(article.Category);
+                Assert.NotNull(article.Author);
             }
         }
     }
@@ -310,29 +306,26 @@ public class NativeClientFilteredReferenceIncludeTests(TemporaryDatabaseFixture 
     public void A_reducer_looks_past_dropped_documents_of_a_page_on_both_sides_of_a_join(string name, int? expected)
     {
         var suffix = Seed();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
+        using var db = Db(suffix);
+        var joined = db.Articles.AsNoTracking().OrderBy(a => a.Id).Take(6)
+            .Join(db.Set<Category>(), a => a.CategoryId, c => c.Id, (a, c) => a);
+
+        var article = name switch
         {
-            using var db = Db(mode, suffix);
-            var joined = db.Articles.AsNoTracking().OrderBy(a => a.Id).Take(6)
-                .Join(db.Set<Category>(), a => a.CategoryId, c => c.Id, (a, c) => a);
+            "First" => joined.OrderByDescending(a => a.Id).Skip(1).Take(2).Include(a => a.Author).First(),
+            "FirstOrDefault of a page of one dropped document"
+                => joined.OrderByDescending(a => a.Id).Skip(1).Take(1).Include(a => a.Author).FirstOrDefault(),
+            "Last" => joined.OrderBy(a => a.Id).Skip(1).Take(2).Include(a => a.Author).Last(),
+            "LastOrDefault of a page of one dropped document"
+                => joined.OrderBy(a => a.Id).Skip(2).Take(1).Include(a => a.Author).LastOrDefault(),
+            "Single" => joined.OrderBy(a => a.Id).Skip(1).Take(2).Include(a => a.Author).Single(),
+            _ => throw new ArgumentOutOfRangeException(nameof(name))
+        };
 
-            var article = name switch
-            {
-                "First" => joined.OrderByDescending(a => a.Id).Skip(1).Take(2).Include(a => a.Author).First(),
-                "FirstOrDefault of a page of one dropped document"
-                    => joined.OrderByDescending(a => a.Id).Skip(1).Take(1).Include(a => a.Author).FirstOrDefault(),
-                "Last" => joined.OrderBy(a => a.Id).Skip(1).Take(2).Include(a => a.Author).Last(),
-                "LastOrDefault of a page of one dropped document"
-                    => joined.OrderBy(a => a.Id).Skip(2).Take(1).Include(a => a.Author).LastOrDefault(),
-                "Single" => joined.OrderBy(a => a.Id).Skip(1).Take(2).Include(a => a.Author).Single(),
-                _ => throw new ArgumentOutOfRangeException(nameof(name))
-            };
-
-            Assert.Equal(expected, article?.Id);
-            if (article != null)
-            {
-                Assert.NotNull(article.Author);
-            }
+        Assert.Equal(expected, article?.Id);
+        if (article != null)
+        {
+            Assert.NotNull(article.Author);
         }
     }
 
@@ -340,7 +333,7 @@ public class NativeClientFilteredReferenceIncludeTests(TemporaryDatabaseFixture 
     public void Single_still_finds_a_second_document()
     {
         var suffix = Seed();
-        using var db = Db(MongoQueryProvider.NativeOnly, suffix);
+        using var db = Db(suffix);
 
         Assert.Throws<InvalidOperationException>(
             () => db.Articles.Include(a => a.Category).Include(a => a.Author).OrderByDescending(a => a.Id).Single(a => a.Id > 1));
@@ -351,9 +344,9 @@ public class NativeClientFilteredReferenceIncludeTests(TemporaryDatabaseFixture 
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             return db.Articles.AsNoTracking().OrderBy(a => a.Id).Include(a => a.Category).ToList()
                 .Select(a => $"{a.Id}:{a.Category.Name}").ToList();
         });

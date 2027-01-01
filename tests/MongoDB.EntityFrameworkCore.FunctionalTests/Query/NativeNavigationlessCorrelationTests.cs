@@ -23,7 +23,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -114,7 +113,7 @@ public class NativeNavigationlessCorrelationTests(TemporaryDatabaseFixture datab
             TemporaryDatabaseFixtureBase.CreateCollectionName("nncAnimals") + suffix
         };
 
-        using var seeding = CreateAnimals(names, MongoQueryProvider.NativeOnly);
+        using var seeding = CreateAnimals(names);
         seeding.AddRange(
             new Owner { Id = "A1" }, new Owner { Id = "B1" },
             new Dog { Id = 1, Name = "Rex", OwnerId = "A1" },
@@ -125,10 +124,10 @@ public class NativeNavigationlessCorrelationTests(TemporaryDatabaseFixture datab
         return names;
     }
 
-    private AnimalCtx CreateAnimals(string[] names, MongoQueryProvider mode)
+    private AnimalCtx CreateAnimals(string[] names)
     {
         var options = new DbContextOptionsBuilder<AnimalCtx>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, UniqueModelCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options;
@@ -138,12 +137,9 @@ public class NativeNavigationlessCorrelationTests(TemporaryDatabaseFixture datab
     private void AssertRows(bool withNavigation, Func<Ctx, List<string>> query, List<string> expected)
     {
         var names = Seed();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = Create(names, mode, withNavigation);
-            var rows = query(db);
-            Assert.True(expected.SequenceEqual(rows), $"{mode} returned [{string.Join(", ", rows)}], expected [{string.Join(", ", expected)}]");
-        }
+        using var db = Create(names, withNavigation);
+        var rows = query(db);
+        Assert.True(expected.SequenceEqual(rows), $"returned [{string.Join(", ", rows)}], expected [{string.Join(", ", expected)}]");
     }
 
     private static List<string> Rows<T>(IEnumerable<T> rows, Func<T, string> format) => rows.Select(format).OrderBy(s => s).ToList();
@@ -226,7 +222,7 @@ public class NativeNavigationlessCorrelationTests(TemporaryDatabaseFixture datab
         // Owner A1 has dogs Rex and Zed and the cat Tom (all with OwnerId A1). A lookup that isn't narrowed by discriminator would count
         // the cat too (3).
         var names = SeedAnimals();
-        using var db = CreateAnimals(names, MongoQueryProvider.NativeOnly);
+        using var db = CreateAnimals(names);
         Assert.Equal(
             ["A1:2", "B1:1"],
             Rows(db.Set<Owner>().Select(o => new { o.Id, N = o.Dogs.Count }).AsEnumerable(), z => z.Id + ":" + z.N));
@@ -236,21 +232,19 @@ public class NativeNavigationlessCorrelationTests(TemporaryDatabaseFixture datab
         => Rows(db.Set<Cust>().GroupJoin(db.Set<Ord>().Where(o => o.Total > cutoff), c => c.Id, o => o.CustId, (c, g) => new { c.Id, N = g.Count() }).AsEnumerable(),
             z => z.Id + ":" + z.N);
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void GroupJoin_over_a_filtered_inner_is_read_per_execution(MongoQueryProvider mode)
+    [Fact]
+    public void GroupJoin_over_a_filtered_inner_is_read_per_execution()
     {
         var names = Seed();
-        using var db = Create(names, mode, false);
+        using var db = Create(names, false);
         NativeModeAssert.TwiceWithDifferentValues(
             v => CountAbove(db, (int)v!), 15, ["A1:2", "A2:1", "B1:1", "C0:0"], 650, ["A1:0", "A2:1", "B1:0", "C0:0"]);
     }
 
-    private Ctx Create(string[] names, MongoQueryProvider mode, bool withNavigation)
+    private Ctx Create(string[] names, bool withNavigation)
     {
         var options = new DbContextOptionsBuilder<Ctx>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, UniqueModelCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options;

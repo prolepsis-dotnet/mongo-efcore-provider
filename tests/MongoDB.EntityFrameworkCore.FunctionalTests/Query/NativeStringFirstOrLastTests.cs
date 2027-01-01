@@ -22,7 +22,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -124,24 +123,18 @@ public class NativeStringFirstOrLastTests(TemporaryDatabaseFixture database) : I
     {
         var expected = expectedLabels.OrderBy(x => x, StringComparer.Ordinal).ToList();
 
-        using var nativeOnly = CreateNullableContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateNullableContext(collection);
         var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().Where(predicate).Select(x => x.Label).ToList()
             .OrderBy(x => x, StringComparer.Ordinal).ToList();
         Assert.Equal(expected, nativeOnlyResult);
-
-        using var native = CreateNullableContext(collection, MongoQueryProvider.Native);
-        var nativeResult = native.Entities.AsNoTracking().Where(predicate).Select(x => x.Label).ToList()
-            .OrderBy(x => x, StringComparer.Ordinal).ToList();
-        Assert.Equal(expected, nativeResult);
     }
 
-    private static SingleEntityDbContext<NullableRow> CreateNullableContext(TestCollection<NullableRow> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<NullableRow> CreateNullableContext(TestCollection<NullableRow> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     public class OptionalRow
@@ -179,15 +172,15 @@ public class NativeStringFirstOrLastTests(TemporaryDatabaseFixture database) : I
 
     [Fact]
     public void A_filter_on_a_cast_to_a_nullable_char_is_refused()
-        => NativeModeAssert.Refused(mode => RunOptional(mode, rows => rows.Where(x => (char?)x.S!.FirstOrDefault() == 'a').Select(x => x.Id)));
+        => NativeModeAssert.Refused(() => RunOptional(rows => rows.Where(x => (char?)x.S!.FirstOrDefault() == 'a').Select(x => x.Id)));
 
     private static string Show(char? value)
         => value switch { null => "null", '\0' => "0", _ => value.ToString()! };
 
     private void AssertOptional(Func<IQueryable<OptionalRow>, IEnumerable<string>> query, params string[] expected)
-        => NativeModeAssert.NativeAndExpected(mode => RunOptional(mode, query), expected.ToList());
+        => NativeModeAssert.NativeAndExpected(() => RunOptional(query), expected.ToList());
 
-    private List<string> RunOptional(MongoQueryProvider mode, Func<IQueryable<OptionalRow>, IEnumerable<string>> query)
+    private List<string> RunOptional(Func<IQueryable<OptionalRow>, IEnumerable<string>> query)
     {
         var name = UniqueCollectionName("Optional");
         database.MongoDatabase.GetCollection<BsonDocument>(name).InsertMany(
@@ -203,7 +196,6 @@ public class NativeStringFirstOrLastTests(TemporaryDatabaseFixture database) : I
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
         return query(db.Entities.OrderBy(x => x.Id)).ToList();
     }
@@ -211,20 +203,15 @@ public class NativeStringFirstOrLastTests(TemporaryDatabaseFixture database) : I
     // `predicate` must be an Expression; a Func would silently filter client-side and bypass translation.
     private static void AssertWhereMatchesOracle(TestCollection<Row> collection, Expression<Func<Row, bool>> predicate)
     {
-        using var oracleDb = CreateContext(collection, MongoQueryProvider.Native);
+        using var oracleDb = CreateContext(collection);
         var oracle = oracleDb.Entities.AsNoTracking().ToList().Where(predicate.Compile()).Select(x => x.Label)
             .OrderBy(x => x, StringComparer.Ordinal).ToList();
 
         // OrderBy(comparer) runs after ToList(); a custom IComparer has no MQL translation.
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().Where(predicate).Select(x => x.Label).ToList()
             .OrderBy(x => x, StringComparer.Ordinal).ToList();
         Assert.Equal(oracle, nativeOnlyResult);
-
-        using var native = CreateContext(collection, MongoQueryProvider.Native);
-        var nativeResult = native.Entities.AsNoTracking().Where(predicate).Select(x => x.Label).ToList()
-            .OrderBy(x => x, StringComparer.Ordinal).ToList();
-        Assert.Equal(oracle, nativeResult);
     }
 
     private TestCollection<Row> Seed(string name, params (string Label, string S)[] rows)
@@ -237,12 +224,11 @@ public class NativeStringFirstOrLastTests(TemporaryDatabaseFixture database) : I
     private string UniqueCollectionName(string name)
         => TemporaryDatabaseFixtureBase.CreateCollectionName(name) + Guid.NewGuid().ToString("N")[..8];
 
-    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 }

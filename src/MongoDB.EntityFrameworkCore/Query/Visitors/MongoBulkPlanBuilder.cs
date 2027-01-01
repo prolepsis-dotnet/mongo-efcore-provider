@@ -51,10 +51,9 @@ internal static class MongoBulkPlanBuilder
 {
     /// <summary>Builds the plan for a bulk delete or update: filter, update and target-id queries are translated at execution time; only the definitions cross to the executor.</summary>
     internal static MongoBulkPlan Create(
-        IReadOnlyEntityType entityType, BsonSerializerFactory bsonSerializerFactory, MongoNonQueryExpression nonQuery,
-        MongoQueryProvider mode)
+        IReadOnlyEntityType entityType, BsonSerializerFactory bsonSerializerFactory, MongoNonQueryExpression nonQuery)
         => (MongoBulkPlan)InvokeUnwrapped(
-            CreateBulkPlanMethodInfo.MakeGenericMethod(entityType.ClrType), [entityType, bsonSerializerFactory, nonQuery, mode])!;
+            CreateBulkPlanMethodInfo.MakeGenericMethod(entityType.ClrType), [entityType, bsonSerializerFactory, nonQuery])!;
 
     // MethodInfo.Invoke wraps whatever the target throws in TargetInvocationException, whose message ("Exception has been thrown by the
     // target of an invocation") hides the real failure (e.g. the driver's "Expression not supported: ..."). Rethrow the original.
@@ -76,74 +75,43 @@ internal static class MongoBulkPlanBuilder
     private static MongoBulkPlan CreateBulkPlan<TSource>(
         IReadOnlyEntityType entityType,
         BsonSerializerFactory bsonSerializerFactory,
-        MongoNonQueryExpression nonQuery,
-        MongoQueryProvider mode)
+        MongoNonQueryExpression nonQuery)
     {
         var isUpdate = nonQuery.Kind == MongoNonQueryExpression.OperationKind.Update;
         var isTwoPhase = nonQuery.Strategy == MongoNonQueryExpression.BulkStrategy.TwoPhase;
 
-        // Native and NativeOnly render the operation with the provider's own translator, and refuse what it declines: the driver-LINQ
-        // bridge answers differently, which in a bulk operation loses data. Only explicit DriverLinq uses the bridge.
-        NativeBulkTranslation? native = null;
-        if (mode != MongoQueryProvider.DriverLinq)
-        {
-            native = NativeBulkTranslation.TryCreate(nonQuery, mode, out var declined);
-            if (native is null)
-            {
-                throw NonQueryTranslationFailed(
-                    ExpressionShapePrinter.PrintQuery(nonQuery.SourceQuery.CapturedExpression),
-                    $"{declined!.TrimEnd('.')}. ExecuteUpdate and ExecuteDelete don't fall back to the driver's LINQ provider; "
-                    + "load the entities and use SaveChanges.");
-            }
-        }
+        // What the translator declines is refused: a bulk operation must never touch other documents than the same query returns.
+        var native = NativeBulkTranslation.TryCreate(nonQuery, out var declined)
+                     ?? throw NonQueryTranslationFailed(
+                         ExpressionShapePrinter.PrintQuery(nonQuery.SourceQuery.CapturedExpression),
+                         declined!.Contains("use SaveChanges", StringComparison.Ordinal)
+                             ? declined
+                             : $"{declined.TrimEnd('.')}; load the entities and use SaveChanges instead.");
 
         return new MongoBulkPlan
         {
             Kind = isUpdate ? MongoBulkOperationKind.Update : MongoBulkOperationKind.Delete,
             Strategy = isTwoPhase ? MongoBulkStrategy.TwoPhase : MongoBulkStrategy.SingleCommand,
             CollectionName = nonQuery.SourceQuery.CollectionExpression.CollectionName,
-            IsNative = native is not null,
             BuildFilter = isTwoPhase
                 ? null
-                : native is not null
-                    ? qc => TranslateBulkOrThrow(nonQuery, qc, () =>
-                    {
-                        // The refusal list stays when the translator renders the filter: it is a conservative net over shapes whose
-                        // null-element reading is not pinned for bulk (a refused shape is refused in every mode but explicit DriverLinq).
-                        ThrowIfBulkRefused(qc, entityType, nonQuery, mode);
-                        return native.BuildFilter(NativeBuildContext(qc, bsonSerializerFactory));
-                    })
-                    : qc => TranslateBulkOrThrow(nonQuery, qc, () =>
-                    {
-                        ThrowIfBulkRefused(qc, entityType, nonQuery, mode);
-                        return BuildFilter<TSource>(qc, entityType, bsonSerializerFactory, nonQuery);
-                    }),
+                : qc => TranslateBulkOrThrow(nonQuery, qc, () =>
+                {
+                    // A conservative net over shapes whose null-element reading is not pinned for bulk.
+                    ThrowIfBulkRefused(qc, entityType, nonQuery);
+                    return native.BuildFilter(NativeBuildContext(qc, bsonSerializerFactory));
+                }),
             // BuildUpdate needs no check of its own: the executor always calls BuildFilter (single command) or
             // BuildTargetIdQuery (two-phase) first, and that check covers the setter values too.
             BuildUpdate = isUpdate
-                ? native is not null
-                    ? qc => TranslateBulkOrThrow(nonQuery, qc, () => BuildNativeUpdate(qc, bsonSerializerFactory, nonQuery, native))
-                    : qc => TranslateBulkOrThrow(nonQuery, qc, () => BuildUpdate<TSource>(qc, entityType, bsonSerializerFactory, nonQuery))
+                ? qc => TranslateBulkOrThrow(nonQuery, qc, () => BuildNativeUpdate(qc, bsonSerializerFactory, nonQuery, native))
                 : null,
             BuildTargetIdQuery = isTwoPhase
-                ? native is not null
-                    ? qc => TranslateBulkOrThrow(nonQuery, qc, () =>
-                    {
-                        ThrowIfBulkRefused(qc, entityType, nonQuery, mode);
-                        return new MongoBulkTargetQuery { Pipeline = native.BuildTargetPipeline(NativeBuildContext(qc, bsonSerializerFactory)) };
-                    })
-                    : qc =>
-                    {
-                        TranslateBulkOrThrow(nonQuery, qc, () =>
-                        {
-                            ThrowIfBulkRefused(qc, entityType, nonQuery, mode);
-                            return true;
-                        });
-                        return new MongoBulkTargetQuery { Linq = BuildIdDocumentQuery<TSource>(qc, entityType, bsonSerializerFactory, nonQuery) };
-                    }
-                : null,
-            TranslationFailed = isTwoPhase && native is null
-                ? (exception, qc) => TranslationFailedFrom(nonQuery, exception, qc)
+                ? qc => TranslateBulkOrThrow(nonQuery, qc, () =>
+                {
+                    ThrowIfBulkRefused(qc, entityType, nonQuery);
+                    return new MongoBulkTargetQuery { Pipeline = native.BuildTargetPipeline(NativeBuildContext(qc, bsonSerializerFactory)) };
+                })
                 : null,
         };
     }
@@ -165,20 +133,14 @@ internal static class MongoBulkPlanBuilder
 
     /// <summary>
     /// Refuses, before any document is written, the shapes a bulk operation would get wrong: text the server forms differently from .NET
-    /// (<see cref="BulkTextFormRefusal"/>), and a read of a complex collection's element that the driver evaluates differently from a
-    /// query (the strict allow-list of <c>ComplexElementNullGuardRefusal</c>; a no-op on EF9, which has no complex collections). Runs
+    /// (<see cref="BulkTextFormRefusal"/>), and a read of a complex collection's element whose reading is not pinned for a null
+    /// element (the strict allow-list of <c>ComplexElementNullGuardRefusal</c>; a no-op on EF9, which has no complex collections). Runs
     /// in <c>BuildFilter</c> and <c>BuildTargetIdQuery</c>, one of which <c>MongoBulkOperationExecutor</c> calls before anything else
-    /// for every plan (and before <c>BuildUpdate</c>), with this execution's parameter values. A no-op under explicit
-    /// <see cref="MongoQueryProvider.DriverLinq"/>.
+    /// for every plan (and before <c>BuildUpdate</c>), with this execution's parameter values.
     /// </summary>
     private static void ThrowIfBulkRefused(
-        QueryContext queryContext, IReadOnlyEntityType entityType, MongoNonQueryExpression nonQuery, MongoQueryProvider mode)
+        QueryContext queryContext, IReadOnlyEntityType entityType, MongoNonQueryExpression nonQuery)
     {
-        if (mode == MongoQueryProvider.DriverLinq)
-        {
-            return;
-        }
-
         // The source chain without the ExecuteUpdate/ExecuteDelete marker (whose property-selector lambdas are targets,
         // checked by BuildSetter, not reads), and each setter value.
         Expression?[] expressions =
@@ -207,7 +169,7 @@ internal static class MongoBulkPlanBuilder
 
 #if !EF8 && !EF9
         ComplexElementNullGuardRefusal.ThrowIfBulkMisreadsNullElements(
-            expressions, (IModel)entityType.Model, mode, name => queryContext.Parameters[name]);
+            expressions, (IModel)entityType.Model, name => queryContext.Parameters[name]);
 #endif
     }
 
@@ -269,135 +231,6 @@ internal static class MongoBulkPlanBuilder
                 ExpressionShapePrinter.PrintQuery(nonQuery.SourceQuery.CapturedExpression),
                 "the entity must have a primary key to use paging (Skip/Take) in a bulk delete or update.");
         }
-    }
-
-    // Builds a driver query yielding the raw stored BsonDocuments for the bulk source, via the read path's TranslateQuery (so the driver-LINQ
-    // bridge stays alive even once no read query falls back). Phase 1 needs only each match's _id, so a { $project: { _id: 1 } } stage is appended LAST (after any
-    // Distinct/Skip/Take, so it cannot change which documents are selected): fewer bytes on the wire and less client-side BSON parsing. It is not
-    // generally a covered index scan; that needs _id in the index key or a collection clustered on _id.
-    private static IQueryable<BsonDocument> BuildIdDocumentQuery<TSource>(
-        QueryContext queryContext,
-        IReadOnlyEntityType entityType,
-        BsonSerializerFactory bsonSerializerFactory,
-        MongoNonQueryExpression nonQuery)
-    {
-        var (_, executableQuery) = MongoShapedQueryCompilingExpressionVisitor.TranslateQuery<TSource>(
-            queryContext, entityType, bsonSerializerFactory, nonQuery.SourceQuery, ResultCardinality.Enumerable,
-            nativeFactory: null, streaming: false,
-            (translator, expression) =>
-                // guardUnstrippableForceUnwindJoin: false — the guard protects a pre-built read-path shaper; the
-                // bulk path builds none, so it would only be a false-positive throw.
-                translator.Translate(
-                    MongoNonQueryExpression.UnwrapBulkOperator(expression)!, ResultCardinality.Enumerable,
-                    guardUnstrippableForceUnwindJoin: false));
-
-        // A fresh stage per call: the driver renders the very instance it is handed into the command and its logged stages, so a shared
-        // static would be aliased into every execution's output.
-        // The driver-LINQ translation (nativeFactory: null) always carries its provider.
-        return executableQuery.Provider!.CreateQuery<BsonDocument>(executableQuery.Query).AppendStage(
-            new BsonDocumentPipelineStageDefinition<BsonDocument, BsonDocument>(
-                new BsonDocument("$project", new BsonDocument("_id", 1))));
-    }
-
-    /// <summary>
-    /// Builds the server-side filter scoping a bulk operation from the predicates of every <c>Where</c> in the captured chain, lowered through
-    /// the EF-to-driver-LINQ visitor and rendered with the EF entity serializer. An empty chain matches every document.
-    /// </summary>
-    private static BsonDocument BuildFilter<TSource>(
-        QueryContext queryContext,
-        IReadOnlyEntityType entityType,
-        BsonSerializerFactory bsonSerializerFactory,
-        MongoNonQueryExpression nonQuery)
-    {
-        var sharedParameter = Expression.Parameter(typeof(TSource), "e");
-        var translator = new MongoEFToLinqTranslatingExpressionVisitor(
-            queryContext, Expression.Constant(null, typeof(IQueryable<TSource>)), bsonSerializerFactory);
-
-        Expression? combinedBody = null;
-        var expression = MongoNonQueryExpression.UnwrapBulkOperator(nonQuery.SourceQuery.CapturedExpression);
-        // Only the single-command strategy reaches here, and ClassifyBulkSource has kept Skip/Take (two-phase) and every operator it does
-        // not know out of it. Step over the affected-set-neutral operators (ordering, Distinct) and keep collecting predicates from
-        // further in: stopping at one would silently drop every inner Where and delete more than was asked.
-        while (expression is MethodCallExpression { Method: { DeclaringType: var declaringType } method } call
-               && declaringType == typeof(Queryable))
-        {
-            if (MongoNonQueryExpression.IsWhere(method))
-            {
-                var predicate = call.Arguments[1].UnwrapLambdaFromQuote();
-                var translatedBody = translator.VisitPredicateBody(predicate.Body);
-                translatedBody = ReplacingExpressionVisitor.Replace(predicate.Parameters[0], sharedParameter, translatedBody);
-
-                combinedBody = combinedBody == null ? translatedBody : Expression.AndAlso(combinedBody, translatedBody);
-            }
-            else if (!MongoNonQueryExpression.IsAffectedSetNeutral(method))
-            {
-                // Fail loud: an operator the classifier admitted that this builder cannot honour would affect the wrong documents.
-                throw new InvalidOperationException(
-                    $"Bulk filter construction encountered an unsupported '{method.Name}' operator in the source "
-                    + "chain. Only 'Where' can scope a single-command bulk filter and only ordering and 'Distinct' may be skipped; this "
-                    + "indicates the bulk-source classifier admitted an operator the filter builder does not handle.");
-            }
-
-            expression = call.Arguments[0];
-        }
-
-        if (combinedBody == null)
-        {
-            return new BsonDocument();
-        }
-
-        var predicateLambda = Expression.Lambda<Func<TSource, bool>>(combinedBody, sharedParameter);
-        var efSerializer = (IBsonSerializer<TSource>)bsonSerializerFactory.GetEntitySerializer(entityType);
-        var rendered = new ExpressionFilterDefinition<TSource>(predicateLambda)
-            .Render(new RenderArgs<TSource>(efSerializer, BsonSerializer.SerializerRegistry));
-
-        return rendered;
-    }
-
-    /// <summary>
-    /// Builds the update for a bulk update: a plain <c>$set</c> document of serialized literals, or, when any setter references the updated
-    /// entity, an aggregation pipeline with a single <c>$set</c> stage (rendered expressions and <c>$literal</c>-wrapped constants can mix).
-    /// </summary>
-    private static MongoBulkUpdate BuildUpdate<TSource>(
-        QueryContext queryContext,
-        IReadOnlyEntityType entityType,
-        BsonSerializerFactory bsonSerializerFactory,
-        MongoNonQueryExpression nonQuery)
-    {
-        var setters = nonQuery.Setters;
-
-        if (!setters.Any(s => s.IsSelfReferencing))
-        {
-            var setDoc = new BsonDocument();
-            foreach (var setter in setters)
-            {
-                setDoc[setter.StoredPath] = SerializeConstant(queryContext, setter);
-            }
-
-            return MongoBulkUpdate.FromDocument(new BsonDocument("$set", setDoc));
-        }
-
-        var efSerializer = (IBsonSerializer<TSource>)bsonSerializerFactory.GetEntitySerializer(entityType);
-        var entityParameter = Expression.Parameter(typeof(TSource), "e");
-        var setStageDoc = new BsonDocument();
-
-        foreach (var setter in setters)
-        {
-            if (setter.IsSelfReferencing)
-            {
-                setStageDoc[setter.StoredPath] = RenderSelfReferencingValue<TSource>(
-                    queryContext, bsonSerializerFactory, entityParameter, efSerializer, setter);
-            }
-            else
-            {
-                // Inside an aggregation stage a '$'-prefixed string is a field path/variable and a document can be
-                // an operator expression, so constant values must be wrapped in $literal to be stored as data.
-                setStageDoc[setter.StoredPath] =
-                    new BsonDocument("$literal", SerializeConstant(queryContext, setter));
-            }
-        }
-
-        return MongoBulkUpdate.FromPipeline([new BsonDocument("$set", setStageDoc)]);
     }
 
     private static MongoNativeBuildContext NativeBuildContext(QueryContext queryContext, BsonSerializerFactory bsonSerializerFactory)
@@ -480,45 +313,6 @@ internal static class MongoBulkPlanBuilder
     }
 
     /// <summary>
-    /// Renders a self-referencing setter value (e.g. <c>o =&gt; o.Quantity + 1</c>) to an aggregation-expression
-    /// <see cref="BsonValue"/>: lowered through the EF→driver-LINQ visitor, rebound to one shared parameter, and
-    /// rendered with the EF entity serializer so element names honor the EF model.
-    /// </summary>
-    private static BsonValue RenderSelfReferencingValue<TSource>(
-        QueryContext queryContext,
-        BsonSerializerFactory bsonSerializerFactory,
-        ParameterExpression entityParameter,
-        IBsonSerializer<TSource> efSerializer,
-        MongoNonQueryExpression.Setter setter)
-    {
-        var translator = new MongoEFToLinqTranslatingExpressionVisitor(
-            queryContext, Expression.Constant(null, typeof(IQueryable<TSource>)), bsonSerializerFactory)
-        {
-            // The value is written back to the document, so it must stay in the stored representation (EF-337).
-            ReadStoredForm = true
-        };
-        var translatedBody = translator.Visit(setter.ValueExpression)!;
-
-        translatedBody = RebindSetterValueParameters(translatedBody, entityParameter, setter.Property);
-
-        var resultType = setter.Property.ClrType;
-        var renderer = GetAggregateRenderer(typeof(TSource), resultType);
-        return (BsonValue)InvokeUnwrapped(renderer, [entityParameter, translatedBody, efSerializer])!;
-    }
-
-    private static BsonValue RenderAggregateExpression<TSource, TResult>(
-        ParameterExpression entityParameter,
-        Expression body,
-        IBsonSerializer<TSource> efSerializer)
-    {
-        var lambda = Expression.Lambda<Func<TSource, TResult>>(
-            body.Type == typeof(TResult) ? body : Expression.Convert(body, typeof(TResult)),
-            entityParameter);
-        return new ExpressionAggregateExpressionDefinition<TSource, TResult>(lambda)
-            .Render(new RenderArgs<TSource>(efSerializer, BsonSerializer.SerializerRegistry));
-    }
-
-    /// <summary>
     /// Evaluates a setter value expression (constant, captured closure, or query parameter) to a CLR value.
     /// Unlike <c>MongoEFToLinqTranslatingExpressionVisitor.TryEvaluateToConstant</c>, this method intentionally
     /// lets compile-and-evaluate failures propagate as exceptions — throwing on an un-evaluatable setter value
@@ -579,7 +373,7 @@ internal static class MongoBulkPlanBuilder
     /// <summary>
     /// Rebinds the parameters in a translated self-referencing setter body to the shared entity parameter, so the assembled value
     /// lambda has exactly one parameter as the renderer requires. Rebinding is by type rather than identity because translation
-    /// through <see cref="MongoEFToLinqTranslatingExpressionVisitor"/> discards the original parameter identity, which is only
+    /// through <c>MongoEFToLinqTranslatingExpressionVisitor</c> discards the original parameter identity, which is only
     /// sound while the body has exactly one parameter of the entity type. A second one is rejected rather than merged, because
     /// merging renders a wrong update with no error: <c>SetProperty(e =&gt; e.Rank, e =&gt; e.DirectReports.Max(r =&gt; r.Rank))</c> over a
     /// self-referencing navigation has two <c>Employee</c> parameters, and collapsing them degenerates the update to a no-op.
@@ -631,18 +425,5 @@ internal static class MongoBulkPlanBuilder
             .DeclaredMethods
             .Single(m => m.Name == nameof(CreateBulkPlan));
 
-    // MakeGenericMethod per self-referencing setter per execution is pure overhead on a path that exists to be fast.
-    private static readonly ConcurrentDictionary<(Type Source, Type Result), MethodInfo> AggregateRendererCache = new();
-
-    private static MethodInfo GetAggregateRenderer(Type sourceType, Type resultType)
-        => AggregateRendererCache.GetOrAdd(
-            (sourceType, resultType),
-            static key => RenderAggregateExpressionMethodInfo.MakeGenericMethod(key.Source, key.Result));
-
-    private static readonly MethodInfo RenderAggregateExpressionMethodInfo =
-        typeof(MongoBulkPlanBuilder)
-            .GetTypeInfo()
-            .DeclaredMethods
-            .Single(m => m.Name == nameof(RenderAggregateExpression));
 }
 #endif

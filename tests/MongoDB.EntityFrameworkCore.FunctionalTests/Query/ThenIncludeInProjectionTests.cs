@@ -16,7 +16,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -47,7 +46,7 @@ public class ThenIncludeInProjectionTests(TemporaryDatabaseFixture database) : I
     [InlineData("Both references below owned objects")]
     public void Entity_beside_another_value_has_everything_it_includes(string shape)
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateContext();
         var expected = Run(LinkedOrders(db), db.Customers.AsNoTracking().ToList().AsQueryable(), shape);
 
         Assert.NotEmpty(expected);
@@ -160,10 +159,10 @@ public class ThenIncludeInProjectionTests(TemporaryDatabaseFixture database) : I
     private static readonly Lock SeedLock = new();
     private static bool _seeded;
 
-    private Context CreateContext(MongoQueryProvider mode)
+    private Context CreateContext()
     {
         var options = new DbContextOptionsBuilder<Context>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, b => b.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options;
 

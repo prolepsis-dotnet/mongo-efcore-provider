@@ -24,7 +24,6 @@ using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -37,7 +36,7 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
     : IClassFixture<TemporaryDatabaseFixture>
 {
     private static SingleEntityDbContext<T> CreateContext<T>(
-        TestCollection<T> collection, MongoQueryProvider mode, Action<ModelBuilder>? modelBuilderAction = null)
+        TestCollection<T> collection, Action<ModelBuilder>? modelBuilderAction = null)
         where T : class
         => SingleEntityDbContext.Create(
             collection,
@@ -45,11 +44,10 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private static SingleEntityDbContext<T> CreateContextWithLogging<T>(
-        TestCollection<T> collection, MongoQueryProvider mode, Action<ModelBuilder>? modelBuilderAction,
+        TestCollection<T> collection, Action<ModelBuilder>? modelBuilderAction,
         out SpyLoggerProvider spyLogger)
         where T : class
     {
@@ -64,7 +62,6 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
                 b.EnableSensitiveDataLogging();
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
     }
 
@@ -108,7 +105,7 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
     public void Owned_single_reference_whole_entity_goes_native()
     {
         var collection = SeedBlogs(nameof(Owned_single_reference_whole_entity_goes_native));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
 
         var results = db.Entities.AsNoTracking().ToList();
 
@@ -121,7 +118,7 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
     public void Owned_single_reference_whole_entity_with_root_where_goes_native()
     {
         var collection = SeedBlogs(nameof(Owned_single_reference_whole_entity_with_root_where_goes_native));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
 
         var results = db.Entities.AsNoTracking().Where(b => b.Title == "Alpha").ToList();
 
@@ -133,7 +130,7 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
     public void Owned_single_reference_whole_entity_with_root_orderby_goes_native()
     {
         var collection = SeedBlogs(nameof(Owned_single_reference_whole_entity_with_root_orderby_goes_native));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
 
         var results = db.Entities.AsNoTracking().OrderBy(b => b.Title).ToList();
 
@@ -168,7 +165,7 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
         });
         var collection = database.OpenCollection<BlogWithTags>(coll.CollectionNamespace.CollectionName);
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogWithTagsModel);
+        using var db = CreateContext(collection, BlogWithTagsModel);
 
         var blog = Assert.Single(db.Entities.AsNoTracking().ToList());
         Assert.Equal("Alpha", blog.Title);
@@ -223,7 +220,7 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
         ]);
         var collection = database.OpenCollection<Order>(coll.CollectionNamespace.CollectionName);
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(collection,
             mb =>
             {
                 OrderCustomerModel(mb);
@@ -242,7 +239,7 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
     public void Owned_single_reference_whole_entity_Single_returns_correct_entity()
     {
         var collection = SeedBlogs(nameof(Owned_single_reference_whole_entity_Single_returns_correct_entity));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
 
         var blog = db.Entities.AsNoTracking().Single(b => b.Title == "Alpha");
 
@@ -254,7 +251,7 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
     public void Owned_single_reference_whole_entity_First_returns_correct_entity()
     {
         var collection = SeedBlogs(nameof(Owned_single_reference_whole_entity_First_returns_correct_entity));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
 
         var blog = db.Entities.AsNoTracking().OrderBy(b => b.Title).First();
 
@@ -267,7 +264,7 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
     {
         var collection = SeedBlogs(nameof(Present_owned_reference_materializes_stored_values));
 
-        using var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
         var results = db.Entities.AsNoTracking().OrderBy(b => b.Title).ToList();
 
         Assert.Equal(
@@ -303,7 +300,7 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
         ]);
         var collection = database.OpenCollection<BlogOptionalAddress>(coll.CollectionNamespace.CollectionName);
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogOptionalAddressModel);
+        using var db = CreateContext(collection, BlogOptionalAddressModel);
         var results = db.Entities.AsNoTracking().OrderBy(b => b.Title).ToList();
 
         Assert.Equal(
@@ -326,7 +323,7 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
         ]);
         var collection = database.OpenCollection<BlogOptionalAddress>(coll.CollectionNamespace.CollectionName);
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogOptionalAddressModel);
+        using var db = CreateContext(collection, BlogOptionalAddressModel);
         var results = db.Entities.AsNoTracking().OrderBy(b => b.Title).ToList();
 
         // Explicit BsonNull behaves like key-absent: both materialize a null navigation.
@@ -356,12 +353,9 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
         coll.InsertOne(new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Title", "NoAddr" } });
         var collection = database.OpenCollection<BlogRequiredAddress>(coll.CollectionNamespace.CollectionName);
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(collection, mode, BlogRequiredAddressModel);
-            var ex = Assert.Throws<InvalidOperationException>(() => db.Entities.AsNoTracking().ToList());
-            Assert.Contains("Field 'Address' required but not present", ex.Message);
-        }
+        using var db = CreateContext(collection, BlogRequiredAddressModel);
+        var ex = Assert.Throws<InvalidOperationException>(() => db.Entities.AsNoTracking().ToList());
+        Assert.Contains("Field 'Address' required but not present", ex.Message);
     }
 
     private class BlogNested
@@ -417,7 +411,7 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
         ]);
         var collection = database.OpenCollection<BlogNested>(coll.CollectionNamespace.CollectionName);
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogNestedModel);
+        using var db = CreateContext(collection, BlogNestedModel);
         var results = db.Entities.AsNoTracking().OrderBy(b => b.Title).ToList();
 
         Assert.Equal(
@@ -452,7 +446,7 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
         });
         var collection = database.OpenCollection<BlogTwoAddresses>(coll.CollectionNamespace.CollectionName);
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogTwoAddressesModel);
+        using var db = CreateContext(collection, BlogTwoAddressesModel);
         var blog = db.Entities.AsNoTracking().Single();
 
         Assert.Equal(("NYC", "10001"), (blog.HomeAddress.City, blog.HomeAddress.Zip));
@@ -464,7 +458,7 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
     {
         var collection = SeedBlogs(nameof(Tracked_owned_reference_query_tracks_entities_and_round_trips_mutation));
 
-        using (var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
+        using (var db = CreateContext(collection, BlogModel))
         {
             var results = db.Entities.OrderBy(b => b.Title).ToList();
 
@@ -476,7 +470,7 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
             db.SaveChanges();
         }
 
-        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
+        using (var db = CreateContext(collection, BlogModel))
         {
             var alpha = db.Entities.AsNoTracking().Single(b => b.Title == "Alpha");
             Assert.Equal("Brooklyn", alpha.Address.City);
@@ -488,7 +482,7 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
     {
         var collection = SeedBlogs(nameof(Owned_single_reference_flat_shape_streams_and_returns_stored_values));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
         var results = db.Entities.AsNoTracking().OrderBy(b => b.Title).ToList();
 
         Assert.Equal(
@@ -523,7 +517,7 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
         });
         var collection = database.OpenCollection<BlogMixed>(coll.CollectionNamespace.CollectionName);
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogMixedModel);
+        using var db = CreateContext(collection, BlogMixedModel);
 
         // The admit predicate accepts every embedded navigation in the auto-include chain, reference and collection.
         var blog = Assert.Single(db.Entities.AsNoTracking().ToList());
@@ -537,7 +531,7 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
     public void Owned_reference_entity_leaf_beside_field_leaf_goes_native_and_reads_correct_values()
     {
         var collection = SeedBlogs(nameof(Owned_reference_entity_leaf_beside_field_leaf_goes_native_and_reads_correct_values));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
 
         var results = db.Entities.AsNoTracking()
             .Select(b => new { b.Address, b.Title })
@@ -556,7 +550,7 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
     public void Owned_reference_entity_leaf_beside_field_leaf_emits_expected_project_stage_with_retained_id()
     {
         var collection = SeedBlogs(nameof(Owned_reference_entity_leaf_beside_field_leaf_emits_expected_project_stage_with_retained_id));
-        using var db = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, BlogModel, out var spyLogger);
+        using var db = CreateContextWithLogging(collection, BlogModel, out var spyLogger);
 
         _ = db.Entities.AsNoTracking().Select(b => new { b.Address, b.Title }).ToList();
 
@@ -570,7 +564,7 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
     {
         var collection = SeedBlogs(nameof(Owned_reference_entity_leaf_reads_stored_values_in_every_row));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
         var results = db.Entities.AsNoTracking().Select(b => new { b.Address, b.Title })
             .OrderBy(r => r.Title)
             .ToList()
@@ -588,7 +582,7 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
         var collection = SeedBlogs(nameof(Field_sibling_projection_behind_a_parameterized_where_reads_correct_values));
         var titlePrefix = "A"; // a captured local, not a constant — a genuine query parameter
 
-        using (var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
+        using (var nativeOnly = CreateContext(collection, BlogModel))
         {
             var nativeOnlyResults = nativeOnly.Entities.AsNoTracking()
                 .Where(b => b.Title.StartsWith(titlePrefix))
@@ -600,19 +594,6 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
             Assert.Equal("NYC", nativeOnlyRow.Address.City);
             Assert.Equal("10001", nativeOnlyRow.Address.Zip);
         }
-
-        using (var native = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
-        {
-            var results = native.Entities.AsNoTracking()
-                .Where(b => b.Title.StartsWith(titlePrefix))
-                .Select(b => new { b.Address, b.Title })
-                .ToList();
-
-            var row = Assert.Single(results);
-            Assert.Equal("Alpha", row.Title);
-            Assert.Equal("NYC", row.Address.City);
-            Assert.Equal("10001", row.Address.Zip);
-        }
     }
 
     // A renamed member ("Addr") stages the owned element under its own name with a DocumentPath alias override
@@ -623,16 +604,13 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
     {
         var collection = SeedBlogs(nameof(Renamed_owned_reference_entity_leaf_goes_native_and_reads_correct_values));
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(collection, mode, BlogModel);
-            var results = db.Entities.AsNoTracking().Select(b => new { Addr = b.Address, b.Title })
-                .OrderBy(r => r.Title).ToList();
+        using var db = CreateContext(collection, BlogModel);
+        var results = db.Entities.AsNoTracking().Select(b => new { Addr = b.Address, b.Title })
+            .OrderBy(r => r.Title).ToList();
 
-            Assert.Equal(2, results.Count);
-            Assert.Equal("NYC", results[0].Addr.City);
-            Assert.Equal("LA", results[1].Addr.City);
-        }
+        Assert.Equal(2, results.Count);
+        Assert.Equal("NYC", results[0].Addr.City);
+        Assert.Equal("LA", results[1].Addr.City);
     }
 
     // `Address` (a scalar member) shares its name with the element the renamed leaf is staged under: the duplicate alias
@@ -642,15 +620,12 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
     {
         var collection = SeedBlogs(nameof(Renamed_owned_reference_entity_leaf_colliding_with_another_alias));
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(collection, mode, BlogModel);
-            var results = db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => new { Address = b.Title, Addr = b.Address }).ToList();
+        using var db = CreateContext(collection, BlogModel);
+        var results = db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => new { Address = b.Title, Addr = b.Address }).ToList();
 
-            Assert.Equal(2, results.Count);
-            Assert.Equal("NYC", results[0].Addr.City);
-            Assert.Equal("LA", results[1].Addr.City);
-        }
+        Assert.Equal(2, results.Count);
+        Assert.Equal("NYC", results[0].Addr.City);
+        Assert.Equal("LA", results[1].Addr.City);
     }
 
     // A nav-entity leaf mixed with a computed leaf (no document path) declines the whole projection. Expected, not a gap.
@@ -675,15 +650,13 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
         return database.OpenCollection<BlogWithRank>(coll.CollectionNamespace.CollectionName);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Owned_reference_entity_leaf_beside_computed_leaf(MongoQueryProvider mode)
+    [Fact]
+    public void Owned_reference_entity_leaf_beside_computed_leaf()
     {
         var collection = SeedBlogsWithRank(
-            nameof(Owned_reference_entity_leaf_beside_computed_leaf) + mode);
+            nameof(Owned_reference_entity_leaf_beside_computed_leaf));
 
-        using var db = CreateContext(collection, mode, BlogWithRankModel);
+        using var db = CreateContext(collection, BlogWithRankModel);
         var result = Assert.Single(
             db.Entities.AsNoTracking().Select(b => new { b.Address, Total = b.Rank * b.Rank }).ToList());
         Assert.Equal("NYC", result.Address.City);
@@ -696,7 +669,7 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
     public void Owned_reference_entity_leaf_in_anonymous_type_with_Concat_under_NativeOnly()
     {
         var collection = SeedBlogs(nameof(Owned_reference_entity_leaf_in_anonymous_type_with_Concat_under_NativeOnly));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
 
         var rows =
             db.Entities.AsNoTracking().Where(b => b.Title == "Alpha").Select(b => new { b.Title, b.Address })
@@ -710,7 +683,7 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
     public void Owned_reference_entity_leaf_in_anonymous_type_with_Union_under_NativeOnly()
     {
         var collection = SeedBlogs(nameof(Owned_reference_entity_leaf_in_anonymous_type_with_Union_under_NativeOnly));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
 
         var rows =
             db.Entities.AsNoTracking().Select(b => new { b.Title, b.Address })
@@ -724,7 +697,7 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
     public void Owned_reference_entity_leaf_in_anonymous_type_with_Distinct_under_NativeOnly()
     {
         var collection = SeedBlogs(nameof(Owned_reference_entity_leaf_in_anonymous_type_with_Distinct_under_NativeOnly));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
 
         var rows = db.Entities.AsNoTracking().Select(b => new { b.Address }).Distinct().ToList();
 
@@ -736,7 +709,7 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
     public void Owned_reference_entity_leaf_beside_field_leaf_Distinct_ignores_the_owner_under_NativeOnly()
     {
         var collection = SeedDuplicateBlogs(nameof(Owned_reference_entity_leaf_beside_field_leaf_Distinct_ignores_the_owner_under_NativeOnly));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
 
         var row = Assert.Single(db.Entities.AsNoTracking().Select(b => new { b.Title, b.Address }).Distinct().ToList());
 
@@ -748,7 +721,7 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
     public void Owned_reference_entity_leaf_Concat_with_tracking_throws()
     {
         var collection = SeedDuplicateBlogs(nameof(Owned_reference_entity_leaf_Concat_with_tracking_throws));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
 
         var exception = Assert.Throws<InvalidOperationException>(() =>
             db.Entities.Select(b => new { b.Title, b.Address })
@@ -767,7 +740,7 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
             { "_id", ObjectId.GenerateNewId() }, { "Title", "Other" },
             { "Address", new BsonDocument { { "City", "LA" }, { "Zip", "90001" } } }
         });
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
 
         var rows = db.Entities.AsNoTrackingWithIdentityResolution().Select(b => new { b.Title, b.Address })
             .Concat(db.Entities.Select(b => new { b.Title, b.Address }))
@@ -814,7 +787,7 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
             },
         ]);
         var collection = database.OpenCollection<BlogWithTags>(coll.CollectionNamespace.CollectionName);
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogWithTagsModel);
+        using var db = CreateContext(collection, BlogWithTagsModel);
 
         var rows =
             db.Entities.AsNoTracking().Where(b => b.Title == "Alpha").Select(b => new { b.Title, b.Tags })
@@ -849,7 +822,7 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
             },
         ]);
         var collection = database.OpenCollection<StringKeyedBlog>(coll.CollectionNamespace.CollectionName);
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, mb => mb.Entity<StringKeyedBlog>().OwnsOne(b => b.Address));
+        using var db = CreateContext(collection, mb => mb.Entity<StringKeyedBlog>().OwnsOne(b => b.Address));
 
         var rows =
             db.Entities.AsNoTracking().Where(b => b.Title == "Alpha").Select(b => new { b.Title, b.Address })

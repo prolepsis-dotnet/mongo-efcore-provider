@@ -22,7 +22,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -36,7 +35,7 @@ public class NativeOwnedCollectionWholeEntityTests(TemporaryDatabaseFixture data
     : IClassFixture<TemporaryDatabaseFixture>
 {
     private static SingleEntityDbContext<T> CreateContext<T>(
-        TestCollection<T> collection, MongoQueryProvider mode, Action<ModelBuilder>? modelBuilderAction = null)
+        TestCollection<T> collection, Action<ModelBuilder>? modelBuilderAction = null)
         where T : class
         => SingleEntityDbContext.Create(
             collection,
@@ -44,7 +43,6 @@ public class NativeOwnedCollectionWholeEntityTests(TemporaryDatabaseFixture data
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private string UniqueCollectionName(string name)
@@ -83,7 +81,7 @@ public class NativeOwnedCollectionWholeEntityTests(TemporaryDatabaseFixture data
 
     private List<Blog> RunNativeOnly(TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
     {
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
         return query(db.Entities.AsNoTracking()).ToList();
     }
 
@@ -162,7 +160,7 @@ public class NativeOwnedCollectionWholeEntityTests(TemporaryDatabaseFixture data
         });
         var collection = database.OpenCollection<Shop>(coll.CollectionNamespace.CollectionName);
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, ShopModel);
+        using var db = CreateContext(collection, ShopModel);
         var shop = Assert.Single(db.Entities.AsNoTracking().ToList());
         Assert.Equal("NYC", shop.Address.City);
         Assert.Equal(["A1", "B2"], shop.Items.Select(i => i.Sku));
@@ -206,7 +204,7 @@ public class NativeOwnedCollectionWholeEntityTests(TemporaryDatabaseFixture data
         });
         var collection = database.OpenCollection<Team>(coll.CollectionNamespace.CollectionName);
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, TeamModel);
+        using var db = CreateContext(collection, TeamModel);
         var team = Assert.Single(db.Entities.AsNoTracking().ToList());
         Assert.Equal(["Ann", "Bob"], team.Members.Select(m => m.Name));
         Assert.Equal(["X1", "X2"], team.Members.Select(m => m.Badge.Code));
@@ -253,7 +251,7 @@ public class NativeOwnedCollectionWholeEntityTests(TemporaryDatabaseFixture data
         });
         var collection = database.OpenCollection<Library>(coll.CollectionNamespace.CollectionName);
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, LibraryModel);
+        using var db = CreateContext(collection, LibraryModel);
         var lib = Assert.Single(db.Entities.AsNoTracking().ToList());
         var shelf = Assert.Single(lib.Shelves);
         Assert.Equal("SciFi", shelf.Label);

@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -29,7 +28,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// A collection <c>Include</c> to another collection beside owned navigations on the including entity (#212): EF nests the owned
 /// auto-includes and the collection include in one selector, and the owned siblings must be transparent to the recognizer. Each shape
-/// runs in <c>NativeOnly</c> (goes native) and <c>Native</c>, over rows and full nested owned data.
+/// runs in <c>NativeOnly</c>, over rows and full nested owned data.
 /// </summary>
 public class NativeCollectionIncludeBesideOwnedTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
@@ -124,9 +123,9 @@ public class NativeCollectionIncludeBesideOwnedTests(TemporaryDatabaseFixture da
         public int OwnerId { get; set; }
     }
 
-    private class BesideDbContext(TemporaryDatabaseFixture database, string suffix, MongoQueryProvider mode)
+    private class BesideDbContext(TemporaryDatabaseFixture database, string suffix)
         : DbContext(new DbContextOptionsBuilder<BesideDbContext>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, b => b.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options)
@@ -248,35 +247,33 @@ public class NativeCollectionIncludeBesideOwnedTests(TemporaryDatabaseFixture da
     private static string Describe(Kid k)
         => k.Name + ":" + (k.Badge is null ? "-" : k.Badge.Code ?? "empty badge") + (k.Toys.Count == 0 ? "" : $"[{string.Join(" ", k.Toys.Select(t => t.Name))}]");
 
-    // Runs `query` in both modes and returns the NativeOnly rows; Native must produce the same rows. NativeOnly also runs without
-    // tracking, unless `trackingOnly`.
-    private string[] RunAllModes<TEntity>(
+    // Runs `query` and returns its rows. It also runs without tracking, unless `trackingOnly`, and has to give the same rows.
+    private string[] RunAllTrackingBehaviors<TEntity>(
         string test, Func<BesideDbContext, IQueryable<TEntity>> query, Func<TEntity, string> describe,
         bool trackingOnly = false)
         where TEntity : class
     {
         var suffix = Seed(test);
 
-        string[] Run(MongoQueryProvider mode, Func<IQueryable<TEntity>, IQueryable<TEntity>>? tracking = null)
+        string[] Run(Func<IQueryable<TEntity>, IQueryable<TEntity>>? tracking = null)
         {
-            using var db = new BesideDbContext(database, suffix, mode);
+            using var db = new BesideDbContext(database, suffix);
             return (tracking ?? (q => q))(query(db)).ToList().Select(describe).ToArray();
         }
 
-        var rows = Run(MongoQueryProvider.NativeOnly);
-        Assert.Equal(rows, Run(MongoQueryProvider.Native));
+        var rows = Run();
 
         if (!trackingOnly)
         {
-            Assert.Equal(rows, Run(MongoQueryProvider.NativeOnly, q => q.AsNoTracking()));
+            Assert.Equal(rows, Run(q => q.AsNoTracking()));
         }
 
-        Assert.Equal(rows, Run(MongoQueryProvider.NativeOnly, q => q.AsNoTrackingWithIdentityResolution()));
+        Assert.Equal(rows, Run(q => q.AsNoTrackingWithIdentityResolution()));
         return rows;
     }
 
     private string[] RunOwners(string test, Func<BesideDbContext, IQueryable<Owner>> query, bool trackingOnly = false)
-        => RunAllModes(test, query, Describe, trackingOnly);
+        => RunAllTrackingBehaviors(test, query, Describe, trackingOnly);
 
     private static string[] Names(string[] rows)
         => rows.Select(r => r.Split('|')[0]).ToArray();
@@ -351,12 +348,10 @@ public class NativeCollectionIncludeBesideOwnedTests(TemporaryDatabaseFixture da
         Assert.Equal([Ann + "|k11:b11[t111 t112]||-", "bob|-|-||k21:b21[t211]||-", Cat, Dan], withToys);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Filter_in_an_Include_of_an_entity_with_an_owned_navigation_is_applied_or_refused_not_ignored(MongoQueryProvider mode)
+    [Fact]
+    public void Filter_in_an_Include_of_an_entity_with_an_owned_navigation_is_applied_or_refused_not_ignored()
     {
-        using var db = new BesideDbContext(database, Seed("FilterRefused"), mode);
+        using var db = new BesideDbContext(database, Seed("FilterRefused"));
         var query = db.Owners.Include(o => o.Kids.Where(k => k.Age > 6));
 
         var ages = query.ToList().SelectMany(o => o.Kids).Select(k => k.Age).ToList();
@@ -375,9 +370,9 @@ public class NativeCollectionIncludeBesideOwnedTests(TemporaryDatabaseFixture da
         var suffix = Seed(operation);
 
         // Only ann is in both operands.
-        string[] Run(MongoQueryProvider mode)
+        string[] Run()
         {
-            using var db = new BesideDbContext(database, suffix, mode);
+            using var db = new BesideDbContext(database, suffix);
             var left = db.Owners.Where(o => o.Id == 1 || o.Id == 3).Include(o => o.Kids);
             var right = db.Owners.Where(o => o.Id == 1 || o.Id == 2).Include(o => o.Kids);
             var query = operation switch
@@ -390,17 +385,16 @@ public class NativeCollectionIncludeBesideOwnedTests(TemporaryDatabaseFixture da
             return query.AsNoTracking().ToList().Select(Describe).Order(StringComparer.Ordinal).ToArray();
         }
 
-        var native = Run(MongoQueryProvider.NativeOnly);
+        var native = Run();
         Assert.Equal(expected.Split(','), Names(native));
         Assert.All(native, r => Assert.Equal(
             r.StartsWith("ann") ? Ann + "|k11:b11,k12:-||-" : r.StartsWith("bob") ? "bob|-|-||k21:b21||-" : "cat|-|-||k31:-||-", r));
-        Assert.Equal(native, Run(MongoQueryProvider.Native));
     }
 
     [Fact]
     public void Collection_ThenInclude_off_a_reference_whose_target_has_owned_navigations()
     {
-        var rows = RunAllModes(nameof(Collection_ThenInclude_off_a_reference_whose_target_has_owned_navigations),
+        var rows = RunAllTrackingBehaviors(nameof(Collection_ThenInclude_off_a_reference_whose_target_has_owned_navigations),
             db => db.Kids.Include(k => k.Owner).ThenInclude(o => o!.Kids).OrderBy(k => k.Id),
             k => $"{Describe(k)} <- {(k.Owner is null ? "-" : Describe(k.Owner))}",
             trackingOnly: true); // EF refuses an Include cycle in a plain no-tracking query
@@ -412,7 +406,7 @@ public class NativeCollectionIncludeBesideOwnedTests(TemporaryDatabaseFixture da
     [Fact]
     public void Reference_ThenInclude_off_a_reference_whose_target_has_owned_navigations()
     {
-        var rows = RunAllModes(nameof(Reference_ThenInclude_off_a_reference_whose_target_has_owned_navigations),
+        var rows = RunAllTrackingBehaviors(nameof(Reference_ThenInclude_off_a_reference_whose_target_has_owned_navigations),
             db => db.Kids.Include(k => k.Owner).ThenInclude(o => o!.Mentor).OrderBy(k => k.Id),
             k => $"{k.Name}:{k.Badge?.Code ?? "-"} <- {(k.Owner is null ? "-" : Names([Describe(k.Owner)])[0] + "/" + k.Owner.Address?.City + "/" + k.Owner.Mentor?.Name)}");
 
@@ -422,7 +416,7 @@ public class NativeCollectionIncludeBesideOwnedTests(TemporaryDatabaseFixture da
     [Fact]
     public void Projected_children_without_their_owned_reference_read_it_as_null()
     {
-        var rows = RunAllModes(nameof(Projected_children_without_their_owned_reference_read_it_as_null),
+        var rows = RunAllTrackingBehaviors(nameof(Projected_children_without_their_owned_reference_read_it_as_null),
             db => db.Owners.OrderBy(o => o.Id).Select(o => new { o.Name, Kids = o.Kids.OrderBy(k => k.Id).ToList() }),
             r => $"{r.Name}:{string.Join(",", r.Kids.Select(Describe))}");
 

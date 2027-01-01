@@ -16,7 +16,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -100,15 +99,14 @@ public class OneValueUnderTwoNamesTests(OneValueUnderTwoNamesTests.Fixture fixtu
             .Concat(o.Select(x => new { K = x.Id, N = x.Rank })),
     };
 
-    public static TheoryData<string, MongoQueryProvider> Cases
+    public static TheoryData<string> Cases
     {
         get
         {
-            var cases = new TheoryData<string, MongoQueryProvider>();
+            var cases = new TheoryData<string>();
             foreach (var name in Queries.Keys)
             {
-                cases.Add(name, MongoQueryProvider.NativeOnly);
-                cases.Add(name, MongoQueryProvider.Native);
+                cases.Add(name);
             }
 
             return cases;
@@ -116,9 +114,9 @@ public class OneValueUnderTwoNamesTests(OneValueUnderTwoNamesTests.Fixture fixtu
     }
 
     [Theory, MemberData(nameof(Cases))]
-    public void Gives_what_LINQ_to_objects_gives(string name, MongoQueryProvider mode)
+    public void Gives_what_LINQ_to_objects_gives(string name)
     {
-        using var db = fixture.Create(mode);
+        using var db = fixture.Create();
         Assert.Equal(
             Sorted(Queries[name](Fixture.Orders.AsQueryable(), Fixture.Customers.AsQueryable())),
             Sorted(Queries[name](db.Orders, db.Customers)));
@@ -178,15 +176,15 @@ public class OneValueUnderTwoNamesTests(OneValueUnderTwoNamesTests.Fixture fixtu
         public override async ValueTask InitializeAsync()
         {
             await base.InitializeAsync();
-            await using var db = Create(MongoQueryProvider.NativeOnly);
+            await using var db = Create();
             db.AddRange(Orders);
             db.AddRange(Customers);
             await db.SaveChangesAsync();
         }
 
-        public Db Create(MongoQueryProvider mode)
+        public Db Create()
             => new(new DbContextOptionsBuilder<Db>()
-                .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning)).Options);
     }
 }

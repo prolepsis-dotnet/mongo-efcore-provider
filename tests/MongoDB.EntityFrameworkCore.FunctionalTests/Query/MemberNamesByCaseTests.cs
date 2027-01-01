@@ -17,7 +17,6 @@ using System.Collections;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -69,15 +68,14 @@ public class MemberNamesByCaseTests(MemberNamesByCaseTests.Fixture fixture) : IC
         ["Two_entities"] = q => q.Select(o => new { a = o, A = o.Other }).AsEnumerable().Select(r => new { r.a.Id, Other = r.A?.Id }),
     };
 
-    public static TheoryData<string, MongoQueryProvider> Cases
+    public static TheoryData<string> Cases
     {
         get
         {
-            var cases = new TheoryData<string, MongoQueryProvider>();
+            var cases = new TheoryData<string>();
             foreach (var name in Queries.Keys)
             {
-                cases.Add(name, MongoQueryProvider.NativeOnly);
-                cases.Add(name, MongoQueryProvider.Native);
+                cases.Add(name);
             }
 
             return cases;
@@ -85,11 +83,11 @@ public class MemberNamesByCaseTests(MemberNamesByCaseTests.Fixture fixture) : IC
     }
 
     [Theory, MemberData(nameof(Cases))]
-    public void Gives_what_LINQ_to_objects_gives(string name, MongoQueryProvider mode)
+    public void Gives_what_LINQ_to_objects_gives(string name)
     {
         Assert.SkipUnless(name != "List" || fixture.TestServer.SupportsSortArray, "Sorting the elements needs $sortArray (server 5.2+).");
 
-        using var db = fixture.Create(mode);
+        using var db = fixture.Create();
         Assert.Equal(Rows(Fixture.Orders.AsQueryable()), Rows(db.Orders.AsNoTracking()));
 
         List<string> Rows(IQueryable<Order> orders)
@@ -177,14 +175,14 @@ public class MemberNamesByCaseTests(MemberNamesByCaseTests.Fixture fixture) : IC
         public override async ValueTask InitializeAsync()
         {
             await base.InitializeAsync();
-            await using var db = Create(MongoQueryProvider.NativeOnly);
+            await using var db = Create();
             db.AddRange(Orders);
             await db.SaveChangesAsync();
         }
 
-        public Db Create(MongoQueryProvider mode)
+        public Db Create()
             => new(new DbContextOptionsBuilder<Db>()
-                .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning)).Options);
     }
 }

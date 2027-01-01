@@ -20,7 +20,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -51,7 +50,7 @@ public class NativeCapturedStringOperandTests(TemporaryDatabaseFixture database)
     [InlineData("")]
     public void Like_with_a_captured_pattern_matches_as_the_literal_does(string pattern)
     {
-        using var db = CreateContext(Seed(), MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(Seed());
 
         // Like has no client implementation, so the literal form, translated before this change, is the oracle.
         var parameter = Expression.Parameter(typeof(Row), "x");
@@ -69,7 +68,7 @@ public class NativeCapturedStringOperandTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Like_with_a_captured_null_pattern_matches_nothing_and_its_negation_everything()
     {
-        using var db = CreateContext(Seed(), MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(Seed());
 
         List<string> Run(string? pattern) => Labels(db.Entities.Where(x => EF.Functions.Like(x.S!, pattern!)));
 
@@ -174,7 +173,7 @@ public class NativeCapturedStringOperandTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Literal_null_answers_as_a_captured_null_does()
     {
-        using var db = CreateContext(Seed(), MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(Seed());
 
         Assert.Empty(Labels(db.Entities.Where(x => EF.Functions.Like(x.S!, null!))));
         Assert.Equal(["missing", "null"], Labels(db.Entities.Where(x => string.Equals(x.S, null, StringComparison.OrdinalIgnoreCase))));
@@ -183,7 +182,7 @@ public class NativeCapturedStringOperandTests(TemporaryDatabaseFixture database)
     [Fact]
     public void One_compiled_query_reads_the_captured_value_on_each_execution_wherever_it_is_used()
     {
-        using var db = CreateContext(Seed(), MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(Seed());
 
         foreach (var term in new[] { "seattle", null, "SEATTLE", "seattle" })
         {
@@ -212,7 +211,7 @@ public class NativeCapturedStringOperandTests(TemporaryDatabaseFixture database)
     private void AssertMatchesObjects(
         TestCollection<Row> collection, Expression<Func<Row, bool>> query, Func<Row, bool> overObjects)
     {
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         var expected = db.Entities.AsNoTracking().ToList().Where(overObjects).Select(x => x.Label)
             .OrderBy(x => x, StringComparer.Ordinal).ToList();
 
@@ -229,13 +228,12 @@ public class NativeCapturedStringOperandTests(TemporaryDatabaseFixture database)
         return collection;
     }
 
-    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                     .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 }

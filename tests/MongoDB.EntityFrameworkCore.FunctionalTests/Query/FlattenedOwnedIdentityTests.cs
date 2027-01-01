@@ -17,7 +17,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using MongoDB.Bson;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -54,37 +53,27 @@ public class FlattenedOwnedIdentityTests(TemporaryDatabaseFixture database) : IC
         public int Value { get; set; }
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Owner_with_int_key(MongoQueryProvider mode) => FlattenedItemsAreTheirOwn(1, 2, mode);
+    [Fact]
+    public void Owner_with_int_key() => FlattenedItemsAreTheirOwn(1, 2);
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Owner_with_string_key(MongoQueryProvider mode) => FlattenedItemsAreTheirOwn("one", "two", mode);
+    [Fact]
+    public void Owner_with_string_key() => FlattenedItemsAreTheirOwn("one", "two");
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Owner_with_guid_key(MongoQueryProvider mode) => FlattenedItemsAreTheirOwn(Guid.NewGuid(), Guid.NewGuid(), mode);
+    [Fact]
+    public void Owner_with_guid_key() => FlattenedItemsAreTheirOwn(Guid.NewGuid(), Guid.NewGuid());
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Owner_with_ObjectId_key(MongoQueryProvider mode)
-        => FlattenedItemsAreTheirOwn(ObjectId.GenerateNewId(), ObjectId.GenerateNewId(), mode);
+    [Fact]
+    public void Owner_with_ObjectId_key()
+        => FlattenedItemsAreTheirOwn(ObjectId.GenerateNewId(), ObjectId.GenerateNewId());
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Owner_with_composite_key(MongoQueryProvider mode)
-        => FlattenedItemsAreTheirOwn(1, 1, mode, b => b.HasKey(p => new { p.Id, p.Number }));
+    [Fact]
+    public void Owner_with_composite_key()
+        => FlattenedItemsAreTheirOwn(1, 1, b => b.HasKey(p => new { p.Id, p.Number }));
 
     private void FlattenedItemsAreTheirOwn<TKey>(
-        TKey first, TKey second, MongoQueryProvider mode, Action<EntityTypeBuilder<Post<TKey>>>? configure = null)
+        TKey first, TKey second, Action<EntityTypeBuilder<Post<TKey>>>? configure = null)
     {
-        using var db = Seed(first, second, mode, configure);
+        using var db = Seed(first, second, configure);
         var posts = db.Entities.AsNoTrackingWithIdentityResolution().OrderBy(p => p.Number);
 
         Assert.Equal(
@@ -92,12 +81,10 @@ public class FlattenedOwnedIdentityTests(TemporaryDatabaseFixture database) : IC
         Assert.Equal([1, 2, 3, 3], posts.SelectMany(p => p.Marks).AsEnumerable().Select(m => m.Value));
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public async Task Operators_over_the_items(MongoQueryProvider mode)
+    [Fact]
+    public async Task Operators_over_the_items()
     {
-        using var db = Seed(1, 2, mode);
+        using var db = Seed(1, 2);
         var notes = db.Entities.AsNoTrackingWithIdentityResolution().SelectMany(p => p.Notes);
 
         Assert.Equal(["b", "c", "d"], (await notes.Where(n => n.Text != "a").OrderBy(n => n.Text).ToListAsync()).Select(n => n.Text));
@@ -112,7 +99,7 @@ public class FlattenedOwnedIdentityTests(TemporaryDatabaseFixture database) : IC
     }
 
     private SingleEntityDbContext<Post<TKey>> Seed<TKey>(
-        TKey first, TKey second, MongoQueryProvider mode, Action<EntityTypeBuilder<Post<TKey>>>? configure = null)
+        TKey first, TKey second, Action<EntityTypeBuilder<Post<TKey>>>? configure = null)
     {
         var collection = database.NewCollection<Post<TKey>>("FlattenedOwnedIdentity" + Guid.NewGuid().ToString("N"));
         using (var db = Create())
@@ -139,7 +126,6 @@ public class FlattenedOwnedIdentityTests(TemporaryDatabaseFixture database) : IC
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
         static Note NewNote(string text)

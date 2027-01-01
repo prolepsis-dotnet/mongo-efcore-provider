@@ -22,7 +22,6 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -128,9 +127,9 @@ public class NativeTphTypeTestTests(TemporaryDatabaseFixture database) : IClassF
     {
         var collection = Seed(mapping);
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(collection, mode, mapping);
+                using var db = Create(collection, mapping);
                 return Shape(db.Entities.AsNoTracking(), shape).OrderBy(e => e.Label).Select(e => e.Label).ToList();
             },
             [.. expected]);
@@ -143,7 +142,7 @@ public class NativeTphTypeTestTests(TemporaryDatabaseFixture database) : IClassF
         database.MongoDatabase.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName)
             .InsertOne(new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Label", "nodisc" } });
 
-        using var db = Create(collection, MongoQueryProvider.NativeOnly, "real");
+        using var db = Create(collection, "real");
         var labels = db.Entities.AsNoTracking().OfType<Party>().OrderBy(e => e.Label).Select(e => e.Label).ToList();
 
         // $in: [null, ...] would also have matched the document that has no discriminator element.
@@ -154,7 +153,7 @@ public class NativeTphTypeTestTests(TemporaryDatabaseFixture database) : IClassF
     public void GetType_against_a_type_outside_the_hierarchy_matches_nothing_natively()
     {
         var collection = Seed("real");
-        using var db = Create(collection, MongoQueryProvider.NativeOnly, "real");
+        using var db = Create(collection, "real");
 
         // EF-202: narrowing on discriminator presence rather than the comparison type would answer every row.
         Assert.Empty(db.Entities.Where(e => e.GetType() == typeof(Unrelated)).ToList());
@@ -167,27 +166,26 @@ public class NativeTphTypeTestTests(TemporaryDatabaseFixture database) : IClassF
     public void A_derived_member_through_a_cast_does_not_read_a_siblings_element_of_the_same_name(string mapping)
     {
         var collection = Seed(mapping);
-        using var db = Create(collection, MongoQueryProvider.NativeOnly, mapping);
+        using var db = Create(collection, mapping);
 
         Assert.Equal(["c1", "sc"], db.Entities.Where(e => ((Customer)e).CustomerName == "x").Select(e => e.Label).ToList().Order());
         Assert.Equal(["s1"], db.Entities.Where(e => ((Supplier)e).CustomerName == "x").Select(e => e.Label).ToList());
     }
 
-    private static SingleEntityDbContext<Base> Create(TestCollection<Base> collection, MongoQueryProvider mode, string mapping)
+    private static SingleEntityDbContext<Base> Create(TestCollection<Base> collection, string mapping)
         => SingleEntityDbContext.Create(
             collection,
             Map(mapping),
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private TestCollection<Base> Seed(string mapping)
     {
         var name = TemporaryDatabaseFixtureBase.CreateCollectionName("tph" + mapping) + Guid.NewGuid().ToString("N")[..8];
         var collection = database.OpenCollection<Base>(name);
-        using var db = Create(collection, MongoQueryProvider.NativeOnly, mapping);
+        using var db = Create(collection, mapping);
         db.AddRange(
             new Base { Label = "b" },
             new Customer { Label = "c1", CustomerName = "x" },

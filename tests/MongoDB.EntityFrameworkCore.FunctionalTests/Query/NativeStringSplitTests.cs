@@ -22,7 +22,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -88,6 +87,127 @@ public class NativeStringSplitTests(TemporaryDatabaseFixture database) : IClassF
         AssertSameRows(collection, r => (r.Text + " z").Split(' ', StringSplitOptions.None)[1] == "z");
         AssertSameRows(collection, r => string.Compare(r.Text.Split(' ', StringSplitOptions.None)[0], "North") == 0);
         AssertSameRows(collection, r => new[] { "North", "$Text" }.Contains(r.Text.Split(' ', StringSplitOptions.None)[0]));
+    }
+
+    [Fact]
+    public void An_array_of_one_separator_is_that_separator()
+    {
+        var collection = Seed();
+        var space = ' ';
+        char[] spaces = [' '];
+        string[] texts = ["  "];
+
+        AssertSameRows(collection, r => r.Text.Split(new[] { ' ' })[0] == "North");
+        AssertSameRows(collection, r => r.Text.Split(new[] { ' ' }, StringSplitOptions.None)[0] == "North");
+        AssertSameRows(collection, r => r.Text.Split(new[] { "  " }, StringSplitOptions.None)[0] == " South");
+        AssertSameRows(collection, r => r.Text.Split(spaces)[0] == "North");
+        AssertSameRows(collection, r => r.Text.Split(spaces, StringSplitOptions.None)[0] != "North");
+        AssertSameRows(collection, r => r.Text.Split(texts, StringSplitOptions.None)[0] == " South");
+        AssertSameRows(collection, r => r.Text.Split(new[] { space })[0] == "North");
+        AssertSameRows(collection, r => r.Text.Split(new[] { '$' }).Last() == "Text x");
+        AssertSameRows(collection, r => r.Text.Split(new[] { ' ' }).Length == 3);
+        AssertSameRows(collection, r => r.Text.Split(spaces).Contains("x"));
+        AssertSameRows(collection, r => r.Parts.Any(p => p.Text.Split(spaces)[0] == ""));
+
+        AssertSame(collection, q => q.OrderBy(r => r.Text.Split(spaces).Length).ThenBy(r => r.Id).Select(r => r.Id).ToList());
+        AssertSame(
+            collection, q => q.GroupBy(r => r.Text.Split(new[] { ' ' })[0]).Select(g => new { g.Key, Count = g.Count() }).AsEnumerable()
+                .OrderBy(g => g.Key, StringComparer.Ordinal).ToList());
+        AssertSame(
+            collection, q => q.Select(r => r.Text.Split(new[] { ' ' })[0]).Distinct().AsEnumerable().OrderBy(p => p, StringComparer.Ordinal).ToList());
+    }
+
+    [Fact]
+    public void Empty_parts_are_left_out()
+    {
+        var collection = Seed();
+        var space = ' ';
+        var text = " ";
+        char[] spaces = [' '];
+
+        // " South  West " has empty parts at both ends and in the middle.
+        AssertSameRows(collection, r => r.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length == 2);
+        AssertSameRows(collection, r => r.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length == 0);
+        AssertSameRows(collection, r => r.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Count() < 2);
+        AssertSameRows(collection, r => r.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains("West"));
+        AssertSameRows(collection, r => r.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains(""));
+        AssertSameRows(collection, r => r.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Any());
+        AssertSameRows(collection, r => r.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries).All(p => p.Length > 1));
+        AssertSameRows(collection, r => r.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() == "South");
+        AssertSameRows(collection, r => r.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() == null);
+        AssertSameRows(collection, r => r.Text.Split(space, StringSplitOptions.RemoveEmptyEntries).LastOrDefault() == "West");
+        AssertSameRows(collection, r => r.Text.Split(text, StringSplitOptions.RemoveEmptyEntries).LastOrDefault() == "West");
+        AssertSameRows(collection, r => r.Text.Split("  ", StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() == " South");
+        AssertSameRows(collection, r => r.Text.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() == "South");
+        AssertSameRows(collection, r => r.Text.Split(spaces, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() == "South");
+        AssertSameRows(collection, r => r.Text.Split(new[] { "$" }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() == "Text x");
+        AssertSameRows(collection, r => r.Parts.Any(p => p.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length == 2));
+
+        AssertSame(
+            collection, q => q.OrderBy(r => r.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length).ThenBy(r => r.Id).Select(r => r.Id).ToList());
+        AssertSame(
+            collection, q => q.Where(r => r.Id != 3).GroupBy(r => r.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries)[0])
+                .Select(g => new { g.Key, Count = g.Count() }).AsEnumerable().OrderBy(g => g.Key, StringComparer.Ordinal).ToList());
+        AssertSame(
+            collection, q => q.Where(r => r.Id != 3).Select(r => r.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries)[0]).Distinct().AsEnumerable()
+                .OrderBy(p => p, StringComparer.Ordinal).ToList());
+        AssertSame(collection, q => q.OrderBy(r => r.Id).Select(r => r.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries)).ToList());
+    }
+
+    // .NET throws for a part that isn't there, and for a missing text.
+    [Fact]
+    public void A_text_of_separators_only_has_no_parts_when_empty_ones_are_left_out()
+    {
+        var collection = Seed();
+
+        Assert.Equal([3], Ids(collection, r => r.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries)[0] == null));
+        Assert.Equal([3], Ids(collection, r => r.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Last() == null));
+        Assert.Equal([3, 4, 5, 6, 7], Ids(collection, r => r.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries)[0] != "North"));
+        Assert.Equal([2, 5], Ids(collection, r => r.Text.Split('N', StringSplitOptions.RemoveEmptyEntries)[0] == (r.Id == 2 ? "orth" : "a$b.c 100%")));
+        Assert.Equal([2, 3, 5], Ids(collection, r => r.Maybe!.Split(' ', StringSplitOptions.RemoveEmptyEntries)[0] == null));
+        Assert.Equal([3], Ids(collection, r => r.Maybe!.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length == 0));
+    }
+
+    // The same query is compiled once: the array is read each time that it runs.
+    [Fact]
+    public void A_captured_array_is_read_when_the_query_runs()
+    {
+        using var db = Create(Seed());
+
+        Assert.Equal([1, 2], Find([' ']));
+        Assert.Equal([2], Find(['E']));
+        Assert.Throws<InvalidOperationException>(() => Find([' ', 'E']));
+        Assert.Throws<InvalidOperationException>(() => Find([]));
+        Assert.Throws<InvalidOperationException>(() => Find(null));
+        Assert.Equal([1, 2], Find([' ']));
+
+        Assert.Equal([1, 2], FindByText([" "]));
+        Assert.Throws<InvalidOperationException>(() => FindByText([" ", "E"]));
+        Assert.Throws<InvalidOperationException>(() => FindByText([]));
+        Assert.Throws<InvalidOperationException>(() => FindByText(null));
+        Assert.Throws<InvalidOperationException>(() => FindByText([""]));
+        Assert.Throws<InvalidOperationException>(() => FindByText([null!]));
+
+        List<int> Find(char[]? separators)
+            => db.Entities.Where(r => r.Text.Split(separators)[0] == "North").OrderBy(r => r.Id).Select(r => r.Id).ToList();
+
+        List<int> FindByText(string[]? separators)
+            => db.Entities.Where(r => r.Text.Split(separators, StringSplitOptions.None)[0] == "North").OrderBy(r => r.Id).Select(r => r.Id).ToList();
+    }
+
+    [Fact]
+    public void A_compiled_query_splits_at_its_argument()
+    {
+        using var db = Create(Seed());
+        var bySeparator = EF.CompileQuery(
+            (SingleEntityDbContext<Row> c, char separator) => c.Entities.Count(r => r.Text.Split(new[] { separator })[0] == "North"));
+        var byArray = EF.CompileQuery(
+            (SingleEntityDbContext<Row> c, char[] separators) => c.Entities.Count(r => r.Text.Split(separators)[0] == "North"));
+
+        Assert.Equal(2, bySeparator(db, ' '));
+        Assert.Equal(1, bySeparator(db, 'E'));
+        Assert.Equal(2, byArray(db, [' ']));
+        Assert.Throws<InvalidOperationException>(() => byArray(db, [' ', 'E']));
     }
 
     [Fact]
@@ -241,6 +361,38 @@ public class NativeStringSplitTests(TemporaryDatabaseFixture database) : IClassF
         Assert.Throws<ArgumentOutOfRangeException>(() => db.Entities.Select(r => new { r.Id, P = r.Text.Split(' ', StringSplitOptions.None)[1] }).ToList());
     }
 
+    // The client splits as .NET does, so any array will do, and a part that isn't there throws.
+    [Fact]
+    public void A_final_Select_over_joined_rows_is_evaluated_as_in_NET()
+    {
+        var collection = Seed();
+        char[] spaces = [' '];
+        char[] two = [' ', '.'];
+        char[]? none = null;
+        using var db = Create(collection);
+
+        AssertSame(collection, q => q.Join(q, r => r.Id, o => o.Id, (r, o) => new { r.Id, P = o.Text.Split(two).Length > 1 ? "many" : "one" })
+            .AsEnumerable().OrderBy(p => p.Id).ToList());
+        AssertSame(collection, q => q.Join(q, r => r.Id, o => o.Id, (r, o) => new { r.Id, P = o.Text.Split(none).Length > 1 ? "many" : "one" })
+            .AsEnumerable().OrderBy(p => p.Id).ToList());
+        AssertSame(collection, q => q.Join(q, r => r.Id, o => o.Id, (r, o) => new { r.Id, P = r.Text.Split(two).Contains("x") ? o.Text : "none" })
+            .AsEnumerable().OrderBy(p => p.Id).ToList());
+        AssertSame(collection, q => q.Join(q, r => r.Id, o => o.Id, (r, o) => new { r.Id, P = r.Position == 0 ? r.Text.Split(two).First() : o.Word })
+            .AsEnumerable().OrderBy(p => p.Id).ToList());
+        AssertSame(collection, q => q.SelectMany(r => r.Parts, (r, p) => new { r.Id, P = p.Text.Split(two).Length + r.Position })
+            .AsEnumerable().OrderBy(p => p.Id).ThenBy(p => p.P).ToList());
+        AssertSame(collection, q => q.SelectMany(r => r.Parts, (r, p) => new { r.Id, P = r.Text.Split(two)[0] + r.Word })
+            .AsEnumerable().OrderBy(p => p.Id).ToList());
+
+        Assert.ThrowsAny<ArgumentException>(
+            () => db.Entities.Join(db.Entities, r => r.Id, o => o.Id, (r, o) => new { r.Id, P = o.Text.Split(spaces)[1] == "x" ? "a" : "b" }).ToList());
+        Assert.ThrowsAny<ArgumentException>(
+            () => db.Entities.Join(db.Entities, r => r.Id, o => o.Id, (r, o) => new { r.Id, P = o.Text.Split(' ', StringSplitOptions.None)[1] == "x" ? "a" : "b" })
+                .ToList());
+        Assert.Throws<NullReferenceException>(
+            () => db.Entities.Join(db.Entities, r => r.Id, o => o.Id, (r, o) => new { r.Id, P = o.Maybe!.Split(spaces).Length > 1 ? 1 : 0 }).ToList());
+    }
+
     [Fact]
     public void What_the_server_would_split_in_another_way_is_refused()
     {
@@ -248,11 +400,27 @@ public class NativeStringSplitTests(TemporaryDatabaseFixture database) : IClassF
         string? none = null;
         var empty = "";
 
-        AssertRefused(collection, r => r.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries)[0] == "North");
+        AssertRefused(collection, r => r.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)[0] == "North");
+        AssertRefused(collection, r => r.Text.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries)[0] == "North");
+        AssertRefused(collection, r => r.Text.Split(new[] { ' ', '.' }, StringSplitOptions.RemoveEmptyEntries)[0] == "North");
+        AssertRefused(collection, r => r.Text.Split("", StringSplitOptions.RemoveEmptyEntries)[0] == "North");
+        AssertRefused(collection, r => r.Text.Split((string?)null, StringSplitOptions.RemoveEmptyEntries)[0] == "North");
+        AssertRefused(collection, r => r.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)[0] == "North");
+        AssertRefused(collection, r => r.Text.Split(r.Word, StringSplitOptions.RemoveEmptyEntries)[0] == "");
+        AssertRefused(collection, r => r.Prefixed.Split(' ', StringSplitOptions.RemoveEmptyEntries)[0] == "North");
         AssertRefused(collection, r => r.Text.Split(' ', StringSplitOptions.TrimEntries)[0] == "North");
         AssertRefused(collection, r => r.Text.Split(' ', 2, StringSplitOptions.None)[0] == "North");
         AssertRefused(collection, r => r.Text.Split(new[] { ' ', '.' }, StringSplitOptions.None)[0] == "North");
         AssertRefused(collection, r => r.Text.Split(new[] { " ", "." }, StringSplitOptions.None)[0] == "North");
+        AssertRefused(collection, r => r.Text.Split(new[] { ' ', '.' })[0] == "North");
+        AssertRefused(collection, r => r.Text.Split(new char[0])[0] == "North");
+        AssertRefused(collection, r => r.Text.Split((char[]?)null)[0] == "North");
+        AssertRefused(collection, r => r.Text.Split(new string[0], StringSplitOptions.None)[0] == "North");
+        AssertRefused(collection, r => r.Text.Split(new[] { "" }, StringSplitOptions.None)[0] == "North");
+        AssertRefused(collection, r => r.Text.Split(new string?[] { null }!, StringSplitOptions.None)[0] == "North");
+        AssertRefused(collection, r => r.Text.Split(new[] { r.Word }, StringSplitOptions.None)[0] == "");
+        AssertRefused(collection, r => r.Text.Split(new[] { ' ' }, 2)[0] == "North");
+        AssertRefused(collection, r => r.Text.Split(new[] { ' ' }, StringSplitOptions.TrimEntries)[0] == "North");
         AssertRefused(collection, r => r.Text.Split("", StringSplitOptions.None)[0] == "North");
         AssertRefused(collection, r => r.Text.Split((string?)null, StringSplitOptions.None)[0] == "North");
         AssertRefused(collection, r => r.Text.Split(r.Word, StringSplitOptions.None)[0] == "");
@@ -262,6 +430,8 @@ public class NativeStringSplitTests(TemporaryDatabaseFixture database) : IClassF
         using var db = Create(collection);
         Assert.Throws<InvalidOperationException>(() => db.Entities.Where(r => r.Text.Split(none, StringSplitOptions.None)[0] == "North").ToList());
         Assert.Throws<InvalidOperationException>(() => db.Entities.Where(r => r.Text.Split(empty, StringSplitOptions.None)[0] == "North").ToList());
+        Assert.Throws<InvalidOperationException>(() => db.Entities.Where(r => r.Text.Split(none, StringSplitOptions.RemoveEmptyEntries)[0] == "North").ToList());
+        Assert.Throws<InvalidOperationException>(() => db.Entities.Where(r => r.Text.Split(empty, StringSplitOptions.RemoveEmptyEntries)[0] == "North").ToList());
     }
 
 #if !EF8
@@ -273,6 +443,24 @@ public class NativeStringSplitTests(TemporaryDatabaseFixture database) : IClassF
 
         Assert.Equal(2, db.Entities.Where(r => r.Text.Split(' ', StringSplitOptions.None)[0] == "North").ExecuteDelete());
         Assert.Equal([3, 4, 5, 6, 7], db.Entities.OrderBy(r => r.Id).Select(r => r.Id).ToList());
+    }
+
+    [Fact]
+    public void Rows_are_deleted_and_updated_by_a_part_after_an_array_of_one_separator()
+    {
+        var collection = Seed();
+        char[] separators = [' '];
+        using var db = Create(collection);
+
+        Assert.Equal(1, db.Entities.Where(r => r.Text.Split(separators).Last() == "1").ExecuteUpdate(s => s.SetProperty(r => r.Word, "one")));
+        Assert.Equal([1], db.Entities.Where(r => r.Word == "one").Select(r => r.Id).ToList());
+        Assert.Equal(2, db.Entities.Where(r => r.Text.Split(new[] { ' ' })[0] == "North").ExecuteDelete());
+
+        Assert.Equal(1, db.Entities.Where(r => r.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries)[0] == "South").ExecuteDelete());
+
+        separators = [' ', '.'];
+        Assert.Throws<InvalidOperationException>(() => db.Entities.Where(r => r.Text.Split(separators)[0] != "North").ExecuteDelete());
+        Assert.Equal([3, 5, 6, 7], db.Entities.OrderBy(r => r.Id).Select(r => r.Id).ToList());
     }
 #endif
 
@@ -306,7 +494,6 @@ public class NativeStringSplitTests(TemporaryDatabaseFixture database) : IClassF
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
             });
 
     private TestCollection<Row> Seed()

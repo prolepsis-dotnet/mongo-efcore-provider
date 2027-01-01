@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -75,22 +74,21 @@ public class NativeNullParameterNonNullablePropertyTests(TemporaryDatabaseFixtur
         return database.OpenCollection<Row>(collectionName);
     }
 
-    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private void Check(string name, Func<IQueryable<Row>, IQueryable<Row>> where, params string[] expected)
     {
         var collection = Seed(name);
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = CreateContext(collection, mode);
+                using var db = CreateContext(collection);
                 return where(db.Entities.AsNoTracking()).OrderBy(x => x.Title).Select(x => x.Title).ToList();
             },
             [.. expected]);
@@ -217,18 +215,15 @@ public class NativeNullParameterNonNullablePropertyTests(TemporaryDatabaseFixtur
         => Check(nameof(DateTime_list_with_null_constant),
             q => q.Where(x => new DateTime?[] {null}.Contains(x.When)), "c");
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Rank_equals_parameter_twice_with_different_values(MongoQueryProvider mode)
+    [Fact]
+    public void Rank_equals_parameter_twice_with_different_values()
     {
-        var collection = Seed(nameof(Rank_equals_parameter_twice_with_different_values) + mode);
+        var collection = Seed(nameof(Rank_equals_parameter_twice_with_different_values));
         using var db = SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
         NativeModeAssert.TwiceWithDifferentValues(
@@ -242,18 +237,15 @@ public class NativeNullParameterNonNullablePropertyTests(TemporaryDatabaseFixtur
             2, ["b"]);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Rank_in_list_parameter_twice_with_different_values(MongoQueryProvider mode)
+    [Fact]
+    public void Rank_in_list_parameter_twice_with_different_values()
     {
-        var collection = Seed(nameof(Rank_in_list_parameter_twice_with_different_values) + mode);
+        var collection = Seed(nameof(Rank_in_list_parameter_twice_with_different_values));
         using var db = SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
         NativeModeAssert.TwiceWithDifferentValues(

@@ -19,7 +19,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -256,15 +255,14 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
         ["elements, contains whole"] = (q, s) => q.SelectMany(o => o.Lines).Concat(q.SelectMany(o => o.Lines)).Any(l => l.Note == null && l.Geo == null)
     };
 
-    public static TheoryData<string, MongoQueryProvider> CombinationCases
+    public static TheoryData<string> CombinationCases
     {
         get
         {
-            var cases = new TheoryData<string, MongoQueryProvider>();
+            var cases = new TheoryData<string>();
             foreach (var name in Combinations.Keys)
             {
-                cases.Add(name, MongoQueryProvider.Native);
-                cases.Add(name, MongoQueryProvider.NativeOnly);
+                cases.Add(name);
             }
 
             return cases;
@@ -272,9 +270,9 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
     }
 
     [Theory, MemberData(nameof(CombinationCases))]
-    public void Set_operations_combine_with_other_operators(string name, MongoQueryProvider provider)
+    public void Set_operations_combine_with_other_operators(string name)
     {
-        using var db = Create(provider);
+        using var db = Create();
         var query = Combinations[name];
 
         Assert.Equal(
@@ -340,21 +338,16 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
         ["any"] = q => q.GroupBy(r => r.Title).Select(g => new { g.Key, A = g.Any(r => r.Home!.Zip == "2"), E = g.All(r => r.Title == "h") })
     };
 
-    public static TheoryData<string, string, MongoQueryProvider> GroupingCases
+    public static TheoryData<string, string> GroupingCases
     {
         get
         {
-            var cases = new TheoryData<string, string, MongoQueryProvider>();
+            var cases = new TheoryData<string, string>();
             foreach (var rows in GroupedRows.Keys)
             {
                 foreach (var grouping in Groupings.Keys)
                 {
-                    cases.Add(rows, grouping, MongoQueryProvider.NativeOnly);
-                    // Without a Distinct, the driver could answer what isn't translated.
-                    if (rows is "union" or "concat")
-                    {
-                        cases.Add(rows, grouping, MongoQueryProvider.Native);
-                    }
+                    cases.Add(rows, grouping);
                 }
             }
 
@@ -363,9 +356,9 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
     }
 
     [Theory, MemberData(nameof(GroupingCases))]
-    public void Rows_with_owned_objects_are_grouped(string rows, string grouping, MongoQueryProvider provider)
+    public void Rows_with_owned_objects_are_grouped(string rows, string grouping)
     {
-        using var db = Create(provider);
+        using var db = Create();
 
         Assert.Equal(
             Show(Groupings[grouping](GroupedRows[rows](db.Orders.Include(o => o.Customer).AsNoTracking().ToList().AsQueryable(), new Sets(inMemory: true)))),
@@ -373,12 +366,10 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
     }
 
     // The driver would give rows whose objects are null, so these are refused, not left to it.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void An_object_of_the_owner_beside_the_elements_of_its_list_is_refused_in_a_set_operation(MongoQueryProvider provider)
+    [Fact]
+    public void An_object_of_the_owner_beside_the_elements_of_its_list_is_refused_in_a_set_operation()
     {
-        using var db = Create(provider);
+        using var db = Create();
         var orders = db.Orders.AsNoTracking();
 
         Refused(orders.SelectMany(o => o.Lines, (o, l) => new { o.Address, l.Sku }).Concat(orders.SelectMany(o => o.Lines, (o, l) => new { o.Address, l.Sku })));
@@ -539,22 +530,17 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
         Assert.Equal(1, rows.OrderBy(r => r.Title).ThenBy(r => r.Home.Zip == "2").ThenBy(r => r.Home.City).Take(2).Select(r => r.Home).Distinct().Count());
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void What_cannot_be_translated_is_refused(MongoQueryProvider provider)
+    [Fact]
+    public void What_cannot_be_translated_is_refused()
     {
-        using var db = Create(provider);
+        using var db = Create();
         var orders = db.Orders.AsNoTracking();
 
         Refuses(orders.Select(o => new { o.Home, Skus = o.Lines.Select(l => l.Sku).ToList() }).Distinct());
 
         // Values that are made in another way on each side. The driver returns nulls for the first.
         Refuses(orders.Select(o => new { K = "a", o.Home }).Union(orders.Select(o => new { K = "b", o.Home })));
-        if (provider == MongoQueryProvider.NativeOnly)
-        {
-            Refuses(orders.Select(o => o.Address!.Geo).Union(orders.Select(o => o.Home.Geo)));
-        }
+        Refuses(orders.Select(o => o.Address!.Geo).Union(orders.Select(o => o.Home.Geo)));
 
         // The translator would look up the members of the rows in the order.
         var rows = orders.Select(o => new { Title = o.Home.City, CustomerId = o.OtherId, o.Home, o.Lines }).Distinct();
@@ -610,7 +596,7 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
         Assert.Throws<InvalidOperationException>(() => db.Orders.Select(o => o.Home).Distinct().ToList());
     }
 
-    private Db Create(MongoQueryProvider provider = MongoQueryProvider.NativeOnly, [CallerMemberName] string name = "")
+    private Db Create([CallerMemberName] string name = "")
     {
         name += Guid.NewGuid().ToString("N");
         database.MongoDatabase.GetCollection<BsonDocument>(name).InsertMany(
@@ -625,7 +611,7 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
         ]);
         database.MongoDatabase.GetCollection<BsonDocument>(name + "r").InsertMany(
             [BsonDocument.Parse("{ _id: 1, Name: 'r' }"), BsonDocument.Parse("{ _id: 2, Name: 'q' }")]);
-        return new Db(database, name, provider);
+        return new Db(database, name);
     }
 
     public class Order
@@ -692,7 +678,7 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
         public Address? Home { get; set; }
     }
 
-    private sealed class Db(TemporaryDatabaseFixture fixture, string collection, MongoQueryProvider provider) : DbContext
+    private sealed class Db(TemporaryDatabaseFixture fixture, string collection) : DbContext
     {
         public DbSet<Order> Orders { get; set; } = null!;
         public DbSet<Customer> Customers { get; set; } = null!;
@@ -701,7 +687,7 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
         protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
             => optionsBuilder
                 .UseMongoDB(
-                    fixture.Client, fixture.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(provider))
+                    fixture.Client, fixture.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
 

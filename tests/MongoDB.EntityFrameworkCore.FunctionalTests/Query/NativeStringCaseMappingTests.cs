@@ -20,7 +20,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -39,14 +38,10 @@ public class NativeStringCaseMappingTests(TemporaryDatabaseFixture database) : I
         public string? Text { get; set; }
     }
 
-    public static TheoryData<string> AllModes
-        => [nameof(MongoQueryProvider.Native), nameof(MongoQueryProvider.NativeOnly)];
-
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Bare_ToUpper_projection_is_applied_client_side(string mode)
+    [Fact]
+    public void Bare_ToUpper_projection_is_applied_client_side()
     {
-        var (context, rows, logs) = Seed(nameof(Bare_ToUpper_projection_is_applied_client_side) + mode, mode);
+        var (context, rows, logs) = Seed(nameof(Bare_ToUpper_projection_is_applied_client_side));
         using (context)
         {
             Assert.Equal(rows.Select(r => r.Text?.ToUpper()),
@@ -55,11 +50,10 @@ public class NativeStringCaseMappingTests(TemporaryDatabaseFixture database) : I
         }
     }
 
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Invariant_projections_are_applied_client_side(string mode)
+    [Fact]
+    public void Invariant_projections_are_applied_client_side()
     {
-        var (context, rows, logs) = Seed(nameof(Invariant_projections_are_applied_client_side) + mode, mode);
+        var (context, rows, logs) = Seed(nameof(Invariant_projections_are_applied_client_side));
         using (context)
         {
             Assert.Equal(rows.Select(r => r.Text?.ToLowerInvariant()),
@@ -70,11 +64,10 @@ public class NativeStringCaseMappingTests(TemporaryDatabaseFixture database) : I
         }
     }
 
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void ToUpper_over_Trim_is_applied_client_side_over_the_trimmed_value(string mode)
+    [Fact]
+    public void ToUpper_over_Trim_is_applied_client_side_over_the_trimmed_value()
     {
-        var (context, rows, logs) = Seed(nameof(ToUpper_over_Trim_is_applied_client_side_over_the_trimmed_value) + mode, mode);
+        var (context, rows, logs) = Seed(nameof(ToUpper_over_Trim_is_applied_client_side_over_the_trimmed_value));
         using (context)
         {
             Assert.Equal(rows.Select(r => r.Text?.Trim().ToUpper()),
@@ -83,11 +76,10 @@ public class NativeStringCaseMappingTests(TemporaryDatabaseFixture database) : I
         }
     }
 
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Wrapped_ToLower_members_are_applied_client_side(string mode)
+    [Fact]
+    public void Wrapped_ToLower_members_are_applied_client_side()
     {
-        var (context, rows, logs) = Seed(nameof(Wrapped_ToLower_members_are_applied_client_side) + mode, mode);
+        var (context, rows, logs) = Seed(nameof(Wrapped_ToLower_members_are_applied_client_side));
         using (context)
         {
             var result = context.Entities.OrderBy(x => x.Order)
@@ -98,12 +90,11 @@ public class NativeStringCaseMappingTests(TemporaryDatabaseFixture database) : I
         }
     }
 
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Mixed_whole_entity_projection_with_a_ToLower_member_is_applied_client_side(string mode)
+    [Fact]
+    public void Mixed_whole_entity_projection_with_a_ToLower_member_is_applied_client_side()
     {
         var (context, rows, logs) = Seed(
-            nameof(Mixed_whole_entity_projection_with_a_ToLower_member_is_applied_client_side) + mode, mode);
+            nameof(Mixed_whole_entity_projection_with_a_ToLower_member_is_applied_client_side));
         using (context)
         {
             var result = context.Entities.OrderBy(x => x.Order).Select(x => new { x, U = x.Text!.ToLower() }).ToList();
@@ -139,11 +130,10 @@ public class NativeStringCaseMappingTests(TemporaryDatabaseFixture database) : I
     }
 
     // A projection that folds at translate time ($literal false/true) must read the folded value, not the receiver.
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Folded_case_mapping_comparison_projections_read_the_folded_value(string mode)
+    [Fact]
+    public void Folded_case_mapping_comparison_projections_read_the_folded_value()
     {
-        var (context, rows, _) = Seed(nameof(Folded_case_mapping_comparison_projections_read_the_folded_value) + mode, mode);
+        var (context, rows, _) = Seed(nameof(Folded_case_mapping_comparison_projections_read_the_folded_value));
         using (context)
         {
             Assert.Equal(rows.Select(r => r.Text?.ToLower() == "Seattle"),
@@ -161,7 +151,7 @@ public class NativeStringCaseMappingTests(TemporaryDatabaseFixture database) : I
     public void Value_reading_operators_over_a_projected_case_mapping_decline()
     {
         var (context, _) = SeedCaseVariants(
-            nameof(Value_reading_operators_over_a_projected_case_mapping_decline), nameof(MongoQueryProvider.NativeOnly));
+            nameof(Value_reading_operators_over_a_projected_case_mapping_decline));
         using (context)
         {
             var queries = new Func<object>[]
@@ -182,11 +172,10 @@ public class NativeStringCaseMappingTests(TemporaryDatabaseFixture database) : I
     }
 
     // Distinct dedups the raw values the server holds and the client dedups the mapped rows, so ASCII case variants collapse as they do in C#.
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Distinct_over_a_projected_case_mapping_is_finished_by_the_client(string mode)
+    [Fact]
+    public void Distinct_over_a_projected_case_mapping_is_finished_by_the_client()
     {
-        var (context, rows) = SeedCaseVariants(nameof(Distinct_over_a_projected_case_mapping_is_finished_by_the_client) + mode, mode);
+        var (context, rows) = SeedCaseVariants(nameof(Distinct_over_a_projected_case_mapping_is_finished_by_the_client));
         using (context)
         {
             var source = rows.Where(r => r.Text != null).ToList();
@@ -203,11 +192,10 @@ public class NativeStringCaseMappingTests(TemporaryDatabaseFixture database) : I
     }
 
     // Paging and predicate-free cardinality don't read the projected values, so they stay native.
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Value_free_operators_over_a_projected_case_mapping_stay_native(string mode)
+    [Fact]
+    public void Value_free_operators_over_a_projected_case_mapping_stay_native()
     {
-        var (context, rows) = SeedCaseVariants(nameof(Value_free_operators_over_a_projected_case_mapping_stay_native) + mode, mode);
+        var (context, rows) = SeedCaseVariants(nameof(Value_free_operators_over_a_projected_case_mapping_stay_native));
         using (context)
         {
             Assert.Equal(rows.OrderBy(r => r.Order).Select(r => r.Text?.ToUpper()).Take(3),
@@ -223,7 +211,7 @@ public class NativeStringCaseMappingTests(TemporaryDatabaseFixture database) : I
         }
     }
 
-    private (SingleEntityDbContext<Row>, Row[]) SeedCaseVariants(string testName, string mode)
+    private (SingleEntityDbContext<Row>, Row[]) SeedCaseVariants(string testName)
     {
         var name = TemporaryDatabaseFixtureBase.CreateCollectionName(testName) + Guid.NewGuid().ToString("N")[..8];
         var collection = database.OpenCollection<Row>(name);
@@ -239,7 +227,6 @@ public class NativeStringCaseMappingTests(TemporaryDatabaseFixture database) : I
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(Enum.Parse<MongoQueryProvider>(mode));
             });
         return (context, rows);
     }
@@ -257,7 +244,7 @@ public class NativeStringCaseMappingTests(TemporaryDatabaseFixture database) : I
 
     // Order 0: "Seattle", 1: " École ", 2: null, 3: "École".
     private (SingleEntityDbContext<Row>, Row[], List<string>) Seed(
-        string testName, string mode = nameof(MongoQueryProvider.NativeOnly))
+        string testName)
     {
         var name = TemporaryDatabaseFixtureBase.CreateCollectionName(testName) + Guid.NewGuid().ToString("N")[..8];
         var collection = database.OpenCollection<Row>(name);
@@ -276,7 +263,6 @@ public class NativeStringCaseMappingTests(TemporaryDatabaseFixture database) : I
                 b.LogTo(logs.Add)
                     .EnableSensitiveDataLogging()
                     .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(Enum.Parse<MongoQueryProvider>(mode));
             });
         return (context, rows, logs);
     }

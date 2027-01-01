@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.Driver;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -69,14 +68,11 @@ public class NativeGroupByDateFromStoredNumbersTests(TemporaryDatabaseFixture da
     {
         var collection = NewCollection(name, Periods());
 
-        foreach (var mode in translated ? new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native } : [MongoQueryProvider.NativeOnly])
-        {
-            using var db = CreateContext(collection, mode);
-            if (translated)
-                Assert.Equal(Rows(query(Periods().AsQueryable())), Rows(query(db.Entities)));
-            else
-                Assert.Contains("could not be translated", Assert.ThrowsAny<InvalidOperationException>(() => Rows(query(db.Entities))).Message);
-        }
+        using var db = CreateContext(collection);
+        if (translated)
+            Assert.Equal(Rows(query(Periods().AsQueryable())), Rows(query(db.Entities)));
+        else
+            Assert.Contains("could not be translated", Assert.ThrowsAny<InvalidOperationException>(() => Rows(query(db.Entities))).Message);
     }
 
     public static TheoryData<string, Func<IQueryable<Period>, IEnumerable>, Action<Period>> Mistakes()
@@ -104,12 +100,9 @@ public class NativeGroupByDateFromStoredNumbersTests(TemporaryDatabaseFixture da
         var collection = NewCollection(name, periods);
         Assert.ThrowsAny<Exception>(() => Rows(query(periods.AsQueryable())));
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(collection, mode);
-            Assert.Throws<MongoCommandException>(() => Rows(query(db.Entities)));
-            Assert.Equal(Rows(query(periods.Where(p => p.Id != 3).AsQueryable())), Rows(query(db.Entities.Where(p => p.Id != 3))));
-        }
+        using var db = CreateContext(collection);
+        Assert.Throws<MongoCommandException>(() => Rows(query(db.Entities)));
+        Assert.Equal(Rows(query(periods.Where(p => p.Id != 3).AsQueryable())), Rows(query(db.Entities.Where(p => p.Id != 3))));
     }
 
     [Theory]
@@ -120,7 +113,7 @@ public class NativeGroupByDateFromStoredNumbersTests(TemporaryDatabaseFixture da
         var collection = NewCollection("missing " + element, Periods());
         collection.Raw.UpdateOne(new BsonDocument("_id", 3), new BsonDocument("$unset", new BsonDocument(element, "")));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         Assert.Contains(
             "There is no such date: ",
             Assert.Throws<MongoCommandException>(() => db.Entities.GroupBy(p => new DateTime(p.Year, p.Month, 1)).Select(g => g.Count()).ToList()).Message);
@@ -141,13 +134,13 @@ public class NativeGroupByDateFromStoredNumbersTests(TemporaryDatabaseFixture da
     private TestCollection<Period> NewCollection(string name, Period[] periods)
     {
         var collection = database.NewCollection<Period>(prefix: name.Replace(' ', '_').Replace(",", ""));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         db.AddRange(periods);
         db.SaveChanges();
         return collection;
     }
 
-    private static SingleEntityDbContext<Period> CreateContext(TestCollection<Period> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Period> CreateContext(TestCollection<Period> collection)
         => SingleEntityDbContext.Create(
             collection,
             b => b.Entity<Period>(
@@ -159,7 +152,6 @@ public class NativeGroupByDateFromStoredNumbersTests(TemporaryDatabaseFixture da
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private static Period NewPeriod(int id, int year, int month, int day)

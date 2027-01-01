@@ -22,7 +22,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -108,14 +107,11 @@ public class NativeStringConcatTests(TemporaryDatabaseFixture database) : IClass
     // evaluating client-side and never exercising the native $concat path.
     private static void AssertConcatMatchesOracle(TestCollection<Row> collection, Expression<Func<Row, string>> selector)
     {
-        using var oracleDb = CreateContext(collection, MongoQueryProvider.Native);
+        using var oracleDb = CreateContext(collection);
         var oracle = oracleDb.Entities.AsNoTracking().ToList().Select(selector.Compile()).ToList();
 
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         Assert.Equal(oracle, nativeOnly.Entities.AsNoTracking().Select(selector).ToList());
-
-        using var native = CreateContext(collection, MongoQueryProvider.Native);
-        Assert.Equal(oracle, native.Entities.AsNoTracking().Select(selector).ToList());
     }
 
     // DateTime: must go native under NativeOnly, give the server's rendering, and differ from the CLR
@@ -123,10 +119,10 @@ public class NativeStringConcatTests(TemporaryDatabaseFixture database) : IClass
     private static void AssertConcatAcceptedDivergence(
         TestCollection<Row> collection, Expression<Func<Row, string>> selector, string expected)
     {
-        using var oracleDb = CreateContext(collection, MongoQueryProvider.Native);
+        using var oracleDb = CreateContext(collection);
         var oracle = oracleDb.Entities.AsNoTracking().ToList().Select(selector.Compile()).ToList();
 
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().Select(selector).ToList();
 
         Assert.Equal([expected], nativeOnlyResult);
@@ -143,12 +139,11 @@ public class NativeStringConcatTests(TemporaryDatabaseFixture database) : IClass
     private string UniqueCollectionName(string name)
         => TemporaryDatabaseFixtureBase.CreateCollectionName(name) + Guid.NewGuid().ToString("N")[..8];
 
-    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 }

@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -102,12 +101,9 @@ public class NativeJoinScopeMissingScalarTests(TemporaryDatabaseFixture database
         var (run, expected) = MissingElementShapes[shape];
         var prefix = Seed();
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            var actual = RowSets.Select(ids => Run(prefix, mode, run, ids)).ToList();
+        var actual = RowSets.Select(ids => Run(prefix, run, ids)).ToList();
 
-            Assert.True(expected.SequenceEqual(actual), $"{mode}: expected [{string.Join("; ", expected)}], got [{string.Join("; ", actual)}]");
-        }
+        Assert.True(expected.SequenceEqual(actual), $"expected [{string.Join("; ", expected)}], got [{string.Join("; ", actual)}]");
     }
 
     // Order 12 has no customer, 15 refers to one that doesn't exist, 10 has one; 14's omits every field and has no region.
@@ -150,6 +146,9 @@ public class NativeJoinScopeMissingScalarTests(TemporaryDatabaseFixture database
         ["array_item"] = (q => Join(q.Select(o => o.Customer!.Nums[1])), "4", Unmatched),
         ["wrapped_array_max"] = (q => Join(q.Select(o => new { V = o.Customer!.Nums.Max() }).AsEnumerable().Select(a => a.V)), "4", Unmatched),
         ["concat"] = (q => Join(q.Select(o => o.Customer!.Rank).Concat(q.Where(o => o.Id > 99).Select(o => o.Id))), "5", "0"),
+        ["union_distinct"] = (q => Join(q.Select(o => o.Customer!.Rank).Union(q.Select(o => o.Customer!.Rank).Distinct())), "5", "0"),
+        ["union_conditional"] = (q => Join(q.Select(o => new { V = o.Id > 99 ? -1 : o.Customer!.Rank }).Union(q.Select(o => new { V = o.Id > 99 ? -1 : o.Customer!.Rank }).Distinct())
+            .AsEnumerable().Select(a => a.V)), "5", "0"),
     };
 
     public static TheoryData<string> UnmatchedShapeNames => [.. UnmatchedShapes.Keys];
@@ -161,13 +160,10 @@ public class NativeJoinScopeMissingScalarTests(TemporaryDatabaseFixture database
         var (run, matched, missingElement) = UnmatchedShapes[shape];
         var prefix = Seed();
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            Assert.Equal(matched, Run(prefix, mode, run, 10));
-            Assert.Equal(missingElement, Run(prefix, mode, run, 14));
-            Assert.Equal(Unmatched, Run(prefix, mode, run, 12));
-            Assert.Equal(Unmatched, Run(prefix, mode, run, 15));
-        }
+        Assert.Equal(matched, Run(prefix, run, 10));
+        Assert.Equal(missingElement, Run(prefix, run, 14));
+        Assert.Equal(Unmatched, Run(prefix, run, 12));
+        Assert.Equal(Unmatched, Run(prefix, run, 15));
     }
 
     // What a value can be null in, or what doesn't read it, is unaffected.
@@ -200,10 +196,7 @@ public class NativeJoinScopeMissingScalarTests(TemporaryDatabaseFixture database
         var (run, expected) = NullableShapes[shape];
         var prefix = Seed();
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            Assert.Equal(expected, Run(prefix, mode, q => run(q.OrderBy(o => o.Id)), 10, 12, 15));
-        }
+        Assert.Equal(expected, Run(prefix, q => run(q.OrderBy(o => o.Id)), 10, 12, 15));
     }
 
     // Orders 10 and 11 have a customer, 12 has none. A value that can be null can be read from a nested object after a Distinct.
@@ -225,7 +218,7 @@ public class NativeJoinScopeMissingScalarTests(TemporaryDatabaseFixture database
     {
         var (run, expected) = NestedShapes[shape];
 
-        Assert.Equal(expected, Run(Seed(), MongoQueryProvider.NativeOnly, run, 10, 11, 12));
+        Assert.Equal(expected, Run(Seed(), run, 10, 11, 12));
     }
 
     // It is missing for order 12, which these would read as 0 or leave out (#530).
@@ -246,19 +239,17 @@ public class NativeJoinScopeMissingScalarTests(TemporaryDatabaseFixture database
     public void Non_nullable_member_of_a_nested_object_after_Distinct_is_refused(string shape)
     {
         var prefix = Seed();
-        using var db = CreateContext(prefix, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(prefix);
 
         Assert.Throws<NativeTranslationNotSupportedException>(() => RefusedNestedShapes[shape](db.Orders.Where(o => o.Id <= 12)));
     }
 
     // As in EF Core's relational providers, where a collection is a subquery.
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Array_of_a_reference_that_is_not_there_is_empty(MongoQueryProvider mode)
+    [Fact]
+    public void Array_of_a_reference_that_is_not_there_is_empty()
     {
         var prefix = Seed();
-        string Query(Func<IQueryable<Order>, string> run) => Run(prefix, mode, q => run(q.OrderBy(o => o.Id)), 10, 12, 15);
+        string Query(Func<IQueryable<Order>, string> run) => Run(prefix, q => run(q.OrderBy(o => o.Id)), 10, 12, 15);
 
         Assert.Equal("2,0,0", Query(q => Join(q.Select(o => o.Customer!.Nums.Count))));
         Assert.Equal("1,0,0", Query(q => Join(q.Select(o => o.Customer!.Nums.Count(n => n > 3)))));
@@ -269,10 +260,8 @@ public class NativeJoinScopeMissingScalarTests(TemporaryDatabaseFixture database
     }
 
     // Reads whole documents.
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Value_beside_the_included_reference_throws_when_it_is_not_there(MongoQueryProvider mode)
+    [Fact]
+    public void Value_beside_the_included_reference_throws_when_it_is_not_there()
     {
         var prefix = Seed();
         Func<IQueryable<Order>, string>[] shapes =
@@ -283,9 +272,9 @@ public class NativeJoinScopeMissingScalarTests(TemporaryDatabaseFixture database
 
         foreach (var run in shapes)
         {
-            Assert.Equal("5", Run(prefix, mode, run, 10));
-            Assert.Equal(Unmatched, Run(prefix, mode, run, 12));
-            Assert.Equal(Unmatched, Run(prefix, mode, run, 15));
+            Assert.Equal("5", Run(prefix, run, 10));
+            Assert.Equal(Unmatched, Run(prefix, run, 12));
+            Assert.Equal(Unmatched, Run(prefix, run, 15));
         }
     }
 
@@ -293,18 +282,15 @@ public class NativeJoinScopeMissingScalarTests(TemporaryDatabaseFixture database
     public void Left_join_value_throws_when_nothing_matched()
     {
         var prefix = Seed();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            Assert.Equal("5", LeftJoin(prefix, mode, 10));
-            Assert.Equal("0", LeftJoin(prefix, mode, 14));
-            Assert.Equal(Unmatched, LeftJoin(prefix, mode, 12));
-            Assert.Equal(Unmatched, LeftJoin(prefix, mode, 15));
-        }
+        Assert.Equal("5", LeftJoin(prefix, 10));
+        Assert.Equal("0", LeftJoin(prefix, 14));
+        Assert.Equal(Unmatched, LeftJoin(prefix, 12));
+        Assert.Equal(Unmatched, LeftJoin(prefix, 15));
     }
 
-    private string LeftJoin(string prefix, MongoQueryProvider mode, int id)
+    private string LeftJoin(string prefix, int id)
     {
-        using var db = CreateContext(prefix, mode);
+        using var db = CreateContext(prefix);
         return Outcome(() => Join(
             (from o in db.Orders.Where(o => o.Id == id)
              join c in db.Customers on o.CustomerId equals c.Id into g
@@ -312,9 +298,9 @@ public class NativeJoinScopeMissingScalarTests(TemporaryDatabaseFixture database
              select new { o.Id, c.Rank }).AsEnumerable().Select(a => a.Rank)));
     }
 
-    private string Run(string prefix, MongoQueryProvider mode, Func<IQueryable<Order>, string> run, params int[] ids)
+    private string Run(string prefix, Func<IQueryable<Order>, string> run, params int[] ids)
     {
-        using var db = CreateContext(prefix, mode);
+        using var db = CreateContext(prefix);
         return Outcome(() => run(db.Orders.Where(o => ids.Contains(o.Id))));
     }
 
@@ -369,10 +355,10 @@ public class NativeJoinScopeMissingScalarTests(TemporaryDatabaseFixture database
         return prefix;
     }
 
-    private Ctx CreateContext(string prefix, MongoQueryProvider mode)
+    private Ctx CreateContext(string prefix)
         => new(
             new DbContextOptionsBuilder<Ctx>()
-                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, b => b.UseQueryProvider(mode))
+                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .Options,

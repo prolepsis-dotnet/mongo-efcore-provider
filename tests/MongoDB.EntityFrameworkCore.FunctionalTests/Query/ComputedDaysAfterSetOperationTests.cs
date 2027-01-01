@@ -18,7 +18,6 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -181,25 +180,22 @@ public class ComputedDaysAfterSetOperationTests(TemporaryDatabaseFixture databas
     {
         using var zone = new LocalTimeZone(-5);
         var expected = Show(query(Visits(linked: true).AsQueryable()), isOrdered);
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(mode);
-            var actual = Show(query(db.Visits), isOrdered);
-            Assert.True(expected == actual, $"{text} ({mode})\nexpected {expected}\nactual   {actual}");
-        }
+        using var db = CreateContext();
+        var actual = Show(query(db.Visits), isOrdered);
+        Assert.True(expected == actual, $"{text}\nexpected {expected}\nactual   {actual}");
     }
 
     private string Query<T>(Func<IQueryable<Visit>, IEnumerable<T>> query)
     {
         using var zone = new LocalTimeZone(-5);
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateContext();
         return Show(query(db.Visits));
     }
 
     private void CheckRefused<T>(Func<IQueryable<Visit>, IEnumerable<T>> query, [CallerArgumentExpression(nameof(query))] string text = "")
     {
         using var zone = new LocalTimeZone(-5);
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateContext();
         var exception = Record.Exception(() => Show(query(db.Visits)));
         Assert.True(exception is NativeTranslationNotSupportedException, $"{text}: {exception}");
     }
@@ -211,10 +207,10 @@ public class ComputedDaysAfterSetOperationTests(TemporaryDatabaseFixture databas
         return string.Join(", ", isOrdered ? texts : texts.Order(StringComparer.Ordinal));
     }
 
-    private VisitContext CreateContext(MongoQueryProvider mode)
+    private VisitContext CreateContext()
     {
         var db = new VisitContext(new DbContextOptionsBuilder<VisitContext>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning)).Options);
         if (!db.Visits.Any())
         {

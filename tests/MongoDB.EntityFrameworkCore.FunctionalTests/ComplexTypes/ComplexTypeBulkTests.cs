@@ -119,11 +119,10 @@ public class ComplexTypeBulkTests(TemporaryDatabaseFixture database) : IClassFix
         public IMongoCollection<BsonDocument> Raw { get; }
             = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
 
-        public SingleEntityDbContext<BCustomer> Context(MongoQueryProvider mode = MongoQueryProvider.Native)
+        public SingleEntityDbContext<BCustomer> Context()
             => SingleEntityDbContext.Create(Collection, Configure, null, b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
         /// <summary>
@@ -305,8 +304,7 @@ public class ComplexTypeBulkTests(TemporaryDatabaseFixture database) : IClassFix
     {
         var collection = database.NewCollection<RepRoot>(nameof(Self_referencing_setter_on_a_represented_ROOT_scalar_is_refused_natively) + Guid.NewGuid().ToString("N")[..6]);
         using var db = SingleEntityDbContext.Create(collection,
-            mb => mb.Entity<RepRoot>().Property(r => r.Rep).Metadata.SetBsonRepresentation(BsonType.String, null, null),
-            optionsBuilderAction: b => new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly));
+            mb => mb.Entity<RepRoot>().Property(r => r.Rep).Metadata.SetBsonRepresentation(BsonType.String, null, null));
         db.Entities.Add(new RepRoot { Rank = 3, Rep = 1 });
         db.SaveChanges();
 
@@ -324,8 +322,7 @@ public class ComplexTypeBulkTests(TemporaryDatabaseFixture database) : IClassFix
         var id = ObjectId.GenerateNewId();
         raw.InsertOne(new BsonDocument { { "_id", id }, { "Rank", 3 }, { "Rep", "1" } });
         using (var db = SingleEntityDbContext.Create(collection,
-                   mb => mb.Entity<RepRoot>().Property(r => r.Rep).Metadata.SetBsonRepresentation(BsonType.String, null, null),
-                   optionsBuilderAction: b => new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.Native)))
+                   mb => mb.Entity<RepRoot>().Property(r => r.Rep).Metadata.SetBsonRepresentation(BsonType.String, null, null)))
         {
             var exception = Assert.ThrowsAny<InvalidOperationException>(
                 () => db.Entities.ExecuteUpdate(s => s.SetProperty(r => r.Rep, r => r.Rank)));
@@ -384,7 +381,7 @@ public class ComplexTypeBulkTests(TemporaryDatabaseFixture database) : IClassFix
             ("a", d => { d["bill"] = bill.DeepClone(); d["Shipping"] = ship.DeepClone(); }),
             ("c", d => { d["bill"] = bill.DeepClone(); d["Shipping"] = ship.DeepClone(); }));
 
-        using var read = store.Context(MongoQueryProvider.NativeOnly);
+        using var read = store.Context();
         Assert.Equal(["N/8/80/9.5", "Z/3/30/3.5", "N/8/80/9.5"],
             read.Entities.AsNoTracking().OrderBy(c => c.Name).ToList().Select(c => $"{c.Billing.City}/{c.Billing.Code}/{c.Billing.Rep}/{c.Billing.Location.Lat}"));
     }
@@ -537,7 +534,7 @@ public class ComplexTypeBulkTests(TemporaryDatabaseFixture database) : IClassFix
     private void AssertBulkSelectsTheQueryRows(Expression<Func<BCustomer, bool>> predicate, string[] expected, [CallerMemberName] string name = "")
     {
         var queryStore = Seed(name);
-        using (var db = queryStore.Context(MongoQueryProvider.NativeOnly))
+        using (var db = queryStore.Context())
         {
             Assert.Equal(expected, db.Entities.AsNoTracking().Where(predicate).Select(c => c.Name).ToList().Order(StringComparer.Ordinal));
         }
@@ -599,17 +596,14 @@ public class ComplexTypeBulkTests(TemporaryDatabaseFixture database) : IClassFix
     {
         var store = Seed();
         var other = new BAddr { City = "X", Street = "b-st", Code = 1, Rep = 10, Location = new GeoPoint { Lat = 1.5 } };
-        using var query = store.Context(MongoQueryProvider.NativeOnly);
+        using var query = store.Context();
         Assert.Equal(["a"], query.Entities.AsNoTracking().Where(c => c.Billing == other).Select(c => c.Name).ToList());
 
         // The bulk operation selects the same row.
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            var native = Seed();
-            using var db = native.Context(mode);
-            Assert.Equal(1, db.Entities.Where(c => c.Billing == other).ExecuteDelete());
-            Assert.Equal(["b", "c"], db.Entities.AsNoTracking().OrderBy(c => c.Name).Select(c => c.Name).ToList());
-        }
+        var native = Seed();
+        using var db = native.Context();
+        Assert.Equal(1, db.Entities.Where(c => c.Billing == other).ExecuteDelete());
+        Assert.Equal(["b", "c"], db.Entities.AsNoTracking().OrderBy(c => c.Name).Select(c => c.Name).ToList());
     }
 
     [Fact]
@@ -743,11 +737,10 @@ public class ComplexTypeBulkTests(TemporaryDatabaseFixture database) : IClassFix
         public IMongoCollection<BsonDocument> Raw { get; }
             = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
 
-        public SingleEntityDbContext<OHolder> Context(MongoQueryProvider mode = MongoQueryProvider.Native)
+        public SingleEntityDbContext<OHolder> Context()
             => SingleEntityDbContext.Create(collection, mb => mb.Entity<OHolder>().ComplexProperty(h => h.Opt), null, b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
         public List<string> Stored()
@@ -871,7 +864,7 @@ public class ComplexTypeBulkTests(TemporaryDatabaseFixture database) : IClassFix
     private void AssertOptional(Expression<Func<OHolder, bool>> predicate, string[] expected, [CallerMemberName] string name = "")
     {
         var query = SeedOptional(name);
-        using (var db = query.Context(MongoQueryProvider.NativeOnly))
+        using (var db = query.Context())
         {
             Assert.Equal(expected, db.Entities.AsNoTracking().Where(predicate).Select(h => h.Name).ToList().Order(StringComparer.Ordinal));
         }

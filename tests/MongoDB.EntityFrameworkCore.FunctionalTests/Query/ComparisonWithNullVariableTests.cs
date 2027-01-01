@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -34,13 +33,10 @@ public class ComparisonWithNullVariableTests(TemporaryDatabaseFixture database) 
     public enum Level { Low, High }
 
     // Each query runs with null, with a value, and with null again, so that the cached plan is used for both.
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void Filters(MongoQueryProvider mode)
+    [Fact]
+    public void Filters()
     {
-        using var db = CreateContext(mode, "nullVariableItems");
+        using var db = CreateContext("nullVariableItems");
         var failures = new List<string>();
         foreach (var isNull in new[] { true, false, true })
         {
@@ -94,12 +90,8 @@ public class ComparisonWithNullVariableTests(TemporaryDatabaseFixture database) 
             Check("element of a dictionary", q => q.Where(x => x.Limits["a"] <= n));
             Check("first of a list", q => q.Where(x => x.Numbers[0] <= n));
             Check("any of a list", q => q.Where(x => x.Numbers.Any(v => v <= n)));
-            // The driver has no form for this one that is right: it fails.
-            if (mode != MongoQueryProvider.DriverLinq)
-            {
-                Check("all of a list", q => q.Where(x => x.Numbers.All(v => v >= n)));
-                Check("not all of a list", q => q.Where(x => !x.Numbers.All(v => v > n)));
-            }
+            Check("all of a list", q => q.Where(x => x.Numbers.All(v => v >= n)));
+            Check("not all of a list", q => q.Where(x => !x.Numbers.All(v => v > n)));
 
             // The compiler warns about a null literal, but an expression that is built in code can have one.
             Check("null itself", q => q.Where(Compare(ExpressionType.LessThanOrEqual, isNull ? null : 2)));
@@ -116,12 +108,6 @@ public class ComparisonWithNullVariableTests(TemporaryDatabaseFixture database) 
                 catch (Exception e)
                 {
                     actual = $"{e.GetType().Name}: {e.Message}";
-                }
-
-                // The driver compares a null field as less than every value in an aggregation expression.
-                if (mode == MongoQueryProvider.DriverLinq && !isNull && name is ("computed" or "element" or "no element" or "in a subquery of values" or "text"))
-                {
-                    return;
                 }
 
                 if (actual != expected)
@@ -144,18 +130,16 @@ public class ComparisonWithNullVariableTests(TemporaryDatabaseFixture database) 
     [Fact]
     public void A_value_that_is_stored_as_null_is_not_null()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, "nullVariableItems");
+        using var db = CreateContext("nullVariableItems");
         var zero = 0;
         Assert.Equal([1], db.Items.Where(x => x.ZeroIsNull <= zero).Select(x => x.Id).ToList());
     }
 
 #if !EF8
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void ExecuteDelete_deletes_nothing(MongoQueryProvider mode)
+    [Fact]
+    public void ExecuteDelete_deletes_nothing()
     {
-        using var db = CreateContext(mode, "nullVariableBulk" + mode);
+        using var db = CreateContext("nullVariableBulk");
         int? n = null;
         Assert.Equal(0, db.Items.Where(x => x.N <= n).ExecuteDelete());
         Assert.Equal(0, db.Items.Where(x => x.N >= n).ExecuteDelete());
@@ -169,12 +153,10 @@ public class ComparisonWithNullVariableTests(TemporaryDatabaseFixture database) 
         Assert.Equal(1, db.Items.Where(x => x.N <= n).ExecuteDelete());
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void A_constant(MongoQueryProvider mode)
+    [Fact]
+    public void A_constant()
     {
-        using var db = CreateContext(mode, "nullVariableItems");
+        using var db = CreateContext("nullVariableItems");
         int? n = null;
         Assert.Empty(db.Items.Where(x => x.N <= EF.Constant(n)).ToList());
         Assert.Empty(db.Items.Where(x => x.N >= EF.Constant(n) && x.Id > 0).ToList());
@@ -197,14 +179,13 @@ public class ComparisonWithNullVariableTests(TemporaryDatabaseFixture database) 
             Level = n is { } level ? (Level)(level - 1) : null, Part = new Part { N = n }, Parts = [new Part { N = n }, new Part { N = id + 5 }]
         };
 
-    private Db CreateContext(MongoQueryProvider mode, string collection)
+    private Db CreateContext(string collection)
     {
         var options = new DbContextOptionsBuilder<Db>()
             .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             // The model depends on the name of the collection.
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-        new MongoDbContextOptionsBuilder(options).UseQueryProvider(mode);
 
         var db = new Db(options.Options, collection);
         if (!db.Items.Any())

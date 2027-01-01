@@ -17,7 +17,6 @@ using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -172,19 +171,16 @@ public class DateArithmeticThenOperatorTests(TemporaryDatabaseFixture database) 
     {
         using var zone = new LocalTimeZone(-5);
         var expected = Show(query(Visits(linked: true).AsQueryable()));
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(mode);
-            var actual = Show(query(db.Visits));
-            Assert.True(expected == actual, $"{text} ({mode})\nexpected {expected}\nactual   {actual}");
-        }
+        using var db = CreateContext();
+        var actual = Show(query(db.Visits));
+        Assert.True(expected == actual, $"{text}\nexpected {expected}\nactual   {actual}");
     }
 
     private void CheckThrows<T>(Func<IQueryable<Visit>, IEnumerable<T>> query)
     {
         using var zone = new LocalTimeZone(-5);
         Assert.ThrowsAny<Exception>(() => Show(query(Visits(linked: true).AsQueryable())));
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateContext();
         var exception = Assert.Throws<InvalidOperationException>(() => Show(query(db.Visits)));
         // The text is that of the runtime.
         Assert.Equal(Assert.Throws<InvalidOperationException>(() => _ = ((DateTime?)null)!.Value).Message, exception.Message);
@@ -193,7 +189,7 @@ public class DateArithmeticThenOperatorTests(TemporaryDatabaseFixture database) 
     private void CheckRefused<T>(Func<IQueryable<Visit>, IEnumerable<T>> query, [CallerArgumentExpression(nameof(query))] string text = "")
     {
         using var zone = new LocalTimeZone(-5);
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateContext();
         var exception = Record.Exception(() => Show(query(db.Visits)));
         Assert.True(exception is NativeTranslationNotSupportedException, $"{text}: {exception}");
     }
@@ -208,10 +204,10 @@ public class DateArithmeticThenOperatorTests(TemporaryDatabaseFixture database) 
             _ => r.ToString()
         }).Order(StringComparer.Ordinal));
 
-    private VisitContext CreateContext(MongoQueryProvider mode)
+    private VisitContext CreateContext()
     {
         var db = new VisitContext(new DbContextOptionsBuilder<VisitContext>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning)).Options);
         if (!db.Visits.Any())
         {

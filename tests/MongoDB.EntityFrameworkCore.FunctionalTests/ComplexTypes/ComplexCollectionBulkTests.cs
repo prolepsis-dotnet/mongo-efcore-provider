@@ -143,11 +143,10 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
         public IMongoCollection<BsonDocument> Raw { get; }
             = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
 
-        public SingleEntityDbContext<Route> Context(MongoQueryProvider mode = MongoQueryProvider.Native)
+        public SingleEntityDbContext<Route> Context()
             => SingleEntityDbContext.Create(collection, Configure, null, b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
         public List<BsonDocument> Stored() => Raw.Find(FilterDefinition<BsonDocument>.Empty).ToList().OrderBy(d => d["_id"]).ToList();
@@ -169,7 +168,7 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
 
     private static string[] QueryRows(Store store, Expression<Func<Route, bool>> predicate)
     {
-        using var db = store.Context(MongoQueryProvider.NativeOnly);
+        using var db = store.Context();
         return [.. db.Entities.AsNoTracking().Where(predicate).Select(r => r.Name).ToList().Order(StringComparer.Ordinal)];
     }
 
@@ -520,7 +519,7 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
         RefusedQuery(store, db => Names(db.Entities.Where(r => r.Stops == null)));
 
         // The empty checks are native.
-        using (var db = store.Context(MongoQueryProvider.NativeOnly))
+        using (var db = store.Context())
         {
             Assert.Equal(["r-empty", "r-emptyelem", "r-missing", "r-mixed", "r-nullarr"], Names(db.Entities.Where(r => !r.Detours!.Any())));
             Assert.Equal(["r-empty", "r-emptyelem", "r-missing", "r-mixed", "r-nullarr"], Names(db.Entities.Where(r => r.Detours!.Count == 0)));
@@ -535,17 +534,14 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
     /// <summary>The query is translated natively and returns <paramref name="expected"/>.</summary>
     private static void ServedQuery(Store store, Func<SingleEntityDbContext<Route>, IEnumerable<string>> query, string[] expected)
     {
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = store.Context(mode);
-            Assert.Equal(expected, query(db).Order(StringComparer.Ordinal));
-        }
+        using var db = store.Context();
+        Assert.Equal(expected, query(db).Order(StringComparer.Ordinal));
     }
 
     /// <summary>The query has no native translation, and is refused.</summary>
     private static void RefusedQuery(Store store, Func<SingleEntityDbContext<Route>, IEnumerable<string>> query)
     {
-        using var db = store.Context(MongoQueryProvider.NativeOnly);
+        using var db = store.Context();
         Assert.Throws<NativeTranslationNotSupportedException>(() => query(db).ToList());
     }
 
@@ -590,7 +586,7 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
         Assert.Equal(new BsonArray(), stored["r-null"]["Stops"]);
         Assert.Equal(new BsonArray(), stored["r-mixed"]["Stops"]);
 
-        using var read = store.Context(MongoQueryProvider.NativeOnly);
+        using var read = store.Context();
         Assert.Equal(["Rome/9/t"], read.Entities.AsNoTracking().Where(r => r.Name == "r-full").ToList().Single().Stops.Select(s => $"{s.City}/{s.Code}/{s.Tags.Single().Label}"));
     }
 
@@ -767,7 +763,6 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
             b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
             });
         return (raw, db, seed);
     }
@@ -848,13 +843,12 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
 
     // ── Model-level query filters ───────────────────────────────────────────────────────────────
 
-    private SingleEntityDbContext<Route> FilteredContext(Store store, Expression<Func<Route, bool>> filter, MongoQueryProvider mode = MongoQueryProvider.Native)
+    private SingleEntityDbContext<Route> FilteredContext(Store store, Expression<Func<Route, bool>> filter)
         => SingleEntityDbContext.Create(
             store.Collection,
             mb => { Configure(mb); mb.Entity<Route>().HasQueryFilter(filter); }, null, b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     [Fact]
@@ -884,7 +878,7 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
     public void A_query_filter_with_a_safe_element_predicate_selects_the_query_rows()
     {
         var queryStore = Seed();
-        using (var db = FilteredContext(queryStore, r => r.Stops.Any(s => s.City == "Oslo"), MongoQueryProvider.NativeOnly))
+        using (var db = FilteredContext(queryStore, r => r.Stops.Any(s => s.City == "Oslo")))
         {
             Assert.Equal(["r-full", "r-mixed"], db.Entities.AsNoTracking().Select(r => r.Name).ToList().Order(StringComparer.Ordinal));
             Assert.Equal(AllRows, db.Entities.IgnoreQueryFilters().AsNoTracking().Select(r => r.Name).ToList().Order(StringComparer.Ordinal));
@@ -982,7 +976,7 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
                 return collection;
             }
 
-            SingleEntityDbContext<HopRoute> Ctx(TestCollection<HopRoute> c, MongoQueryProvider mode)
+            SingleEntityDbContext<HopRoute> Ctx(TestCollection<HopRoute> c)
                 => SingleEntityDbContext.Create(c, mb => mb.Entity<HopRoute>().ComplexProperty(r => r.Opt, o => o.ComplexCollection(x => x.Stops, st =>
                 {
                     st.Property(x => x.City).Metadata.SetElementName("city");
@@ -992,16 +986,15 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
                 })), null, b =>
                 {
                     b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                    new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
                 });
 
-            using (var db = Ctx(New(), MongoQueryProvider.NativeOnly))
+            using (var db = Ctx(New()))
             {
                 Assert.Equal(expected, db.Entities.AsNoTracking().Where(predicate).Select(r => r.Name).ToList().Order(StringComparer.Ordinal));
             }
 
             var update = New();
-            using (var db = Ctx(update, MongoQueryProvider.Native))
+            using (var db = Ctx(update))
             {
                 Assert.Equal(expected.Length, db.Entities.Where(predicate).ExecuteUpdate(s => s.SetProperty(r => r.Rank, 1)));
             }
@@ -1013,7 +1006,7 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
                 raw.Find(FilterDefinition<BsonDocument>.Empty).ToList().Select(d => d.Contains("Opt") ? d["Opt"].ToJson() : "<missing>").Order(StringComparer.Ordinal));
 
             var delete = New();
-            using (var db = Ctx(delete, MongoQueryProvider.Native))
+            using (var db = Ctx(delete))
             {
                 Assert.Equal(expected.Length, db.Entities.Where(predicate).ExecuteDelete());
             }

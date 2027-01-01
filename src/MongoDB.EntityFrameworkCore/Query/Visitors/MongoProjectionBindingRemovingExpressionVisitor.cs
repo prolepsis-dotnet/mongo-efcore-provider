@@ -77,19 +77,6 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     /// <summary>True for the fallback shaper, which sees whole un-projected documents.</summary>
     protected virtual bool ReadsUnprojectedDocuments => false;
 
-    /// <summary>
-    /// True when an owned entity's owner key may legitimately be absent from the shaped document, so a missing key reads
-    /// as a non-null placeholder instead of throwing (see the mixed visitor's retained-Select case).
-    /// </summary>
-    protected virtual bool OwnerKeyMayBeAbsent => false;
-
-    /// <summary>
-    /// The projected document key an owned-reference leaf is read from when the driver returns projected documents (a retained
-    /// pushed-down <c>Select</c>): the member name, which differs from the navigation's own element name once the leaf is renamed
-    /// (<c>new { R = x.O }</c>). <see langword="null"/> keeps the navigation's element name.
-    /// </summary>
-    protected virtual string? ResolveProjectedOwnedReferenceAlias(INavigation navigation) => null;
-
     /// <summary>Whether <paramref name="alias"/> is a native whole-root-entity ("$$ROOT") leaf.</summary>
     private bool IsWholeRootEntityAlias(string? alias)
         => alias != null
@@ -311,8 +298,8 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                         if (TryResolveFieldAccess(castLeaf.Operand).Property is { } relabelProperty
                             && NativeProjectionBinder.IsClientRelabelCast(castLeaf, relabelProperty))
                         {
-                            // Another operand's null isn't the default of a required property.
-                            var storedRead = ReadsNullOfAnOperand(projection.Alias, projectionBindingExpression.Type)
+                            // `(int?)o.Box.Rank` is null without a Box, and another operand's null isn't the default of a required property either.
+                            var storedRead = projectionBindingExpression.Type.IsNullableType()
                                 ? BsonBinding.CreateGetScalarProjectionValueExpression(
                                     DocParameter, projection.Alias, relabelProperty, relabelProperty.ClrType.MakeNullable(), true)
                                 : BsonBinding.CreateGetValueExpression(
@@ -326,7 +313,9 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                             return groupValueRead;
                         }
 
+                        // `(decimal?)o.Customer.Fee`: the cast changes no value, so what is stored was projected.
                         return TryCreateRequiredScalarCastRead(castLeaf, projection.Alias, projectionBindingExpression.Type, out var castRead)
+                               || TryCreateJoinScopeLiftedRead(projection.Alias, projectionBindingExpression.Type, out castRead)
                             ? castRead
                             : CreateAliasRead(projection.Alias, projectionBindingExpression.Type);
                     }
@@ -741,12 +730,6 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                         _projectionBindings[accessExpression] = parameterExpression;
                         fieldName ??= entityProjectionExpression.Name;
 
-                        if (accessExpression is ObjectAccessExpression { Navigation: { } projectedNavigation }
-                            && ResolveProjectedOwnedReferenceAlias(projectedNavigation) is { } projectedAlias)
-                        {
-                            fieldName = projectedAlias;
-                        }
-
                         switch (accessExpression)
                         {
                             case ObjectAccessExpression crossCollectionAccess
@@ -916,26 +899,6 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         return base.VisitMethodCall(methodCallExpression);
     }
 
-    // A non-null stand-in for an absent owner key: default for a non-nullable value type, "" for string. Other key
-    // types have no safe stand-in, so the read stays required.
-    private static bool TryGetOwnerKeyPlaceholder(Type keyType, [NotNullWhen(true)] out object? placeholder)
-    {
-        if (keyType == typeof(string))
-        {
-            placeholder = string.Empty;
-            return true;
-        }
-
-        if (keyType.IsValueType && Nullable.GetUnderlyingType(keyType) == null)
-        {
-            placeholder = Activator.CreateInstance(keyType)!;
-            return true;
-        }
-
-        placeholder = null;
-        return false;
-    }
-
     protected Expression CreateGetValueExpression(
         Expression docExpression,
         IProperty property,
@@ -1003,20 +966,6 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
 
                     if (ownerBsonDocExpression != null)
                     {
-                        // The principal is the owner's own stored key (another owned key up the chain recurses and applies
-                        // this at the root). Only a shadow owned key: a CLR-mapped one would surface the placeholder.
-                        if (OwnerKeyMayBeAbsent
-                            && property.IsShadowProperty()
-                            && !principalProperty.IsOwnedTypeKey()
-                            && TryGetOwnerKeyPlaceholder(principalProperty.ClrType, out var placeholder))
-                        {
-                            var ownerDocument = CreateGetValueExpression(
-                                ownerBsonDocExpression, (string?)null, false, typeof(BsonDocument));
-                            Expression keyRead = BsonBinding.CreateGetPropertyValueOrPlaceholder(
-                                ownerDocument, principalProperty, principalProperty.ClrType, placeholder);
-                            return keyRead.ConvertIfRequired(type);
-                        }
-
                         return CreateGetValueExpression(ownerBsonDocExpression, principalProperty, type);
                     }
                 }
@@ -1395,14 +1344,15 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             }
 
             // A marked Distinct key over a value-converted field is read through its property so the converter applies:
-            // MISSING reads default, an explicit null throws, as main's converter did.
+            // MISSING reads default, an explicit null throws, as main's converter did. The value of an optional reference is not the field itself (StoredProperty).
             if (malformedRead == NonNullableValueRead.DefaultOnMalformedMissing
                 && projection.DefaultsOnMalformedMissing
-                && _queryExpression.Select.Grouping?.Key.FirstOrDefault(k => k.Name == alias) is { MarksMissing: true } keyPart
-                && MongoAggregationExpressionRenderer.ReadsConvertedDistinctKeyThroughProperty(type, keyPart.FieldRef))
+                && _queryExpression.Select.Grouping?.Key.FirstOrDefault(k => k.Name == alias) is { MarksMissing: true, StoredProperty: { } keyProperty }
+                && keyProperty.ClrType == type
+                && !StoredSerialization.HasDefaultKeySerialization(keyProperty))
             {
                 read = BsonBinding.CreateGetScalarProjectionValueExpression(
-                    DocParameter, alias, ((MongoFieldExpression)keyPart.FieldRef).Property, type, ReadsNullOfAnOperand(alias, type));
+                    DocParameter, alias, keyProperty, type, ReadsNullOfAnOperand(alias, type));
                 return true;
             }
 
@@ -1510,6 +1460,23 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         return false;
     }
 
+    // A converted property of a joined document under a cast to its nullable type or to object: read by its property, and null without the document.
+    private bool TryCreateJoinScopeLiftedRead(string alias, Type type, [NotNullWhen(true)] out Expression? read)
+    {
+        read = null;
+        if (_queryExpression.Select is not { Route: NativeRoute.Projection } select
+            || select is { JoinScope: null, UnwindSources.Count: 0 }
+            || ReadsUnprojectedDocuments
+            || select.Projection.FirstOrDefault(p => p.Alias == alias) is not { ThrowsOnNull: false, Expression: MongoFieldExpression { Property: var property } }
+            || !CanReadLiftedThroughProperty(property, type))
+        {
+            return false;
+        }
+
+        read = CreateLiftedPropertyRead(alias, property, type);
+        return true;
+    }
+
     // A converted member of an item of a stored array (MongoExpressionTranslator.TryTranslateStoredArrayItem) is read by its property.
     private bool TryCreateStoredArrayItemRead(string alias, Type type, [NotNullWhen(true)] out Expression? read)
     {
@@ -1563,8 +1530,31 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             }
         }
 
+        // The values of a Distinct are the parts of its key. A required one is read by TryCreateThrowOnMalformedNullAliasRead, except a bool, which has no marker.
+        if (_queryExpression.Select is { IsDistinct: true, IsGroupBy: false }
+            && _queryExpression.Select.Grouping?.Key.FirstOrDefault(k => k.Name == alias)?.StoredProperty is { } keyProperty)
+        {
+            read = CanReadLiftedThroughProperty(keyProperty, type)
+                ? CreateLiftedPropertyRead(alias, keyProperty, type)
+                : type == keyProperty.ClrType && !StoredSerialization.HasDefaultKeySerialization(keyProperty)
+                    ? BsonBinding.CreateGetScalarProjectionValueExpression(DocParameter, alias, keyProperty, type, ReadsNullOfAnOperand(alias, type))
+                    : null;
+            return read is not null;
+        }
+
         return false;
     }
+
+    // Whether what is stored for a converted property was projected for a cast of it to `type`, which changes no value: `(decimal?)o.Customer.Fee`.
+    private static bool CanReadLiftedThroughProperty(IProperty property, Type type)
+        => !StoredSerialization.HasDefaultKeySerialization(property)
+           && (type == typeof(object) || type.IsNullableType() && type.UnwrapNullableType() == property.ClrType.UnwrapNullableType());
+
+    // Null without the document that the property is in, also if the property is required there.
+    private Expression CreateLiftedPropertyRead(string alias, IProperty property, Type type)
+        => BsonBinding.CreateGetScalarProjectionValueExpression(
+                DocParameter, alias, property, property.ClrType.MakeNullable(), nullReadsAsDefault: true)
+            .ConvertIfRequired(type);
 
     // The type to read a property's value as before it is cast to `type`: its serializer only makes the property's own type.
     private static Type PropertyReadType(IProperty property, Type type)

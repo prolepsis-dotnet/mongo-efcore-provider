@@ -21,7 +21,6 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 using static MongoDB.Driver.Linq.DateTimeExtensions;
 
@@ -651,7 +650,6 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
             .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-        new MongoDbContextOptionsBuilder(options).UseQueryProvider(MongoQueryProvider.NativeOnly);
         Box[] boxes =
         [
             new Box { Id = 1, OtherId = 2, Things = [new() { Size = 1 }, new() { Size = 2 }] },
@@ -864,7 +862,6 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
         var options = new DbContextOptionsBuilder<HierarchyDb>()
             .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-        new MongoDbContextOptionsBuilder(options).UseQueryProvider(MongoQueryProvider.NativeOnly);
         using var db = new HierarchyDb(options.Options, Guid.NewGuid().ToString("N")[..8]);
         db.AddRange(
             new Shelf { Id = 1, Score = null, Books = [new() { Id = 1 }, new Novel { Id = 2, Pages = 7 }] },
@@ -927,15 +924,12 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
     }
 
     [Fact]
-    public void Leaves_a_method_of_the_driver_to_the_driver()
+    public void Refuses_a_method_of_the_driver()
     {
         using var db = CreateContext();
-        using var withFallback = CreateContext(MongoQueryProvider.Native);
 
         Assert.Throws<NativeTranslationNotSupportedException>(
             () => db.Owners.SelectMany(o => o.Items).Select(i => i.When.Truncate(MongoDB.Driver.Linq.DateTimeUnit.Month)).ToList());
-        Assert.All(
-            withFallback.Owners.SelectMany(o => o.Items).Select(i => i.When.Truncate(MongoDB.Driver.Linq.DateTimeUnit.Month)).ToList(), d => Assert.Equal(new(2024, 1, 1), d));
     }
 
     [Fact]
@@ -1033,14 +1027,13 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
     private static IEnumerable<string> Rows(IEnumerable<object?> rows)
         => rows.Select(row => JsonSerializer.Serialize(row)).ToList();
 
-    private Db CreateContext(MongoQueryProvider provider = MongoQueryProvider.NativeOnly)
+    private Db CreateContext()
     {
         var prefix = Guid.NewGuid().ToString("N")[..8];
         var options = new DbContextOptionsBuilder<Db>()
             .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-        new MongoDbContextOptionsBuilder(options).UseQueryProvider(provider);
 
         var db = new Db(options.Options, prefix);
         var (owners, products) = CreateData();

@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -86,31 +85,30 @@ public class NativeBoolBitwiseTests(TemporaryDatabaseFixture database) : IClassF
         return database.OpenCollection<ConvertedItem>(collectionName);
     }
 
-    private static void Configure(DbContextOptionsBuilder b, MongoQueryProvider mode)
+    private static void Configure(DbContextOptionsBuilder b)
     {
         b.EnableSensitiveDataLogging()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-        new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
     }
 
-    private static SingleEntityDbContext<Item> Create(TestCollection<Item> collection, MongoQueryProvider mode)
-        => SingleEntityDbContext.Create(collection, optionsBuilderAction: b => Configure(b, mode));
+    private static SingleEntityDbContext<Item> Create(TestCollection<Item> collection)
+        => SingleEntityDbContext.Create(collection, optionsBuilderAction: b => Configure(b));
 
     private static SingleEntityDbContext<ConvertedItem> CreateConverted(
-        TestCollection<ConvertedItem> collection, MongoQueryProvider mode)
+        TestCollection<ConvertedItem> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: mb => mb.Entity<ConvertedItem>().Property(x => x.Flag)
                 .HasConversion(v => v ? "Y" : "N", v => v == "Y"),
-            optionsBuilderAction: b => Configure(b, mode));
+            optionsBuilderAction: b => Configure(b));
 
     [Fact]
     public void Where_or_of_two_comparisons()
     {
         var collection = Seed(nameof(Where_or_of_two_comparisons));
-        var result = NativeModeAssert.NativeRows(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Create(collection, mode);
+            using var db = Create(collection);
             return db.Entities.AsNoTracking().Where(x => x.A == 1 | x.B == 2).Select(x => x.Label).OrderBy(l => l).ToList();
         });
         Assert.Equal(["r1", "r2", "r3"], result);
@@ -120,9 +118,9 @@ public class NativeBoolBitwiseTests(TemporaryDatabaseFixture database) : IClassF
     public void Where_and_of_bare_bool_and_comparison()
     {
         var collection = Seed(nameof(Where_and_of_bare_bool_and_comparison));
-        var result = NativeModeAssert.NativeRows(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Create(collection, mode);
+            using var db = Create(collection);
             return db.Entities.AsNoTracking().Where(x => x.Flag & x.A > 0).Select(x => x.Label).OrderBy(l => l).ToList();
         });
         Assert.Equal(["r1", "r2"], result);
@@ -132,9 +130,9 @@ public class NativeBoolBitwiseTests(TemporaryDatabaseFixture database) : IClassF
     public void Select_or_of_two_bare_bools()
     {
         var collection = Seed(nameof(Select_or_of_two_bare_bools));
-        var result = NativeModeAssert.NativeRows(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Create(collection, mode);
+            using var db = Create(collection);
             return db.Entities.AsNoTracking().OrderBy(x => x.Label).Select(x => x.Flag | x.Other).ToList();
         });
         Assert.Equal([true, true, true, false, false], result);
@@ -144,9 +142,9 @@ public class NativeBoolBitwiseTests(TemporaryDatabaseFixture database) : IClassF
     public void Select_and_of_two_comparisons_in_an_anonymous_type()
     {
         var collection = Seed(nameof(Select_and_of_two_comparisons_in_an_anonymous_type));
-        var result = NativeModeAssert.NativeRows(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Create(collection, mode);
+            using var db = Create(collection);
             return db.Entities.AsNoTracking().OrderBy(x => x.Label)
                 .Select(x => new { R = (x.A == 1) & (x.B == 2) }).ToList().Select(x => x.R).ToList();
         });
@@ -157,9 +155,9 @@ public class NativeBoolBitwiseTests(TemporaryDatabaseFixture database) : IClassF
     public void Where_or_with_a_nullable_bool_operand()
     {
         var collection = Seed(nameof(Where_or_with_a_nullable_bool_operand));
-        var result = NativeModeAssert.NativeRows(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Create(collection, mode);
+            using var db = Create(collection);
             return db.Entities.AsNoTracking().Where(x => (x.NullableFlag | x.Flag) == true)
                 .Select(x => x.Label).OrderBy(l => l).ToList();
         });
@@ -171,7 +169,7 @@ public class NativeBoolBitwiseTests(TemporaryDatabaseFixture database) : IClassF
     public void Select_or_with_a_nullable_bool_operand_has_three_values()
     {
         var collection = Seed(nameof(Select_or_with_a_nullable_bool_operand_has_three_values));
-        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        using var db = Create(collection);
         Assert.Equal([true, true, null, true, false],
             db.Entities.AsNoTracking().OrderBy(x => x.Label).Select(x => x.NullableFlag | x.Flag).ToList());
     }
@@ -180,7 +178,7 @@ public class NativeBoolBitwiseTests(TemporaryDatabaseFixture database) : IClassF
     public void Select_and_with_a_nullable_bool_operand_has_three_values()
     {
         var collection = Seed(nameof(Select_and_with_a_nullable_bool_operand_has_three_values));
-        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        using var db = Create(collection);
         Assert.Equal([true, false, null, false, false],
             db.Entities.AsNoTracking().OrderBy(x => x.Label).Select(x => x.NullableFlag & x.Other).ToList());
     }
@@ -190,9 +188,9 @@ public class NativeBoolBitwiseTests(TemporaryDatabaseFixture database) : IClassF
     public void Where_or_of_a_bool_converted_to_nullable_bool()
     {
         var collection = Seed(nameof(Where_or_of_a_bool_converted_to_nullable_bool));
-        var result = NativeModeAssert.NativeRows(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Create(collection, mode);
+            using var db = Create(collection);
             return db.Entities.AsNoTracking().Where(x => (x.Flag | (bool?)x.Other) == true)
                 .Select(x => x.Label).OrderBy(l => l).ToList();
         });
@@ -204,14 +202,14 @@ public class NativeBoolBitwiseTests(TemporaryDatabaseFixture database) : IClassF
     public void Value_converted_bool_or_matches_the_logical_or_form()
     {
         var collection = SeedConverted(nameof(Value_converted_bool_or_matches_the_logical_or_form));
-        var bitwise = NativeModeAssert.NativeRows(mode =>
+        var bitwise = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateConverted(collection, mode);
+            using var db = CreateConverted(collection);
             return db.Entities.AsNoTracking().Where(x => x.Flag | x.Other).Select(x => x.Label).OrderBy(l => l).ToList();
         });
-        var logical = NativeModeAssert.NativeRows(mode =>
+        var logical = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateConverted(collection, mode);
+            using var db = CreateConverted(collection);
             return db.Entities.AsNoTracking().Where(x => x.Flag || x.Other).Select(x => x.Label).OrderBy(l => l).ToList();
         });
         Assert.Equal(["c1", "c2", "c4"], bitwise);
@@ -222,14 +220,14 @@ public class NativeBoolBitwiseTests(TemporaryDatabaseFixture database) : IClassF
     public void Value_converted_bool_and_matches_the_logical_and_form()
     {
         var collection = SeedConverted(nameof(Value_converted_bool_and_matches_the_logical_and_form));
-        var bitwise = NativeModeAssert.NativeRows(mode =>
+        var bitwise = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateConverted(collection, mode);
+            using var db = CreateConverted(collection);
             return db.Entities.AsNoTracking().Where(x => x.Flag & x.Other).Select(x => x.Label).OrderBy(l => l).ToList();
         });
-        var logical = NativeModeAssert.NativeRows(mode =>
+        var logical = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateConverted(collection, mode);
+            using var db = CreateConverted(collection);
             return db.Entities.AsNoTracking().Where(x => x.Flag && x.Other).Select(x => x.Label).OrderBy(l => l).ToList();
         });
         Assert.Equal(["c1"], bitwise);

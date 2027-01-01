@@ -140,7 +140,6 @@ public class ComplexTypeOptionalFilterTests(TemporaryDatabaseFixture database) :
         => SingleEntityDbContext.Create(collection, Configure, null, b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
         });
 
     private static string Names(IQueryable<Holder> query)
@@ -528,18 +527,18 @@ public class ComplexTypeOptionalFilterTests(TemporaryDatabaseFixture database) :
 
     private static int Twice(int value) => value * 2;
 
-    // Over a stored form that the converter changes, the driver would answer with the wrong rows.
+    // Over a stored form that the converter changes, the server would answer with the wrong rows.
     [Fact]
-    public void Filter_or_order_over_the_stored_form_is_refused_in_a_fallback_too()
+    public void Filter_or_order_over_the_stored_form_is_refused()
     {
         var collection = database.NewCollection<CodedHolder>(
-            TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(Filter_or_order_over_the_stored_form_is_refused_in_a_fallback_too)));
-        using var db = CodedContext(collection, MongoQueryProvider.Native);
+            TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(Filter_or_order_over_the_stored_form_is_refused)));
+        using var db = CodedContext(collection);
 
-        Assert.Throws<NotSupportedException>(() => db.Entities.Where(h => h.Class!.Label!.StartsWith("x")).ToList());
-        Assert.Throws<NotSupportedException>(() => db.Entities.Where(h => h.Pin!.Value.Label!.StartsWith("x")).ToList());
-        Assert.Throws<NotSupportedException>(() => db.Entities.Where(h => h.Pin!.Value.Cents < 5).ToList());
-        Assert.Throws<NotSupportedException>(() => db.Entities.OrderBy(h => h.Pin!.Value.Cents).ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(() => db.Entities.Where(h => h.Class!.Label!.StartsWith("x")).ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(() => db.Entities.Where(h => h.Pin!.Value.Label!.StartsWith("x")).ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(() => db.Entities.Where(h => h.Pin!.Value.Cents < 5).ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(() => db.Entities.OrderBy(h => h.Pin!.Value.Cents).ToList());
     }
 
     [Fact]
@@ -561,11 +560,10 @@ public class ComplexTypeOptionalFilterTests(TemporaryDatabaseFixture database) :
 
 
     private static SingleEntityDbContext<CodedHolder> CodedContext(
-        TestCollection<CodedHolder> collection, MongoQueryProvider mode = MongoQueryProvider.NativeOnly)
+        TestCollection<CodedHolder> collection)
         => SingleEntityDbContext.Create(collection, ConfigureCoded, null, b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
         });
 
     [Theory]

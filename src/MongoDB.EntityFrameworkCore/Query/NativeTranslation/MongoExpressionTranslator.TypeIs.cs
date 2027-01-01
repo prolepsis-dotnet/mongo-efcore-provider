@@ -35,6 +35,9 @@ internal sealed partial class MongoExpressionTranslator
         if (TryGetHierarchyRow(typeBinary.Expression, out var rowType, out var pathPrefix))
             return TryTranslateHierarchyTypeTest(rowType, pathPrefix, typeBinary.TypeOperand, exact: false, negated: false, out result);
 
+        if (TryTranslateTypeIsOfCast(typeBinary, out result))
+            return true;
+
         if (SelfParam is null)
             return false;
 
@@ -49,6 +52,35 @@ internal sealed partial class MongoExpressionTranslator
 
         var matches = typeBinary.TypeOperand.IsAssignableFrom(_scopeType.ClrType);
         result = new MongoConstantExpression(matches, forSerialization: null);
+        return true;
+    }
+
+    // `(a as Puppy) is Dog`: the cast answers null for a row of another type, and null is of no type, so the row is of both types.
+    private bool TryTranslateTypeIsOfCast(TypeBinaryExpression typeBinary, [NotNullWhen(true)] out MongoExpression? result)
+    {
+        result = null;
+        if (Unwrap(typeBinary.Expression) is not UnaryExpression { NodeType: ExpressionType.TypeAs } cast
+            || Unwrap(cast.Operand) is UnaryExpression { NodeType: ExpressionType.TypeAs }
+            || !TryGetDowncastRow(cast, out var castType, out _)
+            || !TryGetHierarchyRow(MemberOwnerType.StripCasts(cast), out var rowType, out var pathPrefix)
+            || !MongoDiscriminatorPredicate.TryBuild(castType, includeDerived: true, negated: false, out var isOfCastType, pathPrefix))
+        {
+            return false;
+        }
+
+        if (typeBinary.TypeOperand.IsAssignableFrom(castType.ClrType))
+        {
+            result = isOfCastType;
+            return true;
+        }
+
+        if (!TryTranslateHierarchyTypeTest(rowType, pathPrefix, typeBinary.TypeOperand, exact: false, negated: false, out var isOfOperand)
+            || isOfOperand is null)
+        {
+            return false;
+        }
+
+        result = new MongoBinaryExpression(MongoBinaryOperator.AndAlso, isOfCastType, isOfOperand);
         return true;
     }
 

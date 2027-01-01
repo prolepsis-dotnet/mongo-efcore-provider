@@ -22,7 +22,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -30,7 +29,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// Field-to-field and arithmetic-operand comparisons, rendered natively via <c>{ $expr: … }</c>
 /// (<see cref="MongoExpressionTranslator"/> / <see cref="MongoAggregationExpressionRenderer"/>). Each shape is
-/// proven native under <see cref="MongoQueryProvider.NativeOnly"/> and checked for MQL shape and expected rows.
+/// checked for MQL shape and expected rows.
 /// </summary>
 public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
@@ -61,7 +60,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     }
 
     private SingleEntityDbContext<Customer> CreateContext(
-        TestCollection<Customer> collection, List<string> logs, MongoQueryProvider mode)
+        TestCollection<Customer> collection, List<string> logs)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
@@ -69,7 +68,6 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
                 b.LogTo(logs.Add)
                     .EnableSensitiveDataLogging()
                     .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private static string Mql(List<string> logs)
@@ -79,7 +77,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     public void NativeOnly_field_to_field_equality_succeeds_with_expected_mql()
     {
         var (collection, logs) = SeedCustomers(nameof(NativeOnly_field_to_field_equality_succeeds_with_expected_mql));
-        using var db = CreateContext(collection, logs, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, logs);
 
         var results = db.Entities.Where(c => c.Age == c.Score).ToList();
 
@@ -91,10 +89,10 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Field_to_field_equality_under_Native_returns_matching_rows()
+    public void Field_to_field_equality_returns_matching_rows()
     {
-        var (collection, logs) = SeedCustomers(nameof(Field_to_field_equality_under_Native_returns_matching_rows));
-        using var native = CreateContext(collection, logs, MongoQueryProvider.Native);
+        var (collection, logs) = SeedCustomers(nameof(Field_to_field_equality_returns_matching_rows));
+        using var native = CreateContext(collection, logs);
 
         var nativeNames = native.Entities.Where(c => c.Age == c.Score).Select(c => c.Name).OrderBy(n => n).ToList();
 
@@ -105,7 +103,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     public void NativeOnly_add_operand_succeeds_with_expected_mql()
     {
         var (collection, logs) = SeedCustomers(nameof(NativeOnly_add_operand_succeeds_with_expected_mql));
-        using var db = CreateContext(collection, logs, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, logs);
 
         var results = db.Entities.Where(c => c.Age + c.Score > 5).OrderBy(c => c.Name).ToList();
 
@@ -120,7 +118,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     public void NativeOnly_subtract_operand_succeeds_with_expected_mql()
     {
         var (collection, logs) = SeedCustomers(nameof(NativeOnly_subtract_operand_succeeds_with_expected_mql));
-        using var db = CreateContext(collection, logs, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, logs);
 
         var results = db.Entities.Where(c => c.Age - c.Score > 5).ToList();
 
@@ -134,7 +132,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     public void NativeOnly_multiply_operand_succeeds_with_expected_mql()
     {
         var (collection, logs) = SeedCustomers(nameof(NativeOnly_multiply_operand_succeeds_with_expected_mql));
-        using var db = CreateContext(collection, logs, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, logs);
 
         var results = db.Entities.Where(c => c.Age * c.Score > 5).OrderBy(c => c.Name).ToList();
 
@@ -145,10 +143,10 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Arithmetic_operands_under_Native_return_matching_rows()
+    public void Arithmetic_operands_return_matching_rows()
     {
-        var (collection, logs) = SeedCustomers(nameof(Arithmetic_operands_under_Native_return_matching_rows));
-        using var native = CreateContext(collection, logs, MongoQueryProvider.Native);
+        var (collection, logs) = SeedCustomers(nameof(Arithmetic_operands_return_matching_rows));
+        using var native = CreateContext(collection, logs);
 
         var nativeAdd = native.Entities.Where(c => c.Age + c.Score > 5).Select(c => c.Name).OrderBy(n => n).ToList();
         Assert.Equal(["Alice", "Bob"], nativeAdd); // 9, 40, -5
@@ -171,7 +169,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     public void NativeOnly_divide_operand_succeeds_with_expected_mql()
     {
         var (collection, logs) = SeedCustomers(nameof(NativeOnly_divide_operand_succeeds_with_expected_mql));
-        using var db = CreateContext(collection, logs, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, logs);
 
         // Alice: 7/2 → 3 (3.5 raw); both > 1, so rows don't discriminate here — the MQL does. The row-level check
         // is Integer_division_operand_truncates_toward_zero_like_csharp_EF434.
@@ -190,7 +188,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     public void Integer_division_operand_truncates_toward_zero_like_csharp_EF434()
     {
         var (collection, logs) = SeedCustomers(nameof(Integer_division_operand_truncates_toward_zero_like_csharp_EF434));
-        using var db = CreateContext(collection, logs, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, logs);
 
         var three = db.Entities.Where(c => c.Age / c.Score == 3).ToList();
         Assert.Equal(["Alice"], three.Select(c => c.Name).ToArray());
@@ -205,7 +203,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     public void Double_division_is_not_truncated_EF434()
     {
         var (collection, logs) = SeedCustomers(nameof(Double_division_is_not_truncated_EF434));
-        using var db = CreateContext(collection, logs, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, logs);
 
         var rows = db.Entities.Select(c => new { c.Name, Div = (double)c.Age / c.Score })
             .ToList().OrderBy(r => r.Name).ToList();
@@ -225,7 +223,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     public void Integer_division_projection_into_an_int_member_truncates_EF434()
     {
         var (collection, logs) = SeedCustomers(nameof(Integer_division_projection_into_an_int_member_truncates_EF434));
-        using var db = CreateContext(collection, logs, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, logs);
 
         var rows = db.Entities.Select(c => new { c.Name, Div = c.Age / c.Score })
             .ToList().OrderBy(r => r.Name).ToList();
@@ -240,7 +238,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     public void NativeOnly_modulo_operand_succeeds_with_expected_mql()
     {
         var (collection, logs) = SeedCustomers(nameof(NativeOnly_modulo_operand_succeeds_with_expected_mql));
-        using var db = CreateContext(collection, logs, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, logs);
 
         var results = db.Entities.Where(c => c.Age % c.Score == 1).ToList();
 
@@ -252,10 +250,10 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
 
     // Double division and modulo over the negative dividend (Carol, Age=-7, Score=2).
     [Fact]
-    public void Divide_and_modulo_under_Native_handle_a_negative_dividend()
+    public void Divide_and_modulo_handle_a_negative_dividend()
     {
-        var (collection, logs) = SeedCustomers(nameof(Divide_and_modulo_under_Native_handle_a_negative_dividend));
-        using var native = CreateContext(collection, logs, MongoQueryProvider.Native);
+        var (collection, logs) = SeedCustomers(nameof(Divide_and_modulo_handle_a_negative_dividend));
+        using var native = CreateContext(collection, logs);
 
         var nativeDiv = native.Entities.Select(c => new { c.Name, Div = (double)c.Age / c.Score }).OrderBy(r => r.Name).ToList();
         Assert.Equal([("Alice", 3.5), ("Bob", 1.0), ("Carol", -3.5)], nativeDiv.Select(r => (r.Name, r.Div)).ToArray());
@@ -272,7 +270,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     public void NativeOnly_cast_in_field_to_field_comparison_now_goes_native()
     {
         var (collection, logs) = SeedCustomers(nameof(NativeOnly_cast_in_field_to_field_comparison_now_goes_native));
-        using var db = CreateContext(collection, logs, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, logs);
 
         var results = db.Entities.Where(c => (double)c.Age > c.Score).OrderBy(c => c.Name).ToList();
 
@@ -284,10 +282,10 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Cast_in_field_to_field_comparison_under_Native_returns_matching_rows()
+    public void Cast_in_field_to_field_comparison_returns_matching_rows()
     {
-        var (collection, logs) = SeedCustomers(nameof(Cast_in_field_to_field_comparison_under_Native_returns_matching_rows));
-        using var native = CreateContext(collection, logs, MongoQueryProvider.Native);
+        var (collection, logs) = SeedCustomers(nameof(Cast_in_field_to_field_comparison_returns_matching_rows));
+        using var native = CreateContext(collection, logs);
 
         var nativeNames = native.Entities.Where(c => (double)c.Age > c.Score).Select(c => c.Name).OrderBy(n => n).ToList();
 
@@ -299,7 +297,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     public void NativeOnly_cast_in_arithmetic_operand_now_goes_native()
     {
         var (collection, logs) = SeedCustomers(nameof(NativeOnly_cast_in_arithmetic_operand_now_goes_native));
-        using var db = CreateContext(collection, logs, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, logs);
 
         var results = db.Entities.Where(c => (double)c.Age + c.Score > 5).OrderBy(c => c.Name).ToList();
 
@@ -312,10 +310,10 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Cast_in_arithmetic_operand_under_Native_returns_matching_rows()
+    public void Cast_in_arithmetic_operand_returns_matching_rows()
     {
-        var (collection, logs) = SeedCustomers(nameof(Cast_in_arithmetic_operand_under_Native_returns_matching_rows));
-        using var native = CreateContext(collection, logs, MongoQueryProvider.Native);
+        var (collection, logs) = SeedCustomers(nameof(Cast_in_arithmetic_operand_returns_matching_rows));
+        using var native = CreateContext(collection, logs);
 
         var nativeNames = native.Entities.Where(c => (double)c.Age + c.Score > 5).Select(c => c.Name).OrderBy(n => n).ToList();
 
@@ -353,7 +351,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
         // MongoQueryLanguageRenderer.RenderUnary renders Not over a query-native comparison as
         // { field: { $not: { <op>: value } } }.
         var (collection, logs) = SeedCustomers(nameof(Negated_comparison_predicate_goes_native) + name);
-        using var nativeOnly = CreateContext(collection, logs, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection, logs);
         // Whole-entity Where + ToList(): a bare-scalar Select falls back for unrelated reasons and would mask
         // this.
         var nativeNames = nativeOnly.Entities.Where(predicate).ToList().Select(c => c.Name).OrderBy(n => n).ToList();
@@ -381,7 +379,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
         var (collection, logs) = SeedCustomers(nameof(Negated_equality_against_a_captured_local_goes_native));
         var threshold = 7;
 
-        using var nativeOnly = CreateContext(collection, logs, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection, logs);
         var nativeNames = nativeOnly.Entities.Where(c => !(c.Age == threshold)).ToList()
             .Select(c => c.Name).OrderBy(n => n).ToList();
 
@@ -398,7 +396,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     public void Negated_conjunction_predicate_goes_native_via_query_dialect_de_morgan()
     {
         var (collection, logs) = SeedCustomers(nameof(Negated_conjunction_predicate_goes_native_via_query_dialect_de_morgan));
-        using var nativeOnly = CreateContext(collection, logs, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection, logs);
 
         var nativeNames = nativeOnly.Entities.Where(c => !(c.Age > 5 && c.Name == "Alice"))
             .ToList().Select(c => c.Name).OrderBy(n => n).ToList();
@@ -441,7 +439,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     }
 
     private SingleEntityDbContext<RankedCustomer> CreateRankedContext(
-        TestCollection<RankedCustomer> collection, List<string> logs, MongoQueryProvider mode)
+        TestCollection<RankedCustomer> collection, List<string> logs)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
@@ -449,14 +447,13 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
                 b.LogTo(logs.Add)
                     .EnableSensitiveDataLogging()
                     .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private List<string> RankedNames(
-        string name, MongoQueryProvider mode, Expression<Func<RankedCustomer, bool>> predicate, out string mql)
+        string name, Expression<Func<RankedCustomer, bool>> predicate, out string mql)
     {
-        var (collection, logs) = SeedRanked(name + mode);
-        using var db = CreateRankedContext(collection, logs, mode);
+        var (collection, logs) = SeedRanked(name);
+        using var db = CreateRankedContext(collection, logs);
         var names = db.Entities.Where(predicate).ToList().Select(c => c.Name).OrderBy(n => n).ToList();
         mql = Mql(logs);
         return names;
@@ -466,7 +463,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     private string AssertNullGuardedWhere(
         string name, Expression<Func<RankedCustomer, bool>> predicate, string[] expected)
     {
-        var native = RankedNames(name, MongoQueryProvider.NativeOnly, predicate, out var mql);
+        var native = RankedNames(name, predicate, out var mql);
         Assert.Equal(expected, native);
         Assert.Contains("$expr", mql);
         return mql;
@@ -522,17 +519,17 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Nullable_projection_ternary_treats_null_and_missing_as_not_less()
     {
-        List<string> Run(MongoQueryProvider mode, out string mql)
+        List<string> Run(out string mql)
         {
-            var (collection, logs) = SeedRanked(nameof(Nullable_projection_ternary_treats_null_and_missing_as_not_less) + mode);
-            using var db = CreateRankedContext(collection, logs, mode);
+            var (collection, logs) = SeedRanked(nameof(Nullable_projection_ternary_treats_null_and_missing_as_not_less));
+            using var db = CreateRankedContext(collection, logs);
             var result = db.Entities.Select(c => new { c.Name, F = c.Rank < 5 ? 1 : 0 }).ToList()
                 .OrderBy(x => x.Name).Select(x => x.Name + ":" + x.F).ToList();
             mql = Mql(logs);
             return result;
         }
 
-        Assert.Equal(["High:0", "Low:1", "Missing:0", "Null:0"], Run(MongoQueryProvider.NativeOnly, out var nativeMql));
+        Assert.Equal(["High:0", "Low:1", "Missing:0", "Null:0"], Run(out var nativeMql));
         Assert.Contains("""{ "$and" : [{ "$gt" : ["$Rank", null] }, { "$lt" : ["$Rank", 5] }] }""", nativeMql);
     }
 
@@ -542,10 +539,10 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     // (Name, Rank): Low 3, High 10, Null null, Missing (no Rank element).
 
     private List<string> GroupedByNameAndRank<T>(
-        string name, MongoQueryProvider mode, Func<IQueryable<RankedCustomer>, IEnumerable<T>> query, Func<T, string> format)
+        string name, Func<IQueryable<RankedCustomer>, IEnumerable<T>> query, Func<T, string> format)
     {
-        var (collection, logs) = SeedRanked(name + mode);
-        using var db = CreateRankedContext(collection, logs, mode);
+        var (collection, logs) = SeedRanked(name);
+        using var db = CreateRankedContext(collection, logs);
         return query(db.Entities).Select(format).OrderBy(s => s).ToList();
     }
 
@@ -553,7 +550,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     public void Composite_key_part_equal_null_includes_a_missing_part()
     {
         var name = nameof(Composite_key_part_equal_null_includes_a_missing_part);
-        var result = NativeModeAssert.NativeRows(mode => GroupedByNameAndRank(name, mode,
+        var result = NativeModeAssert.NativeRows(() => GroupedByNameAndRank(name,
             q => q.GroupBy(c => new { c.Name, c.Rank }).Where(g => g.Key.Rank == null)
                 .Select(g => new { g.Key.Name, C = g.Count() }).ToList(),
             x => x.Name + ":" + x.C));
@@ -565,7 +562,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     public void Composite_key_part_not_equal_null_excludes_a_missing_part()
     {
         var name = nameof(Composite_key_part_not_equal_null_excludes_a_missing_part);
-        var result = NativeModeAssert.NativeRows(mode => GroupedByNameAndRank(name, mode,
+        var result = NativeModeAssert.NativeRows(() => GroupedByNameAndRank(name,
             q => q.GroupBy(c => new { c.Name, c.Rank }).Where(g => g.Key.Rank != null)
                 .Select(g => new { g.Key.Name, C = g.Count() }).ToList(),
             x => x.Name + ":" + x.C));
@@ -577,7 +574,6 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     public void Composite_key_part_less_than_is_false_for_a_missing_part()
     {
         var result = GroupedByNameAndRank(nameof(Composite_key_part_less_than_is_false_for_a_missing_part),
-            MongoQueryProvider.NativeOnly,
             q => q.GroupBy(c => new { c.Name, c.Rank }).Where(g => g.Key.Rank < 5)
                 .Select(g => new { g.Key.Name, C = g.Count() }).ToList(),
             x => x.Name + ":" + x.C);
@@ -590,7 +586,6 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     {
         // Projected key part, ternary and a key-only accumulator condition, all over the missing part.
         var result = GroupedByNameAndRank(nameof(Composite_key_part_projection_reads_a_missing_part_as_null),
-            MongoQueryProvider.NativeOnly,
             q => q.GroupBy(c => new { c.Name, c.Rank })
                 .Select(g => new
                 {
@@ -610,7 +605,6 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     {
         // C# groups a null and a missing Rank under the same key.
         var result = GroupedByNameAndRank(nameof(Composite_key_merges_a_missing_and_a_null_part_into_one_group),
-            MongoQueryProvider.NativeOnly,
             q => q.GroupBy(c => new { c.Limit, c.Rank })
                 .Select(g => new { g.Key.Rank, C = g.Count() }).ToList(),
             x => $"{x.Rank?.ToString() ?? "null"}:{x.C}");

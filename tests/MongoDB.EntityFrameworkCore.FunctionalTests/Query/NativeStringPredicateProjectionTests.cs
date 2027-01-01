@@ -19,7 +19,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -218,17 +217,10 @@ public class NativeStringPredicateProjectionTests(TemporaryDatabaseFixture datab
         }
     }
 
-    // The binder stages native leaves in every query provider, and a late decline can hand the
-    // native projection to the mixed shaper, so each leaf's client-side form must stay correct off the native
-    // alias reader: whole-entity mixed projections, fallback push-down, and Enumerable-over-string analysis.
-    public static TheoryData<string> AllModes
-        => [nameof(MongoQueryProvider.Native), nameof(MongoQueryProvider.NativeOnly)];
-
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Mixed_whole_entity_projection_with_a_Substring_member_is_correct_in_every_mode(string mode)
+    [Fact]
+    public void Mixed_whole_entity_projection_with_a_Substring_member_is_correct()
     {
-        var (context, rows) = Seed(nameof(Mixed_whole_entity_projection_with_a_Substring_member_is_correct_in_every_mode) + mode, mode);
+        var (context, rows) = Seed(nameof(Mixed_whole_entity_projection_with_a_Substring_member_is_correct));
         using (context)
         {
             var result = context.Entities.Where(x => x.Order < 2).OrderBy(x => x.Order)
@@ -238,11 +230,10 @@ public class NativeStringPredicateProjectionTests(TemporaryDatabaseFixture datab
         }
     }
 
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Mixed_whole_entity_projection_with_a_predicate_member_is_correct_in_every_mode(string mode)
+    [Fact]
+    public void Mixed_whole_entity_projection_with_a_predicate_member_is_correct()
     {
-        var (context, rows) = Seed(nameof(Mixed_whole_entity_projection_with_a_predicate_member_is_correct_in_every_mode) + mode, mode);
+        var (context, rows) = Seed(nameof(Mixed_whole_entity_projection_with_a_predicate_member_is_correct));
         using (context)
         {
             var result = context.Entities.Where(x => x.Order < 3).OrderBy(x => x.Order)
@@ -252,11 +243,10 @@ public class NativeStringPredicateProjectionTests(TemporaryDatabaseFixture datab
         }
     }
 
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Bare_string_FirstOrDefault_is_correct_in_every_mode(string mode)
+    [Fact]
+    public void Bare_string_FirstOrDefault_is_correct()
     {
-        var (context, rows) = Seed(nameof(Bare_string_FirstOrDefault_is_correct_in_every_mode) + mode, mode);
+        var (context, rows) = Seed(nameof(Bare_string_FirstOrDefault_is_correct));
         using (context)
         {
             Assert.Equal(rows.Where(r => r.Order < 3).Select(r => r.Text!.FirstOrDefault()),
@@ -264,11 +254,10 @@ public class NativeStringPredicateProjectionTests(TemporaryDatabaseFixture datab
         }
     }
 
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Bare_and_wrapped_computed_leaves_are_correct_in_every_mode(string mode)
+    [Fact]
+    public void Bare_and_wrapped_computed_leaves_are_correct()
     {
-        var (context, rows) = Seed(nameof(Bare_and_wrapped_computed_leaves_are_correct_in_every_mode) + mode, mode);
+        var (context, rows) = Seed(nameof(Bare_and_wrapped_computed_leaves_are_correct));
         using (context)
         {
             Assert.Equal(rows.Where(r => r.Order < 2).Select(r => r.Text!.Substring(1, 2)),
@@ -285,11 +274,10 @@ public class NativeStringPredicateProjectionTests(TemporaryDatabaseFixture datab
     // The outer and nested members share the name "B" and type string; neither may be mistaken for the other.
     // (A nested anonymous type isn't native today, so NativeOnly isn't exercised; the structural match itself is
     // pinned by SlotPopulationTests.Only_the_exact_staged_subtree_is_wrapped.)
-    [Theory]
-    [InlineData(nameof(MongoQueryProvider.Native))]
-    public void Nested_members_sharing_a_name_each_keep_their_own_computation(string mode)
+    [Fact]
+    public void Nested_members_sharing_a_name_each_keep_their_own_computation()
     {
-        var (context, rows) = Seed(nameof(Nested_members_sharing_a_name_each_keep_their_own_computation) + mode, mode);
+        var (context, rows) = Seed(nameof(Nested_members_sharing_a_name_each_keep_their_own_computation));
         using (context)
         {
             var result = context.Entities.Where(x => x.Order < 2).OrderBy(x => x.Order)
@@ -300,7 +288,7 @@ public class NativeStringPredicateProjectionTests(TemporaryDatabaseFixture datab
     }
 
     // Order 0: "Seattle", 1: "école", 2: "" , 3: field missing (inserted as a raw BsonDocument).
-    private (SingleEntityDbContext<Row>, Row[]) Seed(string testName, string mode = nameof(MongoQueryProvider.NativeOnly))
+    private (SingleEntityDbContext<Row>, Row[]) Seed(string testName)
     {
         var name = TemporaryDatabaseFixtureBase.CreateCollectionName(testName) + Guid.NewGuid().ToString("N")[..8];
         var collection = database.OpenCollection<Row>(name);
@@ -314,7 +302,6 @@ public class NativeStringPredicateProjectionTests(TemporaryDatabaseFixture datab
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(Enum.Parse<MongoQueryProvider>(mode));
             });
         return (context, [.. rows, new Row { Order = 3, Text = null }]);
     }

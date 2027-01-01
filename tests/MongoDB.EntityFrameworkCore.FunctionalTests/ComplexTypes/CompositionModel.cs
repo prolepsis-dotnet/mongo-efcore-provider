@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Metadata;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
@@ -180,7 +179,7 @@ public static class Composition
     }
 
     public static ShopContext Create(
-        TemporaryDatabaseFixture database, (string Clients, string Orders) collections, MongoQueryProvider mode,
+        TemporaryDatabaseFixture database, (string Clients, string Orders) collections,
         Filter filter = Filter.None, QueryTrackingBehavior tracking = QueryTrackingBehavior.NoTracking)
     {
         var builder = new DbContextOptionsBuilder<ShopContext>()
@@ -188,7 +187,6 @@ public static class Composition
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .UseQueryTrackingBehavior(tracking)
             .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-        new MongoDbContextOptionsBuilder(builder).UseQueryProvider(mode);
         return new ShopContext(builder.Options, collections.Clients, collections.Orders, filter);
     }
 
@@ -228,20 +226,19 @@ internal static class CompositionAssert
     }
 
     /// <summary>The query is translated natively and returns the hand-written rows.</summary>
-    public static void Native(Func<MongoQueryProvider, List<string>> run, params string[] expected)
+    public static void Native(Func<List<string>> run, params string[] expected)
     {
-        Assert.Equal(expected, run(MongoQueryProvider.NativeOnly));
-        Assert.Equal(expected, run(MongoQueryProvider.Native));
+        Assert.Equal(expected, run());
     }
 
     /// <summary>The query has no native translation, and is refused.</summary>
-    public static void Refuses(Func<MongoQueryProvider, List<string>> run)
-        => Assert.Throws<NativeTranslationNotSupportedException>(() => run(MongoQueryProvider.NativeOnly));
+    public static void Refuses(Func<List<string>> run)
+        => Assert.Throws<NativeTranslationNotSupportedException>(() => run());
 
     /// <summary>The query fails with the pinned exception.</summary>
-    public static void Fails(Func<MongoQueryProvider, List<string>> run, Outcome expected)
+    public static void Fails(Func<List<string>> run, Outcome expected)
     {
-        var error = Record.Exception(() => run(MongoQueryProvider.NativeOnly));
+        var error = Record.Exception(() => run());
         Assert.NotNull(error);
         Assert.True(expected.Matches(error), $"Expected {expected}, got {error.GetType().Name}: {error.Message}");
     }

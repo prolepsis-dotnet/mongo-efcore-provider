@@ -21,7 +21,6 @@ using System.Linq.Expressions;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -333,7 +332,7 @@ public class JoinedNavigationExpressionTests(TemporaryDatabaseFixture database)
     [Theory, MemberData(nameof(Cases))]
     public void Matches_the_query_over_objects(string shape)
     {
-        using var db = Setup(MongoQueryProvider.NativeOnly);
+        using var db = Setup();
         var (query, expected) = Shapes[shape];
         Assert.Equal(expected(Objects()).Select(Show), query(db).ToList().Select(Show));
     }
@@ -344,7 +343,7 @@ public class JoinedNavigationExpressionTests(TemporaryDatabaseFixture database)
     [InlineData(false)]
     public void A_parameter_beside_a_joined_condition_of_a_compiled_query(bool flag)
     {
-        using var db = Setup(MongoQueryProvider.NativeOnly);
+        using var db = Setup();
         var orders = Objects();
 
         void Check(Func<Db, bool, IEnumerable<int>> query, Func<Order, bool> predicate)
@@ -385,15 +384,14 @@ public class JoinedNavigationExpressionTests(TemporaryDatabaseFixture database)
     {
         if (refused)
         {
-            using var db = Setup(MongoQueryProvider.NativeOnly);
+            using var db = Setup();
             Assert.Throws<NativeTranslationNotSupportedException>(() => Run(db.Orders));
         }
         else
         {
             var expected = Run(Objects().AsQueryable());
-            foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
             {
-                using var db = Setup(mode);
+                using var db = Setup();
                 Assert.Equal(expected, Run(db.Orders));
             }
         }
@@ -453,32 +451,29 @@ public class JoinedNavigationExpressionTests(TemporaryDatabaseFixture database)
     [InlineData("not_bool_member")]
     public void A_value_of_a_missing_reference_throws(string shape)
     {
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
+        using var db = Setup();
+        var missing = db.Orders.Where(x => x.Id == 8);
+        var exception = Assert.Throws<InvalidOperationException>(() => shape switch
         {
-            using var db = Setup(mode);
-            var missing = db.Orders.Where(x => x.Id == 8);
-            var exception = Assert.Throws<InvalidOperationException>(() => shape switch
-            {
-                "conditional" => missing.Select(x => x.Total == 0 ? 0 : x.Customer!.Rank).ToList(),
-                "conditional_member" => missing.Select(x => new { V = x.Total == 0 ? 0 : x.Customer!.Rank }).ToList(),
-                "conditional_across" => missing.Select(x => x.Label == x.Customer!.Name ? 0 : x.Customer.Rank).ToList(),
-                "second_reference_paged" => missing.OrderBy(x => x.Id).Take(2).Select(x => x.Customer!.Region!.Size).ToList(),
-                "second_reference_sorted" => missing.OrderBy(x => x.Customer!.Name).Select(x => x.Customer!.Region!.Size).ToList(),
-                "construction" => missing.Select(x => new Outer { Key = x.Total, Inner = new IdDto { Id = x.Customer!.Id } }).ToList(),
-                "min_of_none" => (object)missing.Min(x => x.Customer!.Rank),
-                "max_of_none" => missing.Max(x => x.Customer!.Rank),
-                "not_bool" => missing.Select(x => !x.Customer!.Active).ToList(),
-                "not_bool_member" => missing.Select(x => new { x.Id, V = !x.Customer!.Active }).ToList(),
-                _ => throw new ArgumentOutOfRangeException(nameof(shape))
-            });
-            Assert.IsNotType<NativeTranslationNotSupportedException>(exception);
-        }
+            "conditional" => missing.Select(x => x.Total == 0 ? 0 : x.Customer!.Rank).ToList(),
+            "conditional_member" => missing.Select(x => new { V = x.Total == 0 ? 0 : x.Customer!.Rank }).ToList(),
+            "conditional_across" => missing.Select(x => x.Label == x.Customer!.Name ? 0 : x.Customer.Rank).ToList(),
+            "second_reference_paged" => missing.OrderBy(x => x.Id).Take(2).Select(x => x.Customer!.Region!.Size).ToList(),
+            "second_reference_sorted" => missing.OrderBy(x => x.Customer!.Name).Select(x => x.Customer!.Region!.Size).ToList(),
+            "construction" => missing.Select(x => new Outer { Key = x.Total, Inner = new IdDto { Id = x.Customer!.Id } }).ToList(),
+            "min_of_none" => (object)missing.Min(x => x.Customer!.Rank),
+            "max_of_none" => missing.Max(x => x.Customer!.Rank),
+            "not_bool" => missing.Select(x => !x.Customer!.Active).ToList(),
+            "not_bool_member" => missing.Select(x => new { x.Id, V = !x.Customer!.Active }).ToList(),
+            _ => throw new ArgumentOutOfRangeException(nameof(shape))
+        });
+        Assert.IsNotType<NativeTranslationNotSupportedException>(exception);
     }
 
     [Fact]
     public void A_value_that_a_condition_leaves_out_does_not_throw()
     {
-        using var db = Setup(MongoQueryProvider.NativeOnly);
+        using var db = Setup();
         var expected = Objects();
 
         Assert.Equal(
@@ -505,8 +500,8 @@ public class JoinedNavigationExpressionTests(TemporaryDatabaseFixture database)
     {
         foreach (var minimum in new[] { 0, 3, 5, 100 })
         {
-            using var db = new FilteredDb(database, MongoQueryProvider.NativeOnly) { MinimumRank = minimum };
-            using (Setup(MongoQueryProvider.NativeOnly))
+            using var db = new FilteredDb(database) { MinimumRank = minimum };
+            using (Setup())
             {
             }
 
@@ -649,7 +644,7 @@ public class JoinedNavigationExpressionTests(TemporaryDatabaseFixture database)
     private static readonly Lock SeedLock = new();
     private static readonly HashSet<string> Seeded = [];
 
-    private Db Setup(MongoQueryProvider mode, Action<string>? log = null)
+    private Db Setup(Action<string>? log = null)
     {
         var name = database.MongoDatabase.DatabaseNamespace.DatabaseName;
         lock (SeedLock)
@@ -662,7 +657,7 @@ public class JoinedNavigationExpressionTests(TemporaryDatabaseFixture database)
             }
         }
 
-        return new Db(database, mode, log);
+        return new Db(database, log);
 
         void Insert(string collection, string[] documents)
             => database.OpenCollection(collection).Insert(documents.Select(BsonDocument.Parse).ToArray());
@@ -743,7 +738,7 @@ public class JoinedNavigationExpressionTests(TemporaryDatabaseFixture database)
         public string? Text { get; set; }
     }
 
-    public class FilteredDb(TemporaryDatabaseFixture fixture, MongoQueryProvider mode) : Db(fixture, mode, null)
+    public class FilteredDb(TemporaryDatabaseFixture fixture) : Db(fixture, null)
     {
         public int MinimumRank { get; set; }
 
@@ -754,7 +749,7 @@ public class JoinedNavigationExpressionTests(TemporaryDatabaseFixture database)
         }
     }
 
-    public class Db(TemporaryDatabaseFixture fixture, MongoQueryProvider mode, Action<string>? log) : DbContext
+    public class Db(TemporaryDatabaseFixture fixture, Action<string>? log) : DbContext
     {
         public DbSet<Order> Orders { get; set; } = null!;
 
@@ -762,7 +757,7 @@ public class JoinedNavigationExpressionTests(TemporaryDatabaseFixture database)
         {
             optionsBuilder
                 .UseMongoDB(
-                    fixture.Client, fixture.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                    fixture.Client, fixture.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
 
             if (log != null)

@@ -22,7 +22,6 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.Driver.Linq;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -95,13 +94,12 @@ public class CompiledQueryParameterMemberTests(TemporaryDatabaseFixture database
             });
     }
 
-    private ShopContext Seed([CallerMemberName] string name = "", MongoQueryProvider mode = MongoQueryProvider.NativeOnly)
+    private ShopContext Seed([CallerMemberName] string name = "")
     {
         var db = new ShopContext(
             new DbContextOptionsBuilder<ShopContext>()
                 .UseMongoDB(
-                    database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName,
-                    o => o.UseQueryProvider(mode))
+                    database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .Options,

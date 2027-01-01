@@ -19,7 +19,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -32,59 +31,49 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 public class PrincipalSideReferenceIncludeTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
 {
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Include_principal_side_reference_with_required_dependent_fk_keeps_principals_without_a_dependent(MongoQueryProvider mode)
+    [Fact]
+    public void Include_principal_side_reference_with_required_dependent_fk_keeps_principals_without_a_dependent()
     {
-        using var db = Setup(mode);
+        using var db = Setup();
         Assert.Equal(["with:Paris", "without:<none>"],
             db.Customers.Include(c => c.Address).OrderBy(c => c.Id).ToList()
                 .Select(c => $"{c.Name}:{c.Address?.City ?? "<none>"}").ToList());
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Include_principal_side_reference_AsNoTracking_keeps_principals_without_a_dependent(MongoQueryProvider mode)
+    [Fact]
+    public void Include_principal_side_reference_AsNoTracking_keeps_principals_without_a_dependent()
     {
-        using var db = Setup(mode);
+        using var db = Setup();
         Assert.Equal(["with:Paris", "without:<none>"],
             db.Customers.AsNoTracking().Include(c => c.Address).OrderBy(c => c.Id).ToList()
                 .Select(c => $"{c.Name}:{c.Address?.City ?? "<none>"}").ToList());
     }
 
     // Dependent-side control: EF emits an inner Join for a required FK, so the dangling row drops.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Include_dependent_side_reference_with_required_fk_drops_dangling_dependent(MongoQueryProvider mode)
+    [Fact]
+    public void Include_dependent_side_reference_with_required_fk_drops_dangling_dependent()
     {
-        using var db = Setup(mode);
+        using var db = Setup();
         Assert.Equal(["Paris:with"],
             db.Addresses.Include(a => a.Customer).OrderBy(a => a.Id).ToList()
                 .Select(a => $"{a.City}:{a.Customer?.Name}").ToList());
     }
 
     // Dependent-side control with an optional FK: a LeftJoin, so the dangling row stays with a null navigation.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Include_dependent_side_reference_with_optional_fk_keeps_dangling_dependent(MongoQueryProvider mode)
+    [Fact]
+    public void Include_dependent_side_reference_with_optional_fk_keeps_dangling_dependent()
     {
-        using var db = Setup(mode);
+        using var db = Setup();
         Assert.Equal(["111:Ann", "222:<none>"],
             db.Phones.Include(p => p.Person).OrderBy(p => p.Id).ToList()
                 .Select(p => $"{p.Number}:{p.Person?.Name ?? "<none>"}").ToList());
     }
 
     // Regression pins for neighbouring shapes that were already right.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Neighbouring_navigation_shapes_keep_principals_without_a_dependent(MongoQueryProvider mode)
+    [Fact]
+    public void Neighbouring_navigation_shapes_keep_principals_without_a_dependent()
     {
-        using var db = Setup(mode);
+        using var db = Setup();
 
         Assert.Equal(["with:Paris", "without:<null>"],
             db.Customers.OrderBy(c => c.Id).Select(c => new { c.Name, c.Address!.City }).ToList()
@@ -95,7 +84,7 @@ public class PrincipalSideReferenceIncludeTests(TemporaryDatabaseFixture databas
             db.Customers.Where(c => c.Address != null).OrderBy(c => c.Id).Select(c => c.Name).ToList());
     }
 
-    private PrincipalDbContext Setup(MongoQueryProvider mode)
+    private PrincipalDbContext Setup()
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var customers = TemporaryDatabaseFixtureBase.CreateCollectionName("PsriCustomers") + suffix;
@@ -119,7 +108,7 @@ public class PrincipalSideReferenceIncludeTests(TemporaryDatabaseFixture databas
             new BsonDocument { { "_id", 2 }, { "PersonId", 99 }, { "Number", "222" } }
         ]);
 
-        return new PrincipalDbContext(database, customers, addresses, people, phones, mode);
+        return new PrincipalDbContext(database, customers, addresses, people, phones);
     }
 
     public class Customer
@@ -165,9 +154,8 @@ public class PrincipalSideReferenceIncludeTests(TemporaryDatabaseFixture databas
         public DbSet<Phone> Phones { get; set; } = null!;
 
         public PrincipalDbContext(
-            TemporaryDatabaseFixture db, string customers, string addresses, string people, string phones,
-            MongoQueryProvider mode)
-            : base(BuildOptions(db, mode))
+            TemporaryDatabaseFixture db, string customers, string addresses, string people, string phones)
+            : base(BuildOptions(db))
         {
             _customers = customers;
             _addresses = addresses;
@@ -188,9 +176,9 @@ public class PrincipalSideReferenceIncludeTests(TemporaryDatabaseFixture databas
                 .HasOne(p => p.Person).WithMany(p => p.Phones).HasForeignKey(p => p.PersonId).IsRequired(false);
         }
 
-        private static DbContextOptions<PrincipalDbContext> BuildOptions(TemporaryDatabaseFixture db, MongoQueryProvider mode)
+        private static DbContextOptions<PrincipalDbContext> BuildOptions(TemporaryDatabaseFixture db)
             => new DbContextOptionsBuilder<PrincipalDbContext>()
-                .UseMongoDB(db.Client, db.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                .UseMongoDB(db.Client, db.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .Options;

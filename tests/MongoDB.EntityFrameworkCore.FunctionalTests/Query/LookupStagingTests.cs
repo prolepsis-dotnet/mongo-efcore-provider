@@ -19,19 +19,18 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
+using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
-/// Shapes the driver-LINQ bridge must translate exactly as it always has, pinned to <see cref="MongoQueryProvider.DriverLinq"/>
-/// so they do not depend on the default query provider.
+/// Joins and Includes over the same related collection: each `$lookup` is there once, and none that is read is missing.
 /// </summary>
-public class DriverLinqBridgeTests(TemporaryDatabaseFixture database)
+public class LookupStagingTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
 {
-    // A collection Include is served by the $lookup it stages. The bridge must not stage a second, plain keyed $lookup for the
-    // same foreign-key correlation: it is never read, and it runs ahead of the filter, so every document is joined first.
+    // A collection Include is served by the $lookup it stages. There must not be a second one for the same foreign-key
+    // correlation, and the filter must run ahead of it, or every document is joined first.
     [Fact]
     public void Collection_Include_stages_a_single_lookup()
     {
@@ -51,7 +50,7 @@ public class DriverLinqBridgeTests(TemporaryDatabaseFixture database)
             "The filter must run before the join: " + mql);
     }
 
-    // A join onto the result of a GroupBy has no lookup to replace it. Dropping it silently returns the outer rows with an empty
+    // A join onto the result of a GroupBy isn't translated. Dropping it silently would return the outer rows with an empty
     // inner side, which is wrong data, so the query must be refused instead.
     [Fact]
     public void Join_onto_a_GroupBy_aggregate_is_refused_rather_than_dropped()
@@ -68,7 +67,7 @@ public class DriverLinqBridgeTests(TemporaryDatabaseFixture database)
             join o in db.Orders on x.LastOrderId equals o.Id
             select new { c, o };
 
-        var exception = Assert.Throws<InvalidOperationException>(() => query.ToList());
+        var exception = Assert.Throws<NativeTranslationNotSupportedException>(() => query.ToList());
         Assert.StartsWith("The LINQ expression ", exception.Message);
 
         // Refused while translating, so no pipeline reached the server or the log.
@@ -76,7 +75,7 @@ public class DriverLinqBridgeTests(TemporaryDatabaseFixture database)
             spy.Loggers.Values.SelectMany(l => l.Records), r => r.EventId == MongoEventId.ExecutedMqlQuery);
     }
 
-    // Controls for the guard above: joins that are supported must keep working under DriverLinq.
+    // Controls for the guard above: joins that are supported must keep working.
     [Fact]
     public void An_explicit_Join_still_works()
     {
@@ -101,7 +100,7 @@ public class DriverLinqBridgeTests(TemporaryDatabaseFixture database)
         Assert.Equal(["A:2", "B:1"], result.Select(r => $"{r.Id}:{r.N}").ToArray());
     }
 
-    // The scanner must still stage what a read of the correlation needs. A second navigation to the same target type is read through a
+    // A second navigation to the same target type is read through a
     // keyed array of its own; an Include beside a read of the same navigation, or of another one, must not lose that array.
     [Fact]
     public void Two_collection_navigations_to_the_same_target_can_both_be_counted()
@@ -171,27 +170,26 @@ public class DriverLinqBridgeTests(TemporaryDatabaseFixture database)
             TemporaryDatabaseFixtureBase.CreateCollectionName(test) + "O" + suffix);
     }
 
-    private BridgeContext Seed(string customers, string orders, Microsoft.Extensions.Logging.ILoggerFactory? loggerFactory)
+    private StagingContext Seed(string customers, string orders, Microsoft.Extensions.Logging.ILoggerFactory? loggerFactory)
     {
         using (var seed = Create(customers, orders, loggerFactory: null))
         {
-            seed.Customers.AddRange(new BridgeCustomer { Id = "A" }, new BridgeCustomer { Id = "B" });
+            seed.Customers.AddRange(new StagingCustomer { Id = "A" }, new StagingCustomer { Id = "B" });
             seed.Orders.AddRange(
-                new BridgeOrder { Id = 1, CustomerId = "A" },
-                new BridgeOrder { Id = 2, CustomerId = "A" },
-                new BridgeOrder { Id = 3, CustomerId = "B", ArchivedCustomerId = "A" });
+                new StagingOrder { Id = 1, CustomerId = "A" },
+                new StagingOrder { Id = 2, CustomerId = "A" },
+                new StagingOrder { Id = 3, CustomerId = "B", ArchivedCustomerId = "A" });
             seed.SaveChanges();
         }
 
         return Create(customers, orders, loggerFactory);
     }
 
-    private BridgeContext Create(string customers, string orders, Microsoft.Extensions.Logging.ILoggerFactory? loggerFactory)
+    private StagingContext Create(string customers, string orders, Microsoft.Extensions.Logging.ILoggerFactory? loggerFactory)
     {
-        var builder = new DbContextOptionsBuilder<BridgeContext>()
+        var builder = new DbContextOptionsBuilder<StagingContext>()
             .UseMongoDB(
-                database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName,
-                o => o.UseQueryProvider(MongoQueryProvider.DriverLinq))
+                database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
 
@@ -200,39 +198,39 @@ public class DriverLinqBridgeTests(TemporaryDatabaseFixture database)
             builder.UseLoggerFactory(loggerFactory).EnableSensitiveDataLogging();
         }
 
-        return new BridgeContext(builder.Options, customers, orders);
+        return new StagingContext(builder.Options, customers, orders);
     }
 
-    private sealed class BridgeCustomer
+    private sealed class StagingCustomer
     {
         public string Id { get; set; } = null!;
-        public List<BridgeOrder> Orders { get; set; } = [];
-        public List<BridgeOrder> ArchivedOrders { get; set; } = [];
+        public List<StagingOrder> Orders { get; set; } = [];
+        public List<StagingOrder> ArchivedOrders { get; set; } = [];
     }
 
-    private sealed class BridgeOrder
+    private sealed class StagingOrder
     {
         public int Id { get; set; }
         public string CustomerId { get; set; } = null!;
-        public BridgeCustomer? Customer { get; set; }
+        public StagingCustomer? Customer { get; set; }
         public string? ArchivedCustomerId { get; set; }
-        public BridgeCustomer? ArchivedCustomer { get; set; }
+        public StagingCustomer? ArchivedCustomer { get; set; }
     }
 
-    private sealed class BridgeContext(DbContextOptions options, string customers, string orders) : DbContext(options)
+    private sealed class StagingContext(DbContextOptions options, string customers, string orders) : DbContext(options)
     {
-        public DbSet<BridgeCustomer> Customers { get; set; } = null!;
-        public DbSet<BridgeOrder> Orders { get; set; } = null!;
+        public DbSet<StagingCustomer> Customers { get; set; } = null!;
+        public DbSet<StagingOrder> Orders { get; set; } = null!;
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
-            modelBuilder.Entity<BridgeCustomer>(b =>
+            modelBuilder.Entity<StagingCustomer>(b =>
             {
                 b.ToCollection(customers);
                 b.HasMany(c => c.Orders).WithOne(o => o.Customer).HasForeignKey(o => o.CustomerId);
                 b.HasMany(c => c.ArchivedOrders).WithOne(o => o.ArchivedCustomer).HasForeignKey(o => o.ArchivedCustomerId);
             });
-            modelBuilder.Entity<BridgeOrder>().ToCollection(orders);
+            modelBuilder.Entity<StagingOrder>().ToCollection(orders);
         }
     }
 }

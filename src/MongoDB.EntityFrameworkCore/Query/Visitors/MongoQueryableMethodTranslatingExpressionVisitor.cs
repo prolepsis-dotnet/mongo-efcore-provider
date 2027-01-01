@@ -355,16 +355,6 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
                 distinctSelect.ClientDistinct = true;
             }
 
-            if (methodDefinition == QueryableMethods.Contains
-                && ((MongoQueryExpression)shapedQueryExpression.QueryExpression).Select is var contains
-                && DriverMisreadsContains(methodCallExpression, sourceShaper))
-            {
-                if (contains.ClientContains is { } terminal)
-                    contains.ClientContains = terminal with { DriverMisreads = true };
-                else if (contains.Route == NativeRoute.Fallback)
-                    throw new NotSupportedException(ContainsOverObjectsRefusal);
-            }
-
             var newCardinality = GetResultCardinality(method);
             if (newCardinality != shapedQueryExpression.ResultCardinality)
                 shapedQueryExpression = shapedQueryExpression.UpdateResultCardinality(newCardinality);
@@ -896,8 +886,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         // this method can't lower natively marks the query non-representable.
         var mongoQueryExpression = (MongoQueryExpression)source.QueryExpression;
         mongoQueryExpression.AllowsComputedLeafBesideDocument
-            = ((MongoQueryCompilationContext)QueryCompilationContext).QueryProvider != Infrastructure.MongoQueryProvider.DriverLinq
-              && !mongoQueryExpression.Select.HasUnsupportedOperator
+            = !mongoQueryExpression.Select.HasUnsupportedOperator
               && !_selectorsReadByAnOperator.Contains(selector);
 
         // The join-scope bare-leaf arms below each stage one leaf under the synthetic "_v" alias and read it back whole.
@@ -929,12 +918,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
                 ? BindGroupMember(mongoQueryExpression, bareGroupLeafAlias, selector.Body, selector.Parameters[0], grouped.KeySelector)
                 : TryBuildGroupResultShaper(mongoQueryExpression, selector, grouped.KeySelector);
 
-            if ((bareGroupLeafAlias != null || mongoQueryExpression.Select.GroupsToWholeDocument)
-                && mongoQueryExpression.Select.Grouping!.Key.Any(part => MongoDatePartExpression.IsConstructedDate(part.FieldRef)))
-                mongoQueryExpression.Select.BareConstructedDateGroupRows = groupShaper;
-
-            // A shape we cannot rewrite keeps the placeholder GroupByShaperExpression; the gate rejects it under
-            // NativeOnly and the driver reports it under Native.
+            // A shape we cannot rewrite keeps the placeholder GroupByShaperExpression, and the gate refuses the query.
             return groupShaper == null ? source : source.UpdateShaperExpression(groupShaper);
         }
 
@@ -1041,9 +1025,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
                  && NativeJoinScopeProjectionBinder.TryBindProjection(
                      mongoQueryExpression, selector, wrappedLeafJoin,
                      // A final Select calls the constructor in the shaper. An operator that reads the rows needs the arguments on the server.
-                     allowConstructorArguments: _selectorsReadByAnOperator.Contains(selector)
-                                                && ((MongoQueryCompilationContext)QueryCompilationContext).QueryProvider
-                                                != Infrastructure.MongoQueryProvider.DriverLinq))
+                     allowConstructorArguments: _selectorsReadByAnOperator.Contains(selector)))
         {
             // Build the shaper by index, not via the generic fold: ApplyProjection early-returns because a join query's
             // Projection is already non-empty, so members would never resolve and GetProjectionIndex would throw. Same
@@ -1921,10 +1903,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
                 }
 
 
-                // `Join(..).Select(x => x.Inner).OfType<Dog>()`: the type is that of the joined document, and what follows would read the row's own one, as it
-                // does through the driver. So there is no fallback either.
-                if (mongoQueryExpression.Select is { HasBareJoinInnerEntityLeaf: true } or { HasUnboundJoinInnerEntityLeaf: true }
-                    && ((MongoQueryCompilationContext)QueryCompilationContext).QueryProvider != Infrastructure.MongoQueryProvider.DriverLinq)
+                // `Join(..).Select(x => x.Inner).OfType<Dog>()`: the type is that of the joined document, and what follows would read the row's own one.
+                if (mongoQueryExpression.Select is { HasBareJoinInnerEntityLeaf: true } or { HasUnboundJoinInnerEntityLeaf: true })
                 {
                     AddTranslationErrorDetails(
                         $"'OfType<{resultType.Name}>' can't be applied to an entity that is reached through a join or a reference. "
@@ -2200,16 +2180,14 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             else
             {
                 mongoQ.Select.MarkNotNativelyRepresentable(
-                    "'Contains' can't be translated for this item.");
+                    IsConstructedRow(source.ShaperExpression)
+                        ? "'Contains' can't be translated for this item. Use 'Any' with a comparison of each member instead."
+                        : "'Contains' can't be translated for this item.");
             }
         }
 
         return ReshapeShaperExpression(source, typeof(bool));
     }
-
-    internal const string ContainsOverObjectsRefusal =
-        "'Contains' can't be translated for this item: over objects that a Distinct or a set operation produced, MongoDB would not "
-        + "find it. Use 'Any' with a comparison of each member instead.";
 
     private static bool IsConstructedRow(Expression shaper)
         => shaper is NewExpression or MemberInitExpression;
@@ -2231,23 +2209,6 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             Found |= !NativeQueryParameter.TryGetQueryParameterName(node, out _);
             return node;
         }
-    }
-
-    // The driver compares the item of a Contains with a wrapper around it when the rows are objects that a Distinct or set operation
-    // produced, so it finds nothing. Such a query is answered natively or not at all.
-    private static bool DriverMisreadsContains(MethodCallExpression contains, Expression rowShaper)
-    {
-        if (!IsConstructedRow(rowShaper))
-            return false;
-
-        for (var source = contains.Arguments[0]; source is MethodCallExpression call && call.Arguments.Count > 0; source = call.Arguments[0])
-        {
-            if (call.Method.Name is nameof(Queryable.Distinct) or nameof(Queryable.Concat) or nameof(Queryable.Union)
-                or nameof(Queryable.Except) or nameof(Queryable.Intersect))
-                return true;
-        }
-
-        return false;
     }
 
     // A constant or a query parameter: a value the query context holds at execution.
@@ -2362,9 +2323,6 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         // `Select(o => new { o.Rank, o.Score }).Distinct().GroupBy(x => x)`: the row is grouped by its members.
         if (mongoQueryExpression.Select.IsProjectedDistinctOutput && ReferenceEquals(keySelector.Body, keySelector.Parameters[0]))
             keySelector = Expression.Lambda(WriteOutMembers(keySelector.Body), keySelector.Parameters);
-
-        mongoQueryExpression.Select.GroupsBareConstructedDateGroupRows
-            |= mongoQueryExpression.Select.IsConstructedDateGroupMisreadBy(source.ShaperExpression);
 
         // A GroupBy over an existing grouping/distinct terminal must not rebind by default: TryBindGroupKey would overwrite the
         // Grouping and silently drop the Distinct. This override bypasses the guards in NativeSlotPopulator/

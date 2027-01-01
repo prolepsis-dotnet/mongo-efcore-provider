@@ -22,7 +22,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -76,12 +75,11 @@ public class NativeUntranslatableLeafDeclineTests(TemporaryDatabaseFixture datab
             };
     }
 
-    private static List<T> Run<T>(TestCollection<House> collection, MongoQueryProvider mode, Func<IQueryable<House>, IEnumerable<T>> query)
+    private static List<T> Run<T>(TestCollection<House> collection, Func<IQueryable<House>, IEnumerable<T>> query)
     {
         using var db = SingleEntityDbContext.Create(collection, mb => mb.Entity<House>().OwnsOne(h => h.Home), optionsBuilderAction: b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
         });
         return query(db.Entities.AsNoTracking()).ToList();
     }
@@ -115,7 +113,7 @@ public class NativeUntranslatableLeafDeclineTests(TemporaryDatabaseFixture datab
         // whole-leaf arm: these rows then decline under NativeOnly instead of reading default).
         var collection = Seed(nameof(Owned_then_complex_leaf_spelling_reads_the_leaf) + shape);
         var (run, expected) = Shapes[shape];
-        NativeModeAssert.NativeAndExpected(m => Run(collection, m, run), [.. expected]);
+        NativeModeAssert.NativeAndExpected(() => Run(collection, run), [.. expected]);
     }
 
     [Fact]
@@ -126,8 +124,7 @@ public class NativeUntranslatableLeafDeclineTests(TemporaryDatabaseFixture datab
         Func<IQueryable<House>, IEnumerable<float>> run = q => q.OrderBy(h => h.Title)
             .Select(h => new { V = (float)EF.Property<double>(EF.Property<Spot>(EF.Property<Home>(h, "Home"), "Spot"), "Lat") }).ToList()
             .Select(x => x.V);
-        Assert.Equal([1.5f, 2.5f], Run(collection, MongoQueryProvider.NativeOnly, run));
-        Assert.Equal([1.5f, 2.5f], Run(collection, MongoQueryProvider.Native, run));
+        Assert.Equal([1.5f, 2.5f], Run(collection, run));
     }
 
     [Fact]
@@ -135,9 +132,9 @@ public class NativeUntranslatableLeafDeclineTests(TemporaryDatabaseFixture datab
     {
         // Unbindable spellings (an unknown member as the leaf or as the hop): refused rather than reading default.
         var collection = Seed(nameof(EF_Property_of_an_unmapped_member_is_refused));
-        NativeModeAssert.Refused(m => Run(collection, m,
+        NativeModeAssert.Refused(() => Run(collection,
             q => q.OrderBy(h => h.Title).Select(h => new { V = EF.Property<string>(h.Home, "Nope") }).ToList().Select(x => x.V ?? "<null>")));
-        NativeModeAssert.Refused(m => Run(collection, m,
+        NativeModeAssert.Refused(() => Run(collection,
             q => q.OrderBy(h => h.Title).Select(h => new { V = EF.Property<string>(EF.Property<Home>(h, "Nope"), "City") }).ToList()
                 .Select(x => x.V ?? "<null>")));
     }

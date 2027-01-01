@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -55,32 +54,26 @@ public class NativeStringLengthTests(TemporaryDatabaseFixture database) : IClass
 
         Assert.Equal(3, "a\U0001F600".Length);
 
-        using var oracle = CreateContext(collection, MongoQueryProvider.Native);
+        using var oracle = CreateContext(collection);
         Assert.Equal(
             ["ascii", "emoji"],
             oracle.Entities.AsNoTracking().ToList().Where(x => x.S.Length == 3).Select(x => x.Label).Order().ToList());
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(collection, mode);
+        using var db = CreateContext(collection);
 
-            // Filter: the emoji row is length 2 on the server, so it matches == 2 and not == 3.
-            Assert.Equal(
-                ["ascii"],
-                db.Entities.AsNoTracking().Where(x => x.S.Length == 3).Select(x => x.Label).ToList().Order().ToList());
-            Assert.Equal(
-                ["bmp", "emoji"],
-                db.Entities.AsNoTracking().Where(x => x.S.Length == 2).Select(x => x.Label).ToList().Order().ToList());
+        // Filter: the emoji row is length 2 on the server, so it matches == 2 and not == 3.
+        Assert.Equal(
+            ["ascii"],
+            db.Entities.AsNoTracking().Where(x => x.S.Length == 3).Select(x => x.Label).ToList().Order().ToList());
+        Assert.Equal(
+            ["bmp", "emoji"],
+            db.Entities.AsNoTracking().Where(x => x.S.Length == 2).Select(x => x.Label).ToList().Order().ToList());
 
-            // Projection: same count. A projected Length isn't native yet (Native falls back), so NativeOnly is skipped here; the filter legs above are the native proof.
-            if (mode == MongoQueryProvider.NativeOnly)
-                continue;
-
-            Assert.Equal(
-                new Dictionary<string, int> { ["ascii"] = 3, ["bmp"] = 2, ["emoji"] = 2 },
-                db.Entities.AsNoTracking().Select(x => new { x.Label, x.S.Length }).ToList()
-                    .ToDictionary(x => x.Label, x => x.Length));
-        }
+        // Projection: same count.
+        Assert.Equal(
+            new Dictionary<string, int> { ["ascii"] = 3, ["bmp"] = 2, ["emoji"] = 2 },
+            db.Entities.AsNoTracking().Select(x => new { x.Label, x.S.Length }).ToList()
+                .ToDictionary(x => x.Label, x => x.Length));
     }
 
     private TestCollection<Row> Seed(string name)
@@ -91,12 +84,11 @@ public class NativeStringLengthTests(TemporaryDatabaseFixture database) : IClass
         return collection;
     }
 
-    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 }

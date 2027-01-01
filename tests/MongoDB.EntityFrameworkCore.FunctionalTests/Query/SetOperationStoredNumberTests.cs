@@ -21,7 +21,6 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -211,17 +210,6 @@ public class SetOperationStoredNumberTests(SetOperationStoredNumberTests.Fixture
         Assert.Throws<NativeTranslationNotSupportedException>(() => RefusedQueries[name](db.Entities.AsNoTracking()));
     }
 
-    // The first number was replaced before the second one declined the query, which the driver then has to answer as it was written.
-    [Fact]
-    public void A_declined_query_still_works_through_the_fallback()
-    {
-        using var db = fixture.CreateContext(MongoQueryProvider.Native);
-
-        Assert.Equal(
-            Rows(RefusedQueries["one of two members"](Readings().AsQueryable())),
-            Rows(RefusedQueries["one of two members"](db.Entities.AsNoTracking())));
-    }
-
     [Fact]
     public void Only_a_number_that_is_not_stored_as_itself_is_converted()
     {
@@ -330,7 +318,7 @@ public class SetOperationStoredNumberTests(SetOperationStoredNumberTests.Fixture
             _readings = new(() =>
             {
                 var collection = OpenCollection<Reading>("readings");
-                using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, logs: null);
+                using var db = CreateContext(collection, logs: null);
                 db.Entities.AddRange(Readings());
                 db.SaveChanges();
 
@@ -355,13 +343,13 @@ public class SetOperationStoredNumberTests(SetOperationStoredNumberTests.Fixture
         }
 
         internal SingleEntityDbContext<Reading> CreateContext(
-            MongoQueryProvider provider = MongoQueryProvider.NativeOnly, List<string>? logs = null, bool missing = false)
-            => CreateContext((missing ? _incomplete : _readings).Value, provider, logs);
+            List<string>? logs = null, bool missing = false)
+            => CreateContext((missing ? _incomplete : _readings).Value, logs);
 
         private static IMongoCollection<BsonDocument> Raw(TestCollection<Reading> collection)
             => collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
 
-        private static SingleEntityDbContext<Reading> CreateContext(TestCollection<Reading> collection, MongoQueryProvider provider, List<string>? logs)
+        private static SingleEntityDbContext<Reading> CreateContext(TestCollection<Reading> collection, List<string>? logs)
             => SingleEntityDbContext.Create(
                 collection,
                 modelBuilderAction: mb =>
@@ -388,7 +376,6 @@ public class SetOperationStoredNumberTests(SetOperationStoredNumberTests.Fixture
                     b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
                     if (logs != null)
                         b.LogTo(logs.Add).EnableSensitiveDataLogging();
-                    new MongoDbContextOptionsBuilder(b).UseQueryProvider(provider);
                 });
     }
 }

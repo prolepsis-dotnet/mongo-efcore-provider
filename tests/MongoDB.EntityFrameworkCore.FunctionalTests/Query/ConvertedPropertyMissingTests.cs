@@ -20,7 +20,6 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -65,12 +64,10 @@ public class ConvertedPropertyMissingTests(TemporaryDatabaseFixture database) : 
     private const string Code = "aaaaaaaaaaaaaaaaaaaaaaaa";
     private static readonly Guid First = new("11111111-2222-3333-4444-555555555555");
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Distinct_reads_a_missing_element_as_a_plain_Select_does(MongoQueryProvider mode)
+    [Fact]
+    public void Distinct_reads_a_missing_element_as_a_plain_Select_does()
     {
-        using var db = CreateSeeded("Distinct" + mode, mode);
+        using var db = CreateSeeded("Distinct");
 
         Assert.Equal([null, Code], db.Blogs.Select(b => b.Code).Distinct().ToList().Order());
         Assert.Equal([null, Code], db.Blogs.Select(b => new { b.Code }).Distinct().ToList().Select(x => x.Code).Order());
@@ -82,12 +79,10 @@ public class ConvertedPropertyMissingTests(TemporaryDatabaseFixture database) : 
     }
 
     // They are sent as their type is stored (#311).
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void A_Guid_or_TimeSpan_is_compared_with_a_computed_value(MongoQueryProvider mode)
+    [Fact]
+    public void A_Guid_or_TimeSpan_is_compared_with_a_computed_value()
     {
-        using var db = CreateSeeded("Computed" + mode, mode);
+        using var db = CreateSeeded("Computed");
         var first = First;
         var duration = TimeSpan.FromHours(1);
         var missing = TimeSpan.FromHours(9);
@@ -104,7 +99,7 @@ public class ConvertedPropertyMissingTests(TemporaryDatabaseFixture database) : 
     [Fact]
     public void A_cast_under_an_optional_parent_never_reads_a_missing_value_as_a_number()
     {
-        using var db = CreateSeeded("OptionalParent", MongoQueryProvider.NativeOnly);
+        using var db = CreateSeeded("OptionalParent");
         var keys = new List<int> { 3 };
 
         Assert.Equal([1, 3], db.Blogs.Where(b => b.Box!.Size < b.Number).Select(b => b.Id).ToList().Order());
@@ -120,9 +115,9 @@ public class ConvertedPropertyMissingTests(TemporaryDatabaseFixture database) : 
 #endif
 
     // Row 2 has no parents, and row 3 lacks its own elements.
-    private BlogContext CreateSeeded(string collection, MongoQueryProvider mode)
+    private BlogContext CreateSeeded(string collection)
     {
-        var db = CreateContext(collection, mode);
+        var db = CreateContext(collection);
         db.AddRange(
             Enumerable.Range(1, 3).Select(i => new Blog
             {
@@ -138,9 +133,9 @@ public class ConvertedPropertyMissingTests(TemporaryDatabaseFixture database) : 
         return db;
     }
 
-    private BlogContext CreateContext(string collection, MongoQueryProvider mode)
+    private BlogContext CreateContext(string collection)
         => new(new DbContextOptionsBuilder<BlogContext>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning)).Options, collection);
 

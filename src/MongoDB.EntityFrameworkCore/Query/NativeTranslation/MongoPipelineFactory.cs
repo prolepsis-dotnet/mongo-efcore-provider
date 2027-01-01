@@ -1225,7 +1225,9 @@ internal sealed class MongoPipelineFactory
                     continue;
                 }
 
-                array.Add(Serialize(getter.GetClrValue(element)));
+                // An entity without a key is equal to no document, also to none at all, which a null item is.
+                if (getter.GetClrValue(element) is { } key)
+                    array.Add(Serialize(key));
             }
 
             return array;
@@ -1242,6 +1244,10 @@ internal sealed class MongoPipelineFactory
 
             rawValue = entityMemberProperty.GetGetter().GetClrValue(rawValue);
         }
+
+        // An entity without a key is equal to no document, also to a missing one, whose key reads as null: no document has this key.
+        if (rawValue is null && _placeholders.Entries[index].IsEntityKey)
+            return BsonMinKey.Value;
 
         // `args[0]` into a compiled query's array parameter (NativeQueryParameter.TryGetParameterArrayElementIndex)
         // or an element of a funcletized Tuple (MongoExpressionTranslator.TryDecomposeTupleOperand): the value is

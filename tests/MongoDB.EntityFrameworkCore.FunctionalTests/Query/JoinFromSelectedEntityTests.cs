@@ -21,7 +21,6 @@ using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -33,18 +32,14 @@ public class JoinFromSelectedEntityTests(JoinFromSelectedEntityTests.Fixture fix
 {
     public enum Outcome
     {
-        /// <summary>Right in both modes.</summary>
+        /// <summary>Right.</summary>
         Translated,
 
-        /// <summary>Right in <c>Native</c>, through the driver, and refused in <c>NativeOnly</c>.</summary>
-        FallsBack,
-
-        /// <summary>Refused in both modes.</summary>
+        /// <summary>Refused.</summary>
         Refused
     }
 
     private const Outcome Translated = Outcome.Translated;
-    private const Outcome FallsBack = Outcome.FallsBack;
     private const Outcome Refused = Outcome.Refused;
 
     private static readonly Dictionary<string, (Outcome Outcome, Func<Source, object?> Query)> Queries = new()
@@ -54,22 +49,22 @@ public class JoinFromSelectedEntityTests(JoinFromSelectedEntityTests.Fixture fix
         ["mothers paged OfType, own"] = (Refused, s => Mothers(s).Take(9).OfType<Dog>().Select(d => d.Name).ToList()),
         ["mothers paged OfType, rows"] = (Refused, s => Mothers(s).Take(9).OfType<Dog>().ToList().Select(d => d.Name)),
         ["mothers paged OfType, Count"] = (Refused, s => Mothers(s).Take(9).OfType<Dog>().Count()),
-        ["mothers paged Distinct, own and ref"] = (FallsBack, s => Mothers(s).Take(9).Distinct().Select(d => new { d.Name, K = d.Home.Name }).ToList()),
-        ["mothers paged Distinct, rows"] = (FallsBack, s => Mothers(s).Take(9).Distinct().ToList().Select(d => d.Name)),
-        ["mothers paged, rows"] = (FallsBack, s => Mothers(s).Take(9).ToList().Select(d => d.Name)),
+        ["mothers paged Distinct, own and ref"] = (Refused, s => Mothers(s).Take(9).Distinct().Select(d => new { d.Name, K = d.Home.Name }).ToList()),
+        ["mothers paged Distinct, rows"] = (Refused, s => Mothers(s).Take(9).Distinct().ToList().Select(d => d.Name)),
+        ["mothers paged, rows"] = (Refused, s => Mothers(s).Take(9).ToList().Select(d => d.Name)),
         ["mothers paged, own"] = (Translated, s => Mothers(s).Take(9).Select(d => d.Name).ToList()),
         ["mothers paged, own and ref"] = (Translated, s => Mothers(s).Take(9).Select(d => new { d.Name, K = d.Home.Name }).ToList()),
         ["mothers OfType"] = (Refused, s => Mothers(s).OfType<Dog>().Select(d => new { d.Name, K = d.Kennel.Name }).ToList()),
         ["mothers of one join, paged, OfType"] = (Refused, s => MothersOfOneJoin(s).Take(9).OfType<Dog>().Select(d => new { d.Name, K = d.Kennel.Name }).ToList()),
-        ["mothers of one join, paged, Distinct"] = (FallsBack, s => MothersOfOneJoin(s).Take(9).Distinct().Select(d => new { d.Name, K = d.Home.Name }).ToList()),
+        ["mothers of one join, paged, Distinct"] = (Refused, s => MothersOfOneJoin(s).Take(9).Distinct().Select(d => new { d.Name, K = d.Home.Name }).ToList()),
         ["sorted Include"] = (Translated, s => Joined(s).OfType<Dog>().OrderBy(d => d.Name).Include(d => d.Kennel).ToList().Select(WithKennel)),
         ["filtered Include"] = (Translated, s => Joined(s).OfType<Dog>().Where(d => d.Id > 2).Include(d => d.Kennel).ToList().Select(WithKennel)),
         ["Include"] = (Translated, s => Joined(s).OfType<Dog>().Include(d => d.Kennel).ToList().Select(WithKennel)),
         ["Include, sorted"] = (Translated, s => Joined(s).OfType<Dog>().Include(d => d.Kennel).OrderBy(d => d.Name).ToList().Select(WithKennel)),
         ["Include, First"] = (Translated, s => new[] { Joined(s).OfType<Dog>().Include(d => d.Kennel).OrderByDescending(d => d.Id).First() }.Select(WithKennel)),
         ["Include, paged"] = (Translated, s => Joined(s).OfType<Dog>().Include(d => d.Kennel).OrderBy(d => d.Id).Take(2).ToList().Select(WithKennel)),
-        ["distinct Include"] = (FallsBack, s => s.Animals.Where(a => a.Clinic.Name == "c5").Distinct().Include(a => a.Home).ToList().Select(WithHome)),
-        ["distinct ref"] = (FallsBack, s => s.Animals.Where(a => a.Clinic.Name == "c5").Distinct().Select(a => a.Home.Name).ToList()),
+        ["distinct Include"] = (Refused, s => s.Animals.Where(a => a.Clinic.Name == "c5").Distinct().Include(a => a.Home).ToList().Select(WithHome)),
+        ["distinct ref"] = (Refused, s => s.Animals.Where(a => a.Clinic.Name == "c5").Distinct().Select(a => a.Home.Name).ToList()),
         ["sorted ref"] = (Translated, s => Joined(s).OfType<Dog>().OrderBy(d => d.Name).Select(d => d.Kennel.Name).ToList()),
         ["sorted whole ref"] = (Translated, s => Joined(s).OfType<Dog>().OrderBy(d => d.Name).Select(d => d.Kennel).ToList().Select(k => k.Name)),
         ["sorted own and ref"] = (Translated, s => Joined(s).OfType<Dog>().OrderBy(d => d.Name).Select(d => new { d, d.Kennel }).ToList().Select(x => WithKennel(x.d))),
@@ -91,17 +86,16 @@ public class JoinFromSelectedEntityTests(JoinFromSelectedEntityTests.Fixture fix
 
     public static IEnumerable<object[]> Cases
         => from query in Queries.Keys
-           from mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly }
-           select new object[] { query, mode };
+           select new object[] { query };
 
     [Theory]
     [MemberData(nameof(Cases))]
-    public void Gives_what_LINQ_to_objects_gives_or_is_refused(string name, MongoQueryProvider mode)
+    public void Gives_what_LINQ_to_objects_gives_or_is_refused(string name)
     {
         var (outcome, query) = Queries[name];
-        using var db = fixture.Create(mode);
+        using var db = fixture.Create();
         Source source = new(db.Set<Animal>(), db.Set<Clinic>(), InMemory: false);
-        if (outcome == Refused || outcome == FallsBack && mode == MongoQueryProvider.NativeOnly)
+        if (outcome == Refused)
         {
             var message = Assert.ThrowsAny<InvalidOperationException>(() => Text(query(source))).Message;
             Assert.Contains("could not be translated", message);
@@ -112,22 +106,18 @@ public class JoinFromSelectedEntityTests(JoinFromSelectedEntityTests.Fixture fix
         }
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Reads_the_type_after_a_join_from_an_entity_whose_filter_reads_a_reference(MongoQueryProvider mode)
+    [Fact]
+    public void Reads_the_type_after_a_join_from_an_entity_whose_filter_reads_a_reference()
     {
-        using var db = fixture.Create<FilteredDb>(mode, options => new FilteredDb(options));
+        using var db = fixture.Create<FilteredDb>(options => new FilteredDb(options));
 
         Assert.Equal(2, db.Set<Animal>().Join(db.Set<Clinic>(), a => a.ClinicId, c => c.Id, (a, c) => a).OfType<Dog>().Count());
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Compares_the_entity_beside_a_condition_on_a_reference(MongoQueryProvider mode)
+    [Fact]
+    public void Compares_the_entity_beside_a_condition_on_a_reference()
     {
-        using var db = fixture.Create(mode);
+        using var db = fixture.Create();
         Animal bo = new Dog { Id = 4 };
 
         var ids = db.Set<Animal>().Join(db.Set<Clinic>(), a => a.ClinicId, c => c.Id, (a, c) => a)
@@ -137,12 +127,10 @@ public class JoinFromSelectedEntityTests(JoinFromSelectedEntityTests.Fixture fix
     }
 
     // An owned type that is used twice has no single entity type for its CLR type.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Reads_the_type_after_a_join_from_a_filter_on_an_owned_type_that_is_used_twice(MongoQueryProvider mode)
+    [Fact]
+    public void Reads_the_type_after_a_join_from_a_filter_on_an_owned_type_that_is_used_twice()
     {
-        using var db = fixture.Create<OwnedTwiceDb>(mode, options => new OwnedTwiceDb(options));
+        using var db = fixture.Create<OwnedTwiceDb>(options => new OwnedTwiceDb(options));
 
         Assert.Equal(0, db.Set<Kid>().Where(k => k.First.City == "x").Join(db.Set<Clinic>(), k => k.ClinicId, c => c.Id, (k, c) => k)
             .OfType<BigKid>().Count(k => k.Size > 1));
@@ -292,16 +280,16 @@ public class JoinFromSelectedEntityTests(JoinFromSelectedEntityTests.Fixture fix
         public override async ValueTask InitializeAsync()
         {
             await base.InitializeAsync();
-            await using var db = Create(MongoQueryProvider.NativeOnly);
+            await using var db = Create();
             db.AddRange(Objects.Animals.ToList());
             await db.SaveChangesAsync();
         }
 
-        public Db Create(MongoQueryProvider mode)
-            => Create<Db>(mode, options => new Db(options));
+        public Db Create()
+            => Create<Db>(options => new Db(options));
 
-        public TContext Create<TContext>(MongoQueryProvider mode, Func<DbContextOptions<TContext>, TContext> create) where TContext : DbContext
-            => create(new DbContextOptionsBuilder<TContext>().UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+        public TContext Create<TContext>(Func<DbContextOptions<TContext>, TContext> create) where TContext : DbContext
+            => create(new DbContextOptionsBuilder<TContext>().UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning)).Options);
     }
 }

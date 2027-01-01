@@ -20,7 +20,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -100,7 +99,7 @@ public class NativeDerivedCollectionNavigationTests(NativeDerivedCollectionNavig
         public override async ValueTask InitializeAsync()
         {
             await base.InitializeAsync();
-            await using var db = CreateContext(MongoQueryProvider.NativeOnly);
+            await using var db = CreateContext();
             db.AddRange(
                 new Region { Id = "North" }, new Region { Id = "South" },
                 new Kennel { Id = "K1", Limit = 2, RegionId = "South" }, new Kennel { Id = "K2", Limit = 1, RegionId = "North" },
@@ -117,18 +116,18 @@ public class NativeDerivedCollectionNavigationTests(NativeDerivedCollectionNavig
             await db.SaveChangesAsync();
         }
 
-        internal DbContext CreateContext(MongoQueryProvider mode)
+        internal DbContext CreateContext()
             => new Ctx(new DbContextOptionsBuilder<Ctx>()
-                .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .Options);
     }
 
     private void AssertRows(Func<DbContext, IEnumerable<string>> query, params string[] expected)
         => NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = fixture.CreateContext(mode);
+                using var db = fixture.CreateContext();
                 return query(db).ToList();
             },
             expected.ToList());
@@ -275,17 +274,14 @@ public class NativeDerivedCollectionNavigationTests(NativeDerivedCollectionNavig
     [Fact]
     public void Where_Sum_reads_a_parameter_per_execution()
     {
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = fixture.CreateContext(mode);
-            NativeModeAssert.TwiceWithDifferentValues(
-                v =>
-                {
-                    var least = (int)v!;
-                    return Kennels(db).Where(k => k.Dogs.Where(d => d.Weight > least).Sum(d => d.Weight) > 10).AsEnumerable().Select(k => k.Id).ToList();
-                },
-                0, ["K1", "K2"], 20, ["K1"]);
-        }
+        using var db = fixture.CreateContext();
+        NativeModeAssert.TwiceWithDifferentValues(
+            v =>
+            {
+                var least = (int)v!;
+                return Kennels(db).Where(k => k.Dogs.Where(d => d.Weight > least).Sum(d => d.Weight) > 10).AsEnumerable().Select(k => k.Id).ToList();
+            },
+            0, ["K1", "K2"], 20, ["K1"]);
     }
 
     [Fact]
@@ -403,13 +399,13 @@ public class NativeDerivedCollectionNavigationTests(NativeDerivedCollectionNavig
     [Fact]
     public void Counts_of_same_named_navigations_of_two_types_do_not_share_an_array()
     {
-        HomeCtx Create(MongoQueryProvider mode)
+        HomeCtx Create()
             => new(new DbContextOptionsBuilder<HomeCtx>()
-                .UseMongoDB(fixture.Client, fixture.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                .UseMongoDB(fixture.Client, fixture.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .Options);
 
-        using (var db = Create(MongoQueryProvider.NativeOnly))
+        using (var db = Create())
         {
             db.AddRange(
                 new DogHome { Id = "H1" }, new CatHome { Id = "H2" },
@@ -418,9 +414,9 @@ public class NativeDerivedCollectionNavigationTests(NativeDerivedCollectionNavig
         }
 
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(mode);
+                using var db = Create();
                 return db.Set<Home>().OrderBy(h => h.Id)
                     .Select(h => new { h.Id, D = ((DogHome)h).Pets.Count, C = ((CatHome)h).Pets.Count })
                     .AsEnumerable().Select(r => $"{r.Id}:{r.D}:{r.C}").ToList();

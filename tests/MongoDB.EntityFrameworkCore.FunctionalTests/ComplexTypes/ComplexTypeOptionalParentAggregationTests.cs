@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
@@ -57,7 +56,7 @@ public class ComplexTypeOptionalParentAggregationTests(TemporaryDatabaseFixture 
     private TestCollection<Plain> Seed(string name)
     {
         var collection = database.NewCollection<Plain>(TemporaryDatabaseFixtureBase.CreateCollectionName(name) + Guid.NewGuid().ToString("N")[..6]);
-        using (var db = Context(collection, MongoQueryProvider.NativeOnly))
+        using (var db = Context(collection))
         {
             db.Entities.Add(new Plain { Name = "a", Opt = new Inner { I = 1, E = Col.Green, D = new DateTimeOffset(2021, 6, 1, 0, 0, 0, TimeSpan.Zero), M = 10m } });
             db.Entities.Add(new Plain { Name = "b", Opt = null });
@@ -71,27 +70,23 @@ public class ComplexTypeOptionalParentAggregationTests(TemporaryDatabaseFixture 
         return collection;
     }
 
-    private static SingleEntityDbContext<Plain> Context(TestCollection<Plain> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Plain> Context(TestCollection<Plain> collection)
         => SingleEntityDbContext.Create(collection, mb => mb.Entity<Plain>().ComplexProperty(p => p.Opt), null, b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
             b.UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking);
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
         });
 
     private void AssertServed<TResult>(
         string name, Func<IQueryable<Plain>, IEnumerable<TResult>> query, params TResult[] expected)
     {
         var collection = Seed(name);
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = Context(collection, mode);
-            var rows = query(db.Entities.OrderBy(p => p.Name)).ToList();
+        using var db = Context(collection);
+        var rows = query(db.Entities.OrderBy(p => p.Name)).ToList();
 
-            Assert.True(
-                expected.SequenceEqual(rows),
-                $"{mode}: expected [{string.Join("; ", expected)}], got [{string.Join("; ", rows)}]");
-        }
+        Assert.True(
+            expected.SequenceEqual(rows),
+            $"expected [{string.Join("; ", expected)}], got [{string.Join("; ", rows)}]");
     }
 
     [Fact]

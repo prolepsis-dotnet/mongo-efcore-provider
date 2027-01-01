@@ -29,7 +29,6 @@ using Microsoft.EntityFrameworkCore.Storage;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
-using MongoDB.Driver.Linq;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Query;
 
@@ -522,93 +521,40 @@ internal static class MongoBulkOperationExecutor
         return checked((int)matched);
     }
 
-    // The driver translates the phase-1 LINQ query lazily, when it is first enumerated, so a source it cannot translate surfaces here.
-    // ONLY ExpressionNotSupportedException is mapped to EF's canonical translation failure: this is an I/O site, so a broad filter
-    // would relabel cancellation and server or network errors (write conflicts, timeouts) as "could not be translated".
     private static List<BsonValue> MaterializeIds(QueryContext queryContext, MongoBulkPlan plan, MongoBulkTargetQuery target)
     {
-        if (target.Pipeline is { } pipeline)
+        var (collection, session) = GetBulkCollectionAndSession(queryContext, plan.CollectionName);
+        PipelineDefinition<BsonDocument, BsonDocument> definition = target.Pipeline;
+        using var cursor = session == null ? collection.Aggregate(definition) : collection.Aggregate(session, definition);
+        var ids = new List<BsonValue>();
+        foreach (var document in cursor.ToEnumerable())
         {
-            // A native pipeline: the server runs it as an aggregate, and no LINQ provider is involved.
-            var (collection, session) = GetBulkCollectionAndSession(queryContext, plan.CollectionName);
-            PipelineDefinition<BsonDocument, BsonDocument> definition = pipeline;
-            using var cursor = session == null ? collection.Aggregate(definition) : collection.Aggregate(session, definition);
-            var nativeIds = new List<BsonValue>();
-            foreach (var document in cursor.ToEnumerable())
-            {
-                nativeIds.Add(document["_id"]);
-            }
-
-            return nativeIds;
+            ids.Add(document["_id"]);
         }
 
-        var documents = target.Linq!;
-        try
-        {
-            var ids = new List<BsonValue>();
-            foreach (var document in documents)
-            {
-                ids.Add(document["_id"]);
-            }
-
-            return ids;
-        }
-        catch (ExpressionNotSupportedException exception) when (plan.TranslationFailed != null)
-        {
-            throw plan.TranslationFailed(exception, queryContext);
-        }
+        return ids;
     }
 
-    // Streams the cursor, keeping only each document's _id, so peak memory is one batch plus the ids (as the sync path's lazy enumeration
-    // is) rather than every matched document held at once by ToListAsync. No capacity hint: the count is unknown until the cursor is
-    // drained. The narrow catch wraps only ToCursorAsync, where the driver translates the query (synchronously, before any I/O), so a
-    // MoveNextAsync failure (cancellation, network, server) is never relabelled as a translation error.
+    // Streams the cursor, keeping only each document's _id, so peak memory is one batch plus the ids rather than every matched document held at
+    // once by ToListAsync. No capacity hint: the count is unknown until the cursor is drained.
     private static async Task<List<BsonValue>> MaterializeIdsAsync(
         QueryContext queryContext, MongoBulkPlan plan, MongoBulkTargetQuery target, CancellationToken cancellationToken)
     {
-        if (target.Pipeline is { } pipeline)
+        var (collection, session) = GetBulkCollectionAndSession(queryContext, plan.CollectionName);
+        PipelineDefinition<BsonDocument, BsonDocument> definition = target.Pipeline;
+        using var cursor = session == null
+            ? await collection.AggregateAsync(definition, options: null, cancellationToken).ConfigureAwait(false)
+            : await collection.AggregateAsync(session, definition, options: null, cancellationToken).ConfigureAwait(false);
+        var ids = new List<BsonValue>();
+        while (await cursor.MoveNextAsync(cancellationToken).ConfigureAwait(false))
         {
-            var (collection, session) = GetBulkCollectionAndSession(queryContext, plan.CollectionName);
-            PipelineDefinition<BsonDocument, BsonDocument> definition = pipeline;
-            using var nativeCursor = session == null
-                ? await collection.AggregateAsync(definition, options: null, cancellationToken).ConfigureAwait(false)
-                : await collection.AggregateAsync(session, definition, options: null, cancellationToken).ConfigureAwait(false);
-            var nativeIds = new List<BsonValue>();
-            while (await nativeCursor.MoveNextAsync(cancellationToken).ConfigureAwait(false))
+            foreach (var document in cursor.Current)
             {
-                foreach (var document in nativeCursor.Current)
-                {
-                    nativeIds.Add(document["_id"]);
-                }
+                ids.Add(document["_id"]);
             }
-
-            return nativeIds;
         }
 
-        var documents = target.Linq!;
-        IAsyncCursor<BsonDocument> cursor;
-        try
-        {
-            cursor = await ((IAsyncCursorSource<BsonDocument>)documents).ToCursorAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (ExpressionNotSupportedException exception) when (plan.TranslationFailed != null)
-        {
-            throw plan.TranslationFailed(exception, queryContext);
-        }
-
-        using (cursor)
-        {
-            var ids = new List<BsonValue>();
-            while (await cursor.MoveNextAsync(cancellationToken).ConfigureAwait(false))
-            {
-                foreach (var document in cursor.Current)
-                {
-                    ids.Add(document["_id"]);
-                }
-            }
-
-            return ids;
-        }
+        return ids;
     }
 
     // Both phases share one transaction (one snapshot). A user-opened transaction is joined and never committed here;
@@ -794,11 +740,8 @@ internal static class MongoBulkOperationExecutor
         var rendered = new BsonDocument();
         if (targetIdQuery != null)
         {
-            // Phase 1: the pipeline the aggregate command actually carried (the driver's LoggedStages; it is populated once the query has
-            // executed, which it has by the time phase 2 logs). JSON null rather than a throw if it is unavailable. Rendered here, behind
-            // the one redaction gate above, so it is never disclosed with sensitive-data logging off.
-            var stages = targetIdQuery.Pipeline ?? (targetIdQuery.Linq?.Provider as IMongoQueryProvider)?.LoggedStages?.ToArray();
-            rendered.Add("phase1Pipeline", stages == null ? BsonNull.Value : new BsonArray(stages));
+            // Phase 1. Rendered here, behind the one redaction gate above, so it is never disclosed with sensitive-data logging off.
+            rendered.Add("phase1Pipeline", new BsonArray(targetIdQuery.Pipeline));
         }
 
         rendered.Add("filter", filter);

@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -92,11 +91,8 @@ public class NativeValueTextTests(TemporaryDatabaseFixture database) : IClassFix
             Parts = [.. Enumerable.Range(0, i % 3).Select(p => new Part { S = "p", Level = (Level)(p + 1) })]
         }).ToList();
 
-    public static TheoryData<MongoQueryProvider> Modes => new() { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native };
-
-    [Theory]
-    [MemberData(nameof(Modes))]
-    public void ToString_in_a_filter(MongoQueryProvider mode)
+    [Fact]
+    public void ToString_in_a_filter()
     {
         var collection = Seed();
 
@@ -115,29 +111,27 @@ public class NativeValueTextTests(TemporaryDatabaseFixture database) : IClassFix
         Where(r => r.Nameless.ToString() == "17");
         Where(r => r.Parts.Any(p => p.Level.ToString() == r.Level.ToString()));
 
-        void Where(Expression<Func<Row, bool>> predicate) => AssertSameRows(collection, mode, predicate);
+        void Where(Expression<Func<Row, bool>> predicate) => AssertSameRows(collection, predicate);
     }
 
     // The text of a nullable without a value is "", not null.
-    [Theory]
-    [MemberData(nameof(Modes))]
-    public void ToString_of_a_nullable(MongoQueryProvider mode)
+    [Fact]
+    public void ToString_of_a_nullable()
     {
         var collection = Seed();
 
-        AssertSameRows(collection, mode, r => r.MaybeFlag.ToString() == "");
-        AssertSameRows(collection, mode, r => r.MaybeFlag.ToString() != "True");
-        AssertSameRows(collection, mode, r => r.MaybeLevel.ToString() == "");
-        AssertSameRows(collection, mode, r => r.MaybeLevel.ToString() == null);
-        AssertSameRows(collection, mode, r => r.MaybeLevel.ToString() == "Medium");
-        AssertSameRows(collection, mode, r => r.MaybeNumber.ToString() == "");
-        AssertSameRows(collection, mode, r => r.MaybeNumber.ToString() == "17");
-        AssertSame(collection, mode, q => q.OrderBy(r => r.Id).Select(r => new { F = r.MaybeFlag.ToString(), L = r.MaybeLevel.ToString() }).ToList());
+        AssertSameRows(collection, r => r.MaybeFlag.ToString() == "");
+        AssertSameRows(collection, r => r.MaybeFlag.ToString() != "True");
+        AssertSameRows(collection, r => r.MaybeLevel.ToString() == "");
+        AssertSameRows(collection, r => r.MaybeLevel.ToString() == null);
+        AssertSameRows(collection, r => r.MaybeLevel.ToString() == "Medium");
+        AssertSameRows(collection, r => r.MaybeNumber.ToString() == "");
+        AssertSameRows(collection, r => r.MaybeNumber.ToString() == "17");
+        AssertSame(collection, q => q.OrderBy(r => r.Id).Select(r => new { F = r.MaybeFlag.ToString(), L = r.MaybeLevel.ToString() }).ToList());
     }
 
-    [Theory]
-    [MemberData(nameof(Modes))]
-    public void Concatenation_in_a_filter(MongoQueryProvider mode)
+    [Fact]
+    public void Concatenation_in_a_filter()
     {
         var collection = Seed();
         var flag = true;
@@ -166,13 +160,12 @@ public class NativeValueTextTests(TemporaryDatabaseFixture database) : IClassFix
         Where(r => r.S + boxed == "aHigh");
         Where(r => r.S + Level.High == "aHigh");
 
-        void Where(Expression<Func<Row, bool>> predicate) => AssertSameRows(collection, mode, predicate);
+        void Where(Expression<Func<Row, bool>> predicate) => AssertSameRows(collection, predicate);
     }
 
     // Each branch has a type of its own: a cast to a number gives the number, although the server reads the same field for both.
-    [Theory]
-    [MemberData(nameof(Modes))]
-    public void A_choice_between_values_of_different_types(MongoQueryProvider mode)
+    [Fact]
+    public void A_choice_between_values_of_different_types()
     {
         var collection = Seed();
         var number = 5;
@@ -190,56 +183,53 @@ public class NativeValueTextTests(TemporaryDatabaseFixture database) : IClassFix
         Where(r => r.S + (r.Flag ? (object)5 : 'c') == "ac");
         Where(r => r.S + (r.Flag ? values[0] : values[1]) == "aHigh");
         Where(r => r.S + (r.Flag ? values[0] : values[1]) == "a7");
-        AssertSame(collection, mode, q => q.OrderBy(r => r.Id).Select(r => r.S + (r.Flag ? (object)(int)r.Level : r.Level)).ToList());
+        AssertSame(collection, q => q.OrderBy(r => r.Id).Select(r => r.S + (r.Flag ? (object)(int)r.Level : r.Level)).ToList());
 
         // A date is written in the server's format.
-        using var db = Create(collection, mode);
+        using var db = Create(collection);
         Assert.Equal([1], db.Entities.Where(r => r.S + (r.Flag ? (object)date : r.S) == "a2024-03-15T00:00:00.000Z").Select(r => r.Id).ToList());
 
-        void Where(Expression<Func<Row, bool>> predicate) => AssertSameRows(collection, mode, predicate);
+        void Where(Expression<Func<Row, bool>> predicate) => AssertSameRows(collection, predicate);
     }
 
-    [Theory]
-    [MemberData(nameof(Modes))]
-    public void Sorting_grouping_and_set_operations(MongoQueryProvider mode)
+    [Fact]
+    public void Sorting_grouping_and_set_operations()
     {
         var collection = Seed();
 
-        AssertSame(collection, mode, q => q.OrderBy(r => r.Level.ToString()).ThenBy(r => r.Id).Select(r => r.Id).ToList());
-        AssertSame(collection, mode, q => q.OrderBy(r => r.S + r.Level).ThenBy(r => r.Id).Select(r => r.Id).ToList());
-        AssertSame(collection, mode, q => q.GroupBy(r => r.S + r.Level).Select(g => new { g.Key, N = g.Count() }).OrderBy(g => g.Key).ToList());
-        AssertSame(collection, mode, q => q.GroupBy(r => r.Level).Select(g => new { K = "k" + g.Key, T = g.Key.ToString() }).OrderBy(g => g.K).ToList());
-        AssertSame(collection, mode, q => q.Select(r => r.Level.ToString()).Distinct().OrderBy(t => t).ToList());
-        AssertSame(collection, mode, q => q.Select(r => r.S + r.Flag).Union(q.Select(r => r.S + r.Level)).OrderBy(t => t).ToList());
-        AssertSame(collection, mode, q => q.Join(q, r => r.Id, o => o.Id, (r, o) => new { r, o }).Where(j => j.r.S + j.o.Level == "aMedium")
+        AssertSame(collection, q => q.OrderBy(r => r.Level.ToString()).ThenBy(r => r.Id).Select(r => r.Id).ToList());
+        AssertSame(collection, q => q.OrderBy(r => r.S + r.Level).ThenBy(r => r.Id).Select(r => r.Id).ToList());
+        AssertSame(collection, q => q.GroupBy(r => r.S + r.Level).Select(g => new { g.Key, N = g.Count() }).OrderBy(g => g.Key).ToList());
+        AssertSame(collection, q => q.GroupBy(r => r.Level).Select(g => new { K = "k" + g.Key, T = g.Key.ToString() }).OrderBy(g => g.K).ToList());
+        AssertSame(collection, q => q.Select(r => r.Level.ToString()).Distinct().OrderBy(t => t).ToList());
+        AssertSame(collection, q => q.Select(r => r.S + r.Flag).Union(q.Select(r => r.S + r.Level)).OrderBy(t => t).ToList());
+        AssertSame(collection, q => q.Join(q, r => r.Id, o => o.Id, (r, o) => new { r, o }).Where(j => j.r.S + j.o.Level == "aMedium")
             .Select(j => j.r.Id).OrderBy(id => id).ToList());
-        AssertSame(collection, mode, q => q.Select(r => new { r.Id, T = r.S + r.Level }).Where(r => r.T == "aMedium").Select(r => r.Id).OrderBy(id => id).ToList());
+        AssertSame(collection, q => q.Select(r => new { r.Id, T = r.S + r.Level }).Where(r => r.T == "aMedium").Select(r => r.Id).OrderBy(id => id).ToList());
     }
 
     // The client computes what the server can't.
-    [Theory]
-    [MemberData(nameof(Modes))]
-    public void The_final_Select(MongoQueryProvider mode)
+    [Fact]
+    public void The_final_Select()
     {
         var collection = Seed();
 
-        AssertSame(collection, mode, q => q.OrderBy(r => r.Id).Select(r => r.Level.ToString()).ToList());
-        AssertSame(collection, mode, q => q.OrderBy(r => r.Id).Select(r => r.S + r.Flag + r.Level + r.MaybeLevel).ToList());
-        AssertSame(collection, mode, q => q.OrderBy(r => r.Id).Select(r => new { r.Id, A = r.S + r.Big, B = r.S + r.Tiny, C = r.S + r.Nameless }).ToList());
-        AssertSame(collection, mode, q => q.OrderBy(r => r.Id).Select(r => r.S + r.Letter).ToList());
-        AssertSame(collection, mode, q => q.OrderBy(r => r.Id).Select(r => r.Letter.ToString()).ToList());
-        AssertSame(collection, mode, q => q.OrderBy(r => r.Id).Select(r => new { r.Id, A = r.S + r.Marks, B = r.Marks.ToString(), C = r.S + r.Unsigned }).ToList());
-        AssertSame(collection, mode, q => q.OrderBy(r => r.Id).Select(r => new { A = r.S + r.Converted, B = r.S + r.ConvertedFlag }).ToList());
-        AssertSame(collection, mode, q => q.OrderBy(r => r.Id).SelectMany(r => r.Parts, (r, p) => p.S + r.Letter + p.Level).ToList());
+        AssertSame(collection, q => q.OrderBy(r => r.Id).Select(r => r.Level.ToString()).ToList());
+        AssertSame(collection, q => q.OrderBy(r => r.Id).Select(r => r.S + r.Flag + r.Level + r.MaybeLevel).ToList());
+        AssertSame(collection, q => q.OrderBy(r => r.Id).Select(r => new { r.Id, A = r.S + r.Big, B = r.S + r.Tiny, C = r.S + r.Nameless }).ToList());
+        AssertSame(collection, q => q.OrderBy(r => r.Id).Select(r => r.S + r.Letter).ToList());
+        AssertSame(collection, q => q.OrderBy(r => r.Id).Select(r => r.Letter.ToString()).ToList());
+        AssertSame(collection, q => q.OrderBy(r => r.Id).Select(r => new { r.Id, A = r.S + r.Marks, B = r.Marks.ToString(), C = r.S + r.Unsigned }).ToList());
+        AssertSame(collection, q => q.OrderBy(r => r.Id).Select(r => new { A = r.S + r.Converted, B = r.S + r.ConvertedFlag }).ToList());
+        AssertSame(collection, q => q.OrderBy(r => r.Id).SelectMany(r => r.Parts, (r, p) => p.S + r.Letter + p.Level).ToList());
     }
 
     // The fallback to the driver would compare with the stored form, so it refuses these too.
-    [Theory]
-    [MemberData(nameof(Modes))]
-    public void What_the_server_cannot_write_is_refused(MongoQueryProvider mode)
+    [Fact]
+    public void What_the_server_cannot_write_is_refused()
     {
         var collection = Seed();
-        using var db = Create(collection, mode);
+        using var db = Create(collection);
 
         Refused(r => r.S + r.Letter == "ax");
         Refused(r => r.Letter.ToString() == "x");
@@ -259,13 +249,12 @@ public class NativeValueTextTests(TemporaryDatabaseFixture database) : IClassFix
     }
 
     // Text that the client computes, over the documents of another collection.
-    [Theory]
-    [MemberData(nameof(Modes))]
-    public void ToString_in_a_Select_over_a_referenced_collection(MongoQueryProvider mode)
+    [Fact]
+    public void ToString_in_a_Select_over_a_referenced_collection()
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var options = new DbContextOptionsBuilder()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, b => b.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .Options;
@@ -316,21 +305,21 @@ public class NativeValueTextTests(TemporaryDatabaseFixture database) : IClassFix
         }
     }
 
-    private static void AssertSameRows(TestCollection<Row> collection, MongoQueryProvider mode, Expression<Func<Row, bool>> predicate)
+    private static void AssertSameRows(TestCollection<Row> collection, Expression<Func<Row, bool>> predicate)
     {
-        using var db = Create(collection, mode);
+        using var db = Create(collection);
         Assert.Equal(
             Rows().Where(predicate.Compile()).Select(r => r.Id).ToList(),
             db.Entities.Where(predicate).OrderBy(r => r.Id).Select(r => r.Id).ToList());
     }
 
-    private static void AssertSame<T>(TestCollection<Row> collection, MongoQueryProvider mode, Func<IQueryable<Row>, List<T>> query)
+    private static void AssertSame<T>(TestCollection<Row> collection, Func<IQueryable<Row>, List<T>> query)
     {
-        using var db = Create(collection, mode);
+        using var db = Create(collection);
         Assert.Equal(query(Rows().AsQueryable()), query(db.Entities.AsNoTracking()));
     }
 
-    private static SingleEntityDbContext<Row> Create(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> Create(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             mb => mb.Entity<Row>(b =>
@@ -343,13 +332,12 @@ public class NativeValueTextTests(TemporaryDatabaseFixture database) : IClassFix
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private TestCollection<Row> Seed()
     {
         var collection = database.NewCollection<Row>(Guid.NewGuid().ToString("N")[..12]);
-        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        using var db = Create(collection);
         db.AddRange(Rows());
         db.SaveChanges();
         return collection;

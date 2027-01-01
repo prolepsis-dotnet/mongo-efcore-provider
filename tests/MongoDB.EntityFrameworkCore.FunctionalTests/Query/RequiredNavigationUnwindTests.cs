@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -48,12 +47,10 @@ public class RequiredNavigationUnwindTests(TemporaryDatabaseFixture database)
     }
 
     // Over a dangling foreign key the query must return the right rows, not merely succeed.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Required_single_reference_Include_excludes_dangling_foreign_key_in_every_mode(MongoQueryProvider mode)
+    [Fact]
+    public void Required_single_reference_Include_after_a_sort_excludes_dangling_foreign_key()
     {
-        using var db = CreateContext(mode);
+        using var db = CreateContext();
 
         var orders = db.Orders.Include(o => o.Buyer).OrderBy(o => o.OrderName).ToList();
 
@@ -356,9 +353,9 @@ public class RequiredNavigationUnwindTests(TemporaryDatabaseFixture database)
     //   Carriers  C1
     //   Lines     L1 O1/P1/C1, L2 O2/P2/no carrier, L3 O3/P1/C1,
     //             L4 dangling order/P1/C1, L5 O1/dangling product/C1, L6 O1/P1/dangling carrier
-    private RequiredNavDbContext CreateContext(MongoQueryProvider mode) => Setup(mode);
+    private RequiredNavDbContext CreateContext() => Setup();
 
-    private RequiredNavDbContext Setup(MongoQueryProvider mode = MongoQueryProvider.Native)
+    private RequiredNavDbContext Setup()
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var buyersName = TemporaryDatabaseFixtureBase.CreateCollectionName("ReqNavBuyers") + suffix;
@@ -436,7 +433,7 @@ public class RequiredNavigationUnwindTests(TemporaryDatabaseFixture database)
             }
         ]);
 
-        return new RequiredNavDbContext(database, buyersName, ordersName, productsName, carriersName, linesName, mode);
+        return new RequiredNavDbContext(database, buyersName, ordersName, productsName, carriersName, linesName);
     }
 
     class Buyer
@@ -502,11 +499,9 @@ public class RequiredNavigationUnwindTests(TemporaryDatabaseFixture database)
             string ordersCollection,
             string productsCollection,
             string carriersCollection,
-            string linesCollection,
-            MongoQueryProvider mode = MongoQueryProvider.Native)
+            string linesCollection)
             : base(new DbContextOptionsBuilder<RequiredNavDbContext>()
-                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName,
-                    b => b.UseQueryProvider(mode))
+                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .Options)

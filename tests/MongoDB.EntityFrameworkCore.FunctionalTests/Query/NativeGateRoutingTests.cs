@@ -22,22 +22,20 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
 /// Native-gate parity tests for mis-routing: the gate claiming a query is native-eligible when the native
-/// pipeline can't reproduce LINQ semantics. Each shape gets a results test (hand-written expectations under
-/// <see cref="MongoQueryProvider.Native"/>) and a routing test under
-/// <see cref="MongoQueryProvider.NativeOnly"/>, the only reliable routing signal (MQL shape can't prove it).
+/// pipeline can't reproduce LINQ semantics. Each shape gets a results test (hand-written
+/// expectations) and a test that it is translated or refused.
 /// </summary>
 public class NativeGateRoutingTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
 {
     private static SingleEntityDbContext<T> CreateContext<T>(
-        TestCollection<T> collection, MongoQueryProvider mode, Action<ModelBuilder>? modelBuilderAction = null)
+        TestCollection<T> collection, Action<ModelBuilder>? modelBuilderAction = null)
         where T : class
         => SingleEntityDbContext.Create(
             collection,
@@ -45,7 +43,6 @@ public class NativeGateRoutingTests(TemporaryDatabaseFixture database)
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     /// <summary>Asserts <paramref name="query"/> returns <paramref name="expected"/> (order-sensitive) under Native.</summary>
@@ -56,7 +53,7 @@ public class NativeGateRoutingTests(TemporaryDatabaseFixture database)
         Action<ModelBuilder>? modelBuilderAction = null)
         where T : class
     {
-        using var db = CreateContext(collection, MongoQueryProvider.Native, modelBuilderAction);
+        using var db = CreateContext(collection, modelBuilderAction);
         Assert.Equal(expected, query(db.Entities).ToList());
     }
 
@@ -67,7 +64,7 @@ public class NativeGateRoutingTests(TemporaryDatabaseFixture database)
         Action<ModelBuilder>? modelBuilderAction = null)
         where T : class
     {
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, modelBuilderAction);
+        using var db = CreateContext(collection, modelBuilderAction);
         try
         {
             _ = query(db.Entities).ToList();
@@ -161,7 +158,7 @@ public class NativeGateRoutingTests(TemporaryDatabaseFixture database)
     public void A_enum_as_string_order_by_is_refused()
     {
         var collection = SeedEnum(nameof(A_enum_as_string_order_by_is_refused));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, EnumModel);
+        using var db = CreateContext(collection, EnumModel);
         Assert.Throws<NativeTranslationNotSupportedException>(
             () => db.Entities.OrderBy(e => e.Status).ThenBy(e => e.Name).Select(e => e.Name).ToList());
     }
@@ -262,7 +259,7 @@ public class NativeGateRoutingTests(TemporaryDatabaseFixture database)
         // Projecting the whole owned entity (e.Address) goes native, but a tracking query projecting an owned entity
         // without its owner is rejected by EF Core's InjectStructuralTypeMaterializers guard in every mode.
         var collection = SeedAddress(nameof(B_owned_entity_projection_tracking_query_throws_EFCore_guard));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, AddressModel);
+        using var db = CreateContext(collection, AddressModel);
 
         var ex = Assert.Throws<InvalidOperationException>(
             () => db.Entities.Select(e => new { e.Address }).ToList());
@@ -391,7 +388,7 @@ public class NativeGateRoutingTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedCustomer(nameof(D_anonymous_member_projection_runs_native_under_NativeOnly));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         var results = db.Entities
             .Where(c => c.Age > 21)
             .Select(c => new { c.Name, c.Age })
@@ -411,7 +408,7 @@ public class NativeGateRoutingTests(TemporaryDatabaseFixture database)
         AssertResults(collection, q => q.OrderBy(c => c.Name).Select(c => new { c.Name, Doubled = c.Age * 2 }),
             [new { Name = "Alice", Doubled = 60 }, new { Name = "Bob", Doubled = 34 }, new { Name = "Carol", Doubled = 90 }]);
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         var results = db.Entities.OrderBy(c => c.Name).Select(c => new { c.Name, Doubled = c.Age * 2 }).ToList();
         Assert.Equal(
             [("Alice", 60), ("Bob", 34), ("Carol", 90)],
@@ -425,7 +422,7 @@ public class NativeGateRoutingTests(TemporaryDatabaseFixture database)
         // PadLeft has no native translation, so the client evaluates it.
         var collection = SeedCustomer(nameof(D_string_computed_projection_without_a_translation_is_evaluated_on_the_client));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         Assert.Equal(["       Bob", "     Alice", "     Carol"],
             db.Entities.Select(c => new { Greeting = c.Name.PadLeft(10) }).ToList().Select(r => r.Greeting).Order(StringComparer.Ordinal));
     }
@@ -435,7 +432,7 @@ public class NativeGateRoutingTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedCustomer(nameof(D_renamed_alias_projection_runs_native_under_NativeOnly_and_carries_correct_values));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         var results = db.Entities
             .OrderBy(c => c.Name)
             .Select(c => new { Renamed = c.Name, c.Age })
@@ -459,7 +456,7 @@ public class NativeGateRoutingTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedCustomer(nameof(D_member_init_dto_projection_runs_native_under_NativeOnly_and_carries_correct_values));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         var results = db.Entities
             .OrderBy(c => c.Name)
             .Select(c => new CustomerDto { Name = c.Name, Age = c.Age })
@@ -497,7 +494,7 @@ public class NativeGateRoutingTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedKeyedDoc(nameof(E_projected_id_member_runs_native_under_NativeOnly_and_preserves_id), out var ids);
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         var results = db.Entities
             .OrderBy(e => e.Name)
             .Select(e => new { e._id, e.Name })

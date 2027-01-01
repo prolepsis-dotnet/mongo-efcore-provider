@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -133,7 +132,7 @@ public class NativeClockTimeTests(TemporaryDatabaseFixture database) : IClassFix
         var time = Time(10, kind);
         var one = new List<DateTime> { time };
         var keys = new List<Tuple<int, DateTime>> { new(2, time), new(3, time) };
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, "Kept" + zone + kind);
+        using var db = CreateContext("Kept" + zone + kind);
         var visits = db.Set<Visit>();
 
         Assert.Equal(0, visits.Where(x => x.Group != 1 && !keys.Contains(new Tuple<int, DateTime>(x.Group, x.Group == 1 ? x.At.DateTime : time))).ExecuteDelete());
@@ -155,7 +154,7 @@ public class NativeClockTimeTests(TemporaryDatabaseFixture database) : IClassFix
     {
         using var _ = new LocalTimeZone(zone);
         var (time, day) = (Time(10, kind), Time(0, kind));
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, "Deleted" + zone + kind);
+        using var db = CreateContext("Deleted" + zone + kind);
 
         db.Set<Visit>().Where(x => (x.Group == 1 ? x.Id == 1 ? time : day : x.At.DateTime) != time).ExecuteDelete();
 
@@ -176,7 +175,7 @@ public class NativeClockTimeTests(TemporaryDatabaseFixture database) : IClassFix
         Check(v => v.GroupBy(x => x.Group).Where(g => g.Select(x => x.At.DateTime).Concat(g.Select(x => x.Booked)).Contains(time)).Select(g => g.Key));
 
         // The kind of the first is Unspecified, and that of the second is Utc: which a row has isn't known, so all have that of a stored date.
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateContext();
         Assert.All(db.Set<Visit>().Select(x => x.At.DateTime).Concat(db.Set<Visit>().Select(x => x.Booked)).ToList(), d => Assert.Equal(DateTimeKind.Utc, d.Kind));
         Assert.All(db.Set<Visit>().Select(x => x.MaybeBooked ?? x.At.DateTime).Distinct().ToList(), d => Assert.Equal(DateTimeKind.Utc, d.Kind));
     }
@@ -195,7 +194,7 @@ public class NativeClockTimeTests(TemporaryDatabaseFixture database) : IClassFix
         using var _ = new LocalTimeZone(zone);
         // An hour or five from what the clock shows, so the time zone tells.
         var now = new DateTimeOffset(DateTime.SpecifyKind(DateTime.Now, DateTimeKind.Unspecified), TimeSpan.FromHours(3));
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, "Clock" + zone, [new() { Id = 1, At = now.AddMinutes(30) }, new() { Id = 2, At = now.AddMinutes(-30) }]);
+        using var db = CreateContext("Clock" + zone, [new() { Id = 1, At = now.AddMinutes(30) }, new() { Id = 2, At = now.AddMinutes(-30) }]);
 
         Assert.Equal(1, Assert.Single(db.Set<Visit>().Select(x => new { x.Id, At = x.At.DateTime }).Distinct().Where(x => x.At > DateTime.Now).ToList()).Id);
         Assert.Equal([1], db.Set<Visit>().GroupBy(x => x.Id).Where(g => g.Max(x => x.At.DateTime) > DateTime.Now).Select(g => g.Key).ToList());
@@ -229,21 +228,18 @@ public class NativeClockTimeTests(TemporaryDatabaseFixture database) : IClassFix
     private void Check<T>(Func<IQueryable<Visit>, IEnumerable<T>> query, [CallerArgumentExpression(nameof(query))] string text = "")
     {
         var expected = Show(query(Visits().AsQueryable()));
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(mode);
-            var actual = Show(query(db.Set<Visit>()));
-            Assert.True(expected == actual, $"{mode}: {text}\nExpected: {expected}\nActual:   {actual}");
-        }
+        using var db = CreateContext();
+        var actual = Show(query(db.Set<Visit>()));
+        Assert.True(expected == actual, $"{text}\nExpected: {expected}\nActual:   {actual}");
     }
 
     private static string Show<T>(IEnumerable<T> results)
         => string.Join(", ", results.ToList().Select(r => r is DateTime time ? $"{time:O} {time.Kind}" : r?.ToString()).Order(StringComparer.Ordinal));
 
-    private DbContext CreateContext(MongoQueryProvider mode, string collection = "Visits", List<Visit>? visits = null)
+    private DbContext CreateContext(string collection = "Visits", List<Visit>? visits = null)
     {
         var options = new DbContextOptionsBuilder().UseMongoDB(
-                database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning)).Options;
         var context = new VisitContext(options, collection);

@@ -23,7 +23,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -69,10 +68,8 @@ public class NativeJoinScopeNestedProjectionTests(TemporaryDatabaseFixture datab
     private static readonly Expression<Func<Order, object>> Selector =
         o => new { o.OrderNo, CustomerInfo = new { o.Customer!.Name } };
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Nested_projection_over_reference_include_matches_oracle(MongoQueryProvider mode)
+    [Fact]
+    public void Nested_projection_over_reference_include_matches_oracle()
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var ordersName = TemporaryDatabaseFixtureBase.CreateCollectionName(
@@ -86,7 +83,7 @@ public class NativeJoinScopeNestedProjectionTests(TemporaryDatabaseFixture datab
         // A dangling FK: never inserted, so the $lookup runs and finds no match (unlike a null CustomerId).
         var danglingCustomerId = ObjectId.GenerateNewId();
 
-        using (var seed = new JoinScopeDbContext(database, ordersName, customersName, MongoQueryProvider.NativeOnly))
+        using (var seed = new JoinScopeDbContext(database, ordersName, customersName))
         {
             seed.Set<Customer>().Add(new Customer { Id = matchedCustomerId, Name = "Alfreds" });
             seed.Set<Order>().AddRange(
@@ -95,7 +92,7 @@ public class NativeJoinScopeNestedProjectionTests(TemporaryDatabaseFixture datab
             seed.SaveChanges();
         }
 
-        using var db = new JoinScopeDbContext(database, ordersName, customersName, mode);
+        using var db = new JoinScopeDbContext(database, ordersName, customersName);
 
         var actual = db.Set<Order>().Include(o => o.Customer)
             .OrderBy(o => o.OrderNo)
@@ -151,7 +148,7 @@ public class NativeJoinScopeNestedProjectionTests(TemporaryDatabaseFixture datab
     public void Nested_projection_with_any_member_matches_LINQ_to_Objects(string shape)
     {
         var (ordersName, customersName) = CreateCollectionNames(nameof(Nested_projection_with_any_member_matches_LINQ_to_Objects));
-        using (var seed = new JoinScopeDbContext(database, ordersName, customersName, MongoQueryProvider.NativeOnly))
+        using (var seed = new JoinScopeDbContext(database, ordersName, customersName))
         {
             var customer = new Customer { Id = ObjectId.GenerateNewId(), Name = "Alfreds", Rank = 7, Tier = CustomerTier.Gold };
             seed.AddRange(
@@ -162,10 +159,10 @@ public class NativeJoinScopeNestedProjectionTests(TemporaryDatabaseFixture datab
             seed.SaveChanges();
         }
 
-        using var all = new JoinScopeDbContext(database, ordersName, customersName, MongoQueryProvider.NativeOnly);
+        using var all = new JoinScopeDbContext(database, ordersName, customersName);
         var orders = all.Set<Order>().Include(o => o.Customer).ToList();
 
-        using var db = new JoinScopeDbContext(database, ordersName, customersName, MongoQueryProvider.NativeOnly);
+        using var db = new JoinScopeDbContext(database, ordersName, customersName);
         Assert.Equal(
             NestedProjection(orders.AsQueryable(), shape, new Customer()),
             NestedProjection(db.Set<Order>(), shape, null));
@@ -228,7 +225,7 @@ public class NativeJoinScopeNestedProjectionTests(TemporaryDatabaseFixture datab
     {
         var (ordersName, customersName) = CreateCollectionNames(testName);
         var customerId = ObjectId.GenerateNewId();
-        using var seed = new JoinScopeDbContext(database, ordersName, customersName, MongoQueryProvider.NativeOnly);
+        using var seed = new JoinScopeDbContext(database, ordersName, customersName);
         seed.Set<Customer>().Add(new Customer { Id = customerId, Name = "Alfreds", Rank = 7 });
         seed.Set<Order>().AddRange(
             new Order { Id = ObjectId.GenerateNewId(), OrderNo = 1, CustomerId = customerId },
@@ -244,9 +241,9 @@ public class NativeJoinScopeNestedProjectionTests(TemporaryDatabaseFixture datab
         var (ordersName, customersName) = SeedMatchedAndDangling(
             nameof(Entity_and_reference_navigation_into_object_array_goes_native));
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = new JoinScopeDbContext(database, ordersName, customersName, mode);
+            using var db = new JoinScopeDbContext(database, ordersName, customersName);
             return db.Set<Order>().OrderBy(o => o.OrderNo).Select(o => new object?[] { o, o.Customer }).ToList()
                 .Select(row => $"{row.Length}:{((Order)row[0]!).OrderNo}/{(row[1] is Customer c ? c.Name : row[1]?.GetType().Name ?? "<null>")}")
                 .ToList();
@@ -260,7 +257,7 @@ public class NativeJoinScopeNestedProjectionTests(TemporaryDatabaseFixture datab
     {
         var (ordersName, customersName) = SeedMatchedAndDangling(
             nameof(Entity_and_reference_navigation_into_object_array_materializes_tracked_instances));
-        using var db = new JoinScopeDbContext(database, ordersName, customersName, MongoQueryProvider.NativeOnly);
+        using var db = new JoinScopeDbContext(database, ordersName, customersName);
 
         var rows = db.Set<Order>().OrderBy(o => o.OrderNo).Select(o => new object?[] { o, o.Customer }).ToList();
 
@@ -279,9 +276,9 @@ public class NativeJoinScopeNestedProjectionTests(TemporaryDatabaseFixture datab
         var (ordersName, customersName) = SeedMatchedAndDangling(
             nameof(Scalars_over_reference_navigation_into_object_array_go_native));
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = new JoinScopeDbContext(database, ordersName, customersName, mode);
+            using var db = new JoinScopeDbContext(database, ordersName, customersName);
             return db.Set<Order>().OrderBy(o => o.OrderNo)
                 .Select(o => new object?[] { o.OrderNo, o.Customer!.Name }).ToList()
                 .Select(row => string.Join(",", row.Select(e => e is null ? "<null>" : $"{e.GetType().Name}:{e}")))
@@ -304,11 +301,9 @@ public class NativeJoinScopeNestedProjectionTests(TemporaryDatabaseFixture datab
         private readonly string _customersCollection;
 
         public JoinScopeDbContext(
-            TemporaryDatabaseFixture database, string ordersCollection, string customersCollection,
-            MongoQueryProvider mode)
+            TemporaryDatabaseFixture database, string ordersCollection, string customersCollection)
             : base(new DbContextOptionsBuilder<JoinScopeDbContext>()
-                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName,
-                    b => b.UseQueryProvider(mode))
+                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .Options)

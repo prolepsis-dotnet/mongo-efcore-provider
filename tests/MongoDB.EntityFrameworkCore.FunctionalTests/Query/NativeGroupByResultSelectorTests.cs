@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -50,15 +49,14 @@ public class NativeGroupByResultSelectorTests(TemporaryDatabaseFixture database)
         ["second GroupBy"] = o => o.GroupBy(x => x.Country, (k, g) => new { k, N = g.Count() }).GroupBy(x => x.N, (n, g) => new { n, C = g.Count() }).ToList(),
     };
 
-    public static TheoryData<string, MongoQueryProvider> Cases
+    public static TheoryData<string> Cases
     {
         get
         {
-            var cases = new TheoryData<string, MongoQueryProvider>();
+            var cases = new TheoryData<string>();
             foreach (var shape in Shapes.Keys)
             {
-                cases.Add(shape, MongoQueryProvider.NativeOnly);
-                cases.Add(shape, MongoQueryProvider.Native);
+                cases.Add(shape);
             }
 
             return cases;
@@ -66,7 +64,7 @@ public class NativeGroupByResultSelectorTests(TemporaryDatabaseFixture database)
     }
 
     [Theory, MemberData(nameof(Cases))]
-    public void The_rows_are_those_of_the_query_over_objects(string shape, MongoQueryProvider provider)
+    public void The_rows_are_those_of_the_query_over_objects(string shape)
     {
         var name = Guid.NewGuid().ToString("N");
         Customer a = new() { Id = 1, Name = "a" }, b = new() { Id = 2, Name = "b" };
@@ -78,13 +76,13 @@ public class NativeGroupByResultSelectorTests(TemporaryDatabaseFixture database)
             new() { Id = 4, Country = "dk", Total = 4, Open = true, Customer = a, CustomerId = 1 },
             new() { Id = 5, Country = "no", Total = 2, Open = true, Customer = a, CustomerId = 1 }
         ];
-        using (var seed = new Db(database, name, provider))
+        using (var seed = new Db(database, name))
         {
             seed.AddRange(orders);
             seed.SaveChanges();
         }
 
-        using var db = new Db(database, name, provider);
+        using var db = new Db(database, name);
 
         Assert.Equal(Text(Shapes[shape](orders.AsQueryable())), Text(Shapes[shape](db.Orders)));
     }
@@ -111,7 +109,7 @@ public class NativeGroupByResultSelectorTests(TemporaryDatabaseFixture database)
         public string Name { get; set; } = "";
     }
 
-    private sealed class Db(TemporaryDatabaseFixture fixture, string name, MongoQueryProvider provider) : DbContext
+    private sealed class Db(TemporaryDatabaseFixture fixture, string name) : DbContext
     {
         public DbSet<Order> Orders { get; set; } = null!;
         public DbSet<Customer> Customers { get; set; } = null!;
@@ -119,7 +117,7 @@ public class NativeGroupByResultSelectorTests(TemporaryDatabaseFixture database)
         protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
             => optionsBuilder
                 .UseMongoDB(
-                    fixture.Client, fixture.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(provider))
+                    fixture.Client, fixture.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
 

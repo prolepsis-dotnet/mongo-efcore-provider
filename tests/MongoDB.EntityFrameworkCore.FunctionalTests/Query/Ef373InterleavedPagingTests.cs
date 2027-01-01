@@ -21,7 +21,6 @@ using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -39,11 +38,10 @@ public class Ef373InterleavedPagingTests(TemporaryDatabaseFixture database)
 {
     // Seed by Name is N1, N2, N3; Mid matches all, Other only N2/N3. Skip(1).Take(2) between the joins yields
     // {N2, N3}; paging after both joins would yield {N3}.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Paging_between_two_joins_pages_the_rows_the_first_join_produced(MongoQueryProvider mode)
+    [Fact]
+    public void Paging_between_two_joins_pages_the_rows_the_first_join_produced()
     {
-        using var db = Setup(mode);
+        using var db = Setup();
 
         var result = db.Roots
             .Join(db.Mids, r => r.MidId, m => m._id, (r, m) => r)
@@ -60,7 +58,7 @@ public class Ef373InterleavedPagingTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Paging_between_two_joins_emits_the_second_lookup_above_the_paging()
     {
-        using var db = Setup(MongoQueryProvider.Native, out var spyLogger);
+        using var db = Setup(out var spyLogger);
 
         var result = db.Roots
             .Join(db.Mids, r => r.MidId, m => m._id, (r, m) => r)
@@ -91,11 +89,10 @@ public class Ef373InterleavedPagingTests(TemporaryDatabaseFixture database)
 
     // Control: paging before all joins keeps one contiguous lookup group after the paging, so the fix isn't
     // over-broad.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Paging_below_all_joins_still_emits_both_lookups_above_the_paging(MongoQueryProvider mode)
+    [Fact]
+    public void Paging_below_all_joins_still_emits_both_lookups_above_the_paging()
     {
-        using var db = Setup(mode, out var spyLogger);
+        using var db = Setup(out var spyLogger);
 
         var result = db.Roots
             .OrderBy(r => r.Name)
@@ -124,11 +121,10 @@ public class Ef373InterleavedPagingTests(TemporaryDatabaseFixture database)
     }
 
     // Lone interleaved Skip (no Take).
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Interleaved_Skip_without_Take_pages_the_rows_the_first_join_produced(MongoQueryProvider mode)
+    [Fact]
+    public void Interleaved_Skip_without_Take_pages_the_rows_the_first_join_produced()
     {
-        using var db = Setup(mode);
+        using var db = Setup();
 
         var result = db.Roots
             .Join(db.Mids, r => r.MidId, m => m._id, (r, m) => r)
@@ -145,16 +141,16 @@ public class Ef373InterleavedPagingTests(TemporaryDatabaseFixture database)
     // is compared with LINQ-to-Objects over the same rows; paging deferred past both $lookup/$unwind blocks pages
     // the fully joined result (N1 dropped by the second join first), giving a silently wrong page.
     [Theory]
-    [InlineData(MongoQueryProvider.Native, "WrappedSkipTake")]
-    [InlineData(MongoQueryProvider.Native, "WrappedSkip")]
-    [InlineData(MongoQueryProvider.Native, "WrappedTake")]
-    [InlineData(MongoQueryProvider.Native, "WrappedBothScopes")]
-    [InlineData(MongoQueryProvider.Native, "ScalarLeaf")]
-    [InlineData(MongoQueryProvider.Native, "WrappedThenTrailingSelect")]
-    [InlineData(MongoQueryProvider.Native, "LeftFirstJoinSkipTake")]
-    public void Paging_between_two_transparent_identifier_joins_matches_oracle(MongoQueryProvider mode, string shape)
+    [InlineData("WrappedSkipTake")]
+    [InlineData("WrappedSkip")]
+    [InlineData("WrappedTake")]
+    [InlineData("WrappedBothScopes")]
+    [InlineData("ScalarLeaf")]
+    [InlineData("WrappedThenTrailingSelect")]
+    [InlineData("LeftFirstJoinSkipTake")]
+    public void Paging_between_two_transparent_identifier_joins_matches_oracle(string shape)
     {
-        using var db = Setup(mode);
+        using var db = Setup();
 
         var actual = RunInterleavedTransparentIdentifierShape(db.Roots, db.Mids, db.Others, shape);
 
@@ -179,7 +175,7 @@ public class Ef373InterleavedPagingTests(TemporaryDatabaseFixture database)
     [InlineData("LeftFirstJoinSkipTake")]
     public void Paging_between_two_transparent_identifier_joins_is_native(string shape)
     {
-        using var db = Setup(MongoQueryProvider.NativeOnly);
+        using var db = Setup();
 
         var expected = RunInterleavedTransparentIdentifierShape(
             db.Roots.AsNoTracking().ToList().AsQueryable(),
@@ -192,11 +188,10 @@ public class Ef373InterleavedPagingTests(TemporaryDatabaseFixture database)
     }
 
     // Aggregate terminal over an interleaved chain: TryBindAggregate confirms through the same gate.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Count_over_paging_between_two_transparent_identifier_joins_matches_oracle(MongoQueryProvider mode)
+    [Fact]
+    public void Count_over_paging_between_two_transparent_identifier_joins_matches_oracle()
     {
-        using var db = Setup(mode);
+        using var db = Setup();
 
         var actual = db.Roots
             .Join(db.Mids, r => r.MidId, m => (ObjectId?)m._id, (r, m) => new { r, m })
@@ -213,7 +208,7 @@ public class Ef373InterleavedPagingTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Paging_after_both_transparent_identifier_joins_still_goes_native_under_NativeOnly()
     {
-        using var db = Setup(MongoQueryProvider.NativeOnly);
+        using var db = Setup();
 
         var actual = db.Roots
             .Join(db.Mids, r => r.MidId, m => (ObjectId?)m._id, (r, m) => new { r, m })
@@ -267,11 +262,10 @@ public class Ef373InterleavedPagingTests(TemporaryDatabaseFixture database)
 
     // A sort between two joins whose second join is 1:N, so $unwind expands. Roots are inserted in reverse order
     // (an unsorted pipeline fails) and each fans out to 3 leaves (losing the join fails).
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Sort_between_two_joins_orders_the_rows_a_one_to_many_second_join_expands(MongoQueryProvider mode)
+    [Fact]
+    public void Sort_between_two_joins_orders_the_rows_a_one_to_many_second_join_expands()
     {
-        using var db = SetupFanOut(mode, out var spyLogger);
+        using var db = SetupFanOut(out var spyLogger);
 
         var result = db.Roots
             .Join(db.Mids, r => r.MidId, m => m._id, (r, m) => r)
@@ -297,18 +291,18 @@ public class Ef373InterleavedPagingTests(TemporaryDatabaseFixture database)
         Assert.True(midLookup >= 0, mql);
         Assert.True(leafLookup >= 0, mql);
         Assert.True(sort >= 0, mql);
-        Assert.Equal(mode == MongoQueryProvider.Native, sort < midLookup);
+        Assert.True(sort < midLookup, mql);
         Assert.True(sort < leafLookup, mql);
     }
 
-    private RootDbContext Setup(MongoQueryProvider mode, out SpyLoggerProvider spyLogger)
+    private RootDbContext Setup(out SpyLoggerProvider spyLogger)
     {
         var (loggerFactory, provider) = SpyLoggerProvider.Create();
         spyLogger = provider;
-        return Setup(mode, loggerFactory);
+        return Setup(loggerFactory);
     }
 
-    private RootDbContext SetupFanOut(MongoQueryProvider mode, out SpyLoggerProvider spyLogger)
+    private RootDbContext SetupFanOut(out SpyLoggerProvider spyLogger)
     {
         var (loggerFactory, provider) = SpyLoggerProvider.Create();
         spyLogger = provider;
@@ -342,10 +336,10 @@ public class Ef373InterleavedPagingTests(TemporaryDatabaseFixture database)
         database.MongoDatabase.GetCollection<BsonDocument>(rootsName).InsertMany(roots);
         database.MongoDatabase.GetCollection<BsonDocument>(leavesName).InsertMany(leaves);
 
-        return new RootDbContext(database, rootsName, midsName, othersName, leavesName, mode, loggerFactory);
+        return new RootDbContext(database, rootsName, midsName, othersName, leavesName, loggerFactory);
     }
 
-    private RootDbContext Setup(MongoQueryProvider mode, ILoggerFactory? loggerFactory = null)
+    private RootDbContext Setup(ILoggerFactory? loggerFactory = null)
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var rootsName = TemporaryDatabaseFixtureBase.CreateCollectionName("Ef373Roots") + suffix;
@@ -369,7 +363,7 @@ public class Ef373InterleavedPagingTests(TemporaryDatabaseFixture database)
 
         return new RootDbContext(
             database, rootsName, midsName, othersName,
-            TemporaryDatabaseFixtureBase.CreateCollectionName("Ef373Leaves") + suffix, mode, loggerFactory);
+            TemporaryDatabaseFixtureBase.CreateCollectionName("Ef373Leaves") + suffix, loggerFactory);
     }
 
     public class Mid
@@ -419,9 +413,8 @@ public class Ef373InterleavedPagingTests(TemporaryDatabaseFixture database)
         public DbSet<Leaf> Leaves { get; set; }
 
         public RootDbContext(
-            TemporaryDatabaseFixture db, string roots, string mids, string others, string leaves,
-            MongoQueryProvider mode, ILoggerFactory? loggerFactory)
-            : base(BuildOptions(db, mode, loggerFactory))
+            TemporaryDatabaseFixture db, string roots, string mids, string others, string leaves, ILoggerFactory? loggerFactory)
+            : base(BuildOptions(db, loggerFactory))
         {
             _roots = roots;
             _mids = mids;
@@ -465,10 +458,10 @@ public class Ef373InterleavedPagingTests(TemporaryDatabaseFixture database)
         }
 
         private static DbContextOptions<RootDbContext> BuildOptions(
-            TemporaryDatabaseFixture db, MongoQueryProvider mode, ILoggerFactory? loggerFactory)
+            TemporaryDatabaseFixture db, ILoggerFactory? loggerFactory)
         {
             var builder = new DbContextOptionsBuilder<RootDbContext>()
-                .UseMongoDB(db.Client, db.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                .UseMongoDB(db.Client, db.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
             if (loggerFactory != null)

@@ -16,7 +16,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -47,15 +46,14 @@ public class NativeElementAtTests(TemporaryDatabaseFixture database) : IClassFix
         ["empty"] = Rows((o, _) => o.Where(x => x.Total > 100).OrderBy(x => x.Id).Select(x => x.Name)),
     };
 
-    public static TheoryData<string, MongoQueryProvider> Cases
+    public static TheoryData<string> Cases
     {
         get
         {
-            var cases = new TheoryData<string, MongoQueryProvider>();
+            var cases = new TheoryData<string>();
             foreach (var shape in Shapes.Keys)
             {
-                cases.Add(shape, MongoQueryProvider.NativeOnly);
-                cases.Add(shape, MongoQueryProvider.Native);
+                cases.Add(shape);
             }
 
             return cases;
@@ -63,9 +61,9 @@ public class NativeElementAtTests(TemporaryDatabaseFixture database) : IClassFix
     }
 
     [Theory, MemberData(nameof(Cases))]
-    public async Task The_row_is_that_of_the_query_over_objects(string shape, MongoQueryProvider provider)
+    public async Task The_row_is_that_of_the_query_over_objects(string shape)
     {
-        using var db = Seed(provider, out var orders, out var customers);
+        using var db = Seed(out var orders, out var customers);
         await Shapes[shape].CompareAsync(db, orders, customers);
     }
 
@@ -111,7 +109,7 @@ public class NativeElementAtTests(TemporaryDatabaseFixture database) : IClassFix
     [Fact]
     public void The_default_of_a_value_type()
     {
-        using var db = Seed(MongoQueryProvider.NativeOnly, out _, out _);
+        using var db = Seed(out _, out _);
         var totals = db.Orders.OrderBy(x => x.Id).Select(x => x.Total);
 
         Assert.Equal(2, totals.ElementAt(1));
@@ -122,7 +120,7 @@ public class NativeElementAtTests(TemporaryDatabaseFixture database) : IClassFix
     [Fact]
     public void An_index_that_is_a_parameter()
     {
-        using var db = Seed(MongoQueryProvider.NativeOnly, out _, out _);
+        using var db = Seed(out _, out _);
         var at = EF.CompileQuery((Db context, int index) => context.Orders.OrderBy(x => x.Id).Select(x => x.Name).ElementAt(index));
         var atOrDefault = EF.CompileQuery((Db context, int index) => context.Orders.OrderBy(x => x.Id).Select(x => x.Name).ElementAtOrDefault(index));
 
@@ -138,7 +136,7 @@ public class NativeElementAtTests(TemporaryDatabaseFixture database) : IClassFix
     [Fact]
     public void An_entity_with_its_reference_included()
     {
-        using var db = Seed(MongoQueryProvider.NativeOnly, out _, out _);
+        using var db = Seed(out _, out _);
 
         var order = db.Orders.Include(x => x.Customer).OrderBy(x => x.Id).ElementAt(2);
 
@@ -154,7 +152,7 @@ public class NativeElementAtTests(TemporaryDatabaseFixture database) : IClassFix
             _ => row.ToString()!
         };
 
-    private Db Seed(MongoQueryProvider provider, out List<Order> orders, out List<Customer> customers)
+    private Db Seed(out List<Order> orders, out List<Customer> customers)
     {
         var name = Guid.NewGuid().ToString("N");
         Customer x = new() { Id = 1, Name = "x" }, y = new() { Id = 2, Name = "y" };
@@ -166,13 +164,13 @@ public class NativeElementAtTests(TemporaryDatabaseFixture database) : IClassFix
             new() { Id = 3, Name = "a", Total = 3, Customer = y, CustomerId = 2, Home = new() { City = "oslo" }, Lines = [new() { Text = "q" }, new() { Text = "r" }] },
             new() { Id = 4, Name = "c", Total = 4, Customer = x, CustomerId = 1, Home = new() { City = "b" } }
         ];
-        using (var seed = new Db(database, name, provider))
+        using (var seed = new Db(database, name))
         {
             seed.AddRange(orders);
             seed.SaveChanges();
         }
 
-        return new Db(database, name, provider);
+        return new Db(database, name);
     }
 
     public class Order
@@ -202,7 +200,7 @@ public class NativeElementAtTests(TemporaryDatabaseFixture database) : IClassFix
         public string Name { get; set; } = "";
     }
 
-    private sealed class Db(TemporaryDatabaseFixture fixture, string name, MongoQueryProvider provider) : DbContext
+    private sealed class Db(TemporaryDatabaseFixture fixture, string name) : DbContext
     {
         public DbSet<Order> Orders { get; set; } = null!;
         public DbSet<Customer> Customers { get; set; } = null!;
@@ -210,7 +208,7 @@ public class NativeElementAtTests(TemporaryDatabaseFixture database) : IClassFix
         protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
             => optionsBuilder
                 .UseMongoDB(
-                    fixture.Client, fixture.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(provider))
+                    fixture.Client, fixture.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
 

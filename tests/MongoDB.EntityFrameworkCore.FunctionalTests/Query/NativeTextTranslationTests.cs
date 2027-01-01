@@ -22,7 +22,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using Xunit;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -59,13 +58,12 @@ public class NativeTextTranslationTests(TemporaryDatabaseFixture database) : ICl
 
     private const string Key1 = "11111111-2222-3333-4444-555555555555";
 
-    private SingleEntityDbContext<Item> Seed(out IMongoCollection<BsonDocument> raw, MongoQueryProvider mode = MongoQueryProvider.NativeOnly)
+    private SingleEntityDbContext<Item> Seed(out IMongoCollection<BsonDocument> raw)
     {
         var collection = database.NewCollection<Item>(values: [Guid.NewGuid().ToString("N")]);
         var db = SingleEntityDbContext.Create(collection, null, null, b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
         });
 
         string?[] names = ["Apple", "apple", "Banana", "", null, ".hidden", "😀x"];
@@ -128,12 +126,10 @@ public class NativeTextTranslationTests(TemporaryDatabaseFixture database) : ICl
         Assert.Equal(1e20.ToString(), first.Total);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Filter_on_the_first_character(MongoQueryProvider mode)
+    [Fact]
+    public void Filter_on_the_first_character()
     {
-        using var db = Seed(out _, mode);
+        using var db = Seed(out _);
 
         Assert.Equal([1], Numbers(db.Entities.Where(i => i.Name![0] == 'A')));
         Assert.Equal([2], Numbers(db.Entities.Where(i => 'a' == i.Name![0])));
@@ -144,12 +140,10 @@ public class NativeTextTranslationTests(TemporaryDatabaseFixture database) : ICl
     }
 
     // Over objects an empty or null name throws, so it is in neither answer.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Filter_on_the_first_character_being_another(MongoQueryProvider mode)
+    [Fact]
+    public void Filter_on_the_first_character_being_another()
     {
-        using var db = Seed(out _, mode);
+        using var db = Seed(out _);
         var letter = 'A';
 
         Assert.Equal([2, 3, 6, 7], Numbers(db.Entities.Where(i => i.Name![0] != 'A')));
@@ -190,7 +184,6 @@ public class NativeTextTranslationTests(TemporaryDatabaseFixture database) : ICl
         using var db = SingleEntityDbContext.Create(collection, mb => mb.Entity<Box>().OwnsMany(b => b.Tags), null, b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
         });
         db.Add(new Box { _id = ObjectId.GenerateNewId(), Number = 1, Tags = [new Tag { Name = "apple" }] });
         db.Add(new Box { _id = ObjectId.GenerateNewId(), Number = 2, Tags = [new Tag { Name = "pear" }, new Tag { Name = "" }] });
@@ -230,12 +223,10 @@ public class NativeTextTranslationTests(TemporaryDatabaseFixture database) : ICl
     }
 
 #if !EF8
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Update_writes_the_text_of_a_number(MongoQueryProvider mode)
+    [Fact]
+    public void Update_writes_the_text_of_a_number()
     {
-        using var db = Seed(out var raw, mode);
+        using var db = Seed(out var raw);
 
         string Out()
             => raw.Find(Builders<BsonDocument>.Filter.Eq("Number", 1)).Single()["Out"].AsString;
@@ -256,17 +247,15 @@ public class NativeTextTranslationTests(TemporaryDatabaseFixture database) : ICl
         Assert.Equal("apple", raw.Find(Builders<BsonDocument>.Filter.Eq("Number", 2)).Single()["Out"].AsString);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Update_writes_the_text_of_a_Guid(MongoQueryProvider mode)
+    [Fact]
+    public void Update_writes_the_text_of_a_Guid()
     {
         if (!database.TestServer.SupportsBinDataToStringConversion)
         {
             return;
         }
 
-        using var db = Seed(out var raw, mode);
+        using var db = Seed(out var raw);
 
         db.Entities.Where(i => i.Number == 1).ExecuteUpdate(s => s.SetProperty(i => i.Out, i => i.Key.ToString()));
 
@@ -282,12 +271,10 @@ public class NativeTextTranslationTests(TemporaryDatabaseFixture database) : ICl
     }
 
     // The server has no .NET format strings, and doesn't write a nullable number that isn't a whole one.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Update_refuses_a_format_and_a_nullable(MongoQueryProvider mode)
+    [Fact]
+    public void Update_refuses_a_format_and_a_nullable()
     {
-        using var db = Seed(out var raw, mode);
+        using var db = Seed(out var raw);
 
         Expression<Func<IQueryable<Item>, int>>[] updates =
         [
@@ -307,12 +294,10 @@ public class NativeTextTranslationTests(TemporaryDatabaseFixture database) : ICl
         Assert.All(raw.Find(FilterDefinition<BsonDocument>.Empty).ToList(), d => Assert.Equal("", d["Out"].AsString));
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Delete_matches_the_first_character(MongoQueryProvider mode)
+    [Fact]
+    public void Delete_matches_the_first_character()
     {
-        using var db = Seed(out _, mode);
+        using var db = Seed(out _);
 
         Assert.Equal(1, db.Entities.Where(i => i.Name![0] == 'A').ExecuteDelete());
         Assert.Equal(4, db.Entities.Where(i => i.Name![0] != 'A').ExecuteDelete());

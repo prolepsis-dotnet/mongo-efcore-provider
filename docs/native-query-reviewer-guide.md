@@ -4,7 +4,7 @@
 
 An EF Core provider turns a LINQ query into a MongoDB **aggregation pipeline** (a list of stages such as `$match`, `$sort`, `$limit`) and turns the returned BSON document data back into C# objects.
 
-Previously, the provider handed the LINQ expression to the **MongoDB C# driver's LINQ provider** for execution. This work adds the **native translator**, which builds the BSON query itself. The driver path remains as an automatic fallback for anything native cannot represent.
+Previously, the provider handed the LINQ expression to the **MongoDB C# driver's LINQ provider** for execution. Now the **native translator** builds the BSON query itself. There is no fallback: a query that it cannot represent is refused with an exception when it is compiled.
 
 ```
 LINQ query
@@ -14,41 +14,31 @@ LINQ query
 (navigation expansion, parameter extraction)
 │
 ▼
- Provider uses:
+ Provider fills:
 IR (MongoSelectDefinition)
-EF LINQ expression tree
 │
 ▼
-Native/Driver Gate
+Gate ──► refused: exception
 │
-----------------
-│             │
-▼             ▼
-Native      Fallback
-│             │
-▼             ▼
-     IR         Driver LINQ
-│             │
-▼             │
-Pipeline stages     │     .
-│             │
-▼             │
-BSON template       │     .
-│             │
-▼             ▼
-   Execute query    Execute query  .
-│             │
-▼             ▼
-              Stream results  (Sometimes BSON)          .
-│             │
-----------------
+▼
+Pipeline stages
 │
+▼
+BSON template
+│
+▼
+Execute query
+│
+▼
+Stream results (sometimes BSON)
+│
+▼
 Objects
 ```
 
 Three ideas carry most of the design:
 
-1. **Decline, never guess.** Every native step either succeeds exactly or *declines*, and a declined query falls back. The dangerous bug is not a crash but a native translation that accepts a shape it mishandles and returns **silently wrong rows**.
+1. **Decline, never guess.** Every native step either succeeds exactly or *declines*, and a declined query is refused. The dangerous bug is not a crash but a native translation that accepts a shape it mishandles and returns **silently wrong rows**.
 2. **Compile once, bind per execution.** The pipeline is rendered once into a **BSON** ***template*** with placeholder sentinels. Each execution clones it and substitutes parameter values.
 3. **The write side and the read side must agree.** The pipeline *emits* documents with particular field names and shapes; a separately built *shaper* *reads* them. A disagreement yields nulls or empty collections, not errors.
 
@@ -60,28 +50,28 @@ Three ideas carry most of the design:
 
 | **Motivation** | **Evidence** |
 |---|---|
-| **Capability.** The driver's LINQ provider cannot express some EF shapes: cross-collection joins, collection or multi-hop `$lookup`, Include, owned-array projections. | `MongoQueryExpression.Lookup.cs` |
-| **C# semantics.** The driver sometimes answers a different question than the C# expression asks. | `See BREAKING-CHANGES.md`: a dropped narrowing cast, `null` vs missing in projections, derived-type queries reading sibling types. The native path deliberately returns the C#-correct answer. |
-| **Performance.** The fallback re-runs bridge translation plus the driver's translation on every execution, and materializes through an intermediate DOM. | Fallback translation happens in `TranslateQuery` per execution. Native builds once and has a one-pass *streaming* materializer. `benchmarks/.../perf-baseline.md` measures EF against driver-only. |
-| **Control.** Provider-specific features (`$vectorSearch`, exact MQL shape) are easier to own. | `NativeVectorSearchBinder`, `MongoQueryProvider`. |
+| **Capability.** The driver's LINQ provider could not express some EF shapes: cross-collection joins, collection or multi-hop `$lookup`, Include, owned-array projections. | `MongoQueryExpression.Lookup.cs` |
+| **C# semantics.** The driver sometimes answered a different question than the C# expression asks. | `See BREAKING-CHANGES.md`: a dropped narrowing cast, `null` vs missing in projections, derived-type queries reading sibling types. The native translator deliberately returns the C#-correct answer. |
+| **Performance.** The driver path translated on every execution, and materialized through an intermediate DOM. | Native builds once and has a one-pass *streaming* materializer. `benchmarks/.../perf-baseline.md` measures EF against driver-only. |
+| **Control.** Provider-specific features (`$vectorSearch`, exact MQL shape) are easier to own. | `NativeVectorSearchBinder`. |
 
-Where compatibility with established behavior matters more than purity, the code keeps the driver's behavior. Example: "driver-LINQ is the oracle" for how a malformed document reads back (`AGENTS.md`, "Read modes").
+Where compatibility with established behavior matters more than purity, the code keeps the behavior of the released versions, which ran the driver's LINQ provider. Example: how a malformed document reads back (`AGENTS.md`, "Read modes").
 
 ### 2.2 Constraints that shaped the design
 
 - **EF Core owns the front end.** Navigation expansion, parameter extraction, tracking and materialization are EF's. The provider plugs in at fixed seams (section 3.1), so native is built *beside* EF's shaper machinery, not instead of it.
 - **EF normalizes shapes before the provider sees them.** A user `Join`, an `Include` and a `SelectMany` all arrive as a `TransparentIdentifier(Outer, Inner)` result selector, often indistinguishable from each other. The provider therefore uses *candidate then confirm* handshakes (section 7.3).
-- **Whether a query is native is only known at the end.** Any later operator can decline. So every operator both records itself into the native IR *and* leaves the EF-shaped query and captured chain intact for the fallback.
+- **Whether a query can be translated is only known at the end.** Any later operator can decline, and the whole query is then refused. So every operator records itself into the native IR, and the captured chain is kept for the wording of the refusal.
 - **Correctness failures are silent.** The server accepts an almost-right pipeline. Hence the "stage locally, commit only after every gate passes" rule, the structural-classification rules and the exhaustive-dispatch tests (section 9).
 - **Three EF versions ship in parallel** (EF8, EF9, EF10, via `#if EF8 || EF9` / `#if !EF8`). EF's own rewrites differ across versions in places, for example the GroupJoin composite-key guard and the LeftJoin shim.
-- **Native is the default.** Since #179 the default is `Native` (native when representable, driver fallback otherwise), a major change from the released `DriverLinq` default (`AGENTS.md`, "Versioning"). `UseQueryProvider(MongoQueryProvider.DriverLinq)` opts back in to the released behavior.
+- **There is one translator.** `MongoQueryProvider`, `UseQueryProvider` and `WithQueryProvider` are gone. Against the released versions, which ran the driver's LINQ provider, this is a major change (`AGENTS.md`, "Versioning").
 
 ### 2.3 Design principles you will see everywhere
 
 1. **A dialect-neutral IR.** `MongoSelectDefinition` and `MongoExpression` nodes contain no BSON. A *lowerer* produces typed stages (still BSON-free), and only the *renderer/factory* emits BSON. This keeps translation logic testable without a server and keeps the layering enforceable (the lowerer has no `MongoDB.Bson` using).
 2. **Recorded ops, not a rewritten tree.** Filter, sort and paging are appended to ordered op lists in arrival order instead of being merged into a normal form. Arrival order is emission order, which is how non-canonical sequences like `Skip().Take().Where()` stay correct.
-3. **Default-deny.** The route is derived from the IR state. Unconfirmed candidates and unsupported operators force `Fallback`. Nothing becomes native by omission.
-4. **Shared predicates, not restated ones.** Where emit and read sides, or gate and fix, must agree, both call the *same* predicate (`TryMatchOwnedArraySelectLeaf`, `StoredOrdering.PreservesClrOrdering`, `LookupExpression.IsJoinWithNativeOnlyInnerFilter`). A gate that restates a condition drifts, and drift means wrong rows.
+3. **Default-deny.** The route is derived from the IR state. Unconfirmed candidates and unsupported operators force `NativeRoute.Fallback`, which means that the query is refused. Nothing becomes native by omission.
+4. **Shared predicates, not restated ones.** Where emit and read sides, or gate and fix, must agree, both call the *same* predicate (`TryMatchOwnedArraySelectLeaf`, `StoredOrdering.PreservesClrOrdering`). A gate that restates a condition drifts, and drift means wrong rows.
 5. **Compile-time vs run-time split.** Constants are baked into the template. Parameters become placeholders. The clock (`DateTime.UtcNow`) is the server's, and non-deterministic calls are refused (section 8).
 
 ---
@@ -101,7 +91,7 @@ EF Core compiles a query in four phases, each customized through a factory (`Que
  2 Translate  (native work)
    MongoQueryableMethodTranslatingExpressionVisitor (QMTEV)
    per operator, NativeSlotPopulator and the Native*Binders fill the IR
-   (MongoSelectDefinition); the captured expression chain is kept for the fallback
+   (MongoSelectDefinition); the captured expression chain is kept
      │
      ▼
  3 Postprocess
@@ -113,10 +103,11 @@ EF Core compiles a query in four phases, each customized through a factory (`Que
    MongoShapedQueryCompilingExpressionVisitor (MSQCEV)
    gate: ClassifyNativeDisposition
      │
-     ├─► native:   MongoSelectLowerer → stages → MongoPipelineFactory.Create → template,
-     │             plus a compiled shaper (DOM reader or one-pass streaming reader)
+     ├─► refused:  exception
      │
-     └─► fallback: compiled shaper for the driver path
+     ▼
+   native: MongoSelectLowerer → stages → MongoPipelineFactory.Create → template,
+   plus a compiled shaper (DOM reader or one-pass streaming reader)
      │
      ▼
    Result: an expression that calls ExecuteShapedQuery(...)
@@ -128,11 +119,7 @@ Other work must be done on each query execution:
  ExecuteShapedQuery(...)
      │
      ▼
- TranslateQuery
-     │
-     ├─► native:   factory.Build(parameters) → BsonDocument[]
-     │
-     └─► fallback: bridge → driver LINQ provider
+ TranslateQuery: factory.Build(parameters) → BsonDocument[]
      │
      ▼
  MongoClientWrapper.Execute → collection.Aggregate
@@ -149,23 +136,15 @@ Other work must be done on each query execution:
 | **Emit side: lowering and rendering** | Typed stages, then a BSON template with placeholders. | `MongoSelectLowerer`, `Stages/*`, `MongoPipelineFactory`, two renderers | Only the renderer and factory |
 | **Read side** | A compiled function from a returned document (or reader) to an entity or projection. | `MongoProjectionBindingExpressionVisitor`, `...RemovingExpressionVisitor`, `MongoStreamingEntityMaterializerRewriter` | Yes, reads BSON stream |
 
-### 3.3 Query providers and the gate
+### 3.3 The gate
 
-`MongoQueryProvider` is set with `UseQueryProvider(...)` on the options builder.
-
-| **Mode** | **Behavior** |
-|---|---|
-| `Native` (default) | Native when representable, driver fallback otherwise. |
-| `NativeOnly` | Throws `NativeTranslationNotSupportedException` at compile time instead of falling back. This is the **only reliable signal that a query went native**, because the MQL often matches the fallback's. |
-| `DriverLinq` | Skips native entirely. This was the default in earlier releases. |
-
-The gate `ClassifyNativeDisposition` (in MSQCEV) is a pure function of `(Route, IsFallbackWrongData, hasUnboundVectorSearch, mode)`:
+The gate `ClassifyNativeDisposition` (in MSQCEV) is a pure function of `(Route, IsFallbackWrongData, hasUnboundVectorSearch)`:
 
 | **Disposition** | **Meaning** |
 |---|---|
 | `Native` | Build a native pipeline. |
-| `Fallback` | Use driver LINQ (throws under `NativeOnly`). |
-| `HardDecline` | Throw in `Native` **and** `NativeOnly`, because the driver fallback is known to return wrong rows (today: GroupBy combined with a Join). Only explicit `DriverLinq` opts in. |
+| `Refused` | There is no translation: throw `NativeTranslationNotSupportedException`. |
+| `HardDecline` | Throw too, for a cause that the message names by itself (today: GroupBy combined with a Join, a `Distinct` or grouping of whole owned objects, a set operation with joins in an operand). |
 
 `MongoSelectDefinition.Route` is the authoritative is-native signal, derived (never stored) from IR state:
 
@@ -177,11 +156,11 @@ The gate `ClassifyNativeDisposition` (in MSQCEV) is a pure function of `(Route, 
 | `Projection` | A pushed-down `Select` | `$project` |
 | `WholeEntity` | None of the above (the fall-through value) | whole documents |
 
-A native `Route` is not the last word: the lowerer or factory can still throw `NativeTranslationNotSupportedException`. In `Native` mode that is a **late fallback** (`TryBuildPipeline` returns null). In `NativeOnly` it is an error. The read side must then be able to read the driver's output, which is why several `Strip...OnFallback` paths exist (section 6.4).
+A native `Route` is not the last word: the lowerer, the factory or the shaper can still throw `NativeTranslationNotSupportedException`. `VisitShapedQuery` catches it and throws the refusal that names the query.
 
 ### 3.4 Dividing line: what is *not* contract
 
-Per `AGENTS.md`: which path a query takes, the exact MQL, and the exception type for an *unsupported* shape are not public contract. Results and the exception type for *supported* operations are.
+Per `AGENTS.md`: the exact MQL and the exception type for an *unsupported* shape are not public contract. Results and the exception type for *supported* operations are.
 
 ---
 
@@ -231,19 +210,19 @@ Select(o => cond ? o.OrderID : -o.OrderID)        // bare projection leaf
 
 ### 5.1 Preprocessing, capturing and populating
 
-**Preprocessor** (`MongoQueryTranslationPreprocessor.Process`, before EF's navigation expansion). These passes run for every mode, so they affect the fallback too:
+**Preprocessor** (`MongoQueryTranslationPreprocessor.Process`, before EF's navigation expansion):
 
 - `FinalPredicateHoistingVisitor`: rewrites `Count(pred)`, `LongCount(pred)` and `Any(pred)` into `Where(pred).Count()` etc., so the predicate is translated like any other `Where`.
 - `EntityFrameworkDetourExpressionVisitor`: stops EF rewriting `e.Children == null` into `e == null`.
 - `LocalCollectionFilterFoldingVisitor`: folds a closed `Enumerable.Where(localList, ...)` feeding `Contains` into a plain list so it becomes an indexable `$in`. A parameter source is re-filtered per execution, and a predicate that reads the clock or makes a non-deterministic call is not folded.
 - Vector search lift-out: removes the `VectorSearch` call before navigation expansion (which crashes on it) and re-inserts it afterwards. Re-check this if the passes are reordered.
-- `DerivedEntityRootNarrower`: rewrites `Set<Dog>()` to `Set<Animal>().OfType<Dog>()` so one discriminator predicate applies in every mode.
+- `DerivedEntityRootNarrower`: rewrites `Set<Dog>()` to `Set<Animal>().OfType<Dog>()` so one discriminator predicate applies on any join side or subquery.
 
 **Capturing and populating.** Files: `Visitors/MongoQueryableMethodTranslatingExpressionVisitor*.cs` (QMTEV, five partials), `NativeTranslation/NativeSlotPopulator.cs`, `Native*Binder.cs`.
 
 - **QMTEV bypasses most of EF's per-operator** **`Translate*`** **dispatch.** `VisitMethodCall` forwards to EF's base dispatch only for operators that reshape the query: `Select`, `OfType`, `Distinct`, `Union`/`Concat`, aggregates, `Join`/`GroupJoin`/`LeftJoin`, `GroupBy`, `SelectMany`, `Contains`, `Except`/`Intersect`. For `Where`, `OrderBy`, `ThenBy`, `Skip`, `Take` and the reducers the `Translate*` overrides are **deliberately inert** (`=> null`) and `PopulateNativeSlots` records the op. Routing them through both would double-populate.
 - **`NativeSlotPopulator.PopulateNativeSlots`** is a ladder of arms, each keyed on the operator and the current IR state. Order matters. Before its normal arms it runs the *post-terminal guards*: after `GroupBy`, projected `Distinct`, a set op or `SelectMany`, a later operator is only native if an arm explicitly handles it, otherwise `MarkNotNativelyRepresentable()`.
-- **Binders** (`NativeProjectionBinder`, `NativeGroupByBinder`, `NativeCardinalityBinder`, `NativeSelectManyBinder`, `NativeJoinScopeProjectionBinder`, `NativeReferencedCollectionBinder`, `NativeVectorSearchBinder`, ...) each own one family of shapes. Contract: **stage into locals, commit to the IR only after every gate passes, never mutate then decline.** A half-applied IR would mislead the gate and the fallback.
+- **Binders** (`NativeProjectionBinder`, `NativeGroupByBinder`, `NativeCardinalityBinder`, `NativeSelectManyBinder`, `NativeJoinScopeProjectionBinder`, `NativeReferencedCollectionBinder`, `NativeVectorSearchBinder`, ...) each own one family of shapes. Contract: **stage into locals, commit to the IR only after every gate passes, never mutate then decline.** A half-applied IR would mislead the gate and the arms that try next.
 - **`TranslateSelect`** is the biggest dispatch: an ordered ladder of arms (group result shaper, `SelectMany` transparent-identifier projection, reference/collection Include confirmation, join-scope leaves, generic projection). The recent commits on this branch extract arms from it (`PendingProjectionStaging`, per-selector binder sessions).
 
 ### 5.2 The IR
@@ -252,11 +231,11 @@ Select(o => cond ? o.OrderID : -o.OrderID)        // bare projection leaf
 
 | **View** | **Holds** | **Used by** |
 |---|---|---|
-| EF-facing | Projection mapping, projection list, `ApplyProjection` | The shaper (both paths) |
-| `CapturedExpression` | The EF-translated LINQ chain | The driver fallback |
+| EF-facing | Projection mapping, projection list, `ApplyProjection` | The shaper |
+| `CapturedExpression` | The EF-translated LINQ chain | Bulk operations, the vector search check, the wording of a refusal |
 | `Select` (`MongoSelectDefinition`) | The native logical query | The gate, lowerer and read side |
 
-Cross-collection `$lookup` state (`_pendingLookups`, `JoinInfo`, `_joins`) lives on `MongoQueryExpression`, not `Select`. It is entangled with the fallback's document shape.
+Cross-collection `$lookup` state (`_pendingLookups`, `JoinInfo`, `_joins`) lives on `MongoQueryExpression`, not `Select`.
 
 `MongoSelectDefinition` (a plain data holder, "Definition" because it is not an `Expression`) holds:
 
@@ -292,7 +271,7 @@ Cross-collection `$lookup` state (`_pendingLookups`, `JoinInfo`, `_joins`) lives
 Converts an EF lambda body into a `MongoExpression`. The contract: `TryTranslate*` **returns false and never throws** for an unsupported shape, so the caller can decline.
 
 - **Scope resolves by parameter identity.** The translator may resolve members against the root entity, an outer/inner pair (correlated subquery, `SelectMany`, joins) or a projected alias scope (`DistinctAliasScope`, `ProjectedAliasScope`). It decides by `ReferenceEquals` on the lambda parameter, never by member name, because names collide across types and aliases.
-- **Stored form matters.** A property with a value converter or non-default `BsonRepresentation` is stored differently from its CLR value. Equality is safe (the constant goes through the same serializer). Ordering, relational comparison and aggregates run on the stored form, so they **decline** for such properties (`StoredOrdering`, `StoredSerialization`; the driver bridge refuses too).
+- **Stored form matters.** A property with a value converter or non-default `BsonRepresentation` is stored differently from its CLR value. Equality is safe (the constant goes through the same serializer). Ordering, relational comparison and aggregates run on the stored form, so they **decline** for such properties (`StoredOrdering`, `StoredSerialization`; `StoredFormRefusals` words the refusal).
 - Many sub-translations live in partials by topic: `StringCompare`, `Regex`, `Math`, `Trim`, `TypeIs`, `EntityEquality`, `OwnedEquality`, `Dictionary`, `FieldPresence`, `CaseMapping`, ...
 
 ### 5.4 Lowering
@@ -301,7 +280,7 @@ Converts an EF lambda body into a `MongoExpression`. The contract: `TryTranslate
 
 `Lower(query)` converts the IR into an ordered `IReadOnlyList<MongoPipelineStage>`. The fixed order is: vector search stages → `PipelineOps` → lookups and post-join ops → set-op stages (with lookups deferred until after the combine) → unwind source → prior grouping → `$group` and its post-group stages → terminal `$project` → cardinality stages (`$count`, `$group` accumulator, `$limit 1`, last-row `$group` + `$replaceRoot`).
 
-The lowerer is the single place that fixes stage *order*, where several wrong-rows bugs live (for example, paging deferred past a 1:N join). Being BSON-free, it is unit-tested directly (`MongoSelectLowererTests`). It throws `NativeTranslationNotSupportedException` for an unsupported lookup shape, which becomes the late fallback.
+The lowerer is the single place that fixes stage *order*, where several wrong-rows bugs live (for example, paging deferred past a 1:N join). Being BSON-free, it is unit-tested directly (`MongoSelectLowererTests`). It throws `NativeTranslationNotSupportedException` for an unsupported lookup shape, and the query is refused.
 
 ### 5.5 Rendering and the pipeline factory
 
@@ -339,53 +318,38 @@ There are three readers:
 | **Reader** | **Used when** | **Notes** |
 |---|---|---|
 | **DOM reader** (`MongoProjectionBindingRemovingExpressionVisitor`) | All routes, including projection, GroupBy and joins | Reads from a `BsonDocument` by alias or path. The general reader for native output. |
-| **Streaming reader** (`MongoStreamingEntityMaterializerRewriter`) | Whole-entity, enumerable results where `StreamingEligibility` and `AllPendingLookupsAreStreamable` hold (flat, owned reference and simple owned collections; single-level reference lookups) | One forward pass over the cursor's `IBsonReader`. The compiled shaper *becomes the output serializer's* `Deserialize`, so the cursor yields finished entities. Falls back to DOM if the rewriter throws (except under `NativeOnly`). |
-| **Mixed reader** (`MongoMixedProjectionBindingRemovingExpressionVisitor`) | The driver fallback when a projection mixes entity references and scalars | The `Select` is stripped, so the driver returns whole documents and the shaper projects client-side. |
+| **Streaming reader** (`MongoStreamingEntityMaterializerRewriter`) | Whole-entity, enumerable results where `StreamingEligibility` and `AllPendingLookupsAreStreamable` hold (flat, owned reference and simple owned collections; single-level reference lookups) | One forward pass over the cursor's `IBsonReader`. The compiled shaper *becomes the output serializer's* `Deserialize`, so the cursor yields finished entities. The DOM reader is used if the rewriter throws. |
+| **Mixed reader** (`MongoMixedProjectionBindingRemovingExpressionVisitor`) | A final `Select` that the server can't evaluate as a whole (`EvaluatesProjectionOnClient`) | The pipeline returns whole documents and the shaper evaluates the selector over them. A value that it can't find in a document refuses the query. |
 
 **The emit/read agreement is the core invariant of this layer.** An alias emitted in `$project` must be the name the shaper reads, an owned array leaf's alias must equal the navigation's document path, and every client-evaluated leaf must be marked so server-side operators decline. The IR carries explicit alias override tables (`AddProjectionAliasOverride`, write-once) because two aliases for one member would make the emitted key and the read name disagree.
 
-Read-modes for a non-nullable value that comes back null or missing (`Plain`, `ThrowOnNull`, `ThrowOnMalformedNull`, `DefaultOnMalformedMissing`) are a decision table whose oracle is driver-LINQ (section 8.4).
+Read-modes for a non-nullable value that comes back null or missing (`Plain`, `ThrowOnNull`, `ThrowOnMalformedNull`, `DefaultOnMalformedMissing`) are a decision table that keeps what the released versions answered (section 8.4).
 
 ### 5.7 Execution
 
-`ExecuteShapedQuery` (a static method referenced by the compiled expression) calls `TranslateQuery`:
-
-- **Native:** `nativeFactory.Build(MongoNativeBuildContext)` yields `BsonDocument[]`. These are wrapped in a `MongoExecutableQuery` with `NativePipeline`, `Session` (ambient transaction), `Streaming` and `OutputSerializer`.
-- **Fallback:** a `MongoEFToLinqTranslatingExpressionVisitor` rewrites `CapturedExpression` into driver LINQ, which the driver provider executes.
+`ExecuteShapedQuery` (a static method referenced by the compiled expression) calls `TranslateQuery`. There `nativeFactory.Build(MongoNativeBuildContext)` yields `BsonDocument[]`, which is wrapped in a `MongoExecutableQuery` with `NativePipeline`, `Session` (ambient transaction), `Streaming` and `OutputSerializer`.
 
 `QueryingEnumerable` initializes EF's state manager (tracking), then calls `MongoClientWrapper.Execute`, which runs `collection.Aggregate(...)` (Storage owns this; Query never calls the collection API directly). Each row goes through the shaper. A null row (from a scalar reducer with no match) yields `default`.
 
-### 5.8 The fallback bridge
-
-**Files:** `MongoEFToLinqTranslatingExpressionVisitor*.cs` (about 4.6k lines).
-
-Rewrites the EF chain into something the driver LINQ provider can translate: resolves query-context parameters, peels `Join`s into flat `$lookup` + `$unwind`, rewrites EF's `LeftJoin`, appends pending lookups, and so on.
-
-Why it matters to a native reviewer: **native-only IR state can be invisible to the bridge.** Example: a filtered join inner carried on a lookup's `InnerPredicate` would be silently dropped by the bridge and return unfiltered rows. The bridge constructor therefore *refuses* (throws) when it sees such a lookup, using the same predicates the native side uses (`IsJoinWithNativeOnlyInnerFilter`, `HasElementStagesWithoutLeaf`). Every new native-only lookup feature needs a matching refusal. A miss means wrong rows on the fallback path.
-
 ---
 
-## 6. The compile-time gate and the fallback contract
+## 6. The compile-time gate and refusals
 
-### 6.1 How a query becomes `Fallback`
+### 6.1 How a query is refused
 
-`MarkNotNativelyRepresentable()` is sticky (set once, never unset). Other forced-fallback causes are unconfirmed candidate joins, `PendingGroupKey` without a finalized grouping, and `ReferenceCollectionCountPredicateConfirmed` combined with a set op, grouping, join scope or unwind.
+`MarkNotNativelyRepresentable()` is sticky (set once, never unset) and makes `Route` `NativeRoute.Fallback`. Other causes of that route are unconfirmed candidate joins, `PendingGroupKey` without a finalized grouping, and `ReferenceCollectionCountPredicateConfirmed` combined with a set op, grouping, join scope or unwind.
 
 ### 6.2 Three decline levels
 
 | **Level** | **Where** | **Effect** |
 |---|---|---|
-| Binder or translator returns false | QMTEV/binders | Caller marks `Fallback`. Query still runs on the driver. |
-| `Route` is native but lowering or factory throws | `TryBuildPipeline` | Late fallback in `Native`, error in `NativeOnly`. |
-| `HardDecline` | gate | Throws in every mode but explicit `DriverLinq`. |
+| Binder or translator returns false | QMTEV/binders | Caller marks the query, or tries another arm. The gate refuses it (`Refused`). |
+| `Route` is native but lowering or factory throws | `BuildNativeFactory` | The exception becomes the refusal. |
+| `HardDecline` | gate | Refused with a message of its own. |
 
 ### 6.3 Post-terminal gating
 
 After a *terminal* operator (`GroupBy`, projected `Distinct`, set op, `SelectMany` unwind: `HasTerminalOperator`), the rows no longer look like entities. A later operator that resolves members against the entity would emit a stage before the terminal and read fields that no longer exist, or the reverse. Every operator after a terminal must explicitly decide whether it can stay native. A `Translate*` override bypasses the shared gates and must replicate the check.
-
-### 6.4 Late fallback and read-side stripping
-
-When the native factory declines late, the shaper was already built to read native aliases. Several paths strip the pushed-down `Select` from the captured chain (`StripPushedDownSelect`, `ShouldStripBareProjectionOnFallback`, `createFallbackBindingRemover`) so the driver returns whole documents the shaper can read. These paths are tier-conditional and easy to get wrong. A new alias kind may need a case.
 
 ---
 
@@ -410,7 +374,7 @@ Short notes per feature. Each shows the shape, the main mechanism and the main t
 **Reference** **`Include`** **and user** **`Join`****/****`LeftJoin`****/****`GroupJoin`** **look identical** after EF's navigation expansion: `TransparentIdentifier(Outer, Inner)` plus a result selector. The provider handles this with a *two-phase handshake*:
 
 1. **Record** (`NativeSlotPopulator`, `TranslateJoinCore`): every `Join`/`GroupJoin`/`LeftJoin` call bumps a *candidate* counter (`MarkSawCandidateReferenceIncludeJoin`) and builds a `JoinInfo` (target, left-outer?, navigation, alias `_lookup_<Nav>`, forced-unwind `LookupExpression`) plus a `MongoJoinScope` of levels. Nothing is registered with the query yet.
-2. **Confirm** (`TranslateSelect`: the reference-Include recognizer, or `NativeJoinScopeProjectionBinder.ConfirmEntireChain` for user joins): only when the consuming `Select` is bound natively is the `$lookup` registered and the confirmation counter bumped. `HasUnconfirmedCandidateJoin` is `candidates != confirmations`, and `Route` is `Fallback` while it holds. Registering eagerly would change the fallback's document shape (`UsesDriverJoinFields`).
+2. **Confirm** (`TranslateSelect`: the reference-Include recognizer, or `NativeJoinScopeProjectionBinder.ConfirmEntireChain` for user joins): only when the consuming `Select` is bound natively is the `$lookup` registered and the confirmation counter bumped. `HasUnconfirmedCandidateJoin` is `candidates != confirmations`, and `Route` is `Fallback` while it holds, so the query is refused if no `Select` confirms the join.
 
 Mechanism: `$lookup` + `$unwind` (`preserveNullAndEmptyArrays` = left-outer). A collection `Include` registers its `$lookup` when the binding visitor reaches its `IncludeExpression` (5.6).
 
@@ -418,7 +382,7 @@ Mechanism: `$lookup` + `$unwind` (`preserveNullAndEmptyArrays` = left-outer). A 
 
 - *Paging vs joins.* EF hoists `Skip`/`Take`/`Where`/`OrderBy` ahead of a join's result selector. Paging before a row-changing join must stay ahead of the `$lookup`. Paging written after applies to joined rows. See `JoinInfo.PagingBeforeItMustStayAhead`, `DeferPipelineOpsPastConfirmedJoin` and `HasPagingRecordedBetweenJoins`. Paging between two joins keeps its place: the later join is recorded as a `MongoJoinOp` after it. `NativeJoinScopeGate.EvaluateSingleJoinScope` is the pure check; `TryAdmit...` also mutates.
 - *Alias collisions* between a join and an Include on the same navigation.
-- *Filtered inner* (`InnerPredicate`) lives on the lookup, renders through the placeholder table, and must never reach the bridge.
+- *Filtered inner* (`InnerPredicate`) lives on the lookup and renders through the placeholder table.
 - *Navigation-less joins* (key equality with no model navigation) are native only if both keys resolve as simple raw keys.
 - *Correlation matching* (`NativeCorrelationMatcher`): turning `db.Orders.Where(o => o.CustomerId == c.X)` into `c.Orders` requires proving `c.X` is the navigation's FK principal key. Any other outer member silently reads the wrong rows.
 - *TPH targets* narrow by discriminator inside the lookup.
@@ -430,7 +394,6 @@ Mechanism: `$lookup` + `$unwind` (`preserveNullAndEmptyArrays` = left-outer). A 
 - `MongoExpressionTranslator.ReferencedCollectionResolver` maps a correlated subquery to the array. `NativeReferencedCollectionBinder` handles `Where`/`OrderBy` sites and `NativeReferencedElementMatcher` the element leaves, both shared by emit and read sides.
 - **Empty group:** `$sum` is 0; `$min`/`$max`/`$avg` are null and read strictly for non-nullable results, so they throw like LINQ.
 - Commit rule: the lookup is staged, and registered only once the whole predicate or key translated. Then a trailing sort is relocated and recording flips to `PostJoinOps`.
-- The fallback bridge answers these leaves itself and refuses combinations it cannot (`ReferencedCollection.cs`).
 
 ### 7.5 GroupBy
 
@@ -438,7 +401,7 @@ Mechanism: `$lookup` + `$unwind` (`preserveNullAndEmptyArrays` = left-outer). A 
 
 - `Where` between `GroupBy` and `Select` is a HAVING `$match` between `$group` and the flatten. Ordering and paging on the group sit before the flatten (`GroupOrderOp`, `GroupPagingOps`), and operators after `Select` go to `PostGroupOps` and resolve against the `Select`'s **output aliases**.
 - Nested `GroupBy` on a finalized grouping snapshots the first into `Prior*`.
-- **Traps:** GroupBy + Join is a `HardDecline`. GroupBy over a *join scope* needs a transparent-identifier key and may read an unmatched left-outer side (declines unless every operator propagates missing as null). A composite `_id` omits a missing sub-key, so renderers `$ifNull`-normalize each part. Case mapping inside a grouped result throws on the driver path (`ThrowIfDriverLinqCaseMapsGroupedResult`).
+- **Traps:** GroupBy + Join is a `HardDecline`. GroupBy over a *join scope* needs a transparent-identifier key and may read an unmatched left-outer side (declines unless every operator propagates missing as null). A composite `_id` omits a missing sub-key, so renderers `$ifNull`-normalize each part.
 
 ### 7.6 Set operations
 
@@ -475,7 +438,7 @@ BSON distinguishes a field that is `null` from one that is *absent*; C# has only
 - The aggregation dialect orders null/missing below everything, so renderers conjoin a `$gt: [x, null]` guard when a value may be null.
 - `$ifNull` around `$size`/`$filter` is mandatory.
 - Non-nullable values that may be missing (an unmatched left-join side) get no guard, so conditions over them decline.
-- A null parameter for a non-nullable property serializes as BSON null (`SerializeNullAware`) so it matches null *and* missing rows, as the driver did.
+- A null parameter for a non-nullable property serializes as BSON null (`SerializeNullAware`) so it matches null *and* missing rows.
 
 ### 8.2 Exact complement or decline
 
@@ -487,7 +450,7 @@ Every string constant or parameter in the aggregation dialect is `$literal`-wrap
 
 ### 8.4 Reading back null and missing (D-F10 and the read-mode table)
 
-For a non-nullable value read from a field that is null or missing, native follows driver-LINQ's behavior: on the `Projection` route a *missing* bare stored scalar reads `default(T)` and an explicit null throws; whole-entity reads stay strict; computed leaves over a null-propagating operator throw. The *exception type* is not contract, but value-vs-throw is.
+For a non-nullable value read from a field that is null or missing, native keeps what the released versions did: on the `Projection` route a *missing* bare stored scalar reads `default(T)` and an explicit null throws; whole-entity reads stay strict; computed leaves over a null-propagating operator throw. The *exception type* is not contract, but value-vs-throw is.
 
 ### 8.5 Stored form, converters and read-back kinds
 
@@ -499,7 +462,7 @@ For a non-nullable value read from a field that is null or missing, native follo
 The template is built once and reused across executions with different parameter values, so anything that must vary per execution must be a placeholder, never baked.
 
 - Clock members (`DateTime.Now/UtcNow/Today`, `DateTimeOffset.Now/UtcNow`) become `$$NOW` (`MongoExpressionTranslator.Clock.cs`), only in the aggregation dialect. A `<` with the clock needs a guard against missing fields.
-- Non-deterministic calls (`Guid.NewGuid`, `Random`) throw at compile time in every mode (`NonDeterministicCalls`). Local-collection folding in the preprocessor also refuses to fold them.
+- Non-deterministic calls (`Guid.NewGuid`, `Random`) throw at compile time (`NonDeterministicCalls`). Local-collection folding in the preprocessor also refuses to fold them.
 - `Skip`/`Take` values may be parameters. A zero or negative value is validated at `Build`, not compile.
 
 ### 8.7 EF version differences
@@ -512,8 +475,8 @@ EF8/EF9 versus EF10 differ in the `LeftJoin` shim, GroupJoin composite-key guard
 
 ### 9.1 Strategy for a very large diff
 
-- **Review by layer, not by commit.** Suggested order: `Expressions/MongoSelectDefinition.cs` (the vocabulary, plus the `Route` property) → `MSQCEV.ClassifyNativeDisposition`/`CompileShapedQuery`/`TranslateQuery` (the spine) → `NativeSlotPopulator` → one binder end to end → `MongoSelectLowerer` → `MongoPipelineFactory` → one renderer → the read side for the same feature → the bridge refusal list.
-- **Pick a feature and trace emit → read → fallback.** For a new shape ask three questions: what does the gate admit, what does lowering emit, what does the shaper read?
+- **Review by layer, not by commit.** Suggested order: `Expressions/MongoSelectDefinition.cs` (the vocabulary, plus the `Route` property) → `MSQCEV.ClassifyNativeDisposition`/`CompileShapedQuery`/`TranslateQuery` (the spine) → `NativeSlotPopulator` → one binder end to end → `MongoSelectLowerer` → `MongoPipelineFactory` → one renderer → the read side for the same feature.
+- **Pick a feature and trace emit → read.** For a new shape ask three questions: what does the gate admit, what does lowering emit, what does the shaper read?
 - **Skim** **`Query/AGENTS.md`** **invariants first.** Each one is a past wrong-rows bug.
 
 ### 9.2 Failure classes to look for
@@ -524,8 +487,7 @@ EF8/EF9 versus EF10 differ in the `LeftJoin` shim, GroupJoin composite-key guard
 | **Mutate then decline** | A recognizer that writes to `Select` or lookups before its last `return false`. |
 | **Operator after a terminal** | A new `Translate*` override or populator arm that does not check `HasTerminalOperator`. |
 | **Member resolved by name** | `.Name ==` or CLR-type matching where a parameter reference is available. |
-| **Emit/read disagreement** | A new alias, flag or leaf kind handled by the binder but not by the read-side visitor, the mixed reader or the late-fallback strip. |
-| **Native-only state the bridge cannot see** | A new lookup feature without a bridge-constructor refusal. |
+| **Emit/read disagreement** | A new alias, flag or leaf kind handled by the binder but not by the read-side visitor or the mixed reader. |
 | **Bare** **`$lt`****/****`$gt`****,** **`$not`****, truthiness** | A renderer arm that ignores `MayBeNull`, a negation that is not an exact complement, or a bool with non-default serialization (`HasConversion<string>()` stores truthy `"False"`) used as a bare truth value. |
 | **Unwrapped string in aggregation dialect** | A string constant rendered without `$literal`. |
 | **Baked runtime value** | A clock, random or per-execution value captured into the template. |
@@ -536,16 +498,15 @@ EF8/EF9 versus EF10 differ in the `LeftJoin` shim, GroupJoin composite-key guard
 
 ### 9.3 Questions for any change
 
-1. Is the native/fallback decision still made in the *same* place with the *same* predicate?
+1. Is the decision to translate or refuse still made in the *same* place with the *same* predicate?
 2. If it declines, is IR state unchanged, or `MarkNotNativelyRepresentable()` called?
-3. Does `NativeOnly` throw where the author expects?
+3. Is the query refused where the author expects, with a reason that names the cause?
 4. Does the template stay valid across parameter values (including null, empty and large lists)?
 5. What happens for ragged data: field missing, null, empty array, wrong type?
 6. Is there a differential test against an in-memory LINQ oracle?
-7. What does the fallback do with the same query? Same answer, or a refusal?
-8. Does it hold on EF8, EF9 and EF10?
+7. Does it hold on EF8, EF9, EF10 and EF11?
 
-### 9.4 Tests and how to prove "went native"
+### 9.4 Tests
 
 | **Project** | **Role** | **Location** |
 |---|---|---|
@@ -553,8 +514,7 @@ EF8/EF9 versus EF10 differ in the `LeftJoin` shim, GroupJoin composite-key guard
 | FunctionalTests | Real server. Differential theories compare native results to an in-memory oracle over ragged data (`NativeOwnedCollectionAllTests`, `NativeModeAssert`). | `tests/.../FunctionalTests/Query/` (~170 files) |
 | SpecificationTests | EF Core's conformance suite plus MQL baselines (`AssertMql`) | `tests/.../SpecificationTests/Query/` |
 
-- **MQL shape does not prove native.** Use `MongoQueryProvider.NativeOnly`, or set `MONGODB_EF_QUERY_PROVIDER=NativeOnly` to flip every spec and functional context.
-- `tests/tools/native-parity-diff.sh` runs the suites under `DriverLinq` and `NativeOnly` and diffs outcomes: *regress* means it passes on the driver but fails natively, *improve* is the reverse.
+- A query runs as a native pipeline or throws, so a test doesn't have to choose a mode.
 - Baselines regenerate with `EF_TEST_REWRITE_BASELINES=1` and a tight `--filter`. See `tests/.../SpecificationTests/AGENTS.md`.
 - Agents: `.claude/agents/query-reviewer.md` plus the cross-cutting reviewers run via `/review-provider`.
 
@@ -567,10 +527,10 @@ From an earlier architecture review that is not part of the repository. Re-check
 - **Large ordered ladders.** `TranslateSelect`, `PopulateNativeSlots` and `MongoExpressionTranslator.TranslateNode` depend on arm order.
 - **A mutable IR.** `MongoSelectDefinition` has many public setters and shape flags. "Stage then commit" is a convention, not enforced.
 - **BSON in the IR.** `LookupExpression.PipelineStages` is `List<BsonDocument>`, so lookup rendering splits between the IR and `RenderLookup`.
-- **Native/fallback decision spread out.** The gate is the first of several decisions: the late fallback, `VisitProjectedQuery`'s own ladder and about 20 `Route ==` reads in the read side.
+- **The decision to refuse is spread out.** The gate is the first of several places: lowering and rendering, `VisitProjectedQuery`'s own ladder and about 20 `Route ==` reads in the read side.
 - **Parallel capability predicates.** `CanRender`/`Render` and `IsQueryDialectRenderable`/`RenderNode` must stay in lockstep.
 - **No compile-time exhaustiveness** across `MongoExpression` nodes (only the reflection test).
-- **Big partial classes** (QMTEV ~3.7k lines, `MongoExpressionTranslator` across 17 files, the bridge ~4.6k) behave as several classes.
+- **Big partial classes** (QMTEV ~3.7k lines, `MongoExpressionTranslator` across 17 files) behave as several classes.
 - **Duplicated read decision tables** across the DOM, mixed and streaming readers (DateTime kind, enum, TimeSpan).
 
 ---
@@ -628,16 +588,15 @@ From an earlier architecture review that is not part of the repository. Re-check
 
 | **Term** | **Meaning** |
 |---|---|
-| **Native translator / path** | This branch's own LINQ-to-pipeline translation. |
-| **Driver-LINQ / fallback / bridge** | The path that rewrites the EF chain and lets the driver's LINQ provider build the pipeline. The *bridge* is the rewriter (`MongoEFToLinqTranslatingExpressionVisitor`). |
+| **Native translator / path** | The provider's own LINQ-to-pipeline translation, the only one. |
 | **IR (intermediate representation)** | A data model between the LINQ tree and BSON: `MongoSelectDefinition` and the `MongoExpression` tree. |
 | **Dialect-neutral** | Not tied to a specific MQL form. The same node can render to either dialect. |
 | **Binder** | A class (`Native*Binder`) that recognizes one family of LINQ shapes and fills the IR, or declines. |
 | **Slot / op** | A place in the IR for an operator's effect, usually an entry in an ordered op list. |
-| **Decline /** **`MarkNotNativelyRepresentable`** | A native step saying "I cannot handle this exactly". The query falls back. |
-| **Route / disposition / gate** | `Route` is derived IR state (`Fallback`/`WholeEntity`/`Projection`/`ScalarAggregate`/`GroupBy`); disposition adds the mode and wrong-data checks; the *gate* is the compile-time decision. |
-| **Hard decline** | A shape where the fallback is known to return wrong rows, so it throws in every mode but `DriverLinq`. |
-| **Late fallback** | Falling back after the gate said native, because lowering or factory construction declined. |
+| **Decline /** **`MarkNotNativelyRepresentable`** | A native step saying "I cannot handle this exactly". If no other arm handles it, the query is refused. |
+| **Route / disposition / gate** | `Route` is derived IR state (`Fallback`/`WholeEntity`/`Projection`/`ScalarAggregate`/`GroupBy`; `Fallback` means no translation); the *gate* is the compile-time decision, and its disposition is `Native`, `Refused` or `HardDecline`. |
+| **Refusal** | The exception for a query that can't be translated (`QueryRefusal`). |
+| **Hard decline** | A refusal for a cause that the message names by itself. |
 | **Lowerer** | `MongoSelectLowerer`: IR to ordered, typed (BSON-free) stages. |
 | **Renderer** | Typed stage or expression to BSON (query-dialect and aggregation-dialect renderers). |
 | **Template / placeholder (sentinel)** | The pre-rendered BSON pipeline, with parameter sites marked by `{ "__mongoef_param__": n }`, filled per execution by `Build`. |
@@ -647,8 +606,8 @@ From an earlier architecture review that is not part of the repository. Re-check
 | **Candidate / confirm** | Join recording in two steps: noted at `Join`, registered only when the consuming `Select` is bound natively. |
 | **Join scope** | The `Outer`/`Inner` levels of a recognized join chain, used to resolve members by scope. |
 | **Element leaf** | A projected list or first element of a referenced collection (`c.Orders.Where(..).ToList()`). |
-| **DOM / streaming / mixed reader** | Read from a `BsonDocument`; read forward-only from the cursor in one pass; read from whole documents when the driver path projects client-side. |
-| **Oracle** | A trusted reference answer used in tests, such as in-memory LINQ over the same data, or driver-LINQ. |
+| **DOM / streaming / mixed reader** | Read from a `BsonDocument`; read forward-only from the cursor in one pass; read from whole documents when the shaper evaluates the final `Select`. |
+| **Oracle** | A trusted reference answer used in tests, such as in-memory LINQ over the same data. |
 | **Differential test** | Run the same query natively and against the oracle and compare. |
 | **Baseline** | An expected-MQL string asserted by `AssertMql`. |
 | **Silently wrong rows** | The failure this design is organized to prevent: a query that runs and returns plausible but incorrect results. |
@@ -667,6 +626,6 @@ From an earlier architecture review that is not part of the repository. Re-check
 | Gate, compile, execute | `Visitors/MongoShapedQueryCompilingExpressionVisitor.cs`, `QueryingEnumerable.cs`, `MongoExecutableQuery.cs`; `Storage/MongoClientWrapper.Execute` |
 | Lowering, rendering | `NativeTranslation/MongoSelectLowerer.cs`, `Stages/`, `MongoPipelineFactory.cs`, `PlaceholderTable.cs`, `MongoQueryLanguageRenderer.cs`, `MongoAggregationExpressionRenderer.cs` |
 | Read side | `Visitors/MongoProjectionBinding*.cs`, `MongoMixedProjectionBinding...cs`, `NativeTranslation/MongoStreamingEntityMaterializerRewriter.cs`, `StreamingEligibility.cs`, `NativeDateTimeKindReadBack.cs`, `NativeAggregateReadBack.cs` |
-| Fallback bridge | `Visitors/MongoEFToLinqTranslatingExpressionVisitor*.cs` |
+| Refusals | `QueryRefusal.cs`, `QueryLimitations.cs`, `StoredFormRefusals.cs`, `ComplexTypeRefusals.cs` |
 | Runtime values | `RuntimeClock.cs`, `NativeTranslation/MongoExpressionTranslator.Clock.cs`, `NativeTranslation/ClientTimeZone.cs`, `NonDeterministicCalls.cs`, `NativeTranslation/RuntimeParameterValues.cs`, `NativeQueryParameter.cs` |
 | Docs | `Query/AGENTS.md` (invariants); `BREAKING-CHANGES.md`; `tests/.../SpecificationTests/AGENTS.md` |

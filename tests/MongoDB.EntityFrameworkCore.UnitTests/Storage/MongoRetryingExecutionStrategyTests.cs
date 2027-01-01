@@ -112,7 +112,6 @@ public static class MongoRetryingExecutionStrategyTests
     {
         var extension = new MongoOptionsExtension()
             .WithRetryOnFailure(3, TimeSpan.FromSeconds(2))
-            .WithQueryProvider(MongoQueryProvider.Native)
             .WithDatabaseName("db");
 
         Assert.Equal(3, extension.MaxRetryCount);

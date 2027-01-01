@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -26,8 +25,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// EF-377: a chained Join with a bare key-equality hop (no model navigation) left a dependent hop's <c>$lookup</c>
 /// localField unscoped, or dropped the hop's own <c>$lookup</c>, once a later join forced flat mode, silently
 /// dropping every row. Covers the bare hop in first, second and both positions, plus the shared <c>GroupJoin</c>
-/// translator path. The <c>_go_native_under_NativeOnly</c> facts pin native translation under
-/// <see cref="MongoQueryProvider.NativeOnly"/>.
+/// translator path. The <c>_go_native_under_NativeOnly</c> facts pin native translation.
 /// </summary>
 public class NavigationlessJoinChainTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
@@ -62,7 +60,7 @@ public class NavigationlessJoinChainTests(TemporaryDatabaseFixture database)
         var (rootsName, midsName, leavesName) = Seed();
 
         using var db = new NavigationlessJoinDbContext(
-            database, rootsName, midsName, leavesName, queryProvider: MongoQueryProvider.NativeOnly);
+            database, rootsName, midsName, leavesName);
 
         var results =
             db.NRoots
@@ -106,8 +104,7 @@ public class NavigationlessJoinChainTests(TemporaryDatabaseFixture database)
         var (rootsName, midsName, leavesName) = Seed();
 
         using var db = new NavigationlessJoinDbContext(
-            database, rootsName, midsName, leavesName, firstHopHasNavigation: true, secondHopHasNavigation: false,
-            queryProvider: MongoQueryProvider.NativeOnly);
+            database, rootsName, midsName, leavesName, firstHopHasNavigation: true, secondHopHasNavigation: false);
 
         var results =
             db.NRoots
@@ -149,7 +146,7 @@ public class NavigationlessJoinChainTests(TemporaryDatabaseFixture database)
         var (rootsName, midsName, leavesName) = Seed();
 
         using var db = new NavigationlessJoinDbContext(
-            database, rootsName, midsName, leavesName, secondHopHasNavigation: false, queryProvider: MongoQueryProvider.NativeOnly);
+            database, rootsName, midsName, leavesName, secondHopHasNavigation: false);
 
         var results =
             db.NRoots
@@ -240,9 +237,8 @@ public class NavigationlessJoinChainTests(TemporaryDatabaseFixture database)
 
         public NavigationlessJoinDbContext(
             TemporaryDatabaseFixture database, string rootsCollection, string midsCollection, string leavesCollection,
-            Action<string>? logAction = null, bool firstHopHasNavigation = false, bool secondHopHasNavigation = true,
-            MongoQueryProvider queryProvider = MongoQueryProvider.Native)
-            : base(BuildOptions(database, logAction, queryProvider))
+            Action<string>? logAction = null, bool firstHopHasNavigation = false, bool secondHopHasNavigation = true)
+            : base(BuildOptions(database, logAction))
         {
             _rootsCollection = rootsCollection;
             _midsCollection = midsCollection;
@@ -252,7 +248,7 @@ public class NavigationlessJoinChainTests(TemporaryDatabaseFixture database)
         }
 
         private static DbContextOptions BuildOptions(
-            TemporaryDatabaseFixture database, Action<string>? logAction, MongoQueryProvider queryProvider)
+            TemporaryDatabaseFixture database, Action<string>? logAction)
         {
             var optionsBuilder = new DbContextOptionsBuilder<NavigationlessJoinDbContext>()
                 .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
@@ -260,7 +256,6 @@ public class NavigationlessJoinChainTests(TemporaryDatabaseFixture database)
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .LogTo(l => logAction?.Invoke(l))
                 .EnableSensitiveDataLogging();
-            new MongoDbContextOptionsBuilder(optionsBuilder).UseQueryProvider(queryProvider);
             return optionsBuilder.Options;
         }
 

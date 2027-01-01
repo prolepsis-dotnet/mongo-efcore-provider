@@ -17,7 +17,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -318,13 +317,10 @@ public class ContainsAfterJoinTests(ContainsAfterJoinTests.Fixture fixture) : IC
             .. Values("first of a list, or null", s => s.Customers.Select(c => c.Orders.OrderBy(o => o.Id).Select(o => (DateTimeOffset?)o.Sent).FirstOrDefault()), Elsewhere, null, Missing)
         ]);
 
-    // Refused by the default mode too: the fallback would compare the stored documents, and miss the same instant with another offset.
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Refuses_a_date_with_an_offset_of_a_collection_that_is_not_translated(MongoQueryProvider mode)
+    // Refused, also by the default mode: the fallback would compare the stored documents, and miss the same instant with another offset.
+    [Fact]
+    public void Refuses_a_date_with_an_offset_of_a_collection_that_is_not_translated()
         => CheckRefused(
-            mode,
             s => s.Customers.Where(c => c.Orders.Any()).Select(c => c.Orders.OrderBy(o => o.Id).Select(o => o.Sent).First()).Contains(Elsewhere),
             s => s.Customers.Select(c => c.Orders.Where(o => o.Rank == 5).Select(o => (DateTimeOffset?)o.Sent).SingleOrDefault()).Contains(Elsewhere),
             s => s.Customers.Where(c => c.Orders.Any()).Select(c => c.Orders.Min(o => o.Sent)).Contains(Elsewhere),
@@ -351,12 +347,9 @@ public class ContainsAfterJoinTests(ContainsAfterJoinTests.Fixture fixture) : IC
 
     // Ahead of the filter by the reference, the server would divide by the rank of a customer that the filter leaves out.
     [Fact]
-    public void Finds_a_value_behind_a_filter_that_can_fail_before_the_one_by_a_reference()
-        => Check(
-        [
-            ("found", s => s.Customers.Where(c => c.Sponsor != null && c.Rank > 0).OfType<Boss>().Where(c => 6 / c.Rank > c.Orders.Count).Select(c => c.Orders.Count + 1).Contains(2), true),
-            ("not found", s => s.Customers.Where(c => c.Sponsor != null && c.Rank > 0).OfType<Boss>().Where(c => 6 / c.Rank > c.Orders.Count).Select(c => c.Orders.Count + 1).Contains(1), false)
-        ], MongoQueryProvider.Native);
+    public void Refuses_a_value_behind_a_filter_that_can_fail_before_the_one_by_a_reference()
+        => CheckRefused(
+            s => s.Customers.Where(c => c.Sponsor != null && c.Rank > 0).OfType<Boss>().Where(c => 6 / c.Rank > c.Orders.Count).Select(c => c.Orders.Count + 1).Contains(2));
 
     // A parameter that isn't the value of a member, or two that are for one: the constructor computes something else, or can.
     [Fact]
@@ -368,22 +361,15 @@ public class ContainsAfterJoinTests(ContainsAfterJoinTests.Fixture fixture) : IC
             s => s.Orders.Join(s.Customers, o => o.PayerId, c => c.Id, (o, c) => new Scaled(c.Rank, 10)).Select(r => r.Count).Contains(3),
             s => s.Customers.Select(c => new Twice(c.Rank, 10)).Select(r => r.Count).Contains(3));
 
-    // The driver translates all of the value, and the native translator only some of it.
     [Fact]
-    public void Leaves_a_value_that_is_not_translated_to_the_driver()
-        => Check(
-        [
-            ("text", s => s.Customers.Select(c => new Named(c.Name.ToUpper() + c.Orders.Count, 1)).Select(n => n.Name).Contains("ANN1"), true),
-            ("other text", s => s.Customers.Select(c => new Named(c.Name.ToUpper() + c.Orders.Count, 1)).Select(n => n.Name).Contains("ANN2"), false),
-            ("text and quotient", s => s.Customers.Select(c => c.Name.ToUpper() + 10 / (c.Orders.Count + 1)).Contains("ANN5"), true),
-            ("enum stored as text", s => s.Customers.Select(c => 10 / (c.Orders.Count + 1) > 4 ? c.Level : Level.Low).Contains(Level.High), true),
-#if !EF11
-            ("enum in a tuple", s => s.Customers.Select(c => new Tuple<string, Level>(c.Name, c.Orders.Any() ? c.Level : Level.Low)).Select(t => t.Item2).Contains(Level.High), true),
-#endif
+    public void Refuses_a_value_that_is_only_translated_in_part()
+        => CheckRefused(
+            s => s.Customers.Select(c => new Named(c.Name.ToUpper() + c.Orders.Count, 1)).Select(n => n.Name).Contains("ANN1"),
+            s => s.Customers.Select(c => c.Name.ToUpper() + 10 / (c.Orders.Count + 1)).Contains("ANN5"),
+            s => s.Customers.Select(c => 10 / (c.Orders.Count + 1) > 4 ? c.Level : Level.Low).Contains(Level.High),
+            s => s.Customers.Select(c => new Tuple<string, Level>(c.Name, c.Orders.Any() ? c.Level : Level.Low)).Select(t => t.Item2).Contains(Level.High),
             // The server would divide by the rank of an order that the filter leaves out.
-            ("quotient, sorted", s => PaidByAnn(s).OrderBy(q => q).Contains(1), true),
-            ("quotient, sorted, not found", s => PaidByAnn(s).OrderBy(q => q).Contains(9), false)
-        ], MongoQueryProvider.Native);
+            s => PaidByAnn(s).OrderBy(q => q).Contains(1));
 
     private static IQueryable<int> PaidByAnn(Source s)
         => s.Orders.GroupJoin(s.Customers, o => o.PayerId, c => c.Id, (o, cs) => new { o, cs })
@@ -407,7 +393,7 @@ public class ContainsAfterJoinTests(ContainsAfterJoinTests.Fixture fixture) : IC
     [Fact]
     public void Does_not_take_a_filter_on_another_row_for_one_on_the_divisor()
     {
-        using var db = fixture.Create(MongoQueryProvider.NativeOnly);
+        using var db = fixture.Create();
 
         Assert.Throws<MongoCommandException>(
             () => db.Set<Customer>().GroupJoin(db.Set<Customer>(), c => (int?)c.Id, x => x.SponsorId, (c, xs) => new { c, xs }).Where(x => x.c.Rank != 0)
@@ -420,7 +406,7 @@ public class ContainsAfterJoinTests(ContainsAfterJoinTests.Fixture fixture) : IC
             s => s.Orders.SelectMany((o, i) => o.Lines).Select(l => l.Rank).Contains(2),
             s => s.Orders.Join(s.Customers, o => o.PayerId, c => c.Id, (o, c) => new Named(o.Name, c.Rank), EqualityComparer<int>.Default).Select(n => n.Count).Contains(3));
 
-    // The default mode misses the values that are there.
+    // Refused, because the fallback misses the values that are there.
     [Fact]
     public void Refuses_a_value_of_a_set_operation_over_values_computed_from_a_collection()
         => CheckRefused(
@@ -430,7 +416,7 @@ public class ContainsAfterJoinTests(ContainsAfterJoinTests.Fixture fixture) : IC
     [Fact]
     public void Finds_a_value_computed_from_a_collection_read_by_name()
     {
-        using var db = fixture.Create(MongoQueryProvider.NativeOnly);
+        using var db = fixture.Create();
         var counts = db.Set<Customer>().Select(c => EF.Property<List<Order>>(c, "Orders").Count + 1);
 
         Assert.True(counts.Contains(2));
@@ -462,25 +448,22 @@ public class ContainsAfterJoinTests(ContainsAfterJoinTests.Fixture fixture) : IC
         });
 
     private void CheckRefused(params Func<Source, bool>[] queries)
-        => CheckRefused(MongoQueryProvider.NativeOnly, queries);
-
-    private void CheckRefused(MongoQueryProvider mode, params Func<Source, bool>[] queries)
     {
         foreach (var query in queries)
         {
-            using var db = fixture.Create(mode);
+            using var db = fixture.Create();
             var exception = Record.Exception(() => query(new(db.Set<Order>(), db.Set<Customer>())));
             Assert.True(exception is InvalidOperationException, $"Query {Array.IndexOf(queries, query)}: {exception?.GetType().Name ?? "no exception"}");
         }
     }
 
     private void Check(
-        IEnumerable<(string Name, Func<Source, bool> Query, bool Expected)> queries, MongoQueryProvider mode = MongoQueryProvider.NativeOnly)
+        IEnumerable<(string Name, Func<Source, bool> Query, bool Expected)> queries)
     {
         List<string> wrong = [];
         foreach (var (name, query, expected) in queries)
         {
-            using var db = fixture.Create(mode);
+            using var db = fixture.Create();
             try
             {
                 if (query(new(db.Set<Order>(), db.Set<Customer>())) != expected)
@@ -642,15 +625,15 @@ public class ContainsAfterJoinTests(ContainsAfterJoinTests.Fixture fixture) : IC
         public override async ValueTask InitializeAsync()
         {
             await base.InitializeAsync();
-            await using var db = Create(MongoQueryProvider.NativeOnly);
+            await using var db = Create();
             var objects = Objects;
             db.AddRange(objects.Customers);
             db.AddRange(objects.Orders);
             await db.SaveChangesAsync();
         }
 
-        public Db Create(MongoQueryProvider mode)
-            => new(new DbContextOptionsBuilder<Db>().UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+        public Db Create()
+            => new(new DbContextOptionsBuilder<Db>().UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning)).Options);
     }
 }

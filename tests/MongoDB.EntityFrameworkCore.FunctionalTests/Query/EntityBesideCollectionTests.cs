@@ -20,7 +20,6 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -81,9 +80,9 @@ public class EntityBesideCollectionTests(TemporaryDatabaseFixture database) : IC
         public string Text { get; set; } = "";
     }
 
-    private class FamilyDbContext(TemporaryDatabaseFixture database, string suffix, MongoQueryProvider mode, QueryTrackingBehavior tracking, Action<ModelBuilder>? configure = null)
+    private class FamilyDbContext(TemporaryDatabaseFixture database, string suffix, QueryTrackingBehavior tracking, Action<ModelBuilder>? configure = null)
         : DbContext(new DbContextOptionsBuilder<FamilyDbContext>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, b => b.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .UseQueryTrackingBehavior(tracking)
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
@@ -123,14 +122,9 @@ public class EntityBesideCollectionTests(TemporaryDatabaseFixture database) : IC
         }
     }
 
-    public static readonly TheoryData<MongoQueryProvider, QueryTrackingBehavior> Modes = new()
+    public static readonly TheoryData<QueryTrackingBehavior> Modes = new()
     {
-        { MongoQueryProvider.NativeOnly, QueryTrackingBehavior.TrackAll },
-        { MongoQueryProvider.NativeOnly, QueryTrackingBehavior.NoTracking },
-        { MongoQueryProvider.NativeOnly, QueryTrackingBehavior.NoTrackingWithIdentityResolution },
-        { MongoQueryProvider.Native, QueryTrackingBehavior.TrackAll },
-        { MongoQueryProvider.Native, QueryTrackingBehavior.NoTracking },
-        { MongoQueryProvider.Native, QueryTrackingBehavior.NoTrackingWithIdentityResolution },
+        QueryTrackingBehavior.TrackAll, QueryTrackingBehavior.NoTracking, QueryTrackingBehavior.NoTrackingWithIdentityResolution,
     };
 
     private string Seed()
@@ -152,8 +146,8 @@ public class EntityBesideCollectionTests(TemporaryDatabaseFixture database) : IC
         return suffix;
     }
 
-    private FamilyDbContext CreateContext(MongoQueryProvider mode, QueryTrackingBehavior tracking)
-        => new(database, Seed(), mode, tracking);
+    private FamilyDbContext CreateContext(QueryTrackingBehavior tracking)
+        => new(database, Seed(), tracking);
 
     private static string Describe(Parent? p)
         => p is null ? "-" : $"{p.Name}({p.Home?.City ?? "-"}|{Describe(p.Tags)})";
@@ -171,7 +165,7 @@ public class EntityBesideCollectionTests(TemporaryDatabaseFixture database) : IC
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Entity_and_its_collection_are_the_same_in_any_order(MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    public void Entity_and_its_collection_are_the_same_in_any_order(QueryTrackingBehavior tracking)
     {
         string[] expected = [$"{Pat} [{Ann} {Bob}]", $"{Quinn} []"];
 
@@ -179,7 +173,7 @@ public class EntityBesideCollectionTests(TemporaryDatabaseFixture database) : IC
         {
             foreach (var include in new[] { false, true })
             {
-                using var db = CreateContext(mode, tracking);
+                using var db = CreateContext(tracking);
                 var rows = select(include ? db.Parents.Include(p => p.Kids) : db.Parents).ToList().Select(read).OrderBy(r => r.Parent.Id).ToList();
 
                 Assert.Equal(expected, rows.Select(r => $"{Describe(r.Parent)} {Describe(r.Kids)}"));
@@ -199,17 +193,17 @@ public class EntityBesideCollectionTests(TemporaryDatabaseFixture database) : IC
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Entity_and_its_collection_of_the_same_type_are_the_same_in_any_order(MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    public void Entity_and_its_collection_of_the_same_type_are_the_same_in_any_order(QueryTrackingBehavior tracking)
     {
         string[] expected = [$"{Ann} [{Bob}] oslo", $"{Bob} [] -", $"{Cat} [] bern"];
 
-        using (var db = CreateContext(mode, tracking))
+        using (var db = CreateContext(tracking))
         {
             Assert.Equal(expected, db.Kids.OrderBy(k => k.Id).Select(k => new { k, Mentored = k.Mentored.ToList(), k.Home }).ToList()
                 .Select(r => $"{Describe(r.k)} {Describe(r.Mentored)} {r.Home?.City ?? "-"}"));
         }
 
-        using (var db = CreateContext(mode, tracking))
+        using (var db = CreateContext(tracking))
         {
             Assert.Equal(expected, db.Kids.OrderBy(k => k.Id).Select(k => new { Mentored = k.Mentored.ToList(), k.Home, k }).ToList()
                 .Select(r => $"{Describe(r.k)} {Describe(r.Mentored)} {r.Home?.City ?? "-"}"));
@@ -218,17 +212,17 @@ public class EntityBesideCollectionTests(TemporaryDatabaseFixture database) : IC
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Entity_and_its_owned_types_are_the_same_in_any_order(MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    public void Entity_and_its_owned_types_are_the_same_in_any_order(QueryTrackingBehavior tracking)
     {
         string[] expected = [$"{Pat} rome p1,p2", $"{Quinn} - "];
 
-        using (var db = CreateContext(mode, tracking))
+        using (var db = CreateContext(tracking))
         {
             Assert.Equal(expected, db.Parents.OrderBy(p => p.Id).Select(p => new { p, p.Home, p.Tags }).ToList()
                 .Select(r => $"{Describe(r.p)} {r.Home?.City ?? "-"} {Describe(r.Tags)}"));
         }
 
-        using (var db = CreateContext(mode, tracking))
+        using (var db = CreateContext(tracking))
         {
             Assert.Equal(expected, db.Parents.OrderBy(p => p.Id).Select(p => new { p.Home, p.Tags, p }).ToList()
                 .Select(r => $"{Describe(r.p)} {r.Home?.City ?? "-"} {Describe(r.Tags)}"));
@@ -237,23 +231,23 @@ public class EntityBesideCollectionTests(TemporaryDatabaseFixture database) : IC
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Collection_is_loaded_when_the_entity_before_it_is_not(MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    public void Collection_is_loaded_when_the_entity_before_it_is_not(QueryTrackingBehavior tracking)
     {
-        using var db = CreateContext(mode, tracking);
+        using var db = CreateContext(tracking);
         var query = db.Parents.OrderBy(p => p.Id).Select(p => new { Parent = p.Id > 1 ? p : null, Kids = p.Kids.ToList() });
         Assert.Equal([$"- [{Ann} {Bob}]", $"{Quinn} []"], query.ToList().Select(r => $"{Describe(r.Parent)} {Describe(r.Kids)}"));
     }
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Collection_is_loaded_beside_a_referenced_entity(MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    public void Collection_is_loaded_beside_a_referenced_entity(QueryTrackingBehavior tracking)
     {
         // The reference is joined, which moves the entity's document. The collection was empty.
         string[] expected = [$"{Ann} {Pat} [{Bob}]", $"{Bob} {Pat} []", $"{Cat} - []"];
 
         void Check<T>(Func<IQueryable<Kid>, IQueryable<T>> select, Func<T, (Kid Kid, Parent? Parent, List<Kid> Mentored)> read)
         {
-            using var db = CreateContext(mode, tracking);
+            using var db = CreateContext(tracking);
             Assert.Equal(expected, select(db.Kids).ToList().Select(read).OrderBy(r => r.Kid.Id)
                 .Select(r => $"{Describe(r.Kid)} {Describe(r.Parent)} {Describe(r.Mentored)}"));
         }
@@ -270,9 +264,9 @@ public class EntityBesideCollectionTests(TemporaryDatabaseFixture database) : IC
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Collection_of_an_entity_of_the_row_is_loaded_alone(MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    public void Collection_of_an_entity_of_the_row_is_loaded_alone(QueryTrackingBehavior tracking)
     {
-        using var db = CreateContext(mode, tracking);
+        using var db = CreateContext(tracking);
 
         Assert.Equal([$"[{Ann} {Bob}]", $"[{Ann} {Bob}]", "[]"], db.Kids.OrderBy(k => k.Id).Select(k => k.Parent!.Kids.ToList()).ToList().Select(Describe));
         Assert.Equal([$"[{Bob}]", "[]"],
@@ -281,17 +275,17 @@ public class EntityBesideCollectionTests(TemporaryDatabaseFixture database) : IC
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Collection_of_the_outer_entity_of_a_join_is_loaded(MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    public void Collection_of_the_outer_entity_of_a_join_is_loaded(QueryTrackingBehavior tracking)
     {
         string[] expected = [$"{Pat} {Ann} [{Ann} {Bob}]", $"{Pat} {Bob} [{Ann} {Bob}]"];
 
-        using (var db = CreateContext(mode, tracking))
+        using (var db = CreateContext(tracking))
         {
             Assert.Equal(expected, db.Parents.Join(db.Kids, p => p.Id, k => k.ParentId, (p, k) => new { p, k, Kids = p.Kids.ToList() }).ToList()
                 .OrderBy(r => r.k.Id).Select(r => $"{Describe(r.p)} {Describe(r.k)} {Describe(r.Kids)}"));
         }
 
-        using (var db = CreateContext(mode, tracking))
+        using (var db = CreateContext(tracking))
         {
             Assert.Equal(expected, db.Parents.Join(db.Kids, p => p.Id, k => k.ParentId, (p, k) => new { Kids = p.Kids.ToList(), p, k }).ToList()
                 .OrderBy(r => r.k.Id).Select(r => $"{Describe(r.p)} {Describe(r.k)} {Describe(r.Kids)}"));
@@ -300,14 +294,14 @@ public class EntityBesideCollectionTests(TemporaryDatabaseFixture database) : IC
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Collection_of_a_referenced_entity_is_loaded(MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    public void Collection_of_a_referenced_entity_is_loaded(QueryTrackingBehavior tracking)
     {
         // It was empty, unless an Include loaded it too. Cat has no parent: her own ParentId is null, which $lookup matches with a missing key.
         string[] expected = [$"{Ann} [{Ann} {Bob}] p1,p2", $"{Bob} [{Ann} {Bob}] p1,p2", $"{Cat} [] "];
 
         void Check<T>(Func<IQueryable<Kid>, IQueryable<T>> select, Func<T, (Kid Kid, List<Kid> Siblings, List<Tag> Tags)> read)
         {
-            using var db = CreateContext(mode, tracking);
+            using var db = CreateContext(tracking);
             Assert.Equal(expected, select(db.Kids).ToList().Select(read).OrderBy(r => r.Kid.Id)
                 .Select(r => $"{Describe(r.Kid)} {Describe(r.Siblings)} {Describe(r.Tags)}"));
         }
@@ -328,9 +322,9 @@ public class EntityBesideCollectionTests(TemporaryDatabaseFixture database) : IC
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Collection_of_a_referenced_entity_does_not_create_the_entity(MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    public void Collection_of_a_referenced_entity_does_not_create_the_entity(QueryTrackingBehavior tracking)
     {
-        using var db = CreateContext(mode, tracking);
+        using var db = CreateContext(tracking);
 
         // The collection of the same type as the root is looked up by the mentor's key, not the root's.
         Assert.Equal([$"{Ann} - []", $"{Bob} {Ann} [{Bob}]", $"{Cat} - []"],
@@ -340,18 +334,18 @@ public class EntityBesideCollectionTests(TemporaryDatabaseFixture database) : IC
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Values_of_a_missing_referenced_entity_are_null_beside_its_collection(MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    public void Values_of_a_missing_referenced_entity_are_null_beside_its_collection(QueryTrackingBehavior tracking)
     {
         string[] expected = [$"ann pat 1 rome 4 [{Ann} {Bob}]", $"bob pat 1 rome 4 [{Ann} {Bob}]", "cat - - - - []"];
 
-        using (var db = CreateContext(mode, tracking))
+        using (var db = CreateContext(tracking))
         {
             Assert.Equal(expected, db.Kids.OrderBy(k => k.Id)
                 .Select(k => new { k.Name, Parent = k.Parent!.Name, Id = (int?)k.Parent.Id, k.Parent.Home!.City, Floor = (int?)k.Parent.Home.Floor, Siblings = k.Parent.Kids.ToList() }).ToList()
                 .Select(r => $"{r.Name} {r.Parent ?? "-"} {r.Id?.ToString() ?? "-"} {r.City ?? "-"} {r.Floor?.ToString() ?? "-"} {Describe(r.Siblings)}"));
         }
 
-        using (var db = CreateContext(mode, tracking))
+        using (var db = CreateContext(tracking))
         {
             // Two references are joined differently from one.
             Assert.Equal(expected, db.Kids.OrderBy(k => k.Id)
@@ -362,14 +356,14 @@ public class EntityBesideCollectionTests(TemporaryDatabaseFixture database) : IC
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Owned_entity_of_a_missing_referenced_entity_is_null(MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    public void Owned_entity_of_a_missing_referenced_entity_is_null(QueryTrackingBehavior tracking)
     {
         if (tracking == QueryTrackingBehavior.TrackAll)
         {
             return; // EF Core refuses to track an owned entity without its owner, and the test is about reading it.
         }
 
-        using var db = CreateContext(mode, tracking);
+        using var db = CreateContext(tracking);
 
         Assert.Equal([$"{Ann} {Pat} rome", $"{Bob} {Pat} rome", $"{Cat} - -"],
             db.Kids.OrderBy(k => k.Id).Select(k => new { k, k.Parent, k.Parent!.Home }).ToList()
@@ -378,11 +372,11 @@ public class EntityBesideCollectionTests(TemporaryDatabaseFixture database) : IC
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Values_of_a_missing_referenced_entity_that_cannot_be_null_are_not_defaults(MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    public void Values_of_a_missing_referenced_entity_that_cannot_be_null_are_not_defaults(QueryTrackingBehavior tracking)
     {
         void Throws<T>(Func<IQueryable<Kid>, IQueryable<T>> select)
         {
-            using var db = CreateContext(mode, tracking);
+            using var db = CreateContext(tracking);
             Assert.Throws<InvalidOperationException>(() => select(db.Kids).ToList());
             Assert.Equal(2, select(db.Kids.Where(k => k.ParentId != null)).ToList().Count);
         }
@@ -395,11 +389,11 @@ public class EntityBesideCollectionTests(TemporaryDatabaseFixture database) : IC
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Paging_an_include_does_not_page_the_collection_selected_beside_it(MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    public void Paging_an_include_does_not_page_the_collection_selected_beside_it(QueryTrackingBehavior tracking)
     {
         void Check<T>(Func<FamilyDbContext, IQueryable<T>> query, Func<T, (string Row, List<Kid> Selected, List<Kid>? Included)> read, string[] selected, string[] included)
         {
-            using var db = CreateContext(mode, tracking);
+            using var db = CreateContext(tracking);
             var rows = query(db).ToList().Select(read).OrderBy(r => r.Row).ToList();
 
             Assert.Equal(selected, rows.Select(r => Describe(r.Selected)));
@@ -441,7 +435,7 @@ public class EntityBesideCollectionTests(TemporaryDatabaseFixture database) : IC
     {
         void Check<T>(Func<IQueryable<Parent>, IQueryable<T>> query, Func<T, (Parent Parent, List<Kid>? Selected)> read, string included, bool onlyParentsWithKids = false)
         {
-            using var db = CreateContext(MongoQueryProvider.NativeOnly, tracking);
+            using var db = CreateContext(tracking);
             var rows = query(db.Parents).ToList().Select(read).OrderBy(r => r.Parent.Id).ToList();
 
             Assert.Equal(onlyParentsWithKids ? [Pat] : [Pat, Quinn], rows.Select(r => Describe(r.Parent)));
@@ -469,9 +463,9 @@ public class EntityBesideCollectionTests(TemporaryDatabaseFixture database) : IC
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Filter_of_an_include_is_not_applied_to_the_collection_selected_beside_it(MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    public void Filter_of_an_include_is_not_applied_to_the_collection_selected_beside_it(QueryTrackingBehavior tracking)
     {
-        using var db = CreateContext(mode, tracking);
+        using var db = CreateContext(tracking);
 
         Assert.Contains("both with and without a filter", Assert.Throws<InvalidOperationException>(
             () => db.Parents.Include(p => p.Kids.Where(k => k.Id == 1)).Select(p => new { p, Kids = p.Kids.ToList() }).ToList()).Message);
@@ -481,12 +475,12 @@ public class EntityBesideCollectionTests(TemporaryDatabaseFixture database) : IC
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Values_are_read_from_the_entity_they_belong_to(MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    public void Values_are_read_from_the_entity_they_belong_to(QueryTrackingBehavior tracking)
     {
         // A kid and its mentor are of the same type, and so are its parent and its guardian.
         void Check<T>(string[] expected, Func<IQueryable<Kid>, IQueryable<T>> select, Func<T, (Kid Kid, List<Kid> Mentored, string Values)> read)
         {
-            using var db = CreateContext(mode, tracking);
+            using var db = CreateContext(tracking);
             Assert.Equal(expected, select(db.Kids).ToList().Select(read).OrderBy(r => r.Kid.Id).Select(r => $"{Describe(r.Kid)} {Describe(r.Mentored)} {r.Values}"));
         }
 
@@ -507,11 +501,11 @@ public class EntityBesideCollectionTests(TemporaryDatabaseFixture database) : IC
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Values_of_a_referenced_entity_of_a_derived_type_are_read(MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    public void Values_of_a_referenced_entity_of_a_derived_type_are_read(QueryTrackingBehavior tracking)
     {
         void Check<T>(Func<IQueryable<Kid>, IQueryable<T>> select, Func<T, (Kid Kid, string? Name, int? Tricks, string? City)> read)
         {
-            using var db = CreateContext(mode, tracking);
+            using var db = CreateContext(tracking);
             Assert.Equal(["ann rex 3 graz", "bob - - -", "cat - - -"],
                 select(db.Kids).ToList().Select(read).OrderBy(r => r.Kid.Id).Select(r => $"{r.Kid.Name} {r.Name ?? "-"} {r.Tricks?.ToString() ?? "-"} {r.City ?? "-"}"));
         }
@@ -525,9 +519,9 @@ public class EntityBesideCollectionTests(TemporaryDatabaseFixture database) : IC
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Collections_of_different_owners_are_not_mixed_up(MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    public void Collections_of_different_owners_are_not_mixed_up(QueryTrackingBehavior tracking)
     {
-        using (var db = CreateContext(mode, tracking))
+        using (var db = CreateContext(tracking))
         {
             // The owner is two references away.
             Assert.Equal([$"{Ann} []", $"{Bob} [{Ann} {Bob}]", $"{Cat} []"],
@@ -535,14 +529,14 @@ public class EntityBesideCollectionTests(TemporaryDatabaseFixture database) : IC
                     .Select(r => $"{Describe(r.k)} {Describe(r.Kids)}"));
         }
 
-        using (var db = CreateContext(mode, tracking))
+        using (var db = CreateContext(tracking))
         {
             Assert.Equal([$"{Ann} [{Bob}] []", $"{Bob} [] [{Bob}]", $"{Cat} [] []"],
                 db.Kids.Select(k => new { k, Mentored = k.Mentored.ToList(), Peers = k.Mentor!.Mentored.ToList() }).ToList().OrderBy(r => r.k.Id)
                     .Select(r => $"{Describe(r.k)} {Describe(r.Mentored)} {Describe(r.Peers)}"));
         }
 
-        using (var db = CreateContext(mode, tracking))
+        using (var db = CreateContext(tracking))
         {
             Assert.Equal([$"{Ann} [{Bob}] {Bob} []"],
                 db.Kids.Join(db.Kids, a => a.Id, b => b.MentorId, (a, b) => new { a, A = a.Mentored.ToList(), b, B = b.Mentored.ToList() }).ToList()
@@ -552,16 +546,16 @@ public class EntityBesideCollectionTests(TemporaryDatabaseFixture database) : IC
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Collection_of_the_inner_entity_of_a_join_is_loaded(MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    public void Collection_of_the_inner_entity_of_a_join_is_loaded(QueryTrackingBehavior tracking)
     {
-        using (var db = CreateContext(mode, tracking))
+        using (var db = CreateContext(tracking))
         {
             Assert.Equal([$"{Pat} {Ann} [{Bob}]", $"{Pat} {Bob} []"],
                 db.Parents.Join(db.Kids, p => p.Id, k => k.ParentId, (p, k) => new { p, k, Mentored = k.Mentored.ToList() }).ToList()
                     .OrderBy(r => r.k.Id).Select(r => $"{Describe(r.p)} {Describe(r.k)} {Describe(r.Mentored)}"));
         }
 
-        using (var db = CreateContext(mode, tracking))
+        using (var db = CreateContext(tracking))
         {
             // Quinn has no kids, so there is no inner entity, but ann and cat have no mentor.
             Assert.Equal([$"{Pat} {Ann} [{Bob}]", $"{Pat} {Bob} []", $"{Quinn} - []"],
@@ -575,9 +569,9 @@ public class EntityBesideCollectionTests(TemporaryDatabaseFixture database) : IC
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Collection_is_loaded_when_only_a_filter_or_ordering_reads_a_reference(MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    public void Collection_is_loaded_when_only_a_filter_or_ordering_reads_a_reference(QueryTrackingBehavior tracking)
     {
-        using var db = CreateContext(mode, tracking);
+        using var db = CreateContext(tracking);
 
         Assert.Equal([$"ann [{Bob}]", "bob []"],
             db.Kids.Where(k => k.Parent!.Name == "pat").Select(k => new { k.Name, Mentored = k.Mentored.ToList() }).ToList()
@@ -589,9 +583,9 @@ public class EntityBesideCollectionTests(TemporaryDatabaseFixture database) : IC
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Query_filter_of_the_collection_is_not_ignored_beside_a_reference(MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    public void Query_filter_of_the_collection_is_not_ignored_beside_a_reference(QueryTrackingBehavior tracking)
     {
-        using var db = new FamilyDbContext(database, Seed(), mode, tracking, mb => mb.Entity<Kid>().HasQueryFilter(k => k.Name != "bob"));
+        using var db = new FamilyDbContext(database, Seed(), tracking, mb => mb.Entity<Kid>().HasQueryFilter(k => k.Name != "bob"));
 
         Assert.Contains("could not be translated", Assert.Throws<InvalidOperationException>(
             () => db.Kids.Select(k => new { k, k.Parent, Mentored = k.Mentored.ToList() }).ToList()).Message);
@@ -599,11 +593,11 @@ public class EntityBesideCollectionTests(TemporaryDatabaseFixture database) : IC
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Collection_whose_elements_own_nothing_is_loaded(MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    public void Collection_whose_elements_own_nothing_is_loaded(QueryTrackingBehavior tracking)
     {
         static string Names(IEnumerable<Kid> kids) => string.Join(",", kids.OrderBy(k => k.Id).Select(k => k.Name));
 
-        using var db = new FamilyDbContext(database, Seed(), mode, tracking, mb => mb.Entity<Kid>().Ignore(k => k.Home).Ignore(k => k.Tags));
+        using var db = new FamilyDbContext(database, Seed(), tracking, mb => mb.Entity<Kid>().Ignore(k => k.Home).Ignore(k => k.Tags));
 
         Assert.Equal(["pat ann,bob", "quinn "],
             db.Parents.Select(p => new { p, Kids = p.Kids.ToList() }).ToList()
@@ -619,10 +613,8 @@ public class EntityBesideCollectionTests(TemporaryDatabaseFixture database) : IC
                 .OrderBy(r => r.k.Id).Select(r => $"{r.p.Name} {r.k.Name} {Names(r.Kids)}"));
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Saving_the_entities_keeps_their_stored_data(MongoQueryProvider mode)
+    [Fact]
+    public void Saving_the_entities_keeps_their_stored_data()
     {
         Func<FamilyDbContext, IQueryable<object>>[] queries =
         [
@@ -641,7 +633,7 @@ public class EntityBesideCollectionTests(TemporaryDatabaseFixture database) : IC
         {
             var suffix = Seed();
             var expected = Stored(suffix);
-            using (var db = new FamilyDbContext(database, suffix, mode, QueryTrackingBehavior.TrackAll))
+            using (var db = new FamilyDbContext(database, suffix, QueryTrackingBehavior.TrackAll))
             {
                 Assert.NotEmpty(query(db).ToList());
                 var loaded = db.ChangeTracker.Entries().Where(e => !e.Metadata.IsOwned()).ToList();

@@ -21,7 +21,6 @@ using MongoDB.Bson;
 using MongoDB.Driver.Linq;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -96,7 +95,7 @@ public class ByteArrayLengthTests(TemporaryDatabaseFixture database) : IClassFix
     [Fact]
     public void The_length_of_null_is_null()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateContext();
         int? none = null;
         // Document 2 has null, and 4 doesn't have the field. LINQ to objects throws.
         Assert.Equal([1], db.Items.Where(x => x.Optional!.Length < 3).Select(x => x.Id).ToList());
@@ -127,12 +126,10 @@ public class ByteArrayLengthTests(TemporaryDatabaseFixture database) : IClassFix
         });
 
     // The stored value begins with a header.
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void The_length_of_a_binary_vector_is_only_read_on_the_client(MongoQueryProvider mode)
+    [Fact]
+    public void The_length_of_a_binary_vector_is_only_read_on_the_client()
     {
-        using var db = CreateContext(mode);
+        using var db = CreateContext();
         Assert.Equal([2, 1, 3, 0], db.Items.OrderBy(x => x.Id).Select(x => x.Vector.Length).ToList());
         Assert.Equal([2, 1, 3, 0], db.Items.OrderBy(x => x.Id).Select(x => new { x.Id, V = x.Vector.Count() }).ToList().Select(r => r.V).ToList());
         Refused(() => db.Items.Where(x => x.Vector.Length == 2).ToList());
@@ -141,33 +138,12 @@ public class ByteArrayLengthTests(TemporaryDatabaseFixture database) : IClassFix
         Refused(() => db.Items.GroupBy(x => x.Vector.Length).Select(g => new { g.Key }).ToList());
     }
 
-    // The driver's $size matches no binary value, and its negation matches every one. Only the driver translates Truncate.
-    [Fact]
-    public void The_length_is_refused_in_a_query_that_only_the_driver_translates()
-    {
-        using var db = CreateContext(MongoQueryProvider.Native);
-        var hour = new DateTime(2024, 1, 1, 5, 0, 0, DateTimeKind.Utc);
-        var rows = db.Items.Where(x => x.When.Truncate(DateTimeUnit.Hour) == hour);
-        Assert.Equal(4, rows.Count());
-        Check(() => rows.Where(x => x.Bytes.Length == 2).ToList());
-        Check(() => rows.Where(x => x.Bytes.Length != 2).ToList());
-        Check(() => rows.Where(x => x.Bytes.Length > 0).ToList());
-        Check(() => rows.Where(x => !x.Bytes.Any()).ToList());
-        Check(() => rows.Where(x => x.Bytes.Count() == 2).ToList());
-        Check(() => db.Items.Where(x => x.Bytes.Length == 2).OrderBy(x => x.When.Truncate(DateTimeUnit.Hour)).ToList());
-        Assert.Equal([0, 1, 2, 3], rows.Select(x => new { x, V = x.Bytes.Length }).ToList().Select(r => r.V).Order());
-
-        static void Check(Action query)
-            => Assert.Contains("The length of a byte[] can't be used in this query", Refused(query));
-    }
-
 #if !EF8
     [Fact]
     public void Bulk_operations()
     {
         const int First = 100;
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, "bulkByteItems");
-        using var driver = CreateContext(MongoQueryProvider.DriverLinq, "bulkByteItems");
+        using var db = CreateContext("bulkByteItems");
         foreach (var item in Data())
         {
             item.Id += First;
@@ -177,9 +153,6 @@ public class ByteArrayLengthTests(TemporaryDatabaseFixture database) : IClassFix
         db.SaveChanges();
         db.ChangeTracker.Clear();
 
-        // With `$size`, or as an array with a first element, the filter would match every document.
-        Refused(() => driver.Items.Where(x => !x.Bytes.Any()).ExecuteDelete());
-        Refused(() => driver.Items.Where(x => x.Bytes.Length != 2).ExecuteDelete());
         Refused(() => db.Items.ExecuteUpdate(s => s.SetProperty(x => x.Size, x => x.Vector.Length)));
         Refused(() => db.Items.ExecuteUpdate(s => s.SetProperty(x => x.Size, x => x.Text.Length)));
         Assert.Equal(8, db.Items.Count());
@@ -193,12 +166,10 @@ public class ByteArrayLengthTests(TemporaryDatabaseFixture database) : IClassFix
 #endif
 
     // The driver would answer a filter with no rows, or with all of them.
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void The_length_of_a_value_that_is_stored_as_text_is_refused(MongoQueryProvider mode)
+    [Fact]
+    public void The_length_of_a_value_that_is_stored_as_text_is_refused()
     {
-        using var db = CreateContext(mode);
+        using var db = CreateContext();
         Assert.Contains("over the property 'Item.Text'", Refused(() => db.Items.Where(x => x.Text.Length == 2).ToList()));
         Assert.Contains("over the property 'Item.Text'", Refused(() => db.Items.Where(x => x.Text.Length > 0).ToList()));
         Assert.Contains("over the property 'Item.Text'", Refused(() => db.Items.Where(x => x.Text.Count() == 2).ToList()));
@@ -217,28 +188,25 @@ public class ByteArrayLengthTests(TemporaryDatabaseFixture database) : IClassFix
     private void Run(Action<Action<string, Func<IQueryable<Item>, IQueryable<object>>>> checks)
     {
         var failures = new List<string>();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
+        using var db = CreateContext();
+        checks((name, query) =>
         {
-            using var db = CreateContext(mode);
-            checks((name, query) =>
+            var expected = Text(query(Data().AsQueryable()));
+            string actual;
+            try
             {
-                var expected = Text(query(Data().AsQueryable()));
-                string actual;
-                try
-                {
-                    actual = Text(query(db.Items));
-                }
-                catch (Exception e)
-                {
-                    actual = $"{e.GetType().Name}: {e.Message}";
-                }
+                actual = Text(query(db.Items));
+            }
+            catch (Exception e)
+            {
+                actual = $"{e.GetType().Name}: {e.Message}";
+            }
 
-                if (actual != expected)
-                {
-                    failures.Add($"{mode} {name}\n  expected {expected}\n  actual   {actual}");
-                }
-            });
-        }
+            if (actual != expected)
+            {
+                failures.Add($"{name}\n  expected {expected}\n  actual   {actual}");
+            }
+        });
 
         Assert.True(failures.Count == 0, string.Join("\n", failures));
 
@@ -246,14 +214,13 @@ public class ByteArrayLengthTests(TemporaryDatabaseFixture database) : IClassFix
             => string.Join(" ", rows.ToList().Select(r => JsonSerializer.Serialize(r)).Order(StringComparer.Ordinal));
     }
 
-    private Db CreateContext(MongoQueryProvider mode, string collection = "byteItems")
+    private Db CreateContext(string collection = "byteItems")
     {
         var options = new DbContextOptionsBuilder<Db>()
             .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             // The model depends on the name of the collection.
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-        new MongoDbContextOptionsBuilder(options).UseQueryProvider(mode);
 
         var db = new Db(options.Options, collection);
         lock (SeedLock)

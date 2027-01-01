@@ -22,7 +22,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -140,7 +139,7 @@ public class NativeStringNullPropagationTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Coalesced_Substring_member_projection_reads_the_server_value()
     {
-        using var db = CreateContext(Seed(nameof(Coalesced_Substring_member_projection_reads_the_server_value)), MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(Seed(nameof(Coalesced_Substring_member_projection_reads_the_server_value)));
         Assert.Equal(
             ["missing:none", "null:none", "value:A"],
             db.Entities.AsNoTracking().OrderBy(x => x.Label).Select(x => new { x.Label, V = x.S!.Substring(0, 1) ?? "none" })
@@ -192,7 +191,7 @@ public class NativeStringNullPropagationTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Declined_Length_beside_a_case_mapping_is_computed_client_side()
     {
-        using var db = CreateContext(Seed(nameof(Declined_Length_beside_a_case_mapping_is_computed_client_side)), MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(Seed(nameof(Declined_Length_beside_a_case_mapping_is_computed_client_side)));
         Assert.Equal(
             ["ABC:3"],
             db.Entities.Where(x => x.Label == "value").Select(x => new { U = x.S!.ToUpper(), L = x.S!.Length }).AsEnumerable()
@@ -204,7 +203,7 @@ public class NativeStringNullPropagationTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Declined_computed_Length_beside_a_case_mapping_is_computed_client_side()
     {
-        using var db = CreateContext(Seed(nameof(Declined_computed_Length_beside_a_case_mapping_is_computed_client_side)), MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(Seed(nameof(Declined_computed_Length_beside_a_case_mapping_is_computed_client_side)));
         Assert.Equal(
             ["ABC:3:4"],
             db.Entities.Where(x => x.Label == "value").Select(x => new { U = x.S!.ToUpper(), T = x.S!.Trim().Length, P = x.S!.Length + 1 })
@@ -247,14 +246,14 @@ public class NativeStringNullPropagationTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Terminal_Sum_of_Length_stays_native()
     {
-        using var db = CreateContext(Seed(nameof(Terminal_Sum_of_Length_stays_native)), MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(Seed(nameof(Terminal_Sum_of_Length_stays_native)));
         Assert.Equal(3, db.Entities.Sum(x => x.S!.Length));
     }
 
     [Fact]
     public void Terminal_Max_of_nullable_Length_stays_native()
     {
-        using var db = CreateContext(Seed(nameof(Terminal_Max_of_nullable_Length_stays_native)), MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(Seed(nameof(Terminal_Max_of_nullable_Length_stays_native)));
         Assert.Equal(3, db.Entities.Max(x => (int?)x.S!.Length));
     }
 
@@ -271,14 +270,14 @@ public class NativeStringNullPropagationTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Not_null_guarded_Length_member_projection_stays_native()
     {
-        using var db = CreateContext(Seed(nameof(Not_null_guarded_Length_member_projection_stays_native)), MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(Seed(nameof(Not_null_guarded_Length_member_projection_stays_native)));
         Assert.Equal([-1, -1, 3], db.Entities.OrderBy(x => x.Label).Select(x => new { L = x.S != null ? x.S.Length : -1 }).AsEnumerable().Select(x => x.L).ToList());
     }
 
     [Fact]
     public void IsNullOrEmpty_guarded_Length_with_label_projection_stays_native()
     {
-        using var db = CreateContext(Seed(nameof(IsNullOrEmpty_guarded_Length_with_label_projection_stays_native)), MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(Seed(nameof(IsNullOrEmpty_guarded_Length_with_label_projection_stays_native)));
         Assert.Equal(
             ["missing:0", "null:0", "value:3"],
             db.Entities.OrderBy(x => x.Label).Select(x => new { x.Label, L = string.IsNullOrEmpty(x.S) ? 0 : x.S.Length })
@@ -288,14 +287,14 @@ public class NativeStringNullPropagationTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Null_guarded_Length_terminal_Max_stays_native()
     {
-        using var db = CreateContext(Seed(nameof(Null_guarded_Length_terminal_Max_stays_native)), MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(Seed(nameof(Null_guarded_Length_terminal_Max_stays_native)));
         Assert.Equal(3, db.Entities.Max(x => x.S == null ? 0 : x.S.Length));
     }
 
     [Fact]
     public void Null_guarded_Length_max_accumulator_stays_native()
     {
-        using var db = CreateContext(Seed(nameof(Null_guarded_Length_max_accumulator_stays_native)), MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(Seed(nameof(Null_guarded_Length_max_accumulator_stays_native)));
         Assert.Equal([3], db.Entities.GroupBy(x => x.Label != "").Select(g => g.Max(x => x.S == null ? 0 : x.S.Length)).ToList());
     }
 
@@ -304,7 +303,7 @@ public class NativeStringNullPropagationTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Null_guarded_Length_beside_a_case_mapping_stays_correct()
     {
-        using var db = CreateContext(Seed(nameof(Null_guarded_Length_beside_a_case_mapping_stays_correct)), MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(Seed(nameof(Null_guarded_Length_beside_a_case_mapping_stays_correct)));
         Assert.Equal(
             ["missing::-1", "null::-1", "value:ABC:3"],
             db.Entities.OrderBy(x => x.Label).Select(x => new { x.Label, U = x.S!.ToUpper(), L = x.S == null ? -1 : x.S.Length })
@@ -318,7 +317,7 @@ public class NativeStringNullPropagationTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Coalesced_Length_beside_a_case_mapping_is_computed_client_side()
     {
-        using var db = CreateContext(Seed(nameof(Coalesced_Length_beside_a_case_mapping_is_computed_client_side)), MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(Seed(nameof(Coalesced_Length_beside_a_case_mapping_is_computed_client_side)));
         Assert.Equal(
             ["missing::0", "null::0", "value:ABC:3"],
             db.Entities.OrderBy(x => x.Label).Select(x => new { x.Label, U = x.S!.ToUpper(), L = (x.S ?? "").Length })
@@ -330,7 +329,7 @@ public class NativeStringNullPropagationTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Nullable_cast_Length_beside_a_case_mapping_is_null_when_a_read_is_null()
     {
-        using var db = CreateContext(SeedWithIndependentNulls(nameof(Nullable_cast_Length_beside_a_case_mapping_is_null_when_a_read_is_null)), MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(SeedWithIndependentNulls(nameof(Nullable_cast_Length_beside_a_case_mapping_is_null_when_a_read_is_null)));
         // Rows: missing, null, sNull (S null, T "b"), tNull (S "Abc", T null), value (S "Abc", T "b").
         Assert.Equal(
             ["missing:<null>", "null:<null>", "sNull:<null>", "tNull:<null>", "value:4"],
@@ -367,7 +366,7 @@ public class NativeStringNullPropagationTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Computed_Length_leaf_read_from_whole_documents_reads_every_operand()
     {
-        using var db = CreateContext(Seed(nameof(Computed_Length_leaf_read_from_whole_documents_reads_every_operand)), MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(Seed(nameof(Computed_Length_leaf_read_from_whole_documents_reads_every_operand)));
         var value = db.Entities.Where(x => x.Label == "value");
         Assert.Equal(
             ["ABC:3:3:6"],
@@ -400,7 +399,7 @@ public class NativeStringNullPropagationTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Nullable_Length_beside_a_case_mapping_is_null_for_null_and_missing()
     {
-        using var db = CreateContext(Seed(nameof(Nullable_Length_beside_a_case_mapping_is_null_for_null_and_missing)), MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(Seed(nameof(Nullable_Length_beside_a_case_mapping_is_null_for_null_and_missing)));
         Assert.Equal(
             ["missing::<null>", "null::<null>", "value:ABC:3"],
             db.Entities.OrderBy(x => x.Label).Select(x => new { x.Label, U = x.S!.ToUpper(), L = (int?)x.S!.Length })
@@ -410,7 +409,7 @@ public class NativeStringNullPropagationTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Nullable_Length_group_key_stays_native()
     {
-        using var db = CreateContext(Seed(nameof(Nullable_Length_group_key_stays_native)), MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(Seed(nameof(Nullable_Length_group_key_stays_native)));
         Assert.Equal(
             ["3:1", "<null>:2"],
             db.Entities.GroupBy(x => (int?)x.S!.Length).Select(g => new { g.Key, C = g.Count() }).AsEnumerable()
@@ -420,7 +419,7 @@ public class NativeStringNullPropagationTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Length_sum_accumulator_stays_native()
     {
-        using var db = CreateContext(Seed(nameof(Length_sum_accumulator_stays_native)), MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(Seed(nameof(Length_sum_accumulator_stays_native)));
         Assert.Equal(
             ["missing:0", "null:0", "value:3"],
             db.Entities.GroupBy(x => x.Label).Select(g => new { g.Key, T = g.Sum(x => x.S!.Length) }).AsEnumerable()
@@ -432,7 +431,7 @@ public class NativeStringNullPropagationTests(TemporaryDatabaseFixture database)
     private void AssertThrowsOnNullOrMissing<T>(
         Func<IQueryable<Row>, List<T>> query, T[] valueRow, [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
-        using var db = CreateContext(Seed(name), MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(Seed(name));
         foreach (var label in new[] { "null", "missing" })
         {
             var exception = Assert.Throws<InvalidOperationException>(() => query(db.Entities.Where(x => x.Label == label)));
@@ -447,12 +446,12 @@ public class NativeStringNullPropagationTests(TemporaryDatabaseFixture database)
     private void AssertGuardedLengthThrowsOnUnguardedNull(
         Func<IQueryable<Row>, List<int>> query, int[] plainSeed, [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
-        using (var db = CreateContext(Seed(name), MongoQueryProvider.NativeOnly))
+        using (var db = CreateContext(Seed(name)))
         {
             Assert.Equal(plainSeed, query(db.Entities.OrderBy(x => x.Label)));
         }
 
-        using (var db = CreateContext(SeedWithIndependentNulls(name + "I"), MongoQueryProvider.NativeOnly))
+        using (var db = CreateContext(SeedWithIndependentNulls(name + "I")))
         {
             var exception = Assert.Throws<InvalidOperationException>(() => query(db.Entities.OrderBy(x => x.Label)));
             NullableValueMessage.AssertIs(exception.Message);
@@ -462,14 +461,14 @@ public class NativeStringNullPropagationTests(TemporaryDatabaseFixture database)
     // A group key flagged as null-propagated is read back strictly: the null group throws EF's error instead of reading 0.
     private void AssertThrowsOnNull<T>(Func<SingleEntityDbContext<Row>, T> query, [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
-        using var db = CreateContext(Seed(name), MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(Seed(name));
         var exception = Assert.Throws<InvalidOperationException>(() => query(db));
         NullableValueMessage.AssertIs(exception.Message);
     }
 
     private void AssertDeclines<T>(Func<SingleEntityDbContext<Row>, T> query, [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
-        using var db = CreateContext(Seed(name), MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(Seed(name));
         Assert.Throws<MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(() => query(db));
     }
 
@@ -527,13 +526,13 @@ public class NativeStringNullPropagationTests(TemporaryDatabaseFixture database)
     [Fact]
     public void FirstOrDefault_projection_still_reads_NUL_for_null_and_missing()
     {
-        using var db = CreateContext(SeedWithEmpty(nameof(FirstOrDefault_projection_still_reads_NUL_for_null_and_missing)), MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(SeedWithEmpty(nameof(FirstOrDefault_projection_still_reads_NUL_for_null_and_missing)));
         Assert.Equal(['\0', '\0', '\0', 'A'], db.Entities.AsNoTracking().OrderBy(x => x.Label).Select(x => x.S!.FirstOrDefault()).ToList());
     }
 
     private void AssertCharFilter(Expression<Func<Row, bool>> predicate, string[] expected, [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
-        using var db = CreateContext(SeedWithEmpty(name), MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(SeedWithEmpty(name));
         Assert.Equal(expected, db.Entities.AsNoTracking().Where(predicate).OrderBy(x => x.Label).Select(x => x.Label).ToList());
     }
 
@@ -560,13 +559,13 @@ public class NativeStringNullPropagationTests(TemporaryDatabaseFixture database)
 
     private void AssertProjection<T>(Expression<Func<Row, T>> selector, T[] expected, [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
-        using var db = CreateContext(Seed(name), MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(Seed(name));
         Assert.Equal(expected, db.Entities.AsNoTracking().OrderBy(x => x.Label).Select(selector).ToList());
     }
 
     private void AssertFilter(Expression<Func<Row, bool>> predicate, string[] expected, [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
-        using var db = CreateContext(Seed(name), MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(Seed(name));
         Assert.Equal(expected, db.Entities.AsNoTracking().Where(predicate).OrderBy(x => x.Label).Select(x => x.Label).ToList());
     }
 
@@ -582,12 +581,11 @@ public class NativeStringNullPropagationTests(TemporaryDatabaseFixture database)
         return database.OpenCollection<Row>(collectionName);
     }
 
-    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 }

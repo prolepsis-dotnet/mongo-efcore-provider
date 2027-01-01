@@ -76,8 +76,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         var query = (MongoQueryExpression)outer.QueryExpression;
         var innerQuery = (MongoQueryExpression)inner.QueryExpression;
         var select = query.Select;
-        if (((MongoQueryCompilationContext)QueryCompilationContext).QueryProvider == Infrastructure.MongoQueryProvider.DriverLinq
-            || select is not { IsUnwindTerminalOnly: true, HasUnsupportedOperator: false, Cardinality: null, Projection.Count: 0, WholeElementSource: null }
+        if (select is not { IsUnwindTerminalOnly: true, HasUnsupportedOperator: false, Cardinality: null, Projection.Count: 0, WholeElementSource: null }
             || query.Joins.Count > 0
             || inner.ShaperExpression is not StructuralTypeShaperExpression { StructuralType: IEntityType innerType }
             || innerQuery.Select is { IsBareCollectionScan: false, IsOrderOnlyCollectionScan: false, IsFilterOnlyCollectionScan: false }
@@ -110,6 +109,19 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         if (innerQuery.Select.IsFilterOnlyCollectionScan && !TryCarryInnerFilterOnLookup(innerQuery.Select, collectionType, lookup))
         {
             return null;
+        }
+
+        // A reference to a derived type (`v.Dog`): its inner side is the bare set of dogs, which the preprocessor narrows only where the query names it.
+        if (collectionType.BaseType is not null && collectionType.FindDiscriminatorProperty() is not null)
+        {
+            if (lookup.CompositeKey is not null
+                || !MongoDiscriminatorPredicate.TryBuild(collectionType, includeDerived: true, negated: false, out var isOfType))
+            {
+                return null;
+            }
+
+            lookup.InnerPredicate = isOfType;
+            lookup.PipelineKind = LookupPipelineKind.FilteredJoinInner;
         }
 
         query.AddLookup(lookup);

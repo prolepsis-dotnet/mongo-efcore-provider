@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -49,11 +48,9 @@ public class NativeCompositeKeyJoinTests(TemporaryDatabaseFixture database)
     }
 
     [Theory]
-    [InlineData(MongoQueryProvider.Native, false)]
-    [InlineData(MongoQueryProvider.NativeOnly, false)]
-    [InlineData(MongoQueryProvider.Native, true)]
-    [InlineData(MongoQueryProvider.NativeOnly, true)]
-    public void Navigation_less_join_onto_a_composite_key_component_matches_oracle(MongoQueryProvider mode, bool leftOuter)
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Navigation_less_join_onto_a_composite_key_component_matches_oracle(bool leftOuter)
     {
         var products = new[] { new Product { Id = 7, Name = "Widget" }, new Product { Id = 8, Name = "Gadget" } };
         var lineItems = new[]
@@ -63,17 +60,17 @@ public class NativeCompositeKeyJoinTests(TemporaryDatabaseFixture database)
         };
 
         var suffix = Guid.NewGuid().ToString("N")[..8];
-        var productsName = TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(Product)) + suffix + mode + leftOuter;
-        var lineItemsName = TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(LineItem)) + suffix + mode + leftOuter;
+        var productsName = TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(Product)) + suffix + leftOuter;
+        var lineItemsName = TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(LineItem)) + suffix + leftOuter;
 
-        using (var seed = new CompositeKeyJoinDbContext(database, productsName, lineItemsName, MongoQueryProvider.NativeOnly))
+        using (var seed = new CompositeKeyJoinDbContext(database, productsName, lineItemsName))
         {
             seed.Set<Product>().AddRange(products);
             seed.Set<LineItem>().AddRange(lineItems);
             seed.SaveChanges();
         }
 
-        using var db = new CompositeKeyJoinDbContext(database, productsName, lineItemsName, mode);
+        using var db = new CompositeKeyJoinDbContext(database, productsName, lineItemsName);
 
         System.Collections.Generic.List<(string Name, int? Quantity)> actual, expected;
         if (leftOuter)
@@ -104,10 +101,8 @@ public class NativeCompositeKeyJoinTests(TemporaryDatabaseFixture database)
     // The CHAINED form: a chain of two or more joins registers every hop's $lookup at translation time, and both the
     // first hop's foreignField and the second hop's through-hop-prefixed localField are composite-PK components that
     // live under `_id`.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Chained_navigation_less_join_onto_a_composite_key_component_matches_oracle(MongoQueryProvider mode)
+    [Fact]
+    public void Chained_navigation_less_join_onto_a_composite_key_component_matches_oracle()
     {
         var products = new[] { new Product { Id = 7, Name = "Widget" }, new Product { Id = 8, Name = "Gadget" } };
         var lineItems = new[]
@@ -117,17 +112,17 @@ public class NativeCompositeKeyJoinTests(TemporaryDatabaseFixture database)
         };
 
         var suffix = Guid.NewGuid().ToString("N")[..8];
-        var productsName = TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(Product)) + suffix + "chain" + mode;
-        var lineItemsName = TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(LineItem)) + suffix + "chain" + mode;
+        var productsName = TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(Product)) + suffix + "chain";
+        var lineItemsName = TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(LineItem)) + suffix + "chain";
 
-        using (var seed = new CompositeKeyJoinDbContext(database, productsName, lineItemsName, MongoQueryProvider.NativeOnly))
+        using (var seed = new CompositeKeyJoinDbContext(database, productsName, lineItemsName))
         {
             seed.Set<Product>().AddRange(products);
             seed.Set<LineItem>().AddRange(lineItems);
             seed.SaveChanges();
         }
 
-        using var db = new CompositeKeyJoinDbContext(database, productsName, lineItemsName, mode);
+        using var db = new CompositeKeyJoinDbContext(database, productsName, lineItemsName);
 
         var actual = db.Set<Product>()
             .Join(db.Set<LineItem>(), p => p.Id, li => li.ProductId, (p, li) => new { p, li })
@@ -148,10 +143,9 @@ public class NativeCompositeKeyJoinTests(TemporaryDatabaseFixture database)
         private readonly string _lineItemsCollection;
 
         public CompositeKeyJoinDbContext(
-            TemporaryDatabaseFixture database, string productsCollection, string lineItemsCollection, MongoQueryProvider mode)
+            TemporaryDatabaseFixture database, string productsCollection, string lineItemsCollection)
             : base(new DbContextOptionsBuilder<CompositeKeyJoinDbContext>()
-                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName,
-                    b => b.UseQueryProvider(mode))
+                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .Options)

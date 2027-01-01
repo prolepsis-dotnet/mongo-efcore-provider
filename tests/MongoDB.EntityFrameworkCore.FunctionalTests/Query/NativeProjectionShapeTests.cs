@@ -22,7 +22,6 @@ using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Serializers;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -48,9 +47,9 @@ public class NativeProjectionShapeTests(TemporaryDatabaseFixture database) : ICl
     {
         var collection = Seed();
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(collection, mode);
+                using var db = Create(collection);
                 return db.Entities.AsNoTracking().OrderBy(r => r.Id)
                     .Select(r => new { r.Name, Inner = new { Sum = r.A + r.B, Label = r.Name } })
                     .AsEnumerable()
@@ -64,9 +63,9 @@ public class NativeProjectionShapeTests(TemporaryDatabaseFixture database) : ICl
     public void Two_members_sharing_a_last_name_at_different_levels_read_their_own_values()
     {
         var collection = Seed();
-        List<string> Run(MongoQueryProvider mode)
+        List<string> Run()
         {
-            using var db = Create(collection, mode);
+            using var db = Create(collection);
             return db.Entities.AsNoTracking().OrderBy(r => r.Id)
                 .Select(r => new { r.A, Inner = new { A = r.B + 1 } })
                 .AsEnumerable()
@@ -75,8 +74,7 @@ public class NativeProjectionShapeTests(TemporaryDatabaseFixture database) : ICl
         }
 
         // Both leaves would be aliased "A"; the read side would rename one, so there is no server projection.
-        Assert.Equal(["1:3", "3:5"], Run(MongoQueryProvider.NativeOnly));
-        Assert.Equal(["1:3", "3:5"], Run(MongoQueryProvider.Native));
+        Assert.Equal(["1:3", "3:5"], Run());
     }
 
     [Fact]
@@ -84,9 +82,9 @@ public class NativeProjectionShapeTests(TemporaryDatabaseFixture database) : ICl
     {
         var collection = Seed();
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(collection, mode);
+                using var db = Create(collection);
                 return db.Entities.AsNoTracking().OrderBy(r => r.Id)
                     .Select(r => Tuple.Create(r.Name, r.A, r.B))
                     .AsEnumerable()
@@ -101,9 +99,9 @@ public class NativeProjectionShapeTests(TemporaryDatabaseFixture database) : ICl
     {
         var collection = Seed();
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(collection, mode);
+                using var db = Create(collection);
                 return db.Entities.AsNoTracking()
                     .Where(r => Mql.Field(r, "A", Int32Serializer.Instance) > 1)
                     .Select(r => new { r.Name, Doubled = Mql.Field(r, "B", Int32Serializer.Instance) * 2 })
@@ -118,7 +116,7 @@ public class NativeProjectionShapeTests(TemporaryDatabaseFixture database) : ICl
     public void Mql_Field_naming_no_mapped_element_declines()
     {
         var collection = Seed();
-        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        using var db = Create(collection);
 
         Assert.Throws<NativeTranslationNotSupportedException>(
             () => db.Entities.Select(r => new { r.Name, V = Mql.Field(r, "NoSuchElement", Int32Serializer.Instance) }).ToList());
@@ -134,7 +132,6 @@ public class NativeProjectionShapeTests(TemporaryDatabaseFixture database) : ICl
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
             });
 
         // The serializer argument is ignored, so a property whose stored form differs must not resolve through it.
@@ -142,13 +139,12 @@ public class NativeProjectionShapeTests(TemporaryDatabaseFixture database) : ICl
             () => db.Entities.Select(r => new { r.Name, V = Mql.Field(r, "Coded", StringSerializer.Instance) }).ToList());
     }
 
-    private static SingleEntityDbContext<Row> Create(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> Create(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private TestCollection<Row> Seed()
