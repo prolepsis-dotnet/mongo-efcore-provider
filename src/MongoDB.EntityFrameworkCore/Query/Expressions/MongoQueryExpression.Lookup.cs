@@ -22,7 +22,7 @@ using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
-// Cross-collection $lookup state: the driver's LINQ provider can't express collection / multi-hop joins.
+// Cross-collection $lookup state.
 internal sealed partial class MongoQueryExpression
 {
     private readonly List<LookupExpression> _pendingLookups = [];
@@ -108,7 +108,7 @@ internal sealed partial class MongoQueryExpression
                 .ToList();
 
             // Matching is by target type, so two navigations to one collection (Doc.Author and Doc.Editor -> Person)
-            // are ambiguous; fall back rather than risk the wrong navigation's alias.
+            // are ambiguous; take none rather than risk the wrong navigation's alias.
             if (matches.Count != 1)
             {
                 return Array.Empty<LookupExpression>();

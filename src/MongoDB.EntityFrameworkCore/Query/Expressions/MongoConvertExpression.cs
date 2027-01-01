@@ -25,12 +25,12 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 /// </summary>
 /// <remarks>
 /// A narrowing or signed/unsigned cast changes the value, so the translator must not simply unwrap it. The admissible
-/// set is bounded by MQL (<see cref="ToOperatorFor"/>): no <c>$toShort</c>/<c>$toUInt</c>/<c>$toFloat</c>, and the
-/// driver throws for those too. Not query-dialect-renderable (<c>$expr</c> inside <c>$elemMatch</c> is a server error).
+/// set is bounded by MQL (<see cref="ToOperatorFor"/>): no <c>$toShort</c>/<c>$toUInt</c>/<c>$toFloat</c>.
+/// Not query-dialect-renderable (<c>$expr</c> inside <c>$elemMatch</c> is a server error).
 /// <c>Convert</c> and <c>ConvertChecked</c> both map here. An out-of-range value fails the whole aggregate; keep that
 /// error and don't add <c>$convert</c>'s <c>onError</c>: an error-produced null would slip past
-/// <see cref="MongoNumericTypeBracketExpression"/> (which tests the stored type) and silently move rows. Driver-LINQ
-/// drops the cast instead (see <c>BREAKING-CHANGES.md</c>).
+/// <see cref="MongoNumericTypeBracketExpression"/> (which tests the stored type) and silently move rows. The released
+/// versions drop the cast instead (see <c>BREAKING-CHANGES.md</c>).
 /// </remarks>
 internal sealed class MongoConvertExpression(MongoExpression operand, Type clrType) : MongoExpression
 {

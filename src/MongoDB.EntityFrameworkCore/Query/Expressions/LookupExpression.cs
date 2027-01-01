@@ -27,8 +27,8 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 /// <summary>
 /// Why a lookup carries a non-empty <see cref="LookupExpression.PipelineStages"/> sub-pipeline; each reason has a
 /// different native-eligibility answer. <see cref="FilteredJoinInner"/> filters via
-/// <see cref="LookupExpression.InnerPredicate"/>, rendered through the placeholder table; no non-native consumer can
-/// honor it, so it must never reach the driver-LINQ bridge (see <see cref="LookupExpression.HasInnerPredicate"/>).
+/// <see cref="LookupExpression.InnerPredicate"/>, rendered through the placeholder table. Whatever reads such a lookup without
+/// applying the filter must refuse it (see <see cref="LookupExpression.HasInnerPredicate"/>).
 /// </summary>
 internal enum LookupPipelineKind
 {
@@ -360,14 +360,14 @@ internal sealed class LookupExpression
     public MongoExpression? InnerPredicate { get; internal set; }
 
     /// <summary>
-    /// Whether this lookup carries a join-inner filter only the native renderer can honor. Non-native consumers
-    /// (the driver-LINQ bridge) must call this to refuse, never restate it.
+    /// Whether this lookup carries a join-inner filter, which the renderer applies. Whatever can't apply it must call this to refuse,
+    /// never restate it.
     /// </summary>
     public bool HasInnerPredicate => InnerPredicate is not null;
 
     /// <summary>See <see cref="LookupPipelineKind"/>.</summary>
     /// <remarks>
-    /// Write exactly once, at registration (not <see langword="init"/> because the fallback visitor stamps it after
+    /// Write exactly once, at registration (not <see langword="init"/> because the projection binding visitor stamps it after
     /// construction); an initializer would overwrite the <see cref="LookupPipelineKind.DiscriminatorNarrowed"/> the
     /// constructor's TPH branch sets.
     /// </remarks>
@@ -405,8 +405,7 @@ internal sealed class LookupExpression
     /// </summary>
     /// <remarks>
     /// Never a reference, although <see cref="Navigation"/> is <see langword="null"/>: the lowerer must not unwind it and the
-    /// streaming reader must not read it as an entity. Never <see cref="InjectAfterRoot"/>, so the driver-LINQ bridge's
-    /// navigation-count rewrite cannot pick it up; the bridge refuses such a query instead.
+    /// streaming reader must not read it as an entity. Never <see cref="InjectAfterRoot"/>.
     /// </remarks>
     public bool IsCorrelatedArraySource { get; init; }
 
@@ -478,8 +477,7 @@ internal sealed class LookupExpression
                                           && SameElementCount(pair.First.Value, pair.Second.Value));
 
     /// <summary>
-    /// Whether the sub-pipeline sorts or limits the array. Like <see cref="HasInnerPredicate"/>, only the native renderer honors it, so
-    /// a non-native consumer must not read such an array as the whole group.
+    /// Whether the sub-pipeline sorts or limits the array, so that it must not be read as the whole group.
     /// </summary>
     public bool HasElementStages => ElementSort.Count > 0 || ElementLimit is not null || ElementSkip is not null || ElementNestedLookups.Count > 0;
 
@@ -587,8 +585,8 @@ internal sealed class LookupExpression
     public const string CountField = "n";
 
     /// <summary>
-    /// Set when a native <c>Count</c> consumer created this lookup, so the native renderer MAY emit it as a <c>$count</c> sub-pipeline
-    /// instead of the whole related array. Never read by the driver-LINQ bridge, which always sees the plain array.
+    /// Set when a <c>Count</c> consumer created this lookup, so the renderer MAY emit it as a <c>$count</c> sub-pipeline
+    /// instead of the whole related array.
     /// </summary>
     public bool IsCountConsumerLookup { get; set; }
 
@@ -629,7 +627,7 @@ internal sealed class LookupExpression
 
     /// <summary>
     /// A single-level collection Include the native pipeline can emit as a not-unwound <c>$lookup</c> array at the plain
-    /// alias, with the whole navigation in it; the driver-LeftJoin and flat-nested shapes stay fallback-only.
+    /// alias, with the whole navigation in it.
     /// </summary>
     public bool IsNativeCollectionLookup
     {

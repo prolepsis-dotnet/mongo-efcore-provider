@@ -31,8 +31,7 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 /// </summary>
 /// <remarks>
 /// A plain data-holder, not an <see cref="System.Linq.Expressions.Expression"/> (hence <c>Definition</c>).
-/// Cross-collection <c>$lookup</c> state stays on <see cref="MongoQueryExpression"/> because it is entangled with
-/// the driver-LINQ fallback shaper.
+/// Cross-collection <c>$lookup</c> state stays on <see cref="MongoQueryExpression"/>, where the shaper reads it too.
 /// <para>
 /// The <c>Has*</c>/<c>Is*</c> members come in three kinds, which the name alone does not tell apart:
 /// <b>derived</b> (a getter over the recorded ops or projections, e.g. <see cref="HasPaging"/>, <see cref="Route"/>; never stored),
@@ -223,7 +222,7 @@ internal sealed class MongoSelectDefinition
     }
 
     /// <summary>
-    /// ThenBy: extends the tail sort; if the preceding key failed to translate (select already Fallback) the tail isn't
+    /// ThenBy: extends the tail sort; if the preceding key failed to translate (the select is already not translated) the tail isn't
     /// a sort, so start a fresh one rather than throw. A bare-field key already in the sort is dropped, since it would
     /// render a duplicate <c>$sort</c> field name (CSHARP-5690; mirrors <c>ElideRedundantOrderings</c>), and so is a value of
     /// a group (<c>OrderBy(g =&gt; g.Key).ThenBy(g =&gt; g.Key)</c>). Computed keys are never elided.
@@ -825,13 +824,13 @@ internal sealed class MongoSelectDefinition
 
     /// <summary>
     /// <see langword="true"/> once a projected <c>Distinct</c> has bound natively. Separate from <see cref="IsGroupBy"/>
-    /// because Distinct-then-Join falls back gracefully (driver-LINQ joins flat rows correctly), GroupBy-then-Join must hard-decline.
+    /// because a join over it is an ordinary refusal, where a join over a GroupBy is a hard decline (<see cref="IsGroupByWithJoin"/>).
     /// </summary>
     internal bool IsDistinct { get; set; }
 
     /// <summary>
     /// <see langword="true"/> once a native terminal (GroupBy, projected Distinct, set op, finalized grouping, or
-    /// unwind) exists. Any later operator must fall back rather than resolve against the base entity and emit a stage
+    /// unwind) exists. Any later operator must decline rather than resolve against the base entity and emit a stage
     /// before the terminal. <see cref="JoinScope"/> is metadata only and does not count.
     /// </summary>
     internal bool HasTerminalOperator
@@ -923,12 +922,11 @@ internal sealed class MongoSelectDefinition
         => FirstOperand = firstOperand;
 
     /// <summary>
-    /// Whether the rows are the entities that <see cref="SetOperations"/> combine. Not under <c>DriverLinq</c>, where a set operation of whole entities
-    /// is only noted on the first operand: the driver makes the pipeline from the query as it was written, and needs the joins as written too.
+    /// Whether the rows are the entities that <see cref="SetOperations"/> combine.
     /// </summary>
     internal bool CombinesEntities => FirstOperand is not null && SetOperation is { OperandsProjected: false };
 
-    // A set operation of whole entities under DriverLinq (see CombinesEntities): this select is its first operand, with no place for later lookups.
+    // A set operation of whole entities with no query of its own (see CombinesEntities).
     private bool IsUncombinedSetOp => SetOperation is { OperandsProjected: false } && !CombinesEntities;
 
     /// <summary>The first set operation; the canonical "is this a set-op query?" test. Anything walking operands must iterate <see cref="SetOperations"/>.</summary>
@@ -979,8 +977,7 @@ internal sealed class MongoSelectDefinition
 
     /// <summary>
     /// <see langword="true"/> when <see cref="Projection"/> has a value that the server computes beside an entity, an owned object or an array. The shaper
-    /// reads it by its alias, which only the native pipeline returns, so a query that can't run natively after all is refused: the driver-LINQ
-    /// fallback would read null.
+    /// reads it by its alias, and a refusal of the query names it (<see cref="QueryLimitations.Explain"/>).
     /// </summary>
     internal bool HasComputedLeafBesideDocument { get; set; }
 
@@ -990,9 +987,8 @@ internal sealed class MongoSelectDefinition
     /// shaper materializes it.
     /// </summary>
     /// <remarks>
-    /// The driver can't translate <c>Enumerable.*</c> over a string, and registering the leaf as a projection member
-    /// erases the call from the shaper, hiding it from <c>UntranslatableProjectionFinder</c>. <c>VisitProjectedQuery</c>
-    /// reads this flag beside <c>ProjectionAnalyzer.CanPushDown</c> and routes non-native execution to the client/mixed shaper.
+    /// Registering the leaf as a projection member erases the call from the shaper, so an operator that reads the projected
+    /// values can only tell from this flag that the document holds the string.
     /// </remarks>
     internal bool HasStringSequenceProjectionLeaf { get; set; }
 
@@ -1037,18 +1033,18 @@ internal sealed class MongoSelectDefinition
     /// <remarks>
     /// The projected document holds the STORED form (element order, unmapped elements, null vs missing members), not the
     /// CLR value. It feeds <see cref="HasComplexValueShaperLeaf"/> (one predicate, set after every <c>TranslateSelect</c>
-    /// arm), through which every value-reading later operator is refused in every mode; see that property. This native
+    /// arm), through which every value-reading later operator is refused; see that property. This native
     /// flag also keeps such a projection out of a native set operation (<c>IsPlainProjectedSelect</c>) as defence in depth.
     /// </remarks>
     internal bool HasComplexValueProjectionLeaf { get; set; }
 
     /// <summary>
     /// <see langword="true"/> when the current projection reads a whole complex value anywhere (bare, inside an anonymous
-    /// type, member-init DTO or nested construction, beside the entity), set in every query provider by
+    /// type, member-init DTO or nested construction, beside the entity), set by
     /// <c>MongoQueryableMethodTranslatingExpressionVisitor.RecordComplexValueShaperLeaf</c> after every <c>TranslateSelect</c>
     /// arm. <c>ThrowIfComplexValueOperand</c> then refuses EVERY later operator except the projected-value-free ones (Take,
     /// Skip, predicate-less First/Single/Last(OrDefault)/Count/LongCount/Any) with <see cref="System.NotSupportedException"/>
-    /// because no path, native or driver-LINQ, answers it correctly. Complex types are new, so nothing released changes.
+    /// because the server would compare or combine the stored subdocuments.
     /// </summary>
     internal bool HasComplexValueShaperLeaf { get; set; }
 
@@ -1207,7 +1203,7 @@ internal sealed class MongoSelectDefinition
     /// <summary>
     /// Set when the grouped source is a native join scope that is safe to group over. <see cref="NativeTranslation.NativeGroupByBinder"/>
     /// resolves key parts, accumulators and element predicates through it and confirms the join chain only once the whole
-    /// grouping has bound. Null means root-entity resolution (any join stays an unconfirmed candidate and the query falls back).
+    /// grouping has bound. Null means root-entity resolution (any join stays an unconfirmed candidate and the query is refused).
     /// </summary>
     internal MongoJoinScope? GroupByJoinScope { get; set; }
 
@@ -1256,12 +1252,8 @@ internal sealed class MongoSelectDefinition
 
     /// <summary>
     /// <see langword="true"/> once a bare whole-entity-leaf <c>Select(ti =&gt; ti.Inner)</c> confirmed a join through its
-    /// INNER side, so the entity is read from the whole document's <c>_lookup_&lt;Nav&gt;</c> field. Native emits no
-    /// <c>$project</c> there, but the driver-LINQ fallback renders the captured <c>Select</c> as
-    /// <c>{ _v: "$_lookup_&lt;Nav&gt;" }</c>, which the shaper reads as a silent null entity, so the entity path strips that
-    /// <c>Select</c>. Not set for the Outer unwrap (<c>ti.Outer</c>). The strip covers an OUTERMOST captured Select (or one
-    /// under a reducer); a trailing <c>Distinct()</c> keeps the Select under it, and the bridge moves the deduplicated
-    /// <c>_v</c> back under <c>_lookup_&lt;Nav&gt;</c> instead (<c>RepresentBareInnerJoinLeaf</c>).
+    /// INNER side, so the entity is read from the whole document's <c>_lookup_&lt;Nav&gt;</c> field, and there is no
+    /// <c>$project</c>. Not set for the Outer unwrap (<c>ti.Outer</c>).
     /// </summary>
     internal bool HasBareJoinInnerEntityLeaf => _hasBareJoinInnerEntityLeaf;
 
@@ -1377,8 +1369,7 @@ internal sealed class MongoSelectDefinition
 
     /// <summary>
     /// <see langword="true"/> when a <c>GroupBy</c> is combined with a Join-family operator producing a non-entity result.
-    /// The driver-LINQ fallback silently returns empty joined entities, so the gate throws under <c>Native</c>/<c>NativeOnly</c>
-    /// (explicit <c>DriverLinq</c> is left alone).
+    /// The gate refuses it with a message of its own.
     /// </summary>
     internal bool IsGroupByWithJoin => _isGroupByWithJoin;
 
@@ -1390,14 +1381,13 @@ internal sealed class MongoSelectDefinition
     }
 
     /// <summary>
-    /// A <c>Distinct</c> compares whole owned objects of a projection (#252), a <see cref="MongoConcatOp"/> combines the elements of an owned list, or a whole object is a group key. The
-    /// driver would compare the stored documents, and return null for the objects, so there is no fallback.
+    /// A <c>Distinct</c> compares whole owned objects of a projection (#252), a <see cref="MongoConcatOp"/> combines the elements of an
+    /// owned list, or a whole object is a group key. If the query is refused, the message says so.
     /// </summary>
     internal bool HasDistinctOfOwnedValues { get; set; }
 
     /// <summary>
-    /// An operand of a set operation of whole entities has joins of its own. The driver-LINQ bridge and the shaper know only those of the outermost
-    /// query, so there is no fallback.
+    /// An operand of a set operation of whole entities has joins of its own. If the query is refused, the message says so.
     /// </summary>
     internal bool HasUnreadableSetOperands { get; set; }
 
@@ -1407,14 +1397,14 @@ internal sealed class MongoSelectDefinition
     /// </summary>
     internal bool HasJoinAfterSelectedEntity { get; set; }
 
-    /// <summary>Whether the driver-LINQ fallback can't answer this query, so what the native pipeline can't do is refused.</summary>
+    /// <summary>Whether a refusal of this query is a hard decline, whose message names one of these causes.</summary>
     internal bool HasNoFallback => HasDistinctOfOwnedValues || HasUnreadableSetOperands;
 
-    /// <summary>The driver-LINQ fallback is known to return wrong rows; the gate hard-declines.</summary>
+    /// <summary>The query is refused with a message that names the cause by itself (<see cref="Visitors.NativeDisposition.HardDecline"/>).</summary>
     internal bool IsHardDecline
         => _isGroupByWithJoin || HasNoFallback && Route == NativeRoute.NotTranslated;
 
-    /// <summary>Copies wrong-data provenance from a join's inner select; the gate reads only the outermost select, so a nested offending shape would silently run the fallback.</summary>
+    /// <summary>Copies the causes of a hard decline from a join's inner select, as the gate reads only the outermost select.</summary>
     internal void InheritHardDeclineFrom(MongoSelectDefinition inner)
     {
         if (inner._isGroupByWithJoin)
@@ -1455,7 +1445,7 @@ internal sealed class MongoSelectDefinition
         => _declineReason ??= inner._declineReason;
 
     /// <summary>
-    /// Whether <see cref="MarkNotNativelyRepresentable"/> was called. Not the same as <c>Route == Fallback</c>, which is
+    /// Whether <see cref="MarkNotNativelyRepresentable"/> was called. Not the same as <c>Route == NotTranslated</c>, which is
     /// also true while a candidate join is unconfirmed. A join-confirming arm checks this before registering a
     /// <c>$lookup</c>, since registration flips <c>UsesDriverJoinFields</c> and would change an already-destined fallback's document shape.
     /// </summary>
@@ -1480,7 +1470,7 @@ internal sealed class MongoSelectDefinition
     /// <summary>Candidate joins confirmed so far.</summary>
     internal int ConfirmedReferenceIncludeCount => _confirmedReferenceIncludes;
 
-    /// <summary>A candidate join no trailing Include confirmed, so the query must fall back. <c>!=</c> so a broken invariant (more confirmations than candidates) fails closed.</summary>
+    /// <summary>A candidate join no trailing Include confirmed, so the query must be refused. <c>!=</c> so a broken invariant (more confirmations than candidates) fails closed.</summary>
     internal bool HasUnconfirmedCandidateJoin
         => _candidateReferenceIncludeJoins != _confirmedReferenceIncludes;
 
@@ -1550,7 +1540,7 @@ internal sealed class MongoSelectDefinition
 
     /// <summary>
     /// The authoritative slot/projection representability decision; the gate's <c>ClassifyNativeDisposition</c> layers
-    /// vector search and <see cref="IsGroupByWithJoin"/> on top. Fallback is forced by an unsupported operator, an
+    /// vector search and <see cref="IsGroupByWithJoin"/> on top. <see cref="NativeRoute.NotTranslated"/> is forced by an unsupported operator, an
     /// unconfirmed candidate join, or a <see cref="ReferenceCollectionCountPredicateConfirmed"/> predicate combined with an
     /// unwind (a SelectMany's <c>$lookup</c> can land on the same path, corrupting the read side).
     /// </summary>
@@ -1558,7 +1548,7 @@ internal sealed class MongoSelectDefinition
         => _hasUnsupportedOperator || HasUnconfirmedCandidateJoin
             || _referenceCollectionCountPredicateConfirmed && (IsUncombinedSetOp || _unwindSources.Count > 0)
             ? NativeRoute.NotTranslated
-            // A GroupBy key was bound but no aggregate Select finalized it: fall back rather than emit an ungrouped scan.
+            // A GroupBy key was bound but no aggregate Select finalized it: refuse the query rather than emit an ungrouped scan.
             : PendingGroupKey != null && Grouping == null ? NativeRoute.NotTranslated
             : Cardinality?.Aggregate != null ? NativeRoute.ScalarAggregate
             : Grouping != null && !GroupsToWholeDocument ? NativeRoute.GroupBy
@@ -1583,7 +1573,7 @@ internal enum ProjectionAliasTier
 /// <summary>The native-execution route the compile-time gate takes, derived from <see cref="MongoSelectDefinition.Route"/>.</summary>
 internal enum NativeRoute
 {
-    /// <summary>Not natively representable — use the driver-LINQ fallback (or throw under NativeOnly).</summary>
+    /// <summary>Not natively representable: the query is refused.</summary>
     NotTranslated,
 
     /// <summary>Native pipeline over whole-entity results.</summary>
