@@ -224,6 +224,17 @@ internal sealed partial class MongoExpressionTranslator
     private bool IsCastDocument(Expression node)
         => MemberOwnerType.IsDowncast(node, out var document, out _) && FindJoinedScope(document) is not null;
 
+    // Whether a list of object, an interface or an unmapped base class can be searched for the entity. The CLR type of an item has to say whether it is one:
+    // a dictionary doesn't, nor does a class that is mapped as another entity. A cast to an interface that not every row has isn't translated.
+    private static bool CanHoldEntities(Type elementType, Expression item, IEntityType entityType)
+    {
+        var root = entityType.GetRootType();
+        return elementType.IsAssignableFrom(entityType.ClrType)
+               && !MemberOwnerType.CastsToAnotherType(item)
+               && !root.HasSharedClrType
+               && !entityType.Model.GetEntityTypes().Any(e => e.GetRootType() != root && root.ClrType.IsAssignableFrom(e.ClrType));
+    }
+
     // `customers.Contains(o.Customer)`: a null in the list matches a document that is not there, as in C#. The list can also be one of object, an
     // interface or an unmapped base class: its other items are equal to no document.
     private bool TryTranslateJoinedEntityContains(Expression collection, Expression item, [NotNullWhen(true)] out MongoExpression? result)
@@ -233,7 +244,7 @@ internal sealed partial class MongoExpressionTranslator
         if (IsCastDocument(item) && !TryTranslateDocumentCast(item, negated: false, out castTest)
             || FindJoinedScope(Unwrap(item)) is not { Path: not null } scope
             || Unwrap(collection).Type.TryGetEnumerableElementType() is not { } elementType
-            || !IsOfHierarchy(elementType, scope.EntityType) && !elementType.IsAssignableFrom(scope.EntityType.ClrType)
+            || !IsOfHierarchy(elementType, scope.EntityType) && !CanHoldEntities(elementType, item, scope.EntityType)
             || scope.EntityType.FindPrimaryKey()?.Properties is not [var key]
             || key.IsShadowProperty()
             || TranslateEntityKeyInValues(collection, key) is not { } values)

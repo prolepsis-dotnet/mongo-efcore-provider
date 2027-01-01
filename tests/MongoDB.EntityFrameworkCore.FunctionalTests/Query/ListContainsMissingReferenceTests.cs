@@ -24,6 +24,7 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
+using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -55,7 +56,9 @@ public class ListContainsMissingReferenceTests(ListContainsMissingReferenceTests
         public int? VisitId { get; set; }
     }
 
-    public class Dog : Pet;
+    public interface IBarks;
+
+    public class Dog : Pet, IBarks;
 
     public class Cat : Pet;
 
@@ -81,7 +84,19 @@ public class ListContainsMissingReferenceTests(ListContainsMissingReferenceTests
         public int? HiddenId { get; set; }
         public Hidden? Hidden { get; set; }
         public Chip? Chip { get; set; }
+        public int? PlantId { get; set; }
+        public Plant? Plant { get; set; }
+        public int? BagId { get; set; }
+        public Dictionary<string, object>? Bag { get; set; }
     }
+
+    public class Plant
+    {
+        public int Id { get; set; }
+    }
+
+    // Mapped as an entity of its own, not as a plant.
+    public class Tree : Plant;
 
     // Has a query filter.
     public class Hidden
@@ -221,6 +236,24 @@ public class ListContainsMissingReferenceTests(ListContainsMissingReferenceTests
         Check(v => EF.Constant(objects).Contains(v.Pet), v => PetOf(v.PetId) is 1 or null);
     }
 
+    // The type of an item doesn't say whether it is such an entity, or the cast fails for some rows.
+    [Fact]
+    public void A_list_of_object_is_refused_if_its_items_can_be_mistaken()
+    {
+        var objects = new List<object?> { new Tree { Id = 1 }, new Dictionary<string, object> { ["Other"] = 1 }, new Dog { Id = 1 } };
+
+        Refused(v => objects.Contains(v.Plant));
+        Refused(v => objects.Contains(v.Bag));
+        Refused(v => objects.Contains((IBarks?)v.Pet));
+        Refused(v => EF.Constant(objects).Contains(v.Plant));
+
+        void Refused(Expression<Func<Visit, bool>> filter)
+        {
+            using var db = fixture.CreateContext();
+            Assert.Throws<NativeTranslationNotSupportedException>(() => db.Visits.Where(filter).Select(v => v.Id).ToList());
+        }
+    }
+
     [Theory, MemberData(nameof(Lists))]
     public void A_reference_to_a_type_with_a_query_filter(string list)
     {
@@ -266,6 +299,13 @@ public class ListContainsMissingReferenceTests(ListContainsMissingReferenceTests
             modelBuilder.Entity<Cat>();
             modelBuilder.Entity<Hidden>().ToCollection("hidden").HasQueryFilter(h => !h.Gone);
             modelBuilder.Entity<Chip>().ToCollection("chips");
+            modelBuilder.Entity<Plant>().ToCollection("plants");
+            modelBuilder.Entity<Tree>().HasBaseType((Type?)null).ToCollection("trees");
+            modelBuilder.SharedTypeEntity<Dictionary<string, object>>("Bag", b =>
+            {
+                b.ToCollection("bags").IndexerProperty<int>("Id").HasElementName("_id");
+                b.HasKey("Id");
+            });
             modelBuilder.Entity<Owner>(b =>
             {
                 b.ToCollection("owners").Property(o => o.Id).HasConversion(i => "o" + i, s => int.Parse(s.Substring(1)));
@@ -276,6 +316,8 @@ public class ListContainsMissingReferenceTests(ListContainsMissingReferenceTests
                 b.ToCollection("visits");
                 b.HasOne(v => v.Pet).WithMany().HasForeignKey(v => v.PetId);
                 b.HasOne(v => v.Hidden).WithMany().HasForeignKey(v => v.HiddenId);
+                b.HasOne(v => v.Plant).WithMany().HasForeignKey(v => v.PlantId);
+                b.HasOne("Bag", "Bag").WithMany().HasForeignKey("BagId");
                 b.HasOne(v => v.Chip).WithOne().HasForeignKey<Chip>(c => c.VisitId);
                 b.HasOne(v => v.Guide).WithMany().HasForeignKey(v => v.GuideId);
                 b.HasOne(v => v.Must).WithMany().HasForeignKey(v => v.MustId).IsRequired();
