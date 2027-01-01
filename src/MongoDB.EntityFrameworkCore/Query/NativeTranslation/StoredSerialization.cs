@@ -146,6 +146,13 @@ internal static class StoredSerialization
                 case MethodCallExpression { Method.Name: nameof(Enumerable.Sum) or nameof(Enumerable.Min) or nameof(Enumerable.Max) } aggregate
                     when aggregate.Arguments.Count == 2 && aggregate.Arguments[1].UnwrapLambdaFromQuote() is { } selector:
                     return IsComputedAsItsType(selector.Body);
+                // `g.Select(o => (long)o.Count).Sum()`
+                case MethodCallExpression
+                {
+                    Method.Name: nameof(Enumerable.Sum) or nameof(Enumerable.Min) or nameof(Enumerable.Max),
+                    Arguments: [MethodCallExpression { Method.Name: nameof(Enumerable.Select), Arguments: [_, var selected] }]
+                }:
+                    return IsComputedAsItsType(selected.UnwrapLambdaFromQuote().Body);
                 default:
                     return true;
             }

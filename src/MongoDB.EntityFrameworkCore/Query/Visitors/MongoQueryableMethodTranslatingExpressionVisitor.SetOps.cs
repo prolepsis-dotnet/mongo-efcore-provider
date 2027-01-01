@@ -586,7 +586,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
 
     // `(object)o.Price` is read as the type that source1 boxes (CreateAliasRead), on source2's rows too. Where source2 boxes another type, only what is
     // stored can tell which one a row has, so the values of all operands must be stored as the type that they have in C#. `alias` is that of the
-    // projection that has the value, null for a bare one.
+    // projection that has the value, which for a member of a nested object is the member's too; null for a bare one.
     private static bool TryReadObjectsAlike(
         Expression shaper1, MongoQueryExpression mongo1, Expression shaper2, MongoQueryExpression mongo2, string? alias = null)
     {
@@ -594,7 +594,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         {
             return members1.All(
                 m1 => members2.FirstOrDefault(m2 => m2.MemberName == m1.MemberName).Value is not { } value2
-                      || TryReadObjectsAlike(m1.Value, mongo1, value2, mongo2, alias ?? m1.MemberName));
+                      || TryReadObjectsAlike(m1.Value, mongo1, value2, mongo2, m1.MemberName));
         }
 
         // Only one is an `object` in `new object[] { o.Id }` and `new object[] { o.Name }`: a string isn't cast.
@@ -636,7 +636,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         bool IsStoredAsItself(Expression value, MongoQueryExpression mongo)
             => !mongo.ObjectsStoredAsOtherType.Contains(value)
                && StoredSerialization.IsReadAsItsTypeWithoutSerializer(value)
-               && mongo.Select.Projection.Where(p => alias is null || p.Alias == alias).All(
+               // All of them if the nested object is projected as one.
+               && mongo.Select.Projection.Where(p => p.Alias == alias || !mongo.Select.Projection.Any(other => other.Alias == alias)).All(
                    p => (StoredField(mongo.Select, p.Expression) is not { } field || StoredSerialization.HasDefaultKeySerialization(field.Property))
                         // A DateTime of another kind than UTC is stored like any other.
                         && (TypeOf(value) != typeof(DateTime)

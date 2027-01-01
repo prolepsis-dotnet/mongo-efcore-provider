@@ -19,6 +19,7 @@ using System.Linq;
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 
@@ -77,6 +78,9 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
         // Stored in cents, and as its name.
         public decimal Cents { get; set; } = 7.5m;
         public Level Named { get; set; } = Level.High;
+        public byte[] Bytes { get; set; } = [1, 2];
+        public ObjectId ObjectId { get; set; } = new("0102030405060708090a0b0c");
+        public Decimal128 Decimal128 { get; set; } = new(3.5m);
     }
 
     public class Customer : Values
@@ -130,6 +134,18 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
         Assert.Equal([1.5m, 1.5m], orders.Select(o => (object?)o.MaybeDecimal ?? o.Decimal));
         Assert.Equal([13m], db.Orders.GroupBy(o => o.Level).Select(g => (object)g.Sum(o => o.Decimal)));
         Assert.Equal([11.5m], db.Orders.GroupBy(o => o.Level).Select(g => new { V = (object)g.Max(o => o.Decimal) }).ToList().Select(r => r.V));
+    }
+
+    [Fact]
+    public void A_property_of_a_type_of_the_driver_or_an_array()
+    {
+        using var db = fixture.CreateContext();
+        var orders = db.Orders.Where(o => o.Id == 1);
+
+        Assert.Equal([new ObjectId("0102030405060708090a0b0c")], orders.Select(o => (object)o.ObjectId));
+        Assert.Equal([new Decimal128(3.5m)], orders.Select(o => (object)o.Decimal128));
+        Assert.Equal([new byte[] { 1, 2 }], orders.Select(o => (object)o.Bytes));
+        Assert.Equal([new byte[] { 1, 2 }], orders.Select(o => new { V = (object)o.Bytes }).ToList().Select(r => r.V));
     }
 
     [Fact]
@@ -250,6 +266,11 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
         Assert.Equal([16, "text"], orders.Select(o => new { X = new { V = (object)o.Int } }).Concat(orders.Select(o => new { X = new { V = (object)o.Text } }))
             .ToList().Select(r => r.X.V));
 
+        Assert.Equal([new ObjectId("0102030405060708090a0b0c"), "text"],
+            orders.Select(o => new { V = (object)o.ObjectId }).Concat(orders.Select(o => new { V = (object)o.Text })).ToList().Select(r => r.V));
+        Assert.Equal([new Decimal128(3.5m), "text"],
+            orders.Select(o => new { V = (object)o.Decimal128 }).Concat(orders.Select(o => new { V = (object)o.Text })).ToList().Select(r => r.V));
+
         // One value of the rows has two types, and the other one.
         var rows = orders.Select(o => new { V = (object)o.Int, W = (object)o.Decimal }).Concat(orders.Select(o => new { V = (object)o.Text, W = (object)o.Decimal })).ToList();
         Assert.Equal([16, 11.5m, "text", 11.5m], rows.SelectMany(r => new[] { r.V, r.W }));
@@ -257,6 +278,15 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
         AssertRefused(() => orders.Select(o => new { V = (object)o.Level }).Concat(orders.Select(o => new { V = (object)"none" })).ToList());
         AssertRefused(() => orders.Select(o => new { V = (object)(long)o.Int }).Concat(orders.Select(o => new { V = (object)o.Text })).ToList());
         AssertRefused(() => orders.Select(o => new { V = (object)o.Text }).Concat(orders.Select(o => new { V = (object)(long)o.Int })).ToList());
+        AssertRefused(() => orders.Select(o => new { X = new { V = (object)o.Offset.DateTime } })
+            .Concat(orders.Select(o => new { X = new { V = (object)o.Text } })).ToList());
+        AssertRefused(() => orders.Select(o => new { X = new { V = (object)o.Text } })
+            .Concat(orders.Select(o => new { X = new { V = (object)o.Local } })).ToList());
+        AssertRefused(() => orders.GroupBy(o => o.Id).Select(g => new { V = (object)g.Select(o => (long)o.Int).Sum() })
+            .Concat(orders.Select(o => new { V = (object)o.Text })).ToList());
+
+        AssertRefused(() => orders.Select(o => new { V = (object)o.Text }).Concat(orders.Select(o => new { V = (object)o.Bytes })).ToList());
+
         // The values of an array are read as the first operand's types.
         AssertRefused(() => orders.Select(o => new object[] { o.Int }).Concat(orders.Select(o => new object[] { o.Text })).ToList());
         AssertRefused(() => orders.Select(o => new object[] { o.Text }).Concat(orders.Select(o => new object[] { o.Int })).ToList());
