@@ -151,6 +151,9 @@ internal static class VectorSearchStageBuilder
         return string.Join(".", resolved.Segments);
     }
 
+    // The server rejects more than this.
+    private const int MaxNumberOfCandidates = 10_000;
+
     /// <summary>
     /// Builds the <c>$vectorSearch</c> stage document for the native path: the same fields, option names and key order the
     /// driver's <c>PipelineStageDefinitionBuilder.VectorSearch</c> renders (a unit test holds the captured documents).
@@ -180,10 +183,10 @@ internal static class VectorSearchStageBuilder
             { "limit", limit }
         };
 
-        // An exact (ENN) search has no candidate list. The driver derives it from the limit otherwise, unchecked.
+        // An exact (ENN) search has no candidates. Otherwise ten for each row, as the driver, but no more than the server allows.
         if (!options.Exact)
         {
-            body.Add("numCandidates", options.NumberOfCandidates ?? unchecked(limit * 10));
+            body.Add("numCandidates", options.NumberOfCandidates ?? (int)Math.Min(limit * 10L, MaxNumberOfCandidates));
         }
 
         body.Add("index", options.IndexName);
