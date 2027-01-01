@@ -49,10 +49,8 @@ internal static class MongoLoggerExtensions
 
         if (diagnostics.ShouldLog(definition))
         {
-            // Ideally we would always log the query and then log parameter data
-            // when sensitive data is enabled. Unfortunately the LINQ provider
-            // only gives us the query with full values in so we only log MQL
-            // when sensitive logging is enabled.
+            // The stages hold the values of the query's parameters, so the MQL is
+            // only logged when sensitive logging is enabled.
             var mql = diagnostics.ShouldLogSensitiveData() ? LoggedStagesToMql(loggedStages) : "?";
             definition.Log(
                 diagnostics,
