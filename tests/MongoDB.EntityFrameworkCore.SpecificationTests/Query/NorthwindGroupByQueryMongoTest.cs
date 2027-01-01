@@ -1174,9 +1174,8 @@ OrderDetails.{ "$lookup" : { "from" : "Orders", "localField" : "_id.OrderID", "f
     public override async Task Join_complex_GroupBy_Aggregate(bool async)
     {
         // Fails: Join/GroupJoin inner sub-query (filtered/ordered) not supported EF-X022. The inner
-        // (`Customers.Where(…).OrderBy(City).Skip(10).Take(50)`) is rejected by the driver rather than mis-folded
-        // into the correlated $lookup (which returned wrong rows on 3.10). See docs/failing-spec-tests.md.
-        // The rejection happens after the outer collection is logged, so a partial pipeline is captured.
+        // (`Customers.Where(…).OrderBy(City).Skip(10).Take(50)`) is refused rather than mis-folded
+        // into the correlated $lookup (which returned wrong rows on driver 3.10). See docs/failing-spec-tests.md.
         await AssertTranslationFailed(() => base.Join_complex_GroupBy_Aggregate(async));
 
         AssertMql();
@@ -1244,9 +1243,8 @@ Orders.{ "$lookup" : { "from" : "Customers", "localField" : "CustomerID", "forei
     public override async Task GroupJoin_complex_GroupBy_Aggregate(bool async)
     {
         // Fails: Join/GroupJoin inner sub-query (filtered/ordered) not supported EF-X022. The inner
-        // (`Orders.Where(< 10400).OrderBy(OrderDate).Take(100)`) is rejected by the driver rather than mis-folded
-        // into the correlated $lookup (which returned wrong rows on 3.10). See docs/failing-spec-tests.md.
-        // The rejection happens after the outer collection is logged, so a partial pipeline is captured.
+        // (`Orders.Where(< 10400).OrderBy(OrderDate).Take(100)`) is refused rather than mis-folded
+        // into the correlated $lookup (which returned wrong rows on driver 3.10). See docs/failing-spec-tests.md.
         await AssertTranslationFailed(() => base.GroupJoin_complex_GroupBy_Aggregate(async));
 
         AssertMql();
@@ -2213,7 +2211,7 @@ Customers.{ "$group" : { "_id" : "$City", "_orderAgg0" : { "$sum" : 1 }, "Count"
     public override async Task GroupBy_Min_Where_optional_relationship(bool async)
     {
         // Post-group Where over a keyed GroupBy's projected Count alias: the confirmed-join GroupBy runs the same way
-        // in every mode and EF version, so this asserts data and MQL directly.
+        // in every EF version, so this asserts data and MQL directly.
         await base.GroupBy_Min_Where_optional_relationship(async);
 
         AssertMql(
@@ -2225,7 +2223,7 @@ Orders.{ "$lookup" : { "from" : "Customers", "localField" : "CustomerID", "forei
     public override async Task GroupBy_Min_Where_optional_relationship_2(bool async)
     {
         // Post-group Where over a keyed GroupBy's projected Count alias: the confirmed-join GroupBy runs the same way
-        // in every mode and EF version, so this asserts data and MQL directly.
+        // in every EF version, so this asserts data and MQL directly.
         await base.GroupBy_Min_Where_optional_relationship_2(async);
 
         AssertMql(

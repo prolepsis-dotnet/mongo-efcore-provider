@@ -148,7 +148,7 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
         }
     }
 
-    public static readonly TheoryData<bool> Modes = new()
+    public static readonly TheoryData<bool> Tracking = new()
     {
         true, false
     };
@@ -196,7 +196,7 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
         => (tracked ? query : query.AsNoTracking()).OrderBy(o => o.Id).ToList();
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void User_filter_is_applied_with_a_constant_and_a_captured_value(bool tracked)
     {
         using var db = new FilterDbContext(database, SharedData());
@@ -208,7 +208,7 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void User_filter_reads_a_captured_value_on_every_execution(bool tracked)
     {
         var suffix = SharedData();
@@ -225,7 +225,7 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Compiled_query_reads_its_argument_on_every_execution(bool tracked)
     {
         using var db = new FilterDbContext(database, SharedData());
@@ -239,7 +239,7 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Query_filter_reads_each_contexts_value(bool tracked)
     {
         var suffix = SharedData();
@@ -259,7 +259,7 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Query_filter_keeps_the_same_entities_at_the_root_and_in_an_include(bool tracked)
     {
         using var db = new FilterDbContext(database, SharedData(), "KidName");
@@ -270,7 +270,7 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void User_filter_and_query_filter_are_both_applied(bool tracked)
     {
         using var db = new FilterDbContext(database, SharedData(), "KidAge") { MinAge = 5 };
@@ -278,7 +278,7 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Filter_runs_where_it_is_written_relative_to_ordering_and_paging(bool tracked)
     {
         using var db = new FilterDbContext(database, SharedData());
@@ -302,7 +302,7 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Query_filter_runs_before_paging(bool tracked)
     {
         using var db = new FilterDbContext(database, SharedData(), "KidAge") { MinAge = 4 };
@@ -310,7 +310,7 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Filter_on_a_nested_collection_is_applied(bool tracked)
     {
         var suffix = SharedData();
@@ -328,7 +328,7 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Filter_only_on_a_nested_collection_is_applied(bool tracked)
     {
         var suffix = SharedData();
@@ -352,7 +352,7 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Filter_on_a_self_reference_is_applied(bool tracked)
     {
         using var db = new FilterDbContext(database, SharedData());
@@ -366,7 +366,7 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Filter_on_a_derived_type_is_applied_with_its_discriminator(bool tracked)
     {
         using var db = new FilterDbContext(database, SharedData());
@@ -376,7 +376,7 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Filter_on_a_collection_included_through_a_reference_is_applied(bool tracked)
     {
         using var db = new FilterDbContext(database, SharedData());
@@ -397,7 +397,7 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Included_entities_keep_their_owned_types(bool tracked)
     {
         var suffix = Seed();
@@ -425,7 +425,7 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Filter_does_not_change_what_the_rest_of_the_query_reads(bool tracked)
     {
         // The root's own operators read the whole collection, whatever the Include keeps of it.
@@ -445,7 +445,7 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public async Task Filter_is_applied_by_other_ways_to_run_the_query(bool tracked)
     {
         using var db = new FilterDbContext(database, SharedData());
@@ -459,7 +459,7 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Null_handling_of_an_own_property_is_that_of_the_root(bool tracked)
     {
         var suffix = SharedData();
@@ -510,7 +510,7 @@ public class CollectionIncludeOwnPropertyFilterTests(TemporaryDatabaseFixture da
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Null_handling_of_a_missing_owned_reference_is_that_of_the_root(bool tracked)
         // Kid 4 has no badge. MongoDB sorts a missing value below every number.
         => AssertFilters(SharedData(), tracked,

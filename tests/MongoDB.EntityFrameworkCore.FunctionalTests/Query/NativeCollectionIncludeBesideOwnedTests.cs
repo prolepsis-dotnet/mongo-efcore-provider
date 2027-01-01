@@ -28,7 +28,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// A collection <c>Include</c> to another collection beside owned navigations on the including entity (#212): EF nests the owned
 /// auto-includes and the collection include in one selector, and the owned siblings must be transparent to the recognizer. Each shape
-/// runs in <c>NativeOnly</c>, over rows and full nested owned data.
+/// is checked over rows and full nested owned data.
 /// </summary>
 public class NativeCollectionIncludeBesideOwnedTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>

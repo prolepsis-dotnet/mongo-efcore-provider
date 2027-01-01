@@ -186,7 +186,7 @@ public class NativeNestedShapesStreamingTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             var categories = tracked ? db.Categories.AsTracking() : db.Categories.AsNoTracking();
@@ -216,7 +216,7 @@ public class NativeNestedShapesStreamingTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             return db.Categories.Where(c => db.Articles.Where(a => a.CategoryId == c.Id).Any(a => a.Views > 15)).OrderBy(c => c.Id)
@@ -236,7 +236,7 @@ public class NativeNestedShapesStreamingTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             var categories = tracked ? db.Categories.AsTracking() : db.Categories.AsNoTracking();
@@ -257,7 +257,7 @@ public class NativeNestedShapesStreamingTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             return db.Places.AsNoTracking().OrderBy(p => p.Id)
@@ -276,7 +276,7 @@ public class NativeNestedShapesStreamingTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             return db.Places.AsNoTracking().OrderBy(p => p.Id)
@@ -321,7 +321,7 @@ public class NativeNestedShapesStreamingTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             var categories = tracked ? db.Categories.AsTracking() : db.Categories.AsNoTracking();
@@ -350,7 +350,7 @@ public class NativeNestedShapesStreamingTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             var categories = tracked ? db.Categories.AsTracking() : db.Categories.AsNoTracking();
@@ -375,7 +375,7 @@ public class NativeNestedShapesStreamingTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             return db.Categories.Include(c => c.Articles).Where(c => db.Articles.Where(a => a.CategoryId == c.Id).Any(a => a.Views > 15))
@@ -394,7 +394,7 @@ public class NativeNestedShapesStreamingTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             var rows = db.Categories.AsNoTracking().Join(db.Articles.AsNoTracking(), c => c.Id, a => a.CategoryId, (c, a) => new { c, a })
@@ -417,7 +417,7 @@ public class NativeNestedShapesStreamingTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             return db.Categories.OrderBy(c => c.Id).Select(c => Describe(c)).ToList();
@@ -434,7 +434,7 @@ public class NativeNestedShapesStreamingTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             return db.Articles.GroupBy(a => a.CategoryId)

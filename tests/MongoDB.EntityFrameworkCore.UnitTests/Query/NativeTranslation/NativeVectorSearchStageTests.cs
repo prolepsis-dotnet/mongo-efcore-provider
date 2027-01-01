@@ -37,7 +37,7 @@ namespace MongoDB.EntityFrameworkCore.UnitTests.Query.NativeTranslation;
 /// </summary>
 /// <remarks>
 /// Selects are hand-built to test emission and rendering independently of the gate. Rendered bodies must equal
-/// the driver-LINQ baselines in the specification suite byte-for-byte.
+/// the baselines in the specification suite byte-for-byte.
 /// </remarks>
 public class NativeVectorSearchStageTests
 {
@@ -269,7 +269,7 @@ public class NativeVectorSearchStageTests
 
         Assert.Equal(FloatsBaseline, pipeline[0].ToString());
 
-        // The limit is genuinely read per execution — and the driver derives numCandidates from it.
+        // The limit is genuinely read per execution — and numCandidates is derived from it.
         var second = factory.Build(BuildContext(new Dictionary<string, object?>
         {
             [vectorName] = InputVector,

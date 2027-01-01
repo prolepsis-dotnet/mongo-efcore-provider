@@ -83,7 +83,7 @@ public class NativeReferencedCollectionPredicateTests(TemporaryDatabaseFixture d
         return names;
     }
 
-    /// <summary>NativeOnly and Native answer exactly.</summary>
+    /// <summary>The query returns exactly the <paramref name="expected"/> rows, in that order.</summary>
     private void AssertExact(Func<Ctx, List<string>> query, List<string> expected)
     {
         var names = Seed();
@@ -151,7 +151,7 @@ public class NativeReferencedCollectionPredicateTests(TemporaryDatabaseFixture d
         var names = Seed();
 
         using var db = Create(names);
-        NativeModeAssert.TwiceWithDifferentValues(v => CountAbove(db, (int)v!), 15, ["A1", "A2", "B1"], 650, ["A2"]);
+        NativeQueryAssert.TwiceWithDifferentValues(v => CountAbove(db, (int)v!), 15, ["A1", "A2", "B1"], 650, ["A2"]);
     }
 
     [Fact]
@@ -203,7 +203,7 @@ public class NativeReferencedCollectionPredicateTests(TemporaryDatabaseFixture d
 
     // What the lookup brings back depends on what reads it: a bare Count only needs the count and a bare Any one id, whereas
     // anything that reads the elements keeps the whole array. Results are checked on every shape; the MQL pins the cheap forms.
-    private (List<string> Rows, string Mql) RunNativeOnly(Func<Ctx, List<string>> query)
+    private (List<string> Rows, string Mql) RunWithMql(Func<Ctx, List<string>> query)
     {
         var names = Seed();
         var (loggerFactory, spy) = Utilities.SpyLoggerProvider.Create();
@@ -222,7 +222,7 @@ public class NativeReferencedCollectionPredicateTests(TemporaryDatabaseFixture d
     [Fact]
     public void A_lookup_only_Count_reads_returns_the_count_not_the_orders()
     {
-        var (rows, mql) = RunNativeOnly(db => Ids(db.Set<Cust>().Where(c => c.Orders.Count > 1).OrderBy(c => c.Id)));
+        var (rows, mql) = RunWithMql(db => Ids(db.Set<Cust>().Where(c => c.Orders.Count > 1).OrderBy(c => c.Id)));
 
         Assert.Equal(["A1"], rows);
         Assert.Contains("\"pipeline\" : [{ \"$count\" : \"n\" }]", mql);
@@ -231,7 +231,7 @@ public class NativeReferencedCollectionPredicateTests(TemporaryDatabaseFixture d
     [Fact]
     public void A_projected_Count_returns_the_count_not_the_orders()
     {
-        var (rows, mql) = RunNativeOnly(db => db.Set<Cust>().OrderBy(c => c.Id).Select(c => new { c.Id, N = c.Orders.Count() }).AsEnumerable()
+        var (rows, mql) = RunWithMql(db => db.Set<Cust>().OrderBy(c => c.Id).Select(c => new { c.Id, N = c.Orders.Count() }).AsEnumerable()
             .Select(x => $"{x.Id}:{x.N}").ToList());
 
         Assert.Equal(["A1:3", "A2:1", "B1:1", "C0:0"], rows);
@@ -241,7 +241,7 @@ public class NativeReferencedCollectionPredicateTests(TemporaryDatabaseFixture d
     [Fact]
     public void A_lookup_only_a_bare_Any_reads_returns_one_id()
     {
-        var (rows, mql) = RunNativeOnly(db => Ids(db.Set<Cust>().Where(c => c.Orders.Any()).OrderBy(c => c.Id)));
+        var (rows, mql) = RunWithMql(db => Ids(db.Set<Cust>().Where(c => c.Orders.Any()).OrderBy(c => c.Id)));
 
         Assert.Equal(["A1", "A2", "B1"], rows);
         Assert.Contains("\"pipeline\" : [{ \"$limit\" : 1 }, { \"$project\" : { \"_id\" : 1 } }]", mql);
@@ -251,7 +251,7 @@ public class NativeReferencedCollectionPredicateTests(TemporaryDatabaseFixture d
     [Fact]
     public void A_negated_bare_Any_keeps_the_empty_group()
     {
-        var (rows, mql) = RunNativeOnly(db => Ids(db.Set<Cust>().Where(c => !c.Orders.Any()).OrderBy(c => c.Id)));
+        var (rows, mql) = RunWithMql(db => Ids(db.Set<Cust>().Where(c => !c.Orders.Any()).OrderBy(c => c.Id)));
 
         Assert.Equal(["C0"], rows);
         Assert.Contains("\"$limit\" : 1", mql);
@@ -260,7 +260,7 @@ public class NativeReferencedCollectionPredicateTests(TemporaryDatabaseFixture d
     [Fact]
     public void Count_and_Any_of_one_navigation_share_a_count_lookup()
     {
-        var (rows, mql) = RunNativeOnly(db => Ids(db.Set<Cust>().Where(c => c.Orders.Any() && c.Orders.Count < 3).OrderBy(c => c.Id)));
+        var (rows, mql) = RunWithMql(db => Ids(db.Set<Cust>().Where(c => c.Orders.Any() && c.Orders.Count < 3).OrderBy(c => c.Id)));
 
         Assert.Equal(["A2", "B1"], rows);
         Assert.Contains("$count", mql);
@@ -269,7 +269,7 @@ public class NativeReferencedCollectionPredicateTests(TemporaryDatabaseFixture d
     [Fact]
     public void A_Count_beside_an_aggregate_over_the_elements_keeps_the_whole_array()
     {
-        var (rows, mql) = RunNativeOnly(db => Ids(db.Set<Cust>().Where(c => c.Orders.Count > 0 && c.Orders.Sum(o => o.Total) > 100).OrderBy(c => c.Id)));
+        var (rows, mql) = RunWithMql(db => Ids(db.Set<Cust>().Where(c => c.Orders.Count > 0 && c.Orders.Sum(o => o.Total) > 100).OrderBy(c => c.Id)));
 
         Assert.Equal(["A1", "A2"], rows);
         Assert.DoesNotContain("$count", mql);
@@ -278,7 +278,7 @@ public class NativeReferencedCollectionPredicateTests(TemporaryDatabaseFixture d
     [Fact]
     public void A_bare_Any_beside_Any_with_a_predicate_keeps_the_whole_array()
     {
-        var (rows, mql) = RunNativeOnly(db => Ids(db.Set<Cust>().Where(c => c.Orders.Any() && c.Orders.Any(o => o.Total > 100)).OrderBy(c => c.Id)));
+        var (rows, mql) = RunWithMql(db => Ids(db.Set<Cust>().Where(c => c.Orders.Any() && c.Orders.Any(o => o.Total > 100)).OrderBy(c => c.Id)));
 
         Assert.Equal(["A1", "A2"], rows);
         Assert.DoesNotContain("\"$limit\" : 1", mql);
@@ -288,13 +288,13 @@ public class NativeReferencedCollectionPredicateTests(TemporaryDatabaseFixture d
     [Fact]
     public void A_Count_beside_the_first_element_by_a_key_keeps_the_whole_array()
     {
-        var (countFirst, countFirstMql) = RunNativeOnly(db => Ids(db.Set<Cust>().Where(c => c.Orders.Count > 0)
+        var (countFirst, countFirstMql) = RunWithMql(db => Ids(db.Set<Cust>().Where(c => c.Orders.Count > 0)
             .OrderByDescending(c => c.Orders.OrderByDescending(o => o.Total).Select(o => (int?)o.Total).FirstOrDefault())));
 
         Assert.Equal(["A2", "A1", "B1"], countFirst);
         Assert.DoesNotContain("$count", countFirstMql);
 
-        var (countLast, countLastMql) = RunNativeOnly(db => Ids(db.Set<Cust>()
+        var (countLast, countLastMql) = RunWithMql(db => Ids(db.Set<Cust>()
             .OrderByDescending(c => c.Orders.OrderByDescending(o => o.Total).Select(o => (int?)o.Total).FirstOrDefault())
             .Where(c => c.Orders.Count > 0)));
 
@@ -305,7 +305,7 @@ public class NativeReferencedCollectionPredicateTests(TemporaryDatabaseFixture d
     [Fact]
     public void A_bare_Any_beside_the_first_element_by_a_key_keeps_the_whole_array()
     {
-        var (rows, mql) = RunNativeOnly(db => Ids(db.Set<Cust>().Where(c => c.Orders.Any())
+        var (rows, mql) = RunWithMql(db => Ids(db.Set<Cust>().Where(c => c.Orders.Any())
             .OrderBy(c => c.Orders.OrderByDescending(o => o.Total).Select(o => (int?)o.Total).FirstOrDefault())));
 
         Assert.Equal(["B1", "A1", "A2"], rows);
@@ -315,7 +315,7 @@ public class NativeReferencedCollectionPredicateTests(TemporaryDatabaseFixture d
     [Fact]
     public void A_Count_filter_before_a_projected_list_leaves_the_list_its_own_array()
     {
-        var (rows, mql) = RunNativeOnly(db => db.Set<Cust>().Where(c => c.Orders.Count > 1)
+        var (rows, mql) = RunWithMql(db => db.Set<Cust>().Where(c => c.Orders.Count > 1)
             .Select(c => new { c.Id, Orders = c.Orders.ToList() }).AsEnumerable()
             .Select(x => $"{x.Id}:{string.Join(",", x.Orders.Select(o => o.Id).Order())}").ToList());
 
@@ -324,8 +324,7 @@ public class NativeReferencedCollectionPredicateTests(TemporaryDatabaseFixture d
         Assert.Contains("\"foreignField\" : \"CustId\", \"as\" : \"_lookup_Ord_CustId__id\"", mql);
     }
 
-    // A count-shaped or presence-shaped lookup has no array to index or wrap: negating it must still translate and answer exactly. NativeOnly and
-    // Native must answer.
+    // A count-shaped or presence-shaped lookup has no array to index or wrap: negating it must still translate and answer exactly.
     [Fact]
     public void Where_not_Count_greater_than()
         => AssertExact(db => SortedIds(db.Set<Cust>().Where(c => !(c.Orders.Count > 1))), ["A2", "B1", "C0"]);

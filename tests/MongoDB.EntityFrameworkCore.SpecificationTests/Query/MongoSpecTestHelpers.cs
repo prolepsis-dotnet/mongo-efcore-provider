@@ -31,8 +31,7 @@ internal static class MongoSpecTestHelpers
     /// <see cref="NativeTranslationNotSupportedException"/>, or an <see cref="InvalidOperationException"/> that is EF's
     /// "The LINQ expression ... could not be translated" failure or EF's "Calling 'ShapedQueryExpression.VisitChildren'
     /// is not allowed" (the projection binder could not handle a shaper). Any other
-    /// <see cref="InvalidOperationException"/> (e.g. a materialization bug) is not accepted, and neither is an exception
-    /// from the driver's LINQ provider.
+    /// <see cref="InvalidOperationException"/> (e.g. a materialization bug) is not accepted.
     /// </summary>
     internal static bool IsTranslationFailure(Exception exception)
         => exception is NativeTranslationNotSupportedException

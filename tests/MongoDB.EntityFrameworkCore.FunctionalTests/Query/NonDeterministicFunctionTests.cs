@@ -94,7 +94,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
 
     // EF leaves Guid.NewGuid() in the tree, so a closed DateTime receiver of a native $dateAdd that contains one reaches
     // MongoExpressionTranslator.TryEvaluateClosedSubtree, which would otherwise evaluate it once at translation time.
-    // The central non-deterministic-call scan refuses it in every mode, before the native/fallback decision.
+    // The central non-deterministic-call scan refuses it.
     [Fact]
     public void Guid_NewGuid_in_closed_date_add_receiver_throws()
     {
@@ -365,7 +365,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
     }
 
     // Pinned: before EF-255 a Random call in a projection was also evaluated once and returned the same value for every
-    // row (the driver folds it into a constant), so it was never a working per-row client evaluation. It now fails loudly.
+    // row (the driver folded it into a constant), so it was never a working per-row client evaluation. It now fails loudly.
     [Fact]
     public void Random_in_projection_throws_rather_than_repeating_one_value()
     {

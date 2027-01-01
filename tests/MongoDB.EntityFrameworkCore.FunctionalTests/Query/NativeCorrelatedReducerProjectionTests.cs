@@ -241,8 +241,8 @@ public class NativeCorrelatedReducerProjectionTests(TemporaryDatabaseFixture dat
     }
 
     // The shapes the correlated reducer leaf declines (it has one row per animal and one sub-pipeline per alias) are element leaves: a keyed
-    // lookup per distinct (filter, sort, skip, limit) that the shaper reads with the real LINQ operator. Run under NativeOnly, so each is
-    // answered natively or the test fails. Rex holds Microchip (rank 1) and Tattoo (rank 2).
+    // lookup per distinct (filter, sort, skip, limit) that the shaper reads with the real LINQ operator.
+    // Rex holds Microchip (rank 1) and Tattoo (rank 2).
 
     [Fact]
     public void Two_leaves_over_one_navigation_read_their_own_rows()
@@ -1105,7 +1105,7 @@ public class NativeCorrelatedReducerProjectionTests(TemporaryDatabaseFixture dat
     }
 
     /// <summary>
-    /// An <c>OrDefault</c> terminal under a member read inside an operator is refused in every mode, naming why: EF null-propagates
+    /// An <c>OrDefault</c> terminal under a member read inside an operator is refused, naming why: EF null-propagates
     /// <c>FirstOrDefault().Rank</c> where C# would throw, so the shaper cannot evaluate the operator in C#.
     /// </summary>
     [Theory]
@@ -1266,10 +1266,10 @@ public class NativeCorrelatedReducerProjectionTests(TemporaryDatabaseFixture dat
     }
 
     [Fact]
-    public async Task Correlated_reducer_projection_with_predicate_and_ordering_succeeds_under_NativeOnly()
+    public async Task Correlated_reducer_projection_with_predicate_and_ordering_succeeds()
     {
         using var db = CreateEmptyContext(
-            nameof(Correlated_reducer_projection_with_predicate_and_ordering_succeeds_under_NativeOnly),
+            nameof(Correlated_reducer_projection_with_predicate_and_ordering_succeeds),
             out var animals, out var methods);
 
         var animalId = ObjectId.GenerateNewId();
@@ -1294,7 +1294,7 @@ public class NativeCorrelatedReducerProjectionTests(TemporaryDatabaseFixture dat
 
     //
     // EF's nav-expansion widens the member to Nullable<T> inside the inner Select and converts back to T at the
-    // end, so the recognizer sees a Convert leaf rather than a MethodCallExpression. NativeOnly throughout.
+    // end, so the recognizer sees a Convert leaf rather than a MethodCallExpression.
 
     [Fact]
     public void FirstOrDefault_over_a_non_nullable_int_member_returns_the_correct_value()
@@ -1442,7 +1442,6 @@ public class NativeCorrelatedReducerProjectionTests(TemporaryDatabaseFixture dat
 
     /// <summary>
     /// Reducer leaf beside a whole-entity <c>$$ROOT</c> leaf, over the widened (non-nullable member) shape.
-    /// No driver-LINQ fallback exists, so a decline would be a hard failure.
     /// </summary>
     [Fact]
     public void Whole_root_entity_leaf_beside_a_reducer_leaf_reads_both_correctly()

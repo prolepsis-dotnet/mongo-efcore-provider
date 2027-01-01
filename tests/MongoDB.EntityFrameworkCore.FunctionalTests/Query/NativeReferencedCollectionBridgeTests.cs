@@ -27,7 +27,7 @@ using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
-/// Aggregate, quantifier, predicate and ordering leaves over a cross-document collection, under NativeOnly and Native. Same
+/// Aggregate, quantifier, predicate and ordering leaves over a cross-document collection. Same
 /// data and expectations as <see cref="NativeReferencedCollectionAggregateTests"/> and
 /// <see cref="NativeReferencedCollectionPredicateTests"/>.
 /// </summary>
@@ -215,7 +215,7 @@ public class NativeReferencedCollectionBridgeTests(TemporaryDatabaseFixture data
     {
         var names = Seed();
         using var db = Create(names);
-        NativeModeAssert.TwiceWithDifferentValues(
+        NativeQueryAssert.TwiceWithDifferentValues(
             v => CountAbove(db, (int)v!), 15, ["A1:2", "A2:1", "B1:1", "C0:0"], 650, ["A1:0", "A2:1", "B1:0", "C0:0"]);
     }
 

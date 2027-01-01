@@ -47,7 +47,7 @@ public class NativeRelabelCastProjectionTests(TemporaryDatabaseFixture database)
 
     [Fact]
     public void Widening_cast_over_a_string_stored_int_goes_native_and_reads_the_number()
-        => NativeModeAssert.NativeAndExpected(
+        => NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(Seed());
@@ -57,7 +57,7 @@ public class NativeRelabelCastProjectionTests(TemporaryDatabaseFixture database)
 
     [Fact]
     public void Nullable_lift_over_a_string_stored_int_goes_native_and_reads_the_number()
-        => NativeModeAssert.NativeAndExpected(
+        => NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(Seed());
@@ -67,7 +67,7 @@ public class NativeRelabelCastProjectionTests(TemporaryDatabaseFixture database)
 
     [Fact]
     public void Widening_cast_in_an_anonymous_member_goes_native()
-        => NativeModeAssert.NativeAndExpected(
+        => NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(Seed());
@@ -79,7 +79,7 @@ public class NativeRelabelCastProjectionTests(TemporaryDatabaseFixture database)
 
     [Fact]
     public void Narrowing_cast_over_a_string_stored_long_goes_native_and_reads_the_number()
-        => NativeModeAssert.NativeAndExpected(
+        => NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(Seed());

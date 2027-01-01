@@ -69,7 +69,7 @@ public class MongoValueRendererTests
     [Fact]
     public void RenderValue_property_less_constant_with_unmappable_type_throws_native_not_supported()
     {
-        // BsonValue.Create throws ArgumentException for an Index; it must surface as a decline so Native falls back.
+        // BsonValue.Create throws ArgumentException for an Index; it must surface as a refusal.
         var node = new MongoConstantExpression(new System.Index(1), forSerialization: null);
 
         Assert.Throws<NativeTranslationNotSupportedException>(

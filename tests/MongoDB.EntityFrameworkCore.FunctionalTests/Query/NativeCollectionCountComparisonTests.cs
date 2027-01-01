@@ -48,7 +48,7 @@ public class NativeCollectionCountComparisonTests(TemporaryDatabaseFixture datab
 
     [Theory]
 #if EF8
-    // EF9+ rewrites `Count > 0` / `Count != 0` to Any(), which no mode translates (EF-216).
+    // EF9+ rewrites `Count > 0` / `Count != 0` to Any(), so there is no count to compare.
     [InlineData("gt0", new[] { "none:False", "one:True", "two:True" })]
     [InlineData("ne0", new[] { "none:False", "one:True", "two:True" })]
 #endif
@@ -59,7 +59,7 @@ public class NativeCollectionCountComparisonTests(TemporaryDatabaseFixture datab
     public void Count_comparison_leaf_matches_the_stored_orders(string shape, string[] expected)
     {
         var (customers, orders) = Seed();
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(customers, orders);

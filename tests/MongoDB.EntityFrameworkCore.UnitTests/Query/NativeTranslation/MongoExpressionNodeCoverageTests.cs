@@ -594,8 +594,8 @@ public class MongoExpressionNodeCoverageTests
     /// <c>$expr</c> out of an <c>$elemMatch</c> position.
     /// </item>
     /// <item>
-    /// <c>PrefixRewriter.Rewrite</c> is <c>declined</c> (a <see langword="false"/> return, so the caller falls back
-    /// to driver-LINQ) for nodes with no prefixing rule.
+    /// <c>PrefixRewriter.Rewrite</c> is <c>declined</c> (a <see langword="false"/> return, so the caller has no
+    /// translation) for nodes with no prefixing rule.
     /// </item>
     /// <item>
     /// In the <c>(converted)</c> column a <c>true</c> is deliberate: the node reads no property (<c>Constant</c>, <c>Clock</c>, an
@@ -965,7 +965,7 @@ public class MongoExpressionNodeCoverageTests
         ["MongoSizeExpression|QL.Render"] = "rendered",
         // A dictionary entry / ContainsKey exist only in the query dialect: the aggregation dialect deliberately has no
         // arm (a bare $lt over a possibly-missing key answers true in $expr), so a dictionary comparison inside an
-        // $expr-only context falls back (NativeOnly: declines) rather than rendering.
+        // $expr-only context is refused rather than rendered.
         ["MongoDictionaryContainsKeyExpression|Agg.CanRender"] = "false",
         ["MongoDictionaryContainsKeyExpression|Agg.Render"] = "declined",
         ["MongoDictionaryContainsKeyExpression|AllFieldsDefaultSerialized"] = "true",

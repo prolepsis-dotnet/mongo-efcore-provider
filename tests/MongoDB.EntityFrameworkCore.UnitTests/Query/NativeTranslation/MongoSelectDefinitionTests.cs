@@ -192,7 +192,7 @@ public class MongoSelectDefinitionTests
     }
 
     [Fact]
-    public void Fallback_wrong_data_is_false_by_default()
+    public void Hard_decline_is_false_by_default()
     {
         var s = new MongoSelectDefinition();
 
@@ -201,7 +201,7 @@ public class MongoSelectDefinitionTests
     }
 
     [Fact]
-    public void MarkGroupByFallbackUnsafe_sets_the_flag_and_forces_fallback_route()
+    public void MarkGroupByWithJoin_sets_the_flag_and_forces_the_not_translated_route()
     {
         var s = new MongoSelectDefinition();
         s.MarkGroupByWithJoin();
@@ -212,7 +212,7 @@ public class MongoSelectDefinitionTests
     }
 
     [Fact]
-    public void PropagateFallbackWrongDataFrom_copies_the_GroupBy_provenance()
+    public void InheritHardDeclineFrom_copies_the_GroupBy_provenance()
     {
         var groupByInner = new MongoSelectDefinition();
         groupByInner.MarkGroupByWithJoin();
@@ -225,7 +225,7 @@ public class MongoSelectDefinitionTests
     }
 
     [Fact]
-    public void PropagateFallbackWrongDataFrom_a_clean_inner_is_a_no_op()
+    public void InheritHardDeclineFrom_a_clean_inner_is_a_no_op()
     {
         var outer = new MongoSelectDefinition();
         outer.InheritHardDeclineFrom(new MongoSelectDefinition());
@@ -248,7 +248,7 @@ public class MongoSelectDefinitionTests
     }
 
     [Fact]
-    public void Route_is_fallback_after_MarkNotNativelyRepresentable()
+    public void Route_is_NotTranslated_after_MarkNotNativelyRepresentable()
     {
         var select = TestSelect();
         select.AddProjection(new MongoProjection("a", new MongoConstantExpression(1, null)));
@@ -288,7 +288,7 @@ public class MongoSelectDefinitionTests
     }
 
     [Fact]
-    public void Route_is_Fallback_even_when_grouping_set_if_marked_not_native()
+    public void Route_is_NotTranslated_even_when_grouping_set_if_marked_not_native()
     {
         var select = new MongoSelectDefinition();
         select.Grouping = new MongoGrouping(

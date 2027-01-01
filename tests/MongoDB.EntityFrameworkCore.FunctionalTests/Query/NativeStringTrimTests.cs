@@ -27,7 +27,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// Zero-arg <c>Trim()</c>/<c>TrimStart()</c>/<c>TrimEnd()</c> must render an explicit <c>chars</c> option built from
 /// <c>char.IsWhiteSpace</c>: MongoDB's default whitespace set also includes U+0000 (NUL), so omitting it trims
-/// differently from .NET and the driver-LINQ fallback.
+/// differently from .NET.
 /// </summary>
 public class NativeStringTrimTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -81,10 +81,10 @@ public class NativeStringTrimTests(TemporaryDatabaseFixture database) : IClassFi
         var oracle = oracleDb.Entities.AsNoTracking().ToList().Select(selector.Compile())
             .OrderBy(x => x, StringComparer.Ordinal).ToList();
 
-        using var nativeOnly = CreateContext(collection);
-        var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().Select(selector).ToList()
+        using var db = CreateContext(collection);
+        var result = db.Entities.AsNoTracking().Select(selector).ToList()
             .OrderBy(x => x, StringComparer.Ordinal).ToList();
-        Assert.Equal(oracle, nativeOnlyResult);
+        Assert.Equal(oracle, result);
     }
 
     private TestCollection<Row> Seed(string name, params (string Label, string S)[] rows)

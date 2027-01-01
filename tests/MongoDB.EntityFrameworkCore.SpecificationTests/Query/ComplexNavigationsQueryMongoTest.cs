@@ -2678,7 +2678,7 @@ LevelOne.{ "$lookup" : { "from" : "LevelTwo", "localField" : "_id", "foreignFiel
 #else
     public override async Task GroupJoin_SelectMany_with_predicate_using_closure(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
+        // Fails: The query contains an expression that is not translated EF-X527
         await SpecFails.ThrowsAsync(() => base.GroupJoin_SelectMany_with_predicate_using_closure(async), "Expression not supported");
     }
 #endif

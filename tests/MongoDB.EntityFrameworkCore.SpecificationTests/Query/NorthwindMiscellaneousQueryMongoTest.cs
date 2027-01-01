@@ -2490,7 +2490,7 @@ Orders.{ "$match" : { "OrderDate" : { "$ne" : null } } }
         await base.Select_expression_other_to_string(async);
 
         // D-TOSTRING: only the receiver is projected (under the member alias); DateTime.ToString() is evaluated client-side (.NET formatting, not the
-        // driver's ISO $toString).
+        // ISO format of $toString).
         AssertMql(
             """
 Orders.{ "$match" : { "OrderDate" : { "$ne" : null } } }, { "$project" : { "ShipName" : "$OrderDate", "_id" : 0 } }
@@ -4395,42 +4395,42 @@ Customers.{ "$sort" : { "_id" : 1, "Country" : 1 } }, { "$project" : { "City" : 
 #if EF8 || EF9
     public override async Task Random_next_is_not_funcletized_1(bool async)
     {
-        // EF-255: Random.Next has no per-row server-side equivalent; the driver would fold it into one constant,
+        // EF-255: Random.Next has no per-row server-side equivalent, and one constant for all rows would be wrong,
         // so the provider throws instead of returning silently wrong rows.
         await SpecFails.ThrowsAsync<InvalidOperationException>(() => base.Random_next_is_not_funcletized_1(async));
     }
 
     public override async Task Random_next_is_not_funcletized_2(bool async)
     {
-        // EF-255: Random.Next has no per-row server-side equivalent; the driver would fold it into one constant,
+        // EF-255: Random.Next has no per-row server-side equivalent, and one constant for all rows would be wrong,
         // so the provider throws instead of returning silently wrong rows.
         await SpecFails.ThrowsAsync<InvalidOperationException>(() => base.Random_next_is_not_funcletized_2(async));
     }
 
     public override async Task Random_next_is_not_funcletized_3(bool async)
     {
-        // EF-255: Random.Next has no per-row server-side equivalent; the driver would fold it into one constant,
+        // EF-255: Random.Next has no per-row server-side equivalent, and one constant for all rows would be wrong,
         // so the provider throws instead of returning silently wrong rows.
         await SpecFails.ThrowsAsync<InvalidOperationException>(() => base.Random_next_is_not_funcletized_3(async));
     }
 
     public override async Task Random_next_is_not_funcletized_4(bool async)
     {
-        // EF-255: Random.Next has no per-row server-side equivalent; the driver would fold it into one constant,
+        // EF-255: Random.Next has no per-row server-side equivalent, and one constant for all rows would be wrong,
         // so the provider throws instead of returning silently wrong rows.
         await SpecFails.ThrowsAsync<InvalidOperationException>(() => base.Random_next_is_not_funcletized_4(async));
     }
 
     public override async Task Random_next_is_not_funcletized_5(bool async)
     {
-        // EF-255: Random.Next has no per-row server-side equivalent; the driver would fold it into one constant,
+        // EF-255: Random.Next has no per-row server-side equivalent, and one constant for all rows would be wrong,
         // so the provider throws instead of returning silently wrong rows.
         await SpecFails.ThrowsAsync<InvalidOperationException>(() => base.Random_next_is_not_funcletized_5(async));
     }
 
     public override async Task Random_next_is_not_funcletized_6(bool async)
     {
-        // EF-255: Random.Next has no per-row server-side equivalent; the driver would fold it into one constant,
+        // EF-255: Random.Next has no per-row server-side equivalent, and one constant for all rows would be wrong,
         // so the provider throws instead of returning silently wrong rows.
         await SpecFails.ThrowsAsync<InvalidOperationException>(() => base.Random_next_is_not_funcletized_6(async));
     }

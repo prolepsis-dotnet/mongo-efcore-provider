@@ -505,10 +505,10 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
     };
 
     [Fact]
-    public void Mixed_owned_reference_and_owned_collection_goes_native_under_NativeOnly()
+    public void Mixed_owned_reference_and_owned_collection_goes_native()
     {
         var coll = database.MongoDatabase.GetCollection<BsonDocument>(
-            UniqueCollectionName(nameof(Mixed_owned_reference_and_owned_collection_goes_native_under_NativeOnly)));
+            UniqueCollectionName(nameof(Mixed_owned_reference_and_owned_collection_goes_native)));
         coll.InsertOne(new BsonDocument
         {
             { "_id", ObjectId.GenerateNewId() }, { "Title", "Alpha" },
@@ -582,17 +582,17 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
         var collection = SeedBlogs(nameof(Field_sibling_projection_behind_a_parameterized_where_reads_correct_values));
         var titlePrefix = "A"; // a captured local, not a constant — a genuine query parameter
 
-        using (var nativeOnly = CreateContext(collection, BlogModel))
+        using (var db = CreateContext(collection, BlogModel))
         {
-            var nativeOnlyResults = nativeOnly.Entities.AsNoTracking()
+            var results = db.Entities.AsNoTracking()
                 .Where(b => b.Title.StartsWith(titlePrefix))
                 .Select(b => new { b.Address, b.Title })
                 .ToList();
 
-            var nativeOnlyRow = Assert.Single(nativeOnlyResults);
-            Assert.Equal("Alpha", nativeOnlyRow.Title);
-            Assert.Equal("NYC", nativeOnlyRow.Address.City);
-            Assert.Equal("10001", nativeOnlyRow.Address.Zip);
+            var row = Assert.Single(results);
+            Assert.Equal("Alpha", row.Title);
+            Assert.Equal("NYC", row.Address.City);
+            Assert.Equal("10001", row.Address.Zip);
         }
     }
 
@@ -666,9 +666,9 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
     // Two sides with the same selector are combined as documents, before the Select (#252), so the owner's _id isn't compared.
 
     [Fact]
-    public void Owned_reference_entity_leaf_in_anonymous_type_with_Concat_under_NativeOnly()
+    public void Owned_reference_entity_leaf_in_anonymous_type_with_Concat()
     {
-        var collection = SeedBlogs(nameof(Owned_reference_entity_leaf_in_anonymous_type_with_Concat_under_NativeOnly));
+        var collection = SeedBlogs(nameof(Owned_reference_entity_leaf_in_anonymous_type_with_Concat));
         using var db = CreateContext(collection, BlogModel);
 
         var rows =
@@ -680,9 +680,9 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
     }
 
     [Fact]
-    public void Owned_reference_entity_leaf_in_anonymous_type_with_Union_under_NativeOnly()
+    public void Owned_reference_entity_leaf_in_anonymous_type_with_Union()
     {
-        var collection = SeedBlogs(nameof(Owned_reference_entity_leaf_in_anonymous_type_with_Union_under_NativeOnly));
+        var collection = SeedBlogs(nameof(Owned_reference_entity_leaf_in_anonymous_type_with_Union));
         using var db = CreateContext(collection, BlogModel);
 
         var rows =
@@ -694,9 +694,9 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
     }
 
     [Fact]
-    public void Owned_reference_entity_leaf_in_anonymous_type_with_Distinct_under_NativeOnly()
+    public void Owned_reference_entity_leaf_in_anonymous_type_with_Distinct()
     {
-        var collection = SeedBlogs(nameof(Owned_reference_entity_leaf_in_anonymous_type_with_Distinct_under_NativeOnly));
+        var collection = SeedBlogs(nameof(Owned_reference_entity_leaf_in_anonymous_type_with_Distinct));
         using var db = CreateContext(collection, BlogModel);
 
         var rows = db.Entities.AsNoTracking().Select(b => new { b.Address }).Distinct().ToList();
@@ -706,9 +706,9 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
 
     // Two blogs with equal Title and Address, which a dedup including the owner _id would keep apart.
     [Fact]
-    public void Owned_reference_entity_leaf_beside_field_leaf_Distinct_ignores_the_owner_under_NativeOnly()
+    public void Owned_reference_entity_leaf_beside_field_leaf_Distinct_ignores_the_owner()
     {
-        var collection = SeedDuplicateBlogs(nameof(Owned_reference_entity_leaf_beside_field_leaf_Distinct_ignores_the_owner_under_NativeOnly));
+        var collection = SeedDuplicateBlogs(nameof(Owned_reference_entity_leaf_beside_field_leaf_Distinct_ignores_the_owner));
         using var db = CreateContext(collection, BlogModel);
 
         var row = Assert.Single(db.Entities.AsNoTracking().Select(b => new { b.Title, b.Address }).Distinct().ToList());
@@ -770,10 +770,10 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
     }
 
     [Fact]
-    public void Owned_collection_leaf_in_anonymous_type_with_Concat_under_NativeOnly()
+    public void Owned_collection_leaf_in_anonymous_type_with_Concat()
     {
         var coll = database.MongoDatabase.GetCollection<BsonDocument>(UniqueCollectionName(
-            nameof(Owned_collection_leaf_in_anonymous_type_with_Concat_under_NativeOnly)));
+            nameof(Owned_collection_leaf_in_anonymous_type_with_Concat)));
         coll.InsertMany([
             new BsonDocument
             {
@@ -805,10 +805,10 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
     }
 
     [Fact]
-    public void Owned_reference_entity_leaf_with_string_owner_key_in_anonymous_type_with_Union_under_NativeOnly()
+    public void Owned_reference_entity_leaf_with_string_owner_key_in_anonymous_type_with_Union()
     {
         var coll = database.MongoDatabase.GetCollection<BsonDocument>(UniqueCollectionName(
-            nameof(Owned_reference_entity_leaf_with_string_owner_key_in_anonymous_type_with_Union_under_NativeOnly)));
+            nameof(Owned_reference_entity_leaf_with_string_owner_key_in_anonymous_type_with_Union)));
         coll.InsertMany([
             new BsonDocument
             {

@@ -196,7 +196,7 @@ public class ArrayWithNullItemTests(TemporaryDatabaseFixture database) : IClassF
         }
     }
 
-    // The driver path needs $expr for the null, which can't use an index, so it keeps the $in beside it.
+    // An index must be able to serve the filter, also with a null among the lists.
     [Fact]
     public void An_index_finds_the_arrays_of_a_list_that_is_read_once()
     {

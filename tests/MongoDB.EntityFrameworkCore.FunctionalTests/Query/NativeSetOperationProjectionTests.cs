@@ -58,7 +58,7 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
 
     private static List<T> RunSorted<T>(
         TestCollection<Entity> collection, Func<SingleEntityDbContext<Entity>, IQueryable<T>> query, IComparer<T>? comparer = null)
-        => NativeModeAssert.NativeRows(() =>
+        => NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return query(db).ToList().OrderBy(v => v, comparer ?? Comparer<T>.Default).ToList();
@@ -66,7 +66,7 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
 
     private static IEnumerable<string> Texts<T>(
         TestCollection<Entity> collection, Func<SingleEntityDbContext<Entity>, IQueryable<T>> query, Func<T, string> text)
-        => NativeModeAssert.NativeRows(() =>
+        => NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return query(db).AsEnumerable().Select(text).OrderBy(v => v, StringComparer.Ordinal).ToList();
@@ -96,7 +96,7 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
     private List<int> Run(string name, Func<SingleEntityDbContext<Entity>, IQueryable<int>> query)
     {
         var collection = Seed(name);
-        return NativeModeAssert.NativeRows(() =>
+        return NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return query(db).ToList().OrderBy(v => v).ToList();
@@ -182,7 +182,7 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
     public void Union_of_two_member_anonymous_operands_goes_native()
     {
         var collection = Seed(nameof(Union_of_two_member_anonymous_operands_goes_native));
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.Select(x => new { x.Id, x.N })
@@ -197,7 +197,7 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
     public void Union_of_single_member_anonymous_operands_goes_native()
     {
         var collection = Seed(nameof(Union_of_single_member_anonymous_operands_goes_native));
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.Select(x => new { x.Id })
@@ -412,7 +412,7 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
     // Intersect/Except. The difference stage groups on $$ROOT after each operand's $project, so the operands must share an
     // alias: without the re-alias `{_id: 2}` never equals `{_v: 2}` (Intersect would be empty, Except all of source1).
     // Ids {1, 2, 3, 4}; N + 1 = {11, 21, 2, 11}.
-    private static List<T> RunNativeOnlySorted<T>(TestCollection<Entity> collection, Func<SingleEntityDbContext<Entity>, IQueryable<T>> query)
+    private static List<T> RunOrdered<T>(TestCollection<Entity> collection, Func<SingleEntityDbContext<Entity>, IQueryable<T>> query)
     {
         using var db = CreateContext(collection);
         return query(db).ToList().OrderBy(v => v).ToList();
@@ -422,8 +422,8 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
     public void Intersect_and_Except_of_key_column_and_computed_scalar_re_align_the_second_operand()
     {
         var collection = Seed(nameof(Intersect_and_Except_of_key_column_and_computed_scalar_re_align_the_second_operand));
-        Assert.Equal([2], RunNativeOnlySorted(collection, db => db.Entities.Select(x => x.Id).Intersect(db.Entities.Select(x => x.N + 1))));
-        Assert.Equal([1, 3, 4], RunNativeOnlySorted(collection, db => db.Entities.Select(x => x.Id).Except(db.Entities.Select(x => x.N + 1))));
+        Assert.Equal([2], RunOrdered(collection, db => db.Entities.Select(x => x.Id).Intersect(db.Entities.Select(x => x.N + 1))));
+        Assert.Equal([1, 3, 4], RunOrdered(collection, db => db.Entities.Select(x => x.Id).Except(db.Entities.Select(x => x.N + 1))));
     }
 
     // A constant first operand against a column: (Id, N) = (1, 8), (2, 20). The constant is `_v`, N is re-aliased to
@@ -433,10 +433,10 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
     public void Intersect_and_Except_of_constant_and_column_compare_the_constant_with_each_row()
     {
         var collection = SeedWithAnEight(nameof(Intersect_and_Except_of_constant_and_column_compare_the_constant_with_each_row));
-        Assert.Equal([8], RunNativeOnlySorted(collection, db => db.Entities.Select(x => 8).Intersect(db.Entities.Select(x => x.N))));
-        Assert.Equal([], RunNativeOnlySorted(collection, db => db.Entities.Select(x => 8).Except(db.Entities.Select(x => x.N))));
-        Assert.Equal([], RunNativeOnlySorted(collection, db => db.Entities.Select(x => 8).Intersect(db.Entities.Select(x => x.Id))));
-        Assert.Equal([8], RunNativeOnlySorted(collection, db => db.Entities.Select(x => 8).Except(db.Entities.Select(x => x.Id))));
+        Assert.Equal([8], RunOrdered(collection, db => db.Entities.Select(x => 8).Intersect(db.Entities.Select(x => x.N))));
+        Assert.Equal([], RunOrdered(collection, db => db.Entities.Select(x => 8).Except(db.Entities.Select(x => x.N))));
+        Assert.Equal([], RunOrdered(collection, db => db.Entities.Select(x => 8).Intersect(db.Entities.Select(x => x.Id))));
+        Assert.Equal([8], RunOrdered(collection, db => db.Entities.Select(x => 8).Except(db.Entities.Select(x => x.Id))));
     }
 
     // A projected Distinct as the second operand is re-aliased too (its flattened `N` becomes `_id`). N = {10, 20, 1, 10}.
@@ -489,7 +489,7 @@ public class NativeSetOperationProjectionTests(TemporaryDatabaseFixture database
     public void Union_of_grouped_constant_key_and_anonymous_column_operand_goes_native()
     {
         var collection = Seed(nameof(Union_of_grouped_constant_key_and_anonymous_column_operand_goes_native));
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.GroupBy(x => 8).Select(g => new { A = g.Key, C = g.Count() })

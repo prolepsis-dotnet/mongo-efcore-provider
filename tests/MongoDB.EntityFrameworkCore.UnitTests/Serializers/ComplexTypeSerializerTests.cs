@@ -32,8 +32,8 @@ using MongoDB.EntityFrameworkCore.Serializers;
 namespace MongoDB.EntityFrameworkCore.UnitTests.Serializers;
 
 /// <summary>
-/// Member lookup through the serializers the factory builds for complex properties: what driver-LINQ (the bulk
-/// bridge) sees when it asks an entity serializer, and then a complex-type serializer, where a member is stored.
+/// Member lookup through the serializers the factory builds for complex properties: where an entity
+/// serializer, and then a complex-type serializer, says that a member is stored.
 /// </summary>
 public static class ComplexTypeSerializerTests
 {

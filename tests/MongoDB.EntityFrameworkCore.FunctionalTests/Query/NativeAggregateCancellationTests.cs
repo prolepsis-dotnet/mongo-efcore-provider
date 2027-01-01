@@ -26,7 +26,7 @@ using MongoDB.EntityFrameworkCore.Extensions;
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
-/// Scalar aggregates (Count/Sum/Any/Max) honour the cancellation token on every query path: they run lazily at the first
+/// Scalar aggregates (Count/Sum/Any/Max) honour the cancellation token: they run lazily at the first
 /// MoveNext, so a pre-cancelled token throws instead of completing.
 /// </summary>
 public class NativeAggregateCancellationTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>

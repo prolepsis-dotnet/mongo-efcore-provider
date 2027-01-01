@@ -24,7 +24,7 @@ using MongoDB.EntityFrameworkCore.Infrastructure;
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
-/// ExecuteUpdate/ExecuteDelete are never handed to the driver's LINQ provider under Native and NativeOnly. The driver makes a string
+/// An ExecuteUpdate/ExecuteDelete without a native translation is refused. The driver's LINQ provider, which used to run it, made a string
 /// concatenation with a null in it null, so it deleted documents that .NET keeps and stored null over values (#374).
 /// </summary>
 public class BulkOperationsWithoutDriverTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>

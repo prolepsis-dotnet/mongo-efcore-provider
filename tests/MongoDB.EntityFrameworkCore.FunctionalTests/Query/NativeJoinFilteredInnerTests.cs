@@ -142,7 +142,7 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
         return names;
     }
 
-    private void AssertModes(Func<Ctx, List<string>> query, List<string> expected)
+    private void AssertRows(Func<Ctx, List<string>> query, List<string> expected)
     {
         var names = Seed();
 
@@ -152,7 +152,7 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
 
     [Fact]
     public void Filter_only_inner_of_an_inner_join()
-        => AssertModes(
+        => AssertRows(
             db => (from c in db.Set<Cust>()
                    join o in db.Set<Ord>().Where(o => o.Total < 500) on c.Id equals o.CustId
                    select new { c, o }).AsNoTracking().AsEnumerable()
@@ -161,7 +161,7 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
 
     [Fact]
     public void Filter_only_inner_of_a_left_join()
-        => AssertModes(
+        => AssertRows(
             db => (from c in db.Set<Cust>()
                    join o in db.Set<Ord>().Where(o => o.Total < 500) on c.Id equals o.CustId into g
                    from o in g.DefaultIfEmpty()
@@ -172,7 +172,7 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
 
     [Fact]
     public void Filter_and_reference_Include_on_the_inner_keeps_one_customer_instance()
-        => AssertModes(
+        => AssertRows(
             db => (from c in db.Set<Cust>().Where(c => c.Id.StartsWith("A"))
                    join o in db.Set<Ord>().Where(o => o.Total < 500).Include(o => o.Cust) on c.Id equals o.CustId
                    select new { c, o }).AsNoTrackingWithIdentityResolution().AsEnumerable()
@@ -183,7 +183,7 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
 
     [Fact]
     public void Reference_Include_on_a_bare_inner_is_unchanged()
-        => AssertModes(
+        => AssertRows(
             db => (from c in db.Set<Cust>()
                    join o in db.Set<Ord>().Include(o => o.Cust) on c.Id equals o.CustId
                    select new { c, o }).AsNoTracking().AsEnumerable()
@@ -192,7 +192,7 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
 
     [Fact]
     public void Conjunction_in_the_inner_filter()
-        => AssertModes(
+        => AssertRows(
             db => (from c in db.Set<Cust>()
                    join o in db.Set<Ord>().Where(o => o.Total < 500 && o.Id != 2) on c.Id equals o.CustId
                    select new { c, o }).AsNoTracking().AsEnumerable()
@@ -207,7 +207,7 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
     public void Dictionary_parameter_in_the_inner_filter_is_compared_as_a_value(string key, string value, string[] expected)
     {
         var labels = new Dictionary<string, string> { [key] = value };
-        AssertModes(
+        AssertRows(
             db => (from c in db.Set<Cust>()
                    join o in db.Set<Ord>().Where(o => o.Labels == labels) on c.Id equals o.CustId
                    select new { c, o }).AsNoTracking().AsEnumerable()
@@ -229,9 +229,9 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
         // One context, one lambda: the second run hits the compiled-query cache, so a baked value would repeat the
         // first run's rows.
         using var db = Create(names);
-        NativeModeAssert.TwiceWithDifferentValues(
+        NativeQueryAssert.TwiceWithDifferentValues(
             v => ParameterizedQuery(db, (int?)v), 25, ["A1:1", "A1:2"], 500, ["A1:1", "A1:2", "B1:5"]);
-        NativeModeAssert.TwiceWithDifferentValues(
+        NativeQueryAssert.TwiceWithDifferentValues(
             v => ParameterizedQuery(db, (int?)v), 5, [], null, []);
     }
 
@@ -296,7 +296,7 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
     // same sub-pipeline, so each kept order carries its own lines and a filtered-out order's lines are never read.
     [Fact]
     public void Collection_Include_on_a_filtered_inner_reads_the_kept_orders_lines()
-        => AssertModes(
+        => AssertRows(
             db => (from c in db.Set<Cust>()
                    join o in db.Set<Ord>().Where(o => o.Total < 500).Include(o => o.Lines) on c.Id equals o.CustId
                    select new { c, o }).AsNoTracking().AsEnumerable()
@@ -319,25 +319,25 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
 
     [Fact]
     public void Derived_entity_set_returns_only_the_derived_type()
-        => AssertModes(
+        => AssertRows(
             db => db.Set<Dog>().AsNoTracking().AsEnumerable().Select(d => d.Name).OrderBy(n => n).ToList(),
             ["Fido", "Rex", "Zed"]);
 
     [Fact]
     public void Derived_entity_set_with_a_filter_returns_only_the_derived_type()
-        => AssertModes(
+        => AssertRows(
             db => db.Set<Dog>().Where(d => d.Name != "Zed").AsNoTracking().AsEnumerable().Select(d => d.Name).OrderBy(n => n).ToList(),
             ["Fido", "Rex"]);
 
     [Fact]
     public void Sibling_derived_entity_set_returns_only_its_own_type()
-        => AssertModes(
+        => AssertRows(
             db => db.Set<Cat>().AsNoTracking().AsEnumerable().Select(c => c.Name).OrderBy(n => n).ToList(),
             ["Tom"]);
 
     [Fact]
     public void Derived_entity_set_as_the_outer_side_of_a_join_returns_only_the_derived_type()
-        => AssertModes(
+        => AssertRows(
             db => (from d in db.Set<Dog>()
                    join c in db.Set<Cust>() on d.OwnerId equals c.Id
                    select new { c, d }).AsNoTracking().AsEnumerable().Select(x => $"{x.c.Id}:{x.d.Name}").OrderBy(s => s).ToList(),
@@ -345,7 +345,7 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
 
     [Fact]
     public void Derived_entity_set_as_a_join_inner_returns_only_the_derived_type()
-        => AssertModes(
+        => AssertRows(
             db => (from c in db.Set<Cust>()
                    join d in db.Set<Dog>() on c.Id equals d.OwnerId
                    select new { c, d }).AsNoTracking().AsEnumerable().Select(x => $"{x.c.Id}:{x.d.Name}").OrderBy(s => s).ToList(),
@@ -354,7 +354,7 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
     // Without the narrowing, Tom the Cat would come back as a Dog named Tom.
     [Fact]
     public void Derived_entity_set_as_a_join_inner_projected_to_scalars_never_returns_the_sibling_type()
-        => AssertModes(
+        => AssertRows(
             db => (from c in db.Set<Cust>()
                    join d in db.Set<Dog>() on c.Id equals d.OwnerId
                    select new { c.Id, d.Name }).AsEnumerable().Select(x => $"{x.Id}:{x.Name}").OrderBy(s => s).ToList(),
@@ -362,7 +362,7 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
 
     [Fact]
     public void Derived_entity_set_with_a_filtered_inner_keeps_the_discriminator_and_the_filter()
-        => AssertModes(
+        => AssertRows(
             db => (from c in db.Set<Cust>()
                    join d in db.Set<Dog>().Where(d => d.Name != "Zed") on c.Id equals d.OwnerId
                    select new { c, d }).AsNoTracking().AsEnumerable().Select(x => $"{x.c.Id}:{x.d.Name}").OrderBy(s => s).ToList(),
@@ -370,7 +370,7 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
 
     [Fact]
     public void ThenInclude_on_the_inner_reference_Include_with_a_filtered_inner_keeps_the_filter()
-        => AssertModes(
+        => AssertRows(
             db => (from c in db.Set<Cust>()
                    join o in db.Set<Ord>().Where(o => o.Total < 500).Include(o => o.Cust).ThenInclude(c => c!.Region) on c.Id equals o.CustId
                    select new { c, o }).AsNoTracking().AsEnumerable()
@@ -395,7 +395,7 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
 
     [Fact]
     public void Inner_projection_over_a_filter_applies_the_filter()
-        => AssertModes(
+        => AssertRows(
             // EF keeps an inner Select as a pending selector applied to the join result, so at join time the inner is
             // just the filtered scan: the same carried-filter shape as the first test, projected afterwards.
             db => (from c in db.Set<Cust>()

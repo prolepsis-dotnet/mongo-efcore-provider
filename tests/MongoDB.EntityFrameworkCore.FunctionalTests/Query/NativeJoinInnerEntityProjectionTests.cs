@@ -100,7 +100,7 @@ public class NativeJoinInnerEntityProjectionTests(TemporaryDatabaseFixture datab
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             var rows = db.Articles.AsTracking().Join(db.Categories, a => a.CategoryId, c => c.Id, (a, c) => new { A = c, B = c })
@@ -128,7 +128,7 @@ public class NativeJoinInnerEntityProjectionTests(TemporaryDatabaseFixture datab
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             var articles = tracked ? db.Articles.AsTracking() : db.Articles.AsNoTracking();
@@ -155,7 +155,7 @@ public class NativeJoinInnerEntityProjectionTests(TemporaryDatabaseFixture datab
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             return db.Articles.LeftJoin(db.Categories, a => a.CategoryId, c => c.Id, (a, c) => new { a, c }).OrderBy(x => x.a.Id).ToList()
@@ -171,7 +171,7 @@ public class NativeJoinInnerEntityProjectionTests(TemporaryDatabaseFixture datab
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             var mixed = db.Articles.AsNoTracking().Join(db.Categories, a => a.CategoryId, c => c.Id, (a, c) => new { a.Title, c })
@@ -191,7 +191,7 @@ public class NativeJoinInnerEntityProjectionTests(TemporaryDatabaseFixture datab
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             var articles = tracked ? db.Articles.AsTracking() : db.Articles.AsNoTracking();
@@ -218,7 +218,7 @@ public class NativeJoinInnerEntityProjectionTests(TemporaryDatabaseFixture datab
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             return db.Articles.AsNoTracking().OrderBy(a => a.Id).LeftJoin(db.Categories, a => a.CategoryId, c => c.Id, (a, c) => c).ToList()

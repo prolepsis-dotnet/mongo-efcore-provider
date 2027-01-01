@@ -24,7 +24,7 @@ using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 
 /// <summary>
-/// The model, seed and per-mode assertion shared by the composition tests (<see cref="ComplexTypeCompositionTests"/>,
+/// The model and seed shared by the composition tests (<see cref="ComplexTypeCompositionTests"/>,
 /// <see cref="ComplexTypeJoinCompositionTests"/>): clients with two complex properties of the SAME CLR type stored
 /// differently (<c>Billing</c> under its CLR name with an int <c>Code</c>; <c>Shipping</c> under <c>ship</c>, its City under
 /// <c>town</c>, its Code stored as a string), and orders with their own complex <c>Ship</c>, a scalar <c>City</c> and an

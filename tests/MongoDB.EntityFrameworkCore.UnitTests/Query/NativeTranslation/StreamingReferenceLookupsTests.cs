@@ -94,8 +94,7 @@ public class StreamingReferenceLookupsTests
         var (orderEntityType, customerEntityType) = GetEntityTypes();
         var query = new MongoQueryExpression(orderEntityType);
 
-        // Simulate the driver-native LeftJoin: one inner collection, no forced-unwind pending lookup.
-        // UsesDriverJoinFields will be true after this.
+        // One inner collection and no forced-unwind pending lookup: UsesDriverJoinFields will be true after this.
         query.AddInnerCollection(customerEntityType);
 
         Assert.True(query.UsesDriverJoinFields);
