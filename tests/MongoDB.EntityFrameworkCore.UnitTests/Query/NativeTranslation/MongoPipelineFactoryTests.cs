@@ -69,6 +69,36 @@ public class MongoPipelineFactoryTests
         Assert.Equal(first[0], third[0]);
     }
 
+    // Servers before 8.3 don't use an index for an $or that has a constant $expr (#659).
+    [Fact]
+    public void A_bool_parameter_that_is_false_is_the_filter_that_matches_nothing()
+    {
+        var name = GetProperty<Customer>("Name");
+        var predicate = new MongoBinaryExpression(
+            MongoBinaryOperator.OrElse,
+            new MongoParameterExpression("all", forSerialization: null),
+            new MongoBinaryExpression(
+                MongoBinaryOperator.Equal, new MongoFieldExpression(name, "Name"), new MongoParameterExpression("name", name)));
+        var factory = MongoPipelineFactory.Create([new MongoMatchStage(predicate)], new MongoQueryLanguageRenderer());
+
+        AssertMatch(false, "{ $or: [{ _id: { $type: -1 } }, { Name: { $eq: 'a' } }] }");
+        AssertMatch(true, "{ $or: [{ $expr: true }, { Name: { $eq: 'a' } }] }");
+        AssertMatch(false, "{ $or: [{ _id: { $type: -1 } }, { Name: { $eq: 'a' } }] }");
+
+        // `!all`, which is a constant in the same way.
+        factory = MongoPipelineFactory.Create(
+            [new MongoMatchStage(new MongoUnaryExpression(MongoUnaryOperator.Not, new MongoParameterExpression("all", forSerialization: null)))],
+            new MongoQueryLanguageRenderer());
+
+        AssertMatch(true, "{ _id: { $type: -1 } }");
+        AssertMatch(false, "{ $expr: { $not: [false] } }");
+
+        void AssertMatch(bool all, string expected)
+            => Assert.Equal(
+                BsonDocument.Parse(expected),
+                factory.Build(new Dictionary<string, object?> { ["all"] = all, ["name"] = "a" })[0]["$match"]);
+    }
+
     // `args[i]` array-parameter element: Build extracts the element from the raw array value per execution
     // before serializing it.
 

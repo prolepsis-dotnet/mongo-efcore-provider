@@ -1094,6 +1094,12 @@ internal sealed class MongoPipelineFactory
         {
             var element = doc.GetElement(i);
             var newValue = SubstituteValue(element.Value, parameterValues);
+
+            // A filter with a condition that is false in this execution matches nothing, whatever stands beside it. Servers before 8.3 don't use
+            // an index for an $or with a constant $expr in it, but do with this filter.
+            if (element.Name == "$expr" && ConstantCondition(newValue) == false)
+                return MongoQueryLanguageRenderer.AlwaysFalseFilter();
+
             if (ReferenceEquals(newValue, element.Value))
                 continue;
 
@@ -1110,6 +1116,16 @@ internal sealed class MongoPipelineFactory
 
         return doc;
     }
+
+    // The value of an expression that is a bool or a negated one; null if it is anything else.
+    private static bool? ConstantCondition(BsonValue expression)
+        => expression switch
+        {
+            BsonBoolean constant => constant.Value,
+            BsonDocument { ElementCount: 1 } not when not.TryGetValue("$not", out var operand) && operand is BsonArray { Count: 1 } operands
+                => !ConstantCondition(operands[0]),
+            _ => null
+        };
 
     /// <summary>Whether <paramref name="sentinel"/> stands for a parameter whose value is null in this execution.</summary>
     /// <remarks>
