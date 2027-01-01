@@ -528,8 +528,8 @@ public class ComplexTypeBulkTests(TemporaryDatabaseFixture database) : IClassFix
     // ── Filters over complex properties ─────────────────────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// The bulk invariant: ExecuteUpdate and ExecuteDelete select EXACTLY the rows the same query returns (NativeOnly: the
-    /// query runs natively), and those are the hand-written rows. Each operation runs on a fresh seed.
+    /// The bulk invariant: ExecuteUpdate and ExecuteDelete select EXACTLY the rows the same query
+    /// returns, and those are the hand-written rows. Each operation runs on a fresh seed.
     /// </summary>
     private void AssertBulkSelectsTheQueryRows(Expression<Func<BCustomer, bool>> predicate, string[] expected, [CallerMemberName] string name = "")
     {

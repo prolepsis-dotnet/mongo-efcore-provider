@@ -101,7 +101,6 @@ public class GroupByNumberCastTests(TemporaryDatabaseFixture database) : IClassF
         ["Conditional_test"] = q => q.GroupBy(d => d.Double).Select(g => new { P = (int)g.Key == 4 ? new { Id = 1 } : new { Id = 0 } })
     };
 
-    // Driver LINQ refuses these too.
     private static readonly Dictionary<string, Func<IQueryable<Row>, IEnumerable<object?>>> Refusals = new()
     {
         ["Boxed_short"] = q => q.GroupBy(d => d.Double).Select(g => (object)(short)g.Key),

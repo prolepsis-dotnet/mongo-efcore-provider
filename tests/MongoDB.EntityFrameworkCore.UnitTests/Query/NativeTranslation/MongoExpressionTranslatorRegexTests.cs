@@ -117,10 +117,10 @@ public class MongoExpressionTranslatorRegexTests
     [Theory]
     [InlineData(StringComparison.CurrentCulture, false)]
     [InlineData(StringComparison.CurrentCultureIgnoreCase, true)]
-    public void StringComparison_current_culture_is_matched_ordinally_as_driver_LINQ_does(
+    public void StringComparison_current_culture_is_matched_ordinally(
         StringComparison comparison, bool expectedCaseInsensitive)
     {
-        // D-CULTURE: accepted divergence; wrong for culture-special data on both paths.
+        // D-CULTURE: accepted divergence; wrong for culture-special data.
         var translator = BuildTranslator();
         foreach (var method in new[] { nameof(string.StartsWith), nameof(string.EndsWith), nameof(string.Contains) })
         {

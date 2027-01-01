@@ -62,12 +62,12 @@ public class NativeLocalCollectionContainsTests(TemporaryDatabaseFixture databas
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
         });
 
-    /// <summary>Runs <paramref name="query"/> through <c>NativeModeAssert.NativeRows</c>; returns the sorted Names.</summary>
+    /// <summary>Runs <paramref name="query"/> through <c>NativeQueryAssert.NativeRows</c>; returns the sorted Names.</summary>
     private List<string> Names(
         string name, Func<IQueryable<Row>, IQueryable<Row>> query, bool allowEmpty = false)
     {
         var collection = Seed(name);
-        return NativeModeAssert.NativeRows(() =>
+        return NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return query(db.Entities).Select(r => r.Name).AsEnumerable().Order().ToList();
@@ -213,7 +213,7 @@ public class NativeLocalCollectionContainsTests(TemporaryDatabaseFixture databas
             new Row { Id = ObjectId.GenerateNewId(), Name = "other", T = new DateTime(2500, 1, 1, 0, 0, 0, DateTimeKind.Utc) }
         ]);
 
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = CreateContext(collection);
@@ -230,7 +230,7 @@ public class NativeLocalCollectionContainsTests(TemporaryDatabaseFixture databas
         var collection = Seed(nameof(Clock_elements_in_a_filtered_local_collection_match_nothing_stored_without_throwing));
 
         // Main's answer: no row stores a value derived from the moment of the query, and nothing throws.
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = CreateContext(collection);

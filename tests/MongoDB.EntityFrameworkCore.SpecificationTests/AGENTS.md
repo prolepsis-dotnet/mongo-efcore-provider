@@ -8,7 +8,7 @@ adjacent-areas: [all areas — every test mirrors src/ structure]
 # Spec conformance & test infra — AGENTS.md
 
 EF Core's provider-conformance suite plus shared functional-test infrastructure (`FunctionalTests/Utilities/`:
-`TestServer`, `TemporaryDatabaseFixture(Base)`, `TestDatabaseNamer`, `DatabaseCleaner`, `NativeModeAssert`;
+`TestServer`, `TemporaryDatabaseFixture(Base)`, `TestDatabaseNamer`, `DatabaseCleaner`, `NativeQueryAssert`;
 `TestMqlLoggerFactory` is in `SpecificationTests/Utilities/`). Per-area test folders belong to the matching `src/`
 area. Connection and encryption env vars: see root `AGENTS.md`.
 
@@ -24,7 +24,7 @@ area. Connection and encryption env vars: see root `AGENTS.md`.
 - **Known-failing spec tests** carry `// Fails:` (durable gap with a ticket). `// Failed:` is a legacy transitional
   marker; don't add new ones.
 - **EF-version `#if`s**: upstream renamed `IModelCustomizer` → `ITestModelCustomizer` and `Seed()` → `SeedAsync()`
-  between EF8 and EF9+. CI runs all three versions; use `/test-all` locally.
+  between EF8 and EF9+. CI runs all four versions; use `/test-all` locally.
 - **Isolation**: `TemporaryDatabaseFixtureBase.InitializeAsync()` takes a unique name from
   `TestDatabaseNamer.GetUniqueDatabaseName()` (assembly- and EF-version-specific prefix such as
   `EF10-FunctionalTest-` / `EF10-SpecTest-`; startup cleanup only drops its own assembly's prefix); collection

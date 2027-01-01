@@ -202,8 +202,8 @@ public class MongoPipelineFactoryDeferredSlotTests
     [Fact]
     public void Paging_validation_ignores_a_limit_nested_one_level_down()
     {
-        // A $vectorSearch body's `limit` is not a $limit stage; normalizing it would hide the vector-search
-        // error the driver-LINQ path surfaces for limit: 0.
+        // A $vectorSearch body's `limit` is not a $limit stage; normalizing it would replace the vector
+        // search with a filter that matches nothing.
         var factory = new MongoPipelineFactory(
             [
                 MongoPipelineFactory.StageSlot.Deferred(

@@ -176,7 +176,7 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
         var reference = Reference(seed, query);
         Assert.Contains(reference, s => s.Contains(expectedKind + "@"));
 
-        var native = NativeModeAssert.NativeRows(() => Execute(seed, query));
+        var native = NativeQueryAssert.NativeRows(() => Execute(seed, query));
         Assert.Equal(reference, native);
     }
 
@@ -200,7 +200,7 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
     private void AssertDeclines(Func<IQueryable<Order>, IQueryable<Owner>, List<string>> query)
     {
         var seed = Seed();
-        NativeModeAssert.Refused(() => Execute(seed, query));
+        NativeQueryAssert.Refused(() => Execute(seed, query));
     }
 
     [Fact]
@@ -451,7 +451,7 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
     [Fact]
     public void Correlated_reducer_leaf_reads_back_with_the_property_kind()
     {
-        // NativeOnly is compared with the tracked-entity reference.
+        // Compared with the tracked-entity reference.
         Func<IQueryable<Order>, IQueryable<Owner>, List<string>> query = (_, w) =>
         [
             ..w.Select(x => new { x.Name, D = x.Orders.OrderByDescending(o => o.LocalDate).FirstOrDefault()!.LocalDate })
@@ -533,7 +533,7 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
     public void TimeOfDay_projection_over_a_utc_kind_property_stays_native()
     {
         var seed = Seed();
-        var native = NativeModeAssert.NativeRows(() => Execute(seed, (q, _) =>
+        var native = NativeQueryAssert.NativeRows(() => Execute(seed, (q, _) =>
             q.Select(o => o.UtcDate.TimeOfDay).AsEnumerable().Select(t => t.Ticks.ToString()).ToList()));
         Assert.Equal(Sorted([D1.TimeOfDay.Ticks.ToString(), D2.TimeOfDay.Ticks.ToString(), D3.TimeOfDay.Ticks.ToString()]), native);
     }
@@ -591,7 +591,7 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
         ]);
         Assert.Equal(["aFR" + F(D3.ToLocalTime()), "aUK" + F(D2.ToLocalTime()), "bFR" + F(D3.ToLocalTime())], reference);
 
-        var native = NativeModeAssert.NativeRows(() => Execute(seed, (q, _) =>
+        var native = NativeQueryAssert.NativeRows(() => Execute(seed, (q, _) =>
         [
             ..q.Where(o => o.LocalDate > Threshold).AsEnumerable().Select(o => "a" + o.Country + F(o.LocalDate)),
             ..q.Where(o => o.NLocalDate > Threshold).AsEnumerable().Select(o => "b" + o.Country + F(o.LocalDate)),
@@ -625,7 +625,7 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
             q.Where(o => o.LocalDate.AddHours(1) > Threshold).AsEnumerable().Select(o => o.Country + F(o.LocalDate)).ToList();
         var reference = Reference(seed, query);
         Assert.NotEmpty(reference);
-        Assert.Equal(reference, NativeModeAssert.NativeRows(() => Execute(seed, query)));
+        Assert.Equal(reference, NativeQueryAssert.NativeRows(() => Execute(seed, query)));
     }
 
     [Fact]
@@ -650,7 +650,8 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
         ]);
 
     // The server extracts parts from the stored UTC instant, but the entity materializes as local time, so Hour/Date/
-    // Year... would disagree with the C# value. Every path must decline loudly rather than answer wrongly.
+    // Year... would disagree with the C# value. In a final Select the client computes the part; a query that needs it on the server
+    // is refused rather than answered wrongly.
 
     private static readonly (string Name, Func<IQueryable<Order>, List<string>> Local, Func<IQueryable<Order>, List<string>> Utc)[]
         DatePartShapes =
@@ -790,7 +791,7 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
         var seed = Seed();
         var query = DatePartShapes.Single(s => s.Name == shape).Utc;
         var reference = Reference(seed, (o, _) => query(o));
-        var native = NativeModeAssert.NativeRows(() => Execute(seed, (o, _) => query(o)));
+        var native = NativeQueryAssert.NativeRows(() => Execute(seed, (o, _) => query(o)));
         Assert.Equal(reference, native);
     }
 
@@ -800,6 +801,6 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
         var seed = Seed();
         Func<IQueryable<Order>, List<string>> query = q => q.Where(o => o.PlainDate.Hour == 10).Select(o => o.PlainDate.Day + "/" + o.PlainDate.Hour).AsEnumerable().ToList();
         var reference = Reference(seed, (o, _) => query(o));
-        Assert.Equal(reference, NativeModeAssert.NativeRows(() => Execute(seed, (o, _) => query(o))));
+        Assert.Equal(reference, NativeQueryAssert.NativeRows(() => Execute(seed, (o, _) => query(o))));
     }
 }

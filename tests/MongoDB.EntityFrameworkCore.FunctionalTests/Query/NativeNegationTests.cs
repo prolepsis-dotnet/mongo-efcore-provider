@@ -67,9 +67,9 @@ public class NativeNegationTests(TemporaryDatabaseFixture database) : IClassFixt
         => Assert.Single(logs, l => l.Contains("Executed MQL query"));
 
     [Fact]
-    public void NativeOnly_not_over_field_to_field_comparison_succeeds_with_expected_mql()
+    public void Not_over_field_to_field_comparison_succeeds_with_expected_mql()
     {
-        var (collection, logs) = Seed(nameof(NativeOnly_not_over_field_to_field_comparison_succeeds_with_expected_mql));
+        var (collection, logs) = Seed(nameof(Not_over_field_to_field_comparison_succeeds_with_expected_mql));
         using var db = CreateContext(collection, logs);
 
         var result = db.Entities.AsNoTracking().Where(x => !(x.A == x.B)).ToList();
@@ -98,9 +98,9 @@ public class NativeNegationTests(TemporaryDatabaseFixture database) : IClassFixt
     }
 
     [Fact]
-    public void NativeOnly_not_over_field_to_field_comparison_composed_with_and_succeeds()
+    public void Not_over_field_to_field_comparison_composed_with_and_succeeds()
     {
-        var (collection, logs) = Seed(nameof(NativeOnly_not_over_field_to_field_comparison_composed_with_and_succeeds));
+        var (collection, logs) = Seed(nameof(Not_over_field_to_field_comparison_composed_with_and_succeeds));
         using var db = CreateContext(collection, logs);
 
         var result = db.Entities.AsNoTracking().Where(x => x.A > 0 && !(x.A == x.B)).ToList();
@@ -111,9 +111,9 @@ public class NativeNegationTests(TemporaryDatabaseFixture database) : IClassFixt
     // A boolean ternary in predicate position (!(test ? false : true)), handled by TranslateNode and rendered
     // as $cond under the $expr Not fallback.
     [Fact]
-    public void NativeOnly_not_over_boolean_ternary_succeeds_with_expected_mql()
+    public void Not_over_boolean_ternary_succeeds_with_expected_mql()
     {
-        var (collection, logs) = Seed(nameof(NativeOnly_not_over_boolean_ternary_succeeds_with_expected_mql));
+        var (collection, logs) = Seed(nameof(Not_over_boolean_ternary_succeeds_with_expected_mql));
         using var db = CreateContext(collection, logs);
 
         var result = db.Entities.AsNoTracking().Where(x => !(x.A >= 2 ? false : true)).ToList();
@@ -191,11 +191,11 @@ public class NativeNegationTests(TemporaryDatabaseFixture database) : IClassFixt
             nameof(Not_over_and_of_a_value_converted_bare_bool_field_negates_exactly_via_per_field_ne));
 
         // De Morgan's to !Flag || !Other (each a converter-aware $ne); never the truthiness-hazard answer a raw $and gives (only ["p3"]).
-        using (var nativeOnly = CreateLogicalFlagContext(collection, logs))
+        using (var db = CreateLogicalFlagContext(collection, logs))
         {
-            var nativeOnlyLabels = nativeOnly.Entities.AsNoTracking().Where(x => !(x.Flag && x.Other))
+            var labels = db.Entities.AsNoTracking().Where(x => !(x.Flag && x.Other))
                 .ToList().Select(x => x.Label).OrderBy(l => l).ToList();
-            Assert.Equal(["p2", "p3"], nativeOnlyLabels);
+            Assert.Equal(["p2", "p3"], labels);
         }
     }
 
@@ -210,11 +210,11 @@ public class NativeNegationTests(TemporaryDatabaseFixture database) : IClassFixt
         var (collection, logs) = SeedLogicalFlag(
             nameof(Not_over_or_of_a_value_converted_bare_bool_field_negates_exactly_via_per_field_ne));
 
-        using (var nativeOnly = CreateLogicalFlagContext(collection, logs))
+        using (var db = CreateLogicalFlagContext(collection, logs))
         {
-            var nativeOnlyLabels = nativeOnly.Entities.AsNoTracking().Where(x => !(x.Flag || x.Other))
+            var labels = db.Entities.AsNoTracking().Where(x => !(x.Flag || x.Other))
                 .ToList().Select(x => x.Label).OrderBy(l => l).ToList();
-            Assert.Equal(["p3"], nativeOnlyLabels);
+            Assert.Equal(["p3"], labels);
         }
     }
 
@@ -245,14 +245,14 @@ public class NativeNegationTests(TemporaryDatabaseFixture database) : IClassFixt
         ]);
         var collection = database.OpenCollection<NullableItem>(name);
 
-        using var nativeOnly = SingleEntityDbContext.Create(collection, optionsBuilderAction: b =>
+        using var db = SingleEntityDbContext.Create(collection, optionsBuilderAction: b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
         });
 
-        var oracle = nativeOnly.Entities.AsNoTracking().ToList()
+        var oracle = db.Entities.AsNoTracking().ToList()
             .Where(x => !(x.NullableInt < 5 && x.Name == "a")).Select(x => x.Label).OrderBy(l => l, StringComparer.Ordinal);
-        var result = nativeOnly.Entities.AsNoTracking()
+        var result = db.Entities.AsNoTracking()
             .Where(x => !(x.NullableInt < 5 && x.Name == "a")).Select(x => x.Label).ToList()
             .OrderBy(l => l, StringComparer.Ordinal);
 

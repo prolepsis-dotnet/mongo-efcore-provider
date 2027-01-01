@@ -149,7 +149,7 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
         [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
         var collection = SeedRich(name);
-        return NativeModeAssert.NativeRows(() => Rich(collection, query));
+        return NativeQueryAssert.NativeRows(() => Rich(collection, query));
     }
 
     private string LoggedMql<TEntity, T>(
@@ -293,7 +293,7 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
     {
         var collection = SeedRich();
         var prefix = "Par";
-        NativeModeAssert.NativeAndExpected(() => Rich(collection,
+        NativeQueryAssert.NativeRowsEqual(() => Rich(collection,
             q => q.Where(c => c.Address.City.StartsWith(prefix)).OrderBy(c => c.Name).Select(c => c.Address.Location.Lat)),
             [1.5, 2.5]);
     }
@@ -313,14 +313,14 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
     public void Select_EF_Property_spellings_of_complex_leaves()
     {
         var collection = SeedRich();
-        NativeModeAssert.NativeAndExpected(() => Rich(collection, q => q.OrderBy(c => c.Name)
+        NativeQueryAssert.NativeRowsEqual(() => Rich(collection, q => q.OrderBy(c => c.Name)
                 .Select(c => new { c.Name, City = EF.Property<string>(EF.Property<RichAddress>(c, "Address"), "City") }).ToList()
                 .Select(x => x.Name + ":" + x.City)),
             ["Ann:Paris", "Bob:London", "Cid:Paris", "Dee:Berlin", "Eve:Amsterdam"]);
-        NativeModeAssert.NativeAndExpected(() => Rich(collection, q => q.OrderBy(c => c.Name)
+        NativeQueryAssert.NativeRowsEqual(() => Rich(collection, q => q.OrderBy(c => c.Name)
                 .Select(c => EF.Property<RichAddress>(c, "Address").Location.Lon)),
             [10.0, 20.0, 10.0, 30.0, 40.0]);
-        NativeModeAssert.NativeAndExpected(() => Rich(collection, q => q
+        NativeQueryAssert.NativeRowsEqual(() => Rich(collection, q => q
                 .Where(c => EF.Property<string>(EF.Property<RichAddress>(c, "Address"), "City") == "Paris")
                 .OrderBy(c => c.Name).Select(c => c.Name)),
             ["Ann", "Cid"]);
@@ -390,7 +390,7 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
 
         // LINQ's Min skips nulls, so the missing/null Zip doesn't win.
         var minCollection = SeedRich(nameof(Terminal_aggregates_over_complex_leaves) + "_nullablemin");
-        NativeModeAssert.NativeAndExpected(() => Rich(minCollection, q => new[] { q.Min(c => c.Address.Zip) }), [2]);
+        NativeQueryAssert.NativeRowsEqual(() => Rich(minCollection, q => new[] { q.Min(c => c.Address.Zip) }), [2]);
     }
 
     // ── Element names ───────────────────────────────────────────────────────────────────────────────────────────
@@ -422,7 +422,7 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
         }
 
         List<T> Rows<T>(Func<IQueryable<TwoAddressCustomer>, IEnumerable<T>> q)
-            => NativeModeAssert.NativeRows(() => Run(collection, q, Configure));
+            => NativeQueryAssert.NativeRows(() => Run(collection, q, Configure));
 
         Assert.Equal(["Ann"], Rows(q => q.Where(c => c.BillingAddress.City == "Paris").Select(c => c.Name)));
         Assert.Equal(["Bob"], Rows(q => q.Where(c => c.ShippingAddress.City == "Paris").Select(c => c.Name)));
@@ -470,7 +470,7 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
         static void Conventions(ModelConfigurationBuilder cb) => cb.Conventions.Add(_ => new CamelCaseElementNameConvention());
 
         List<T> Rows<T>(Func<IQueryable<RichCustomer>, IEnumerable<T>> q)
-            => NativeModeAssert.NativeRows(() => Run(collection, q, ConfigureRich, Conventions));
+            => NativeQueryAssert.NativeRows(() => Run(collection, q, ConfigureRich, Conventions));
 
         Assert.Equal(["Ann"], Rows(q => q.Where(c => c.Address.City == "Paris").Select(c => c.Name)));
         Assert.Equal(["Bob", "Ann"], Rows(q => q.OrderBy(c => c.Address.Location.Lat).Select(c => c.Name)));
@@ -519,7 +519,7 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
             });
 
         List<T> Rows<T>(Func<IQueryable<RichCustomer>, IEnumerable<T>> q)
-            => NativeModeAssert.NativeRows(() => Run(collection, q, Configure));
+            => NativeQueryAssert.NativeRows(() => Run(collection, q, Configure));
 
         Assert.Equal(["Ann"], Rows(q => q.Where(c => c.Address.City == "Paris").Select(c => c.Name)));
         Assert.Equal(["Decoy"], Rows(q => q.Where(c => c.Address.Location.Lat > 4).Select(c => c.Name)));
@@ -588,7 +588,7 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
         var collection = SeedConverted(nameof(Value_converted_and_represented_complex_leaves_in_equality_predicates));
 
         List<T> Rows<T>(Func<IQueryable<ConvertedCustomer>, IEnumerable<T>> q)
-            => NativeModeAssert.NativeRows(() => Run(collection, q, ConfigureConverted));
+            => NativeQueryAssert.NativeRows(() => Run(collection, q, ConfigureConverted));
 
         Assert.Equal(["Ann", "Cid"], Rows(q => q.Where(c => c.Box.Count == 3).OrderBy(c => c.Name).Select(c => c.Name)));
         Assert.Equal(["Bob"], Rows(q => q.Where(c => c.Box.Code == 2).Select(c => c.Name)));
@@ -634,7 +634,7 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
         Func<IQueryable<RichCustomer>, IEnumerable<(string, double)>> query = q => q.OrderBy(c => c.Name)
             .Select(c => new { Up = c.Address.City.ToUpper(), c.Address.Location.Lat }).ToList().Select(x => (x.Up, x.Lat));
 
-        NativeModeAssert.NativeAndExpected(() => Rich(collection, query),
+        NativeQueryAssert.NativeRowsEqual(() => Rich(collection, query),
             [("PARIS", 1.5), ("LONDON", 0.5), ("PARIS", 2.5), ("BERLIN", 3.5), ("AMSTERDAM", 1.0)]);
     }
 
@@ -709,7 +709,7 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
         var collection = SeedOptional(nameof(Optional_parent_missing_or_null_reads_as_null) + shape);
         var (run, expected) = OptionalParentShapes[shape];
 
-        NativeModeAssert.NativeAndExpected(() => Optional(collection, run), [.. expected]);
+        NativeQueryAssert.NativeRowsEqual(() => Optional(collection, run), [.. expected]);
     }
 
     // EF throws "Nullable object must have a value." when a non-nullable value is read through a null optional complex
@@ -938,11 +938,11 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
         // With complex properties materialized the entity beside the leaf reads correctly in both
         // spellings; it must never return null rows. The whole-entity matrix is in ComplexTypeMaterializationTests.
         var collection = SeedRich();
-        NativeModeAssert.NativeAndExpected(() => Rich(collection, q => q.OrderBy(c => c.Name)
+        NativeQueryAssert.NativeRowsEqual(() => Rich(collection, q => q.OrderBy(c => c.Name)
                 .Select(c => new { c, City = EF.Property<string>(EF.Property<RichAddress>(c, "Address"), "City") }).ToList()
                 .Select(x => x.c.Name + ":" + x.c.Address.Location.Lat + ":" + x.City)),
             ["Ann:1.5:Paris", "Bob:0.5:London", "Cid:2.5:Paris", "Dee:3.5:Berlin", "Eve:1:Amsterdam"]);
-        NativeModeAssert.NativeAndExpected(() => Rich(collection, q => q.OrderBy(c => c.Name)
+        NativeQueryAssert.NativeRowsEqual(() => Rich(collection, q => q.OrderBy(c => c.Name)
                 .Select(c => new { c, c.Address.City }).ToList().Select(x => x.c.Address.City + ":" + x.City)),
             ["Paris:Paris", "London:London", "Paris:Paris", "Berlin:Berlin", "Amsterdam:Amsterdam"]);
     }

@@ -116,9 +116,9 @@ public class NativeNonKeyCorrelationTests(TemporaryDatabaseFixture database)
     ];
 
     /// <summary>
-    /// The count-predicate shapes reach the gate, so NativeOnly refuses them with
+    /// The count-predicate shapes reach the gate, which refuses them with
     /// <see cref="NativeTranslationNotSupportedException"/>. The others (reference <c>SelectMany</c>, correlated
-    /// reducer) fail EF translation in every mode once the recognizer declines.
+    /// reducer) fail EF translation once the recognizer declines.
     /// </summary>
     private static bool IsCountPredicateShape(string shape)
         => shape is "WhereCount" or "NullableWhereCount" or "NoteGuardWhereCount";
@@ -131,7 +131,7 @@ public class NativeNonKeyCorrelationTests(TemporaryDatabaseFixture database)
     ];
 
     [Theory, MemberData(nameof(DecliningShapes))]
-    public void Non_key_correlation_declines_in_NativeOnly(string shape)
+    public void Non_key_correlation_declines(string shape)
     {
         using var db = CreateContext();
         if (IsCountPredicateShape(shape))
@@ -146,9 +146,9 @@ public class NativeNonKeyCorrelationTests(TemporaryDatabaseFixture database)
     }
 
     [Theory, MemberData(nameof(EfRejectedShapes))]
-    public void Non_key_correlation_in_Native_matches_main(string shape)
+    public void Non_key_correlation_that_EF_rejects_fails_to_translate(string shape)
     {
-        // Native fails as canonical main does (EF8/EF9/EF10).
+        // EF's own translation failure, on every EF version.
         using var db = CreateContext();
         var ex = Assert.Throws<InvalidOperationException>(() => Run(db, shape, key: false));
         Assert.Contains("could not be translated", ex.Message);

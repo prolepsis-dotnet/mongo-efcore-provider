@@ -134,7 +134,7 @@ public class NativeOfTypeTests(TemporaryDatabaseFixture database) : IClassFixtur
     [InlineData(true)]  // non-default BsonRepresentation on the discriminator
     public void OfType_value_converted_or_represented_discriminator_goes_native(bool useBsonRepresentation)
     {
-        // Both paths must serialize discriminator values through the property's serializer (as the write path
+        // Discriminator values must be serialized through the property's serializer (as the write path
         // does) so the filter matches the stored converted/represented value rather than the raw model value.
         Action<ModelBuilder> model = useBsonRepresentation
             ? IntDiscriminatorStringRepresentationModel
@@ -149,8 +149,8 @@ public class NativeOfTypeTests(TemporaryDatabaseFixture database) : IClassFixtur
             Assert.Equal([1, 2, 3, 5], sequences);
         }
 
-        using var nativeOnlyDb = Make(collection, model);
-        var result = nativeOnlyDb.Entities.OfType<Customer>().ToList();
+        using var db = Make(collection, model);
+        var result = db.Entities.OfType<Customer>().ToList();
         Assert.Equal(4, result.Count);
         Assert.All(result, e => Assert.IsAssignableFrom<Customer>(e));
     }
@@ -241,9 +241,9 @@ public class NativeOfTypeTests(TemporaryDatabaseFixture database) : IClassFixtur
 
         Assert.Equal(new[] { 2, 3 }, Run(nativeDb));
 
-        using var nativeOnlyDb = Make(collection, mapping);
-        var nativeOnlyResult = nativeOnlyDb.Entities.OfType<Customer>().OrderBy(e => e.Sequence).Skip(1).Take(2).ToList();
-        Assert.Equal(new[] { 2, 3 }, nativeOnlyResult.Select(e => e.Sequence).ToArray());
+        using var pagedDb = Make(collection, mapping);
+        var result = pagedDb.Entities.OfType<Customer>().OrderBy(e => e.Sequence).Skip(1).Take(2).ToList();
+        Assert.Equal(new[] { 2, 3 }, result.Select(e => e.Sequence).ToArray());
     }
 
     private static Action<ModelBuilder> GetMapping(MappingMode mappingMode)

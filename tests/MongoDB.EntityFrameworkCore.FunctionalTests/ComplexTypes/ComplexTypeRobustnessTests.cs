@@ -188,7 +188,7 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
     {
         var collection = SeedDeep(nameof(Six_level_nesting_reads_back_under_every_tracking_behavior) + tracking);
 
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () => Query(collection, ConfigureDeep, q => q.OrderBy(r => r.Name).ToList().Select(FmtDeep), tracking),
             ["a|1|a-2|30|a-4|3.5|zeta|3", "b|2|b-2|10|b-4|1.5|alpha|1", "c|3|c-2|20|c-4|2.5|mid|2"]);
     }
@@ -198,14 +198,14 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
     {
         var collection = SeedDeep();
 
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () => Query(collection, ConfigureDeep, q => q
                 .Where(r => r.One.Two.Three.Four.Five.Six.Depth >= 2)
                 .OrderBy(r => r.One.Two.Three.Four.Five.Six.Leaf)
                 .Select(r => r.Name + ":" + r.One.Two.Three.Four.Five.Six.Leaf)),
             ["c:mid", "a:zeta"]);
 
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () => Query(collection, ConfigureDeep, q => q
                 .OrderByDescending(r => r.One.Two.Three.Four.Five.Weight)
                 .Select(r => new { r.One.Two.Three.Four.Five.Six.Depth, r.One.Two.Three.Code })
@@ -213,12 +213,12 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
             ["3/30", "2/20", "1/10"]);
 
         // A whole value at depth, projected bare.
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () => Query(collection, ConfigureDeep, q => q.OrderBy(r => r.Name)
                 .Select(r => r.One.Two.Three.Four.Five.Six).ToList().Select(s => s.Leaf + s.Depth)),
             ["zeta3", "alpha1", "mid2"]);
 
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () => Query(collection, ConfigureDeep, q => new[] { q.Max(r => r.One.Two.Three.Four.Five.Six.Depth) }),
             [3]);
     }
@@ -244,7 +244,7 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
         Assert.Equal(["_id", "o"], set.Names.ToArray());
         Assert.Equal("omega", set["o"]["Two"]["Three"]["Four"]["Five"]["Six"]["lf"].AsString);
 
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () => Query(collection, ConfigureDeep, q => q.OrderBy(r => r.Name).ToList().Select(FmtDeep)),
             ["a|1|a-2|30|a-4|3.5|omega|3", "b|2|b-2|10|b-4|1.5|alpha|1", "c|3|c-2|20|c-4|2.5|mid|2"]);
     }
@@ -328,17 +328,17 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
         Assert.Equal("u1", stored["värde ✓"]["_id"].AsString);
         Assert.Equal("t1", stored["värde ✓"]["_t"].AsString);
 
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () => Query(collection, ConfigureNamed, q => q.OrderBy(h => h.Name).ToList()
                 .Select(h => $"{h.Value.Long}|{h.Value.Unicode}|{h.Value.Underscore}|{h.Value.Typed}|{h.Value.Spaced}")),
             ["L1|ü|u1|t1|1", "L2|ß|u2|t2|2"]);
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () => Query(collection, ConfigureNamed, q => q
                 .Where(h => h.Value.Underscore == "u2" || h.Value.Typed == "t1" && h.Value.Spaced > 0)
                 .OrderByDescending(h => h.Value.Unicode)
                 .Select(h => h.Value.Long + "/" + h.Value.Underscore)),
             ["L1/u1", "L2/u2"]);
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () => Query(collection, ConfigureNamed, q => q.Where(h => h.Value.Long == "L2")
                 .Select(h => new { h.Value.Underscore, h.Value.Typed, h.Value.Unicode }).ToList()
                 .Select(x => x.Underscore + x.Typed + x.Unicode)),
@@ -386,13 +386,13 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
         Assert.Equal("TphDerived", stored[1]["_t"].AsString);
         Assert.Equal("TphBase", stored[1]["Value"]["_t"].AsString);
 
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () => Query(collection, Configure, q => q.OrderBy(e => e.Name).ToList().Select(e => $"{e.GetType().Name}|{e.Value.Kind}")),
             ["TphBase|TphDerived", "TphDerived|TphBase"]);
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () => Query(collection, Configure, q => q.OfType<TphDerived>().Select(e => e.Name + "|" + e.Value.Kind)),
             ["derived|TphBase"]);
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () => Query(collection, Configure, q => q.Where(e => e.Value.Kind == "TphDerived").Select(e => e.Name)),
             ["base"]);
     }
@@ -439,7 +439,7 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
     private static string FmtM(MRoot r)
         => $"{r.Name}|{r.Value.City}|{r.Value.Note ?? "-"}|{r.Value.Floor}|{r.Value.Geo.Lat}|{r.Value.Geo.Alt?.ToString() ?? "-"}";
 
-    // Each read is run so that NativeOnly ToList takes the one-pass streaming materializer (the entity is streaming
+    // Each read is run so that ToList takes the one-pass streaming materializer (the entity is streaming
     // eligible) and First takes the native DOM shaper.
     private static IEnumerable<(string Read, Func<TestCollection<MRoot>, List<string>> Run)> MalformedReads()
     {
@@ -479,7 +479,7 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
             Assert.True(run(collection).SequenceEqual([expected]), $"{read}");
         }
 
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () => Query(collection, ConfigureMalformed, q => q.Where(r => r.Value.Geo.Alt > 9).Select(r => r.Value.City + r.Value.Geo.Lat)),
             ["Oslo1.25"]);
     }
@@ -766,15 +766,15 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
     {
         var collection = SeedShippers();
 
-        NativeModeAssert.NativeAndExpected(() => Query(collection, ConfigureShipper, q => q.OrderBy(s => s.Name).ToList().Select(FmtShipper)),
+        NativeQueryAssert.NativeRowsEqual(() => Query(collection, ConfigureShipper, q => q.OrderBy(s => s.Name).ToList().Select(FmtShipper)),
             [.. AllShippers]);
 
         // The same literal matches a different row through each path: only a path-blind resolver would agree.
-        NativeModeAssert.NativeAndExpected(() => Query(collection, ConfigureShipper, q => q.Where(s => s.Billing.City == "B1").Select(s => s.Name)), ["a"]);
-        NativeModeAssert.NativeAndExpected(() => Query(collection, ConfigureShipper, q => q.Where(s => s.Shipping.City == "B1").Select(s => s.Name)), ["b"]);
-        NativeModeAssert.NativeAndExpected(() => Query(collection, ConfigureShipper, q => q.Where(s => s.Previous.City == "P1").Select(s => s.Name)), ["a"]);
-        NativeModeAssert.NativeAndExpected(() => Query(collection, ConfigureShipper, q => q.Where(s => s.Depot.Spot.City == "B1").Select(s => s.Name)), ["b"]);
-        NativeModeAssert.NativeAndExpected(() => Query(collection, ConfigureShipper, q => q.Where(s => s.Shipping.Code > 15).Select(s => s.Name)), ["b"]);
+        NativeQueryAssert.NativeRowsEqual(() => Query(collection, ConfigureShipper, q => q.Where(s => s.Billing.City == "B1").Select(s => s.Name)), ["a"]);
+        NativeQueryAssert.NativeRowsEqual(() => Query(collection, ConfigureShipper, q => q.Where(s => s.Shipping.City == "B1").Select(s => s.Name)), ["b"]);
+        NativeQueryAssert.NativeRowsEqual(() => Query(collection, ConfigureShipper, q => q.Where(s => s.Previous.City == "P1").Select(s => s.Name)), ["a"]);
+        NativeQueryAssert.NativeRowsEqual(() => Query(collection, ConfigureShipper, q => q.Where(s => s.Depot.Spot.City == "B1").Select(s => s.Name)), ["b"]);
+        NativeQueryAssert.NativeRowsEqual(() => Query(collection, ConfigureShipper, q => q.Where(s => s.Shipping.Code > 15).Select(s => s.Name)), ["b"]);
 
         // EF8/EF9 wrap the root of an entity with an owned navigation in an auto-include, which the preprocessor removes
         // from a complex member (ComplexMemberIncludeRemover).
@@ -796,8 +796,8 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
         var targetForBilling = S("B1", 1);
         Native(() => Query(collection, ConfigureShipper, q => q.Where(s => s.Billing == targetForBilling).Select(s => s.Name)), ["a"]);
 #if !EF8 && !EF9
-        NativeModeAssert.NativeAndExpected(() => Query(collection, ConfigureShipper, q => q.Where(s => s.History.Any(h => h.City == "B1")).Select(s => s.Name)), ["b"]);
-        NativeModeAssert.NativeAndExpected(() => Query(collection, ConfigureShipper, q => q.Where(s => s.History.Any(h => h.Code == 8)).Select(s => s.Name)), ["a"]);
+        NativeQueryAssert.NativeRowsEqual(() => Query(collection, ConfigureShipper, q => q.Where(s => s.History.Any(h => h.City == "B1")).Select(s => s.Name)), ["b"]);
+        NativeQueryAssert.NativeRowsEqual(() => Query(collection, ConfigureShipper, q => q.Where(s => s.History.Any(h => h.Code == 8)).Select(s => s.Name)), ["a"]);
 #endif
     }
 
@@ -907,15 +907,15 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
         AssertSameDocument(new BsonDocument { { "Represented", "5" }, { "Required", "r1" }, { "col", "k1" }, { "e", "e1" } }, a["av"]);
         AssertSameDocument(new BsonDocument { { "City", "c1" }, { "Code", 1 } }, a["cv"]);
 
-        NativeModeAssert.NativeAndExpected(() => Query(collection, ConfigureAttributed, q => q.OrderBy(h => h.Name).ToList()
+        NativeQueryAssert.NativeRowsEqual(() => Query(collection, ConfigureAttributed, q => q.OrderBy(h => h.Name).ToList()
                 .Select(h => $"{h.Value.Elemented}|{h.Value.Columned}|{h.Value.Ignored}|{h.Value.Required}|{h.Value.Represented}|{h.Columned.City}")),
             ["e1|k1|default|r1|5|c1", "e2|k2|default|r2|12|c2"]);
-        NativeModeAssert.NativeAndExpected(() => Query(collection, ConfigureAttributed, q => q
+        NativeQueryAssert.NativeRowsEqual(() => Query(collection, ConfigureAttributed, q => q
                 .Where(h => h.Value.Elemented == "e2" && h.Value.Columned == "k2" && h.Columned.City == "c2").Select(h => h.Name)),
             ["b"]);
         // A represented leaf compares in its stored (string) form: "12" < "5" as strings, so `> 5` must not be served by
         // a numeric comparison. Measured below; ordering over the leaf orders by the stored string.
-        NativeModeAssert.NativeAndExpected(() => Query(collection, ConfigureAttributed, q => q.Where(h => h.Value.Represented == 12).Select(h => h.Name)),
+        NativeQueryAssert.NativeRowsEqual(() => Query(collection, ConfigureAttributed, q => q.Where(h => h.Value.Represented == 12).Select(h => h.Name)),
             ["b"]);
     }
 
@@ -930,7 +930,7 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
             { "av", new BsonDocument { { "e", "e1" }, { "col", "k1" }, { "Required", "r" }, { "Represented", "1" }, { "Ignored", "stored" } } }
         });
 
-        NativeModeAssert.NativeAndExpected(() => Query(collection, ConfigureAttributed, q => q.Select(h => h.Value).ToList().Select(v => v.Ignored)),
+        NativeQueryAssert.NativeRowsEqual(() => Query(collection, ConfigureAttributed, q => q.Select(h => h.Value).ToList().Select(v => v.Ignored)),
             ["default"]);
 
         // Equality compares mapped members only: an instance whose ignored member differs is still equal.
@@ -1242,19 +1242,19 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
         Assert.Equal(
             written.Select(w => w.Replace(":06.0000000/Unspecified", ":06.0000000Z/Utc").Replace("T00:00:00.0000000/Unspecified", "T00:00:00.0000000Z/Utc")),
             expected);
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () => Query(collection, ConfigureTyped, q => q.OrderBy(r => r.Name).ToList().Select(r => FmtScalars(r.Leaves.Scalars)), tracking),
             expected);
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () => Query(collection, ConfigureTyped, q => q.OrderBy(r => r.Name).Select(r => r.Leaves.Scalars).ToList().Select(FmtScalars), tracking),
             expected);
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () => Query(collection, ConfigureTyped, q => q.OrderBy(r => r.Name).ToList()
                 .Select(r => $"{string.Join(",", r.Leaves.Bytes)}|{string.Join(",", r.Leaves.Tags)}|{string.Join(",", r.Leaves.Codes)}|"
                              + string.Join(",", r.Leaves.Counts.OrderBy(k => k.Key).Select(k => k.Key + "=" + k.Value))), tracking),
             ["1,2,3|x,y|c1|k=1,m=2", "|z|c2,c3|k=5"]);
 #if !EF8 && !EF9
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () => Query(collection, ConfigureTyped, q => q.OrderBy(r => r.Name).ToList().SelectMany(r => r.Items.Select(FmtScalars)), tracking),
             [expected[0], expected[1], expected[1]]);
 #endif
@@ -1457,14 +1457,14 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
         var stored = Raw(collection).Find(Builders<BsonDocument>.Filter.Eq("Name", "nan")).Single();
         Assert.True(double.IsNaN(stored["Value"]["D"].AsDouble));
 
-        NativeModeAssert.NativeAndExpected(() => Query(collection, Configure, q => q.OrderBy(h => h.Name).ToList()
+        NativeQueryAssert.NativeRowsEqual(() => Query(collection, Configure, q => q.OrderBy(h => h.Name).ToList()
                 .Select(h => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{h.Name}:{h.Value.D}:{h.Value.F}"))),
             // -0.0 is stored as +0 (measured: same for a root double; the BSON writer path, not complex-specific).
             ["nan:NaN:NaN", "ninf:-Infinity:-Infinity", "pinf:Infinity:Infinity", "zero:0:0"]);
-        NativeModeAssert.NativeAndExpected(() => Query(collection, Configure, q => q.Where(h => h.Value.D > 1e308).Select(h => h.Name)), ["pinf"]);
-        NativeModeAssert.NativeAndExpected(() => Query(collection, Configure, q => q.Where(h => h.Value.F < -1e30f).Select(h => h.Name)), ["ninf"]);
+        NativeQueryAssert.NativeRowsEqual(() => Query(collection, Configure, q => q.Where(h => h.Value.D > 1e308).Select(h => h.Name)), ["pinf"]);
+        NativeQueryAssert.NativeRowsEqual(() => Query(collection, Configure, q => q.Where(h => h.Value.F < -1e30f).Select(h => h.Name)), ["ninf"]);
         // The server orders NaN below every number (C# compares NaN false both ways): the documented server semantics.
-        NativeModeAssert.NativeAndExpected(() => Query(collection, Configure, q => q.OrderBy(h => h.Value.D).Select(h => h.Name)),
+        NativeQueryAssert.NativeRowsEqual(() => Query(collection, Configure, q => q.OrderBy(h => h.Value.D).Select(h => h.Name)),
             ["nan", "ninf", "zero", "pinf"]);
         // double.IsNaN has no translation (root scalars too). `D != D` is the NaN test the
         // server cannot express either, so the supported spelling is an ordering bound.
@@ -1643,11 +1643,11 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
 
         if (RefusedAuditShapes.Contains(shape))
         {
-            NativeModeAssert.Refused(() => Query(collection, ConfigureAudit, run));
+            NativeQueryAssert.Refused(() => Query(collection, ConfigureAudit, run));
         }
         else
         {
-            NativeModeAssert.NativeAndExpected(() => Query(collection, ConfigureAudit, run), [.. expected]);
+            NativeQueryAssert.NativeRowsEqual(() => Query(collection, ConfigureAudit, run), [.. expected]);
         }
     }
 

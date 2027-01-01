@@ -1313,7 +1313,7 @@ Employees.{ "$sort" : { "_id" : 1 } }
 
     public override async Task Reverse_after_multiple_orderbys(bool async)
     {
-        // Reverse over an explicit trailing sort is native (flips the sort); the driver doesn't support Reverse.
+        // Reverse over an explicit trailing sort flips the sort.
         await base.Reverse_after_multiple_orderbys(async);
 
         AssertMql(
@@ -1324,7 +1324,7 @@ Employees.{ "$sort" : { "_id" : 1 } }, { "$project" : { "_id" : "$_id" } }
 
     public override async Task Reverse_after_orderby_thenby(bool async)
     {
-        // Reverse over an explicit trailing sort is native (flips the sort); the driver doesn't support Reverse.
+        // Reverse over an explicit trailing sort flips the sort.
         await base.Reverse_after_orderby_thenby(async);
 
         AssertMql(
@@ -1335,7 +1335,7 @@ Employees.{ "$sort" : { "_id" : -1, "City" : 1 } }, { "$project" : { "_id" : "$_
 
     public override async Task Reverse_in_subquery_via_pushdown(bool async)
     {
-        // Native whole-entity Distinct() keeps the chain off the driver pushdown, which rejects Reverse.
+        // Reverse flips the explicit sort, and the Distinct() groups by the whole document.
         await base.Reverse_in_subquery_via_pushdown(async);
 
         AssertMql(

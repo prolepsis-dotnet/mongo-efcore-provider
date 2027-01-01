@@ -165,7 +165,7 @@ public class NativeStreamingCollectionIncludeTests(TemporaryDatabaseFixture data
             AssertStreams(db.Categories.AsNoTracking().Include(c => c.Articles));
         }
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             var (suffix, db) = SeedBlog();
             using (db)
@@ -196,7 +196,7 @@ public class NativeStreamingCollectionIncludeTests(TemporaryDatabaseFixture data
             AssertStreams(db.Categories.AsNoTracking().Where(c => c.Id > 0).OrderBy(c => c.Name).Skip(1).Take(2).Include(c => c.Articles));
         }
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             var (_, db) = SeedBlog();
             using (db)
@@ -212,7 +212,7 @@ public class NativeStreamingCollectionIncludeTests(TemporaryDatabaseFixture data
     [Fact]
     public void Collection_include_and_the_inverse_reference_agree_for_untracked_identity_resolution()
     {
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             var (_, db) = SeedBlog();
             using (db)
@@ -261,7 +261,7 @@ public class NativeStreamingCollectionIncludeTests(TemporaryDatabaseFixture data
     [Fact]
     public void Tracked_collection_include_resolves_to_already_tracked_instances()
     {
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             var (_, db) = SeedBlog();
             using (db)
@@ -331,7 +331,7 @@ public class NativeStreamingCollectionIncludeTests(TemporaryDatabaseFixture data
             AssertStreams(db.Categories.AsNoTracking().Include(c => c.Articles).ThenInclude(a => a.Author));
         }
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             var (_, db) = SeedBlog();
             using (db)
@@ -353,7 +353,7 @@ public class NativeStreamingCollectionIncludeTests(TemporaryDatabaseFixture data
             AssertStreams(db.Categories.AsNoTracking().Include(c => c.Articles.OrderByDescending(a => a.Views).Take(2)));
         }
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             var (_, db) = SeedBlog();
             using (db)
@@ -370,7 +370,7 @@ public class NativeStreamingCollectionIncludeTests(TemporaryDatabaseFixture data
     [Fact]
     public void Tracked_then_include_tracks_every_entity_once_and_shares_the_referenced_instance()
     {
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             var (_, db) = SeedBlog();
             using (db)
@@ -408,7 +408,7 @@ public class NativeStreamingCollectionIncludeTests(TemporaryDatabaseFixture data
     [Fact]
     public void Entity_with_an_unincluded_collection_navigation_streams_and_leaves_it_unloaded()
     {
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             var (_, db) = SeedBlog();
             using (db)
@@ -424,7 +424,7 @@ public class NativeStreamingCollectionIncludeTests(TemporaryDatabaseFixture data
     public void Collection_include_with_a_reference_include_on_the_root_returns_the_right_rows()
     {
         // Articles -> (Category, Author): two reference includes (no collection); a regression guard that the gate change did not alter them.
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             var (_, db) = SeedBlog();
             using (db)
@@ -448,7 +448,7 @@ public class NativeStreamingCollectionIncludeTests(TemporaryDatabaseFixture data
             AssertStreams(db.Categories.AsNoTracking().Where(c => c.Articles.Any(a => a.Views > 15)));
         }
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             var (_, db) = SeedBlog();
             using (db)
@@ -465,7 +465,7 @@ public class NativeStreamingCollectionIncludeTests(TemporaryDatabaseFixture data
     [Fact]
     public void Collection_include_beside_a_predicate_on_the_same_collection_returns_the_right_rows()
     {
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             var (_, db) = SeedBlog();
             using (db)
@@ -480,7 +480,7 @@ public class NativeStreamingCollectionIncludeTests(TemporaryDatabaseFixture data
     [Fact]
     public void Include_on_a_query_that_projects_does_not_stream_through_the_entity_reader()
     {
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             var (_, db) = SeedBlog();
             using (db)

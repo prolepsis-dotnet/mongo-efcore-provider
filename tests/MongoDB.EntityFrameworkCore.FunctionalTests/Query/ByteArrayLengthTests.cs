@@ -165,7 +165,7 @@ public class ByteArrayLengthTests(TemporaryDatabaseFixture database) : IClassFix
     }
 #endif
 
-    // The driver would answer a filter with no rows, or with all of them.
+    // The server's $binarySize of a text counts the bytes of the text, not those of the value.
     [Fact]
     public void The_length_of_a_value_that_is_stored_as_text_is_refused()
     {

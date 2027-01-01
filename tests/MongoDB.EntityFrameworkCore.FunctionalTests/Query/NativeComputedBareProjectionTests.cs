@@ -61,7 +61,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
 
     /// <summary>
     /// Same as <see cref="Blog"/>, but the navigation is declared as <see cref="ICollection{T}"/>. Nav-expansion
-    /// uses the declared type, so the count rewrite sees an interface-typed node.
+    /// uses the declared type, so the count is over an interface-typed node.
     /// </summary>
     public class InterfaceBlog
     {
@@ -72,7 +72,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
 
     /// <summary>
     /// Same as <see cref="Blog"/>, but the navigation is declared <see cref="ISet{T}"/>, which
-    /// <c>List&lt;Post&gt;</c> is not assignable to — the only coverage of the count rewrite's decline branch.
+    /// <c>List&lt;Post&gt;</c> is not assignable to.
     /// </summary>
     public class SetBlog
     {
@@ -336,7 +336,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     [Fact]
     public void Bare_count_projection_goes_native_for_every_array_state()
     {
-        // All four states, read into. NativeOnly succeeding is the nativeness proof; Native must give the same values.
+        // All four states, read into.
         var (collection, _) = Seed(nameof(Bare_count_projection_goes_native_for_every_array_state));
 
         using var db = CreateContext(collection);
@@ -379,8 +379,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     [Fact]
     public void Bare_arithmetic_projection_leaf_goes_native_for_every_array_state()
     {
-        // Ragged rows are read past (`Rank` exists on every row): $multiply never touches an array. NativeOnly
-        // succeeding is the nativeness proof.
+        // Ragged rows are read past (`Rank` exists on every row): $multiply never touches an array.
         var (collection, _) = Seed(nameof(Bare_arithmetic_projection_leaf_goes_native_for_every_array_state));
 
         using var db = CreateContext(collection);
@@ -449,7 +448,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     {
         // `b.Posts.Count * 2` is an arithmetic node over a MongoSizeExpression. A bare {"$size": "$Posts"} aborts with
         //   MongoCommandException : The argument to $size must be an array, but was of type: missing
-        // so the array has to be coalesced in every mode, also when a filter with a captured variable is ahead of the Select.
+        // so the array has to be coalesced, also when a filter with a captured variable is ahead of the Select.
         var (collection, _) = Seed(nameof(Bare_arithmetic_over_a_collection_count_reads_a_missing_array_as_empty));
         var prefix = "p";
 
@@ -536,7 +535,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     [Fact]
     public void Set_typed_collection_navigation_FILTERED_count_is_unaffected_and_still_goes_native()
     {
-        // A filtered count over the same ISet navigation is native too. NativeOnly is the routing proof.
+        // A filtered count over the same ISet navigation is native too.
         var collection =
             SeedSet(nameof(Set_typed_collection_navigation_FILTERED_count_is_unaffected_and_still_goes_native));
         var prefix = "p";
@@ -880,14 +879,14 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     {
         var (collection, _) = Seed(nameof(Negate_leaf_goes_native_bare_and_wrapped));
 
-        var bare = NativeModeAssert.NativeRows(() =>
+        var bare = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => -b.Rank).ToList();
         });
         Assert.Equal(ExpectedNegatedRanks, bare);
 
-        var wrapped = NativeModeAssert.NativeRows(() =>
+        var wrapped = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => new { N = -b.Rank }).ToList();
@@ -895,7 +894,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         Assert.Equal(ExpectedNegatedRanks, wrapped.Select(r => r.N).ToArray());
 
         // A double operand, beside a plain member so the wrapped read is not the only leaf.
-        var doubles = NativeModeAssert.NativeRows(() =>
+        var doubles = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title)
@@ -910,7 +909,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     {
         var (collection, _) = Seed(nameof(Widening_cast_over_negate_goes_native));
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => (long)-b.Rank).ToList();
@@ -923,7 +922,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     {
         var (collection, _) = Seed(nameof(Negate_over_widening_cast_reads_the_server_value_once));
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => -(long)b.Rank).ToList();
@@ -931,7 +930,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         Assert.All(results, r => Assert.True(r < 0)); // double negation would make these positive
         Assert.Equal(ExpectedNegatedRanksAsLong, results);
 
-        var wrapped = NativeModeAssert.NativeRows(() =>
+        var wrapped = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => new { N = -(long)b.Rank }).ToList();
@@ -944,7 +943,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     {
         var (collection, _) = Seed(nameof(Widening_cast_over_arithmetic_goes_native));
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => (long)(b.Rank + b.Rank * 10)).ToList();
@@ -977,7 +976,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         // $ifNull, so missing/null arrays read 0.
         var (collection, _) = Seed(nameof(Negate_over_a_collection_count_goes_native_wrapped_and_bare));
 
-        var wrapped = NativeModeAssert.NativeRows(() =>
+        var wrapped = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title)
@@ -988,7 +987,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
             wrapped.Select(r => (r.Title, r.N)));
 
         // Bare, it is a computed `_v` whose $size is over $ifNull too.
-        var bare = NativeModeAssert.NativeRows(() =>
+        var bare = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => -b.Posts.Count).ToList();
@@ -1003,7 +1002,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
             Seed(nameof(Negate_leaf_answers_correctly_beside_a_whole_entity_and_behind_a_captured_filter));
         var prefix = "p";
 
-        var mixed = NativeModeAssert.NativeRows(() =>
+        var mixed = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => new { b, N = -b.Rank }).ToList()

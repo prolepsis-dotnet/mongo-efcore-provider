@@ -26,10 +26,10 @@ using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
-/// Exercises <see cref="NativeModeAssert.NativeAndExpected{T}"/> and <see cref="NativeModeAssert.TwiceWithDifferentValues{T}"/>
+/// Exercises <see cref="NativeQueryAssert.NativeRowsEqual{T}"/> and <see cref="NativeQueryAssert.TwiceWithDifferentValues{T}"/>
 /// over a trivial model.
 /// </summary>
-public class NativeModeAssertTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
+public class NativeQueryAssertTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
     public class Item
     {
@@ -39,11 +39,11 @@ public class NativeModeAssertTests(TemporaryDatabaseFixture database) : IClassFi
     }
 
     [Fact]
-    public void NativeAndExpected_over_a_simple_where()
+    public void NativeRowsEqual_over_a_simple_where()
     {
-        var collection = Seed(nameof(NativeAndExpected_over_a_simple_where));
+        var collection = Seed(nameof(NativeRowsEqual_over_a_simple_where));
 
-        var result = NativeModeAssert.NativeAndExpected(
+        var result = NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = CreateContext(collection);
@@ -56,15 +56,15 @@ public class NativeModeAssertTests(TemporaryDatabaseFixture database) : IClassFi
     }
 
     [Fact]
-    public void NativeAndExpected_fails_on_other_rows()
-        => Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => NativeModeAssert.NativeAndExpected(() => new List<string> { "b" }, ["a"]));
+    public void NativeRowsEqual_fails_on_other_rows()
+        => Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => NativeQueryAssert.NativeRowsEqual(() => new List<string> { "b" }, ["a"]));
 
     [Fact]
     public void NativeRows_returns_the_rows_when_non_empty()
     {
         var collection = Seed(nameof(NativeRows_returns_the_rows_when_non_empty));
 
-        var result = NativeModeAssert.NativeRows(() => Titles(collection, x => x.Score > 5));
+        var result = NativeQueryAssert.NativeRows(() => Titles(collection, x => x.Score > 5));
 
         Assert.Equal(["ten"], result);
     }
@@ -75,7 +75,7 @@ public class NativeModeAssertTests(TemporaryDatabaseFixture database) : IClassFi
         var collection = Seed(nameof(NativeRows_fails_on_an_empty_result));
 
         var ex = Assert.ThrowsAny<Xunit.Sdk.XunitException>(
-            () => NativeModeAssert.NativeRows(() => Titles(collection, x => x.Score > 100)));
+            () => NativeQueryAssert.NativeRows(() => Titles(collection, x => x.Score > 100)));
 
         Assert.Contains("allowEmpty", ex.Message);
     }
@@ -85,7 +85,7 @@ public class NativeModeAssertTests(TemporaryDatabaseFixture database) : IClassFi
     {
         var collection = Seed(nameof(NativeRows_allows_empty_when_opted_in));
 
-        var result = NativeModeAssert.NativeRows(
+        var result = NativeQueryAssert.NativeRows(
             () => Titles(collection, x => x.Score > 100), allowEmpty: true);
 
         Assert.Empty(result);
@@ -93,7 +93,7 @@ public class NativeModeAssertTests(TemporaryDatabaseFixture database) : IClassFi
 
     [Fact]
     public void Refused_fails_when_the_query_is_answered()
-        => Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => NativeModeAssert.Refused(() => new List<string> { "a" }));
+        => Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => NativeQueryAssert.Refused(() => new List<string> { "a" }));
 
     private static List<string> Titles(
         TestCollection<Item> collection, System.Linq.Expressions.Expression<Func<Item, bool>> predicate)
@@ -118,7 +118,7 @@ public class NativeModeAssertTests(TemporaryDatabaseFixture database) : IClassFi
                 b.LogTo(_ => compilations++, [CoreEventId.QueryCompilationStarting]);
             });
 
-        NativeModeAssert.TwiceWithDifferentValues(
+        NativeQueryAssert.TwiceWithDifferentValues(
             p =>
             {
                 var value = (int?)p;

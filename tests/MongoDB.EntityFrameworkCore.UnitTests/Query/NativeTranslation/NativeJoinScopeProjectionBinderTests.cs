@@ -316,8 +316,8 @@ public class NativeJoinScopeProjectionBinderTests
     public void Binds_a_duplicated_inner_leaf_without_crashing()
     {
         // `new { a = r, b = r }`: both members want the same fixed alias, which would crash MongoPipelineFactory
-        // with "Duplicate element name" in Native/NativeOnly. The dedup guard must stage it once, and only when
-        // the existing entry really is a previous Inner leaf. The DriverLinq leg is pinned in NativeJoinTests.
+        // with "Duplicate element name". The dedup guard must stage it once, and only when
+        // the existing entry really is a previous Inner leaf. The rows are pinned in NativeJoinTests.
         var mongoQ = TranslateJoinQuery((owners, orders) =>
             owners.Join(orders, o => o.Id, r => r.OwnerId, (o, r) => new { a = r, b = r }));
 

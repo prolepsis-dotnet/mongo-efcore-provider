@@ -25,11 +25,11 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 /// <remarks>
 /// Each test class supplies a <c>run</c> delegate that creates its own context and reduces the query to a comparable list.
 /// </remarks>
-internal static class NativeModeAssert
+internal static class NativeQueryAssert
 {
     /// <summary>
     /// Asserts the query is translated (doesn't throw) and returns its rows. This says nothing about whether the rows are right: the caller must compare all of them with a hand-written answer,
-    /// or use <see cref="NativeAndExpected{T}"/>.
+    /// or use <see cref="NativeRowsEqual{T}"/>.
     /// </summary>
     /// <param name="run">Creates a context and reduces the query to a comparable list.</param>
     /// <param name="allowEmpty">
@@ -60,7 +60,7 @@ internal static class NativeModeAssert
     /// </summary>
     /// <param name="run">Creates a context and reduces the query to a comparable list.</param>
     /// <param name="expected">The correct answer, written by hand (an independent oracle).</param>
-    internal static List<T> NativeAndExpected<T>(Func<List<T>> run, List<T> expected)
+    internal static List<T> NativeRowsEqual<T>(Func<List<T>> run, List<T> expected)
     {
         var rows = run();
         Assert.Equal(expected, rows);

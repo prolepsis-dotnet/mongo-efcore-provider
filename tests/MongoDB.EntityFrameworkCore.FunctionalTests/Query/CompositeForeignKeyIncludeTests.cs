@@ -26,13 +26,13 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 [XUnitCollection("QueryTests")]
 public class CompositeForeignKeyIncludeTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
-    public static TheoryData<bool> Modes
+    public static TheoryData<bool> Tracking
         => new()
         {
             true, false,
         };
 
-    [Theory, MemberData(nameof(Modes))]
+    [Theory, MemberData(nameof(Tracking))]
     public void Collection_of_a_composite_primary_key(bool tracking)
     {
         using var db = CreateContext(tracking);
@@ -40,7 +40,7 @@ public class CompositeForeignKeyIncludeTests(TemporaryDatabaseFixture database) 
             db.Crates.Include(c => c.Items).ToList().Select(c => $"{c.A}.{c.B}:{Ids(c.Items.Select(i => i.Id))}").Order());
     }
 
-    [Theory, MemberData(nameof(Modes))]
+    [Theory, MemberData(nameof(Tracking))]
     public void Collection_of_an_alternate_key(bool tracking)
     {
         using var db = CreateContext(tracking);
@@ -48,7 +48,7 @@ public class CompositeForeignKeyIncludeTests(TemporaryDatabaseFixture database) 
             db.Regions.Include(r => r.Shops).ToList().Select(r => $"{r.Id}:{Ids(r.Shops.Select(s => s.Id))}").Order());
     }
 
-    [Theory, MemberData(nameof(Modes))]
+    [Theory, MemberData(nameof(Tracking))]
     public void Two_collections(bool tracking)
     {
         using var db = CreateContext(tracking);
@@ -57,7 +57,7 @@ public class CompositeForeignKeyIncludeTests(TemporaryDatabaseFixture database) 
                 .Select(r => $"{r.Id}:{Ids(r.Shops.Select(s => s.Id))}:{Ids(r.Depots.Select(d => d.Id))}").Order());
     }
 
-    [Theory, MemberData(nameof(Modes))]
+    [Theory, MemberData(nameof(Tracking))]
     public void Collection_of_a_reference_that_can_be_missing(bool tracking)
     {
         using var db = CreateContext(tracking);
@@ -66,7 +66,7 @@ public class CompositeForeignKeyIncludeTests(TemporaryDatabaseFixture database) 
                 .Select(o => $"{o.Id}:{(o.Region is null ? "none" : Ids(o.Region.Shops.Select(s => s.Id)))}").Order());
     }
 
-    [Theory, MemberData(nameof(Modes))]
+    [Theory, MemberData(nameof(Tracking))]
     public void Collection_of_the_elements_of_a_collection(bool tracking)
     {
         using var db = CreateContext(tracking);
@@ -75,7 +75,7 @@ public class CompositeForeignKeyIncludeTests(TemporaryDatabaseFixture database) 
                 .Select(c => $"{c.Id}:{string.Join(" ", c.Regions.OrderBy(r => r.Id).Select(r => $"{r.Id}[{Ids(r.Shops.Select(s => s.Id))}]"))}").Order());
     }
 
-    [Theory, MemberData(nameof(Modes))]
+    [Theory, MemberData(nameof(Tracking))]
     public void Filtered_and_paged_collection(bool tracking)
     {
         using var db = CreateContext(tracking);
@@ -89,7 +89,7 @@ public class CompositeForeignKeyIncludeTests(TemporaryDatabaseFixture database) 
                 .Select(r => $"{r.Id}:{Ids(r.Shops.Select(s => s.Id))}").Order());
     }
 
-    [Theory, MemberData(nameof(Modes))]
+    [Theory, MemberData(nameof(Tracking))]
     public void Collection_of_an_entity_of_a_join(bool tracking)
     {
         using var db = CreateContext(tracking);
@@ -98,7 +98,7 @@ public class CompositeForeignKeyIncludeTests(TemporaryDatabaseFixture database) 
                 .Select(r => $"{r.Id}:{Ids(r.Shops.Select(s => s.Id))}").Order());
     }
 
-    [Theory, MemberData(nameof(Modes))]
+    [Theory, MemberData(nameof(Tracking))]
     public void Join_on_one_part_of_the_key_compares_only_that_part(bool tracking)
     {
         using var db = CreateContext(tracking);

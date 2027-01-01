@@ -126,7 +126,7 @@ public class NativeTphTypeTestTests(TemporaryDatabaseFixture database) : IClassF
     public void Type_tests_go_native_and_match(string mapping, string shape, string[] expected)
     {
         var collection = Seed(mapping);
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(collection, mapping);

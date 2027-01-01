@@ -286,7 +286,6 @@ public class OfTypeAfterJoinTests(OfTypeAfterJoinTests.Fixture fixture) : IClass
             => rows.OfType<Dog>().ToList().Select(d => d.Id).Order();
     }
 
-    // Under Native these are left to the driver, which does compare the keys.
     [Fact]
     public void Does_not_take_another_comparison_for_one_by_key()
     {

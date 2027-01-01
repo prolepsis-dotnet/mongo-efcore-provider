@@ -262,14 +262,14 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     public void First_after_union_with_preceding_take_goes_native()
     {
         var collection = SeedCollection(nameof(First_after_union_with_preceding_take_goes_native));
-        using var nativeOnlyDb = Make(collection);
+        using var nativeDb = Make(collection);
 
         // Union({1,2,3},{3,4,5}) deduped = {1,2,3,4,5}; ordered, Take(4) = {1,2,3,4}; First = 1.
         int Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).Union(db.Entities.Where(i => i.Value >= 3))
                 .OrderBy(i => i.Value).Take(4).First().Value;
 
-        var native = Run(nativeOnlyDb);
+        var native = Run(nativeDb);
         Assert.Equal(1, native);
     }
 
@@ -377,9 +377,9 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     public void Projected_operand_union_bare_goes_native()
     {
         var collection = SeedCollection(nameof(Projected_operand_union_bare_goes_native));
-        using var nativeOnlyDb = Make(collection);
-        var result = nativeOnlyDb.Entities.Where(i => i.Value <= 3).Select(i => new { i.Name })
-            .Union(nativeOnlyDb.Entities.Where(i => i.Value >= 3).Select(i => new { i.Name }))
+        using var db = Make(collection);
+        var result = db.Entities.Where(i => i.Value <= 3).Select(i => new { i.Name })
+            .Union(db.Entities.Where(i => i.Value >= 3).Select(i => new { i.Name }))
             .ToList();
         Assert.Equal(5, result.Count); // {One,Two,Three} ∪ {Three,Four,Five} = 5 distinct Names
     }
@@ -442,7 +442,7 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
         var collection = SeedCollection(nameof(Projected_operand_union_with_per_operand_filter_and_parameter_goes_native));
         var lo = 2;
         var hi = 4;
-        using var nativeOnlyDb = Make(collection);
+        using var nativeDb = Make(collection);
 
         List<string> Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= lo).Select(i => new { i.Name })
@@ -450,7 +450,7 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
                 .ToList()
                 .Select(x => x.Name).OrderBy(n => n).ToList();
 
-        var native = Run(nativeOnlyDb);
+        var native = Run(nativeDb);
         Assert.Equal(["Five", "Four", "One", "Two"], native); // Value<=2 (One,Two) U Value>=4 (Four,Five)
     }
 
@@ -605,7 +605,7 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
                 .ToList();
         }
 
-        var native = Run(); // NativeOnly succeeding is the "went native" signal
+        var native = Run();
 
         Assert.Equal([1, 2, 3], native.Select(i => i.Value));
         Assert.Equal(["a1", "a2"], native.Single(i => i.Value == 1).Details.Select(d => d.Text).Order());
@@ -757,7 +757,7 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
                 .ToList();
         }
 
-        var native = Run(); // NativeOnly succeeding is the "went native" signal
+        var native = Run();
 
         Assert.Equal([0, 1, 2, 8], native.Order());
     }
@@ -791,14 +791,14 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     public void Where_after_union_goes_native()
     {
         var collection = SeedCollection(nameof(Where_after_union_goes_native));
-        using var nativeOnlyDb = Make(collection);
+        using var nativeDb = Make(collection);
 
         List<int> Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).Union(db.Entities.Where(i => i.Value >= 3))
                 .Where(i => i.Value >= 2)
                 .ToList().Select(i => i.Value).OrderBy(v => v).ToList();
 
-        var native = Run(nativeOnlyDb);
+        var native = Run(nativeDb);
         Assert.Equal([2, 3, 4, 5], native);
     }
 
@@ -806,14 +806,14 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     public void OrderBy_after_union_goes_native()
     {
         var collection = SeedCollection(nameof(OrderBy_after_union_goes_native));
-        using var nativeOnlyDb = Make(collection);
+        using var nativeDb = Make(collection);
 
         List<int> Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).Union(db.Entities.Where(i => i.Value >= 3))
                 .OrderBy(i => i.Value)
                 .ToList().Select(i => i.Value).ToList();
 
-        var native = Run(nativeOnlyDb);
+        var native = Run(nativeDb);
         Assert.Equal([1, 2, 3, 4, 5], native); // already sorted by the native $sort, no in-memory re-sort
     }
 
@@ -822,7 +822,7 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     public void Paging_after_union_goes_native()
     {
         var collection = SeedCollection(nameof(Paging_after_union_goes_native));
-        using var nativeOnlyDb = Make(collection);
+        using var nativeDb = Make(collection);
 
         // Union = {1,2,3,4,5} ordered; Skip(1).Take(2) = {2,3}. Paging source1 would also give {2,3}; the Count test below discriminates.
         List<int> Run(SingleEntityDbContext<Item> db) =>
@@ -830,7 +830,7 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
                 .OrderBy(i => i.Value).Skip(1).Take(2)
                 .ToList().Select(i => i.Value).ToList();
 
-        var native = Run(nativeOnlyDb);
+        var native = Run(nativeDb);
         Assert.Equal([2, 3], native);
     }
 
@@ -838,12 +838,12 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     public void Count_after_union_goes_native()
     {
         var collection = SeedCollection(nameof(Count_after_union_goes_native));
-        using var nativeOnlyDb = Make(collection);
+        using var nativeDb = Make(collection);
 
         int Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).Union(db.Entities.Where(i => i.Value >= 3)).Count();
 
-        var native = Run(nativeOnlyDb);
+        var native = Run(nativeDb);
         Assert.Equal(5, native); // {1,2,3} U {3,4,5} deduped
     }
 
@@ -860,12 +860,12 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     public void Count_with_predicate_after_union_goes_native()
     {
         var collection = SeedCollection(nameof(Count_with_predicate_after_union_goes_native));
-        using var nativeOnlyDb = Make(collection);
+        using var nativeDb = Make(collection);
 
         int Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).Union(db.Entities.Where(i => i.Value >= 3)).Count(i => i.Value >= 3);
 
-        var native = Run(nativeOnlyDb);
+        var native = Run(nativeDb);
         Assert.Equal(3, native); // {1,2,3,4,5}, Value>=3 → {3,4,5}
     }
 
@@ -873,13 +873,13 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     public void First_after_union_ordered_goes_native()
     {
         var collection = SeedCollection(nameof(First_after_union_ordered_goes_native));
-        using var nativeOnlyDb = Make(collection);
+        using var nativeDb = Make(collection);
 
         int Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).Union(db.Entities.Where(i => i.Value >= 3))
                 .OrderBy(i => i.Value).First().Value;
 
-        var native = Run(nativeOnlyDb);
+        var native = Run(nativeDb);
         Assert.Equal(1, native);
     }
 
@@ -887,11 +887,11 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     public void Chained_union_goes_native()
     {
         var collection = SeedCollection(nameof(Chained_union_goes_native));
-        using var nativeOnlyDb = Make(collection);
+        using var db = Make(collection);
 
-        var result = nativeOnlyDb.Entities.Where(i => i.Value <= 2)
-            .Union(nativeOnlyDb.Entities.Where(i => i.Value == 3))
-            .Union(nativeOnlyDb.Entities.Where(i => i.Value >= 4))
+        var result = db.Entities.Where(i => i.Value <= 2)
+            .Union(db.Entities.Where(i => i.Value == 3))
+            .Union(db.Entities.Where(i => i.Value >= 4))
             .ToList().Select(i => i.Value).OrderBy(v => v).ToList();
 
         Assert.Equal([1, 2, 3, 4, 5], result); // three disjoint sets {1,2} U {3} U {4,5}
@@ -902,8 +902,8 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     {
         var collection = SeedCollection(nameof(GroupBy_after_union_goes_native));
 
-        using var nativeOnlyDb = Make(collection);
-        var result = nativeOnlyDb.Entities.Where(i => i.Value <= 3).Union(nativeOnlyDb.Entities.Where(i => i.Value >= 3))
+        using var db = Make(collection);
+        var result = db.Entities.Where(i => i.Value <= 3).Union(db.Entities.Where(i => i.Value >= 3))
             .GroupBy(i => i.Value % 2 == 0)
             .Select(g => new { g.Key, Count = g.Count() })
             .ToList().OrderBy(g => g.Key).ToList();
@@ -983,14 +983,14 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     public void Select_of_a_member_into_an_anonymous_type_after_union_goes_native()
     {
         var collection = SeedCollection(nameof(Select_of_a_member_into_an_anonymous_type_after_union_goes_native));
-        using var nativeOnlyDb = Make(collection);
+        using var nativeDb = Make(collection);
 
         List<string> Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).Union(db.Entities.Where(i => i.Value >= 3))
                 .Select(i => new { i.Name })
                 .ToList().Select(x => x.Name).OrderBy(n => n).ToList();
 
-        var native = Run(nativeOnlyDb);
+        var native = Run(nativeDb);
         Assert.Equal(["Five", "Four", "One", "Three", "Two"], native); // 5 distinct entities → 5 projected rows
     }
 
@@ -1190,14 +1190,14 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     public void Select_after_union_goes_native()
     {
         var collection = SeedCollection(nameof(Select_after_union_goes_native));
-        using var nativeOnlyDb = Make(collection);
+        using var nativeDb = Make(collection);
 
         List<int> Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).Union(db.Entities.Where(i => i.Value >= 3))
                 .Select(i => new { N = i.Value })
                 .ToList().Select(x => x.N).OrderBy(v => v).ToList();
 
-        var native = Run(nativeOnlyDb);
+        var native = Run(nativeDb);
         Assert.Equal([1, 2, 3, 4, 5], native); // {1,2,3} U {3,4,5} deduped, projected to Value
     }
 
@@ -1227,14 +1227,14 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     public void Where_then_Select_after_union_goes_native()
     {
         var collection = SeedCollection(nameof(Where_then_Select_after_union_goes_native));
-        using var nativeOnlyDb = Make(collection);
+        using var nativeDb = Make(collection);
 
         List<int> Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).Union(db.Entities.Where(i => i.Value >= 3))
                 .Where(i => i.Value >= 2).Select(i => new { N = i.Value })
                 .ToList().Select(x => x.N).OrderBy(v => v).ToList();
 
-        var native = Run(nativeOnlyDb);
+        var native = Run(nativeDb);
         Assert.Equal([2, 3, 4, 5], native);
     }
 
@@ -1244,33 +1244,33 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     public void Union_dedups_entities_then_projects_keeping_duplicate_projected_values()
     {
         var collection = SeedCollectionWithDuplicateNames(nameof(Union_dedups_entities_then_projects_keeping_duplicate_projected_values));
-        using var nativeOnlyDb = Make(collection);
+        using var nativeDb = Make(collection);
 
         List<string> Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value == 1).Union(db.Entities.Where(i => i.Value == 2))
                 .Select(i => new { i.Name })
                 .ToList().Select(x => x.Name).ToList();
 
-        var native = Run(nativeOnlyDb);
+        var native = Run(nativeDb);
         Assert.Equal(2, native.Count); // both distinct entities survive Union's whole-document dedup
         Assert.All(native, n => Assert.Equal("Dup", n)); // and both project to the SAME Name (no accidental dedup)
     }
 
     // A Where through the projection's member, or a second pure member-remapping Select, never reaches the
     // post-projection seam: EF's pending-selector mechanism pushes the predicate before the Select, so these go fully
-    // native in every mode.
+    // native.
     [Fact]
     public void Where_after_trailing_projection_on_union_goes_native_via_ef_predicate_pushdown()
     {
         var collection = SeedCollection(nameof(Where_after_trailing_projection_on_union_goes_native_via_ef_predicate_pushdown));
-        using var nativeOnlyDb = Make(collection);
+        using var nativeDb = Make(collection);
 
         List<int> Run(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).Union(db.Entities.Where(i => i.Value >= 3))
                 .Select(i => new { N = i.Value }).Where(x => x.N >= 2)
                 .ToList().Select(x => x.N).OrderBy(v => v).ToList();
 
-        var native = Run(nativeOnlyDb);
+        var native = Run(nativeDb);
         Assert.Equal([2, 3, 4, 5], native);
     }
 
@@ -1289,10 +1289,10 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     public void Second_projection_after_union_goes_native_because_ef_fuses_the_two_selects()
     {
         var collection = SeedCollection(nameof(Second_projection_after_union_goes_native_because_ef_fuses_the_two_selects));
-        using var nativeOnlyDb = Make(collection);
-        var result = nativeOnlyDb.Entities.Where(i => i.Value <= 3).Union(nativeOnlyDb.Entities.Where(i => i.Value >= 3))
+        using var db = Make(collection);
+        var result = db.Entities.Where(i => i.Value <= 3).Union(db.Entities.Where(i => i.Value >= 3))
             .Select(i => new { N = i.Value }).Select(x => new { M = x.N }).ToList();
-        Assert.Equal(5, result.Count); // NativeOnly succeeding proves native — a single fused $project, no seam
+        Assert.Equal(5, result.Count); // a single fused $project, no seam
         Assert.Equal([1, 2, 3, 4, 5], result.Select(r => r.M).OrderBy(v => v));
     }
 
@@ -1303,8 +1303,8 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     public void Bare_scalar_projection_after_union_goes_native()
     {
         var collection = SeedCollection(nameof(Bare_scalar_projection_after_union_goes_native));
-        using var nativeOnlyDb = Make(collection);
-        var result = nativeOnlyDb.Entities.Where(i => i.Value <= 3).Union(nativeOnlyDb.Entities.Where(i => i.Value >= 3))
+        using var db = Make(collection);
+        var result = db.Entities.Where(i => i.Value <= 3).Union(db.Entities.Where(i => i.Value >= 3))
             .Select(i => i.Value).ToList().OrderBy(v => v).ToList();
         Assert.Equal([1, 2, 3, 4, 5], result);
     }
@@ -1319,8 +1319,8 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
                 .Select(i => new { Doubled = i.Value * 2 })
                 .ToList().Select(x => x.Doubled).OrderBy(v => v).ToList();
 
-        using var nativeOnlyDb = Make(collection);
-        var native = Run(nativeOnlyDb);
+        using var nativeDb = Make(collection);
+        var native = Run(nativeDb);
         Assert.Equal([2, 4, 6, 8, 10], native); // {1,2,3} U {3,4,5} deduped (5 rows), each doubled
     }
 
@@ -1334,10 +1334,10 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
         var threshold = 3; // captured local -- feeds the SECOND operand's predicate
 
         var logs = new List<string>();
-        using var nativeOnlyDb = MakeWithLogs(collection, logs);
+        using var db = MakeWithLogs(collection, logs);
 
-        var native = nativeOnlyDb.Entities.Where(i => i.Value <= 2)
-            .Union(nativeOnlyDb.Entities.Where(i => i.Value >= threshold))
+        var native = db.Entities.Where(i => i.Value <= 2)
+            .Union(db.Entities.Where(i => i.Value >= threshold))
             .ToList().Select(i => i.Value).OrderBy(v => v).ToList();
 
         Assert.Equal([1, 2, 3, 4, 5], native); // {1,2} U {3,4,5}, disjoint
@@ -1350,7 +1350,7 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     public void Projected_operand_union_goes_native()
     {
         var collection = SeedCollection(nameof(Projected_operand_union_goes_native));
-        using var nativeOnlyDb = Make(collection);
+        using var nativeDb = Make(collection);
 
         static List<string> Q(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).Select(i => new { i.Name })
@@ -1358,7 +1358,7 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
                 .ToList()
                 .Select(x => x.Name).OrderBy(s => s).ToList();
 
-        var native = Q(nativeOnlyDb);
+        var native = Q(nativeDb);
         Assert.Equal(["Five", "Four", "One", "Three", "Two"], native);
     }
 
@@ -1366,7 +1366,7 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     public void Projected_operand_concat_goes_native()
     {
         var collection = SeedCollection(nameof(Projected_operand_concat_goes_native));
-        using var nativeOnlyDb = Make(collection);
+        using var nativeDb = Make(collection);
 
         static List<string> Q(SingleEntityDbContext<Item> db) =>
             db.Entities.Where(i => i.Value <= 3).Select(i => new { i.Name })
@@ -1374,7 +1374,7 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
                 .ToList()
                 .Select(x => x.Name).OrderBy(s => s).ToList();
 
-        var native = Q(nativeOnlyDb);
+        var native = Q(nativeDb);
         Assert.Equal(["Five", "Four", "One", "Three", "Three", "Two"], native);
     }
 
@@ -1407,10 +1407,10 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     public void Bare_scalar_operand_union_goes_native()
     {
         var collection = SeedCollection(nameof(Bare_scalar_operand_union_goes_native));
-        using (var nativeOnlyDb = Make(collection))
+        using (var db = Make(collection))
         {
-            var namesOnly = nativeOnlyDb.Entities.Select(i => i.Name)
-                .Union(nativeOnlyDb.Entities.Select(i => i.Name)).ToList();
+            var namesOnly = db.Entities.Select(i => i.Name)
+                .Union(db.Entities.Select(i => i.Name)).ToList();
             Assert.Equal(5, namesOnly.Count);
         }
     }
@@ -1421,14 +1421,14 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
     public void Computed_leaf_operand_union_goes_native()
     {
         var collection = SeedCollection(nameof(Computed_leaf_operand_union_goes_native));
-        using var nativeOnlyDb = Make(collection);
+        using var nativeDb = Make(collection);
 
         static List<int> Q(SingleEntityDbContext<Item> db) =>
             db.Entities.Select(i => new { Doubled = i.Value * 2 })
                 .Union(db.Entities.Select(i => new { Doubled = i.Value * 2 }))
                 .ToList().Select(x => x.Doubled).OrderBy(v => v).ToList();
 
-        var native = Q(nativeOnlyDb);
+        var native = Q(nativeDb);
         Assert.Equal([2, 4, 6, 8, 10], native);
     }
 

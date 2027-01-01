@@ -26,7 +26,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// An element leaf whose selector only reads scalar members of the element returns the stored row on the DOM shaper too (#32). The element type
 /// is the root of a hierarchy, which the streaming reader does not read, so these queries are shaped by EF's injected materializers, where the
 /// elements would otherwise be resolved against the tracked instances (the fusion of #116 is streaming only). A projection the planner cannot
-/// stream, one past 32 slots and the fallback routes are shaped the same way. <see cref="NativeCorrelatedReducerProjectionTests"/> covers the same
+/// stream and one past 32 slots are shaped the same way. <see cref="NativeCorrelatedReducerProjectionTests"/> covers the same
 /// selectors on the streaming shaper.
 /// </summary>
 public class NativeElementLeafScalarSelectorDomTests(TemporaryDatabaseFixture database)

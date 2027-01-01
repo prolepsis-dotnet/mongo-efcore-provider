@@ -47,7 +47,7 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
 
         Assert.Equal(
             [1, 2, 0],
-            NativeModeAssert.NativeAndExpected(
+            NativeQueryAssert.NativeRowsEqual(
                 () =>
                 {
                     using var db = CreateContext(collection);
@@ -61,7 +61,7 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
     {
         var collection = Seed(nameof(Anonymous_projection_of_a_missing_required_element_reads_default), nullRow: false);
 
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = CreateContext(collection);
@@ -70,7 +70,7 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
             },
             [1, 2, 0]);
 
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = CreateContext(collection);
@@ -132,7 +132,7 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
 
         Assert.Equal(
             [-1, 2, -1],
-            NativeModeAssert.NativeRows(() =>
+            NativeQueryAssert.NativeRows(() =>
             {
                 using var db = CreateContext(collection);
                 return RunComputed(db, "cond", wellFormedOnly: false);
@@ -148,7 +148,7 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
 
         Assert.Equal(
             [1, -1, 0],
-            NativeModeAssert.NativeAndExpected(
+            NativeQueryAssert.NativeRowsEqual(
                 () =>
                 {
                     using var db = CreateContext(collection);
@@ -174,7 +174,7 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
 
         Assert.Equal(
             expected,
-            NativeModeAssert.NativeRows(() =>
+            NativeQueryAssert.NativeRows(() =>
             {
                 using var db = CreateContext(collection);
                 return RunComputed(db, shape, wellFormedOnly: true);
@@ -189,7 +189,7 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
 
         Assert.Equal(
             [2, 3],
-            NativeModeAssert.NativeRows(() =>
+            NativeQueryAssert.NativeRows(() =>
             {
                 using var db = CreateContext(collection);
                 return db.Entities.AsNoTracking().Where(x => x.Title != "c")
@@ -198,7 +198,7 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
 
         Assert.Equal(
             [5],
-            NativeModeAssert.NativeRows(() =>
+            NativeQueryAssert.NativeRows(() =>
             {
                 using var db = CreateContext(collection);
                 return new List<int> { db.Entities.AsNoTracking().Where(x => x.Title != "c").Select(x => x.Rank + 1).Sum() };
@@ -230,7 +230,7 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
 
         Assert.Equal(
             [2, 3],
-            NativeModeAssert.NativeRows(() =>
+            NativeQueryAssert.NativeRows(() =>
             {
                 using var db = CreateContext(collection);
                 return RunDistinct(db, shape, wellFormedOnly: true);
@@ -359,7 +359,7 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
 
         Assert.Equal(
             [2],
-            NativeModeAssert.NativeAndExpected(
+            NativeQueryAssert.NativeRowsEqual(
                 () =>
                 {
                     using var db = CreateContext(collection);

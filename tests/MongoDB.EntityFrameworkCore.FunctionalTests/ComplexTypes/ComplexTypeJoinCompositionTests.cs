@@ -31,7 +31,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 /// </summary>
 /// <remarks>
 /// A join key inside a complex or owned object is resolved by its whole path, never by its last name (#286). What these tests guard is
-/// that no mode reads the wrong document or the wrong field.
+/// that no query reads the wrong document or the wrong field.
 /// </remarks>
 [XUnitCollection("QueryTests")]
 public class ComplexTypeJoinCompositionTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
@@ -338,7 +338,7 @@ public class ComplexTypeJoinCompositionTests(TemporaryDatabaseFixture database) 
     [Fact]
     public void Join_key_through_an_owned_hop_never_resolves_to_a_same_named_root_property()
         // NON-complex analogue (owner-visible correction): Courier has a root City AND an owned Home.City. At 1c616111 the
-        // key `k => k.Home.City` resolved by simple name to the root City and NativeOnly served `k1|k1; k2|k2` (wrong rows:
+        // key `k => k.Home.City` resolved by simple name to the root City and the query returned `k1|k1; k2|k2` (wrong rows:
         // Rome|Rome, Oslo|Oslo). Only k2's Home.City
         // (Rome) equals a root City (k1's), so the one row is k2|k1.
         => Native(Parcels(db => [.. db.Couriers.Join(db.Couriers, a => a.Home.City, b => b.City, (a, b) => a.City + "|" + b.City).ToList()]),
@@ -454,7 +454,7 @@ public class ComplexTypeJoinCompositionTests(TemporaryDatabaseFixture database) 
     }
 
     // The outer key `t.AccountId` is the Ticket.Account FK, and the inner hop key's leaf is named `Id` like Account's PK, so a
-    // simple-name check accepted the navigation's $lookup (`_id`) and NativeOnly served the swapped rows (t1|Ann, t2|Bob).
+    // simple-name check accepted the navigation's $lookup (`_id`) and the query returned the swapped rows (t1|Ann, t2|Bob).
     // Correct: t1 (A) -> Bob (whose hops hold A), t2 (B) -> Ann.
     public static TheoryData<string> InnerHopKeyShapes => ["complex", "complex_multi_hop", "owned", "left_join"];
 
