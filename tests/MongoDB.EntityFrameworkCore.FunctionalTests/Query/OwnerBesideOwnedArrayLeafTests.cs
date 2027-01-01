@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -58,7 +57,7 @@ public class OwnerBesideOwnedArrayLeafTests(TemporaryDatabaseFixture database) :
     [InlineData(QueryTrackingBehavior.TrackAll)]
     public void Owner_beside_owned_select_leaf_reads_both(QueryTrackingBehavior tracking)
     {
-        using var db = Create(Seed(), MongoQueryProvider.NativeOnly, tracking);
+        using var db = Create(Seed(), tracking);
 
         var row = db.Entities.Where(r => r.Id == 1)
             .Select(r => new { r, Ws = r.Kids.Select(k => k.W).ToList() }).Single();
@@ -74,7 +73,7 @@ public class OwnerBesideOwnedArrayLeafTests(TemporaryDatabaseFixture database) :
     [InlineData(QueryTrackingBehavior.TrackAll)]
     public void Owner_beside_owned_collection_reads_both(QueryTrackingBehavior tracking)
     {
-        using var db = Create(Seed(), MongoQueryProvider.NativeOnly, tracking);
+        using var db = Create(Seed(), tracking);
 
         var row = db.Entities.Where(r => r.Id == 1).Select(r => new { r, r.Kids }).Single();
 
@@ -104,7 +103,7 @@ public class OwnerBesideOwnedArrayLeafTests(TemporaryDatabaseFixture database) :
     [InlineData(QueryTrackingBehavior.TrackAll)]
     public void Owner_beside_owned_reference_reads_both(QueryTrackingBehavior tracking)
     {
-        using var db = Create(Seed(), MongoQueryProvider.NativeOnly, tracking);
+        using var db = Create(Seed(), tracking);
 
         var row = db.Entities.Where(r => r.Id == 1).Select(r => new { r, r.Address }).Single();
 
@@ -135,7 +134,7 @@ public class OwnerBesideOwnedArrayLeafTests(TemporaryDatabaseFixture database) :
     public void Owned_reference_beside_the_whole_root_in_either_order_reads_both(
         QueryTrackingBehavior tracking, bool ownedReferenceFirst)
     {
-        using var db = Create(Seed(), MongoQueryProvider.NativeOnly, tracking);
+        using var db = Create(Seed(), tracking);
 
         var query = db.Entities.Where(r => r.Id == 1);
         var (root, address) = ownedReferenceFirst
@@ -157,7 +156,7 @@ public class OwnerBesideOwnedArrayLeafTests(TemporaryDatabaseFixture database) :
     [Fact]
     public void Owner_beside_owned_reference_is_the_tracked_instance()
     {
-        using var db = Create(Seed(), MongoQueryProvider.NativeOnly);
+        using var db = Create(Seed());
         var tracked = db.Entities.Single(r => r.Id == 1);
         tracked.Address.City = "Bergen";
 
@@ -172,7 +171,7 @@ public class OwnerBesideOwnedArrayLeafTests(TemporaryDatabaseFixture database) :
     [Fact]
     public void Owner_beside_owned_select_leaf_tracks_owner_and_owned_graph()
     {
-        using var db = Create(Seed(), MongoQueryProvider.NativeOnly, QueryTrackingBehavior.TrackAll);
+        using var db = Create(Seed(), QueryTrackingBehavior.TrackAll);
 
         var row = db.Entities.Where(r => r.Id == 1)
             .Select(r => new { r, Ws = r.Kids.Select(k => k.W).ToList() }).Single();
@@ -200,7 +199,7 @@ public class OwnerBesideOwnedArrayLeafTests(TemporaryDatabaseFixture database) :
     }
 
     private static SingleEntityDbContext<Root> Create(
-        TestCollection<Root> collection, MongoQueryProvider mode, QueryTrackingBehavior tracking = QueryTrackingBehavior.TrackAll)
+        TestCollection<Root> collection, QueryTrackingBehavior tracking = QueryTrackingBehavior.TrackAll)
         => SingleEntityDbContext.Create(
             collection,
             mb =>
@@ -212,14 +211,13 @@ public class OwnerBesideOwnedArrayLeafTests(TemporaryDatabaseFixture database) :
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
                 b.UseQueryTrackingBehavior(tracking);
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private TestCollection<Root> Seed()
     {
         var collection = database.OpenCollection<Root>(
             TemporaryDatabaseFixtureBase.CreateCollectionName("ownerBesideLeaf") + Guid.NewGuid().ToString("N")[..8]);
-        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        using var db = Create(collection);
         db.Entities.Add(new Root { Id = 1, Name = "x", Kids = [new Kid { W = 1, Label = "a" }, new Kid { W = 2, Label = "b" }], Address = new Spot { City = "Oslo" } });
         db.SaveChanges();
         return collection;

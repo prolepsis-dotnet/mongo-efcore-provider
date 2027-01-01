@@ -20,7 +20,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -32,7 +31,7 @@ public class NativeStreamingCompositeKeyTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
 {
     private static SingleEntityDbContext<T> CreateContext<T>(
-        TestCollection<T> collection, MongoQueryProvider mode, Action<ModelBuilder>? model = null)
+        TestCollection<T> collection, Action<ModelBuilder>? model = null)
         where T : class
         => SingleEntityDbContext.Create(
             collection,
@@ -40,7 +39,6 @@ public class NativeStreamingCompositeKeyTests(TemporaryDatabaseFixture database)
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private class Invoice
@@ -58,7 +56,7 @@ public class NativeStreamingCompositeKeyTests(TemporaryDatabaseFixture database)
     private TestCollection<Invoice> SeedInvoices([CallerMemberName] string? name = null)
     {
         var collection = database.NewCollection<Invoice>(name);
-        using var seed = CreateContext(collection, MongoQueryProvider.NativeOnly, InvoiceModel);
+        using var seed = CreateContext(collection, InvoiceModel);
         seed.Entities.AddRange(
             new Invoice { Region = "eu", Number = 1, Customer = "ann", Total = 10m, City = "Oslo" },
             new Invoice { Region = "eu", Number = 2, Customer = "bob", Total = null },
@@ -87,7 +85,7 @@ public class NativeStreamingCompositeKeyTests(TemporaryDatabaseFixture database)
     public void Composite_key_entity_query_streams()
     {
         var collection = SeedInvoices();
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, InvoiceModel);
+        using var db = CreateContext(collection, InvoiceModel);
 
         Assert.NotEqual(typeof(BsonDocument), CursorRowType(db.Entities.AsNoTracking()));
         Assert.NotEqual(typeof(BsonDocument), CursorRowType(db.Entities));
@@ -98,9 +96,9 @@ public class NativeStreamingCompositeKeyTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedInvoices();
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode, InvoiceModel);
+            using var db = CreateContext(collection, InvoiceModel);
             var all = db.Entities.AsNoTracking().OrderBy(i => i.Region).ThenBy(i => i.Number).AsEnumerable().Select(Describe).ToList();
             var one = db.Entities.AsNoTracking().Single(i => i.Region == "us" && i.Number == 1);
             return all.Concat([Describe(one)]).ToList();
@@ -116,9 +114,9 @@ public class NativeStreamingCompositeKeyTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedInvoices();
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode, InvoiceModel);
+            using var db = CreateContext(collection, InvoiceModel);
             var tracked = db.Entities.Single(i => i.Region == "eu" && i.Number == 2);
             var all = db.Entities.OrderBy(i => i.Region).ThenBy(i => i.Number).ToList();
             return new List<string>
@@ -141,7 +139,7 @@ public class NativeStreamingCompositeKeyTests(TemporaryDatabaseFixture database)
         var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
         raw.InsertOne(new BsonDocument { { "_id", new BsonDocument { { "Region", "xx" } } }, { "Customer", "dan" } });
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, InvoiceModel);
+        using var db = CreateContext(collection, InvoiceModel);
         Assert.Throws<InvalidOperationException>(() => db.Entities.AsNoTracking().Where(i => i.Customer == "dan").ToList());
     }
 }

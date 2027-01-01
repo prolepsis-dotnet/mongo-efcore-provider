@@ -17,7 +17,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -76,7 +75,7 @@ public class MaxAndMinOverNoRowsTests(MaxAndMinOverNoRowsTests.Fixture fixture) 
     [Theory, MemberData(nameof(Cases))]
     public void Gives_what_LINQ_to_objects_gives(string name)
     {
-        using var db = fixture.Create(MongoQueryProvider.NativeOnly);
+        using var db = fixture.Create();
         Assert.Equal(Queries[name](Fixture.Orders.Select(WithoutNullObject).AsQueryable()), Queries[name](db.Orders));
 
         // C# would throw for `o.Home.City` without a Home; in a query it is null.
@@ -90,7 +89,7 @@ public class MaxAndMinOverNoRowsTests(MaxAndMinOverNoRowsTests.Fixture fixture) 
     [Theory, MemberData(nameof(RefusedCases))]
     public void Throws_for_a_type_that_cannot_be_null(string name)
     {
-        using var db = fixture.Create(MongoQueryProvider.NativeOnly);
+        using var db = fixture.Create();
         Assert.Throws<InvalidOperationException>(() => Refused[name](Fixture.Orders.AsQueryable()));
         Assert.Contains("no elements", Assert.Throws<InvalidOperationException>(() => Refused[name](db.Orders)).Message);
     }
@@ -98,7 +97,7 @@ public class MaxAndMinOverNoRowsTests(MaxAndMinOverNoRowsTests.Fixture fixture) 
     [Fact]
     public async Task Text_is_null_in_an_async_query_too()
     {
-        await using var db = fixture.Create(MongoQueryProvider.NativeOnly);
+        await using var db = fixture.Create();
         Assert.Null(await db.Orders.Where(o => o.Id > 100).MaxAsync(o => o.Name));
         Assert.Null(await db.Orders.Where(o => o.Id > 100).Select(o => o.Name).MinAsync());
         await Assert.ThrowsAsync<InvalidOperationException>(() => db.Orders.Where(o => o.Id > 100).MaxAsync(o => o.Rank));
@@ -155,14 +154,14 @@ public class MaxAndMinOverNoRowsTests(MaxAndMinOverNoRowsTests.Fixture fixture) 
         public override async ValueTask InitializeAsync()
         {
             await base.InitializeAsync();
-            await using var db = Create(MongoQueryProvider.NativeOnly);
+            await using var db = Create();
             db.AddRange(Orders);
             await db.SaveChangesAsync();
         }
 
-        public Db Create(MongoQueryProvider mode)
+        public Db Create()
             => new(new DbContextOptionsBuilder<Db>()
-                .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning)).Options);
     }
 }

@@ -23,7 +23,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -118,9 +117,9 @@ public class NativeChainedReferenceNavigationFilterTests(TemporaryDatabaseFixtur
         SeedOrders(orders, customers, regions, employees);
 
         // EF C# null semantics: orders 4 and 5 have no Customer, so both sides are null and null == null holds.
-        NativeModeAssert.NativeAndExpected(mode =>
+        NativeModeAssert.NativeAndExpected(() =>
         {
-            using var db = new ChainDbContext(database, orders, customers, regions, employees, mode);
+            using var db = new ChainDbContext(database, orders, customers, regions, employees);
             return db.Set<Order>().Where(o => o.Customer!.Name == o.Customer!.Region!.Name)
                 .AsEnumerable().Select(o => o.OrderNo).OrderBy(n => n).ToList();
         }, [1, 4, 5]);
@@ -134,15 +133,15 @@ public class NativeChainedReferenceNavigationFilterTests(TemporaryDatabaseFixtur
         var (orders, customers, regions, employees) = CreateCollectionNames(nameof(Paging_before_a_second_hop_filter_pages_first));
         SeedOrders(orders, customers, regions, employees);
 
-        List<int> Run(MongoQueryProvider mode)
+        List<int> Run()
         {
-            using var db = new ChainDbContext(database, orders, customers, regions, employees, mode);
+            using var db = new ChainDbContext(database, orders, customers, regions, employees);
             return db.Set<Order>().OrderBy(o => o.OrderNo).Take(3)
                 .Where(o => o.Customer!.Region == null)
                 .AsEnumerable().Select(o => o.OrderNo).OrderBy(n => n).ToList();
         }
 
-        Assert.Equal([2, 3], Run(MongoQueryProvider.NativeOnly));
+        Assert.Equal([2, 3], Run());
     }
 
     // a self-referencing chain must test the SECOND level's own $lookup alias.
@@ -163,9 +162,9 @@ public class NativeChainedReferenceNavigationFilterTests(TemporaryDatabaseFixtur
         // NativeOnly proves it went native; the explicit expected rows (in the caller) prove it's correct. Whole entities are materialized and projected client-side: a server-side scalar
         // Select over a chained scope is a different (still depth-1-only) arm, and would decline regardless of the
         // filter under test. Sorted client-side so the comparison doesn't depend on pipeline order.
-        return NativeModeAssert.NativeRows(mode =>
+        return NativeModeAssert.NativeRows(() =>
         {
-            using var db = new ChainDbContext(database, orders, customers, regions, employees, mode);
+            using var db = new ChainDbContext(database, orders, customers, regions, employees);
             return query(db.Set<Order>()).AsEnumerable().Select(o => o.OrderNo).OrderBy(n => n).ToList();
         });
     }
@@ -174,7 +173,7 @@ public class NativeChainedReferenceNavigationFilterTests(TemporaryDatabaseFixtur
     {
         var (orders, customers, regions, employees) = CreateCollectionNames(testName);
 
-        using (var seed = new ChainDbContext(database, orders, customers, regions, employees, MongoQueryProvider.NativeOnly))
+        using (var seed = new ChainDbContext(database, orders, customers, regions, employees))
         {
             var boss = new Employee { Id = ObjectId.GenerateNewId(), Name = "Boss" };
             var mid = new Employee { Id = ObjectId.GenerateNewId(), Name = "Mid", ManagerId = boss.Id };
@@ -184,16 +183,16 @@ public class NativeChainedReferenceNavigationFilterTests(TemporaryDatabaseFixtur
             seed.SaveChanges();
         }
 
-        return NativeModeAssert.NativeRows(mode =>
+        return NativeModeAssert.NativeRows(() =>
         {
-            using var db = new ChainDbContext(database, orders, customers, regions, employees, mode);
+            using var db = new ChainDbContext(database, orders, customers, regions, employees);
             return query(db.Set<Employee>()).AsEnumerable().Select(e => e.Name).OrderBy(n => n, StringComparer.Ordinal).ToList();
         });
     }
 
     private void SeedOrders(string orders, string customers, string regions, string employees)
     {
-        using var seed = new ChainDbContext(database, orders, customers, regions, employees, MongoQueryProvider.NativeOnly);
+        using var seed = new ChainDbContext(database, orders, customers, regions, employees);
 
         var north = new Region { Id = ObjectId.GenerateNewId(), Name = "North" };
         var cA = new Customer { Id = ObjectId.GenerateNewId(), Name = "North", RegionId = north.Id };
@@ -226,11 +225,9 @@ public class NativeChainedReferenceNavigationFilterTests(TemporaryDatabaseFixtur
         private readonly string _employees;
 
         public ChainDbContext(
-            TemporaryDatabaseFixture database, string orders, string customers, string regions, string employees,
-            MongoQueryProvider mode)
+            TemporaryDatabaseFixture database, string orders, string customers, string regions, string employees)
             : base(new DbContextOptionsBuilder<ChainDbContext>()
-                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName,
-                    b => b.UseQueryProvider(mode))
+                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .Options)

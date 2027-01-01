@@ -64,7 +64,7 @@ Where compatibility with established behavior matters more than purity, the code
 - **Whether a query can be translated is only known at the end.** Any later operator can decline, and the whole query is then refused. So every operator records itself into the native IR, and the captured chain is kept for the wording of the refusal.
 - **Correctness failures are silent.** The server accepts an almost-right pipeline. Hence the "stage locally, commit only after every gate passes" rule, the structural-classification rules and the exhaustive-dispatch tests (section 9).
 - **Three EF versions ship in parallel** (EF8, EF9, EF10, via `#if EF8 || EF9` / `#if !EF8`). EF's own rewrites differ across versions in places, for example the GroupJoin composite-key guard and the LeftJoin shim.
-- **There is one translator.** `MongoQueryProvider`, `UseQueryProvider` and `WithQueryProvider` are still there, but every value does the same. Against the released versions, which ran the driver's LINQ provider, this is a major change (`AGENTS.md`, "Versioning").
+- **There is one translator.** `MongoQueryProvider`, `UseQueryProvider` and `WithQueryProvider` are gone. Against the released versions, which ran the driver's LINQ provider, this is a major change (`AGENTS.md`, "Versioning").
 
 ### 2.3 Design principles you will see everywhere
 
@@ -514,7 +514,7 @@ EF8/EF9 versus EF10 differ in the `LeftJoin` shim, GroupJoin composite-key guard
 | FunctionalTests | Real server. Differential theories compare native results to an in-memory oracle over ragged data (`NativeOwnedCollectionAllTests`, `NativeModeAssert`). | `tests/.../FunctionalTests/Query/` (~170 files) |
 | SpecificationTests | EF Core's conformance suite plus MQL baselines (`AssertMql`) | `tests/.../SpecificationTests/Query/` |
 
-- A query runs as a native pipeline or throws, so a test doesn't have to choose a mode. `MONGODB_EF_QUERY_PROVIDER` no longer changes what runs.
+- A query runs as a native pipeline or throws, so a test doesn't have to choose a mode.
 - Baselines regenerate with `EF_TEST_REWRITE_BASELINES=1` and a tight `--filter`. See `tests/.../SpecificationTests/AGENTS.md`.
 - Agents: `.claude/agents/query-reviewer.md` plus the cross-cutting reviewers run via `/review-provider`.
 

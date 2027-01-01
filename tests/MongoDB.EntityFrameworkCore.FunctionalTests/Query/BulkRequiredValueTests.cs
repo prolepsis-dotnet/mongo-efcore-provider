@@ -48,13 +48,12 @@ public class BulkRequiredValueTests(TemporaryDatabaseFixture database) : IClassF
         public Part Required { get; set; } = new();
     }
 
-    private SingleEntityDbContext<Row> Seed(MongoQueryProvider mode, Row row, out IMongoCollection<BsonDocument> raw)
+    private SingleEntityDbContext<Row> Seed(Row row, out IMongoCollection<BsonDocument> raw)
     {
         var collection = database.NewCollection<Row>(values: [Guid.NewGuid().ToString("N")]);
         var db = SingleEntityDbContext.Create(collection, null, null, b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
         });
         db.Add(row);
         db.SaveChanges();
@@ -68,7 +67,7 @@ public class BulkRequiredValueTests(TemporaryDatabaseFixture database) : IClassF
     [Fact]
     public void A_missing_value_for_a_required_property_fails_the_update()
     {
-        using var db = Seed(MongoQueryProvider.NativeOnly, new Row { _id = 1, Int = 5, Text = "a" }, out var raw);
+        using var db = Seed(new Row { _id = 1, Int = 5, Text = "a" }, out var raw);
         var before = Stored(raw);
 
         AssertFails(rows => rows.ExecuteUpdate(s => s.SetProperty(r => r.Int, r => r.MaybeInt!.Value)));
@@ -98,7 +97,7 @@ public class BulkRequiredValueTests(TemporaryDatabaseFixture database) : IClassF
         {
             _id = 1, MaybeInt = 7, MaybeText = "bc", MaybeWhen = when, Optional = new Part { Title = "t", Count = 3 }
         };
-        using var db = Seed(MongoQueryProvider.NativeOnly, row, out var raw);
+        using var db = Seed(row, out var raw);
 
         db.Entities.ExecuteUpdate(s => s
             .SetProperty(r => r.Int, r => r.MaybeInt!.Value + r.Optional!.Count)
@@ -114,7 +113,7 @@ public class BulkRequiredValueTests(TemporaryDatabaseFixture database) : IClassF
     [Fact]
     public void A_missing_value_for_an_optional_property_is_written()
     {
-        using var db = Seed(MongoQueryProvider.NativeOnly, new Row { _id = 1, MaybeInt = 7 }, out _);
+        using var db = Seed(new Row { _id = 1, MaybeInt = 7 }, out _);
 
         db.Entities.ExecuteUpdate(s => s.SetProperty(r => r.MaybeInt, r => (int?)r.Optional!.Count));
 

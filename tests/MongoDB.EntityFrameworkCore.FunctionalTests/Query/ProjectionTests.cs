@@ -549,19 +549,14 @@ public class ProjectionTests(ReadOnlySampleGuidesFixture database)
     }
 
     private SingleEntityDbContext<PlanetWithLongOrder> CreateLongOrderContext(
-        MongoDB.EntityFrameworkCore.Infrastructure.MongoQueryProvider? mode = null, string collectionName = "planets")
+        string collectionName = "planets")
     {
         var collection = database.OpenCollection<PlanetWithLongOrder>(collectionName);
         return SingleEntityDbContext.Create(
             collection,
             mb => mb.Entity<PlanetWithLongOrder>().Property(e => e.orderFromSun).HasConversion<int>(),
-            optionsBuilderAction: mode is null
-                ? null
-                : b =>
-                {
-                    b.ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.CoreEventId.ManyServiceProvidersCreatedWarning));
-                    new MongoDB.EntityFrameworkCore.Infrastructure.MongoDbContextOptionsBuilder(b).UseQueryProvider(mode.Value);
-                });
+            optionsBuilderAction: b => b.ConfigureWarnings(
+                w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.CoreEventId.ManyServiceProvidersCreatedWarning)));
     }
 
     private class PlanetWithStringOrder
@@ -702,7 +697,7 @@ public class ProjectionTests(ReadOnlySampleGuidesFixture database)
     {
         // long stored as int (narrowing): the native comparison serializes the constant by its CLR type (Int64), so it
         // can't wrap, and the server compares it numerically with the stored Int32 (D-EF337).
-        using var db = CreateLongOrderContext(MongoDB.EntityFrameworkCore.Infrastructure.MongoQueryProvider.NativeOnly);
+        using var db = CreateLongOrderContext();
         Assert.Equal(4, db.Entities.Count(p => p.orderFromSun > 4L));
         Assert.Equal(1, db.Entities.Count(p => p.orderFromSun == 4L));
     }
@@ -717,7 +712,7 @@ public class ProjectionTests(ReadOnlySampleGuidesFixture database)
             { "_id", ObjectId.GenerateNewId() }, { "name", "Wrapped" }, { "orderFromSun", -1294967296 }, { "hasRings", false }
         });
 
-        using var db = CreateLongOrderContext(MongoDB.EntityFrameworkCore.Infrastructure.MongoQueryProvider.NativeOnly, "planets_wrap_");
+        using var db = CreateLongOrderContext("planets_wrap_");
         Assert.Equal(0, db.Entities.Count(p => p.orderFromSun == 3_000_000_000L));
         Assert.Equal(0, db.Entities.Count(p => p.orderFromSun > 3_000_000_000L));
         Assert.Equal(1, db.Entities.Count(p => p.orderFromSun < 3_000_000_000L));

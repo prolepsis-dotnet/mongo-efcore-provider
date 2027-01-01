@@ -17,7 +17,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Mapping;
 
@@ -138,8 +137,7 @@ public class DiscriminatorTests(TemporaryDatabaseFixture database)
         }
 
         {
-            using var db = SingleEntityDbContext.Create<GuidKeyedEntity>(collection, configuration,
-                optionsBuilderAction: b => new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly));
+            using var db = SingleEntityDbContext.Create<GuidKeyedEntity>(collection, configuration);
             var customer = Assert.Single(db.Entities.OfType<KeyedCustomer>());
             Assert.Equal("Customer 1", customer.Name);
 

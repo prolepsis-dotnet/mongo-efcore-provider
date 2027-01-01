@@ -13,10 +13,7 @@
  * limitations under the License.
  */
 
-using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Query;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.Query.Factories;
 
@@ -25,34 +22,13 @@ namespace MongoDB.EntityFrameworkCore.Query.Factories;
 /// </summary>
 public class MongoQueryCompilationContextFactory : IQueryCompilationContextFactory
 {
-    private readonly MongoQueryProvider _queryProvider;
-
     /// <summary>
-    /// Create a <see cref="MongoQueryCompilationContextFactory"/> using the default <see cref="MongoQueryProvider.Native"/> query provider.
+    /// Create a <see cref="MongoQueryCompilationContextFactory"/>.
     /// </summary>
-    /// <remarks>
-    /// Shipped in v10.0.2; kept for binary/source compatibility. DI picks the two-argument overload, but a subclass
-    /// registered via <c>ReplaceService&lt;IQueryCompilationContextFactory&gt;</c> may bind to this one, so removing
-    /// it is a breaking change.
-    /// </remarks>
     /// <param name="dependencies">The <see cref="QueryCompilationContextDependencies"/> passed to each created <see cref="MongoQueryCompilationContext" /> instance.</param>
     public MongoQueryCompilationContextFactory(QueryCompilationContextDependencies dependencies)
     {
         Dependencies = dependencies;
-        _queryProvider = MongoQueryProvider.Native;
-    }
-
-    /// <summary>
-    /// Create a <see cref="MongoQueryContextFactory"/>.
-    /// </summary>
-    /// <param name="dependencies">The <see cref="QueryCompilationContextDependencies"/> passed to each created <see cref="MongoQueryCompilationContext" /> instance.</param>
-    /// <param name="dbContextOptions">The <see cref="IDbContextOptions"/> used to find the configured query provider.</param>
-    public MongoQueryCompilationContextFactory(
-        QueryCompilationContextDependencies dependencies,
-        IDbContextOptions dbContextOptions)
-    {
-        Dependencies = dependencies;
-        _queryProvider = dbContextOptions.FindExtension<MongoOptionsExtension>()?.QueryProvider ?? MongoQueryProvider.Native;
     }
 
     /// <summary>
@@ -66,5 +42,5 @@ public class MongoQueryCompilationContextFactory : IQueryCompilationContextFacto
     /// <param name="async"><see langword="true"/> if the query to process is asynchronous, <see langword="false"/> if it is synchronous.</param>
     /// <returns>The newly created <see cref="MongoQueryCompilationContext"/>.</returns>
     public virtual QueryCompilationContext Create(bool async)
-        => new MongoQueryCompilationContext(Dependencies, async, _queryProvider);
+        => new MongoQueryCompilationContext(Dependencies, async);
 }

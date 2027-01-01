@@ -16,7 +16,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -64,7 +63,7 @@ public class RepeatedGroupSortKeyTests(RepeatedGroupSortKeyTests.Fixture fixture
     [Theory, MemberData(nameof(Cases))]
     public void Gives_what_LINQ_to_objects_gives(string name)
     {
-        using var db = fixture.Create(MongoQueryProvider.NativeOnly);
+        using var db = fixture.Create();
         Assert.Equal(Queries[name](Fixture.Orders.AsQueryable()).ToList(), Queries[name](db.Orders).ToList());
     }
 
@@ -72,7 +71,7 @@ public class RepeatedGroupSortKeyTests(RepeatedGroupSortKeyTests.Fixture fixture
     [Fact]
     public void A_cast_that_loses_digits_does_not_drop_the_second_key()
     {
-        using var db = fixture.Create(MongoQueryProvider.NativeOnly);
+        using var db = fixture.Create();
         Assert.Throws<InvalidOperationException>(
             () => db.Orders.GroupBy(o => o.Id + (1L << 53)).OrderBy(g => (double)g.Key).ThenByDescending(g => g.Key).Select(g => g.Key).ToList());
         Assert.Throws<InvalidOperationException>(
@@ -111,14 +110,14 @@ public class RepeatedGroupSortKeyTests(RepeatedGroupSortKeyTests.Fixture fixture
         public override async ValueTask InitializeAsync()
         {
             await base.InitializeAsync();
-            await using var db = Create(MongoQueryProvider.NativeOnly);
+            await using var db = Create();
             db.AddRange(Orders);
             await db.SaveChangesAsync();
         }
 
-        public Db Create(MongoQueryProvider mode)
+        public Db Create()
             => new(new DbContextOptionsBuilder<Db>()
-                .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning)).Options);
     }
 }

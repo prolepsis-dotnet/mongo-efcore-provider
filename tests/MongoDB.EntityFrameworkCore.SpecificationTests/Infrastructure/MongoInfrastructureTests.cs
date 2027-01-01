@@ -20,7 +20,6 @@ using Microsoft.EntityFrameworkCore.TestUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.SpecificationTests.Infrastructure;
 
@@ -28,14 +27,14 @@ public class LoggingMongoTest : LoggingTestBase
 {
     protected override DbContextOptionsBuilder CreateOptionsBuilder(IServiceCollection services)
         => new DbContextOptionsBuilder()
-            .UseMongoDB("mongodb://localhost:27017", "LoggingMongoTest", o => o.UseQueryProvider(global::MongoDB.EntityFrameworkCore.Infrastructure.MongoQueryProvider.NativeOnly))
+            .UseMongoDB("mongodb://localhost:27017", "LoggingMongoTest")
             .UseInternalServiceProvider(services.AddEntityFrameworkMongoDB().BuildServiceProvider(validateScopes: true));
 
     protected override TestLogger CreateTestLogger()
         => new TestLogger<MongoLoggingDefinitions>();
 
     protected override string DefaultOptions
-        => "DatabaseName=LoggingMongoTest QueryProvider=NativeOnly ";
+        => "DatabaseName=LoggingMongoTest ";
 
     protected override string ProviderName
         => typeof(MongoOptionsExtension).Assembly.GetName().Name!;
@@ -48,7 +47,7 @@ public class LoggingMongoTest : LoggingTestBase
 public class ModelBuilding101MongoTest : ModelBuilding101TestBase
 {
     protected override DbContextOptionsBuilder ConfigureContext(DbContextOptionsBuilder optionsBuilder)
-        => optionsBuilder.UseMongoDB("mongodb://localhost:27017", "ModelBuilding101MongoTest", o => o.UseQueryProvider(global::MongoDB.EntityFrameworkCore.Infrastructure.MongoQueryProvider.NativeOnly));
+        => optionsBuilder.UseMongoDB("mongodb://localhost:27017", "ModelBuilding101MongoTest");
 
     // Fails: Join-class foreign key discovery is ambiguous EF-X401
     public override void ManyToManyWithNavsToJoinClassTest()
@@ -84,7 +83,7 @@ public class SeedingMongoTest : SeedingTestBase
     private class SeedingMongoContext(string testId, TestServer testServer) : SeedingContext(testId)
     {
         protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
-            => optionsBuilder.UseMongoDB(testServer.Client, TestDatabaseNamer.GetUniqueDatabaseName("Seeding" + TestId), o => o.UseQueryProvider(global::MongoDB.EntityFrameworkCore.Infrastructure.MongoQueryProvider.NativeOnly));
+            => optionsBuilder.UseMongoDB(testServer.Client, TestDatabaseNamer.GetUniqueDatabaseName("Seeding" + TestId));
     }
 }
 

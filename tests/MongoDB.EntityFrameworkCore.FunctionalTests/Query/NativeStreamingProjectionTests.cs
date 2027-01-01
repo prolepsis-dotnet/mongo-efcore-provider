@@ -20,7 +20,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -33,14 +32,13 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
 {
-    private static SingleEntityDbContext<T> CreateContext<T>(TestCollection<T> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<T> CreateContext<T>(TestCollection<T> collection)
         where T : class
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private class Row
@@ -95,14 +93,14 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedRows();
 
-        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly))
+        using (var db = CreateContext(collection))
         {
             AssertStreams(db.Entities.AsNoTracking().Select(r => r.Count));
         }
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(r => r.Id).Select(r => r.Count).ToList();
         });
 
@@ -117,9 +115,9 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
         var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
         raw.InsertOne(new BsonDocument { { "_id", 5 }, { "Name", "e" }, { "Rate", 5.5 } });
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             var opt = db.Entities.AsNoTracking().OrderBy(r => r.Id).Select(r => r.Opt)
                 .AsEnumerable().Select(v => "opt " + (v?.ToString() ?? "<null>"));
             var name = db.Entities.AsNoTracking().OrderBy(r => r.Id).Select(r => r.Name)
@@ -143,9 +141,9 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedRows();
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(r => r.Id)
                 .Select(r => new { r.Count, r.Name, r.Opt, r.Rate })
                 .AsEnumerable()
@@ -161,9 +159,9 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedRows();
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(r => r.Id)
                 .Select(r => new { A = r.Count, B = r.Count * 2 + 1, C = r.Count + r.Count })
                 .AsEnumerable()
@@ -199,9 +197,9 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedRows();
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(r => r.Id)
                 .Select(r => new Described { Count = r.Count, Name = r.Name })
                 .AsEnumerable()
@@ -217,16 +215,13 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedRows();
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(collection, mode);
-            Assert.Equal(1, db.Entities.AsNoTracking().OrderBy(r => r.Id).Select(r => r.Count).First());
-            Assert.Equal(3, db.Entities.AsNoTracking().Where(r => r.Id == 3).Select(r => r.Count).Single());
-            Assert.Equal(0, db.Entities.AsNoTracking().Where(r => r.Id == 99).Select(r => r.Count).FirstOrDefault());
-            Assert.Equal(
-                [1, 2, 3, 4],
-                await db.Entities.AsNoTracking().OrderBy(r => r.Id).Select(r => r.Count).ToListAsync());
-        }
+        using var db = CreateContext(collection);
+        Assert.Equal(1, db.Entities.AsNoTracking().OrderBy(r => r.Id).Select(r => r.Count).First());
+        Assert.Equal(3, db.Entities.AsNoTracking().Where(r => r.Id == 3).Select(r => r.Count).Single());
+        Assert.Equal(0, db.Entities.AsNoTracking().Where(r => r.Id == 99).Select(r => r.Count).FirstOrDefault());
+        Assert.Equal(
+            [1, 2, 3, 4],
+            await db.Entities.AsNoTracking().OrderBy(r => r.Id).Select(r => r.Count).ToListAsync());
     }
 
     // ---- A projection wider than one ValueTuple (7 items nest through Rest) ----------------------------
@@ -256,14 +251,14 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
             P10 = i % 2 == 0 ? null : i * 10,
         }));
 
-        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly))
+        using (var db = CreateContext(collection))
         {
             AssertStreams(db.Entities.AsNoTracking().Select(w => new { w.P1, w.P2, w.P3, w.P4, w.P5, w.P6, w.P7, w.P8, w.P9, w.P10 }));
         }
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(w => w.Id)
                 .Select(w => new { w.P1, w.P2, w.P3, w.P4, w.P5, w.P6, w.P7, w.P8, w.P9, w.P10 })
                 .AsEnumerable()
@@ -303,14 +298,14 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
             new Typed { Id = 2, Kind = Kind.Large, When = new DateTime(1999, 12, 31, 23, 59, 59, DateTimeKind.Utc), Token = Guid.Empty, Amount = -0.5m, MaybeKind = null, Span = TimeSpan.Zero },
         ]);
 
-        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly))
+        using (var db = CreateContext(collection))
         {
             AssertStreams(db.Entities.AsNoTracking().Select(t => new { t.Kind, t.When, t.Token, t.Amount, t.MaybeKind, t.Span }));
         }
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(t => t.Id)
                 .Select(t => new { t.Kind, t.When, t.Token, t.Amount, t.MaybeKind, t.Span })
                 .AsEnumerable()
@@ -340,7 +335,7 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
             new BsonDocument { { "_id", 4 }, { "Count", 4 } },
         ]);
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         using var enumerator = db.Entities.AsNoTracking().OrderBy(r => r.Id).Select(r => r.Count).AsEnumerable().GetEnumerator();
 
         Assert.True(enumerator.MoveNext());
@@ -366,7 +361,7 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
         ]);
 
         // Stored data that contradicts the model is not recovered from.
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         Assert.Throws<FormatException>(() => db.Entities.AsNoTracking().OrderBy(r => r.Id).Select(r => r.Count).ToList());
     }
 
@@ -378,7 +373,7 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
     public void Client_side_projection_code_runs_per_row_as_the_enumerator_reaches_it()
     {
         var collection = SeedRows();
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         lock (Calls)
         {
@@ -409,7 +404,7 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
     public void Projection_with_no_document_reads_keeps_the_dom_shaper()
     {
         var collection = SeedRows();
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         // A whole entity is the entity materializer's, not a projection's, and is never a MongoProjectedRow.
         var rowType = CursorRowType(db.Entities.AsNoTracking());

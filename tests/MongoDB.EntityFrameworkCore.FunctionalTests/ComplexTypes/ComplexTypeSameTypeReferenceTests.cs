@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using static MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes.CompositionAssert;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
@@ -97,15 +96,15 @@ public class ComplexTypeSameTypeReferenceTests(TemporaryDatabaseFixture database
 
     // Boss (E; Badge B-boss, Desk 9, Card c-boss, Spare S-boss); Dev (E; referrer Boss; B-dev, 2, c-dev, Spare null);
     // Guest (P; referrer Boss; B-guest, 1, c-guest, Spare missing).
-    private Func<MongoQueryProvider, QueryTrackingBehavior, List<string>> Seed(Func<PeopleContext, IEnumerable<string>> query,
+    private Func<QueryTrackingBehavior, List<string>> Seed(Func<PeopleContext, IEnumerable<string>> query,
         [System.Runtime.CompilerServices.CallerMemberName] string name = "")
         => Seed(query, withOwned: false, name);
 
-    private Func<MongoQueryProvider, QueryTrackingBehavior, List<string>> SeedOwned(Func<PeopleContext, IEnumerable<string>> query,
+    private Func<QueryTrackingBehavior, List<string>> SeedOwned(Func<PeopleContext, IEnumerable<string>> query,
         [System.Runtime.CompilerServices.CallerMemberName] string name = "")
         => Seed(query, withOwned: true, name);
 
-    private Func<MongoQueryProvider, QueryTrackingBehavior, List<string>> Seed(Func<PeopleContext, IEnumerable<string>> query, bool withOwned, string name)
+    private Func<QueryTrackingBehavior, List<string>> Seed(Func<PeopleContext, IEnumerable<string>> query, bool withOwned, string name)
     {
         var collection = TemporaryDatabaseFixtureBase.CreateCollectionName(name) + Guid.NewGuid().ToString("N")[..8];
         static BsonDocument Desk(double lat) => new() { { "Lat", lat }, { "Lon", lat + 0.5 } };
@@ -129,24 +128,23 @@ public class ComplexTypeSameTypeReferenceTests(TemporaryDatabaseFixture database
                 { "Badge", new BsonDocument("Code", "B-guest") }, { "Desk", Desk(1) }, { "Card", new BsonDocument("Tag", "c-guest") }
             }
         ]);
-        return (mode, tracking) =>
+        return tracking =>
         {
             var builder = new DbContextOptionsBuilder<PeopleContext>()
                 .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .UseQueryTrackingBehavior(tracking)
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(builder).UseQueryProvider(mode);
             using var db = new PeopleContext(builder.Options, collection, withOwned);
             return query(db).ToList();
         };
     }
 
-    private static Func<MongoQueryProvider, List<string>> NoTracking(Func<MongoQueryProvider, QueryTrackingBehavior, List<string>> run)
-        => mode => run(mode, QueryTrackingBehavior.NoTracking);
+    private static Func<List<string>> NoTracking(Func<QueryTrackingBehavior, List<string>> run)
+        => () => run(QueryTrackingBehavior.NoTracking);
 
-    private static Func<MongoQueryProvider, List<string>> Tracking(Func<MongoQueryProvider, QueryTrackingBehavior, List<string>> run)
-        => mode => run(mode, QueryTrackingBehavior.TrackAll);
+    private static Func<List<string>> Tracking(Func<QueryTrackingBehavior, List<string>> run)
+        => () => run(QueryTrackingBehavior.TrackAll);
 
     private static IQueryable<Person> Referred(PeopleContext db) => db.People.Where(p => p.ReferrerId != null).OrderBy(p => p.Name);
 

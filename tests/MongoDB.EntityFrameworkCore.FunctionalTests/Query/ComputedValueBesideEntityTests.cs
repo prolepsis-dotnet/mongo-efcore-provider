@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -230,7 +229,7 @@ public class ComputedValueBesideEntityTests(TemporaryDatabaseFixture database) :
         Assert.Multiple(
             new[] { QueryTrackingBehavior.NoTracking, QueryTrackingBehavior.NoTrackingWithIdentityResolution }.Select(tracking => (Action)(() =>
             {
-                using var db = Create(MongoQueryProvider.NativeOnly, suffix, tracking);
+                using var db = Create(suffix, tracking);
                 Assert.Equal([$"{tracking}", .. expected(orders, customers)], [$"{tracking}", .. query(db)]);
             })).ToArray());
     }
@@ -238,7 +237,7 @@ public class ComputedValueBesideEntityTests(TemporaryDatabaseFixture database) :
     [Fact]
     public void An_operator_that_is_not_translated_is_refused()
     {
-        using var db = Create(MongoQueryProvider.NativeOnly, Seed(), QueryTrackingBehavior.NoTracking);
+        using var db = Create(Seed(), QueryTrackingBehavior.NoTracking);
 
         // The driver would return whole documents, in which the computed value is missing.
         Assert.ThrowsAny<Exception>(
@@ -250,7 +249,7 @@ public class ComputedValueBesideEntityTests(TemporaryDatabaseFixture database) :
     [Fact]
     public void A_computed_value_beside_an_entity_is_refused_where_the_query_is_not_translated()
     {
-        using var db = Create(MongoQueryProvider.NativeOnly, Seed(), QueryTrackingBehavior.NoTracking);
+        using var db = Create(Seed(), QueryTrackingBehavior.NoTracking);
         var orders = db.Orders.Where(o => o.Label.Normalize() != "").OrderBy(o => o.Id);
 
         Assert.Throws<NativeTranslationNotSupportedException>(() => orders.Select(o => new { o.Lines, N = o.Lines.Count }).ToList());
@@ -260,7 +259,7 @@ public class ComputedValueBesideEntityTests(TemporaryDatabaseFixture database) :
     [Fact]
     public void A_computed_value_beside_an_owned_list_can_be_distinct()
     {
-        using var db = Create(MongoQueryProvider.NativeOnly, Seed(), QueryTrackingBehavior.NoTracking);
+        using var db = Create(Seed(), QueryTrackingBehavior.NoTracking);
 
         // Orders 3, 4 and 5 have no lines.
         var rows = db.Orders.Select(o => new { o.Lines, N = o.Lines.Count }).Distinct().ToList();
@@ -269,14 +268,13 @@ public class ComputedValueBesideEntityTests(TemporaryDatabaseFixture database) :
         Assert.All(rows, r => Assert.Equal(r.Lines.Count, r.N));
     }
 
-    private Db Create(MongoQueryProvider mode, string suffix, QueryTrackingBehavior tracking = QueryTrackingBehavior.TrackAll)
+    private Db Create(string suffix, QueryTrackingBehavior tracking = QueryTrackingBehavior.TrackAll)
     {
         var options = new DbContextOptionsBuilder<Db>()
             .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .UseQueryTrackingBehavior(tracking)
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-        new MongoDbContextOptionsBuilder(options).UseQueryProvider(mode);
         return new Db(options.Options, suffix);
     }
 
@@ -284,7 +282,7 @@ public class ComputedValueBesideEntityTests(TemporaryDatabaseFixture database) :
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var (orders, customers) = Data(linked: false);
-        using var db = Create(MongoQueryProvider.NativeOnly, suffix);
+        using var db = Create(suffix);
         db.AddRange(customers);
         db.SaveChanges();
         // Without the change tracker: order 4 refers to a customer that is not there.

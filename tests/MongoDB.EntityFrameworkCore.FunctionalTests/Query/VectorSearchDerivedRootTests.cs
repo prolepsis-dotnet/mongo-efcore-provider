@@ -22,7 +22,6 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Metadata;
 using Xunit;
 
@@ -35,9 +34,9 @@ public class VectorSearchDerivedRootTests(AtlasTemporaryDatabaseFixture database
     public class VPub : VBase;
     public class VPriv : VBase;
 
-    private class Ctx(AtlasTemporaryDatabaseFixture db, string coll, MongoQueryProvider mode)
+    private class Ctx(AtlasTemporaryDatabaseFixture db, string coll)
         : DbContext(new DbContextOptionsBuilder<Ctx>()
-            .UseMongoDB(db.Client, db.MongoDatabase.DatabaseNamespace.DatabaseName, b => b.UseQueryProvider(mode))
+            .UseMongoDB(db.Client, db.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning)).Options)
     {
@@ -60,7 +59,7 @@ public class VectorSearchDerivedRootTests(AtlasTemporaryDatabaseFixture database
     public void Vector_search_over_derived_root_is_scoped()
     {
         var coll = "Ef503Vec" + Guid.NewGuid().ToString("N")[..8];
-        using (var seed = new Ctx(database, coll, MongoQueryProvider.NativeOnly))
+        using (var seed = new Ctx(database, coll))
         {
             seed.Database.EnsureCreated(new MongoDatabaseCreationOptions(CreateMissingVectorIndexes: false, WaitForVectorIndexes: false));
             seed.All.AddRange(
@@ -71,7 +70,7 @@ public class VectorSearchDerivedRootTests(AtlasTemporaryDatabaseFixture database
             seed.Database.WaitForVectorIndexes();
         }
 
-        using var db = new Ctx(database, coll, MongoQueryProvider.NativeOnly);
+        using var db = new Ctx(database, coll);
         // $vectorSearch cannot be scoped to a derived type, so a derived root is refused rather than returning the sibling's rows.
         var ex = Assert.Throws<InvalidOperationException>(
             () => db.Pubs.VectorSearch(e => e.Embedding, new float[] { 1f, 0f }, limit: 5).Select(e => e.Label).ToList());

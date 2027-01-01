@@ -19,7 +19,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -81,7 +80,7 @@ public class NativeOwnedReferenceProjectionTests(TemporaryDatabaseFixture databa
     [MemberData(nameof(ModesAndUses))]
     public void Bare(bool usedTwice)
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, usedTwice);
+        using var db = CreateContext(usedTwice);
         var customers = db.Set<Customer>().AsNoTracking().OrderBy(c => c.Id);
 
         Assert.Equal(["Oslo 7 x,y", "Bern", null, null], customers.Select(c => c.Address).ToList().Select(Show));
@@ -95,7 +94,7 @@ public class NativeOwnedReferenceProjectionTests(TemporaryDatabaseFixture databa
     [MemberData(nameof(ModesAndUses))]
     public async Task Bare_async(bool usedTwice)
     {
-        await using var db = CreateContext(MongoQueryProvider.NativeOnly, usedTwice);
+        await using var db = CreateContext(usedTwice);
 
         var results = await db.Set<Customer>().AsNoTracking().OrderBy(c => c.Id).Select(c => c.Address).ToListAsync();
 
@@ -106,7 +105,7 @@ public class NativeOwnedReferenceProjectionTests(TemporaryDatabaseFixture databa
     [MemberData(nameof(ModesAndUses))]
     public void Through_another_owned_reference(bool usedTwice)
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, usedTwice);
+        using var db = CreateContext(usedTwice);
         var customers = db.Set<Customer>().AsNoTracking().OrderBy(c => c.Id);
 
         Assert.Equal([7, null, null, null], customers.Select(c => c.Address!.Geo).ToList().Select(g => g?.Lat));
@@ -122,7 +121,7 @@ public class NativeOwnedReferenceProjectionTests(TemporaryDatabaseFixture databa
     [Fact]
     public void Collection_through_an_owned_reference()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, usedTwice: false);
+        using var db = CreateContext(usedTwice: false);
         var customers = db.Set<Customer>().AsNoTracking().OrderBy(c => c.Id);
 
         Assert.Equal(["x,y", "", "", ""], customers.Select(c => c.Address!.Tags).ToList().Select(t => string.Join(",", t.Select(n => n.Name))));
@@ -135,7 +134,7 @@ public class NativeOwnedReferenceProjectionTests(TemporaryDatabaseFixture databa
     [MemberData(nameof(ModesAndUses))]
     public void Twice(bool usedTwice)
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, usedTwice);
+        using var db = CreateContext(usedTwice);
 
         var results = db.Set<Customer>().AsNoTracking().OrderBy(c => c.Id)
             .Select(c => new { c.Name, A = c.Address, B = c.Address }).ToList();
@@ -151,7 +150,7 @@ public class NativeOwnedReferenceProjectionTests(TemporaryDatabaseFixture databa
     [MemberData(nameof(ModesAndUses))]
     public void Beside_what_is_inside_it(bool usedTwice)
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, usedTwice);
+        using var db = CreateContext(usedTwice);
 
         // The inner members come first and last: neither the order of the leaves nor how deep they are may matter.
         var results = db.Set<Customer>().AsNoTracking().OrderBy(c => c.Id)
@@ -167,7 +166,7 @@ public class NativeOwnedReferenceProjectionTests(TemporaryDatabaseFixture databa
     [Fact]
     public void Nullable_cast_beside_an_owned_leaf_reads_null_for_what_is_not_there()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, usedTwice: false);
+        using var db = CreateContext(usedTwice: false);
         var customers = db.Set<Customer>().AsNoTracking().OrderBy(c => c.Id);
 
         Assert.Equal(
@@ -185,7 +184,7 @@ public class NativeOwnedReferenceProjectionTests(TemporaryDatabaseFixture databa
     [MemberData(nameof(ModesAndUses))]
     public void As_the_only_constructor_argument(bool usedTwice)
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, usedTwice);
+        using var db = CreateContext(usedTwice);
 
         var results = db.Set<Customer>().AsNoTracking().OrderBy(c => c.Id).Select(c => new Wrapper(c.Address)).ToList();
 
@@ -196,7 +195,7 @@ public class NativeOwnedReferenceProjectionTests(TemporaryDatabaseFixture databa
     [MemberData(nameof(ModesAndUses))]
     public void Tracking_query_throws_without_the_owner(bool usedTwice)
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, usedTwice);
+        using var db = CreateContext(usedTwice);
         var customers = db.Set<Customer>().AsTracking();
 
         AssertThrowsWithoutOwner(() => customers.Select(c => c.Address).ToList());
@@ -211,7 +210,7 @@ public class NativeOwnedReferenceProjectionTests(TemporaryDatabaseFixture databa
     [MemberData(nameof(ModesAndUses))]
     public void Tracking_query_reads_it_beside_the_owner(bool usedTwice)
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, usedTwice);
+        using var db = CreateContext(usedTwice);
 
         var results = db.Set<Customer>().AsTracking().OrderBy(c => c.Id).Select(c => new { c, c.Address, c.Address!.Geo }).ToList();
 
@@ -224,7 +223,7 @@ public class NativeOwnedReferenceProjectionTests(TemporaryDatabaseFixture databa
     [MemberData(nameof(ModesAndUses))]
     public void Identity_resolution_query(bool usedTwice)
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, usedTwice);
+        using var db = CreateContext(usedTwice);
         var customers = db.Set<Customer>().AsNoTrackingWithIdentityResolution().OrderBy(c => c.Id);
 
         Assert.Equal(["Oslo 7 x,y", "Bern", null, null], customers.Select(c => c.Address).ToList().Select(Show));
@@ -239,7 +238,7 @@ public class NativeOwnedReferenceProjectionTests(TemporaryDatabaseFixture databa
     [Fact]
     public void Member_named_as_the_owned_element()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, usedTwice: false);
+        using var db = CreateContext(usedTwice: false);
         var results = db.Set<Customer>().AsNoTracking().OrderBy(c => c.Id).Select(c => new { Address = c.Name, c.Address!.Geo }).ToList();
         Assert.Equal([("a", 7), ("b", null), ("c", null), ("d", null)], results.Select(r => (r.Address, r.Geo?.Lat)));
     }
@@ -248,7 +247,7 @@ public class NativeOwnedReferenceProjectionTests(TemporaryDatabaseFixture databa
     [Fact]
     public void Required_owned_reference_that_is_not_there_throws()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, usedTwice: false, required: true);
+        using var db = CreateContext(usedTwice: false, required: true);
 
         Assert.Equal("Oslo 7 x,y", Show(db.Set<Customer>().AsNoTracking().Where(c => c.Id == 1).Select(c => c.Address).Single()));
         Assert.Contains(
@@ -261,7 +260,7 @@ public class NativeOwnedReferenceProjectionTests(TemporaryDatabaseFixture databa
     [Fact]
     public void Required_owned_reference_through_one_that_is_not_there_throws()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, usedTwice: false, required: true, geoRequired: true);
+        using var db = CreateContext(usedTwice: false, required: true, geoRequired: true);
         var customers = db.Set<Customer>().AsNoTracking();
 
         Assert.Equal(7, customers.Where(c => c.Id == 1).Select(c => c.Address!.Geo).Single()!.Lat);
@@ -278,7 +277,7 @@ public class NativeOwnedReferenceProjectionTests(TemporaryDatabaseFixture databa
     [Fact]
     public void Same_reference_under_one_name_in_two_constructions()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, usedTwice: true);
+        using var db = CreateContext(usedTwice: true);
         var customers = db.Set<Customer>().AsNoTracking().OrderBy(c => c.Id);
 
         var whole = customers.Select(c => new { c.Address, Inner = new { c.Address, c.Name } }).ToList();
@@ -294,7 +293,7 @@ public class NativeOwnedReferenceProjectionTests(TemporaryDatabaseFixture databa
     [Fact]
     public void Different_values_under_one_name_in_two_constructions()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, usedTwice: true);
+        using var db = CreateContext(usedTwice: true);
         var customers = db.Set<Customer>().AsNoTracking().Where(c => c.Id == 1);
 
         AssertRow(
@@ -330,10 +329,10 @@ public class NativeOwnedReferenceProjectionTests(TemporaryDatabaseFixture databa
                     .Where(s => !string.IsNullOrEmpty(s)));
 
     private DbContext CreateContext(
-        MongoQueryProvider mode, bool usedTwice, bool required = false, bool geoRequired = false, [CallerMemberName] string? test = null)
+        bool usedTwice, bool required = false, bool geoRequired = false, [CallerMemberName] string? test = null)
     {
         var seen = new DateTime(2020, 6, 2, 0, 0, 0, DateTimeKind.Utc);
-        var collection = database.NewCollection(test, mode, usedTwice);
+        var collection = database.NewCollection(test, usedTwice);
         collection.Insert(
             new BsonDocument
             {
@@ -356,7 +355,7 @@ public class NativeOwnedReferenceProjectionTests(TemporaryDatabaseFixture databa
             new BsonDocument { { "_id", 4 }, { "Name", "d" } });
 
         var options = new DbContextOptionsBuilder()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options;

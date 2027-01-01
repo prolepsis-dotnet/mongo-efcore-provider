@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -77,7 +76,7 @@ public class RefusedInsteadOfCrashingTests(RefusedInsteadOfCrashingTests.Fixture
         public override async ValueTask InitializeAsync()
         {
             await base.InitializeAsync();
-            await using var db = CreateContext(MongoQueryProvider.NativeOnly);
+            await using var db = CreateContext();
             db.AddRange(
                 NewOrder(1, 2), NewOrder(2, 1), NewOrder(3, 9));
             await db.SaveChangesAsync();
@@ -91,9 +90,9 @@ public class RefusedInsteadOfCrashingTests(RefusedInsteadOfCrashingTests.Fixture
                 };
         }
 
-        internal DbContext CreateContext(MongoQueryProvider mode)
+        internal DbContext CreateContext()
             => new Ctx(new DbContextOptionsBuilder<Ctx>()
-                .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .Options);
     }
@@ -101,7 +100,6 @@ public class RefusedInsteadOfCrashingTests(RefusedInsteadOfCrashingTests.Fixture
     [Fact]
     public void Entity_of_a_join_with_a_join()
         => AssertRefused(
-            MongoQueryProvider.NativeOnly,
             orders => orders.Join(
                 orders.Join(orders, o => o.Id, p => p.Address.Number, (o, p) => p), o => o.Id, p => p.Id, (o, p) => new { o.Id, p }),
             "'Order' read from a joined query");
@@ -111,9 +109,9 @@ public class RefusedInsteadOfCrashingTests(RefusedInsteadOfCrashingTests.Fixture
     [Fact]
     public void Embedded_document_of_a_join()
         => NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = fixture.CreateContext(mode);
+                using var db = fixture.CreateContext();
                 var orders = db.Set<Order>().AsNoTracking();
                 return orders
                     .Join(orders.Select(o => o.Address).Where(a => a != null), o => o.Id, a => a.Number, (o, a) => new { o.Id, o.Address, a })
@@ -126,9 +124,9 @@ public class RefusedInsteadOfCrashingTests(RefusedInsteadOfCrashingTests.Fixture
     [Fact]
     public void Embedded_object_of_distinct_embedded_objects()
         => NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = fixture.CreateContext(mode);
+                using var db = fixture.CreateContext();
                 return db.Set<Order>().AsNoTracking().OrderBy(o => o.Id).Select(o => o.Address).Take(10).Distinct().Select(a => a.Street)
                     .ToList().Select(s => s.Name).Order().ToList();
             },
@@ -137,7 +135,6 @@ public class RefusedInsteadOfCrashingTests(RefusedInsteadOfCrashingTests.Fixture
     [Fact]
     public void Collection_nested_in_a_projected_collection()
         => AssertRefused(
-            MongoQueryProvider.NativeOnly,
             orders => orders.OrderBy(o => o.Id).Select(o => o.Lines.Select(l => l.Parts.Select(p => new { p.Name }).ToList())),
             "nested in the elements of another collection");
 
@@ -147,22 +144,22 @@ public class RefusedInsteadOfCrashingTests(RefusedInsteadOfCrashingTests.Fixture
         var ids = ImmutableArray.Create(1, 3);
 
 #if EF8
-        NativeModeAssert.Refused(mode => Ids(mode, orders => orders.Where(o => ids.Contains(o.Id))));
+        NativeModeAssert.Refused(() => Ids(orders => orders.Where(o => ids.Contains(o.Id))));
 #else
-        NativeModeAssert.NativeAndExpected(mode => Ids(mode, orders => orders.Where(o => ids.Contains(o.Id))), [1, 3]);
-        NativeModeAssert.NativeAndExpected(mode => Ids(mode, orders => orders.Where(o => !ids.Contains(o.Id))), [2]);
+        NativeModeAssert.NativeAndExpected(() => Ids(orders => orders.Where(o => ids.Contains(o.Id))), [1, 3]);
+        NativeModeAssert.NativeAndExpected(() => Ids(orders => orders.Where(o => !ids.Contains(o.Id))), [2]);
 #endif
 
-        List<int> Ids(MongoQueryProvider mode, Func<IQueryable<Order>, IQueryable<Order>> filter)
+        List<int> Ids(Func<IQueryable<Order>, IQueryable<Order>> filter)
         {
-            using var db = fixture.CreateContext(mode);
+            using var db = fixture.CreateContext();
             return filter(db.Set<Order>()).OrderBy(o => o.Id).Select(o => o.Id).ToList();
         }
     }
 
-    private void AssertRefused<T>(MongoQueryProvider mode, Func<IQueryable<Order>, IQueryable<T>> query, string reason)
+    private void AssertRefused<T>(Func<IQueryable<Order>, IQueryable<T>> query, string reason)
     {
-        using var db = fixture.CreateContext(mode);
+        using var db = fixture.CreateContext();
         var message = Assert.ThrowsAny<InvalidOperationException>(() => query(db.Set<Order>().AsNoTracking()).ToList()).Message;
 
         Assert.Contains("DbSet<Order>()", message);

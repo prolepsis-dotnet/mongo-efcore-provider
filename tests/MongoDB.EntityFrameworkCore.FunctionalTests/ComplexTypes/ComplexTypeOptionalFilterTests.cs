@@ -140,7 +140,6 @@ public class ComplexTypeOptionalFilterTests(TemporaryDatabaseFixture database) :
         => SingleEntityDbContext.Create(collection, Configure, null, b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
         });
 
     private static string Names(IQueryable<Holder> query)
@@ -534,7 +533,7 @@ public class ComplexTypeOptionalFilterTests(TemporaryDatabaseFixture database) :
     {
         var collection = database.NewCollection<CodedHolder>(
             TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(Filter_or_order_over_the_stored_form_is_refused)));
-        using var db = CodedContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CodedContext(collection);
 
         Assert.Throws<NativeTranslationNotSupportedException>(() => db.Entities.Where(h => h.Class!.Label!.StartsWith("x")).ToList());
         Assert.Throws<NativeTranslationNotSupportedException>(() => db.Entities.Where(h => h.Pin!.Value.Label!.StartsWith("x")).ToList());
@@ -561,11 +560,10 @@ public class ComplexTypeOptionalFilterTests(TemporaryDatabaseFixture database) :
 
 
     private static SingleEntityDbContext<CodedHolder> CodedContext(
-        TestCollection<CodedHolder> collection, MongoQueryProvider mode = MongoQueryProvider.NativeOnly)
+        TestCollection<CodedHolder> collection)
         => SingleEntityDbContext.Create(collection, ConfigureCoded, null, b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
         });
 
     [Theory]

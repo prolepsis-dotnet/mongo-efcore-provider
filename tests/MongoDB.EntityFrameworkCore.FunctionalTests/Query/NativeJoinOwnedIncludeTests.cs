@@ -23,7 +23,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -59,9 +58,9 @@ public class NativeJoinOwnedIncludeTests(TemporaryDatabaseFixture database) : IC
     {
         var (owners, tags) = Seed();
         var results = NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(owners, tags, mode);
+                using var db = Create(owners, tags);
                 return db.Set<Owner>().Join(db.Set<Tag>(), o => o.Id, t => t.OwnerId, (o, t) => new { o, t })
                     .AsEnumerable()
                     .OrderBy(r => r.t.Label)
@@ -72,12 +71,11 @@ public class NativeJoinOwnedIncludeTests(TemporaryDatabaseFixture database) : IC
         Assert.Equal(4, results.Count);
     }
 
-    private SingleContext Create(string owners, string tags, MongoQueryProvider mode)
+    private SingleContext Create(string owners, string tags)
     {
         var builder = new DbContextOptionsBuilder<SingleContext>()
             .UseMongoDB(
-                database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName,
-                o => o.UseQueryProvider(mode))
+                database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, UniqueModelCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
         return new SingleContext(builder.Options, owners, tags);

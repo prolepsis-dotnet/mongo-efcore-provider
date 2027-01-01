@@ -22,7 +22,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -38,7 +37,7 @@ public class NativeAggregateCancellationTests(TemporaryDatabaseFixture database)
         public int Value { get; set; }
     }
 
-    private SingleEntityDbContext<ValueEntity> CreateContext(MongoQueryProvider mode, string name)
+    private SingleEntityDbContext<ValueEntity> CreateContext(string name)
     {
         var collectionName = TemporaryDatabaseFixtureBase.CreateCollectionName(name) + Guid.NewGuid().ToString("N")[..8];
         var collection = database.OpenCollection<ValueEntity>(collectionName);
@@ -50,7 +49,6 @@ public class NativeAggregateCancellationTests(TemporaryDatabaseFixture database)
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
     }
 
@@ -64,7 +62,7 @@ public class NativeAggregateCancellationTests(TemporaryDatabaseFixture database)
     [Fact]
     public async Task CountAsync_with_cancelled_token_throws()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, nameof(CountAsync_with_cancelled_token_throws));
+        using var db = CreateContext(nameof(CountAsync_with_cancelled_token_throws));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => db.Entities.CountAsync(Cancelled()));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => db.Entities.Where(e => e.Value > 1).CountAsync(Cancelled()));
     }
@@ -72,14 +70,14 @@ public class NativeAggregateCancellationTests(TemporaryDatabaseFixture database)
     [Fact]
     public async Task SumAsync_with_cancelled_token_throws()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, nameof(SumAsync_with_cancelled_token_throws));
+        using var db = CreateContext(nameof(SumAsync_with_cancelled_token_throws));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => db.Entities.SumAsync(e => e.Value, Cancelled()));
     }
 
     [Fact]
     public async Task AnyAsync_with_cancelled_token_throws()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, nameof(AnyAsync_with_cancelled_token_throws));
+        using var db = CreateContext(nameof(AnyAsync_with_cancelled_token_throws));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => db.Entities.AnyAsync(Cancelled()));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => db.Entities.AnyAsync(e => e.Value > 1, Cancelled()));
     }
@@ -87,14 +85,14 @@ public class NativeAggregateCancellationTests(TemporaryDatabaseFixture database)
     [Fact]
     public async Task MaxAsync_with_cancelled_token_throws()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, nameof(MaxAsync_with_cancelled_token_throws));
+        using var db = CreateContext(nameof(MaxAsync_with_cancelled_token_throws));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => db.Entities.MaxAsync(e => e.Value, Cancelled()));
     }
 
     [Fact]
     public async Task Aggregates_with_live_token_return_values()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, nameof(Aggregates_with_live_token_return_values));
+        using var db = CreateContext(nameof(Aggregates_with_live_token_return_values));
         var token = CancellationToken.None;
 
         Assert.Equal(3, await db.Entities.CountAsync(token));
@@ -106,7 +104,7 @@ public class NativeAggregateCancellationTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Sync_aggregates_return_values()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, nameof(Sync_aggregates_return_values));
+        using var db = CreateContext(nameof(Sync_aggregates_return_values));
 
         Assert.Equal(3, db.Entities.Count());
         Assert.Equal(6, db.Entities.Sum(e => e.Value));

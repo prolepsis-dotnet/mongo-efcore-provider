@@ -502,44 +502,6 @@ internal static class BsonBinding
     }
 
     /// <summary>
-    /// Create the expression which reads <paramref name="property"/> like <see cref="GetPropertyValue{T}"/>, but yields
-    /// <paramref name="placeholder"/> instead of throwing when the element is absent from the document.
-    /// </summary>
-    /// <remarks>
-    /// Only for an owner key the shaped document legitimately lacks, where the value is unobservable (see
-    /// <c>MongoProjectionBindingRemovingExpressionVisitor.OwnerKeyMayBeAbsent</c>). The placeholder must be non-null
-    /// so the materializer's null-key check doesn't turn the owned entity into <see langword="null"/>.
-    /// </remarks>
-    internal static MethodCallExpression CreateGetPropertyValueOrPlaceholder(
-        Expression bsonDocExpression, IReadOnlyProperty property, Type resultType, object placeholder)
-        => Expression.Call(
-            null,
-            GetPropertyValueOrPlaceholderMethodInfo.MakeGenericMethod(resultType),
-            bsonDocExpression,
-            Expression.Constant(new PropertyReadInfo(property)),
-            Expression.Constant(placeholder, resultType));
-
-    private static readonly MethodInfo GetPropertyValueOrPlaceholderMethodInfo
-        = typeof(BsonBinding).GetMethods(BindingFlags.Static | BindingFlags.NonPublic)
-            .Single(mi => mi.Name == nameof(GetPropertyValueOrPlaceholder));
-
-    internal static T? GetPropertyValueOrPlaceholder<T>(BsonDocument? document, PropertyReadInfo property, T placeholder)
-    {
-        if (document == null)
-        {
-            return default;
-        }
-
-        if (!TryReadElementValue(document, property.ElementName, property.ElementPath, property.Serializer, property.NominalType, out T? value))
-        {
-            return placeholder;
-        }
-
-        ThrowIfNullForRequired(value, property.Property);
-        return value;
-    }
-
-    /// <summary>
     /// Create the expression which reads a looked-up reference's document as <see langword="null"/> when it holds no key, which is what
     /// <c>$lookup</c> leaves for a parent that matched nothing but holds a lookup of its own (see <see cref="ReferenceDocumentOrNull"/>).
     /// </summary>

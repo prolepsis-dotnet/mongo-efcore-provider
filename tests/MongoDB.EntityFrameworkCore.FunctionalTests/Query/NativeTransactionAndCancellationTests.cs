@@ -24,7 +24,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -55,13 +54,12 @@ public class NativeTransactionAndCancellationTests(TemporaryDatabaseFixture data
         return database.OpenCollection<Item>(collectionName);
     }
 
-    private SingleEntityDbContext<Item> CreateContext(TestCollection<Item> collection, MongoQueryProvider mode)
+    private SingleEntityDbContext<Item> CreateContext(TestCollection<Item> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     [Fact]
@@ -71,9 +69,9 @@ public class NativeTransactionAndCancellationTests(TemporaryDatabaseFixture data
 
         var expected = new[] { "L00002", "L00003", "L00004", "L00005" };
 
-        List<string> RunInTransaction(MongoQueryProvider mode)
+        List<string> RunInTransaction()
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             using var tx = db.Database.BeginTransaction();
             var result = db.Entities
                 .Where(x => x.Value >= 2)
@@ -85,7 +83,7 @@ public class NativeTransactionAndCancellationTests(TemporaryDatabaseFixture data
             return result;
         }
 
-        var native = RunInTransaction(MongoQueryProvider.NativeOnly);
+        var native = RunInTransaction();
         Assert.Equal(expected, native);
     }
 
@@ -95,7 +93,7 @@ public class NativeTransactionAndCancellationTests(TemporaryDatabaseFixture data
         var collection = SeedRange(nameof(NativeOnly_query_inside_transaction_goes_native_and_returns_correct_rows), 6);
         var expected = new[] { "L00002", "L00003", "L00004", "L00005" };
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         using var tx = db.Database.BeginTransaction();
 
         var result = db.Entities
@@ -116,7 +114,7 @@ public class NativeTransactionAndCancellationTests(TemporaryDatabaseFixture data
         // (read-your-own-writes). Pre-transaction seeding wouldn't catch a dropped Session assignment.
         var collection = SeedRange(nameof(NativeOnly_query_inside_transaction_sees_own_uncommitted_write), 3);
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         using var tx = db.Database.BeginTransaction();
 
         db.Entities.Add(new Item { Label = "L99999", Value = 99 });
@@ -161,14 +159,13 @@ public class NativeTransactionAndCancellationTests(TemporaryDatabaseFixture data
     }
 
     private SingleEntityDbContext<DiscriminatedItem> CreateDiscriminatedContext(
-        TestCollection<DiscriminatedItem> collection, MongoQueryProvider mode)
+        TestCollection<DiscriminatedItem> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: b => b.Entity<SpecialDiscriminatedItem>(),
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     [Fact]
@@ -178,7 +175,7 @@ public class NativeTransactionAndCancellationTests(TemporaryDatabaseFixture data
             nameof(NativeOnly_query_over_non_streaming_eligible_entity_inside_transaction_returns_correct_rows), 6);
         var expected = new[] { "L00002", "L00003", "L00004", "L00005" };
 
-        using var db = CreateDiscriminatedContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateDiscriminatedContext(collection);
 
         // Premise: a derived type makes StreamingEligibility.IsEligible false, so the DOM shaper is used.
         var entityType = db.Model.FindEntityType(typeof(DiscriminatedItem))!;
@@ -204,7 +201,7 @@ public class NativeTransactionAndCancellationTests(TemporaryDatabaseFixture data
         const int rowCount = 5000;
         var collection = SeedRange(nameof(Native_async_enumeration_observes_cancellation_mid_stream), rowCount);
 
-        await using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        await using var db = CreateContext(collection);
         using var cts = new CancellationTokenSource();
 
         var seen = 0;
@@ -236,7 +233,7 @@ public class NativeTransactionAndCancellationTests(TemporaryDatabaseFixture data
     {
         var collection = SeedRange(nameof(Native_ToListAsync_honors_already_cancelled_token), 100);
 
-        await using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        await using var db = CreateContext(collection);
         using var cts = new CancellationTokenSource();
         cts.Cancel();
 

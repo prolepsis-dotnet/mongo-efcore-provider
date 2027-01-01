@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 
@@ -94,24 +93,23 @@ public class ComplexTypeDerivedShaperJoinTests(TemporaryDatabaseFixture database
         return collectionName;
     }
 
-    private PeopleContext Create(string collection, MongoQueryProvider mode)
+    private PeopleContext Create(string collection)
     {
         var builder = new DbContextOptionsBuilder<PeopleContext>()
             .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-        new MongoDbContextOptionsBuilder(builder).UseQueryProvider(mode);
         return new PeopleContext(builder.Options, collection);
     }
 
-    private List<string> Outcome(string collection, MongoQueryProvider mode, Func<PeopleContext, IEnumerable<string>> query)
+    private List<string> Outcome(string collection, Func<PeopleContext, IEnumerable<string>> query)
     {
-        using var db = Create(collection, mode);
+        using var db = Create(collection);
         return query(db).ToList();
     }
 
     private void AssertNative(string collection, Func<PeopleContext, IEnumerable<string>> query, string[] expected)
-        => CompositionAssert.Native(mode => Outcome(collection, mode, query), expected);
+        => CompositionAssert.Native(() => Outcome(collection, query), expected);
 
     [Fact]
     public void Mixed_projection_through_a_derived_reference_reads_the_joined_document()
@@ -155,23 +153,23 @@ public class ComplexTypeDerivedShaperJoinTests(TemporaryDatabaseFixture database
 
         AssertNative(collection, db => Run(db, 0), ["Dev|B-boss", "Guest|B-boss"]);
         AssertNative(collection, db => Run(db, 1), ["Dev|Boss|B-boss", "Guest|Boss|B-boss"]);
-        NativeModeAssert.NativeAndExpected(m => Outcome(collection, m, db => Run(db, 2)), ["Dev|Boss|B-boss|9", "Guest|Boss|B-boss|9"]);
+        NativeModeAssert.NativeAndExpected(() => Outcome(collection, db => Run(db, 2)), ["Dev|Boss|B-boss|9", "Guest|Boss|B-boss|9"]);
     }
 
     [Fact]
     public void Explicit_join_to_an_OfType_set_reads_the_derived_type_only()
     {
         var collection = Seed(nameof(Explicit_join_to_an_OfType_set_reads_the_derived_type_only));
-        var expected = Outcome(collection, MongoQueryProvider.NativeOnly, db =>
+        var expected = Outcome(collection, db =>
         {
             var people = db.People.AsNoTracking().ToList();
             return people.Join(people.OfType<Employee>(), p => p.ReferrerId, e => (ObjectId?)e.Id, (p, e) => p.Name + e.Level);
         });
         Assert.Equal(2, expected.Count);
-        Assert.Equal(expected.Order(), Run(MongoQueryProvider.NativeOnly).Order());
+        Assert.Equal(expected.Order(), Run().Order());
 
-        List<string> Run(MongoQueryProvider mode)
-            => Outcome(collection, mode,
+        List<string> Run()
+            => Outcome(collection,
                 db => db.People.Join(db.People.OfType<Employee>(), p => p.ReferrerId, e => (ObjectId?)e.Id, (p, e) => new { p, e })
                     .Select(x => new { x.p, x.e.Level }).ToList().Select(x => x.p.Name + x.Level));
     }
@@ -228,13 +226,12 @@ public class ComplexTypeDerivedShaperJoinTests(TemporaryDatabaseFixture database
         }
     }
 
-    private List<string> PlainOutcome(string collection, MongoQueryProvider mode, Func<PlainPeopleContext, IEnumerable<string>> query)
+    private List<string> PlainOutcome(string collection, Func<PlainPeopleContext, IEnumerable<string>> query)
     {
         var builder = new DbContextOptionsBuilder<PlainPeopleContext>()
             .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-        new MongoDbContextOptionsBuilder(builder).UseQueryProvider(mode);
         using var db = new PlainPeopleContext(builder.Options, collection);
         return query(db).ToList();
     }
@@ -245,9 +242,9 @@ public class ComplexTypeDerivedShaperJoinTests(TemporaryDatabaseFixture database
         // A NON-complex mixed projection (`x.e` the derived outer root, `e.Name` the OUTER name, `R` the referrer's).
         // Hand-written answer.
         var collection = Seed(nameof(Derived_outer_root_in_a_join_without_complex_properties));
-        Assert.Equal(["Dev|Dev|Boss"], PlainOutcome(collection, MongoQueryProvider.NativeOnly, db => db.People.OfType<PlainEmployee>().Where(e => e.ReferrerId != null)
+        Assert.Equal(["Dev|Dev|Boss"], PlainOutcome(collection, db => db.People.OfType<PlainEmployee>().Where(e => e.ReferrerId != null)
             .Select(e => new { e, e.Name, R = e.Referrer!.Name }).ToList().Select(x => $"{x.e.Name}|{x.Name}|{x.R}")));
-        Assert.Equal(["Dev|2|Boss"], PlainOutcome(collection, MongoQueryProvider.NativeOnly, db => db.People.OfType<PlainEmployee>().Where(e => e.ReferrerId != null)
+        Assert.Equal(["Dev|2|Boss"], PlainOutcome(collection, db => db.People.OfType<PlainEmployee>().Where(e => e.ReferrerId != null)
             .Select(e => new { e.Name, e.Level, R = e.Referrer!.Name }).ToList().Select(x => $"{x.Name}|{x.Level}|{x.R}")));
     }
 
@@ -282,13 +279,12 @@ public class ComplexTypeDerivedShaperJoinTests(TemporaryDatabaseFixture database
         }
     }
 
-    private List<string> StaffOutcome(string collection, MongoQueryProvider mode, Func<StaffContext, IEnumerable<string>> query)
+    private List<string> StaffOutcome(string collection, Func<StaffContext, IEnumerable<string>> query)
     {
         var builder = new DbContextOptionsBuilder<StaffContext>()
             .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-        new MongoDbContextOptionsBuilder(builder).UseQueryProvider(mode);
         using var db = new StaffContext(builder.Options, collection);
         return query(db).ToList();
     }
@@ -299,10 +295,10 @@ public class ComplexTypeDerivedShaperJoinTests(TemporaryDatabaseFixture database
         // Seed: Boss (E) <- Dev (E), Guest (P). OfType<StaffDev>() keeps Dev only; its referrer is Boss.
         // Hand-written answer: e.Name = Dev, R = Boss.
         var collection = Seed(nameof(Derived_outer_root_in_a_join_with_a_base_typed_referrer));
-        CompositionAssert.Native(m => StaffOutcome(collection, m, db => db.People.OfType<StaffDev>().Where(e => e.ReferrerId != null)
+        CompositionAssert.Native(() => StaffOutcome(collection, db => db.People.OfType<StaffDev>().Where(e => e.ReferrerId != null)
                 .Select(e => new { e, e.Name, R = e.Referrer!.Name }).ToList().Select(x => $"{x.e.Name}|{x.Name}|{x.R}")),
             ["Dev|Dev|Boss"]);
-        CompositionAssert.Native(m => StaffOutcome(collection, m, db => db.People.OfType<StaffDev>().Where(e => e.ReferrerId != null)
+        CompositionAssert.Native(() => StaffOutcome(collection, db => db.People.OfType<StaffDev>().Where(e => e.ReferrerId != null)
                 .Select(e => new { e, R = e.Referrer!.Name }).ToList().Select(x => $"{x.e.Name}|{x.R}")),
             ["Dev|Boss"]);
     }
@@ -313,10 +309,10 @@ public class ComplexTypeDerivedShaperJoinTests(TemporaryDatabaseFixture database
         // The non-join case the derived-shaper arm exists for: after OfType<Employee>() the root shaper is the derived type,
         // and the mixed reader must resolve its declared complex value off the root document.
         var collection = Seed(nameof(Derived_shaper_with_complex_values_in_a_non_join_query_reads_the_root_document));
-        NativeModeAssert.NativeAndExpected(m => Outcome(collection, m,
+        NativeModeAssert.NativeAndExpected(() => Outcome(collection,
                 db => db.People.OfType<Employee>().Select(e => e.Desk).ToList().Select(d => d.Lat.ToString()).Order()),
             ["2", "9"]);
-        NativeModeAssert.NativeAndExpected(m => Outcome(collection, m,
+        NativeModeAssert.NativeAndExpected(() => Outcome(collection,
                 db => db.People.OfType<Employee>().OrderBy(e => e.Name).ToList().Select(e => $"{e.Name}|{e.Badge.Code}|{e.Desk.Lat}")),
             ["Boss|B-boss|9", "Dev|B-dev|2"]);
     }

@@ -22,7 +22,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -74,9 +73,9 @@ public class NativeFilterJoinBeforeIncludeTests(TemporaryDatabaseFixture databas
     {
         var names = Seed();
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(names, mode, typeof(Line));
+                using var db = Create(names, typeof(Line));
                 var q = db.Set<Line>().OrderBy(l => l.Name).Where(l => l.Order!.Name != "O2");
                 q = shape switch
                 {
@@ -101,9 +100,9 @@ public class NativeFilterJoinBeforeIncludeTests(TemporaryDatabaseFixture databas
         foreach (var tracking in new[] { true, false })
         {
             NativeModeAssert.NativeAndExpected(
-                mode =>
+                () =>
                 {
-                    using var db = Create(names, mode, typeof(RequiredLine));
+                    using var db = Create(names, typeof(RequiredLine));
                     IQueryable<RequiredLine> q = db.Set<RequiredLine>().OrderBy(l => l.Name);
                     if (shape is "filter" or "both")
                     {
@@ -124,12 +123,11 @@ public class NativeFilterJoinBeforeIncludeTests(TemporaryDatabaseFixture databas
 
     private sealed record Names(string Lines, string Orders, string Products);
 
-    private SingleContext Create(Names names, MongoQueryProvider mode, Type lineType)
+    private SingleContext Create(Names names, Type lineType)
     {
         var builder = new DbContextOptionsBuilder<SingleContext>()
             .UseMongoDB(
-                database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName,
-                o => o.UseQueryProvider(mode))
+                database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, UniqueModelCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
         return new SingleContext(builder.Options, lineType, names);

@@ -19,7 +19,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -221,7 +220,7 @@ public class NativeStringPredicateProjectionTests(TemporaryDatabaseFixture datab
     [Fact]
     public void Mixed_whole_entity_projection_with_a_Substring_member_is_correct()
     {
-        var (context, rows) = Seed(nameof(Mixed_whole_entity_projection_with_a_Substring_member_is_correct), nameof(MongoQueryProvider.NativeOnly));
+        var (context, rows) = Seed(nameof(Mixed_whole_entity_projection_with_a_Substring_member_is_correct));
         using (context)
         {
             var result = context.Entities.Where(x => x.Order < 2).OrderBy(x => x.Order)
@@ -234,7 +233,7 @@ public class NativeStringPredicateProjectionTests(TemporaryDatabaseFixture datab
     [Fact]
     public void Mixed_whole_entity_projection_with_a_predicate_member_is_correct()
     {
-        var (context, rows) = Seed(nameof(Mixed_whole_entity_projection_with_a_predicate_member_is_correct), nameof(MongoQueryProvider.NativeOnly));
+        var (context, rows) = Seed(nameof(Mixed_whole_entity_projection_with_a_predicate_member_is_correct));
         using (context)
         {
             var result = context.Entities.Where(x => x.Order < 3).OrderBy(x => x.Order)
@@ -247,7 +246,7 @@ public class NativeStringPredicateProjectionTests(TemporaryDatabaseFixture datab
     [Fact]
     public void Bare_string_FirstOrDefault_is_correct()
     {
-        var (context, rows) = Seed(nameof(Bare_string_FirstOrDefault_is_correct), nameof(MongoQueryProvider.NativeOnly));
+        var (context, rows) = Seed(nameof(Bare_string_FirstOrDefault_is_correct));
         using (context)
         {
             Assert.Equal(rows.Where(r => r.Order < 3).Select(r => r.Text!.FirstOrDefault()),
@@ -258,7 +257,7 @@ public class NativeStringPredicateProjectionTests(TemporaryDatabaseFixture datab
     [Fact]
     public void Bare_and_wrapped_computed_leaves_are_correct()
     {
-        var (context, rows) = Seed(nameof(Bare_and_wrapped_computed_leaves_are_correct), nameof(MongoQueryProvider.NativeOnly));
+        var (context, rows) = Seed(nameof(Bare_and_wrapped_computed_leaves_are_correct));
         using (context)
         {
             Assert.Equal(rows.Where(r => r.Order < 2).Select(r => r.Text!.Substring(1, 2)),
@@ -278,7 +277,7 @@ public class NativeStringPredicateProjectionTests(TemporaryDatabaseFixture datab
     [Fact]
     public void Nested_members_sharing_a_name_each_keep_their_own_computation()
     {
-        var (context, rows) = Seed(nameof(Nested_members_sharing_a_name_each_keep_their_own_computation), nameof(MongoQueryProvider.NativeOnly));
+        var (context, rows) = Seed(nameof(Nested_members_sharing_a_name_each_keep_their_own_computation));
         using (context)
         {
             var result = context.Entities.Where(x => x.Order < 2).OrderBy(x => x.Order)
@@ -289,7 +288,7 @@ public class NativeStringPredicateProjectionTests(TemporaryDatabaseFixture datab
     }
 
     // Order 0: "Seattle", 1: "école", 2: "" , 3: field missing (inserted as a raw BsonDocument).
-    private (SingleEntityDbContext<Row>, Row[]) Seed(string testName, string mode = nameof(MongoQueryProvider.NativeOnly))
+    private (SingleEntityDbContext<Row>, Row[]) Seed(string testName)
     {
         var name = TemporaryDatabaseFixtureBase.CreateCollectionName(testName) + Guid.NewGuid().ToString("N")[..8];
         var collection = database.OpenCollection<Row>(name);
@@ -303,7 +302,6 @@ public class NativeStringPredicateProjectionTests(TemporaryDatabaseFixture datab
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(Enum.Parse<MongoQueryProvider>(mode));
             });
         return (context, [.. rows, new Row { Order = 3, Text = null }]);
     }

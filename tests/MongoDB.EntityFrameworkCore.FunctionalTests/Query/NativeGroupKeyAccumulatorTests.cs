@@ -20,7 +20,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -44,9 +43,9 @@ public class NativeGroupKeyAccumulatorTests(TemporaryDatabaseFixture database) :
     {
         var collection = Seed();
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(collection, mode);
+                using var db = Create(collection);
                 return db.Entities.GroupBy(r => r.K)
                     .Select(g => new { g.Key, Max = g.Max(e => g.Key) })
                     .OrderBy(t => t.Key)
@@ -60,9 +59,9 @@ public class NativeGroupKeyAccumulatorTests(TemporaryDatabaseFixture database) :
     {
         var collection = Seed();
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(collection, mode);
+                using var db = Create(collection);
                 return db.Entities.GroupBy(r => r.B)
                     .Select(g => new { g.Key, Sum = g.Sum(e => g.Key), Min = g.Min(e => g.Key) })
                     .OrderBy(t => t.Key)
@@ -76,9 +75,9 @@ public class NativeGroupKeyAccumulatorTests(TemporaryDatabaseFixture database) :
     {
         var collection = Seed();
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(collection, mode);
+                using var db = Create(collection);
                 return db.Entities.GroupBy(r => new { r.K, r.B })
                     .Select(g => new { g.Key.B, Max = g.Max(e => g.Key.B) })
                     .OrderBy(t => t.B)
@@ -92,9 +91,9 @@ public class NativeGroupKeyAccumulatorTests(TemporaryDatabaseFixture database) :
     {
         var collection = Seed();
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(collection, mode);
+                using var db = Create(collection);
                 // Counts: y 3, x 2, null 1, z 1: descending by count, ties by key (null first), then skip 1 take 2.
                 return db.Entities.GroupBy(r => r.K)
                     .Select(g => new { g.Key, N = g.Count() })
@@ -109,7 +108,7 @@ public class NativeGroupKeyAccumulatorTests(TemporaryDatabaseFixture database) :
     public void Ordering_by_a_computation_over_the_output_goes_native()
     {
         var collection = Seed();
-        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        using var db = Create(collection);
 
         // `t.N * 2` has no alias of its own: it is computed from the output, never resolved against the entity.
         // Counts: y 3, x 2, null 1, z 1.
@@ -120,13 +119,12 @@ public class NativeGroupKeyAccumulatorTests(TemporaryDatabaseFixture database) :
                 .AsEnumerable().Select(t => $"{t.Key ?? "-"}:{t.N}").ToList());
     }
 
-    private static SingleEntityDbContext<Row> Create(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> Create(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private TestCollection<Row> Seed()

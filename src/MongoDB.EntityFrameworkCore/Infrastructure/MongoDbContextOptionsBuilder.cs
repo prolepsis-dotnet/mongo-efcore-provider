@@ -42,20 +42,6 @@ public class MongoDbContextOptionsBuilder : IMongoDbContextOptionsBuilderInfrast
     DbContextOptionsBuilder IMongoDbContextOptionsBuilderInfrastructure.OptionsBuilder => OptionsBuilder;
 
     /// <summary>
-    /// Specifies how the provider translates LINQ queries to MongoDB.
-    /// </summary>
-    /// <param name="queryProvider">The <see cref="MongoQueryProvider"/> to use.</param>
-    /// <returns>This builder, so that further configuration can be chained.</returns>
-    public virtual MongoDbContextOptionsBuilder UseQueryProvider(MongoQueryProvider queryProvider)
-    {
-        var extension = (OptionsBuilder.Options.FindExtension<MongoOptionsExtension>()
-                         ?? new MongoOptionsExtension())
-            .WithQueryProvider(queryProvider);
-        ((IDbContextOptionsBuilderInfrastructure)OptionsBuilder).AddOrUpdateExtension(extension);
-        return this;
-    }
-
-    /// <summary>
     /// Enables retrying a unit of work, run through <c>Database.CreateExecutionStrategy()</c> (which <c>SaveChanges</c> does itself),
     /// when MongoDB reports a <c>TransientTransactionError</c>, for example a write conflict between two concurrent transactions.
     /// </summary>

@@ -20,7 +20,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -65,10 +64,10 @@ public class NativeCorrelatedCollectionProjectionTests(TemporaryDatabaseFixture 
         }
     }
 
-    private ShopContext Db(MongoQueryProvider mode, string suffix)
+    private ShopContext Db(string suffix)
         => new(
             new DbContextOptionsBuilder<ShopContext>()
-                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning)).Options,
             suffix);
@@ -115,9 +114,9 @@ public class NativeCorrelatedCollectionProjectionTests(TemporaryDatabaseFixture 
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             var categories = tracked ? db.Categories.AsTracking() : db.Categories.AsNoTracking();
             var rows = categories.OrderBy(c => c.Id)
                 .Select(c => new { c.Id, Articles = c.Articles.Where(a => a.Title != "t2").ToList() }).ToList();
@@ -131,7 +130,7 @@ public class NativeCorrelatedCollectionProjectionTests(TemporaryDatabaseFixture 
         Assert.Equal("1:t1,2:t3,3:", results[0]);
         Assert.Equal(tracked ? "entries=2" : "entries=0", results[1]);
 
-        using var streaming = Db(MongoQueryProvider.NativeOnly, suffix);
+        using var streaming = Db(suffix);
         var query = tracked ? streaming.Categories.AsTracking() : streaming.Categories.AsNoTracking();
         AssertStreams(query.Select(c => new { c.Id, Articles = c.Articles.Where(a => a.Title != "t2").ToList() }));
     }
@@ -141,9 +140,9 @@ public class NativeCorrelatedCollectionProjectionTests(TemporaryDatabaseFixture 
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             var first = db.Articles.AsTracking().Single(a => a.Id == 1);
             var rows = db.Categories.AsTracking().OrderBy(c => c.Id)
                 .Select(c => new { c.Id, Articles = c.Articles.Where(a => a.Id < 3).ToList() }).ToList();
