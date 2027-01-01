@@ -922,7 +922,7 @@ Rendering (null/missing/dialect semantics):
   or value of an entity with an owned navigation is refused natively.
 - **A projected converted value is read through its property, also under a cast that changes no value** (`(decimal?)o.Customer.Fee`, `(object)o.Fee`), or the reader returns
   what is stored, without an error (#618). `TryResolveFieldAccess` doesn't find the property of a joined document, so its reads ask the projection
-  (`TryCreateJoinScopeLiftedRead`) or the key of a `Distinct` (`TryCreateGroupValueRead`) for it. Test with a converter that changes the number: reading by
+  (`TryCreateJoinScopeLiftedRead`) or the key of a `Distinct` for it (`MongoGroupingKeyPart.StoredProperty`: the key of an optional reference's value isn't the field itself). Test with a converter that changes the number: reading by
   type is lenient, and right by chance for a number or an enum that is stored as text.
 - **Two converted properties can be compared if they are stored alike** (`AreFieldsStoredAlike`: the same CLR type, representation and converter); `<` and `>`
   also need a stored form that is ordered like the values. `AllFieldsDefaultSerialized` accepts such a comparison, because its result is a bool, so it can

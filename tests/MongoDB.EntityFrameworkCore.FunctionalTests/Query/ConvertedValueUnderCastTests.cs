@@ -25,6 +25,7 @@ using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 using MongoDB.EntityFrameworkCore.Infrastructure;
+using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -189,7 +190,7 @@ public class ConvertedValueUnderCastTests(ConvertedValueUnderCastTests.Fixture f
             orders.Select(o => new { o.Id, Fee = (decimal?)o.Customer!.Region!.Fee }).ToList().Select(r => $"{r.Id}:{Text(r.Fee)}").Order());
     }
 
-    // A nullable property and text went wrong here without a cast too.
+    // All of these went wrong without a cast too.
     [Fact]
     public void A_value_after_a_Distinct()
     {
@@ -203,6 +204,41 @@ public class ConvertedValueUnderCastTests(ConvertedValueUnderCastTests.Fixture f
         Assert.Equal([11.5m, 12.5m, 13.5m], db.Customers.SelectMany(c => c.Orders).Select(o => (decimal?)o.Fee).Distinct().ToList().Order());
         Assert.Equal([2, 3],
             db.Orders.Select(o => new { o.Id, Fee = (decimal?)o.Customer!.Fee }).Distinct().Where(r => r.Fee == 2.5m).ToList().Select(r => r.Id).Order());
+    }
+
+    [Fact]
+    public void A_required_value_after_a_Distinct()
+    {
+        using var db = fixture.CreateContext();
+        var orders = db.Orders.Where(o => o.CustomerId != null);
+
+        Assert.Equal([1.5m, 2.5m], orders.Select(o => o.Customer!.Fee).Distinct().ToList().Order());
+        Assert.Equal([1.5m, 2.5m], orders.Select(o => new { o.Customer!.Fee }).Distinct().ToList().Select(r => r.Fee).Order());
+        Assert.Equal([1.5m, 2.5m], db.Customers.SelectMany(c => c.Orders).Select(o => o.Customer!.Fee).Distinct().ToList().Order());
+        Assert.Equal([2.5m, 2.5m],
+            orders.Select(o => new { o.Id, o.Customer!.Fee }).Distinct().Where(r => r.Fee == 2.5m).ToList().Select(r => r.Fee));
+        Assert.Equal([1.5m, 2.5m, 2.5m],
+            orders.Select(o => new { o.Id, o.Customer!.Fee }).Distinct().Select(r => new { Renamed = r.Fee }).ToList().Select(r => r.Renamed).Order());
+        Assert.Equal([false, true], orders.Select(o => o.Customer!.Active).Distinct().ToList().Order());
+        Assert.Equal([false], orders.Select(o => o.Customer!.Active).Distinct().Where(a => !a).ToList());
+        Assert.Equal([Level.Low, Level.High], orders.Select(o => o.Customer!.Level).Distinct().ToList().Order());
+        Assert.Equal([Day1, Day1.AddDays(1)], orders.Select(o => o.Customer!.Day).Distinct().ToList().Order());
+        Assert.Equal(2, orders.Select(o => o.Customer!.Rank).Distinct().Max());
+
+        // Order 4 has no customer.
+        Assert.Throws<InvalidOperationException>(() => db.Orders.Select(o => o.Customer!.Fee).Distinct().ToList());
+        Assert.Throws<InvalidOperationException>(() => db.Orders.Select(o => o.Customer!.Active).Distinct().ToList());
+    }
+
+    // The server doesn't know the order of what a converter of the user's stores.
+    [Fact]
+    public void The_largest_converted_value_after_a_Distinct_is_refused()
+    {
+        using var db = fixture.CreateContext();
+        var fees = db.Orders.Where(o => o.CustomerId != null).Select(o => o.Customer!.Fee);
+
+        Assert.Throws<NativeTranslationNotSupportedException>(() => fees.Distinct().Max());
+        Assert.Throws<NativeTranslationNotSupportedException>(() => fees.Distinct().Sum());
     }
 
     [Fact]

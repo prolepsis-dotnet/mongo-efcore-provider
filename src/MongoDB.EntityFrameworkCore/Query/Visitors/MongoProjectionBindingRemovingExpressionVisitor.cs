@@ -1397,14 +1397,15 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             }
 
             // A marked Distinct key over a value-converted field is read through its property so the converter applies:
-            // MISSING reads default, an explicit null throws, as main's converter did.
+            // MISSING reads default, an explicit null throws, as main's converter did. The value of an optional reference is not the field itself (StoredProperty).
             if (malformedRead == NonNullableValueRead.DefaultOnMalformedMissing
                 && projection.DefaultsOnMalformedMissing
-                && _queryExpression.Select.Grouping?.Key.FirstOrDefault(k => k.Name == alias) is { MarksMissing: true } keyPart
-                && MongoAggregationExpressionRenderer.ReadsConvertedDistinctKeyThroughProperty(type, keyPart.FieldRef))
+                && _queryExpression.Select.Grouping?.Key.FirstOrDefault(k => k.Name == alias) is { MarksMissing: true, StoredProperty: { } keyProperty }
+                && keyProperty.ClrType == type
+                && !StoredSerialization.HasDefaultKeySerialization(keyProperty))
             {
                 read = BsonBinding.CreateGetScalarProjectionValueExpression(
-                    DocParameter, alias, ((MongoFieldExpression)keyPart.FieldRef).Property, type, ReadsNullOfAnOperand(alias, type));
+                    DocParameter, alias, keyProperty, type, ReadsNullOfAnOperand(alias, type));
                 return true;
             }
 
@@ -1582,13 +1583,16 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             }
         }
 
-        // The values of a Distinct are the parts of its key. A required one is read by TryCreateThrowOnMalformedNullAliasRead.
+        // The values of a Distinct are the parts of its key. A required one is read by TryCreateThrowOnMalformedNullAliasRead, except a bool, which has no marker.
         if (_queryExpression.Select is { IsDistinct: true, IsGroupBy: false }
-            && _queryExpression.Select.Grouping?.Key.FirstOrDefault(k => k.Name == alias)?.FieldRef is MongoFieldExpression { Property: var keyProperty }
-            && CanReadLiftedThroughProperty(keyProperty, type))
+            && _queryExpression.Select.Grouping?.Key.FirstOrDefault(k => k.Name == alias)?.StoredProperty is { } keyProperty)
         {
-            read = CreateLiftedPropertyRead(alias, keyProperty, type);
-            return true;
+            read = CanReadLiftedThroughProperty(keyProperty, type)
+                ? CreateLiftedPropertyRead(alias, keyProperty, type)
+                : type == keyProperty.ClrType && !StoredSerialization.HasDefaultKeySerialization(keyProperty)
+                    ? BsonBinding.CreateGetScalarProjectionValueExpression(DocParameter, alias, keyProperty, type, ReadsNullOfAnOperand(alias, type))
+                    : null;
+            return read is not null;
         }
 
         return false;

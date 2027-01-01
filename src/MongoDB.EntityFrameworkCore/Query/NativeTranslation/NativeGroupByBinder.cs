@@ -1663,11 +1663,14 @@ internal static partial class NativeGroupByBinder
         // A value-converted key would reduce the stored values and read the result back through a generic CLR serializer: Max over an
         // enum stored as a string throws, Average over an int stored as a string answers 0. The ungrouped Select(o => o.X).Max() declines the same operand.
         // A number stored as a string or as another type of number is converted, and Min/Max of values that are stored in their order need no conversion.
-        var convertsStoredNumber = MongoExpressionTranslator.IsStoredNumberField(keyPart.FieldRef);
-        if (keyPart.FieldRef is MongoFieldExpression keyField && !convertsStoredNumber && !StoredSerialization.HasDefaultKeySerialization(keyField.Property)
+        var keyProperty = keyPart.StoredProperty;
+        var convertsStoredNumber = keyProperty is not null
+            ? MongoExpressionTranslator.IsStoredNumber(keyProperty)
+            : MongoExpressionTranslator.IsStoredNumberField(keyPart.FieldRef);
+        if (keyProperty is not null && !convertsStoredNumber && !StoredSerialization.HasDefaultKeySerialization(keyProperty)
             && !(op is MongoAggregateOperator.Min or MongoAggregateOperator.Max
-                 && StoredOrdering.PreservesClrOrderingForAggregateAndSort(keyField.Property)
-                 && ValuePropertyOf(keyField, resultType) is not null))
+                 && StoredOrdering.PreservesClrOrderingForAggregateAndSort(keyProperty)
+                 && keyProperty.ClrType.UnwrapNullableType() == resultType.UnwrapNullableType()))
             return false;
 
         if (op is MongoAggregateOperator.Min or MongoAggregateOperator.Max && StoredOrdering.IsTimeSpanText(keyPart.FieldRef))
@@ -1675,7 +1678,7 @@ internal static partial class NativeGroupByBinder
 
         // Min/Max answer one of the key's stored values, read back through its property's serializer (an enum is stored as a number).
         MongoExpression operand = new MongoElementRefExpression(
-            keyPart.Name, keyPart.FieldRef.Type, valueProperty: ValuePropertyOf(keyPart.FieldRef, keyPart.FieldRef.Type),
+            keyPart.Name, keyPart.FieldRef.Type, valueProperty: keyPart.ConvertedProperty ?? ValuePropertyOf(keyPart.FieldRef, keyPart.FieldRef.Type),
             throwsOnNull: keyPart.ThrowsOnNull, computedTime: MongoDatePartExpression.ComputedTimeOf(keyPart.FieldRef));
         if (convertsStoredNumber)
             operand = new MongoConvertExpression(operand, keyPart.FieldRef.Type);
