@@ -99,6 +99,26 @@ public class MongoPipelineFactoryTests
                 factory.Build(new Dictionary<string, object?> { ["all"] = all, ["name"] = "a" })[0]["$match"]);
     }
 
+    private class Flagged
+    {
+        public int Id { get; set; }
+        public Dictionary<string, bool> Flags { get; set; } = [];
+    }
+
+    [Fact]
+    public void A_constant_value_with_a_key_that_is_an_operator_is_not_a_condition()
+    {
+        var flags = GetProperty<Flagged>("Flags");
+        var predicate = new MongoBinaryExpression(
+            MongoBinaryOperator.Equal,
+            new MongoFieldExpression(flags, "Flags"),
+            new MongoConstantExpression(new Dictionary<string, bool> { ["$expr"] = false }, flags));
+        var factory = MongoPipelineFactory.Create([new MongoMatchStage(predicate)], new MongoQueryLanguageRenderer());
+
+        Assert.Equal(
+            BsonDocument.Parse("{ Flags: { $eq: { $expr: false } } }"), factory.Build(new Dictionary<string, object?>())[0]["$match"]);
+    }
+
     // `args[i]` array-parameter element: Build extracts the element from the raw array value per execution
     // before serializing it.
 

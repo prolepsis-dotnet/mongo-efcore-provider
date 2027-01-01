@@ -80,7 +80,9 @@ public class CapturedConditionTests(TemporaryDatabaseFixture database) : IClassF
             db => string.Join(" ", db.Customers.Select(c => new { c.Id, N = c.Orders.Count() }).AsEnumerable().OrderBy(c => c.Id).Select(c => $"{c.Id}:{c.N}")),
             "1:2 2:1 3:1", "1:1 3:1"),
         ["union"] = (db => Ids(db.Orders.Where(o => o.Id == 1).Union(db.Orders.Where(o => o.Id > 2)).ToList().Select(o => o.Id)), "1,3,4", "1,4"),
+#if !EF8 // bulk operations need EF9
         ["update"] = (db => db.Orders.ExecuteUpdate(s => s.SetProperty(o => o.Open, o => o.Open)).ToString(), "4", "2")
+#endif
     };
 
     public static TheoryData<string> FilteredQueryNames => [.. FilteredQueries.Keys];
@@ -141,6 +143,43 @@ public class CapturedConditionTests(TemporaryDatabaseFixture database) : IClassF
             using var db = CreateContext(prefix, null, logs);
             Assert.Equal(expected, Ids(run(db, flag, "T1")));
             AssertNoFalseExpression(logs);
+        }
+    }
+
+    // The form of the query filter above, in a compiled query: there the comparison with null is not a parameter of its own.
+    private static readonly Dictionary<string, (Func<TenantContext, string?, IEnumerable<int>> Run, string IfNull, string IfNot, bool FalseIfNull)> NullChecks = new()
+    {
+        ["null_or"] = (EF.CompileQuery((TenantContext db, string? t) => db.Orders.Where(o => t == null || o.Tenant == t).Select(o => o.Id)), "1,2,3,4", "1,4", false),
+        ["null_last"] = (EF.CompileQuery((TenantContext db, string? t) => db.Orders.Where(o => o.Tenant == t || null == t).Select(o => o.Id)), "1,2,3,4", "1,4", false),
+        ["not_null_or"] = (EF.CompileQuery((TenantContext db, string? t) => db.Orders.Where(o => t != null || o.Open).Select(o => o.Id)), "1,2", "1,2,3,4", true),
+        ["not_of_null_or"] = (EF.CompileQuery((TenantContext db, string? t) => db.Orders.Where(o => !(t == null) || o.Open).Select(o => o.Id)), "1,2", "1,2,3,4", true)
+    };
+
+    public static TheoryData<string> NullCheckNames => [.. NullChecks.Keys];
+
+    [Theory]
+    [MemberData(nameof(NullCheckNames))]
+    public void A_parameter_that_is_compared_with_null(string nullCheck)
+    {
+        var (run, ifNull, ifNot, falseIfNull) = NullChecks[nullCheck];
+        var prefix = Seed();
+
+        AssertRows("T1", ifNot);
+        AssertRows(null, ifNull);
+        AssertRows("T1", ifNot);
+
+        void AssertRows(string? tenant, string expected)
+        {
+            List<string> logs = [];
+            using var db = CreateContext(prefix, null, logs);
+            Assert.Equal(expected, Ids(run(db, tenant)));
+            AssertNoFalseExpression(logs);
+
+            const string matchesNothing = "{ \"_id\" : { \"$type\" : -1 } }";
+            if (tenant is null == falseIfNull)
+                Assert.Contains(matchesNothing, string.Join("\n", logs));
+            else
+                Assert.DoesNotContain(matchesNothing, string.Join("\n", logs));
         }
     }
 
