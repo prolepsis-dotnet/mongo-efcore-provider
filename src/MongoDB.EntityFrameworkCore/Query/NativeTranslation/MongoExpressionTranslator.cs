@@ -743,6 +743,10 @@ internal sealed partial class MongoExpressionTranslator
     internal static bool IsStoredNumberField(MongoExpression node)
         => TryGetBareFieldProperty(node, out var property) && IsConvertedToCompute(property);
 
+    /// <summary>Whether <paramref name="property"/> is a number that is stored as a string or as another type of number.</summary>
+    internal static bool IsStoredNumber(IProperty property)
+        => IsConvertedToCompute(property);
+
     // Whether the server must convert the stored value before it computes with it.
     private static bool IsConvertedToCompute(IProperty property)
         => StoredValueConversion.RequiresConversion(property) || StoredOrdering.IsStoredAsOtherNumber(property);

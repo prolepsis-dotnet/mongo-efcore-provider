@@ -783,10 +783,14 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             MongoConditionalExpression { IfFalse: MongoElementRefExpression keyRef } when select is { IsDistinct: true, Grouping: not null }
                 => StoredField(select, keyRef),
             MongoElementRefExpression { Path: var path } element when select.Grouping is { } grouping
-                => ((path == "_id" && grouping.Key.Count == 1
+                => (path == "_id" && grouping.Key.Count == 1
                         ? grouping.Key[0]
-                        : grouping.Key.FirstOrDefault(k => k.Name != null && path == "_id." + k.Name))
-                    ?.FieldRef ?? AccumulatedValue(grouping, path) ?? MemberOfKeyObject(element)) as MongoFieldExpression,
+                        : grouping.Key.FirstOrDefault(k => k.Name != null && path == "_id." + k.Name)) switch
+                    {
+                        // `o.Customer.Fee` of an optional reference: the key isn't the field itself.
+                        { ConvertedProperty: { } converted } => new MongoFieldExpression(converted, path),
+                        var key => (key?.FieldRef ?? AccumulatedValue(grouping, path) ?? MemberOfKeyObject(element)) as MongoFieldExpression
+                    },
             _ => null
         };
 
