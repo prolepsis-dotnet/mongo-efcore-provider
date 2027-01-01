@@ -82,54 +82,12 @@ public class PerQueryProviderTests(TemporaryDatabaseFixture database) : IClassFi
     }
 
     [Fact]
-    public void Query_can_opt_out_of_NativeOnly_when_the_context_is_NativeOnly()
-    {
-        using var db = CreateContext(nameof(Query_can_opt_out_of_NativeOnly_when_the_context_is_NativeOnly), MongoQueryProvider.NativeOnly);
-
-        Assert.Throws<NativeTranslationNotSupportedException>(
-            () => db.Entities.Where(e => e.Ratings.Contains(Tier.Gold)).ToList());
-
-        var ex = Record.Exception(
-            () => db.Entities.WithQueryProvider(MongoQueryProvider.Native).Where(e => e.Ratings.Contains(Tier.Gold)).ToList());
-        Assert.IsNotType<NativeTranslationNotSupportedException>(ex);
-    }
-
-    [Fact]
-    public void Query_can_opt_out_of_NativeOnly_with_DriverLinq()
-    {
-        using var db = CreateContext(nameof(Query_can_opt_out_of_NativeOnly_with_DriverLinq), MongoQueryProvider.NativeOnly);
-
-        var labels = db.Entities.WithQueryProvider(MongoQueryProvider.DriverLinq).OrderBy(e => e.Label).Select(e => e.Label).ToList();
-
-        Assert.Equal(["A", "B"], labels);
-    }
-
-    [Fact]
     public void Per_query_provider_applies_when_the_context_mode_is_not_configured()
     {
         using var db = CreateContext(nameof(Per_query_provider_applies_when_the_context_mode_is_not_configured), null);
 
         Assert.Throws<NativeTranslationNotSupportedException>(
             () => db.Entities.WithQueryProvider(MongoQueryProvider.NativeOnly).Where(e => e.Ratings.Contains(Tier.Gold)).ToList());
-    }
-
-    [Fact]
-    public void Compiled_query_cache_keeps_modes_apart_for_the_same_query_shape()
-    {
-        using var db = CreateContext(nameof(Compiled_query_cache_keeps_modes_apart_for_the_same_query_shape), MongoQueryProvider.Native);
-
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            var ex = Record.Exception(() => db.Entities.WithQueryProvider(mode).Where(e => e.Ratings.Contains(Tier.Gold)).ToList());
-            if (mode == MongoQueryProvider.NativeOnly)
-            {
-                Assert.IsType<NativeTranslationNotSupportedException>(ex);
-            }
-            else
-            {
-                Assert.IsNotType<NativeTranslationNotSupportedException>(ex);
-            }
-        }
     }
 
     [Fact]

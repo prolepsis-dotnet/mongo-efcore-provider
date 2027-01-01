@@ -70,13 +70,13 @@ modelBuilder.Entity<Customer>(e =>
 
 ### Complex collection CLR types (EF10)
 
-Measured end to end (save, read, replace, in-place change, an element predicate in every query provider, `ExecuteUpdate`):
+Measured end to end (save, read, replace, in-place change, an element predicate, `ExecuteUpdate`):
 
 | Declared type | Model | Read and save | Queries | `ExecuteUpdate`/`ExecuteDelete` over the elements |
 |---|---|---|---|---|
 | `List<T>`, `IList<T>` | yes | yes | yes | yes |
 | `ObservableCollection<T>`, `Collection<T>` | yes | yes | yes | refused (the bulk path cannot read a null array as empty for these types) |
-| a class deriving from `List<T>` | yes | yes | native yes; `DriverLinq` fails with an exception | refused (same reason) |
+| a class deriving from `List<T>` | yes | yes | yes | refused (same reason) |
 | `T[]` | read (queries with `AsNoTracking`, projections); EF Core cannot snapshot an array, so `SaveChanges` and tracking queries fail inside EF Core ("Collection was of a fixed size"); bulk operators over it are refused | | | |
 | `ReadOnlyCollection<T>`, other types without a public parameterless constructor | rejected by the provider's model validation (EF Core accepts them but cannot read or save them) | | | |
 | `ICollection<T>`, `IReadOnlyList<T>`, `IReadOnlyCollection<T>`, `IEnumerable<T>`, `HashSet<T>` | rejected by EF Core (does not implement `IList<T>`) | | | |
@@ -162,10 +162,9 @@ the data is migrated.
 
 ## Queries
 
-Complex-type queries run on the provider's native translator. With `MongoQueryProvider.NativeOnly` a query that cannot be
-translated natively throws instead of falling back to the driver's LINQ provider.
+Complex-type queries are translated by the provider. A query that can't be translated throws.
 
-Supported natively:
+Supported:
 
 - predicates, ordering and grouping keys over members at any depth (`c.Home.City == "Oslo"`, `OrderBy(c => c.Home.Location.Lat)`,
   `GroupBy(c => c.Home.City)`), aggregates over members (`Max(c => c.Pin.Lat)`), and set operations over member projections;
@@ -178,9 +177,16 @@ Supported natively:
 - joins, `Include` and TPH queries over entities that have complex properties;
 - complex collections (EF10): `Any`, `All`, `Count`, `Count(predicate)`, `LongCount`, ordering by a count, count projections,
   `Contains`/`!Contains` of a complex value (member-wise), nested and correlated element predicates. Inside an element
-  predicate a `null` element reads every member as `null` (and a non-nullable `bool` member as `false`).
+  predicate a `null` element reads every member as `null` (and a non-nullable `bool` member as `false`);
+- element-member projections (`Select(l => l.X)`, also beside a count), indexers, `ElementAt`, `First(predicate).Member` and
+  `Select(l => l.X).Contains(v)` over complex collections;
+- members reached through a join or a reference navigation, and join keys through a complex property, also in an anonymous key
+  (both sides must be stored alike);
+- members declared only on a derived type, after `OfType`;
+- constructor, record, `Tuple.Create` and member-initialized projections of whole complex values, also beside other values
+  (`new Holder(x.Home, x.Name)`, `new P(x.Home, x.Work)`, `new Dto { A = x.Home }`).
 
-Not supported (each fails with a clear exception in every mode, never wrong rows):
+Not supported (each fails with a clear exception, never wrong rows):
 
 - A whole complex value as the operand of `Distinct`, `Union`, `Concat`, `Intersect`, `Except`, `Contains`, `Cast`, `Join`,
   `Min`/`Max`/`Sum`/`Average` without a selector, `DefaultIfEmpty`, or of
@@ -189,48 +195,14 @@ Not supported (each fails with a clear exception in every mode, never wrong rows
   `First`/`Single`/`Last`(`OrDefault`) without a predicate, `ElementAt`(`OrDefault`), `Count`, `LongCount` and `Any`. Use member projections instead.
 - `GroupBy` in which a whole complex value takes part (as the key, part of the key, or read off the grouped elements).
   Grouping by a member is supported.
-- A constructor or record projection that mixes a whole complex value with any other argument
-  (`new Holder(x.Home, x.Name)`): "The projection constructs 'Holder' from arguments that can't each be read ...". A
-  constructor, record or `Tuple.Create` whose arguments are ALL whole complex values (`new P(x.Home, x.Work)`, of one CLR
-  type or not), a one-argument constructor or record (`new Holder(x.Home)`), a member-initialized DTO
-  (`new Dto { A = x.Home }`) and an anonymous type work (constructors, records and tuples via the driver-LINQ fallback, so
-  refused under `NativeOnly`; member-initialized DTOs and anonymous types natively where their members are native).
-- `Sum`/`Max`/`Min`/`Average` over the members of complex collection elements, and a count projected beside an element-list
-  projection (`new { N = c.Lines.Count, Xs = c.Lines.Select(l => l.X) }`).
-
-Translated by the driver-LINQ fallback (correct results; slower; refused under `NativeOnly`):
-
-- element-member projections, indexers, `ElementAt`, `First(predicate).Member` and `Select(l => l.X).Contains(v)` over
-  complex collections;
-- members reached through a join scope or a reference navigation, and join keys through a complex property (an anonymous
-  join key with a complex member fails with an exception);
-- members declared only on a derived type, after `OfType`.
-
-### Null elements in complex collections (EF10)
-
-The driver-LINQ path evaluates predicates over a `null` element of a complex collection differently from C# (it treats
-the element's members as missing, which sorts below every value and is not equal to `null`). When a query is not
-translatable natively and its element predicate contains a comparison that depends on this (a relational comparison,
-a comparison with `null`, a local-list `Contains` of a member, or an equality on a non-nullable `bool` member), the
-default `Native` mode refuses the query with a `NativeTranslationNotSupportedException` instead of falling back to wrong
-rows. The check is structural: it refuses such a query even if no element is null.
-
-The default mode also refuses a **complex collection compared with `null`** (`c.PastAddresses == null`, `!= null`, in a
-filter, a projection, a ternary or a sort key): the native translator does not translate it, and the driver-LINQ path's
-`{PastAddresses: null}` also matches an array that contains a `null` element (and, for a required collection, a missing or
-`null` array, which reads as empty). Use `!c.PastAddresses.Any()` or `c.PastAddresses.Count == 0` (translated natively; a
-null, missing or empty array all count as empty), project the collection and test it on the client to tell `null` from
-empty, or use `MongoQueryProvider.DriverLinq` for the driver's evaluation. `NativeOnly` throws as for any untranslated query.
-
-This check is best effort. It does not see element predicates reached through a navigation or join
-(`s.Store.Tags.Any(t => t.Rank < 1)`), through an element-member `Select` (`Select(s => s.Verified).Contains(false)`),
-null tests not written as a comparison with a `null` constant (`HasValue`, `== nullVariable`, `string.IsNullOrEmpty`), or an
-element read inside a nested lambda whose result is compared. For those, the default mode returns the driver's rows.
-Explicit `MongoQueryProvider.DriverLinq` always runs the driver.
+- `Sum`/`Max`/`Min`/`Average` over the members of complex collection elements.
+- A **complex collection compared with `null`** (`c.PastAddresses == null`, `!= null`) in a filter or a sort key:
+  `{PastAddresses: null}` also matches an array that contains a `null` element (and, for a required collection, a missing or
+  `null` array, which reads as empty). Use `!c.PastAddresses.Any()` or `c.PastAddresses.Count == 0` (a
+  null, missing or empty array all count as empty). To tell `null` from empty for an optional collection, compare in a final
+  `Select`, which the client evaluates.
 
 ## Bulk operations (`ExecuteUpdate` / `ExecuteDelete`, EF9+)
-
-Bulk operations run on the driver-LINQ path.
 
 - Setters: a member of a complex property at any depth through required complex properties (`SetProperty(c => c.Home.City, "x")`),
   with a constant or a value computed from the row; a whole complex property or complex collection set to a client value
@@ -240,47 +212,27 @@ Bulk operations run on the driver-LINQ path.
   computed from the row for a member stored with a `BsonRepresentation`; setting both a complex property and one of its
   members in the same operation.
 - Filters over complex members are supported (relational comparisons over converted or represented members are refused,
-  as for entity properties, except for a number stored as a string). Whole-value equality filters are refused.
-- Filters over complex collection elements are restricted to forms the driver evaluates like a query: `==`/`!=` between a
-  member and a non-null value, a non-nullable `bool` member and its negation, `list.Contains(member)` over a list that
+  as for entity properties, except for a number stored as a string). Whole-value equality compares member by member, as in a query.
+- Filters over complex collection elements are restricted to forms that are known to select the same rows as a query:
+  `==`/`!=` between a member and a non-null value, a non-nullable `bool` member and its negation, `list.Contains(member)` over a list that
   cannot hold `null`, and `&&`/`||`/`!` over those, under `Any`/`All`/`Count`/`LongCount`/`Where`/`Skip`/`Take` over a
   required collection typed `List<T>`/`IList<T>`. Anything else is refused before anything is written.
 - Bulk operations bypass concurrency tokens, as for every entity.
 
-> **Warning.** With `MongoQueryProvider.DriverLinq` (set on the context or the query), the restriction above on complex
-> collection filters is lifted: the operation runs the driver's evaluation, which treats the members of a `null` element as
-> missing. Such an `ExecuteDelete` can delete rows whose `null` elements the equivalent default-mode query excludes
-> (for example `Where(r => r.Stops.Any(s => s.Floor < 1))` deletes routes that contain a `null` stop). Check the rows with a
-> query first, or delete by key.
+## Known limitations
 
-## Known differences on the driver-LINQ path
-
-These are pinned in the provider's tests; the native path answers as C# does.
-
-- Projecting a complex-value equality (`new { Same = c.Home == other }`, `Select(c => c.Home == c.Work)`) always answers
-  `false`.
-- `c.Opt == null ? ... : ...` in a projection treats a missing optional complex value as present.
 - A required complex value or collection projected THROUGH an optional complex property (`Select(r => r.Optional!.Nested)`)
   reads `null` when the optional parent is null or missing, as EF's null propagation expects. The projection reads only the
   nested element, so it cannot tell a missing parent from a present parent whose required child is missing: for a
   malformed document such as `{Optional: {}}` the projection reads `null` (a required collection too, not empty) where a
   whole-entity read throws.
-- `Any(i => i.Pos == null)`/`Count(i => i.Pos == null)` miss a missing complex value inside an owned collection.
-- Predicates over `null` complex collection elements (see above).
-- `collection == null` also matches an array that contains a `null` element (see above).
-
-## Known limitations
-
 - There is no fluent `HasElementName` for complex properties or their members; use the annotation spellings above.
 - A required complex property whose element is missing throws on read even when all its members are nullable (see
   Stored shape).
-- The `Native`-mode refusal for `null` complex collection elements is best effort (see the limits above).
 - A positive `Any` over a complex collection is evaluated in an aggregation element scope, so it cannot use an index on
   the array's members (owned collections use `$elemMatch`).
-- `MongoQueryProvider.DriverLinq` bulk operations over complex collection elements log no warning; see the warning above.
-- `collection == null` / `!= null` is refused in the default mode (the driver fallback gets it wrong for data EF can
-  write), so a defensive `Addresses != null && Addresses.Count > 0` guard fails with a message; use `.Any()` or `Count`
-  instead. Translating these comparisons natively would remove the refusal.
+- `collection == null` / `!= null` is refused in a filter (see above), so a defensive `Addresses != null && Addresses.Count > 0`
+  guard fails with a message; use `.Any()` or `Count` instead.
 
 ## Design time
 

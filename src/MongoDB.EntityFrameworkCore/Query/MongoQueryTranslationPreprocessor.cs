@@ -63,28 +63,21 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
         query = InnerSelectHoistingVisitor.Hoist(query);
         query = GroupByResultSelectorRewriter.Rewrite(query);
         query = GroupSelectMerger.Merge(query);
-        if (QueryCompilationContext is MongoQueryCompilationContext { QueryProvider: not Infrastructure.MongoQueryProvider.DriverLinq } mongoContext)
+        query = OfTypeBeforeJoinRewriter.Rewrite(query, QueryCompilationContext.Model);
+        query = new ConstructedRowNullCheckRemover().Visit(query);
+        var mongoContext = (MongoQueryCompilationContext)QueryCompilationContext;
+        if (mongoContext.CompilesAsWritten)
         {
-            // The driver misreads some of what follows a join after an OfType.
-            query = OfTypeBeforeJoinRewriter.Rewrite(query, QueryCompilationContext.Model);
-            query = new ConstructedRowNullCheckRemover().Visit(query);
-            if (mongoContext.LeavesContainsToDriver)
-            {
-                query = RedundantDistinctRemover.Remove(query);
-            }
-            else
-            {
-                var written = query;
-                query = ConstructedRowMembers.Add(query, QueryCompilationContext.Model, out var followsSetOperation);
-                // The driver can translate a `Contains` over a member of a constructed row, but not always over the argument that the member then stands for.
-                var readsArgument = query != written && query is MethodCallExpression { Method.Name: nameof(Queryable.Contains) };
-                query = RedundantDistinctRemover.Remove(query);
-                query = ContainsOverComputedValueRewriter.Rewrite(query, QueryCompilationContext.Model, out var onlyIfNative);
-                if (query != written && followsSetOperation)
-                    mongoContext.TryRewrittenFirst();
-                else if (onlyIfNative || readsArgument)
-                    mongoContext.TryNativeFirst();
-            }
+            query = RedundantDistinctRemover.Remove(query);
+        }
+        else
+        {
+            var written = query;
+            query = ConstructedRowMembers.Add(query, QueryCompilationContext.Model, out var followsSetOperation);
+            query = RedundantDistinctRemover.Remove(query);
+            query = ContainsOverComputedValueRewriter.Rewrite(query, QueryCompilationContext.Model);
+            if (query != written && followsSetOperation)
+                mongoContext.TryRewrittenFirst();
         }
 #if EF11
         query = DefaultIfEmptyBeforeFirstRewriter.Rewrite(query);
@@ -112,9 +105,7 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
 
         var withoutNullChecks = CapturedObjectNullCheck.Hide(query);
         var hidesNullChecks = !ReferenceEquals(withoutNullChecks, query);
-        query = _leftJoinedRows.Resolve(
-            Expand(withoutNullChecks),
-            addMissingRows: QueryCompilationContext is MongoQueryCompilationContext { QueryProvider: not Infrastructure.MongoQueryProvider.DriverLinq });
+        query = _leftJoinedRows.Resolve(Expand(withoutNullChecks));
         // Again, for a member of a captured object that a Select put in the row: only now is it read from the object itself.
         query = ParameterExpressionEvaluatingVisitor.Evaluate(
             query, QueryCompilationContext, Dependencies.EvaluatableExpressionFilter, onlyMembersOfValues: true);
@@ -133,9 +124,7 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
 #if EF8 || EF9
         query = new ComplexMemberIncludeRemover().Visit(query);
 #endif
-        // The driver has no DistinctBy.
-        if (QueryCompilationContext is MongoQueryCompilationContext { QueryProvider: not Infrastructure.MongoQueryProvider.DriverLinq } context)
-            query = new OwnedDistinctRewriter(context).Visit(query);
+        query = new OwnedDistinctRewriter(mongoContext).Visit(query);
         query = OwnedKeyRewritingVisitor.Rewrite(query, QueryCompilationContext);
         query = VectorSearchReplacer.ReplaceVectorSearchCalls(query, removed);
 

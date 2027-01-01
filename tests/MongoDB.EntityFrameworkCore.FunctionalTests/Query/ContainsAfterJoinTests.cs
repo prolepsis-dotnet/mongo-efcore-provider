@@ -349,12 +349,9 @@ public class ContainsAfterJoinTests(ContainsAfterJoinTests.Fixture fixture) : IC
 
     // Ahead of the filter by the reference, the server would divide by the rank of a customer that the filter leaves out.
     [Fact]
-    public void Finds_a_value_behind_a_filter_that_can_fail_before_the_one_by_a_reference()
-        => Check(
-        [
-            ("found", s => s.Customers.Where(c => c.Sponsor != null && c.Rank > 0).OfType<Boss>().Where(c => 6 / c.Rank > c.Orders.Count).Select(c => c.Orders.Count + 1).Contains(2), true),
-            ("not found", s => s.Customers.Where(c => c.Sponsor != null && c.Rank > 0).OfType<Boss>().Where(c => 6 / c.Rank > c.Orders.Count).Select(c => c.Orders.Count + 1).Contains(1), false)
-        ], MongoQueryProvider.Native);
+    public void Refuses_a_value_behind_a_filter_that_can_fail_before_the_one_by_a_reference()
+        => CheckRefused(
+            s => s.Customers.Where(c => c.Sponsor != null && c.Rank > 0).OfType<Boss>().Where(c => 6 / c.Rank > c.Orders.Count).Select(c => c.Orders.Count + 1).Contains(2));
 
     // A parameter that isn't the value of a member, or two that are for one: the constructor computes something else, or can.
     [Fact]
@@ -366,22 +363,15 @@ public class ContainsAfterJoinTests(ContainsAfterJoinTests.Fixture fixture) : IC
             s => s.Orders.Join(s.Customers, o => o.PayerId, c => c.Id, (o, c) => new Scaled(c.Rank, 10)).Select(r => r.Count).Contains(3),
             s => s.Customers.Select(c => new Twice(c.Rank, 10)).Select(r => r.Count).Contains(3));
 
-    // The driver translates all of the value, and the native translator only some of it.
     [Fact]
-    public void Leaves_a_value_that_is_not_translated_to_the_driver()
-        => Check(
-        [
-            ("text", s => s.Customers.Select(c => new Named(c.Name.ToUpper() + c.Orders.Count, 1)).Select(n => n.Name).Contains("ANN1"), true),
-            ("other text", s => s.Customers.Select(c => new Named(c.Name.ToUpper() + c.Orders.Count, 1)).Select(n => n.Name).Contains("ANN2"), false),
-            ("text and quotient", s => s.Customers.Select(c => c.Name.ToUpper() + 10 / (c.Orders.Count + 1)).Contains("ANN5"), true),
-            ("enum stored as text", s => s.Customers.Select(c => 10 / (c.Orders.Count + 1) > 4 ? c.Level : Level.Low).Contains(Level.High), true),
-#if !EF11
-            ("enum in a tuple", s => s.Customers.Select(c => new Tuple<string, Level>(c.Name, c.Orders.Any() ? c.Level : Level.Low)).Select(t => t.Item2).Contains(Level.High), true),
-#endif
+    public void Refuses_a_value_that_is_only_translated_in_part()
+        => CheckRefused(
+            s => s.Customers.Select(c => new Named(c.Name.ToUpper() + c.Orders.Count, 1)).Select(n => n.Name).Contains("ANN1"),
+            s => s.Customers.Select(c => c.Name.ToUpper() + 10 / (c.Orders.Count + 1)).Contains("ANN5"),
+            s => s.Customers.Select(c => 10 / (c.Orders.Count + 1) > 4 ? c.Level : Level.Low).Contains(Level.High),
+            s => s.Customers.Select(c => new Tuple<string, Level>(c.Name, c.Orders.Any() ? c.Level : Level.Low)).Select(t => t.Item2).Contains(Level.High),
             // The server would divide by the rank of an order that the filter leaves out.
-            ("quotient, sorted", s => PaidByAnn(s).OrderBy(q => q).Contains(1), true),
-            ("quotient, sorted, not found", s => PaidByAnn(s).OrderBy(q => q).Contains(9), false)
-        ], MongoQueryProvider.Native);
+            s => PaidByAnn(s).OrderBy(q => q).Contains(1));
 
     private static IQueryable<int> PaidByAnn(Source s)
         => s.Orders.GroupJoin(s.Customers, o => o.PayerId, c => c.Id, (o, cs) => new { o, cs })

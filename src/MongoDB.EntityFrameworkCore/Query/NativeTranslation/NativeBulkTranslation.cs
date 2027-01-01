@@ -64,15 +64,15 @@ internal sealed class NativeBulkTranslation
     /// Renders the bulk operation natively, or returns <see langword="null"/> and says why in <paramref name="declined"/>.
     /// </summary>
     internal static NativeBulkTranslation? TryCreate(
-        MongoNonQueryExpression nonQuery, MongoQueryProvider mode, out string? declined)
+        MongoNonQueryExpression nonQuery, out string? declined)
     {
         declined = null;
         var query = nonQuery.SourceQuery;
         var entityType = query.CollectionExpression.EntityType;
 
-        if (MongoShapedQueryCompilingExpressionVisitor.ClassifyNativeDisposition(query, mode) != NativeDisposition.Native)
+        if (MongoShapedQueryCompilingExpressionVisitor.ClassifyNativeDisposition(query) != NativeDisposition.Native)
         {
-            declined = "the source query is not natively representable: "
+            declined = "the source query can't be translated: "
                        + QueryLimitations.Explain(query, query.Select.DeclineReason ?? QueryRefusal.NoNativeTranslation);
             return null;
         }
@@ -133,7 +133,7 @@ internal sealed class NativeBulkTranslation
                     && !translator.TryTranslateClockOffset(body, out value)
                     && (!translator.TryTranslateValue(body, out value) || MongoExpressionTranslator.ComparesUnlikeClient(value)))
                 {
-                    declined = $"the value of the setter for '{setter.Property.Name}' ({ExpressionShapePrinter.Print(body)}) is not natively representable";
+                    declined = $"the value of the setter for '{setter.Property.Name}' ({ExpressionShapePrinter.Print(body)}) can't be translated";
                     if (BulkTextFormRefusal.Find([setter.ValueExpression], entityType.Model) is { } conversion)
                         declined += ". " + BulkTextFormRefusal.Message(conversion);
                     return null;

@@ -64,8 +64,7 @@ public class MongoBulkPlanBuilderTests
     }
 
     private static MongoBulkPlan Plan(
-        BulkDbContext db, bool update, MongoNonQueryExpression.BulkStrategy strategy,
-        MongoQueryProvider mode = MongoQueryProvider.NativeOnly)
+        BulkDbContext db, bool update, MongoNonQueryExpression.BulkStrategy strategy)
     {
         var entityType = db.Model.FindEntityType(typeof(Product))!;
         var source = new MongoQueryExpression(entityType);
@@ -77,32 +76,11 @@ public class MongoBulkPlanBuilderTests
                 strategy)
             : new MongoNonQueryExpression(source, strategy);
 
-        return MongoBulkPlanBuilder.Create(entityType, new BsonSerializerFactory(), nonQuery, mode);
-    }
-
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly, false, true, true)]
-    [InlineData(MongoQueryProvider.NativeOnly, false, false, true)]
-    [InlineData(MongoQueryProvider.NativeOnly, true, true, true)]
-    [InlineData(MongoQueryProvider.NativeOnly, true, false, true)]
-    [InlineData(MongoQueryProvider.DriverLinq, false, true, false)]
-    [InlineData(MongoQueryProvider.DriverLinq, false, false, false)]
-    [InlineData(MongoQueryProvider.DriverLinq, true, true, false)]
-    public void The_plan_is_rendered_natively_except_under_DriverLinq(
-        MongoQueryProvider mode, bool twoPhase, bool update, bool native)
-    {
-        using var db = new BulkDbContext();
-
-        var plan = Plan(
-            db, update,
-            twoPhase ? MongoNonQueryExpression.BulkStrategy.TwoPhase : MongoNonQueryExpression.BulkStrategy.SingleCommand,
-            mode);
-
-        Assert.Equal(native, plan.IsNative);
+        return MongoBulkPlanBuilder.Create(entityType, new BsonSerializerFactory(), nonQuery);
     }
 
     [Fact]
-    public void A_source_the_translator_declines_is_refused_rather_than_handed_to_the_driver()
+    public void A_source_the_translator_declines_is_refused()
     {
         using var db = new BulkDbContext();
         var entityType = db.Model.FindEntityType(typeof(Product))!;
@@ -114,16 +92,12 @@ public class MongoBulkPlanBuilderTests
             return new MongoNonQueryExpression(source, MongoNonQueryExpression.BulkStrategy.SingleCommand);
         }
 
-        var driver = MongoBulkPlanBuilder.Create(entityType, new BsonSerializerFactory(), Declined(), MongoQueryProvider.DriverLinq);
-        Assert.False(driver.IsNative);
-        Assert.NotNull(driver.BuildFilter);
-
         var refused = Assert.Throws<InvalidOperationException>(
-            () => MongoBulkPlanBuilder.Create(entityType, new BsonSerializerFactory(), Declined(), MongoQueryProvider.NativeOnly));
+            () => MongoBulkPlanBuilder.Create(entityType, new BsonSerializerFactory(), Declined()));
         // EF11 carries the details as the inner exception rather than in the message.
         var all = refused.Message + " " + refused.InnerException?.Message;
         Assert.Contains("could not be translated", all);
-        Assert.Contains("don't fall back to the driver's LINQ provider", all);
+        Assert.Contains("load the entities and use SaveChanges instead", all);
     }
 
     [Fact]

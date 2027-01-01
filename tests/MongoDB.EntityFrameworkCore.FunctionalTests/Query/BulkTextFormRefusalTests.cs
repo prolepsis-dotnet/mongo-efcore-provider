@@ -212,10 +212,10 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         var exception = Assert.ThrowsAny<InvalidOperationException>(
             () => SetOut(db.Entities, ValueFor(name)));
 
-        // A refusal, not a driver failure. NativeOnly may refuse first, for having no native translation. EF11 puts the reason in the
+        // A refusal, not a driver failure. EF11 puts the reason in the
         // inner exception.
         Assert.True(
-            exception.ToString().Contains("different text") || exception.ToString().Contains("only ASCII") || exception.ToString().Contains("don't fall back"), exception.ToString());
+            exception.ToString().Contains("different text") || exception.ToString().Contains("only ASCII") || exception.ToString().Contains("use SaveChanges instead"), exception.ToString());
         Assert.Equal("", raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Out"].AsString);
     }
 
@@ -334,9 +334,9 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
     }
 
     [Fact]
-    public void An_interface_in_a_choice_is_still_computed_with_driver_LINQ()
+    public void An_interface_in_a_choice_is_computed()
     {
-        using var db = Seed(MongoQueryProvider.DriverLinq, out _);
+        using var db = Seed(MongoQueryProvider.NativeOnly, out _);
 
         Assert.Equal("n1", db.Entities.AsNoTracking().Select(i => new { i.Number, Text = i.Name + ((IComparable?)i.Parts.Count ?? i.Name) }).Single().Text);
     }

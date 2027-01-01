@@ -222,10 +222,7 @@ public static class MongoQueryableExtensions
     }
 
     /// <summary>
-    /// Sets the <see cref="MongoQueryProvider"/> used to translate this query, overriding the mode configured for the context
-    /// with <see cref="MongoDbContextOptionsBuilder.UseQueryProvider"/>, in either direction. For example, a query can run through
-    /// the driver's LINQ provider while the rest of the context uses native translation, or can require native translation
-    /// with <see cref="MongoQueryProvider.NativeOnly"/> while the rest of the context allows fallback.
+    /// Sets the <see cref="MongoQueryProvider"/> for this query. It has no effect, because the driver's LINQ provider is no longer used.
     /// </summary>
     /// <remarks>
     /// This method is only available on a <see cref="DbSet{TEntity}"/> or <see cref="IRootQueryable{TEntity}"/>, so it is applied

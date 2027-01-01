@@ -316,7 +316,7 @@ internal sealed partial class MongoQueryExpression
     /// from the emission decision rather than tracked as mutable state: the driver's native LeftJoin
     /// is only used when there is at least one inner collection AND no <c>$lookup</c>+<c>$unwind</c>
     /// stage was registered (any forced-unwind lookup flattens the document to root-level
-    /// <c>_lookup_*</c> fields instead — see <see cref="Visitors.MongoEFToLinqTranslatingExpressionVisitor"/>'s
+    /// <c>_lookup_*</c> fields instead — see <c>Visitors.MongoEFToLinqTranslatingExpressionVisitor</c>'s
     /// <c>StripJoinForLookup</c> path). When this is <see langword="false"/>, every cross-collection
     /// projection reads its own root-level <c>_lookup_&lt;NavigationName&gt;</c> field.
     /// </para>
