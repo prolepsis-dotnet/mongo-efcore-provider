@@ -17,6 +17,7 @@ using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Collections.ObjectModel;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -162,6 +163,14 @@ internal sealed class ClientEntityComparer
         var map = type.GetInterfaceMap(collection);
         var method = map.TargetMethods[Array.FindIndex(map.InterfaceMethods, m => m.Name == nameof(ICollection<object>.Contains))];
         var declaring = method.DeclaringType!;
+        // These ask the list that they wrap.
+        if (declaring.IsGenericType && declaring.GetGenericTypeDefinition() is var wrapper
+            && (wrapper == typeof(Collection<>) || wrapper == typeof(ReadOnlyCollection<>))
+            && declaring.GetProperty("Items", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(list) is { } wrapped)
+        {
+            return RuleOf(wrapped);
+        }
+
         return !IsOfFramework(declaring) ? ListRule.Own
             : declaring.IsGenericType && PlainLists.Contains(declaring.GetGenericTypeDefinition()) ? ListRule.Default
             : ListRule.Unknown;

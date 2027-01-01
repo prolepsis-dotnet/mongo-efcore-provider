@@ -529,6 +529,8 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
         var rex = NewRex();
         HashSet<Pet?> set = [rex], references = new([rex], ReferenceEqualityComparer.Instance);
         LinkedList<Pet?> linked = new([rex]);
+        System.Collections.ObjectModel.ObservableCollection<Pet?> observable = [rex];
+        var readOnly = new List<Pet?> { rex }.AsReadOnly();
         Queue<Pet?> queue = new([rex]);
         IEnumerable<Pet?> sequence = new Pet?[] { rex }.Where(p => p != null);
 
@@ -536,6 +538,8 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
         // As EF Core makes them for the collection navigations of an entity.
         CheckOnClient([1], v => references.Contains(v.Pet));
         CheckOnClient([1], v => linked.Contains(v.Pet));
+        CheckOnClient([1], v => observable.Contains(v.Pet));
+        CheckOnClient([1], v => readOnly.Contains(v.Pet));
         CheckOnClient([1], v => queue.Contains(v.Pet));
         CheckOnClient([1], v => sequence.Contains(v.Pet));
     }
