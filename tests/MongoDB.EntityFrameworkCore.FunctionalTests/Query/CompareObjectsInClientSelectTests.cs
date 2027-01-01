@@ -35,7 +35,9 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// </summary>
 public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests.Fixture fixture) : IClassFixture<CompareObjectsInClientSelectTests.Fixture>
 {
-    public class Pet
+    public interface IAnimal;
+
+    public class Pet : IAnimal
     {
         public int Id { get; set; }
         public string? Name { get; set; }
@@ -48,6 +50,35 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
         public bool Equals(Pet? pet) => pet?.Name == name;
         public override bool Equals(object? other) => other is Pet pet && Equals(pet);
         public override int GetHashCode() => 0;
+    }
+
+    private class ByRank : IEqualityComparer<Mark?>
+    {
+        public bool Equals(Mark? x, Mark? y) => x?.Rank == y?.Rank;
+        public int GetHashCode(Mark? mark) => 0;
+    }
+
+    private class PetSet() : HashSet<Pet?>(new ByType());
+
+    private class Everyone : List<Pet?>, ICollection<Pet?>
+    {
+        bool ICollection<Pet?>.Contains(Pet? pet) => true;
+    }
+
+    private class InEquals
+    {
+        public bool Equals(in int other) => other == 1;
+    }
+
+    public class Item
+    {
+        public int Id { get; set; }
+    }
+
+    public class Code : IEquatable<Code>
+    {
+        public string? Value { get; set; }
+        public bool Equals(Code? other) => other?.Value == Value;
     }
 
     private class ByType : IEqualityComparer<Pet?>
@@ -159,6 +190,13 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
         public Spot At { get; set; } = null!;
         public Note? Note { get; set; }
         public Mark? Mark { get; set; }
+        public Code? Code { get; set; }
+        public int? SpotRefId { get; set; }
+        public Spot? SpotRef { get; set; }
+        public int? ItemAId { get; set; }
+        public Item? ItemA { get; set; }
+        public int? ItemBId { get; set; }
+        public Item? ItemB { get; set; }
     }
 
     public class Hidden
@@ -284,7 +322,7 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
     {
         var same = Home("A", 1, 2);
         Place place = new() { City = "A" };
-        List<Address?> homes = [same], withNull = [null];
+        List<Address?> homes = [same];
         Mark mark = new() { Text = "a", Rank = 1 };
         List<Mark?> marks = [mark];
 
@@ -298,7 +336,6 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
         Refused(v => v.Place == place);
         Refused(v => v.Mark == mark);
         Refused(v => homes.Contains(v.Home));
-        Refused(v => withNull.Contains(v.Home));
         Refused(v => marks.Contains(v.Mark));
         Refused(v => homes.Any(h => h == v.Home));
 
@@ -449,14 +486,122 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
         Check([1], v => v.Id == 1 && Keep(dictionary) == same);
     }
 
+    // Only when the query runs is it known that the object is no entity.
     [Fact]
-    public void A_set_with_its_own_comparer_keeps_it()
+    public void An_object_of_another_class_keeps_its_Equals()
     {
-        HashSet<Pet?> byType = new([new Dog { Id = 99 }], new ByType());
-        HashSet<Pet?> plain = [new Dog { Id = 1 }];
+        object spec = new NameOf("Rex"), rex = NewRex();
+        List<object?> specs = [spec], rexes = ["Rex", 1, rex];
 
-        Check([1], v => byType.Contains(v.Pet));
-        Check([1], v => plain.Contains(v.Pet));
+        Check([1], v => Equals(spec, v.Pet));
+        Check([1], v => spec.Equals(v.Pet));
+        Check([1], v => Equals(rex, v.Pet));
+        Check([1], v => rex == v.Pet);
+        Refused(v => v.Home == spec);
+        CheckOnClient([1], v => specs.Contains(v.Pet));
+        CheckOnClient([1], v => rexes.Contains(v.Pet));
+    }
+
+    [Fact]
+    public void A_collection_with_its_own_rule_keeps_it()
+    {
+        Dog other = new() { Id = 99 };
+        HashSet<Pet?> byType = new([other], new ByType());
+        IReadOnlyCollection<Pet?> readOnly = byType;
+        ICollection<Pet?> derived = new PetSet { other }, users = new Everyone();
+        Dictionary<Pet, int> dictionary = new(new ByType()!) { [other] = 1 };
+        var keys = dictionary.Keys;
+
+        CheckOnClient([1], v => byType.Contains(v.Pet));
+        CheckOnClient([1], v => readOnly.Contains(v.Pet));
+        CheckOnClient([1], v => derived.Contains(v.Pet));
+        CheckOnClient([1, 2, 3, 4], v => users.Contains(v.Pet));
+        CheckOnClient([1], v => v.Pet != null && keys.Contains(v.Pet));
+
+        // This one can't be asked for its comparer, and doesn't find the dog with the same key.
+        var plainKeys = new Dictionary<Pet, int> { [NewRex()] = 1 }.Keys;
+        Refused(v => v.Pet != null && plainKeys.Contains(v.Pet));
+    }
+
+    [Fact]
+    public void A_collection_without_a_rule_of_its_own()
+    {
+        var rex = NewRex();
+        HashSet<Pet?> set = [rex], references = new([rex], ReferenceEqualityComparer.Instance);
+        LinkedList<Pet?> linked = new([rex]);
+        Queue<Pet?> queue = new([rex]);
+        IEnumerable<Pet?> sequence = new Pet?[] { rex }.Where(p => p != null);
+
+        CheckOnClient([1], v => set.Contains(v.Pet));
+        // As EF Core makes them for the collection navigations of an entity.
+        CheckOnClient([1], v => references.Contains(v.Pet));
+        CheckOnClient([1], v => linked.Contains(v.Pet));
+        CheckOnClient([1], v => queue.Contains(v.Pet));
+        CheckOnClient([1], v => sequence.Contains(v.Pet));
+    }
+
+    [Fact]
+    public void A_list_is_evaluated_once_for_each_row()
+    {
+        using var db = fixture.CreateContext();
+        s_calls = 0;
+        var rows = db.Visits.AsNoTracking().OrderBy(v => v.Id).Select(v => new Row(v.Id, MakeList(v.Id).Contains(v.Pet))).ToList();
+
+        Assert.Equal([true, true, false, false], rows.Select(r => r.Value));
+        Assert.Equal(4, s_calls);
+    }
+
+    private static int s_calls;
+
+    private static List<Pet?> MakeList(int id)
+    {
+        s_calls++;
+        return [new Pet { Id = id }];
+    }
+
+    [Fact]
+    public void An_owned_object_in_a_collection_with_its_own_rule()
+    {
+        HashSet<Mark?> byRank = new([new Mark { Text = "other", Rank = 1 }], new ByRank());
+        List<Mark?> empty = [], withNull = [null], marks = [new Mark { Text = "a", Rank = 1 }];
+        List<Code?> codes = [new Code { Value = "c1" }];
+        Code code = new() { Value = "c1" };
+
+        CheckOnClient([1], v => byRank.Contains(v.Mark), owned: true);
+        CheckOnClient([], v => empty.Contains(v.Mark), owned: true);
+        CheckOnClient([2, 3, 4], v => withNull.Contains(v.Mark), owned: true);
+        Refused(v => marks.Contains(v.Mark));
+        // IEquatable<T> alone is a rule too.
+        CheckOnClient([1], v => codes.Contains(v.Code), owned: true);
+        CheckOnClient([1], v => v.Code != null && v.Code.Equals(code), owned: true);
+    }
+
+    // The same class, and the same key, but not the same kind of object.
+    [Fact]
+    public void Objects_of_different_types_are_refused()
+    {
+        Refused(v => v.ItemA == v.ItemB);
+        Refused(v => Equals(v.ItemA, v.ItemB));
+        Refused(v => new[] { v.ItemA }.Contains(v.ItemB));
+        Refused(v => v.SpotRef == v.At);
+        Refused(v => v.At == v.SpotRef);
+        CheckOnClient([1, 2, 3, 4], v => v.ItemA == v.ItemA);
+    }
+
+    [Fact]
+    public void A_choice_that_is_typed_as_an_interface()
+    {
+        IAnimal rex = NewRex();
+
+        CheckOnClient([1], v => (v.Pet != null ? (IAnimal)v.Pet : v.Other) == rex);
+        CheckOnClient([1], v => (IAnimal?)v.Pet == rex);
+    }
+
+    [Fact]
+    public void An_Equals_with_a_parameter_by_reference_is_left_alone()
+    {
+        InEquals one = new();
+        CheckOnClient([1], v => one.Equals(v.Id));
     }
 
     [Fact]
@@ -539,6 +684,16 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
         }
     }
 
+    // Where the server has a rule of its own for the same form, or none.
+    private void CheckOnClient(int[] expected, Expression<Func<Visit, bool>> comparison, bool owned = false)
+    {
+        foreach (var tracking in (QueryTrackingBehavior[])(owned ? [QueryTrackingBehavior.NoTracking] : [QueryTrackingBehavior.TrackAll, QueryTrackingBehavior.NoTracking]))
+        {
+            using var db = fixture.CreateContext();
+            Assert.Equal(expected, Ids(db.Visits.AsTracking(tracking).Select(With((id, value) => new Row(id, Keep(value)), comparison))));
+        }
+    }
+
     private void Refused(Expression<Func<Visit, bool>> comparison)
     {
         using var db = fixture.CreateContext();
@@ -577,6 +732,8 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
             modelBuilder.Entity<Cat>();
             modelBuilder.Entity<Owner>().ToCollection("owners").Property(o => o.Id).HasConversion(i => "o" + i, s => int.Parse(s.Substring(1)));
             modelBuilder.Entity<Spot>().ToCollection("spots");
+            modelBuilder.SharedTypeEntity<Item>("ItemA").ToCollection("itemsA");
+            modelBuilder.SharedTypeEntity<Item>("ItemB").ToCollection("itemsB");
             modelBuilder.Entity<Badge>().ToCollection("badges");
             modelBuilder.Entity<Seat>().ToCollection("seats").HasKey(s => new { s.Row, s.Number });
             modelBuilder.Entity<Room>().ToCollection("rooms");
@@ -604,6 +761,10 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
                 b.ComplexProperty(v => v.At);
                 b.OwnsOne(v => v.Note);
                 b.OwnsOne(v => v.Mark);
+                b.OwnsOne(v => v.Code);
+                b.HasOne(v => v.SpotRef).WithMany().HasForeignKey(v => v.SpotRefId);
+                b.HasOne("ItemA", nameof(Visit.ItemA)).WithMany().HasForeignKey(nameof(Visit.ItemAId));
+                b.HasOne("ItemB", nameof(Visit.ItemB)).WithMany().HasForeignKey(nameof(Visit.ItemBId));
             });
         }
     }
@@ -616,13 +777,16 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
 
             const string home = "{ City: 'A', Floors: [1, 2] }";
             Insert("pets", "{ _id: 1, _t: 'Dog', Name: 'Rex' }", "{ _id: 2, _t: 'Cat', Name: 'Tom' }");
+            Insert("spots", "{ _id: 1, City: 'A' }");
+            Insert("itemsA", "{ _id: 1 }");
+            Insert("itemsB", "{ _id: 1 }");
             Insert("owners", "{ _id: 'o1' }", "{ _id: 'o2' }");
             Insert("badges", "{ _id: 'b1' }", "{ _id: 'b2' }");
             Insert("seats", "{ _id: { Row: 1, Number: 2 } }", "{ _id: { Row: 2, Number: 2 } }");
             Insert("rooms", "{ _id: 1, Name: 'one' }", "{ _id: 2, Name: 'two' }");
             Insert("hidden", "{ _id: 1, Name: 'a', NextKey: 2 }", "{ _id: 2, Name: 'b', NextKey: null }");
             Insert("visits",
-                $"{{ _id: 1, PetId: 1, OtherId: 1, OwnerId: 'o1', BadgeId: 'b1', RoomId: 1, Place: {{ City: 'A', Point: {{ X: 1 }}, Tags: [{{ Text: 'x' }}, {{ Text: 'y' }}] }}, Home: {home}, Work: {home}, Label: {{ Name: 'one' }}, Size: {{ Width: 1 }}, Limit: {{ Width: 1 }}, At: {{ Id: 0, City: 'A' }}, Note: {{ Text: 'a' }}, Mark: {{ Text: 'a', Rank: 1 }} }}",
+                $"{{ _id: 1, PetId: 1, OtherId: 1, OwnerId: 'o1', BadgeId: 'b1', RoomId: 1, Place: {{ City: 'A', Point: {{ X: 1 }}, Tags: [{{ Text: 'x' }}, {{ Text: 'y' }}] }}, Home: {home}, Work: {home}, Label: {{ Name: 'one' }}, Size: {{ Width: 1 }}, Limit: {{ Width: 1 }}, At: {{ Id: 0, City: 'A' }}, Note: {{ Text: 'a' }}, Mark: {{ Text: 'a', Rank: 1 }}, Code: {{ Value: 'c1' }}, SpotRefId: 1, ItemAId: 1, ItemBId: 1 }}",
                 $"{{ _id: 2, PetId: 2, OtherId: 1, OwnerId: 'o2', BadgeId: 'b2', RoomId: 2, Home: {{ City: 'B', Floors: [] }}, Work: {home}, Label: {{ Name: 'two' }}, Size: {{ Width: 1 }}, Limit: {{ Width: 2 }}, At: {{ Id: 1, City: 'A' }} }}",
                 $"{{ _id: 3, PetId: 9, OtherId: 8, Home: {{ City: null, Floors: [] }}, Label: {{ Name: 'three' }}, Size: {{ Width: 2 }}, Limit: {{ Width: 2 }}, At: {{ Id: 1, City: 'A' }} }}",
                 "{ _id: 4, PetId: null, Label: { Name: 'four' }, Size: { Width: 3 }, Limit: { Width: 2 }, At: { Id: 2, City: 'A' } }");
