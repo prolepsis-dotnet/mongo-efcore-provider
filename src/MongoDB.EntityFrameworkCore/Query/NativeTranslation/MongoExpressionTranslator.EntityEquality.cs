@@ -287,6 +287,9 @@ internal sealed partial class MongoExpressionTranslator
             var keys = new List<object?>();
             foreach (var item in items)
             {
+                if (item is not null && !keyProperty.DeclaringType.ClrType.IsInstanceOfType(item))
+                    continue; // another object in a list of object or of an interface
+
                 // An entity without a key is equal to no document, also to none at all, which a null item is.
                 var key = item is null ? null : getter.GetClrValue(item);
                 if (item is null || key is not null)
