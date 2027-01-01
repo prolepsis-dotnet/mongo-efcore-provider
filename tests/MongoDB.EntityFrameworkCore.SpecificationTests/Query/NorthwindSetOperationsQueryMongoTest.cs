@@ -43,19 +43,16 @@ public class NorthwindSetOperationsQueryMongoTest : NorthwindSetOperationsQueryT
 
     public override async Task Union_Intersect(bool async)
     {
-        // Fails: Subquery selection EF-X001
-        await AssertTranslationFailed(() => base.Union_Intersect(async));
+        await base.Union_Intersect(async);
+
+        AssertMql(
+            """
+Customers.{ "$match" : { "City" : { "$eq" : "Berlin" } } }, { "$unionWith" : { "coll" : "Customers", "pipeline" : [{ "$match" : { "City" : { "$eq" : "London" } } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }, { "$group" : { "_id" : "$$ROOT" } }, { "$project" : { "_id" : 0, "_doc" : "$_id", "_a" : { "$literal" : true }, "_b" : { "$literal" : false } } }, { "$unionWith" : { "coll" : "Customers", "pipeline" : [{ "$match" : { "ContactName" : { "$regularExpression" : { "pattern" : "Thomas", "options" : "s" } } } }, { "$group" : { "_id" : "$$ROOT" } }, { "$project" : { "_id" : 0, "_doc" : "$_id", "_a" : { "$literal" : false }, "_b" : { "$literal" : true } } }] } }, { "$group" : { "_id" : "$_doc", "_a" : { "$max" : "$_a" }, "_b" : { "$max" : "$_b" } } }, { "$match" : { "_a" : true, "_b" : true } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
+""");
     }
 
     public override async Task Intersect_non_entity(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Subquery selection EF-X001
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Intersect_non_entity(async));
-            return;
-        }
-
         await base.Intersect_non_entity(async);
 
         AssertMql(
@@ -66,19 +63,16 @@ public class NorthwindSetOperationsQueryMongoTest : NorthwindSetOperationsQueryT
 
     public override async Task Intersect_nested(bool async)
     {
-        // Fails: Subquery selection EF-X001
-        await AssertTranslationFailed(() => base.Intersect_nested(async));
+        await base.Intersect_nested(async);
+
+        AssertMql(
+            """
+Customers.{ "$match" : { "City" : { "$eq" : "México D.F." } } }, { "$group" : { "_id" : "$$ROOT" } }, { "$project" : { "_id" : 0, "_doc" : "$_id", "_a" : { "$literal" : true }, "_b" : { "$literal" : false } } }, { "$unionWith" : { "coll" : "Customers", "pipeline" : [{ "$match" : { "ContactTitle" : { "$eq" : "Owner" } } }, { "$group" : { "_id" : "$$ROOT" } }, { "$project" : { "_id" : 0, "_doc" : "$_id", "_a" : { "$literal" : false }, "_b" : { "$literal" : true } } }] } }, { "$group" : { "_id" : "$_doc", "_a" : { "$max" : "$_a" }, "_b" : { "$max" : "$_b" } } }, { "$match" : { "_a" : true, "_b" : true } }, { "$replaceRoot" : { "newRoot" : "$_id" } }, { "$group" : { "_id" : "$$ROOT" } }, { "$project" : { "_id" : 0, "_doc" : "$_id", "_a" : { "$literal" : true }, "_b" : { "$literal" : false } } }, { "$unionWith" : { "coll" : "Customers", "pipeline" : [{ "$match" : { "Fax" : { "$ne" : null } } }, { "$group" : { "_id" : "$$ROOT" } }, { "$project" : { "_id" : 0, "_doc" : "$_id", "_a" : { "$literal" : false }, "_b" : { "$literal" : true } } }] } }, { "$group" : { "_id" : "$_doc", "_a" : { "$max" : "$_a" }, "_b" : { "$max" : "$_b" } } }, { "$match" : { "_a" : true, "_b" : true } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
+""");
     }
 
     public override async Task Intersect(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Subquery selection EF-X001
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Intersect(async));
-            return;
-        }
-
         await base.Intersect(async);
 
         AssertMql(
@@ -109,13 +103,6 @@ Customers.{ "$match" : { "City" : { "$eq" : "Berlin" } } }, { "$unionWith" : { "
 
     public override async Task Except(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Cross-document navigation access issue EF-216
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Except(async));
-            return;
-        }
-
         await base.Except(async);
 
         AssertMql(
@@ -203,7 +190,7 @@ Customers.{ "$match" : { "City" : { "$eq" : "Berlin" } } }, { "$unionWith" : { "
 
         AssertMql(
             """
-Customers.{ "$match" : { "City" : { "$eq" : "Berlin" } } }, { "$project" : { "Address" : "$Address", "_id" : 0 } }, { "$unionWith" : { "coll" : "Customers", "pipeline" : [{ "$match" : { "City" : { "$eq" : "London" } } }, { "$project" : { "Address" : "$Address", "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
+Customers.{ "$match" : { "City" : { "$eq" : "Berlin" } } }, { "$project" : { "Address" : { "$ifNull" : ["$Address", null] }, "_id" : 0 } }, { "$unionWith" : { "coll" : "Customers", "pipeline" : [{ "$match" : { "City" : { "$eq" : "London" } } }, { "$project" : { "Address" : { "$ifNull" : ["$Address", null] }, "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
 """);
     }
 
@@ -239,7 +226,12 @@ Customers.{ "$match" : { "CompanyName" : { "$regularExpression" : { "pattern" : 
 
     public override async Task Select_Union_unrelated(bool async)
     {
-        await AssertNoMultiCollectionQuerySupport(() => base.Select_Union_unrelated(async));
+        await base.Select_Union_unrelated(async);
+
+        AssertMql(
+            """
+Customers.{ "$project" : { "CompanyName" : { "$ifNull" : ["$CompanyName", null] }, "_id" : 0 } }, { "$unionWith" : { "coll" : "Products", "pipeline" : [{ "$project" : { "CompanyName" : { "$ifNull" : ["$ProductName", null] }, "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }, { "$match" : { "CompanyName" : { "$regularExpression" : { "pattern" : "^C", "options" : "s" } } } }, { "$sort" : { "CompanyName" : 1 } }
+""");
     }
 
     public override async Task Select_Union_different_fields_in_anonymous_with_subquery(bool async)
@@ -290,7 +282,7 @@ Customers.{ "$match" : { "City" : { "$eq" : "Berlin" } } }, { "$unionWith" : { "
 
         AssertMql(
             """
-Customers.{ "$match" : { "City" : { "$eq" : "Berlin" } } }, { "$group" : { "_id" : "$_id", "Count" : { "$sum" : 1 } } }, { "$project" : { "CustomerID" : "$_id", "Count" : "$Count", "_id" : 0 } }, { "$unionWith" : { "coll" : "Customers", "pipeline" : [{ "$match" : { "City" : { "$eq" : "London" } } }, { "$group" : { "_id" : "$_id", "Count" : { "$sum" : 1 } } }, { "$project" : { "CustomerID" : "$_id", "Count" : "$Count", "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
+Customers.{ "$match" : { "City" : { "$eq" : "Berlin" } } }, { "$group" : { "_id" : "$_id", "Count" : { "$sum" : 1 } } }, { "$project" : { "CustomerID" : { "$ifNull" : ["$_id", null] }, "Count" : "$Count", "_id" : 0 } }, { "$unionWith" : { "coll" : "Customers", "pipeline" : [{ "$match" : { "City" : { "$eq" : "London" } } }, { "$group" : { "_id" : "$_id", "Count" : { "$sum" : 1 } } }, { "$project" : { "CustomerID" : { "$ifNull" : ["$_id", null] }, "Count" : "$Count", "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
 """);
     }
 
@@ -356,7 +348,12 @@ Orders.{ "$project" : { "_id" : "$_id" } }, { "$unionWith" : { "coll" : "Orders"
 
     public override async Task Union_over_column_scalarsubquery(bool async)
     {
-        await AssertNoMultiCollectionQuerySupport(() => base.Union_over_column_scalarsubquery(async));
+        await base.Union_over_column_scalarsubquery(async);
+
+        AssertMql(
+            """
+Orders.{ "$project" : { "_id" : "$_id" } }, { "$unionWith" : { "coll" : "Orders", "pipeline" : [{ "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "pipeline" : [{ "$count" : "n" }], "as" : "_lookup_OrderDetails" } }, { "$project" : { "_id" : { "$ifNull" : [{ "$arrayElemAt" : ["$_lookup_OrderDetails.n", 0] }, 0] } } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
+""");
     }
 
     public override async Task Union_over_function_column(bool async)
@@ -411,11 +408,12 @@ Orders.{ "$group" : { "_id" : "$_id", "_v" : { "$sum" : 1 } } }, { "$project" : 
 
     public override async Task Union_over_function_scalarsubquery(bool async)
     {
-        // Fails: Cross-document navigation access issue EF-216
-        await AssertTranslationFailed(() => base.Union_over_function_scalarsubquery(async));
+        await base.Union_over_function_scalarsubquery(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$group" : { "_id" : "$_id", "_v" : { "$sum" : 1 } } }, { "$project" : { "_v" : "$_v", "_id" : 0 } }, { "$unionWith" : { "coll" : "Orders", "pipeline" : [{ "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "pipeline" : [{ "$count" : "n" }], "as" : "_lookup_OrderDetails" } }, { "$project" : { "_v" : { "$ifNull" : [{ "$arrayElemAt" : ["$_lookup_OrderDetails.n", 0] }, 0] }, "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
+""");
     }
 
     public override async Task Union_over_constant_column(bool async)
@@ -469,7 +467,12 @@ Orders.{ "$project" : { "_v" : { "$literal" : 8 }, "_id" : 0 } }, { "$unionWith"
 
     public override async Task Union_over_constant_scalarsubquery(bool async)
     {
-        await AssertNoMultiCollectionQuerySupport(() => base.Union_over_constant_scalarsubquery(async));
+        await base.Union_over_constant_scalarsubquery(async);
+
+        AssertMql(
+            """
+Orders.{ "$project" : { "_v" : { "$literal" : 8 }, "_id" : 0 } }, { "$unionWith" : { "coll" : "Orders", "pipeline" : [{ "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "pipeline" : [{ "$count" : "n" }], "as" : "_lookup_OrderDetails" } }, { "$project" : { "_v" : { "$ifNull" : [{ "$arrayElemAt" : ["$_lookup_OrderDetails.n", 0] }, 0] }, "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
+""");
     }
 
     public override async Task Union_over_unary_column(bool async)
@@ -524,7 +527,12 @@ Orders.{ "$project" : { "_v" : { "$subtract" : [0, "$_id"] }, "_id" : 0 } }, { "
 
     public override async Task Union_over_unary_scalarsubquery(bool async)
     {
-        await AssertNoMultiCollectionQuerySupport(() => base.Union_over_unary_scalarsubquery(async));
+        await base.Union_over_unary_scalarsubquery(async);
+
+        AssertMql(
+            """
+Orders.{ "$project" : { "_v" : { "$subtract" : [0, "$_id"] }, "_id" : 0 } }, { "$unionWith" : { "coll" : "Orders", "pipeline" : [{ "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "pipeline" : [{ "$count" : "n" }], "as" : "_lookup_OrderDetails" } }, { "$project" : { "_v" : { "$ifNull" : [{ "$arrayElemAt" : ["$_lookup_OrderDetails.n", 0] }, 0] }, "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
+""");
     }
 
     public override async Task Union_over_binary_column(bool async)
@@ -579,7 +587,12 @@ Orders.{ "$project" : { "_v" : { "$add" : ["$_id", 1] }, "_id" : 0 } }, { "$unio
 
     public override async Task Union_over_binary_scalarsubquery(bool async)
     {
-        await AssertNoMultiCollectionQuerySupport(() => base.Union_over_binary_scalarsubquery(async));
+        await base.Union_over_binary_scalarsubquery(async);
+
+        AssertMql(
+            """
+Orders.{ "$project" : { "_v" : { "$add" : ["$_id", 1] }, "_id" : 0 } }, { "$unionWith" : { "coll" : "Orders", "pipeline" : [{ "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "pipeline" : [{ "$count" : "n" }], "as" : "_lookup_OrderDetails" } }, { "$project" : { "_v" : { "$ifNull" : [{ "$arrayElemAt" : ["$_lookup_OrderDetails.n", 0] }, 0] }, "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
+""");
     }
 
     public override async Task Union_over_scalarsubquery_column(bool async)
@@ -634,11 +647,12 @@ Orders.{ "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignFi
 
     public override async Task Union_over_scalarsubquery_scalarsubquery(bool async)
     {
-        // Fails: Cross-document navigation access issue EF-216
-        await AssertTranslationFailed(() => base.Union_over_scalarsubquery_scalarsubquery(async));
+        await base.Union_over_scalarsubquery_scalarsubquery(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "pipeline" : [{ "$count" : "n" }], "as" : "_lookup_OrderDetails" } }, { "$project" : { "_v" : { "$ifNull" : [{ "$arrayElemAt" : ["$_lookup_OrderDetails.n", 0] }, 0] }, "_id" : 0 } }, { "$unionWith" : { "coll" : "Orders", "pipeline" : [{ "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "pipeline" : [{ "$count" : "n" }], "as" : "_lookup_OrderDetails" } }, { "$project" : { "_v" : { "$ifNull" : [{ "$arrayElemAt" : ["$_lookup_OrderDetails.n", 0] }, 0] }, "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
+""");
     }
 
     public override async Task Union_over_OrderBy_Take1(bool async)
@@ -705,7 +719,7 @@ Orders.{ "$project" : { "_id" : "$_id" } }, { "$unionWith" : { "coll" : "Orders"
         await base.Concat_with_one_side_being_GroupBy_aggregate(async);
         AssertMql(
             """
-Orders.{ "$lookup" : { "from" : "Customers", "localField" : "CustomerID", "foreignField" : "_id", "as" : "_lookup_Customer" } }, { "$set" : { "_lookup_Customer" : { "$arrayElemAt" : ["$_lookup_Customer", 0] } } }, { "$match" : { "_lookup_Customer.City" : { "$eq" : "Seatte" } } }, { "$project" : { "OrderDate" : "$OrderDate", "_id" : 0 } }, { "$unionWith" : { "coll" : "Orders", "pipeline" : [{ "$group" : { "_id" : "$CustomerID", "OrderDate" : { "$max" : "$OrderDate" } } }, { "$project" : { "OrderDate" : "$OrderDate", "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
+Orders.{ "$lookup" : { "from" : "Customers", "localField" : "CustomerID", "foreignField" : "_id", "as" : "_lookup_Customer" } }, { "$set" : { "_lookup_Customer" : { "$arrayElemAt" : ["$_lookup_Customer", 0] } } }, { "$match" : { "_lookup_Customer.City" : { "$eq" : "Seatte" } } }, { "$project" : { "OrderDate" : { "$ifNull" : ["$OrderDate", null] }, "_id" : 0 } }, { "$unionWith" : { "coll" : "Orders", "pipeline" : [{ "$group" : { "_id" : "$CustomerID", "OrderDate" : { "$max" : "$OrderDate" } } }, { "$project" : { "OrderDate" : { "$ifNull" : ["$OrderDate", null] }, "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
 """);
     }
 
@@ -729,13 +743,6 @@ Orders.{ "$lookup" : { "from" : "Customers", "localField" : "CustomerID", "forei
 
     public override async Task Except_non_entity(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Cross-document navigation access issue EF-216
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Except_non_entity(async));
-            return;
-        }
-
         await base.Except_non_entity(async);
 
         AssertMql(
@@ -746,15 +753,8 @@ Orders.{ "$lookup" : { "from" : "Customers", "localField" : "CustomerID", "forei
 
     public override async Task Except_simple_followed_by_projecting_constant(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Cross-document navigation access issue EF-216
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Except_simple_followed_by_projecting_constant(async));
-            return;
-        }
-
         // A constant projected after the combine is safe (unlike a constant leaf in an operand, see
-        // HasShaperUnsafeConstantLeaf): it is the same for every row whichever operand contributed it.
+        // TryFindBakedInLeaves): it is the same for every row whichever operand contributed it.
         await base.Except_simple_followed_by_projecting_constant(async);
 
         AssertMql(
@@ -765,20 +765,22 @@ Orders.{ "$lookup" : { "from" : "Customers", "localField" : "CustomerID", "forei
 
     public override async Task Except_nested(bool async)
     {
-        // Fails: Cross-document navigation access issue EF-216
-        await AssertTranslationFailed(() => base.Except_nested(async));
+        await base.Except_nested(async);
 
         AssertMql(
-        );
+            """
+Customers.{ "$match" : { "ContactTitle" : { "$eq" : "Owner" } } }, { "$group" : { "_id" : "$$ROOT" } }, { "$project" : { "_id" : 0, "_doc" : "$_id", "_a" : { "$literal" : true }, "_b" : { "$literal" : false } } }, { "$unionWith" : { "coll" : "Customers", "pipeline" : [{ "$match" : { "City" : { "$eq" : "México D.F." } } }, { "$group" : { "_id" : "$$ROOT" } }, { "$project" : { "_id" : 0, "_doc" : "$_id", "_a" : { "$literal" : false }, "_b" : { "$literal" : true } } }] } }, { "$group" : { "_id" : "$_doc", "_a" : { "$max" : "$_a" }, "_b" : { "$max" : "$_b" } } }, { "$match" : { "_a" : true, "_b" : false } }, { "$replaceRoot" : { "newRoot" : "$_id" } }, { "$group" : { "_id" : "$$ROOT" } }, { "$project" : { "_id" : 0, "_doc" : "$_id", "_a" : { "$literal" : true }, "_b" : { "$literal" : false } } }, { "$unionWith" : { "coll" : "Customers", "pipeline" : [{ "$match" : { "City" : { "$eq" : "Seattle" } } }, { "$group" : { "_id" : "$$ROOT" } }, { "$project" : { "_id" : 0, "_doc" : "$_id", "_a" : { "$literal" : false }, "_b" : { "$literal" : true } } }] } }, { "$group" : { "_id" : "$_doc", "_a" : { "$max" : "$_a" }, "_b" : { "$max" : "$_b" } } }, { "$match" : { "_a" : true, "_b" : false } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
+""");
     }
 
     public override async Task Except_nested2(bool async)
     {
-        // Fails: Cross-document navigation access issue EF-216
-        await AssertTranslationFailed(() => base.Except_nested2(async));
+        await base.Except_nested2(async);
 
         AssertMql(
-        );
+            """
+Customers.{ "$group" : { "_id" : "$$ROOT" } }, { "$project" : { "_id" : 0, "_doc" : "$_id", "_a" : { "$literal" : true }, "_b" : { "$literal" : false } } }, { "$unionWith" : { "coll" : "Customers", "pipeline" : [{ "$match" : { "City" : { "$eq" : "Seattle" } } }, { "$group" : { "_id" : "$$ROOT" } }, { "$project" : { "_id" : 0, "_doc" : "$_id", "_a" : { "$literal" : true }, "_b" : { "$literal" : false } } }, { "$unionWith" : { "coll" : "Customers", "pipeline" : [{ "$match" : { "City" : { "$eq" : "Seattle" } } }, { "$group" : { "_id" : "$$ROOT" } }, { "$project" : { "_id" : 0, "_doc" : "$_id", "_a" : { "$literal" : false }, "_b" : { "$literal" : true } } }] } }, { "$group" : { "_id" : "$_doc", "_a" : { "$max" : "$_a" }, "_b" : { "$max" : "$_b" } } }, { "$match" : { "_a" : true, "_b" : false } }, { "$replaceRoot" : { "newRoot" : "$_id" } }, { "$group" : { "_id" : "$$ROOT" } }, { "$project" : { "_id" : 0, "_doc" : "$_id", "_a" : { "$literal" : false }, "_b" : { "$literal" : true } } }] } }, { "$group" : { "_id" : "$_doc", "_a" : { "$max" : "$_a" }, "_b" : { "$max" : "$_b" } } }, { "$match" : { "_a" : true, "_b" : false } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
+""");
     }
 
     public override async Task Concat_nested(bool async)
@@ -838,19 +840,12 @@ Customers.{ "$match" : { "City" : { "$eq" : "México D.F." } } }, { "$project" :
 
     public override async Task Intersect_on_distinct(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Subquery selection EF-X001
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Intersect_on_distinct(async));
-            return;
-        }
-
-        // Projected Distinct() operand (IsPlainDistinctSelect); Intersect/Except have no driver-LINQ fallback.
+        // Projected Distinct() operand (IsPlainDistinctSelect).
         await base.Intersect_on_distinct(async);
 
         AssertMql(
             """
-Customers.{ "$match" : { "City" : { "$eq" : "México D.F." } } }, { "$group" : { "_id" : { "CompanyName" : { "$ifNull" : ["$CompanyName", null] }, "CompanyName__isMissing" : { "$eq" : [{ "$type" : "$CompanyName" }, "missing"] } } } }, { "$project" : { "CompanyName" : { "$cond" : { "if" : "$_id.CompanyName__isMissing", "then" : "$$REMOVE", "else" : "$_id.CompanyName" } }, "_id" : 0 } }, { "$group" : { "_id" : "$$ROOT" } }, { "$project" : { "_id" : 0, "_doc" : "$_id", "_a" : { "$literal" : true }, "_b" : { "$literal" : false } } }, { "$unionWith" : { "coll" : "Customers", "pipeline" : [{ "$match" : { "ContactTitle" : { "$eq" : "Owner" } } }, { "$project" : { "CompanyName" : "$CompanyName", "_id" : 0 } }, { "$group" : { "_id" : "$$ROOT" } }, { "$project" : { "_id" : 0, "_doc" : "$_id", "_a" : { "$literal" : false }, "_b" : { "$literal" : true } } }] } }, { "$group" : { "_id" : "$_doc", "_a" : { "$max" : "$_a" }, "_b" : { "$max" : "$_b" } } }, { "$match" : { "_a" : true, "_b" : true } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
+Customers.{ "$match" : { "City" : { "$eq" : "México D.F." } } }, { "$group" : { "_id" : { "CompanyName" : { "$ifNull" : ["$CompanyName", null] }, "CompanyName__isMissing" : { "$eq" : [{ "$type" : "$CompanyName" }, "missing"] } } } }, { "$project" : { "CompanyName" : { "$cond" : { "if" : "$_id.CompanyName__isMissing", "then" : "$$REMOVE", "else" : "$_id.CompanyName" } }, "_id" : 0 } }, { "$group" : { "_id" : "$$ROOT" } }, { "$project" : { "_id" : 0, "_doc" : "$_id", "_a" : { "$literal" : true }, "_b" : { "$literal" : false } } }, { "$unionWith" : { "coll" : "Customers", "pipeline" : [{ "$match" : { "ContactTitle" : { "$eq" : "Owner" } } }, { "$project" : { "CompanyName" : { "$ifNull" : ["$CompanyName", null] }, "_id" : 0 } }, { "$group" : { "_id" : "$$ROOT" } }, { "$project" : { "_id" : 0, "_doc" : "$_id", "_a" : { "$literal" : false }, "_b" : { "$literal" : true } } }] } }, { "$group" : { "_id" : "$_doc", "_a" : { "$max" : "$_a" }, "_b" : { "$max" : "$_b" } } }, { "$match" : { "_a" : true, "_b" : true } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
 """);
     }
 
@@ -860,25 +855,18 @@ Customers.{ "$match" : { "City" : { "$eq" : "México D.F." } } }, { "$group" : {
 
         AssertMql(
             """
-Customers.{ "$match" : { "City" : { "$eq" : "México D.F." } } }, { "$group" : { "_id" : { "CompanyName" : { "$ifNull" : ["$CompanyName", null] }, "CompanyName__isMissing" : { "$eq" : [{ "$type" : "$CompanyName" }, "missing"] } } } }, { "$project" : { "CompanyName" : { "$cond" : { "if" : "$_id.CompanyName__isMissing", "then" : "$$REMOVE", "else" : "$_id.CompanyName" } }, "_id" : 0 } }, { "$unionWith" : { "coll" : "Customers", "pipeline" : [{ "$match" : { "ContactTitle" : { "$eq" : "Owner" } } }, { "$project" : { "CompanyName" : "$CompanyName", "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
+Customers.{ "$match" : { "City" : { "$eq" : "México D.F." } } }, { "$group" : { "_id" : { "CompanyName" : { "$ifNull" : ["$CompanyName", null] }, "CompanyName__isMissing" : { "$eq" : [{ "$type" : "$CompanyName" }, "missing"] } } } }, { "$project" : { "CompanyName" : { "$cond" : { "if" : "$_id.CompanyName__isMissing", "then" : "$$REMOVE", "else" : "$_id.CompanyName" } }, "_id" : 0 } }, { "$unionWith" : { "coll" : "Customers", "pipeline" : [{ "$match" : { "ContactTitle" : { "$eq" : "Owner" } } }, { "$project" : { "CompanyName" : { "$ifNull" : ["$CompanyName", null] }, "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
 """);
     }
 
     public override async Task Except_on_distinct(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Cross-document navigation access issue EF-216
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Except_on_distinct(async));
-            return;
-        }
-
         // Projected Distinct() operand (IsPlainDistinctSelect); see Intersect_on_distinct.
         await base.Except_on_distinct(async);
 
         AssertMql(
             """
-Customers.{ "$match" : { "City" : { "$eq" : "México D.F." } } }, { "$group" : { "_id" : { "CompanyName" : { "$ifNull" : ["$CompanyName", null] }, "CompanyName__isMissing" : { "$eq" : [{ "$type" : "$CompanyName" }, "missing"] } } } }, { "$project" : { "CompanyName" : { "$cond" : { "if" : "$_id.CompanyName__isMissing", "then" : "$$REMOVE", "else" : "$_id.CompanyName" } }, "_id" : 0 } }, { "$group" : { "_id" : "$$ROOT" } }, { "$project" : { "_id" : 0, "_doc" : "$_id", "_a" : { "$literal" : true }, "_b" : { "$literal" : false } } }, { "$unionWith" : { "coll" : "Customers", "pipeline" : [{ "$match" : { "ContactTitle" : { "$eq" : "Owner" } } }, { "$project" : { "CompanyName" : "$CompanyName", "_id" : 0 } }, { "$group" : { "_id" : "$$ROOT" } }, { "$project" : { "_id" : 0, "_doc" : "$_id", "_a" : { "$literal" : false }, "_b" : { "$literal" : true } } }] } }, { "$group" : { "_id" : "$_doc", "_a" : { "$max" : "$_a" }, "_b" : { "$max" : "$_b" } } }, { "$match" : { "_a" : true, "_b" : false } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
+Customers.{ "$match" : { "City" : { "$eq" : "México D.F." } } }, { "$group" : { "_id" : { "CompanyName" : { "$ifNull" : ["$CompanyName", null] }, "CompanyName__isMissing" : { "$eq" : [{ "$type" : "$CompanyName" }, "missing"] } } } }, { "$project" : { "CompanyName" : { "$cond" : { "if" : "$_id.CompanyName__isMissing", "then" : "$$REMOVE", "else" : "$_id.CompanyName" } }, "_id" : 0 } }, { "$group" : { "_id" : "$$ROOT" } }, { "$project" : { "_id" : 0, "_doc" : "$_id", "_a" : { "$literal" : true }, "_b" : { "$literal" : false } } }, { "$unionWith" : { "coll" : "Customers", "pipeline" : [{ "$match" : { "ContactTitle" : { "$eq" : "Owner" } } }, { "$project" : { "CompanyName" : { "$ifNull" : ["$CompanyName", null] }, "_id" : 0 } }, { "$group" : { "_id" : "$$ROOT" } }, { "$project" : { "_id" : 0, "_doc" : "$_id", "_a" : { "$literal" : false }, "_b" : { "$literal" : true } } }] } }, { "$group" : { "_id" : "$_doc", "_a" : { "$max" : "$_a" }, "_b" : { "$max" : "$_b" } } }, { "$match" : { "_a" : true, "_b" : false } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
 """);
     }
 
@@ -953,17 +941,7 @@ Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^A", "o
         await AssertTranslationFailed(() =>
             base.Client_eval_Union_FirstOrDefault(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Customers.
-            """);
-        }
+        AssertMql();
     }
 
     private void AssertMql(params string[] expected)
@@ -973,11 +951,7 @@ Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^A", "o
         => Fixture.TestMqlLoggerFactory.Clear();
 
     // Fails: Cross-document navigation access issue EF-216
-    private static Task AssertNoMultiCollectionQuerySupport(Func<Task> query)
-        => MongoSpecTestHelpers.AssertNoMultiCollectionQuerySupportAsync(query);
-
-    // Unsupported shapes must fail as a translation failure; the exception type depends on query provider and how
-    // far the driver-LINQ fallback gets. Data-assertion failures are not accepted, so wrong data stays red.
+    // An unsupported shape must fail as a translation failure. Data-assertion failures aren't accepted, so wrong data stays red.
     protected new static Task AssertTranslationFailed(Func<Task> query)
         => MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(query);
 }

@@ -1,4 +1,4 @@
-/* Copyright 2023-present MongoDB Inc.
+﻿/* Copyright 2023-present MongoDB Inc.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -25,16 +25,15 @@ using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 
 /// <summary>
-/// <c>hay.Contains(s.City)</c> with a captured STRING <c>hay</c> is a substring test, not membership in a list. The bulk
-/// allow-list took it for a "non-nullable list's Contains" (a <see cref="string"/> is an <c>IEnumerable&lt;char&gt;</c> of a
-/// value type), so a bulk update ran on the server as <c>$indexOfCP</c> over a null element's MISSING City, which errors
-/// mid-operation (documents before the failing one already written). It is now refused before any write, and the query
-/// net (the null-element refusal scanner) does not take it for a local-collection membership test either. Every row is hand-written.
+/// <c>hay.Contains(s.City)</c> with a captured STRING <c>hay</c> is a substring test, not membership in a list, although
+/// a <see cref="string"/> is an <c>IEnumerable&lt;char&gt;</c>. On the server <c>$indexOfCP</c> over a null element's MISSING City is
+/// an error, which in a bulk operation comes after the documents before it have been written, so it is refused before any write. The
+/// query is refused too.
 /// </summary>
 [XUnitCollection("UpdateTests")]
 public class ComplexCollectionStringContainsTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
-    private const string Refusal = "ExecuteUpdate and ExecuteDelete run their filter and SetProperty values on driver-LINQ";
+    private const string Refusal = "Inside a complex collection's element predicate a bulk operation supports";
 
     public class Stop
     {
@@ -73,21 +72,26 @@ public class ComplexCollectionStringContainsTests(TemporaryDatabaseFixture datab
     private static IMongoCollection<BsonDocument> Raw(TestCollection<Route> collection)
         => collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
 
-    private static SingleEntityDbContext<Route> Context(TestCollection<Route> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Route> Context(TestCollection<Route> collection)
         => SingleEntityDbContext.Create(collection, mb => mb.Entity<Route>().ComplexCollection(r => r.Stops), null, b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
         });
 
     private static void AssertUnchanged(TestCollection<Route> collection, BsonDocument[] seed)
         => Assert.Equal(seed.Select(d => d.ToJson()),
             Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList().OrderBy(d => d["_id"]).Select(d => d.ToJson()));
 
+    // Refused either when the query is compiled, for a shape with no native translation, or by the element check before any write.
     private static void AssertRefused(Func<int> operation)
     {
         var ex = Assert.Throws<InvalidOperationException>(() => operation());
-        var refusal = Assert.IsType<NativeTranslationNotSupportedException>(ex.InnerException);
+        if (ex.InnerException is not NativeTranslationNotSupportedException refusal)
+        {
+            Assert.Contains("load the entities and use SaveChanges", ex.Message + ex.InnerException?.Message);
+            return;
+        }
+
         Assert.Contains(Refusal, refusal.Message);
         Assert.Contains("the element predicate", refusal.Message);
         Assert.Contains("No document was modified", refusal.Message);
@@ -98,10 +102,8 @@ public class ComplexCollectionStringContainsTests(TemporaryDatabaseFixture datab
     {
         var hay = "Oslo-Bergen";
         var (collection, seed) = Seed(nameof(Bulk_operations_with_a_string_Contains_of_an_element_member_are_refused_before_any_write));
-        using (var db = Context(collection, MongoQueryProvider.Native))
+        using (var db = Context(collection))
         {
-            // RED (5547cfa2): MongoWriteException "$indexOfCP requires a string as the second argument, found: missing" on
-            // r-null, after r-full had been updated (a partial write).
             AssertRefused(() => db.Entities.Where(r => r.Stops.Any(s => hay.Contains(s.City))).ExecuteUpdate(s => s.SetProperty(r => r.Rank, -1)));
             AssertRefused(() => db.Entities.Where(r => r.Stops.Any(s => hay.Contains(s.City))).ExecuteDelete());
             AssertRefused(() => db.Entities.Where(r => r.Stops.Any(s => !hay.Contains(s.City))).ExecuteDelete());
@@ -118,7 +120,7 @@ public class ComplexCollectionStringContainsTests(TemporaryDatabaseFixture datab
         // Control: a real non-nullable list (no null item) keeps the allow-listed atom. r-full and r-two hold Oslo.
         var cities = new List<string> { "Oslo" };
         var (collection, _) = Seed(nameof(Bulk_operations_with_a_list_Contains_of_an_element_member_are_still_admitted));
-        using (var db = Context(collection, MongoQueryProvider.Native))
+        using (var db = Context(collection))
         {
             Assert.Equal(2, db.Entities.Where(r => r.Stops.Any(s => cities.Contains(s.City))).ExecuteUpdate(s => s.SetProperty(r => r.Rank, -1)));
         }
@@ -130,19 +132,16 @@ public class ComplexCollectionStringContainsTests(TemporaryDatabaseFixture datab
     [Fact]
     public void Query_with_a_string_Contains_of_an_element_member()
     {
-        // C#: r-full's Oslo and r-two's Bergen/Oslo are substrings of "Oslo-Bergen"; r-null's null element reads City null.
-        // Native declines the shape; the driver's $indexOfCP over the null element's MISSING City is a server error (loud,
-        // never wrong rows), in Native (fallback) and DriverLinq. RED (5547cfa2): Native refused it as "a membership test of
-        // a member value in a local collection" (the same string-is-a-list misclassification as the bulk allow-list).
+        // r-full's Oslo and r-two's Bergen/Oslo are substrings of "Oslo-Bergen"; r-null's null element reads City null, and
+        // doesn't match.
         var hay = "Oslo-Bergen";
         var (collection, _) = Seed(nameof(Query_with_a_string_Contains_of_an_element_member));
-        List<string> Run(MongoQueryProvider mode)
+        List<string> Run()
         {
-            using var db = Context(collection, mode);
+            using var db = Context(collection);
             return [.. db.Entities.Where(r => r.Stops.Any(s => hay.Contains(s.City))).Select(r => r.Name).ToList().Order(StringComparer.Ordinal)];
         }
 
-        CompositionAssert.PerMode(Run, [], CompositionAssert.NotNative, CompositionAssert.Throws<MongoDB.Driver.MongoCommandException>("$indexOfCP requires a string as the second argument"),
-            CompositionAssert.Throws<MongoDB.Driver.MongoCommandException>("$indexOfCP requires a string as the second argument"));
+        CompositionAssert.Native(Run, "r-full", "r-two");
     }
 }

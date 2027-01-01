@@ -76,9 +76,8 @@ public class MusicStoreMongoTest(MusicStoreMongoTest.MusicStoreMongoFixture fixt
     public override Task Index_GetsSixTopAlbums()
         => base.Index_GetsSixTopAlbums();
 
-    // Fails: InvalidOperationException from query execution or materialization EF-X604
     public override Task Music_store_project_to_mapped_entity()
-        => SpecFails.ThrowsAsync<global::System.InvalidOperationException>(() => base.Music_store_project_to_mapped_entity());
+        => base.Music_store_project_to_mapped_entity();
 
     public override Task RemoveFromCart_removes_items_from_cart()
         => base.RemoveFromCart_removes_items_from_cart();
@@ -95,7 +94,7 @@ public class MusicStoreMongoTest(MusicStoreMongoTest.MusicStoreMongoFixture fixt
         public override async LifetimeTask InitializeAsync()
         {
             TestServer = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(TestServer, pinDefaultQueryProvider: true);
+            _testStoreFactory = new MongoTestStoreFactory(TestServer);
 
             await base.InitializeAsync();
         }

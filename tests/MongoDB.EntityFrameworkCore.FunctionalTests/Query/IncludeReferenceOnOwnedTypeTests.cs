@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -68,9 +67,9 @@ public class IncludeReferenceOnOwnedTypeTests(TemporaryDatabaseFixture database)
         public string Name { get; set; } = "";
     }
 
-    private class OwnerContext(TemporaryDatabaseFixture database, string suffix, MongoQueryProvider mode)
+    private class OwnerContext(TemporaryDatabaseFixture database, string suffix)
         : DbContext(new DbContextOptionsBuilder<OwnerContext>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, b => b.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options)
@@ -97,7 +96,7 @@ public class IncludeReferenceOnOwnedTypeTests(TemporaryDatabaseFixture database)
     private string Seed()
     {
         var suffix = "_" + Guid.NewGuid().ToString("N")[..12];
-        using var db = new OwnerContext(database, suffix, MongoQueryProvider.Native);
+        using var db = new OwnerContext(database, suffix);
         db.AddRange(
             new Region { Id = 1, Name = "north" },
             new Region { Id = 2, Name = "south" },
@@ -127,82 +126,70 @@ public class IncludeReferenceOnOwnedTypeTests(TemporaryDatabaseFixture database)
     private static readonly string[] AllWithRegion =
         ["ann|Oslo:north|b1:-|mon:-,tue:-", "bob|Rome:-|-|", "cat|-|-|", "dan|Bern:-|-|"];
 
-    // Every mode in `mustLoad` returns `expected`; any other mode does too, or refuses the query.
-    private void AssertLoadedOrRefused(
-        string[] expected, Func<OwnerContext, IQueryable<Owner>> query, MongoQueryProvider[] mustLoad)
+    private void AssertLoaded(string[] expected, Func<OwnerContext, IQueryable<Owner>> query)
     {
         var suffix = Seed();
-        foreach (var mode in new[] { MongoQueryProvider.DriverLinq, MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
+        foreach (var tracking in new[] { QueryTrackingBehavior.TrackAll, QueryTrackingBehavior.NoTracking })
         {
-            foreach (var tracking in new[] { QueryTrackingBehavior.TrackAll, QueryTrackingBehavior.NoTracking })
-            {
-                using var db = new OwnerContext(database, suffix, mode);
-                string[]? rows = null;
-                var failure = Record.Exception(() => rows = query(db).AsTracking(tracking).ToList().Select(Describe).ToArray());
-                if (failure is null)
-                {
-                    Assert.True(expected.SequenceEqual(rows!), $"{mode}, {tracking}:\n{string.Join("\n", rows!)}");
-                }
-                else
-                {
-                    Assert.True(
-                        !mustLoad.Contains(mode) && failure is NativeTranslationNotSupportedException or InvalidOperationException,
-                        $"{mode}, {tracking}: {failure}");
-                }
-            }
+            using var db = new OwnerContext(database, suffix);
+            var rows = query(db).AsTracking(tracking).ToList().Select(Describe).ToArray();
+            Assert.True(expected.SequenceEqual(rows), $"{tracking}:\n{string.Join("\n", rows)}");
         }
     }
 
-    private static readonly MongoQueryProvider[] FallbackModes = [MongoQueryProvider.DriverLinq, MongoQueryProvider.Native];
-
     [Fact]
     public void Include_through_the_owned_reference()
-        => AssertLoadedOrRefused(AllWithRegion, db => db.Owners.Include(o => o.Address!.Region).OrderBy(o => o.Id), FallbackModes);
+        => AssertLoaded(AllWithRegion, db => db.Owners.Include(o => o.Address!.Region).OrderBy(o => o.Id));
 
     [Fact]
     public void ThenInclude_from_the_owned_reference()
-        => AssertLoadedOrRefused(
-            AllWithRegion, db => db.Owners.Include(o => o.Address).ThenInclude(a => a!.Region).OrderBy(o => o.Id), FallbackModes);
+        => AssertLoaded(
+            AllWithRegion, db => db.Owners.Include(o => o.Address).ThenInclude(a => a!.Region).OrderBy(o => o.Id));
 
     [Fact]
     public void With_a_filter_a_sort_and_paging()
-        => AssertLoadedOrRefused(
+        => AssertLoaded(
             [AllWithRegion[3], AllWithRegion[1]],
-            db => db.Owners.Include(o => o.Address!.Region).Where(o => o.Id != 3).OrderByDescending(o => o.Id).Take(2), FallbackModes);
+            db => db.Owners.Include(o => o.Address!.Region).Where(o => o.Id != 3).OrderByDescending(o => o.Id).Take(2));
 
     [Fact]
     public void With_a_filter_on_the_included_reference()
-        => AssertLoadedOrRefused(
+        => AssertLoaded(
             [AllWithRegion[0]],
-            db => db.Owners.Include(o => o.Address!.Region).Where(o => o.Address!.Region!.Name == "north"), FallbackModes);
+            db => db.Owners.Include(o => o.Address!.Region).Where(o => o.Address!.Region!.Name == "north"));
 
     [Fact]
     public void After_Distinct()
-        => AssertLoadedOrRefused(
-            [AllWithRegion[0]], db => db.Owners.Where(o => o.Id == 1).Distinct().Include(o => o.Address!.Region), FallbackModes);
+        => AssertLoaded(
+            [AllWithRegion[0]], db => db.Owners.Where(o => o.Id == 1).Distinct().Include(o => o.Address!.Region));
 
     [Fact]
     public void From_a_nested_owned_type()
-        => AssertLoadedOrRefused(
+        => AssertLoaded(
             ["ann|Oslo:-|b1:south|mon:-,tue:-", .. AllWithRegion[1..]],
-            db => db.Owners.Include(o => o.Address!.Building!.Keeper).OrderBy(o => o.Id), FallbackModes);
+            db => db.Owners.Include(o => o.Address!.Building!.Keeper).OrderBy(o => o.Id));
 
     [Fact]
     public void Two_references_on_owned_types()
-        => AssertLoadedOrRefused(
+        => AssertLoaded(
             ["ann|Oslo:north|b1:south|mon:-,tue:-", .. AllWithRegion[1..]],
-            db => db.Owners.Include(o => o.Address!.Region).Include(o => o.Address!.Building!.Keeper).OrderBy(o => o.Id), FallbackModes);
+            db => db.Owners.Include(o => o.Address!.Region).Include(o => o.Address!.Building!.Keeper).OrderBy(o => o.Id));
 
     [Fact]
-    public void From_an_element_of_an_owned_collection()
-        => AssertLoadedOrRefused(
-            ["ann|Oslo:-|b1:-|mon:east,tue:-", .. AllWithRegion[1..]],
-            db => db.Owners.Include(o => o.Visits).ThenInclude(v => v.Place).OrderBy(o => o.Id), []);
+    public void From_an_element_of_an_owned_collection_is_refused()
+    {
+        var suffix = Seed();
+        foreach (var tracking in new[] { QueryTrackingBehavior.TrackAll, QueryTrackingBehavior.NoTracking })
+        {
+            using var db = new OwnerContext(database, suffix);
+            Assert.ThrowsAny<InvalidOperationException>(
+                () => db.Owners.Include(o => o.Visits).ThenInclude(v => v.Place).OrderBy(o => o.Id).AsTracking(tracking).ToList());
+        }
+    }
 
     [Fact]
     public void Owned_types_alone_still_run_natively()
-        => AssertLoadedOrRefused(
+        => AssertLoaded(
             ["ann|Oslo:-|b1:-|mon:-,tue:-", .. AllWithRegion[1..]],
-            db => db.Owners.Include(o => o.Address).OrderBy(o => o.Id),
-            [MongoQueryProvider.DriverLinq, MongoQueryProvider.Native, MongoQueryProvider.NativeOnly]);
+            db => db.Owners.Include(o => o.Address).OrderBy(o => o.Id));
 }

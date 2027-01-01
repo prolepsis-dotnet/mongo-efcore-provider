@@ -20,7 +20,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -34,7 +33,7 @@ public class NativeStreamingOwnedCollectionProjectionTests(TemporaryDatabaseFixt
     : IClassFixture<TemporaryDatabaseFixture>
 {
     private static SingleEntityDbContext<T> CreateContext<T>(
-        TestCollection<T> collection, MongoQueryProvider mode, Action<ModelBuilder>? model = null)
+        TestCollection<T> collection, Action<ModelBuilder>? model = null)
         where T : class
         => SingleEntityDbContext.Create(
             collection,
@@ -42,7 +41,6 @@ public class NativeStreamingOwnedCollectionProjectionTests(TemporaryDatabaseFixt
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private class Order
@@ -138,19 +136,19 @@ public class NativeStreamingOwnedCollectionProjectionTests(TemporaryDatabaseFixt
     public void Owned_collection_in_a_projection_streams()
     {
         var collection = SeedOrders();
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, OrderModel);
+        using var db = CreateContext(collection, OrderModel);
 
         AssertStreams(db.Entities.AsNoTracking().Select(o => new { o.Code, o.Lines }));
     }
 
     [Fact]
-    public void Owned_collection_with_nested_owned_elements_matches_driver_linq()
+    public void Owned_collection_with_nested_owned_elements_returns_the_right_rows()
     {
         var collection = SeedOrders();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode, OrderModel);
+            using var db = CreateContext(collection, OrderModel);
             return db.Entities.AsNoTracking().OrderBy(o => o.Id)
                 .Select(o => new { o.Code, o.Lines })
                 .AsEnumerable()
@@ -174,9 +172,9 @@ public class NativeStreamingOwnedCollectionProjectionTests(TemporaryDatabaseFixt
     {
         var collection = SeedOrders();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode, OrderModel);
+            using var db = CreateContext(collection, OrderModel);
             return db.Entities.AsNoTracking().OrderBy(o => o.Id)
                 .Select(o => new { o.Code, o.Lines })
                 .AsEnumerable()
@@ -188,13 +186,13 @@ public class NativeStreamingOwnedCollectionProjectionTests(TemporaryDatabaseFixt
     }
 
     [Fact]
-    public void Collection_alone_and_a_client_select_over_it_match_driver_linq()
+    public void Collection_alone_and_a_client_select_over_it_return_the_right_rows()
     {
         var collection = SeedOrders();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode, OrderModel);
+            using var db = CreateContext(collection, OrderModel);
             var lists = db.Entities.AsNoTracking().OrderBy(o => o.Id).Select(o => o.Lines).AsEnumerable().Select(Describe).ToList();
             var skus = db.Entities.AsNoTracking().OrderBy(o => o.Id)
                 .Select(o => new { o.Code, Skus = o.Lines.Select(l => l.Sku).ToList() })
@@ -213,13 +211,13 @@ public class NativeStreamingOwnedCollectionProjectionTests(TemporaryDatabaseFixt
     }
 
     [Fact]
-    public void Collection_with_scalars_and_a_filter_matches_driver_linq()
+    public void Collection_with_scalars_and_a_filter_returns_the_right_rows()
     {
         var collection = SeedOrders();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode, OrderModel);
+            using var db = CreateContext(collection, OrderModel);
             return db.Entities.AsNoTracking().Where(o => o.Id > 1).OrderByDescending(o => o.Id)
                 .Select(o => new { o.Id, o.Code, o.Lines })
                 .AsEnumerable()
@@ -234,7 +232,7 @@ public class NativeStreamingOwnedCollectionProjectionTests(TemporaryDatabaseFixt
     public void Tracked_query_still_refuses_an_owned_collection_without_its_owner()
     {
         var collection = SeedOrders();
-        using var db = CreateContext(collection, MongoQueryProvider.Native, OrderModel);
+        using var db = CreateContext(collection, OrderModel);
 
         // EF's own rule, hit before any shaper is chosen: the streamed form is untracked-only, so it never changes it.
         Assert.Throws<InvalidOperationException>(() => db.Entities.Select(o => new { o.Code, o.Lines }).ToList());
@@ -244,7 +242,7 @@ public class NativeStreamingOwnedCollectionProjectionTests(TemporaryDatabaseFixt
     public void Elements_are_independent_instances_per_row()
     {
         var collection = SeedOrders();
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, OrderModel);
+        using var db = CreateContext(collection, OrderModel);
 
         var rows = db.Entities.AsNoTracking().OrderBy(o => o.Id).Select(o => new { o.Code, o.Lines }).ToList();
 

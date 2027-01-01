@@ -22,15 +22,14 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
-/// The streaming materializer (<c>MongoStreamingEntityMaterializerRewriter</c>) must match driver-LINQ for
-/// schema-drifted documents: a missing required non-nullable scalar throws <see cref="InvalidOperationException"/>
+/// The streaming materializer (<c>MongoStreamingEntityMaterializerRewriter</c>) over schema-drifted documents: a
+/// missing required non-nullable scalar throws <see cref="InvalidOperationException"/>
 /// (as <c>BsonBinding</c> does); an explicit BSON <c>null</c> on a non-nullable value property materializes
 /// <c>default(T)</c>. Queries use <c>.ToList()</c> because scalar-cardinality operators such as <c>.Single()</c>
 /// are never streaming-eligible and would silently take the DOM path.
@@ -70,7 +69,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
     }
 
     private static SingleEntityDbContext<T> CreateContext<T>(
-        TestCollection<T> collection, MongoQueryProvider mode, Action<ModelBuilder>? model = null)
+        TestCollection<T> collection, Action<ModelBuilder>? model = null)
         where T : class
         => SingleEntityDbContext.Create(
             collection,
@@ -78,92 +77,41 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     [Fact]
-    public void Missing_required_scalar_throws_under_native_matching_driver()
+    public void Missing_required_scalar_throws()
     {
         var collection = database.NewCollection<Scored>();
         var raw = collection.Raw;
         raw.InsertOne(new BsonDocument { { "_id", ObjectId.GenerateNewId() } });
 
-        InvalidOperationException driverEx;
-        using (var driver = CreateContext(collection, MongoQueryProvider.DriverLinq))
-        {
-            driverEx = Assert.Throws<InvalidOperationException>(() => driver.Entities.ToList());
-        }
-
-        InvalidOperationException nativeEx;
-        using (var native = CreateContext(collection, MongoQueryProvider.Native))
-        {
-            nativeEx = Assert.Throws<InvalidOperationException>(() => native.Entities.ToList());
-        }
-
-        Assert.Equal(driverEx.Message, nativeEx.Message);
-
-        using (var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly))
-        {
-            Assert.Throws<InvalidOperationException>(() => nativeOnly.Entities.ToList());
-        }
+        using var db = CreateContext(collection);
+        var ex = Assert.Throws<InvalidOperationException>(() => db.Entities.ToList());
+        Assert.Equal("Document element is missing for required non-nullable property 'Score'.", ex.Message);
     }
 
     [Fact]
-    public void Explicit_null_on_non_nullable_scalar_materializes_default_matching_driver()
+    public void Explicit_null_on_non_nullable_scalar_materializes_default()
     {
         var collection = database.NewCollection<Scored>();
         var raw = collection.Raw;
         raw.InsertOne(new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Score", BsonNull.Value } });
 
-        int driverScore;
-        using (var driver = CreateContext(collection, MongoQueryProvider.DriverLinq))
-        {
-            driverScore = driver.Entities.ToList().Single().Score;
-        }
-
-        int nativeScore;
-        using (var native = CreateContext(collection, MongoQueryProvider.Native))
-        {
-            nativeScore = native.Entities.ToList().Single().Score;
-        }
-
-        Assert.Equal(default, driverScore);
-        Assert.Equal(driverScore, nativeScore);
-    }
-
-    [Fact]
-    public void Explicit_null_on_non_nullable_scalar_goes_native()
-    {
-        var collection = database.NewCollection<Scored>();
-        var raw = collection.Raw;
-        raw.InsertOne(new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Score", BsonNull.Value } });
-
-        using var native = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var native = CreateContext(collection);
         var score = native.Entities.ToList().Single().Score;
         Assert.Equal(default, score);
     }
 
     [Fact]
-    public void Explicit_null_on_nullable_scalar_materializes_null_matching_driver()
+    public void Explicit_null_on_nullable_scalar_materializes_null()
     {
         var collection = database.NewCollection<Scored>();
         var raw = collection.Raw;
         raw.InsertOne(new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Score", 7 }, { "Bonus", BsonNull.Value } });
 
-        int? driverBonus;
-        using (var driver = CreateContext(collection, MongoQueryProvider.DriverLinq))
-        {
-            driverBonus = driver.Entities.ToList().Single().Bonus;
-        }
-
-        int? nativeBonus;
-        using (var native = CreateContext(collection, MongoQueryProvider.Native))
-        {
-            nativeBonus = native.Entities.ToList().Single().Bonus;
-        }
-
-        Assert.Null(driverBonus);
-        Assert.Equal(driverBonus, nativeBonus);
+        using var db = CreateContext(collection);
+        Assert.Null(db.Entities.ToList().Single().Bonus);
     }
 
     // Explicit BSON null on a non-nullable reference-typed scalar must throw, not leave a required member null.
@@ -171,7 +119,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
     [Theory]
     [InlineData("Name")]
     [InlineData("Tags")]
-    public void Explicit_null_on_non_nullable_reference_scalar_throws_under_native_matching_driver(string element)
+    public void Explicit_null_on_non_nullable_reference_scalar_throws(string element)
     {
         var collection = database.NewCollection<Named>(values: [element]);
         var raw = collection.Raw;
@@ -186,55 +134,29 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         doc[element] = BsonNull.Value;
         raw.InsertOne(doc);
 
-        InvalidOperationException driverEx;
-        using (var driver = CreateContext(collection, MongoQueryProvider.DriverLinq))
-        {
-            driverEx = Assert.Throws<InvalidOperationException>(() => driver.Entities.ToList());
-        }
-
-        InvalidOperationException nativeEx;
-        using (var native = CreateContext(collection, MongoQueryProvider.Native))
-        {
-            nativeEx = Assert.Throws<InvalidOperationException>(() => native.Entities.ToList());
-        }
-
-        Assert.Equal(driverEx.Message, nativeEx.Message);
-
-        using (var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly))
-        {
-            var nativeOnlyEx = Assert.Throws<InvalidOperationException>(() => nativeOnly.Entities.ToList());
-            Assert.Equal(driverEx.Message, nativeOnlyEx.Message);
-        }
+        using var db = CreateContext(collection);
+        var ex = Assert.Throws<InvalidOperationException>(() => db.Entities.ToList());
+        Assert.Equal($"Document element is null for required non-nullable property '{element}'.", ex.Message);
     }
 
     [Fact]
-    public void Complete_document_materializes_correctly_matching_driver()
+    public void Complete_document_materializes_correctly()
     {
         var collection = database.NewCollection<Scored>();
         collection.Seed(new Scored { Id = ObjectId.GenerateNewId(), Score = 42, Bonus = 5 });
 
-        Scored driverEntity;
-        using (var driver = CreateContext(collection, MongoQueryProvider.DriverLinq))
-        {
-            driverEntity = driver.Entities.ToList().Single();
-        }
+        using var db = CreateContext(collection);
+        var entity = db.Entities.ToList().Single();
 
-        Scored nativeEntity;
-        using (var native = CreateContext(collection, MongoQueryProvider.Native))
-        {
-            nativeEntity = native.Entities.ToList().Single();
-        }
-
-        Assert.Equal(42, driverEntity.Score);
-        Assert.Equal(driverEntity.Score, nativeEntity.Score);
-        Assert.Equal(driverEntity.Bonus, nativeEntity.Bonus);
+        Assert.Equal(42, entity.Score);
+        Assert.Equal(5, entity.Bonus);
     }
 
     // Owned single-reference whole-entity queries go native, and the streaming materializer enforces RequiredPresence
-    // for owned children too (BuildFillLoop(child)). Parity with driver-LINQ holds whichever path each side takes.
+    // for owned children too (BuildFillLoop(child)).
 
     [Fact]
-    public void Missing_required_scalar_on_owned_subdocument_matches_driver()
+    public void Missing_required_scalar_on_owned_subdocument_throws()
     {
         var collection = database.NewCollection<WithOwned>();
         var raw = collection.Raw;
@@ -246,29 +168,13 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
 
         Action<ModelBuilder> model = mb => mb.Entity<WithOwned>().OwnsOne(e => e.Stats);
 
-        Exception? driverEx = Record.Exception(() =>
-        {
-            using var driver = CreateContext(collection, MongoQueryProvider.DriverLinq, model);
-            _ = driver.Entities.ToList();
-        });
-
-        Exception? nativeEx = Record.Exception(() =>
-        {
-            using var native = CreateContext(collection, MongoQueryProvider.Native, model);
-            _ = native.Entities.ToList();
-        });
-
-        Assert.Equal(driverEx?.GetType(), nativeEx?.GetType());
-
-        // Under NativeOnly this must throw InvalidOperationException from the streaming materializer, not NativeTranslationNotSupportedException.
-        using (var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly, model))
-        {
-            Assert.Throws<InvalidOperationException>(() => nativeOnly.Entities.ToList());
-        }
+        // InvalidOperationException from the streaming materializer, not NativeTranslationNotSupportedException.
+        using var db = CreateContext(collection, model);
+        Assert.Throws<InvalidOperationException>(() => db.Entities.ToList());
     }
 
     [Fact]
-    public void Explicit_null_required_scalar_on_owned_subdocument_matches_driver()
+    public void Explicit_null_required_scalar_on_owned_subdocument_materializes_default()
     {
         var collection = database.NewCollection<WithOwned>();
         var raw = collection.Raw;
@@ -280,29 +186,9 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
 
         Action<ModelBuilder> model = mb => mb.Entity<WithOwned>().OwnsOne(e => e.Stats);
 
-        int? driverScore = null;
-        Exception? driverEx = Record.Exception(() =>
-        {
-            using var driver = CreateContext(collection, MongoQueryProvider.DriverLinq, model);
-            driverScore = driver.Entities.ToList().Single().Stats.Score;
-        });
-
-        int? nativeScore = null;
-        Exception? nativeEx = Record.Exception(() =>
-        {
-            using var native = CreateContext(collection, MongoQueryProvider.Native, model);
-            nativeScore = native.Entities.ToList().Single().Stats.Score;
-        });
-
-        Assert.Equal(driverEx?.GetType(), nativeEx?.GetType());
-        Assert.Equal(driverScore, nativeScore);
-
-        // Under NativeOnly a present-but-null required owned scalar materializes to default(T), matching the driver-LINQ oracle.
-        using (var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly, model))
-        {
-            var nativeOnlyScore = nativeOnly.Entities.ToList().Single().Stats.Score;
-            Assert.Equal(driverScore, nativeOnlyScore);
-        }
+        // A present-but-null required owned scalar materializes to default(T).
+        using var db = CreateContext(collection, model);
+        Assert.Equal(0, db.Entities.ToList().Single().Stats.Score);
     }
 
     // A primary-key string is never null, so its Length is not null behind the non-nullable int it is read as.
@@ -312,13 +198,13 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         var collection = database.NewCollection<StringKeyed>();
         collection.Seed([new StringKeyed { Id = "ab", Label = "x" }, new StringKeyed { Id = "abcde", Label = null }]);
 
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var context = CreateContext(collection, mode, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+            using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
             return context.Entities.OrderBy(e => e.Id).Select(e => new { e.Id, L = e.Id.Length + 5 }).ToList();
         });
 
-        Assert.Equal([7, 10], result.Select(r => r.L));
+        Assert.Equal([("ab", 7), ("abcde", 10)], result.Select(r => (r.Id, r.L)));
     }
 
     // Control for the PK exemption: a nullable non-key string may be null, so its Length + 5 is read as int? and a null
@@ -331,40 +217,34 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         var nullCollection = database.NewCollection<StringKeyed>(nameof(Nullable_non_key_string_length_expression_projection_goes_native_and_throws_on_null) + "_null");
         nullCollection.Seed([new StringKeyed { Id = "ab", Label = "x" }, new StringKeyed { Id = "abcde", Label = null }]);
 
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var context = CreateContext(collection, mode, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+            using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
             return context.Entities.OrderBy(e => e.Id).Select(e => new { e.Id, L = e.Label!.Length + 5 }).ToList();
         });
-        Assert.Equal([6, 7], result.Select(r => r.L));
+        Assert.Equal([("ab", 6), ("abcde", 7)], result.Select(r => (r.Id, r.L)));
 
-        AssertThrowsNullableObjectMustHaveAValue(mode =>
+        AssertThrowsNullableObjectMustHaveAValue(() =>
         {
-            using var context = CreateContext(nullCollection, mode, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+            using var context = CreateContext(nullCollection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
             _ = context.Entities.OrderBy(e => e.Id).Select(e => new { e.Id, L = e.Label!.Length + 5 }).ToList();
         });
     }
 
     // EF's own message for reading a null through Nullable<T>.Value, which is what EF relational throws for a null
     // behind a non-nullable projected type (upstream Non_nullable_property_through_optional_navigation).
-
-    // Native and NativeOnly both run the native pipeline and throw EF's exception. DriverLinq is not asserted:
-    // it sends an unguarded $strLenCP/$indexOfCP, which fails server-side on a null string.
-    private static void AssertThrowsNullableObjectMustHaveAValue(Action<MongoQueryProvider> run)
+    private static void AssertThrowsNullableObjectMustHaveAValue(Action run)
     {
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            var exception = Assert.Throws<InvalidOperationException>(() => run(mode));
-            NullableValueMessage.AssertIs(exception.Message);
-        }
+        var exception = Assert.Throws<InvalidOperationException>(() => run());
+        NullableValueMessage.AssertIs(exception.Message);
     }
 
     // Each shape reads a null-propagated scalar (Length/IndexOf over a nullable string) behind a non-nullable type. The
     // result is widened to long client-side, after ToList, so one theory covers int and long leaves.
     private static List<long> RunNullableStringScalarShape(
-        TestCollection<StringKeyed> collection, MongoQueryProvider mode, string shape)
+        TestCollection<StringKeyed> collection, string shape)
     {
-        using var context = CreateContext(collection, mode, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+        using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
         var ordered = context.Entities.OrderBy(e => e.Id);
         return shape switch
         {
@@ -390,7 +270,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         var collection = database.NewCollection<StringKeyed>(values: [shape]);
         collection.Seed([new StringKeyed { Id = "ab", Label = "x" }, new StringKeyed { Id = "abcde", Label = "yy" }]);
 
-        var result = NativeModeAssert.NativeAndParity(mode => RunNullableStringScalarShape(collection, mode, shape));
+        var result = NativeModeAssert.NativeRows(() => RunNullableStringScalarShape(collection, shape));
 
         Assert.Equal(expected, result);
     }
@@ -407,30 +287,31 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         var collection = database.NewCollection<StringKeyed>(values: [shape]);
         collection.Seed([new StringKeyed { Id = "ab", Label = "x" }, new StringKeyed { Id = "abcde", Label = null }]);
 
-        AssertThrowsNullableObjectMustHaveAValue(mode => RunNullableStringScalarShape(collection, mode, shape));
+        AssertThrowsNullableObjectMustHaveAValue(() => RunNullableStringScalarShape(collection, shape));
     }
 
     // $max/$min skip a null operand and Math.Sign's $switch orders a null below 0, so the server answers a non-null
-    // value where EF throws (the null row here would read Max(null, 5) as 5); no read of the value can see the null, so
-    // these decline instead of throwing on null. Only the NativeOnly decline is asserted: driver-LINQ can't translate
-    // the anonymous Math.Max/Min member ("unable to determine which serializer"), so there is no fallback oracle.
+    // value where EF throws (the null row here would read Max(null, 5) as 5), and no read of that value can see the null. So the
+    // client evaluates them, and the Length of the null string throws.
     [Theory]
     [InlineData("Max")]
     [InlineData("Min")]
     [InlineData("Sign")]
-    public void Null_absorbing_math_over_nullable_string_length_declines(string function)
+    public void Null_absorbing_math_over_nullable_string_length_throws_on_null_row(string function)
     {
         var collection = database.NewCollection<StringKeyed>(values: [function]);
         collection.Seed([new StringKeyed { Id = "ab", Label = "x" }, new StringKeyed { Id = "abcde", Label = null }]);
 
-        using var context = CreateContext(collection, MongoQueryProvider.NativeOnly, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
-        var ordered = context.Entities.OrderBy(e => e.Id);
-        Assert.Throws<NativeTranslationNotSupportedException>(() => function switch
+        using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+        List<int> Run(IQueryable<StringKeyed> rows) => function switch
         {
-            "Max" => ordered.Select(e => new { V = Math.Max(e.Label!.Length, e.Id.Length) }).ToList().Select(r => r.V).ToList(),
-            "Min" => ordered.Select(e => new { V = Math.Min(e.Label!.Length, e.Id.Length) }).ToList().Select(r => r.V).ToList(),
-            _ => ordered.Select(e => new { V = Math.Sign(e.Label!.Length) }).ToList().Select(r => r.V).ToList()
-        });
+            "Max" => rows.Select(e => new { V = Math.Max(e.Label!.Length, e.Id.Length) }).ToList().Select(r => r.V).ToList(),
+            "Min" => rows.Select(e => new { V = Math.Min(e.Label!.Length, e.Id.Length) }).ToList().Select(r => r.V).ToList(),
+            _ => rows.Select(e => new { V = Math.Sign(e.Label!.Length) }).ToList().Select(r => r.V).ToList()
+        };
+
+        Assert.Equal([function == "Max" ? 2 : 1], Run(context.Entities.Where(e => e.Id == "ab")));
+        NullableValueMessage.AssertIs(Assert.Throws<InvalidOperationException>(() => Run(context.Entities.OrderBy(e => e.Id))).Message);
     }
 
     // A nullable cast reads the null as null and stays native (no throw): the flag is only for non-nullable reads.
@@ -440,7 +321,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         var collection = database.NewCollection<StringKeyed>();
         collection.Seed([new StringKeyed { Id = "ab", Label = "x" }, new StringKeyed { Id = "abcde", Label = null }]);
 
-        using var context = CreateContext(collection, MongoQueryProvider.NativeOnly, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+        using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
         var result = context.Entities.OrderBy(e => e.Id).Select(e => new { L = (int?)e.Label!.Length }).ToList();
 
         Assert.Equal([1, null], result.Select(r => r.L));
@@ -454,9 +335,9 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         var collection = database.NewCollection<StringKeyed>();
         collection.Seed([new StringKeyed { Id = "ab", Label = "x" }, new StringKeyed { Id = "abcde", Label = null }]);
 
-        AssertThrowsNullableObjectMustHaveAValue(mode =>
+        AssertThrowsNullableObjectMustHaveAValue(() =>
         {
-            using var context = CreateContext(collection, mode, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+            using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
             _ = context.Entities.Select(e => new { e.Label!.Length }).Distinct().ToList();
         });
     }
@@ -469,9 +350,9 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         var collection = database.NewCollection<StringKeyed>();
         collection.Seed([new StringKeyed { Id = "ab", Label = "x" }, new StringKeyed { Id = "abcde", Label = null }]);
 
-        AssertThrowsNullableObjectMustHaveAValue(mode =>
+        AssertThrowsNullableObjectMustHaveAValue(() =>
         {
-            using var context = CreateContext(collection, mode, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+            using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
             _ = context.Entities.Select(e => new { L = e.Id.Length })
                 .Union(context.Entities.Select(e => new { L = e.Label!.Length }))
                 .ToList();
@@ -479,20 +360,19 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
     }
 
     // Min/Max/Average over a flagged bare projection reduce an all-null input to null, which the scalar-aggregate
-    // reader would read as 0 where EF throws; they decline. Driver-LINQ has no oracle (its unguarded $strLenCP fails
-    // server-side on null), so only the NativeOnly decline is asserted.
+    // reader would read as 0 where EF throws. They reduce so that a null throws.
     [Theory]
     [InlineData("Max")]
     [InlineData("Min")]
     [InlineData("Average")]
-    public void Min_max_average_over_nullable_string_length_projection_decline(string op)
+    public void Min_max_average_over_nullable_string_length_projection_never_reads_null_as_zero(string op)
     {
         var collection = database.NewCollection<StringKeyed>(values: [op]);
         collection.Seed([new StringKeyed { Id = "ab", Label = null }, new StringKeyed { Id = "abcde", Label = null }]);
 
-        using var context = CreateContext(collection, MongoQueryProvider.NativeOnly, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+        using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
         var lengths = context.Entities.Select(e => e.Label!.Length);
-        Assert.Throws<NativeTranslationNotSupportedException>(() => op switch
+        AssertThrowsOnNull(() => op switch
         {
             "Max" => (double)lengths.Max(),
             "Min" => lengths.Min(),
@@ -500,31 +380,35 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         });
     }
 
-    // Sum skips a null as EF's SUM does (COALESCE to 0), so it stays native and agrees with the oracle.
+    // Sum skips a null as EF's SUM does (COALESCE to 0), so it stays native.
     [Fact]
     public void Sum_over_nullable_string_length_projection_goes_native()
     {
         var collection = database.NewCollection<StringKeyed>();
         collection.Seed([new StringKeyed { Id = "ab", Label = "x" }, new StringKeyed { Id = "abcde", Label = "yy" }]);
 
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var context = CreateContext(collection, mode, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+            using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
             return new List<int> { context.Entities.Select(e => e.Label!.Length).Sum() };
         });
 
         Assert.Equal([3], result);
 
-        // With a null row too: $sum skips the null (EF's SUM coalesces), so 1 + 2 = 3. NativeOnly against this hand
-        // oracle only: driver-LINQ's unguarded $strLenCP fails server-side on the null row.
+        // With a null row too: $sum skips the null (EF's SUM coalesces), so 1 + 2 = 3.
         var mixed = database.NewCollection<StringKeyed>(nameof(Sum_over_nullable_string_length_projection_goes_native) + "_mixed");
         mixed.Seed(
         [
             new StringKeyed { Id = "ab", Label = "x" }, new StringKeyed { Id = "abc", Label = null },
             new StringKeyed { Id = "abcde", Label = "yy" }
         ]);
-        using var nativeOnly = CreateContext(mixed, MongoQueryProvider.NativeOnly, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+        using var nativeOnly = CreateContext(mixed, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
         Assert.Equal(3, nativeOnly.Entities.Select(e => e.Label!.Length).Sum());
+    }
+
+    private static void AssertThrowsOnNull(Func<double> query)
+    {
+        NullableValueMessage.AssertIs(Assert.Throws<InvalidOperationException>(() => query()).Message);
     }
 
     private TestCollection<StringKeyed> CreateAllNullLabelCollection(string name, string variant)
@@ -536,18 +420,17 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
 
     // Operators that reduce over a flagged alias downstream of the projection (a Distinct's flattened key, a set-op
     // operand) see only an element ref, so they must consult the emit side's flag: over all-null input $max/$min/$avg
-    // answer null, which the scalar reader reads as 0 where EF's MAX-over-null throws. They decline. No driver oracle
-    // (its unguarded $strLenCP fails server-side on null), so only the NativeOnly decline is asserted.
+    // answer null, which the scalar reader reads as 0 where EF's MAX-over-null throws. They reduce so that a null throws.
     [Theory]
     [InlineData("Max")]
     [InlineData("Min")]
     [InlineData("Average")]
-    public void Selectorless_aggregate_over_distinct_nullable_string_length_declines(string op)
+    public void Selectorless_aggregate_over_distinct_nullable_string_length_never_reads_null_as_zero(string op)
     {
-        var collection = CreateAllNullLabelCollection(nameof(Selectorless_aggregate_over_distinct_nullable_string_length_declines), op);
-        using var context = CreateContext(collection, MongoQueryProvider.NativeOnly, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+        var collection = CreateAllNullLabelCollection(nameof(Selectorless_aggregate_over_distinct_nullable_string_length_never_reads_null_as_zero), op);
+        using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
         var lengths = context.Entities.Select(e => e.Label!.Length).Distinct();
-        Assert.Throws<NativeTranslationNotSupportedException>(() => op switch
+        AssertThrowsOnNull(() => op switch
         {
             "Max" => (double)lengths.Max(),
             "Min" => lengths.Min(),
@@ -560,12 +443,12 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
     [InlineData("Min")]
     [InlineData("Average")]
     [InlineData("MaxPlusOne")]
-    public void Selector_aggregate_over_distinct_nullable_string_length_declines(string op)
+    public void Selector_aggregate_over_distinct_nullable_string_length_never_reads_null_as_zero(string op)
     {
-        var collection = CreateAllNullLabelCollection(nameof(Selector_aggregate_over_distinct_nullable_string_length_declines), op);
-        using var context = CreateContext(collection, MongoQueryProvider.NativeOnly, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+        var collection = CreateAllNullLabelCollection(nameof(Selector_aggregate_over_distinct_nullable_string_length_never_reads_null_as_zero), op);
+        using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
         var rows = context.Entities.Select(e => new { L = e.Label!.Length }).Distinct();
-        Assert.Throws<NativeTranslationNotSupportedException>(() => op switch
+        AssertThrowsOnNull(() => op switch
         {
             "Max" => (double)rows.Max(a => a.L),
             "Min" => rows.Min(a => a.L),
@@ -579,19 +462,19 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
     public void Nullable_selector_aggregate_over_distinct_nullable_string_length_reads_null()
     {
         var collection = CreateAllNullLabelCollection(nameof(Nullable_selector_aggregate_over_distinct_nullable_string_length_reads_null), "n");
-        using var context = CreateContext(collection, MongoQueryProvider.NativeOnly, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+        using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
         Assert.Null(context.Entities.Select(e => new { L = e.Label!.Length }).Distinct().Max(a => (int?)a.L));
     }
 
     // A GroupBy nested on the Distinct keys over its flattened (flagged) alias: the key is read back flagged, so the null throws
-    // EF's error rather than reading 0. No driver oracle (its unguarded $strLenCP fails server-side on null).
+    // EF's error rather than reading 0.
     [Theory]
     [InlineData("Key")]
     [InlineData("KeyPlusOne")]
     public void GroupBy_over_distinct_nullable_string_length_key_throws_on_null(string shape)
     {
         var collection = CreateAllNullLabelCollection(nameof(GroupBy_over_distinct_nullable_string_length_key_throws_on_null), shape);
-        using var context = CreateContext(collection, MongoQueryProvider.NativeOnly, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+        using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
         var rows = context.Entities.Select(e => new { e.Id, L = e.Label!.Length }).Distinct();
         var ex = Assert.Throws<InvalidOperationException>(() => shape switch
         {
@@ -610,7 +493,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
     public void GroupBy_over_distinct_nullable_string_length_declines(string shape)
     {
         var collection = CreateAllNullLabelCollection(nameof(GroupBy_over_distinct_nullable_string_length_declines), shape);
-        using var context = CreateContext(collection, MongoQueryProvider.NativeOnly, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+        using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
         var rows = context.Entities.Select(e => new { e.Id, L = e.Label!.Length }).Distinct();
         Assert.Throws<NativeTranslationNotSupportedException>(() => shape switch
         {
@@ -626,7 +509,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
     public void GroupBy_over_distinct_nullable_cast_of_string_length_reads_null()
     {
         var collection = CreateAllNullLabelCollection(nameof(GroupBy_over_distinct_nullable_cast_of_string_length_reads_null), "n");
-        using var context = CreateContext(collection, MongoQueryProvider.NativeOnly, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+        using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
         var result = context.Entities.Select(e => new { e.Id, L = e.Label!.Length }).Distinct()
             .GroupBy(x => (int?)x.L).Select(g => new { g.Key, C = g.Count() }).ToList();
         var group = Assert.Single(result);
@@ -636,13 +519,13 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
 
     // A comparison over the flagged Distinct alias gets the renderer's null guard (MayBeNull sees the flag), so the null
     // row fails `L < 3` as in EF's SQL (NULL < 3 is not true) instead of passing the aggregation dialect's
-    // null-below-everything `$lt` and then throwing on read. Hand oracle: only the "x" row (length 1) survives.
+    // null-below-everything `$lt` and then throwing on read. Only the "x" row (length 1) survives.
     [Fact]
     public void Where_over_distinct_nullable_string_length_excludes_the_null_row()
     {
         var collection = database.NewCollection<StringKeyed>();
         collection.Seed([new StringKeyed { Id = "ab", Label = "x" }, new StringKeyed { Id = "abcde", Label = null }]);
-        using var context = CreateContext(collection, MongoQueryProvider.NativeOnly, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+        using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
 
         var result = context.Entities.Select(e => new { L = e.Label!.Length }).Distinct().Where(x => x.L < 3).ToList();
 
@@ -650,13 +533,13 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
     }
 
     // The bare-parameter spelling over a bare computed Distinct key (TryResolveFlattenedAlias's SelfParam arm) must
-    // carry the same flag: without it the null row passes `$lt` and the flagged read then throws. Hand oracle: [1].
+    // carry the same flag: without it the null row passes `$lt` and the flagged read then throws. Expected: [1].
     [Fact]
     public void Where_on_bare_parameter_over_distinct_nullable_string_length_excludes_the_null_row()
     {
         var collection = database.NewCollection<StringKeyed>();
         collection.Seed([new StringKeyed { Id = "ab", Label = "x" }, new StringKeyed { Id = "abcde", Label = null }]);
-        using var context = CreateContext(collection, MongoQueryProvider.NativeOnly, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+        using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
 
         var result = context.Entities.Select(e => e.Label!.Length).Distinct().Where(l => l < 3).ToList();
 
@@ -668,13 +551,10 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
     public void Aggregate_over_set_op_operand_nullable_string_length_never_reads_null_as_zero()
     {
         var collection = CreateAllNullLabelCollection(nameof(Aggregate_over_set_op_operand_nullable_string_length_never_reads_null_as_zero), "c");
-        using var context = CreateContext(collection, MongoQueryProvider.NativeOnly, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
-        var exception = Record.Exception(() => context.Entities.Where(e => e.Id == "none").Select(e => e.Id.Length)
+        using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+        var exception = Assert.Throws<InvalidOperationException>(() => context.Entities.Where(e => e.Id == "none").Select(e => e.Id.Length)
             .Concat(context.Entities.Select(e => e.Label!.Length)).Max());
-        Assert.True(
-            exception is NativeTranslationNotSupportedException
-            || exception is InvalidOperationException { Message: var nullableMessage } && NullableValueMessage.Is(nullableMessage),
-            $"Expected a decline or EF's exception, got {exception?.GetType().Name ?? "a result"}: {exception?.Message}");
+        NullableValueMessage.AssertIs(exception.Message);
     }
 
     private class JoinOwner
@@ -690,9 +570,9 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
     }
 
     private class JoinDbContext(
-        TemporaryDatabaseFixture database, string owners, string pets, MongoQueryProvider mode)
+        TemporaryDatabaseFixture database, string owners, string pets)
         : DbContext(new DbContextOptionsBuilder<JoinDbContext>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, b => b.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, UncachedModelKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options)
@@ -716,7 +596,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
     // Control for the PK exemption: it is for the root document's own key only. The inner side of a left-outer join
     // (GroupJoin + DefaultIfEmpty) is missing for an unmatched row even though the property is a key, so its Length
     // behind a non-nullable int is read as int? and an unmatched row throws EF's "Nullable object must have a value."
-    // (EF relational's answer too), never 0 + 5. With every owner matched it reads the exact values, with parity.
+    // (EF relational's answer too), never 0 + 5. With every owner matched it reads the exact values.
     [Fact]
     public void Left_join_inner_string_primary_key_length_expression_throws_on_unmatched_row()
     {
@@ -728,9 +608,9 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         database.OpenCollection<JoinPet>(pets).Seed(
             [new JoinPet { Id = "pet1", OwnerId = "o1" }, new JoinPet { Id = "pet22", OwnerId = "o2" }]);
 
-        List<(string Name, int L)> Run(MongoQueryProvider mode)
+        List<(string Name, int L)> Run()
         {
-            using var context = new JoinDbContext(database, owners, pets, mode);
+            using var context = new JoinDbContext(database, owners, pets);
             return context.Owners
                 .GroupJoin(context.Pets, o => o.Id, p => p.OwnerId, (o, ps) => new { o, ps })
                 .SelectMany(x => x.ps.DefaultIfEmpty(), (x, p) => new { x.o.Name, L = p!.Id.Length + 5 })
@@ -740,11 +620,11 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
                 .ToList();
         }
 
-        var result = NativeModeAssert.NativeAndParity(Run);
-        Assert.Equal([9, 10], result.Select(r => r.L));
+        var result = NativeModeAssert.NativeRows(Run);
+        Assert.Equal([("A", 9), ("B", 10)], result);
 
         database.OpenCollection<JoinOwner>(owners).Seed(new JoinOwner { Id = "o3", Name = "C" });
-        AssertThrowsNullableObjectMustHaveAValue(mode => Run(mode));
+        AssertThrowsNullableObjectMustHaveAValue(() => Run());
     }
 
     // The bare-body join-scope arm (`... select p.Id.Length`, no wrapping `new`): an unmatched row must never read 0.
@@ -758,18 +638,11 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
             [new JoinOwner { Id = "o1", Name = "A" }, new JoinOwner { Id = "o2", Name = "B" }]);
         database.OpenCollection<JoinPet>(pets).Seed([new JoinPet { Id = "pet1", OwnerId = "o1" }]);
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var context = new JoinDbContext(database, owners, pets, mode);
-            var exception = Record.Exception(() => context.Owners
-                .GroupJoin(context.Pets, o => o.Id, p => p.OwnerId, (o, ps) => new { o, ps })
-                .SelectMany(x => x.ps.DefaultIfEmpty(), (x, p) => p!.Id.Length)
-                .ToList());
-            Assert.True(
-                exception is NativeTranslationNotSupportedException && mode == MongoQueryProvider.NativeOnly
-                || exception is InvalidOperationException { Message: var nullableMessage } && NullableValueMessage.Is(nullableMessage)
-                || exception is MongoCommandException && mode == MongoQueryProvider.Native,
-                $"{mode}: expected a decline or EF's exception, got {exception?.GetType().Name ?? "a result"}: {exception?.Message}");
-        }
+        using var context = new JoinDbContext(database, owners, pets);
+        var exception = Assert.Throws<InvalidOperationException>(() => context.Owners
+            .GroupJoin(context.Pets, o => o.Id, p => p.OwnerId, (o, ps) => new { o, ps })
+            .SelectMany(x => x.ps.DefaultIfEmpty(), (x, p) => p!.Id.Length)
+            .ToList());
+        NullableValueMessage.AssertIs(exception.Message);
     }
 }

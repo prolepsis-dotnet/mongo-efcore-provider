@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -78,19 +77,14 @@ public class NativeStringTrimTests(TemporaryDatabaseFixture database) : IClassFi
     // `selector` must be an Expression, not a Func (see NativeStringConcatTests.AssertConcatMatchesOracle).
     private static void AssertSelectMatchesOracle(TestCollection<Row> collection, Expression<Func<Row, string>> selector)
     {
-        using var oracleDb = CreateContext(collection, MongoQueryProvider.Native);
+        using var oracleDb = CreateContext(collection);
         var oracle = oracleDb.Entities.AsNoTracking().ToList().Select(selector.Compile())
             .OrderBy(x => x, StringComparer.Ordinal).ToList();
 
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().Select(selector).ToList()
             .OrderBy(x => x, StringComparer.Ordinal).ToList();
         Assert.Equal(oracle, nativeOnlyResult);
-
-        using var native = CreateContext(collection, MongoQueryProvider.Native);
-        var nativeResult = native.Entities.AsNoTracking().Select(selector).ToList()
-            .OrderBy(x => x, StringComparer.Ordinal).ToList();
-        Assert.Equal(oracle, nativeResult);
     }
 
     private TestCollection<Row> Seed(string name, params (string Label, string S)[] rows)
@@ -103,12 +97,11 @@ public class NativeStringTrimTests(TemporaryDatabaseFixture database) : IClassFi
     private string UniqueCollectionName(string name)
         => TemporaryDatabaseFixtureBase.CreateCollectionName(name) + Guid.NewGuid().ToString("N")[..8];
 
-    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 }

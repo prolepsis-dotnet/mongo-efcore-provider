@@ -181,7 +181,7 @@ internal sealed class MongoPipelineFactory
             else if (stage is MongoSetDifferenceStage setDiff)
                 template.AddRange(RenderSetDifference(setDiff, renderer, placeholders).Select(StageSlot.Rendered));
             else if (stage is MongoVectorSearchStage vectorSearch)
-                template.Add(StageSlot.Deferred(CreateVectorSearchBuilder(vectorSearch.Search, renderer, placeholders)));
+                template.Add(StageSlot.Deferred(CreateVectorSearchBuilder(vectorSearch.Search, placeholders)));
             else if (stage is MongoUnwindStage { ClientFiltered: true })
                 continue;
             else if (stage is MongoUnwindStage { AtMostOneMatch: true } singleMatch)
@@ -194,7 +194,7 @@ internal sealed class MongoPipelineFactory
     }
 
     // Renders an operand sub-pipeline. A right-nested set op (A.Concat(B.Union(C))) puts a set-op stage inside
-    // an operand; it expands to several documents, so it's handled here rather than by single-document
+    // an operand; it expands to several documents, as the unwind of a single match may, so they're handled here rather than by single-document
     // RenderStage. Anything else, including a deferred stage, goes to RenderStage and fails closed there.
     private static IEnumerable<BsonDocument> RenderOperandStages(
         IEnumerable<MongoPipelineStage> stages,
@@ -211,6 +211,11 @@ internal sealed class MongoPipelineFactory
             else if (stage is MongoSetDifferenceStage nestedSetDiff)
             {
                 foreach (var rendered in RenderSetDifference(nestedSetDiff, renderer, placeholders))
+                    yield return rendered;
+            }
+            else if (stage is MongoUnwindStage { AtMostOneMatch: true } singleMatch)
+            {
+                foreach (var rendered in RenderSingleMatchUnwind(singleMatch))
                     yield return rendered;
             }
             else
@@ -268,7 +273,9 @@ internal sealed class MongoPipelineFactory
                     new BsonDocument("$meta", "vectorSearchScore"))),
             MongoGroupAccumulatorStage group => RenderGroup(group, placeholders),
             MongoGroupStage keyedGroup => RenderKeyedGroup(keyedGroup, placeholders),
+            MongoGroupKeyValuesStage keyValues => RenderGroupKeyValues(keyValues.Grouping),
             // First half of the whole-entity Distinct() dedup, shared with RenderUnionWith's Union dedup.
+            MongoGroupByRootStage { By: { } by } => RenderGroupByValues(by, placeholders),
             MongoGroupByRootStage => GroupByRootStage(),
             // First half of the unordered Last()/LastOrDefault() pattern.
             MongoLastRowStage => new BsonDocument("$group",
@@ -288,12 +295,11 @@ internal sealed class MongoPipelineFactory
     /// </remarks>
     private static Func<MongoNativeBuildContext, BsonDocument> CreateVectorSearchBuilder(
         MongoVectorSearch search,
-        MongoQueryLanguageRenderer renderer,
         PlaceholderTable placeholders)
     {
         var preFilterTemplate = search.PreFilter is null
             ? null
-            : (BsonDocument)renderer.Render(search.PreFilter, placeholders);
+            : (BsonDocument)new MongoQueryLanguageRenderer { IsVectorSearchFilter = true }.Render(search.PreFilter, placeholders);
 
         return context =>
         {
@@ -380,7 +386,18 @@ internal sealed class MongoPipelineFactory
     {
         // $project reads a bare value as an inclusion/exclusion flag, so a constant/parameter leaf
         // (Select(x => 8)) must be $literal-wrapped, or a 0/false constant aborts the aggregate.
-        var body = RenderFields(stage.Projections, placeholders);
+        var body = RenderFields(stage.Projections, placeholders, stage.MissingAsNull ? stage.PresentDocuments : null);
+
+        // The rows of a set operation are compared as documents, with the order of their fields. The server takes a new object apart into the paths of its
+        // members, and one of its two engines puts those first ({ N, Name } for { Name, N: { V } }). It can't do that to the value of an expression.
+        if (stage.MissingAsNull)
+        {
+            foreach (var projection in stage.Projections)
+            {
+                if (projection.ServerExpression is MongoDocumentConstructionExpression && body.TryGetValue(projection.Alias, out var made))
+                    body[projection.Alias] = new BsonDocument("$mergeObjects", new BsonArray { made });
+            }
+        }
 
         // Suppress the default _id unless the projection deliberately emits an "_id" output field.
         if (!body.Contains("_id"))
@@ -398,19 +415,32 @@ internal sealed class MongoPipelineFactory
         => new("$set", RenderFields(stage.Fields, placeholders));
 
     // One "<alias>: <value>" element per field, each value $literal-wrapped if a constant/parameter (see RenderBranch).
-    private static BsonDocument RenderFields(IEnumerable<MongoProjection> fields, PlaceholderTable placeholders)
+    private static BsonDocument RenderFields(
+        IEnumerable<MongoProjection> fields, PlaceholderTable placeholders, IReadOnlyList<string>? missingAsNullExceptIn = null)
     {
         var body = new BsonDocument();
         foreach (var field in fields)
         {
+            if (field.InsideProjectedDocument)
+                continue;
+
             body.Add(
                 field.Alias,
                 field.PrunedElementFields is { } keptFields && field.Expression is MongoElementRefExpression arrayRef
                     ? RenderPrunedArray(arrayRef.Path, keptFields)
-                    : MongoAggregationExpressionRenderer.RenderBranch(field.Expression, placeholders));
+                    : RenderField(field.ServerExpression, placeholders, missingAsNullExceptIn));
         }
 
         return body;
+    }
+
+    private static BsonValue RenderField(
+        MongoExpression expression, PlaceholderTable placeholders, IReadOnlyList<string>? missingAsNullExceptIn)
+    {
+        var rendered = MongoAggregationExpressionRenderer.RenderBranch(expression, placeholders);
+        return missingAsNullExceptIn is { } present
+            ? MongoAggregationExpressionRenderer.ComparedMissingAsNull(expression, rendered, present)
+            : rendered;
     }
 
     // A projected owned array with the sub-documents and arrays its consumer never reads left out of each element
@@ -438,6 +468,28 @@ internal sealed class MongoPipelineFactory
         return new BsonDocument("$cond", new BsonArray { new BsonDocument("$isArray", array), map, array });
     }
 
+    // The first document for each combination of the values. A missing value counts as null, unless it can't be null: then it is read differently.
+    private static BsonDocument RenderGroupByValues(IReadOnlyList<MongoProjection> values, PlaceholderTable placeholders)
+    {
+        var key = new BsonDocument();
+        foreach (var value in values)
+        {
+            key.Add(
+                "k" + key.ElementCount,
+                TryRenderInstantKey(value.ServerExpression, placeholders) is { } instants ? instants
+                    : value.Expression is MongoElementRefExpression { OwnedValue: { } owned, Path: var path }
+                    ? MongoAggregationExpressionRenderer.TryRenderOwnedContents(owned, path)
+                      ?? throw new NativeTranslationNotSupportedException("The members of an owned object can't be compared.")
+                    : RenderField(
+                        value.ServerExpression, placeholders,
+                        missingAsNullExceptIn: value.ServerExpression is MongoFieldExpression { Property.IsNullable: false } ? null : []));
+        }
+
+        return new BsonDocument(
+            "$group",
+            new BsonDocument { { "_id", key }, { MongoGroupByRootStage.FirstField, new BsonDocument("$first", "$$ROOT") } });
+    }
+
     private static BsonDocument RenderUnset(MongoUnsetStage stage)
         => new("$unset", new BsonArray(stage.FieldNames));
 
@@ -447,13 +499,31 @@ internal sealed class MongoPipelineFactory
     private static BsonDocument RenderGroup(MongoGroupAccumulatorStage stage, PlaceholderTable placeholders)
     {
         var operand = MongoAggregationExpressionRenderer.RenderOperand(stage.Operand, placeholders);
-        return new BsonDocument("$group", new BsonDocument
+        if (stage.WrapsOperand)
+        {
+            var wrapped = new BsonDocument(NativeAggregateReadBack.WrappedValueField, operand);
+            operand = stage.SkipsNullOperand
+                ? new BsonDocument("$cond", new BsonArray
+                {
+                    new BsonDocument("$eq", new BsonArray { operand, BsonNull.Value }), BsonNull.Value, wrapped
+                })
+                : wrapped;
+        }
+
+        var group = new BsonDocument
         {
             { "_id", BsonNull.Value },
-            { stage.OutputField, new BsonDocument(
-                stage.Accumulator,
-                stage.WrapsOperand ? new BsonDocument(NativeAggregateReadBack.WrappedValueField, operand) : operand) }
-        });
+            { stage.OutputField, new BsonDocument(stage.Accumulator, operand) }
+        };
+
+        if (stage.NullRowField is { } nullRowField)
+        {
+            // MISSING sorts below null, and true above false.
+            var checkedOperand = MongoAggregationExpressionRenderer.RenderOperand(stage.Operand, placeholders);
+            group.Add(nullRowField, new BsonDocument("$max", new BsonDocument("$lte", new BsonArray { checkedOperand, BsonNull.Value })));
+        }
+
+        return new BsonDocument("$group", group);
     }
 
     private static BsonDocument RenderKeyedGroup(MongoGroupStage stage, PlaceholderTable placeholders)
@@ -466,7 +536,17 @@ internal sealed class MongoPipelineFactory
             var idDoc = new BsonDocument();
             foreach (var part in grouping.Key)
             {
-                idDoc.Add(part.Name, RenderCompositeKeyPart(part.FieldRef, placeholders));
+                // A part of a construction inside the key is named by its path.
+                var owner = idDoc;
+                var names = part.Name!.Split('.');
+                foreach (var name in names[..^1])
+                {
+                    if (!owner.Contains(name))
+                        owner.Add(name, new BsonDocument());
+                    owner = owner[name].AsBsonDocument;
+                }
+
+                owner.Add(names[^1], TryRenderInstantKey(part.FieldRef, placeholders) ?? TryRenderKeyObject(part) ?? RenderCompositeKeyPart(part.FieldRef, placeholders));
                 if (part.MarksMissing)
                 {
                     // `$type` answers "missing" only for MISSING (an explicit null is "null"); see MarksMissing.
@@ -482,7 +562,7 @@ internal sealed class MongoPipelineFactory
         {
             // A constant/parameter key part is $literal-wrapped: a "$"-prefixed string as _id (or an _id sub-field)
             // would otherwise be read as a field path and silently group by that field.
-            id = MongoAggregationExpressionRenderer.RenderBranch(grouping.Key[0].FieldRef, placeholders);
+            id = TryRenderInstantKey(grouping.Key[0].FieldRef, placeholders) ?? TryRenderKeyObject(grouping.Key[0]) ?? MongoAggregationExpressionRenderer.RenderBranch(grouping.Key[0].FieldRef, placeholders);
         }
 
         var group = new BsonDocument { { "_id", id } };
@@ -495,16 +575,78 @@ internal sealed class MongoPipelineFactory
             group.Add(acc.OutputField, new BsonDocument(acc.Operator, operand));
         }
 
+        for (var i = 0; i < grouping.Key.Count; i++)
+        {
+            var part = grouping.Key[i];
+            if (InstantKeys.HasInstant(part.FieldRef))
+            {
+                group.Add(
+                    MongoGroupKeyValuesStage.FieldName(grouping, i),
+                    new BsonDocument("$first", TryRenderKeyObject(part) ?? RenderCompositeKeyPart(part.FieldRef, placeholders)));
+            }
+        }
+
         return new BsonDocument("$group", group);
     }
+
+    // The first stored value of each group in the place of the instant that it was grouped by.
+    private static BsonDocument RenderGroupKeyValues(MongoGrouping grouping)
+    {
+        var values = new BsonDocument();
+        for (var i = 0; i < grouping.Key.Count; i++)
+        {
+            if (InstantKeys.HasInstant(grouping.Key[i].FieldRef))
+            {
+                values.Add(
+                    grouping.IsCompositeKey ? "_id." + grouping.Key[i].Name : "_id",
+                    MongoAggregationExpressionRenderer.IfNull("$" + MongoGroupKeyValuesStage.FieldName(grouping, i), BsonNull.Value));
+            }
+        }
+
+        return new BsonDocument("$set", values);
+    }
+
+    // A value with a DateTimeOffset in it as it is compared, by the instant, or null for any other value.
+    private static BsonValue? TryRenderInstantKey(MongoExpression value, PlaceholderTable placeholders)
+    {
+        if (!InstantKeys.HasInstant(value))
+            return null;
+
+        return value switch
+        {
+            MongoElementRefExpression { OwnedValue: { } owned, Path: var path }
+                => MongoAggregationExpressionRenderer.TryRenderOwnedContents(owned, path, byInstant: true)
+                   ?? throw new NativeTranslationNotSupportedException("The members of an owned object can't be compared."),
+            MongoDocumentConstructionExpression construction
+                when MongoAggregationExpressionRenderer.RenderBranch(construction, placeholders) is BsonDocument document
+                => MongoAggregationExpressionRenderer.RewriteMembers(
+                    construction, document,
+                    (member, rendered, _) => TryRenderInstantKey(member, placeholders) ?? MissingKeyPartAsNull(member, rendered)),
+            _ => MongoAggregationExpressionRenderer.RenderBranch(new MongoInstantExpression(value, isKey: true), placeholders)
+        };
+    }
+
+    // A whole object in the key, by its mapped members, or null if it isn't there.
+    private static BsonDocument? TryRenderKeyObject(MongoGroupingKeyPart part)
+        => part.FieldRef is MongoElementRefExpression { OwnedValue: { } value, Path: var path }
+            ? MongoAggregationExpressionRenderer.TryRenderOwnedContents(value, path)
+              ?? throw new NativeTranslationNotSupportedException("The members of an object in the key can't be compared.")
+            : null;
 
     // A composite _id omits a sub-key whose value is missing, so later reads of "_id.<Name>" (HAVING, flatten $project, projection
     // ternaries) would see missing, not null: $eq: [missing, null] is false and a missing and a null part would form two groups
     // where C# forms one. $ifNull: [part, null] normalizes once, here, for every part that may be null. A single-part _id needs
     // no wrapping ($group already groups a missing scalar _id as null). Each part is $literal-wrapped as in RenderKeyedGroup.
+    // The members of a constructed object in the key are read the same way.
     private static BsonValue RenderCompositeKeyPart(MongoExpression fieldRef, PlaceholderTable placeholders)
+        => MissingKeyPartAsNull(fieldRef, MongoAggregationExpressionRenderer.RenderBranch(fieldRef, placeholders));
+
+    private static BsonValue MissingKeyPartAsNull(MongoExpression fieldRef, BsonValue rendered)
     {
-        var rendered = MongoAggregationExpressionRenderer.RenderBranch(fieldRef, placeholders);
+        if (fieldRef is MongoDocumentConstructionExpression construction && rendered is BsonDocument document)
+            return MongoAggregationExpressionRenderer.RewriteMembers(
+                construction, document, (value, member, _) => MissingKeyPartAsNull(value, member));
+
         return fieldRef is not (MongoConstantExpression or MongoParameterExpression
                    or MongoFieldExpression { NullSafe: true }) // already renders as $ifNull
                && MongoAggregationExpressionRenderer.MayBeNull(fieldRef)
@@ -515,7 +657,16 @@ internal sealed class MongoPipelineFactory
     private static BsonDocument RenderSkip(
         MongoSkipStage stage,
         PlaceholderTable placeholders)
-        => new BsonDocument("$skip", MongoValueRenderer.RenderValue(stage.Offset, placeholders));
+        => RenderSkip(stage.Offset, stage.NegativeIsEmpty, placeholders);
+
+    private static BsonDocument RenderSkip(MongoExpression count, bool negativeIsEmpty, PlaceholderTable placeholders)
+    {
+        var skip = new BsonDocument("$skip", MongoValueRenderer.RenderValue(count, placeholders));
+        if (negativeIsEmpty)
+            skip.Add(NegativeSkipIsEmptyMarker, true);
+
+        return skip;
+    }
 
     private static BsonDocument RenderLimit(
         MongoLimitStage stage,
@@ -547,13 +698,20 @@ internal sealed class MongoPipelineFactory
         BsonDocument? compositeLet = null;
         if (lookup.CompositeKey is { } compositeKey)
         {
-            var (let, match) = LookupExpression.CompositeKeyLetAndMatch(compositeKey);
+            var (let, match) = LookupExpression.CompositeKeyLetAndMatch(compositeKey, byInstant: !lookup.ConnectsEntities);
             compositeLet = let;
             stages.Add(new BsonDocument("$match", new BsonDocument("$expr", match)));
         }
 
         if (outerGate is not null)
             stages.Add(outerGate);
+
+        // The key and pipeline form without a `let` of its own adds the guard itself.
+        if (compositeLet is not null && lookup.KeyGuard is { } guard)
+        {
+            guard.AddLet(compositeLet);
+            stages.Add(guard.ToMatchStage());
+        }
 
         // A null local key that must match nothing needs the let form; the filter then follows the key match.
         if (lookup.ExcludesNullLocalKey)
@@ -576,18 +734,12 @@ internal sealed class MongoPipelineFactory
         }
 
         if (lookup.ElementSkip is { } skip)
-        {
-            var skipStage = new BsonDocument("$skip", MongoValueRenderer.RenderValue(skip, placeholders));
-            if (lookup.ElementSkipNegativeIsEmpty)
-                skipStage.Add(NegativeSkipIsEmptyMarker, true);
-
-            stages.Add(skipStage);
-        }
+            stages.Add(RenderSkip(skip, lookup.ElementSkipNegativeIsEmpty, placeholders));
 
         if (lookup.ElementLimit is { } limit)
             stages.Add(new BsonDocument("$limit", MongoValueRenderer.RenderValue(limit, placeholders)));
 
-        stages.AddRange(lookup.PipelineStages);
+        stages.AddRange(lookup.PipelineStages.Select(s => RenderLookupPipelineStage(s, renderer, placeholders)));
 
         if (compositeLet is not null)
         {
@@ -614,18 +766,7 @@ internal sealed class MongoPipelineFactory
             });
         }
 
-        var plain = new BsonDocument
-        {
-            { "from", lookup.From },
-            { "localField", lookup.LocalField },
-            { "foreignField", lookup.ForeignField }
-        };
-        if (outerLet.ElementCount > 0)
-            plain.Add("let", outerLet);
-
-        plain.Add("pipeline", stages);
-        plain.Add("as", lookup.As);
-        return new BsonDocument("$lookup", plain);
+        return lookup.ToKeyedLookupStageDocument(stages, outerLet);
     }
 
     private static BsonDocument RenderLookup(
@@ -642,33 +783,14 @@ internal sealed class MongoPipelineFactory
         // A lookup only a Count reads brings back the count, not every related document.
         if (lookup.RendersAsCount)
         {
-            return new BsonDocument("$lookup", new BsonDocument
-            {
-                { "from", lookup.From },
-                { "localField", lookup.LocalField },
-                { "foreignField", lookup.ForeignField },
-                { "pipeline", new BsonArray { new BsonDocument("$count", LookupExpression.CountField) } },
-                { "as", lookup.As }
-            });
+            return lookup.ToKeyedLookupStageDocument([.. NarrowingStages(), new BsonDocument("$count", LookupExpression.CountField)]);
         }
 
         // A lookup only a bare Any reads brings back one id, and the scan stops at the first match.
         if (lookup.RendersAsPresence)
         {
-            return new BsonDocument("$lookup", new BsonDocument
-            {
-                { "from", lookup.From },
-                { "localField", lookup.LocalField },
-                { "foreignField", lookup.ForeignField },
-                {
-                    "pipeline", new BsonArray
-                    {
-                        new BsonDocument("$limit", 1),
-                        new BsonDocument("$project", new BsonDocument("_id", 1))
-                    }
-                },
-                { "as", lookup.As }
-            });
+            return lookup.ToKeyedLookupStageDocument(
+                [.. NarrowingStages(), new BsonDocument("$limit", 1), new BsonDocument("$project", new BsonDocument("_id", 1))]);
         }
 
         // CorrelatedReducer uses localField/foreignField plus a pipeline ($match/$sort/$limit:1): an indexable
@@ -676,19 +798,34 @@ internal sealed class MongoPipelineFactory
         // which have no single equality field at this level.
         if (lookup.PipelineKind == LookupPipelineKind.CorrelatedReducer)
         {
-            var lookupDoc = new BsonDocument
-            {
-                { "from", lookup.From },
-                { "localField", lookup.LocalField },
-                { "foreignField", lookup.ForeignField },
-                { "pipeline", new BsonArray(lookup.PipelineStages) },
-                { "as", lookup.As }
-            };
-            return new BsonDocument("$lookup", lookupDoc);
+            return lookup.ToKeyedLookupStageDocument(
+                new BsonArray(lookup.PipelineStages.Select(s => RenderLookupPipelineStage(s, renderer, placeholders))));
         }
 
-        return lookup.ToLookupStageDocument();
+        return lookup.ToLookupStageDocument(s => RenderLookupPipelineStage(s, renderer, placeholders));
+
+        // The only stages a lookup that renders as a count or a presence can have: the $match on the discriminator of a derived type.
+        IEnumerable<BsonDocument> NarrowingStages()
+            => lookup.PipelineStages.Select(s => RenderLookupPipelineStage(s, renderer, placeholders));
     }
+
+    // A filter's parameters go through the placeholder table, so they are read per execution.
+    private static BsonDocument RenderLookupPipelineStage(
+        LookupPipelineStage stage,
+        MongoQueryLanguageRenderer renderer,
+        PlaceholderTable placeholders)
+        => stage switch
+        {
+            LookupDocumentStage document => document.Document,
+            LookupFilterStage filter => new BsonDocument("$match", renderer.Render(filter.Predicate, placeholders)),
+            LookupNestedStage nested => RenderLookup(nested.Lookup, renderer, placeholders),
+            // NormalizePagingStages then applies to it the rules it applies to the root's Skip and Take.
+            LookupPagingStage paging => new BsonDocument(
+                paging.Operator,
+                MongoValueRenderer.RenderValue(
+                    new MongoParameterExpression(paging.ParameterName, forSerialization: null, valueType: typeof(int)), placeholders)),
+            _ => throw new NativeTranslationNotSupportedException($"Unsupported $lookup pipeline stage '{stage.GetType().Name}'.")
+        };
 
     /// <summary>
     /// The <c>let</c> variables and the <c>$match</c> of a lookup's <see cref="LookupExpression.OuterConditions"/>: each outer field
@@ -753,10 +890,15 @@ internal sealed class MongoPipelineFactory
             { "pipeline", innerPipeline }
         });
 
-        if (stage.Dedup)
+        if (stage is { Dedup: true, By: { } by })
+        {
+            yield return RenderGroupByValues(by, placeholders);
+            yield return ReplaceRootStage(MongoGroupByRootStage.FirstField);
+        }
+        else if (stage.Dedup)
         {
             yield return GroupByRootStage();
-            yield return ReplaceRootWithIdStage();
+            yield return ReplaceRootStage("_id");
         }
     }
 
@@ -768,22 +910,32 @@ internal sealed class MongoPipelineFactory
         MongoQueryLanguageRenderer renderer,
         PlaceholderTable placeholders)
     {
-        static BsonDocument Tag(bool a, bool b) => new("$project", new BsonDocument
+        // With values to compare, those are the _id of the first $group, and stay beside the first document of the group as _key.
+        var by = stage.By;
+        BsonDocument Dedup() => by is null ? GroupByRootStage() : RenderGroupByValues(by, placeholders);
+        BsonDocument Tag(bool a, bool b)
         {
-            { "_id", 0 },
-            { "_doc", "$_id" },
-            { "_a", new BsonDocument("$literal", a) },
-            { "_b", new BsonDocument("$literal", b) }
-        });
+            var tagged = new BsonDocument
+            {
+                { "_id", 0 },
+                { "_doc", by is null ? "$_id" : "$" + MongoGroupByRootStage.FirstField },
+                { "_a", new BsonDocument("$literal", a) },
+                { "_b", new BsonDocument("$literal", b) }
+            };
+            if (by is not null)
+                tagged.Add("_key", "$_id");
 
-        yield return GroupByRootStage();
+            return new BsonDocument("$project", tagged);
+        }
+
+        yield return Dedup();
         yield return Tag(a: true, b: false);
 
         // Inner (second operand) side, rendered into the shared placeholder table, itself deduped + tagged.
         var innerPipeline = new BsonArray();
-        foreach (var operandStage in stage.OperandStages)
-            innerPipeline.Add(RenderStage(operandStage, renderer, placeholders));   // shared placeholders
-        innerPipeline.Add(GroupByRootStage());
+        foreach (var rendered in RenderOperandStages(stage.OperandStages, renderer, placeholders))
+            innerPipeline.Add(rendered);   // shared placeholders
+        innerPipeline.Add(Dedup());
         innerPipeline.Add(Tag(a: false, b: true));
         yield return new BsonDocument("$unionWith", new BsonDocument
         {
@@ -793,26 +945,30 @@ internal sealed class MongoPipelineFactory
 
         // Re-unify by full document; collapse the side flags (BSON false < true, so $max over the group is
         // "present on that side").
-        yield return new BsonDocument("$group", new BsonDocument
+        var regroup = new BsonDocument
         {
-            { "_id", "$_doc" },
+            { "_id", by is null ? "$_doc" : "$_key" },
             { "_a", new BsonDocument("$max", "$_a") },
             { "_b", new BsonDocument("$max", "$_b") }
-        });
+        };
+        if (by is not null)
+            regroup.Add("_doc", new BsonDocument("$first", "$_doc"));
+
+        yield return new BsonDocument("$group", regroup);
 
         var keepInB = stage.Kind == MongoSetOperationKind.Intersect;
         yield return new BsonDocument("$match", new BsonDocument { { "_a", true }, { "_b", keepInB } });
 
-        yield return ReplaceRootWithIdStage();
+        yield return ReplaceRootStage(by is null ? "_id" : "_doc");
     }
 
     // { $group: { _id: "$$ROOT" } }: whole-document dedup (Distinct(), Union, each Intersect/Except side).
     private static BsonDocument GroupByRootStage()
         => new("$group", new BsonDocument("_id", "$$ROOT"));
 
-    // { $replaceRoot: { newRoot: "$_id" } }: restores the document a preceding $group put under _id.
-    private static BsonDocument ReplaceRootWithIdStage()
-        => new("$replaceRoot", new BsonDocument("newRoot", "$_id"));
+    // { $replaceRoot: { newRoot: "$_id" } }: restores the document a preceding $group put under the field.
+    private static BsonDocument ReplaceRootStage(string field)
+        => new("$replaceRoot", new BsonDocument("newRoot", "$" + field));
 
     /// <summary>
     /// Clones the template and substitutes every placeholder sentinel with its serialized runtime value.
@@ -938,12 +1094,47 @@ internal sealed class MongoPipelineFactory
         {
             var element = doc.GetElement(i);
             var newValue = SubstituteValue(element.Value, parameterValues);
-            if (!ReferenceEquals(newValue, element.Value))
+            if (ReferenceEquals(newValue, element.Value))
+                continue;
+
+            if (MongoQueryLanguageRenderer.StrictOperator(element.Name) is { } strict && IsNullParameter(element.Value, parameterValues))
+            {
+                doc.RemoveAt(i--);
+                doc[strict] = newValue;
+            }
+            else
+            {
                 doc[i] = newValue;
+            }
         }
 
         return doc;
     }
+
+    /// <summary>Whether <paramref name="sentinel"/> stands for a parameter whose value is null in this execution.</summary>
+    /// <remarks>
+    /// The .NET value, and not what it is stored as. A range that is to match null has <see cref="BsonNull"/> as its ends
+    /// (<c>x.Sent == sent</c> over a <see cref="DateTimeOffset"/>), and a converter can store a value as null.
+    /// </remarks>
+    private bool IsNullParameter(BsonValue sentinel, IReadOnlyDictionary<string, object?> parameterValues)
+    {
+        if (!PlaceholderTable.TryGetPlaceholderIndex(sentinel, out var index))
+            return false;
+
+        var entry = _placeholders.Entries[index];
+        var value = parameterValues[entry.Name];
+        return (entry.ArrayElementIndex is { } elementIndex ? ElementOf(value, elementIndex, entry.Name, index) : value) is null;
+    }
+
+    private static object? ElementOf(object? value, int elementIndex, string name, int index)
+        => value switch
+        {
+            System.Collections.IList list => list[elementIndex],
+            System.Runtime.CompilerServices.ITuple tuple => tuple[elementIndex],
+            _ => throw new InvalidOperationException(
+                $"MongoPipelineFactory.Build: parameter '{name}' (placeholder index {index}) "
+                + $"was expected to be an array/list or tuple but was '{value?.GetType().Name ?? "null"}'.")
+        };
 
     private BsonValue SubstituteValue(
         BsonValue value,
@@ -951,7 +1142,19 @@ internal sealed class MongoPipelineFactory
     {
         // Test for sentinel BEFORE recursing — a sentinel is a one-element BsonDocument.
         if (PlaceholderTable.TryGetPlaceholderIndex(value, out var index))
-            return SerializeParameter(index, parameterValues);
+        {
+            var parameterValue = SerializeParameter(index, parameterValues);
+            return _placeholders.Entries[index] switch
+            {
+                { ArrayEquality: { } comparison } entry
+                    => MongoQueryLanguageRenderer.ArrayEqualityOperators(comparison, parameterValue, entry.ItemsCanBeArrays),
+                { NestedArrayMembershipPath: { } path }
+                    => MongoQueryLanguageRenderer.NestedArrayMembershipFilters(path, parameterValue.AsBsonArray),
+                { ArrayMembershipNegated: { } negated }
+                    => MongoQueryLanguageRenderer.ArrayMembershipOperators(negated, parameterValue.AsBsonArray),
+                _ => parameterValue
+            };
+        }
 
         return value switch
         {
@@ -985,7 +1188,7 @@ internal sealed class MongoPipelineFactory
         IReadOnlyDictionary<string, object?> parameterValues)
     {
         var (name, serializer, isArray, regexKind, entityMemberProperty, arrayElementIndex, regexOptions, compositeKeys,
-                stringComparison) =
+                stringComparison, bitTest, nullMatchesNull) =
             _placeholders.Entries[index];
 
         // Coerces to the serializer's ValueType (which differs from the property ClrType the compile-time path
@@ -1022,7 +1225,9 @@ internal sealed class MongoPipelineFactory
                     continue;
                 }
 
-                array.Add(Serialize(getter.GetClrValue(element)));
+                // An entity without a key is equal to no document, also to none at all, which a null item is.
+                if (getter.GetClrValue(element) is { } key)
+                    array.Add(Serialize(key));
             }
 
             return array;
@@ -1040,24 +1245,23 @@ internal sealed class MongoPipelineFactory
             rawValue = entityMemberProperty.GetGetter().GetClrValue(rawValue);
         }
 
+        // An entity without a key is equal to no document, also to a missing one, whose key reads as null: no document has this key.
+        if (rawValue is null && _placeholders.Entries[index].IsEntityKey)
+            return BsonMinKey.Value;
+
         // `args[0]` into a compiled query's array parameter (NativeQueryParameter.TryGetParameterArrayElementIndex)
         // or an element of a funcletized Tuple (MongoExpressionTranslator.TryDecomposeTupleOperand): the value is
         // the whole list/tuple, so extract the element per execution.
         if (arrayElementIndex is int elementIndex)
-        {
-            rawValue = rawValue switch
-            {
-                System.Collections.IList list => list[elementIndex],
-                System.Runtime.CompilerServices.ITuple tuple => tuple[elementIndex],
-                _ => throw new InvalidOperationException(
-                    $"MongoPipelineFactory.Build: parameter '{name}' (placeholder index {index}) "
-                    + $"was expected to be an array/list or tuple but was '{rawValue?.GetType().Name ?? "null"}'.")
-            };
-        }
+            rawValue = ElementOf(rawValue, elementIndex, name, index);
 
         // Parameterized string.Compare/CompareTo: the operators depend on whether the value is null.
         if (stringComparison is { } relation)
-            return MongoQueryLanguageRenderer.StringComparisonOperators(relation, BsonValue.Create(rawValue));
+            return MongoQueryLanguageRenderer.StringComparisonOperators(relation, serializer is null ? BsonValue.Create(rawValue) : Serialize(rawValue));
+
+        // Parameterized flag test: the operators depend on the value's sign and on whether it is null.
+        if (bitTest is { } expected)
+            return MongoQueryLanguageRenderer.ParameterBitTestOperators(rawValue, expected);
 
         // Parameterized StartsWith/EndsWith/Contains/Like: escape and anchor per execution; a Regex.IsMatch pattern
         // passes through verbatim. Matches MongoQueryLanguageRenderer.RenderRegex's constant branch.
@@ -1069,7 +1273,11 @@ internal sealed class MongoPipelineFactory
             // null Regex.IsMatch pattern gets the same, but there EF's negated form returns no rows (NOT NULL is
             // NULL) while this returns every row: a known divergence, pinned by NativeStringNullTermTests.
             // "(?!)" can never match, so { $not: /(?!)/ } is the complement.
-            if (rawValue is null)
+            // A string.Equals against a captured null matches a null or missing field, which the value BsonNull says.
+            if (rawValue is null && nullMatchesNull)
+                return BsonNull.Value;
+
+            if (rawValue is null || rawValue == MongoRegexPatternBuilder.NoTerm)
                 return new BsonRegularExpression(MongoRegexPatternBuilder.NeverMatchPattern);
 
             var term = rawValue is char ch ? ch.ToString() : (string)rawValue;
@@ -1077,10 +1285,9 @@ internal sealed class MongoPipelineFactory
             return new BsonRegularExpression(pattern, regexOptions);
         }
 
-        // Property-less primitive (e.g. Skip/Take count): serialize via BsonValue.Create. A char has no BSON form;
-        // it only reaches here as a string-operator operand (TranslateCharAsString), so it is a one-char string.
+        // No property (a Skip/Take count, a branch of ?:): only the value's type to go on. The char operand of a string operator has a serializer.
         if (serializer is null)
-            return rawValue is char c ? new BsonString(c.ToString()) : BsonValue.Create(rawValue);
+            return MongoValueRenderer.SerializeByType(rawValue);
 
         // Parameterized $in/$nin collection: serialize each element with the element serializer.
         if (isArray)

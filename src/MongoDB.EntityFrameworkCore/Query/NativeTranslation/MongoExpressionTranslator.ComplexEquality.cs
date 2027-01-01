@@ -236,18 +236,12 @@ internal sealed partial class MongoExpressionTranslator
         result = null;
         if (!TryMatchComplexCollectionContains(call, out var collection, out var item)
             || !TryResolveEmbeddedCollectionPath(UnwrapAsQueryable(Unwrap(collection)), out var arrayPath, out var elementType, out var isOuter)
-            || isOuter
-            || elementType is not IComplexType elementComplexType
-            || elementComplexType.ComplexProperty is not { IsCollection: true } collectionProperty
-            || !TryClassifyComplexComparand(Unwrap(item), collectionProperty, out var comparand)
-            || comparand is ComplexComparand.Stored)
+            || isOuter)
         {
             return false;
         }
 
-        // mayBeAbsent: an element can be null. (TryBuildComplexEquality also ORs in the property's own optionality, which
-        // for a collection describes the array, not an element; already implied here.)
-        var pair = TryBuildComplexEquality(collectionProperty, CurrentElementPath, mayBeAbsent: true, comparand);
+        var pair = TryBuildComplexElementEquality(elementType, item);
         var elementPredicate = negated ? pair?.NotEqual : pair?.Equal;
         if (elementPredicate is null || !MongoAggregationExpressionRenderer.CanRender(elementPredicate))
             return false;
@@ -256,6 +250,24 @@ internal sealed partial class MongoExpressionTranslator
             new MongoElementRefExpression(arrayPath, collection.Type), elementPredicate,
             negated ? MongoQuantifierKind.All : MongoQuantifierKind.Any);
         return true;
+    }
+
+    private MongoExpression? TranslateComplexElementEquality(ITypeBase elementType, Expression item)
+        => TryBuildComplexElementEquality(elementType, item)?.Equal;
+
+    // Whether the current element of a complex collection equals `item`, and the exact complement.
+    private EqualityPair? TryBuildComplexElementEquality(ITypeBase elementType, Expression item)
+    {
+        if (elementType is not IComplexType { ComplexProperty: { IsCollection: true } collectionProperty }
+            || !TryClassifyComplexComparand(Unwrap(item), collectionProperty, out var comparand)
+            || comparand is ComplexComparand.Stored)
+        {
+            return null;
+        }
+
+        // mayBeAbsent: an element can be null. (TryBuildComplexEquality also ORs in the property's own optionality, which
+        // for a collection describes the array, not an element; already implied here.)
+        return TryBuildComplexEquality(collectionProperty, CurrentElementPath, mayBeAbsent: true, comparand);
     }
 
     /// <summary>
@@ -374,7 +386,7 @@ internal sealed partial class MongoExpressionTranslator
             {
                 var members = TryBuildMemberEquality(complexProperty.ComplexType, path, mayBeAbsent, runtime);
                 if (members is null)
-                    return null;
+                    return runtime.Getters.Count == 0 ? IsNullLikeParameter(complexProperty, path, runtime.ParameterName) : null;
 
                 // Which branch applies is known only per execution: (value is null AND stored is null/missing) OR
                 // (value is not null AND the value is present with matching members).
@@ -410,6 +422,26 @@ internal sealed partial class MongoExpressionTranslator
             default:
                 return null;
         }
+    }
+
+    /// <summary>
+    /// The equality with a variable of a value that has a member that can't be compared (a collection). The answer is known only if
+    /// the variable is null, as <c>c.Address == null</c>; the execution is refused if it isn't.
+    /// </summary>
+    private static EqualityPair IsNullLikeParameter(IComplexProperty complexProperty, string path, string parameterName)
+    {
+        var name = $"{complexProperty.DeclaringType.DisplayName()}.{complexProperty.Name}";
+        var typeName = complexProperty.ComplexType.DisplayName();
+        // True, or the evaluation throws, so it is a condition of both forms.
+        var parameterIsNull = new MongoParameterExpression(
+            NextComplexParameterName(), forSerialization: null, valueType: typeof(bool),
+            runtimeEvaluator: values => values[parameterName] is null
+                ? true
+                : throw new NativeTranslationNotSupportedException(ComplexTypeRefusals.ComparedWithNullOnly(name, typeName)));
+        var isNull = IsNullValue(complexProperty, path);
+        return new EqualityPair(
+            new MongoBinaryExpression(MongoBinaryOperator.AndAlso, parameterIsNull, isNull.Equal),
+            new MongoBinaryExpression(MongoBinaryOperator.AndAlso, parameterIsNull, isNull.NotEqual));
     }
 
     // A constant-false predicate and its complement, for a side that is never absent. Simplified away below.

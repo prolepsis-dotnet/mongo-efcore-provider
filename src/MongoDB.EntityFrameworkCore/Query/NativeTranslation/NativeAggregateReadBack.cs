@@ -14,7 +14,9 @@
  */
 
 using System;
+using System.Collections.Generic;
 using Microsoft.EntityFrameworkCore;
+using System.Linq;
 using Microsoft.EntityFrameworkCore.Metadata;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
@@ -22,7 +24,7 @@ using MongoDB.EntityFrameworkCore.Query.Expressions;
 namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 /// <summary>
-/// How a terminal <c>Min</c>/<c>Max</c> reads its server value back, and which operands the server can reduce faithfully.
+/// How a terminal <c>Min</c>/<c>Max</c>/<c>Average</c> reads its server value back, and which operands the server can reduce faithfully.
 /// </summary>
 internal static class NativeAggregateReadBack
 {
@@ -80,6 +82,114 @@ internal static class NativeAggregateReadBack
         => operand is MongoFieldExpression && MongoAggregationExpressionRenderer.ReadsThroughOptionalComplexParent(operand);
 
     /// <summary>
+    /// Whether <paramref name="cardinality"/> reduces a value of an optional reference, projected
+    /// (<see cref="MongoProjection.ThrowsWhenUnmatched"/>) or selected by the aggregate itself. A reference that isn't there is ordinary data: the reduction skips it, as SQL's
+    /// <c>MIN</c>/<c>MAX</c> do, and throws when it leaves no value (<see cref="ReadWrappedValue"/>). Not a value that throws for any null
+    /// (<see cref="MongoProjection.ThrowsOnNull"/>): the null can be that of a <c>.Value</c>.
+    /// </summary>
+    internal static bool SkipsUnmatched(MongoSelectDefinition select, MongoCardinality cardinality)
+        => cardinality.SkipsUnmatched
+           || cardinality.Selector is MongoElementRefExpression { Path: var alias }
+           && select.Projection.Any(p => p.Alias == alias && p is { ThrowsWhenUnmatched: true, ThrowsOnNull: false });
+
+    /// <summary>
+    /// Whether a non-nullable <c>Min</c>/<c>Max</c>/<c>Average</c> over the computed, possibly null <paramref name="operand"/> can be answered by throwing
+    /// when any row is null. Not when an operator may absorb the null into a value, and not for a reference that isn't there, which the
+    /// reduction skips. Not for a <see cref="bool"/> either, whose null is read as <see langword="false"/> (<see cref="ReadWrappedValue"/>).
+    /// </summary>
+    internal static bool CanThrowOnAnyNull(MongoSelectDefinition select, MongoExpression operand, Type resultType)
+    {
+        if (resultType == typeof(bool))
+            return false;
+
+        if (operand is MongoElementRefExpression { Path: var alias } reference
+            && select.Projection.FirstOrDefault(p => p.Alias == alias) is { } projection)
+        {
+            if (projection is { ThrowsWhenUnmatched: true, ThrowsOnNull: false })
+                return false;
+
+            // A reference flagged ThrowsOnNull already says that the null propagates to it; its projection may only be the flattening of a key.
+            if (!reference.ThrowsOnNull)
+                operand = projection.Expression;
+        }
+
+        return MongoAggregationExpressionRenderer.ClassifyNonNullableValueRead(resultType, operand) == NonNullableValueRead.ThrowOnNull;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="operand"/>, or a value of the rows that it reads, may be what a group or an array was reduced to
+    /// (<c>g.Max(o => o.Name.Length)</c>, <c>o.Lines.Sum(l => l.Text.Length)</c>) without a null that .NET throws for: the server's reductions skip one,
+    /// so nothing that reads the result can tell that there was one.
+    /// </summary>
+    internal static bool MayHaveSkippedNull(MongoSelectDefinition select, MongoExpression operand)
+    {
+        if (ReducesArrayWithNull(operand))
+            return true;
+
+        for (var stage = select; stage is not null; stage = stage.PriorStage)
+        {
+            if (stage.Projection.Any(projection => ReducesArrayWithNull(projection.Expression))
+                || stage.Grouping is { } grouping
+                && (grouping.Key.Any(part => ReducesArrayWithNull(part.FieldRef))
+                    || grouping.Accumulators.Any(
+                        accumulator => accumulator.Operand is { } reduced && (IsNullForValueType(reduced, []) || ReducesArrayWithNull(reduced)))))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool ReducesArrayWithNull(MongoExpression node)
+        => node switch
+           {
+               MongoMappedArrayReduceExpression reduction => IsNullForValueType(reduction.ElementExpression, []),
+               MongoArrayAggregateExpression { OperatorName: not MongoArrayAggregateExpression.SizeOperator } reduction
+                   => SelectsNull(reduction.Array),
+               _ => false
+           }
+           || node.Children.Any(ReducesArrayWithNull);
+
+    // Whether a selector in the array gives a null, other than for the elements that a `Where` before it left out.
+    private static bool SelectsNull(MongoArrayExpression array)
+    {
+        if (array is { Operation: MongoArrayOperation.Map, Argument: { } selector })
+        {
+            List<MongoExpression> present = [];
+            for (var source = array.Source; source is not null && source.Operation != MongoArrayOperation.Map; source = source.Source)
+            {
+                if (source is { Operation: MongoArrayOperation.Filter, Argument: { } condition })
+                    present.AddRange(MongoAggregationExpressionRenderer.ProvenNonNullWhen(condition, true));
+            }
+
+            if (IsNullForValueType(selector, present))
+                return true;
+        }
+
+        return array.Source is { } inner && SelectsNull(inner) || array.Second is { } second && SelectsNull(second);
+    }
+
+    // The reductions of .NET skip a null text or other reference too.
+    private static bool IsNullForValueType(MongoExpression value, IReadOnlyList<MongoExpression> present)
+        => value.Type.IsValueType && MongoAggregationExpressionRenderer.MayBeNullUnlessChecked(value, present);
+
+    /// <summary>The element that says whether a <see cref="FlagsNullRow"/> aggregate had a row without a value.</summary>
+    internal const string NullRowField = "n";
+
+    /// <summary>
+    /// Whether the aggregate's <c>$group</c> also says if any row was null (<see cref="NullRowField"/>). <c>$avg</c> skips a null, and unlike
+    /// the winner of a <c>$min</c>/<c>$max</c> its result can't show that there was one.
+    /// </summary>
+    internal static bool FlagsNullRow(MongoCardinality cardinality)
+        => cardinality is { Aggregate: MongoAggregateOperator.Average, ThrowsOnAnyNull: true };
+
+    /// <summary>Throws EF's "Nullable object must have a value." if a <see cref="FlagsNullRow"/> aggregate had a row without a value.</summary>
+    internal static void ThrowIfNullRow(MongoCardinality cardinality, BsonDocument result)
+    {
+        if (FlagsNullRow(cardinality) && result[NullRowField].AsBoolean)
+            throw new InvalidOperationException(RuntimeNullableValueMessage.Text);
+    }
+
+    /// <summary>
     /// The operand a terminal aggregate's <c>$group</c> accumulator reduces. For a <see cref="ReducesWrappedValue"/> aggregate whose
     /// operand may be MISSING where driver-LINQ renders null (a widening the translator dropped and the driver renders as
     /// <c>$toLong</c>; see <see cref="MongoAggregationExpressionRenderer.MayAnswerUnfaithfulMissing"/>), MISSING is mapped to null
@@ -90,6 +200,14 @@ internal static class NativeAggregateReadBack
         var operand = cardinality.Selector!;
         if (!ReducesWrappedValue(cardinality))
             return operand;
+
+        // A null orders below every value, so it wins a $min as it is. For a $max it stands in as MaxKey, which orders above every value.
+        // Coalescing also turns a MISSING operand into the null that throws.
+        if (cardinality.ThrowsOnAnyNull)
+        {
+            object? nullRow = cardinality.Aggregate == MongoAggregateOperator.Max ? BsonMaxKey.Value : null;
+            return new MongoCoalesceExpression(operand, new MongoConstantExpression(nullRow, forSerialization: null));
+        }
 
         var leaf = operand;
         if (operand is MongoElementRefExpression elementRef)
@@ -114,10 +232,14 @@ internal static class NativeAggregateReadBack
     /// </summary>
     internal static BsonValue? ReadWrappedValue(BsonValue wrapped, Type resultType)
     {
+        // Every operand was skipped (SkipsUnmatched).
+        if (wrapped.IsBsonNull)
+            throw new InvalidOperationException(RuntimeNullableValueMessage.Text);
+
         if (wrapped is not BsonDocument document || !document.TryGetValue(WrappedValueField, out var value))
             return null;
 
-        if (!value.IsBsonNull)
+        if (!value.IsBsonNull && !value.IsBsonMaxKey)
             return value;
 
         return MongoAggregationExpressionRenderer.DriverReadsNullAsDefault(resultType)
@@ -127,13 +249,13 @@ internal static class NativeAggregateReadBack
 
     /// <summary>
     /// Whether the server's <c>$min</c>/<c>$max</c> over <paramref name="property"/> orders like the CLR value. A default
-    /// <c>TimeSpan</c> is stored as an invariant string the server orders lexicographically; a numeric representation is fine.
+    /// <c>TimeSpan</c> is stored as an invariant string the server orders lexicographically; one stored as its ticks is fine.
     /// </summary>
     internal static bool HasFaithfulServerOrdering(IReadOnlyProperty property)
     {
         if (property.ClrType.UnwrapNullableType() != typeof(TimeSpan))
             return true;
 
-        return property.GetBsonRepresentation() is { BsonType: not BsonType.String };
+        return property is IProperty stored && StoredOrdering.PreservesClrOrderingForAggregateAndSort(stored);
     }
 }

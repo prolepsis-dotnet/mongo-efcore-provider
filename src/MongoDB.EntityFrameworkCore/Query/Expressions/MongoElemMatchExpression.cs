@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -43,6 +44,10 @@ internal sealed class MongoElemMatchExpression : MongoExpression
 
     /// <summary><see langword="true"/> for <c>!source.Any(...)</c>.</summary>
     public bool Negated { get; }
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => [ElementPredicate];
 
     /// <inheritdoc />
     public override Type Type => typeof(bool);

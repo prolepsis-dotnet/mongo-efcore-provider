@@ -115,4 +115,9 @@ public static class MongoAnnotationNames
     /// The key for the annotation declaring that a property's stored form orders and compares like its .NET value.
     /// </summary>
     public const string OrderPreservingStorage = Prefix + nameof(OrderPreservingStorage);
+
+    /// <summary>
+    /// Marks a property of an owned type that is part of its key, and so a copy of the owner's key, but is stored all the same.
+    /// </summary>
+    internal const string StoredOwnedTypeKey = Prefix + nameof(StoredOwnedTypeKey);
 }

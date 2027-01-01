@@ -37,7 +37,7 @@ area. Connection and encryption env vars: see root `AGENTS.md`.
   collection catalog changes` (code 246); don't run the projects concurrently against such a server. Heavy fixtures
   use `[CollectionDefinition]` + `[XUnitCollection]`; encryption and compatibility tests get their own collections.
 - **Functional tests seed and read `BsonDocument`, not the driver's typed collections (#163).** The driver is dropping the typed
-  collection API's class-map fallback (and, with it, driver LINQ), so a test says what it stores. `FunctionalTests` has
+  collection API's class-map fallback (and, with it, its LINQ provider), so a test says what it stores. `FunctionalTests` has
   `TemporaryDatabaseFixtureBase.NewCollection(...)` returning a `TestCollection` (name, database, `Insert(BsonDocument...)`,
   `FindAll()`/`Single()`/`First()`/`Count()`, and `Raw` for what those don't cover), and `SingleEntityDbContext.Create<TEntity>(testCollection)`
   takes the entity type explicitly. `NewCollection<TEntity>()` returns a `TestCollection<TEntity>` that only remembers the entity type, so
@@ -52,16 +52,9 @@ area. Connection and encryption env vars: see root `AGENTS.md`.
   Every namespace is converted and the typed helpers are gone, so don't bring the driver's typed API (`MongoDatabase.GetCollection<T>`,
   `InsertOne(new T ...)`, `Find(x => ...)`, `AsQueryable()`) back into a test.
 - The container server is cached per test process (random port). `ATLAS_URI="Disabled"` skips Atlas tests.
-- With `MONGODB_EF_QUERY_PROVIDER` unset the suites run under `NativeOnly`, the only tested mode. The spec MQL baselines are native
-  pipelines and are asserted by default; only a diagnostic `DriverLinq` run skips them (`TestQueryProvider.SkipMqlAssertionsFor`),
-  except for stores pinned to `Native` (`pinDefaultQueryProvider`). `MONGODB_EF_SKIP_MQL_ASSERTIONS=1` skips all of them
-  (the differential runner sets it) and `=0` asserts all of them; any other non-empty value throws. A test the driver's LINQ
-  provider cannot run asserts that failure under `MongoSpecTestHelpers.IsDriverLinq`, which is true only in a diagnostic
-  `DriverLinq` run, and keeps its native expectation otherwise.
-- `MONGODB_EF_QUERY_PROVIDER=Native|NativeOnly|DriverLinq` (case-insensitive) sets the query provider for every spec and
-  functional context (`TestQueryProvider`, the single resolver); `NativeOnly` makes any fallback throw.
-  `MONGODB_EF_NATIVE_ONLY=1` is an alias for `NativeOnly`. An unrecognised value, or the alias combined with a
-  different `MONGODB_EF_QUERY_PROVIDER`, throws at startup. MQL shape alone does not prove a query went native.
+- The spec MQL baselines are asserted by default. `MONGODB_EF_SKIP_MQL_ASSERTIONS=1` skips all of them and `=0` asserts all of them; any other non-empty value throws.
+- **Specification tests assert the result and its MQL, or the refusal (#183).** `SpecFails.TranslationFailed` and
+  `MongoSpecTestHelpers.AssertNativeTranslationFailedAsync` accept only a refusal by the provider, not an exception from the driver.
 - MQL assertions are field-order-sensitive; a new translator branch often needs baselines updated across many tests.
 - After a `Mongo:*` annotation change, regenerate design-time compiled-model output under
   `FunctionalTests/Design/Generated/EF{8,9,10}/`. `Encryption/` is gated on `CRYPT_SHARED_LIB_PATH` (tests skip silently, with
@@ -81,8 +74,9 @@ in behavior (including the test starting to pass) is detected.
 - **Assert the failure with `Utilities/SpecFails`**: `Throws`/`ThrowsAsync` (any exception, optional message fragment),
   `Throws<T>`/`ThrowsAsync<T>` (exact type; with a fragment it also checks the message; fails if the test unexpectedly passes),
   `Sync<T>`/`Async<T>` (unwrap `TargetInvocationException`/`AggregateException`), `SyncSomeRows<T>`/`AsyncSomeRows<T>` for theories
-  where only some rows fail or fail only in some environments, and `TranslationFailed`/`TranslationFailedAsync` (the translation fails
-  in whichever form the active query provider reports it).
+  where only some rows fail or fail only in some environments, and `TranslationFailed`/`TranslationFailedAsync` (the query is
+  refused; use this for every query that is not translated). Where the upstream test itself expects a refusal but asks for exactly
+  `InvalidOperationException`, use `ThrowsAsync<Xunit.Sdk.ThrowsException>(..., "NativeTranslationNotSupportedException")` (EF-X705).
   `Capture<T>`/`CaptureAsync<T>` return the exception when the override must inspect it. Never use raw `Assert.Throws*` in a `// Fails:`
   method: `python tests/tools/count-spec-fails.py --check` rejects it.
 - **Model adaptation lives in `Utilities/MongoSpecModelHelpers`**: `MapSingleKeysToId(modelBuilder, generateIntegerKeys, temporaryIntegerKeys)` (single-property
@@ -98,13 +92,9 @@ in behavior (including the test starting to pass) is detected.
 - **On EF11 (xUnit v3) a `new` hiding method is rejected** ("has overloads, which is not supported"). The hides are wrapped in `#if !EF11`,
   and an inherited test that fails as base is skipped at run time by `Ef11TestSkips.SkipIfListed(...)` from a field initializer in the test
   class (EF-X711). Upstream tests that exist only on some versions are wrapped the same way.
-- **Pin the default query provider for a ported suite.** CI runs the specification tests under `NativeOnly` (no fallback). Ported
-  suites are baselined in the default `Native` mode, so build their store with `new MongoTestStoreFactory(server, pinDefaultQueryProvider: true)`
-  (or a fixture that does). Without the pin, every test whose fallback is refused fails in that CI job. A pinned store keeps
-  asserting its MQL baselines; moving the pinned suites to `NativeOnly` is part of #183.
 - **Time zone dependent assertions.** CI runs in UTC; a developer machine often does not. A `DateTime` of kind Unspecified is treated as local
   time (EF-X006), so some known failures only appear outside UTC. `SpecFails.Either`/`EitherAsync` require a pass in a UTC environment and accept the
-  known failure elsewhere (see EF-X720). To reproduce CI on Linux/WSL, run with `TZ=UTC`.
+  known failure elsewhere, but never a refused query (see EF-X720). To reproduce CI on Linux/WSL, run with `TZ=UTC`.
 - **A ported fixture's database is shared, and a suite that writes to it must either roll back or reseed.** The relational providers roll back: EF begins a transaction on one context and never commits it, and the test class's `UseTransaction(DatabaseFacade, IDbContextTransaction)` hook enlists the other contexts. Override the hook with `facade.UseTransaction(transaction)` (`GraphUpdatesMongoTest`, `StoreGeneratedMongoTest`, `FieldMappingMongoTest`, ...) and the suite needs no reseed, keeps the model's unique indexes (a reseed drops them, which changes what some tests do) and runs far faster. A failed write aborts the whole MongoDB transaction, so this does not suit a test that carries on after an expected `SaveChanges` exception (none of the ported tracking suites needed to reseed). If a test writes (or a test that relational providers expect to throw succeeds here), later tests
   see its rows, in an order dependent way (EF-X700 was this). Reset the data afterwards (see `InheritanceQueryMongoFixture.ResetDatabaseAsync`) and, before
   reporting wrong results as a provider bug, run the test on its own.
@@ -112,13 +102,15 @@ in behavior (including the test starting to pass) is detected.
   harvest-and-rebaseline pass splits the arms where it does.
 - **Remove a base from `MongoComplianceTest.IgnoredTestBases` when you port it.** A base that stays ignored for a concrete reason carries
   a comment naming the ticket.
-- **Do not put dates or times in MQL baselines.** `Today`/`Now`/`UtcNow` translations embed the current date or time, so those tests do
-  not assert MQL.
+- **Keep the current date and the computer's time zone out of MQL baselines.** `Now` and `UtcNow` translate to `$$NOW`, so those tests assert MQL, but
+  `Today` also sends the time zone, and an `Unspecified` date is sent as the instant of that local time. Compute those parts in the test
+  (`DateTimeTranslationsMongoTest`).
 - **Database names are limited to 63 characters.** `TestDatabaseNamer.GetUniqueDatabaseName` truncates the caller's part to fit and never
   truncates the unique counter, so a long fixture name cannot fail late in a long run.
 - **EF10 `NonShared*TestBase` classes** cache the first test's seeded store in a shared fixture. The ported classes no longer work
   around this with `Fixture = null`; don't add per-test fixture resets to them.
-- **Counts:** `python tests/tools/count-spec-fails.py` regenerates the figures in `docs/failing-spec-tests.md`.
+- **Counts:** `python tests/tools/count-spec-fails.py` prints the number of tagged tests, in total and per ticket. Don't write these numbers into
+  `docs/failing-spec-tests.md`: they change with almost every fix and made open PRs conflict.
 
 ## Regenerating MQL baselines
 
@@ -144,8 +136,6 @@ var to confirm green.
   row's baseline. Restore the expression and edit its arms by hand.
 - Review what a rewrite records: a longer pipeline, a stage moved behind a `$lookup` or a filter turned into `$expr` may be a translation
   regression. The pipeline alone does not prove one: the cursor drops rows for a required reference Include, and the server reorders some stages.
-- Ported suites are pinned to the default query provider, so `NativeOnly` does not reveal fallbacks. To find them, temporarily set
-  `pinDefaultQueryProvider: false`, run with `MONGODB_EF_QUERY_PROVIDER=NativeOnly`, note the failing tests in a comment, then restore the pin.
 - Always scope with a tight `--filter`, then `git diff` and rebuild before trusting it. The rewriter (`Utilities/QueryBaselineRewriter`,
   tested by `QueryBaselineRewriterTests`, #64) changes only the argument list of the `AssertMql(...)` call that *starts* on the line the
   stack trace names, and otherwise leaves the file untouched and prints `Baseline NOT rewritten (...)` in the test output. It refuses when
@@ -161,12 +151,3 @@ var to confirm green.
 ## Test folder mirror
 
 Test folders mirror `src/` (`UnitTests/`, `FunctionalTests/`, `SpecificationTests/`). Exceptions: `Storage/` functional tests also use `Update/`; `Serializers/` and `ChangeTracking/` use `Mapping/`/`Serialization/`; `Extensions/` and `Infrastructure/` use `Design/`; `ValueGeneration/` convention coverage is in `SpecificationTests/Metadata/Conventions/`.
-
-## Native/driver differential runner
-
-`tests/tools/native-parity-diff.sh <EF8|EF9|EF10> <outdir> [--gate]` runs the SpecificationTests and FunctionalTests projects twice (4 parallel `dotnet test` processes, each with its own Atlas-local container): once with `MONGODB_EF_QUERY_PROVIDER=DriverLinq`, once with `NativeOnly`; then `native-parity-diff.py` compares the TRX files. It needs a prior `Debug <ver>` build (`--no-build`) and unsets `MONGODB_URI`/`ATLAS_URI`/`MONGODB_EF_NATIVE_ONLY`.
-
-- On Windows run it from **Git Bash**, not PowerShell: there `bash` resolves to WSL, which can't see the Windows `dotnet`/Docker. Python is the first of `python3`, `python`, `py` (override with `PYTHON=<cmd>`).
-- Exits nonzero on a missing TRX, a test missing from one mode, or an unexpected outcome; `--gate` (or `NATIVE_PARITY_FAIL_ON_REGRESS=1`) also fails on any regress entry.
-- Outputs `<outdir>/<ver>-<project>-regress.txt` (passes under DriverLinq, fails under NativeOnly: the native parity gaps) and `-improve.txt` (the reverse), with the first 400 characters of each failure message.
-- It exports `MONGODB_EF_SKIP_MQL_ASSERTIONS=1` (`AssertBaseline` returns early; MQL legitimately differs between paths) and `MONGODB_EF_DIFFERENTIAL=1` (`IsNativeOnly` is false in both runs and `AssertRefusal*` accepts either exception type). Tests whose `IsNativeOnly` branches diverge in outcome are therefore NOT masked and show as regress/improve entries.

@@ -45,9 +45,9 @@ public class BulkOperationsCollectionNavigationFilterTests(TemporaryDatabaseFixt
         public int? CustomerId { get; set; }
     }
 
-    private class CustomerDbContext(TemporaryDatabaseFixture database, string suffix, MongoQueryProvider mode)
+    private class CustomerDbContext(TemporaryDatabaseFixture database, string suffix)
         : DbContext(new DbContextOptionsBuilder<CustomerDbContext>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, b => b.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options)
@@ -66,14 +66,14 @@ public class BulkOperationsCollectionNavigationFilterTests(TemporaryDatabaseFixt
     }
 
     // Customers 1 and 2 have an order each, 3 has none.
-    private (CustomerDbContext Db, IMongoCollection<BsonDocument> Customers) Seed(MongoQueryProvider mode)
+    private (CustomerDbContext Db, IMongoCollection<BsonDocument> Customers) Seed()
     {
         var suffix = "_" + Guid.NewGuid().ToString("N")[..8];
         var customers = database.MongoDatabase.GetCollection<BsonDocument>("customers" + suffix);
         customers.InsertMany(Enumerable.Range(1, 3).Select(i => new BsonDocument { { "_id", i }, { "Rank", 0 }, { "Name", "c" + i } }));
         database.MongoDatabase.GetCollection<BsonDocument>("orders" + suffix).InsertMany(
             new[] { 1, 2 }.Select(i => new BsonDocument { { "_id", i }, { "Quantity", 5 }, { "CustomerId", i } }));
-        return (new CustomerDbContext(database, suffix, mode), customers);
+        return (new CustomerDbContext(database, suffix), customers);
     }
 
     private static List<string> Names(IMongoCollection<BsonDocument> customers)
@@ -96,15 +96,12 @@ public class BulkOperationsCollectionNavigationFilterTests(TemporaryDatabaseFixt
         ["second Where"] = q => q.Where(c => c.Rank == 0).OrderBy(c => c.Name).Where(c => !c.Orders.Any())
     };
 
-    public static TheoryData<MongoQueryProvider, string> FilterCases()
+    public static TheoryData<string> FilterCases()
     {
-        var data = new TheoryData<MongoQueryProvider, string>();
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly, MongoQueryProvider.DriverLinq })
+        var data = new TheoryData<string>();
+        foreach (var name in Filters.Keys)
         {
-            foreach (var name in Filters.Keys)
-            {
-                data.Add(mode, name);
-            }
+            data.Add(name);
         }
 
         return data;
@@ -112,9 +109,9 @@ public class BulkOperationsCollectionNavigationFilterTests(TemporaryDatabaseFixt
 
     [Theory]
     [MemberData(nameof(FilterCases))]
-    public async Task A_filter_on_a_collection_navigation_is_refused_before_writing(MongoQueryProvider mode, string filter)
+    public async Task A_filter_on_a_collection_navigation_is_refused_before_writing(string filter)
     {
-        var (db, customers) = Seed(mode);
+        var (db, customers) = Seed();
         using (db)
         {
             var source = Filters[filter](db.Customers);
@@ -128,12 +125,10 @@ public class BulkOperationsCollectionNavigationFilterTests(TemporaryDatabaseFixt
     }
 
     // The target ids are read by the whole source query first, so the join is part of it.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void A_paged_filter_on_a_collection_navigation_is_applied(MongoQueryProvider mode)
+    [Fact]
+    public void A_paged_filter_on_a_collection_navigation_is_applied()
     {
-        var (db, customers) = Seed(mode);
+        var (db, customers) = Seed();
         using (db)
         {
             var n = 0;
@@ -147,12 +142,10 @@ public class BulkOperationsCollectionNavigationFilterTests(TemporaryDatabaseFixt
     }
 
     // Ordering changes no document's membership, so the lookup it reads can go with it.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void An_ordering_by_a_collection_navigation_does_not_stop_a_filter_on_the_entity(MongoQueryProvider mode)
+    [Fact]
+    public void An_ordering_by_a_collection_navigation_does_not_stop_a_filter_on_the_entity()
     {
-        var (db, customers) = Seed(mode);
+        var (db, customers) = Seed();
         using (db)
         {
             Assert.Equal(1, db.Customers.Where(c => c.Name.Length == 2 && c.Id == 2).OrderBy(c => c.Orders.Count).ExecuteDelete());

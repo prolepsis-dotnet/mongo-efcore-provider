@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -36,6 +37,10 @@ internal sealed class MongoComputedInExpression : MongoExpression
     public MongoExpression Values { get; }
 
     public bool Negated { get; }
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => [Needle, Values];
 
     /// <inheritdoc />
     public override Type Type => typeof(bool);

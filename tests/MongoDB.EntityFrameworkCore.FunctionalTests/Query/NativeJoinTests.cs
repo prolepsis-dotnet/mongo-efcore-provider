@@ -25,7 +25,6 @@ using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -34,21 +33,20 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// Native translation of explicit <c>Join</c>/<c>LeftJoin</c>. A join records a
 /// <see cref="MongoDB.EntityFrameworkCore.Query.Expressions.MongoJoinScope"/> (metadata only); the consuming
 /// operator (<c>Where</c> over the outer side, a bare or wrapped <c>Select</c>) confirms it and registers the
-/// <c>$lookup</c>. Shapes that go native are asserted under <see cref="MongoQueryProvider.NativeOnly"/>; the rest must
+/// <c>$lookup</c>. The other shapes must
 /// decline gracefully. The outer whole-entity leaf stages <c>$$ROOT</c> under its alias; the inner leaf uses the
 /// join's fixed <c>$lookup</c> prefix because the read side resolves it from the navigation.
 /// </summary>
 public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
     [Fact]
-    public void Recording_join_scope_does_not_change_driver_LINQ_fallback_MQL()
+    public void Join_projection_with_a_value_computed_on_the_client()
     {
+        // ToUpper has no server form that matches .NET's, so the client computes it.
         var seed = SeedOwnersAndOrders();
-        using var db = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Recording_join_scope_does_not_change_driver_LINQ_fallback_MQL), out var spyLogger);
+        using var db = CreateContext(seed,
+            nameof(Join_projection_with_a_value_computed_on_the_client));
 
-        // Uses a shape no Select arm confirms (untranslatable `o.Name.ToUpper()`), so the driver-LINQ document shape is
-        // decided purely by the join-scope recording. A confirmed body flips to the flat shape in every mode.
         var result = db.Owners
             .Join(db.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { Name = o.Name.ToUpper(), r.Total })
             .AsEnumerable()
@@ -60,48 +58,15 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
             .OrderBy(x => x.Name).ThenBy(x => x.Total)
             .ToList();
 
-        Assert.Equal(
-            expected.Select(x => (x.Name, x.Total)),
-            result.Select(x => (x.Name, x.Total)));
-
-        // An unconfirmed single join must keep the classic "_outer"/"_inner" driver-LINQ shape: recording a
-        // MongoJoinScope must register nothing (a premature AddLookup would force "_lookup_<Navigation>").
-        var message = spyLogger.GetLogMessageByEventId(MongoEventId.ExecutedMqlQuery);
-        Assert.DoesNotContain("_lookup_Order", message);
-    }
-
-    [Fact]
-    public void Confirmed_join_projection_uses_the_flat_lookup_shape_under_DriverLinq_too()
-    {
-        // Once a Select confirms the join, the $lookup is registered at translation time, before the query provider is
-        // read, so the flat "_lookup_<Navigation>" shape applies under DriverLinq too.
-        var seed = SeedOwnersAndOrders();
-        using var db = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Confirmed_join_projection_uses_the_flat_lookup_shape_under_DriverLinq_too), out var spyLogger);
-
-        var result = db.Owners
-            .Join(db.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o.Name, r.Total })
-            .AsEnumerable()
-            .OrderBy(x => x.Name).ThenBy(x => x.Total)
-            .ToList();
-
-        var expected = seed.Owners
-            .Join(seed.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o.Name, r.Total })
-            .OrderBy(x => x.Name).ThenBy(x => x.Total)
-            .ToList();
-
         Assert.Equal(expected, result);
-
-        var message = spyLogger.GetLogMessageByEventId(MongoEventId.ExecutedMqlQuery);
-        Assert.Contains("_lookup_Orders", message);
     }
 
     [Fact]
-    public void Genuine_two_sided_join_returns_correct_results_via_fallback()
+    public void Genuine_two_sided_join_returns_correct_results()
     {
         var seed = SeedOwnersAndOrders();
-        using var db = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(Genuine_two_sided_join_returns_correct_results_via_fallback));
+        using var db = CreateContext(seed,
+            nameof(Genuine_two_sided_join_returns_correct_results));
 
         var result = db.Owners
             .Join(db.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o.Name, r.Total })
@@ -123,7 +88,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         // Whole outer entity leaf plus a scalar inner leaf: the outer leaf arrives as the join's
         // StructuralTypeShaperExpression and is rebound by index; the binder's Outer arm stages $$ROOT.
         var seed = SeedOwnersAndOrders();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(Whole_outer_entity_leaf_projection_goes_native_under_NativeOnly));
 
         var result = db.Owners
@@ -146,7 +111,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     public void Depth1_whole_entity_leaf_join_with_paging_goes_native_under_NativeOnly()
     {
         var seed = SeedOwnersOrdersAndLines();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(Depth1_whole_entity_leaf_join_with_paging_goes_native_under_NativeOnly));
 
         var results = db.Owners
@@ -160,10 +125,10 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     [Fact]
     public void GroupJoin_array_result_shape_still_declines_cleanly_in_NativeOnly()
     {
-        // Raw GroupJoin with a collection result is unsupported in every mode (EF-436): substituting a single-entity
+        // Raw GroupJoin with a collection result is unsupported (EF-436): substituting a single-entity
         // shaper for the collection in TranslateJoinCore gives a type mismatch.
         var seed = SeedOwnersAndOrders();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(GroupJoin_array_result_shape_still_declines_cleanly_in_NativeOnly));
 
         var ex = Assert.Throws<InvalidOperationException>(() =>
@@ -171,7 +136,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
                 .GroupJoin(db.Orders, o => o.Id, r => r.OwnerId, (o, rs) => new { o.Name, Orders = rs })
                 .ToList());
 
-        // GroupJoin's collection result shape can't be bound; this throws during projection binding in all modes
+        // GroupJoin's collection result shape can't be bound; this throws during projection binding
         Assert.Contains("could not be translated", ex.Message);
     }
 
@@ -179,7 +144,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     public void Chained_join_scalar_leaf_shapes_resolve_correctly_under_NativeOnly()
     {
         var seed = SeedOwnersOrdersAndLines();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(Chained_join_scalar_leaf_shapes_resolve_correctly_under_NativeOnly));
 
         var chainResult = db.Owners
@@ -198,11 +163,10 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         Assert.NotEmpty(chainResult);
         Assert.Equal(expectedChainResult, chainResult);
 
-        // The intermediate-Select spelling confirms the first join while Joins.Count is still 1, so AddLookup fires
-        // and UsesDriverJoinFields flips before the second join runs (a wrong-data bug in
-        // NorthwindJoinQueryMongoTest.GroupJoin_Where). Needs a result check on either route, hence Native.
-        using var dbNative = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(Chained_join_scalar_leaf_shapes_resolve_correctly_under_NativeOnly) + "_fallback");
+        // The intermediate-Select spelling confirms the first join, and registers its $lookup, before the second join runs
+        // (NorthwindJoinQueryMongoTest.GroupJoin_Where).
+        using var dbNative = CreateContext(seed,
+            nameof(Chained_join_scalar_leaf_shapes_resolve_correctly_under_NativeOnly) + "_native");
 
         var result = dbNative.Owners
             .Join(dbNative.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r })
@@ -228,7 +192,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         // EF elides the pending wrap Select for a bare Any(), so confirmation happens only via
         // NativeCardinalityBinder.TryBindAggregate's no-trailing-Select path.
         var seed = SeedOwnersOrdersAndLines();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(Chained_join_Where_OrderBy_Any_goes_native_under_NativeOnly));
 
         var found = db.Owners
@@ -245,7 +209,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     public void Chained_join_Where_terminal_Count_goes_native_under_NativeOnly()
     {
         var seed = SeedOwnersOrdersAndLines();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(Chained_join_Where_terminal_Count_goes_native_under_NativeOnly));
 
         var count = db.Owners
@@ -261,7 +225,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     public void Chained_join_scalar_leaf_projection_goes_native_under_NativeOnly()
     {
         var seed = SeedOwnersOrdersAndLines();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(Chained_join_scalar_leaf_projection_goes_native_under_NativeOnly));
 
         var results = db.Owners
@@ -286,7 +250,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         // Skip/Take ahead of the pending selector, so it reaches TryAdmitSingleEligibleNativeJoinScope's HasPaging branch
         // pre-confirmation and is deferred past the $lookup/$unwind.
         var seed = SeedOwnersOrdersAndLines();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(Chained_join_scalar_leaf_projection_with_trailing_paging_goes_native_under_NativeOnly));
 
         var results = db.Owners
@@ -320,7 +284,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         // EF hoists Skip/Take ahead of the pending selector, so Select.HasPaging is true at confirmation; neither join
         // is a left-outer reference nav, so PipelineOps are deferred past both $lookup/$unwind pairs.
         var seed = SeedOwnersOrdersAndLines();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(Chained_join_scalar_leaf_projection_with_paging_goes_native_under_NativeOnly));
 
         var results = db.Owners
@@ -355,7 +319,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         // {$limit: 1} would keep the dangling order and the join would return zero rows.
         var seed = SeedDanglingOrderFirstThenMatched();
 
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(Paging_after_a_confirmed_join_applies_to_the_joined_row_count_not_the_outer_one_under_NativeOnly));
 
         var result = db.Orders
@@ -368,21 +332,23 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     [Fact]
-    public void Paging_before_a_where_reaching_a_confirmed_joins_inner_side_declines_under_NativeOnly()
+    public void Paging_before_a_where_reaching_a_confirmed_joins_inner_side_stays_before_it_under_NativeOnly()
     {
-        // PostJoinOps (Where on a required reference nav's Inner side) and PostLookupPagingOps (deferred Skip/Take) can
-        // both be populated. Page-then-filter (Skip/Take before a Where on Order.Owner) must not defer the paging, or
-        // MongoSelectLowerer would emit filter-then-page and return zero rows; TryAdmitSingleEligibleNativeJoinScope declines
-        // it (JoinInnerAccessConfirmed guard). No explicit Select: nav-expansion synthesizes `Select(ti => ti.Outer)`.
+        // Page-then-filter (Skip/Take before a Where on Order.Owner) must not defer the paging past the join, or the lowerer
+        // would emit filter-then-page. No explicit Select: nav-expansion synthesizes `Select(ti => ti.Outer)`.
         var seed = SeedOwnersAndOrders();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
-            nameof(Paging_before_a_where_reaching_a_confirmed_joins_inner_side_declines_under_NativeOnly));
+        using var db = CreateContext(seed,
+            nameof(Paging_before_a_where_reaching_a_confirmed_joins_inner_side_stays_before_it_under_NativeOnly));
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() =>
-            db.Orders
-                .Skip(1).Take(2)
-                .Where(r => r.Owner!.Name != seed.Owners[0].Name)
-                .ToList());
+        var result = db.Orders
+            .Skip(1).Take(2)
+            .Where(r => r.Owner!.Name != seed.Owners[0].Name)
+            .ToList();
+
+        var owners = seed.Owners.ToDictionary(o => o.Id);
+        var expected = seed.Orders.Skip(1).Take(2)
+            .Where(r => owners.TryGetValue(r.OwnerId, out var owner) && owner.Name != seed.Owners[0].Name);
+        Assert.Equal(expected.Select(r => r.Id), result.Select(r => r.Id));
     }
 
     [Fact]
@@ -392,7 +358,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         // reference nav. With a dangling reference, native is drop-then-page (see MongoSelectDefinition.PostLookupPagingOps),
         // consistent with explicit joins.
         var seed = SeedDanglingOrderFirstThenMatched();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(Paging_after_a_dangling_required_reference_dereference_pages_the_joined_result_under_NativeOnly));
 
         // Mirrors the spec shape: Include, Skip/Take, then a wrapped projection. A bare leaf declines for an
@@ -412,7 +378,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         // The sort runs before the $lookup, so the server joins only until the page is full. The paging stays behind it, so the
         // dangling order, which sorts first, still takes no place on the page.
         var seed = SeedDanglingOrderFirstThenMatched();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(Paging_a_sorted_required_reference_dereference_sorts_before_the_join_and_pages_after_it_under_NativeOnly), out var spyLogger);
 
         var result = db.Orders
@@ -441,19 +407,15 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     // Outer-source paging BEFORE a 1:N join pages the OUTER sequence, so it must stay ahead of the $lookup/$unwind.
     // A navigation-less key-equality join is 1:N like a collection navigation; treating a null navigation as
     // non-multiplying deferred the Take past the $unwind (one row instead of three, silently). Differential against
-    // an in-memory oracle, all three modes, inner and left-outer spellings.
+    // an in-memory oracle, inner and left-outer spellings.
     [Theory]
-    [InlineData(MongoQueryProvider.Native, false)]
-    [InlineData(MongoQueryProvider.DriverLinq, false)]
-    [InlineData(MongoQueryProvider.NativeOnly, false)]
-    [InlineData(MongoQueryProvider.Native, true)]
-    [InlineData(MongoQueryProvider.DriverLinq, true)]
-    [InlineData(MongoQueryProvider.NativeOnly, true)]
-    public void Outer_paging_before_a_navigation_less_one_to_many_join_pages_the_outer_rows(MongoQueryProvider mode, bool leftOuter)
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Outer_paging_before_a_navigation_less_one_to_many_join_pages_the_outer_rows(bool leftOuter)
     {
         var (owners, orderLines) = SeedTwoOwnersSharingThreeMatchingLines();
-        using var db = CreateContext(new Seed(owners, [], orderLines), mode,
-            nameof(Outer_paging_before_a_navigation_less_one_to_many_join_pages_the_outer_rows) + mode + leftOuter);
+        using var db = CreateContext(new Seed(owners, [], orderLines),
+            nameof(Outer_paging_before_a_navigation_less_one_to_many_join_pages_the_outer_rows) + leftOuter);
 
         List<(string Name, int? Quantity)> actual, expected;
         if (leftOuter)
@@ -487,7 +449,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     public void Outer_paging_before_a_collection_navigation_join_goes_native_and_pages_the_outer_rows()
     {
         var seed = SeedOwnersAndOrders();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(Outer_paging_before_a_collection_navigation_join_goes_native_and_pages_the_outer_rows));
 
         var actual = db.Owners.OrderBy(o => o.Name).Take(1)
@@ -501,26 +463,16 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         Assert.Equal(expected, actual);
     }
 
-    // Paging on BOTH sides of a 1:N join records both into one PipelineOps snapshot, which can be neither kept ahead
-    // of the $lookup nor deferred past it. Declines: throws under NativeOnly, correct rows via fallback under Native.
+    // Paging on BOTH sides of a 1:N join: the first Take pages the outer rows, ahead of the $lookup, and the second pages the
+    // joined ones, after it.
     [Fact]
-    public void Paging_on_both_sides_of_a_one_to_many_join_declines_and_falls_back_correctly()
+    public void Paging_on_both_sides_of_a_one_to_many_join_goes_native()
     {
         var (owners, orderLines) = SeedTwoOwnersSharingThreeMatchingLines();
         var seed = new Seed(owners, [], orderLines);
 
-        using (var nativeOnly = CreateContext(seed, MongoQueryProvider.NativeOnly,
-                   nameof(Paging_on_both_sides_of_a_one_to_many_join_declines_and_falls_back_correctly) + "_nativeOnly"))
-        {
-            Assert.Throws<NativeTranslationNotSupportedException>(() =>
-                nativeOnly.Owners.OrderBy(o => o.Name).Take(1)
-                    .Join(nativeOnly.OrderLines, o => o.Region, ol => ol.Sku, (o, ol) => new { o.Name, ol.Quantity })
-                    .Take(2)
-                    .ToList());
-        }
-
-        using var native = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(Paging_on_both_sides_of_a_one_to_many_join_declines_and_falls_back_correctly) + "_native");
+        using var native = CreateContext(seed,
+            nameof(Paging_on_both_sides_of_a_one_to_many_join_goes_native));
 
         var actual = native.Owners.OrderBy(o => o.Name).Take(1)
             .Join(native.OrderLines, o => o.Region, ol => ol.Sku, (o, ol) => new { o.Name, ol.Quantity })
@@ -546,7 +498,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     [Fact]
     public void Chained_join_then_LeftJoin_unmatched_row_reads_a_scalar_leaf_at_the_second_level_under_NativeOnly()
     {
-        // Chain-depth analogue of LeftJoin_unmatched_row_reads_a_dotted_scalar_leaf_through_the_whole_document_path:
+        // Chain-depth analogue of LeftJoin_unmatched_row_reads_a_scalar_leaf_of_the_missing_side_as_null:
         // the second level is a LeftJoin over Order.Owner with an unmatched row; OwnerRank is read off a missing sub-document.
         var seed = SeedLinesOrdersAndOwnersWithADanglingOwnerId();
 
@@ -567,13 +519,9 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         // Spelled out: LINQ-to-objects' LeftJoin yields a null `o` for the dangling row, so `o.Rank` would throw.
         List<(int?, decimal, int?)> expected = [(1, 10m, 7), (2, 20m, null)];
 
-        using var nativeOnly = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var nativeOnly = CreateContext(seed,
             nameof(Chained_join_then_LeftJoin_unmatched_row_reads_a_scalar_leaf_at_the_second_level_under_NativeOnly) + "_nativeOnly");
         Assert.Equal(expected, Run(nativeOnly));
-
-        using var driverLinq = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Chained_join_then_LeftJoin_unmatched_row_reads_a_scalar_leaf_at_the_second_level_under_NativeOnly) + "_dl");
-        Assert.Equal(expected, Run(driverLinq));
     }
 
     [Fact]
@@ -582,7 +530,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         // Two joins over the same navigation must get distinct aliases ("_lookup_Orders", "_lookup_Orders_1") via
         // UniquifyLookupAlias, or the second $lookup collides.
         var seed = SeedOwnersOrdersAndLines();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(Chained_join_onto_the_same_target_entity_type_disambiguates_lookup_aliases_under_NativeOnly),
             out var spyLogger);
 
@@ -615,7 +563,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         // Where then Take over a 2-level chain of collection-navigation joins: PipelineOps are deferred past the
         // $lookup/$unwind blocks.
         var seed = SeedOwnersOrdersAndLines();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(Take_after_Where_over_a_two_level_collection_nav_chain_goes_native_under_NativeOnly));
 
         var results = db.Owners
@@ -645,7 +593,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         // Every chain level must be 1:1-safe for paging to stay ahead of $lookup, not just the last. Level 1
         // (Owner.Orders, inner Join) is unsafe, level 2 (Order.Owner, LeftJoin) is safe; a last-only check would wrongly pass.
         var seed = SeedOwnersAndOrders();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(Chained_join_with_an_earlier_collection_nav_pages_the_joined_result_under_NativeOnly));
 
         var results = db.Owners
@@ -675,7 +623,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         // so the HasPaging branch defers it past the join. Alice has two Orders and Bob one: Take(2) must return two
         // joined rows (paging owners would give three) and Skip(2) one (paging owners would give none).
         var seed = SeedOwnersAndOrders();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(Take_or_Skip_after_a_confirmed_join_pages_the_joined_result_under_NativeOnly));
 
         var allJoined = seed.Owners
@@ -696,70 +644,19 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
             .ToList();
         Assert.Single(skipped);
         Assert.All(skipped, row => Assert.Contains(row, allJoined));
-
-        using var driverLinq = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Take_or_Skip_after_a_confirmed_join_pages_the_joined_result_under_NativeOnly) + "_driverLinq");
-
-        var takenDriverLinq = driverLinq.Owners
-            .Join(driverLinq.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o.Name, r.Total })
-            .Take(2)
-            .ToList();
-        Assert.Equal(taken.Count, takenDriverLinq.Count);
-        Assert.All(takenDriverLinq, row => Assert.Contains(row, allJoined));
-
-        var skippedDriverLinq = driverLinq.Owners
-            .Join(driverLinq.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o.Name, r.Total })
-            .Skip(2)
-            .ToList();
-        Assert.Equal(skipped.Count, skippedDriverLinq.Count);
-        Assert.All(skippedDriverLinq, row => Assert.Contains(row, allJoined));
     }
 
-    [Fact]
-    public void First_after_a_confirmed_join_declines_cleanly_under_NativeOnly()
-    {
-        // TryBindReducer synthesizes its $limit into PipelineOps, ahead of the $lookup/$unwind. A reducer isn't hoisted
-        // ahead of the pending selector, so it needs TryBindReducer's own HasConfirmedJoinLookup gate. An order-less owner
-        // is seeded first: {$limit: 1} keeps it, the $unwind drops it, and First() returns nothing. Keep the whole-entity
-        // `Select(x => x.r)`: a wrapped scalar projection declines earlier for an unrelated reason.
-        var seed = SeedOrderlessOwnerFirst();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
-            nameof(First_after_a_confirmed_join_declines_cleanly_under_NativeOnly));
-
-        Assert.Throws<NativeTranslationNotSupportedException>(() =>
-            db.Owners
-                .Join(db.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r })
-                .Select(x => x.r)
-                .First());
-
-        Assert.Throws<NativeTranslationNotSupportedException>(() =>
-            db.Owners
-                .Join(db.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r })
-                .Select(x => x.r)
-                .FirstOrDefault());
-
-        // Pins the clean decline instead of wrong data natively; the correctness half is
-        // Reducer_after_a_bare_Inner_entity_leaf_over_a_join_returns_the_joined_row.
-    }
-
-    // Correctness half of the decline above: both modes run the driver-LINQ fallback, which must return the one joined
-    // Order. The bare-leaf arm registers the join's $lookup at translation time, so the driver pushed
-    // `Select(x => x.r)` down as `{ _v: "$_lookup_Orders" }` and the entity shaper (reading `_lookup_Orders`) found
-    // nothing. Fixed by the fallback's strip of that Select under a reducer (MongoSelectDefinition.HasBareJoinInnerEntityLeaf).
+    // An order-less owner is seeded first: a {$limit: 1} ahead of the $lookup would keep it, the $unwind drop it, and First() return nothing.
     [Theory]
-    [InlineData(MongoQueryProvider.Native, "First")]
-    [InlineData(MongoQueryProvider.DriverLinq, "First")]
-    [InlineData(MongoQueryProvider.Native, "FirstOrDefault")]
-    [InlineData(MongoQueryProvider.DriverLinq, "FirstOrDefault")]
-    [InlineData(MongoQueryProvider.Native, "Single")]
-    [InlineData(MongoQueryProvider.DriverLinq, "Single")]
-    [InlineData(MongoQueryProvider.Native, "SingleOrDefault")]
-    [InlineData(MongoQueryProvider.DriverLinq, "SingleOrDefault")]
-    public void Reducer_after_a_bare_Inner_entity_leaf_over_a_join_returns_the_joined_row(MongoQueryProvider mode, string reducer)
+    [InlineData("First")]
+    [InlineData("FirstOrDefault")]
+    [InlineData("Single")]
+    [InlineData("SingleOrDefault")]
+    public void Reducer_after_a_bare_Inner_entity_leaf_over_a_join_returns_the_joined_row(string reducer)
     {
         var seed = SeedOrderlessOwnerFirst();
-        using var db = CreateContext(seed, mode,
-            nameof(Reducer_after_a_bare_Inner_entity_leaf_over_a_join_returns_the_joined_row) + mode + reducer);
+        using var db = CreateContext(seed,
+            nameof(Reducer_after_a_bare_Inner_entity_leaf_over_a_join_returns_the_joined_row) + reducer);
 
         var inner = db.Owners
             .Join(db.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r })
@@ -788,7 +685,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         var seed = SeedOwnersAndOrders();
         var targetOrderId = seed.Orders[2].Id;
 
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(Where_after_a_bare_whole_entity_leaf_select_goes_native_and_filters_the_inner_side));
 
         var result = db.Owners
@@ -801,46 +698,37 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         Assert.Equal(30m, Assert.Single(result).Total);
     }
 
-    // Pins the shape behind TryAdmitSingleEligibleNativeJoinScope's `!HasUnsupportedOperator` conjunct: a join-scope Where on
-    // the Inner side with a predicate the native translator can't represent declines, and without the conjunct the
-    // trailing `Select(x => x.r)` would still confirm the join and move the fallback onto the flattened shape. No test
-    // currently fails with the conjunct removed (kept as defence in depth); these pin the results in every mode, and the
-    // NativeOnly half pins that each predicate still declines. Re-check the predicates if this starts going native.
+    // A join-scope Where on the Inner side with a string operation, followed by a bare whole-entity leaf.
     [Theory]
-    [InlineData(MongoQueryProvider.Native, "Replace")]
-    [InlineData(MongoQueryProvider.DriverLinq, "Replace")]
-    [InlineData(MongoQueryProvider.Native, "ToString")]
-    [InlineData(MongoQueryProvider.DriverLinq, "ToString")]
-    [InlineData(MongoQueryProvider.Native, "Substring")]
-    [InlineData(MongoQueryProvider.DriverLinq, "Substring")]
-    [InlineData(MongoQueryProvider.Native, "Split")]
-    [InlineData(MongoQueryProvider.DriverLinq, "Split")]
-    public void Inner_side_Where_that_declines_natively_does_not_confirm_the_join(MongoQueryProvider mode, string shape)
+    [InlineData("Replace")]
+    [InlineData("ToString")]
+    [InlineData("Substring")]
+    public void Inner_side_Where_with_a_string_operation_goes_native(string shape)
     {
         var seed = SeedOwnersAndOrders();
-        using var db = CreateContext(seed, mode,
-            nameof(Inner_side_Where_that_declines_natively_does_not_confirm_the_join) + mode + shape);
+        using var db = CreateContext(seed,
+            nameof(Inner_side_Where_with_a_string_operation_goes_native) + shape);
 
-        var actual = RunInnerSideDecliningWhere(db.Owners, db.Orders, shape);
-        var expected = RunInnerSideDecliningWhere(seed.Owners.AsQueryable(), seed.Orders.AsQueryable(), shape);
+        var actual = RunInnerSideStringWhere(db.Owners, db.Orders, shape);
+        var expected = RunInnerSideStringWhere(seed.Owners.AsQueryable(), seed.Orders.AsQueryable(), shape);
 
         Assert.NotEmpty(expected);
         Assert.Equal(expected.OrderBy(t => t), actual.OrderBy(t => t));
     }
 
+    // The trailing `Select(x => x.r)` confirms the join, but the Where before it can't be translated, so the query must be refused.
     [Theory]
-    [InlineData("ToString")]
     [InlineData("Split")]
-    public void Inner_side_Where_that_declines_natively_throws_under_NativeOnly(string shape)
+    public void Inner_side_Where_that_cannot_be_translated_is_refused(string shape)
     {
         var seed = SeedOwnersAndOrders();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
-            nameof(Inner_side_Where_that_declines_natively_throws_under_NativeOnly) + shape);
+        using var db = CreateContext(seed,
+            nameof(Inner_side_Where_that_cannot_be_translated_is_refused) + shape);
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() => RunInnerSideDecliningWhere(db.Owners, db.Orders, shape));
+        Assert.Throws<NativeTranslationNotSupportedException>(() => RunInnerSideStringWhere(db.Owners, db.Orders, shape));
     }
 
-    private static List<decimal> RunInnerSideDecliningWhere(IQueryable<Owner> owners, IQueryable<Order> orders, string shape)
+    private static List<decimal> RunInnerSideStringWhere(IQueryable<Owner> owners, IQueryable<Order> orders, string shape)
         => shape switch
         {
             "Replace" => owners.Join(orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r })
@@ -850,7 +738,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
             "Substring" => owners.Join(orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r })
                 .Where(x => x.r.Region.Substring(0, 1) == "N").Select(x => x.r).AsEnumerable().Select(r => r.Total).ToList(),
             "Split" => owners.Join(orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r })
-                .Where(x => x.r.Region.Split(' ')[0] == "North").Select(x => x.r).AsEnumerable().Select(r => r.Total).ToList(),
+                .Where(x => x.r.Region.Split(' ', StringSplitOptions.TrimEntries)[0] == "North").Select(x => x.r).AsEnumerable().Select(r => r.Total).ToList(),
             _ => throw new ArgumentOutOfRangeException(nameof(shape))
         };
 
@@ -859,23 +747,15 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     // MongoLookupNullCheckExpression) and lands after the $lookup/$unwind. Covers collection and reference navs,
     // the null check alone, and the conjuncts in the other order.
     [Theory]
-    [InlineData(MongoQueryProvider.Native, "CollectionAnd")]
-    [InlineData(MongoQueryProvider.DriverLinq, "CollectionAnd")]
-    [InlineData(MongoQueryProvider.NativeOnly, "CollectionAnd")]
-    [InlineData(MongoQueryProvider.Native, "CollectionNullCheckOnly")]
-    [InlineData(MongoQueryProvider.DriverLinq, "CollectionNullCheckOnly")]
-    [InlineData(MongoQueryProvider.NativeOnly, "CollectionNullCheckOnly")]
-    [InlineData(MongoQueryProvider.Native, "ReferenceAnd")]
-    [InlineData(MongoQueryProvider.DriverLinq, "ReferenceAnd")]
-    [InlineData(MongoQueryProvider.NativeOnly, "ReferenceAnd")]
-    [InlineData(MongoQueryProvider.Native, "ReferenceAndReversed")]
-    [InlineData(MongoQueryProvider.DriverLinq, "ReferenceAndReversed")]
-    [InlineData(MongoQueryProvider.NativeOnly, "ReferenceAndReversed")]
-    public void Left_join_Where_with_an_Inner_null_check_conjunct_matches_oracle(MongoQueryProvider mode, string shape)
+    [InlineData("CollectionAnd")]
+    [InlineData("CollectionNullCheckOnly")]
+    [InlineData("ReferenceAnd")]
+    [InlineData("ReferenceAndReversed")]
+    public void Left_join_Where_with_an_Inner_null_check_conjunct_matches_oracle(string shape)
     {
         var seed = SeedOwnersAndOrdersWithUnmatchedRows();
-        using var db = CreateContext(seed, mode,
-            nameof(Left_join_Where_with_an_Inner_null_check_conjunct_matches_oracle) + mode + shape);
+        using var db = CreateContext(seed,
+            nameof(Left_join_Where_with_an_Inner_null_check_conjunct_matches_oracle) + shape);
 
         var actual = RunLeftJoinNullCheckConjunct(db.Owners, db.Orders, shape);
         // In-memory LINQ evaluates `o.Name == ... && o != null` left to right and would dereference the null Owner; under
@@ -915,33 +795,20 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         };
 #pragma warning restore RCS1146
 
-    // A bare whole-entity INNER leaf (`Select(x => x.r)`) over a confirmed join, in EVERY mode. The bare-leaf arm
-    // registers the $lookup at translation time, so DriverLinq runs on the flattened shape; the driver pushed the Select
-    // down as `{ _v: "$_lookup_Orders" }` while the entity shaper reads `_lookup_Orders`, so every row was a null
-    // entity. The fallback now strips that pushed-down Select.
+    // A bare whole-entity INNER leaf (`Select(x => x.r)`) over a confirmed join.
     [Theory]
-    [InlineData(MongoQueryProvider.Native, "BareSelect")]
-    [InlineData(MongoQueryProvider.DriverLinq, "BareSelect")]
-    [InlineData(MongoQueryProvider.NativeOnly, "BareSelect")]
-    [InlineData(MongoQueryProvider.Native, "InnerWhere")]
-    [InlineData(MongoQueryProvider.DriverLinq, "InnerWhere")]
-    [InlineData(MongoQueryProvider.Native, "OrderByAfter")]
-    [InlineData(MongoQueryProvider.DriverLinq, "OrderByAfter")]
-    [InlineData(MongoQueryProvider.Native, "SkipAfter")]
-    [InlineData(MongoQueryProvider.DriverLinq, "SkipAfter")]
-    [InlineData(MongoQueryProvider.Native, "TakeAfter")]
-    [InlineData(MongoQueryProvider.DriverLinq, "TakeAfter")]
-    [InlineData(MongoQueryProvider.Native, "WhereAfter")]
-    [InlineData(MongoQueryProvider.DriverLinq, "WhereAfter")]
-    [InlineData(MongoQueryProvider.Native, "DistinctAfter")]
-    [InlineData(MongoQueryProvider.NativeOnly, "DistinctAfter")]
-    [InlineData(MongoQueryProvider.Native, "FirstAfter")]
-    [InlineData(MongoQueryProvider.DriverLinq, "FirstAfter")]
-    [InlineData(MongoQueryProvider.NativeOnly, "InnerWhere")]
-    public void Bare_Inner_entity_leaf_over_a_join_matches_oracle(MongoQueryProvider mode, string shape)
+    [InlineData("BareSelect")]
+    [InlineData("OrderByAfter")]
+    [InlineData("SkipAfter")]
+    [InlineData("TakeAfter")]
+    [InlineData("WhereAfter")]
+    [InlineData("DistinctAfter")]
+    [InlineData("FirstAfter")]
+    [InlineData("InnerWhere")]
+    public void Bare_Inner_entity_leaf_over_a_join_matches_oracle(string shape)
     {
         var seed = SeedOwnersAndOrders();
-        using var db = CreateContext(seed, mode, nameof(Bare_Inner_entity_leaf_over_a_join_matches_oracle) + mode + shape);
+        using var db = CreateContext(seed, nameof(Bare_Inner_entity_leaf_over_a_join_matches_oracle) + shape);
 
         var actual = RunBareInnerEntityLeaf(db.Owners, db.Orders, shape);
         var expected = RunBareInnerEntityLeaf(seed.Owners.AsQueryable(), seed.Orders.AsQueryable(), shape);
@@ -951,49 +818,21 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     // `Distinct()` composed AFTER a bare Inner `Select` is the one operator EF doesn't hoist ahead of the join's pending
-    // selector, so the strip of the pushed-down Select can't apply (it would dedup whole Owner+Order documents). The
-    // fallback keeps Select + Distinct and re-presents the deduplicated `_v` under the join's `_lookup_<Nav>` field.
-    // Every mode must match the in-memory oracle, incl. an inner row matched more than once and a left-join leaf
-    // whose unmatched rows collapse to a single null. The Distinct goes native; an operator after it falls back.
+    // selector: it must compare the selected entity, not the whole Owner+Order row. Covers an inner row matched more than
+    // once and a left-join leaf whose unmatched rows collapse to a single null.
     [Theory]
-    [InlineData(MongoQueryProvider.Native, "Distinct")]
-    [InlineData(MongoQueryProvider.DriverLinq, "Distinct")]
-    [InlineData(MongoQueryProvider.NativeOnly, "Distinct")]
-    [InlineData(MongoQueryProvider.Native, "DuplicateInnerDistinct")]
-    [InlineData(MongoQueryProvider.DriverLinq, "DuplicateInnerDistinct")]
-    [InlineData(MongoQueryProvider.NativeOnly, "DuplicateInnerDistinct")]
-    [InlineData(MongoQueryProvider.Native, "OuterDistinct")]
-    [InlineData(MongoQueryProvider.DriverLinq, "OuterDistinct")]
-    [InlineData(MongoQueryProvider.NativeOnly, "OuterDistinct")]
-    [InlineData(MongoQueryProvider.Native, "PagedOuterDistinct")]
-    [InlineData(MongoQueryProvider.DriverLinq, "PagedOuterDistinct")]
-    [InlineData(MongoQueryProvider.NativeOnly, "PagedOuterDistinct")]
-    [InlineData(MongoQueryProvider.Native, "DistinctWhere")]
-    [InlineData(MongoQueryProvider.DriverLinq, "DistinctWhere")]
-    [InlineData(MongoQueryProvider.Native, "DistinctOrderBy")]
-    [InlineData(MongoQueryProvider.DriverLinq, "DistinctOrderBy")]
-    [InlineData(MongoQueryProvider.Native, "DistinctOrderBySkip")]
-    [InlineData(MongoQueryProvider.DriverLinq, "DistinctOrderBySkip")]
-    [InlineData(MongoQueryProvider.Native, "DistinctOrderByTake")]
-    [InlineData(MongoQueryProvider.DriverLinq, "DistinctOrderByTake")]
-    [InlineData(MongoQueryProvider.Native, "DistinctFirst")]
-    [InlineData(MongoQueryProvider.DriverLinq, "DistinctFirst")]
-    [InlineData(MongoQueryProvider.Native, "DistinctCount")]
-    [InlineData(MongoQueryProvider.DriverLinq, "DistinctCount")]
-    [InlineData(MongoQueryProvider.NativeOnly, "DistinctCount")]
-    [InlineData(MongoQueryProvider.Native, "GroupJoinDefaultIfEmptyDistinct")]
-    [InlineData(MongoQueryProvider.DriverLinq, "GroupJoinDefaultIfEmptyDistinct")]
-    [InlineData(MongoQueryProvider.NativeOnly, "GroupJoinDefaultIfEmptyDistinct")]
-    [InlineData(MongoQueryProvider.Native, "GroupJoinDefaultIfEmptyDuplicateInnerDistinct")]
-    [InlineData(MongoQueryProvider.DriverLinq, "GroupJoinDefaultIfEmptyDuplicateInnerDistinct")]
-    [InlineData(MongoQueryProvider.NativeOnly, "GroupJoinDefaultIfEmptyDuplicateInnerDistinct")]
-    [InlineData(MongoQueryProvider.Native, "LeftJoinDistinct")]
-    [InlineData(MongoQueryProvider.DriverLinq, "LeftJoinDistinct")]
-    [InlineData(MongoQueryProvider.NativeOnly, "LeftJoinDistinct")]
-    public void Distinct_after_a_bare_Inner_entity_leaf_matches_oracle(MongoQueryProvider mode, string shape)
+    [InlineData("Distinct")]
+    [InlineData("DuplicateInnerDistinct")]
+    [InlineData("OuterDistinct")]
+    [InlineData("PagedOuterDistinct")]
+    [InlineData("DistinctCount")]
+    [InlineData("GroupJoinDefaultIfEmptyDistinct")]
+    [InlineData("GroupJoinDefaultIfEmptyDuplicateInnerDistinct")]
+    [InlineData("LeftJoinDistinct")]
+    public void Distinct_after_a_bare_Inner_entity_leaf_matches_oracle(string shape)
     {
         var seed = SeedOwnersWithRepeatedAndUnmatchedOrders();
-        using var db = CreateContext(seed, mode, nameof(Distinct_after_a_bare_Inner_entity_leaf_matches_oracle) + mode + shape);
+        using var db = CreateContext(seed, nameof(Distinct_after_a_bare_Inner_entity_leaf_matches_oracle) + shape);
 
         var actual = RunDistinctInnerEntityLeaf(db.Owners, db.Orders, shape);
         var expected = RunDistinctInnerEntityLeaf(seed.Owners.AsQueryable(), seed.Orders.AsQueryable(), shape);
@@ -1002,13 +841,30 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         Assert.Equal(expected.OrderBy(t => t, StringComparer.Ordinal), actual.OrderBy(t => t, StringComparer.Ordinal));
     }
 
+    // An operator after that Distinct reads the entity that the join added.
     [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void Distinct_after_a_bare_Inner_entity_leaf_returns_tracked_entities(MongoQueryProvider mode)
+    [InlineData("DistinctWhere")]
+    [InlineData("DistinctOrderBy")]
+    [InlineData("DistinctOrderBySkip")]
+    [InlineData("DistinctOrderByTake")]
+    [InlineData("DistinctFirst")]
+    public void An_operator_after_a_Distinct_of_a_bare_Inner_entity_leaf_matches_oracle(string shape)
     {
         var seed = SeedOwnersWithRepeatedAndUnmatchedOrders();
-        using var db = CreateContext(seed, mode, nameof(Distinct_after_a_bare_Inner_entity_leaf_returns_tracked_entities) + mode);
+        using var db = CreateContext(seed,
+            nameof(An_operator_after_a_Distinct_of_a_bare_Inner_entity_leaf_matches_oracle) + shape);
+        var expected = RunDistinctInnerEntityLeaf(seed.Owners.AsQueryable(), seed.Orders.AsQueryable(), shape);
+
+        Assert.NotEmpty(expected);
+        Assert.Equal(expected.OrderBy(t => t, StringComparer.Ordinal),
+            RunDistinctInnerEntityLeaf(db.Owners, db.Orders, shape).OrderBy(t => t, StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void Distinct_after_a_bare_Inner_entity_leaf_returns_tracked_entities()
+    {
+        var seed = SeedOwnersWithRepeatedAndUnmatchedOrders();
+        using var db = CreateContext(seed, nameof(Distinct_after_a_bare_Inner_entity_leaf_returns_tracked_entities));
 
         var owners = db.Orders.Join(db.Owners, r => r.OwnerId, o => o.Id, (r, o) => new { r, o })
             .Select(x => x.o).Distinct().ToList();
@@ -1019,21 +875,369 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         Assert.Equal(2, db.ChangeTracker.Entries().Count());
     }
 
-    // KNOWN GAP, pinned: EF moves the Include's LeftJoin ABOVE the Distinct, giving a join / Distinct / join chain
-    // neither path can translate. It fails loudly rather than returning wrong rows; the Outer-leaf Distinct's
-    // `$unset` of the join field must never reach an Include-shaping Select (see IsIncludeShapingSelect).
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void Distinct_after_an_Include_over_a_join_declines_loudly(MongoQueryProvider mode)
+    // KNOWN GAP, pinned: EF moves the Include's LeftJoin ABOVE the Distinct, giving a join / Distinct / join chain, which must
+    // be refused rather than return wrong rows.
+    [Fact]
+    public void Distinct_after_an_Include_over_a_join_is_refused()
     {
         var seed = SeedOwnersWithRepeatedAndUnmatchedOrders();
-        using var db = CreateContext(seed, mode, nameof(Distinct_after_an_Include_over_a_join_declines_loudly) + mode);
+        using var db = CreateContext(seed,
+            nameof(Distinct_after_an_Include_over_a_join_is_refused));
 
-        Assert.Throws<InvalidOperationException>(() => db.Orders.Include(r => r.Owner)
+        Assert.Throws<NativeTranslationNotSupportedException>(() => db.Orders.Include(r => r.Owner)
             .Join(db.Owners, r => r.OwnerId, o => o.Id, (r, o) => r)
             .Distinct()
             .ToList());
+    }
+
+    // The operators after a projected `Distinct` run over its `$group`, which comes after the join, so they read the projected values only.
+    [Theory]
+    [InlineData("OuterValueOrderBy")]
+    [InlineData("InnerValueOrderByDescending")]
+    [InlineData("OrderBySkipTake")]
+    [InlineData("InnerValueWhere")]
+    [InlineData("MembersOrderByThenBy")]
+    [InlineData("SwappedMemberNames")]
+    [InlineData("MembersNamedOuterAndInner")]
+    [InlineData("ComputedSortKey")]
+    [InlineData("PagedJoin")]
+    [InlineData("SelectAfterwards")]
+    [InlineData("First")]
+    [InlineData("WhereCount")]
+    [InlineData("LeftJoinFilteredByInner")]
+    [InlineData("LeftJoinNullableInner")]
+    [InlineData("ReferenceNavigation")]
+    [InlineData("ChainedReferenceNavigations")]
+    [InlineData("WhereGroupBy")]
+    [InlineData("ConstructorOverNavigation")]
+    [InlineData("ConstructorOverRoot")]
+    [InlineData("ConstructorOverBoth")]
+    [InlineData("ConstructorThenCount")]
+    [InlineData("ConstructorThenMember")]
+    [InlineData("ConstructorComputed")]
+    [InlineData("ConstructorOverLeftJoin")]
+    [InlineData("ConstructorConverted")]
+    [InlineData("ConstructorThenWhere")]
+    [InlineData("ConstructorThenOrderBy")]
+    [InlineData("ConstructorUnion")]
+    public void Operators_after_a_projected_Distinct_over_a_join_match_objects(string shape)
+    {
+        var seed = shape == "ChainedReferenceNavigations" ? SeedOwnersOrdersAndLines() : SeedOwnersWithRepeatedAndUnmatchedOrders();
+        using var db = CreateContext(
+            seed, nameof(Operators_after_a_projected_Distinct_over_a_join_match_objects) + shape);
+        var expected = RunProjectedDistinctOverJoin(
+            seed.Owners.AsQueryable(), WithOwners(seed).AsQueryable(), WithOrders(seed).AsQueryable(), shape);
+
+        var actual = RunProjectedDistinctOverJoin(db.Owners, db.Orders, db.OrderLines, shape);
+
+        Assert.NotEmpty(expected);
+        Assert.Equal(expected, actual);
+    }
+
+    // An entity can lose its owned data in a Distinct.
+    [Theory]
+    [InlineData("ConstructorOverEntity")]
+    public void Constructor_and_Distinct_over_a_join_that_are_refused(string shape)
+    {
+        var seed = SeedOwnersWithRepeatedAndUnmatchedOrders();
+        using var db = CreateContext(
+            seed, nameof(Constructor_and_Distinct_over_a_join_that_are_refused) + shape);
+
+        Assert.Throws<NativeTranslationNotSupportedException>(
+            () => RunProjectedDistinctOverJoin(db.Owners, db.Orders, db.OrderLines, shape));
+    }
+
+    // The navigations are set on copies, so that seeding doesn't store them.
+    private static Order[] WithOwners(Seed seed)
+        => seed.Orders.Select(r => new Order
+        {
+            Id = r.Id,
+            OwnerId = r.OwnerId,
+            Total = r.Total,
+            Region = r.Region,
+            Owner = seed.Owners.SingleOrDefault(o => o.Id == r.OwnerId)
+        }).ToArray();
+
+    private static OrderLine[] WithOrders(Seed seed)
+    {
+        var orders = WithOwners(seed);
+        return (seed.OrderLines ?? []).Select(l => new OrderLine
+        {
+            Id = l.Id, OrderId = l.OrderId, Sku = l.Sku, Quantity = l.Quantity, Order = orders.SingleOrDefault(r => r.Id == l.OrderId)
+        }).ToArray();
+    }
+
+    private record NameRow(string? Name);
+
+    private record NameAndTotalRow(string Name, decimal Total);
+
+    private record RankRow(long? Rank);
+
+    private record OwnerRow(Owner Owner);
+
+    private static List<string> Sorted<T>(IQueryable<T> rows)
+        => rows.AsEnumerable().Select(r => r?.ToString() ?? "null").OrderBy(r => r, StringComparer.Ordinal).ToList();
+
+    private static List<string> RunProjectedDistinctOverJoin(
+        IQueryable<Owner> owners, IQueryable<Order> orders, IQueryable<OrderLine> lines, string shape)
+    {
+        var joined = owners.Join(orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r });
+        var leftJoined = from o in owners
+                         join r in orders on o.Id equals r.OwnerId into g
+                         from r in g.DefaultIfEmpty()
+                         select new { o, r };
+
+        return shape switch
+        {
+            "OuterValueOrderBy" => [.. joined.Select(x => x.o.Name).Distinct().OrderBy(n => n)],
+            "InnerValueOrderByDescending" => Print(joined.Select(x => x.r.Total).Distinct().OrderByDescending(t => t)),
+            "OrderBySkipTake" => Print(joined.Select(x => x.r.Total).Distinct().OrderBy(t => t).Skip(1).Take(1)),
+            "InnerValueWhere" => Print(joined.Select(x => x.r.Total).Distinct().Where(t => t > 15m).OrderBy(t => t)),
+            "MembersOrderByThenBy" => Print(
+                joined.Select(x => new { x.o.Name, x.r.Total }).Distinct().OrderByDescending(x => x.Name).ThenBy(x => x.Total)),
+            // Each member has the name of a different property of the joined documents.
+            "SwappedMemberNames" => Print(
+                joined.Select(x => new { Region = x.o.Name, Name = x.r.Region }).Distinct()
+                    .Where(x => x.Region != "Bob").OrderByDescending(x => x.Region).ThenBy(x => x.Name)),
+            "MembersNamedOuterAndInner" => Print(
+                joined.Select(x => new { Outer = x.o.Name, Inner = x.r.Total }).Distinct()
+                    .Where(x => x.Inner > 5m).OrderBy(x => x.Outer).ThenByDescending(x => x.Inner)),
+            // The constructor's arguments are what is compared.
+            "ConstructorOverNavigation" => Sorted(orders.Where(r => r.Owner != null).Select(r => new NameRow(r.Owner!.Name)).Distinct()),
+            "ConstructorOverRoot" => Sorted(joined.Select(x => new NameRow(x.o.Name)).Distinct()),
+            "ConstructorOverBoth" => Sorted(joined.Select(x => new NameAndTotalRow(x.o.Name, x.r.Total)).Distinct()),
+            "ConstructorThenCount" => [joined.Select(x => new NameRow(x.o.Name)).Distinct().Count().ToString()],
+            "ConstructorThenMember" => Sorted(joined.Select(x => new NameRow(x.o.Name)).Distinct().Select(x => x.Name)),
+            "ConstructorThenOrderBy" => Print(joined.Select(x => new NameRow(x.o.Name)).Distinct().OrderByDescending(x => x.Name)),
+            "ConstructorComputed" => Sorted(joined.Select(x => new NameRow(x.o.Name + "!")).Distinct()),
+            "ConstructorOverLeftJoin" => Sorted(leftJoined.Select(x => new NameRow(x.r != null ? x.r.Region : null)).Distinct()),
+            "ConstructorOverEntity" => Sorted(
+                joined.Select(x => new OwnerRow(x.o)).Distinct().AsEnumerable().Select(x => x.Owner.Name).Distinct().AsQueryable()),
+            "ConstructorUnion" => Sorted(joined.Select(x => new NameRow(x.o.Name)).Union(owners.Select(o => new NameRow(o.Region)))),
+            "ConstructorThenWhere" => Sorted(joined.Select(x => new NameRow(x.o.Name)).Distinct().Where(x => x.Name != "Bob")),
+            "ConstructorConverted" => Sorted(joined.Select(x => new RankRow(x.o.Rank)).Distinct()),
+            "ComputedSortKey" => [.. joined.Select(x => x.o.Name).Distinct().OrderByDescending(n => n.Length)],
+            "PagedJoin" => Print(
+                joined.OrderBy(x => x.r.Total).Take(2).Select(x => x.r.Total).Distinct().OrderByDescending(t => t).Take(5)),
+            "SelectAfterwards" => Print(joined.Select(x => x.r.Total).Distinct().OrderBy(t => t).Take(2).Select(t => new { T = t })),
+            "First" => [joined.Select(x => x.o.Name).Distinct().OrderByDescending(n => n).First()],
+            "WhereCount" => [joined.Select(x => x.o.Name).Distinct().Where(n => n != "Alice").Count().ToString()],
+            "LeftJoinFilteredByInner" => [.. leftJoined.Where(x => (x.r != null ? x.r.Region : null) != "South")
+                .Select(x => x.o.Name).Distinct().OrderBy(n => n).Take(20)],
+            "LeftJoinNullableInner" => Print(
+                leftJoined.Select(x => x.r != null ? x.r.Region : null).Distinct().OrderBy(r => r).Take(20)),
+            "ReferenceNavigation" => [.. orders.Where(r => r.Owner != null).Select(r => r.Owner!.Name).Distinct().OrderByDescending(n => n)],
+            "ChainedReferenceNavigations" => [.. lines.Select(l => l.Order!.Owner!.Name).Distinct().OrderByDescending(n => n)],
+            "WhereGroupBy" => Print(
+                joined.Select(x => new { x.o.Name, x.r.Total }).Distinct().Where(x => x.Total > 5m)
+                    .GroupBy(x => x.Name).Select(g => new { g.Key, N = g.Count() }).OrderBy(x => x.Key)),
+            _ => throw new ArgumentOutOfRangeException(nameof(shape))
+        };
+
+        static List<string> Print<T>(IEnumerable<T> rows) => rows.Select(r => r?.ToString() ?? "null").ToList();
+    }
+
+    // The rows of a `Distinct` over a joined entity hold that entity alone, and what follows reads its members.
+    [Theory]
+    [InlineData("InnerWhere")]
+    [InlineData("InnerWhereOnCollidingMember")]
+    [InlineData("InnerOrderBy")]
+    [InlineData("InnerOrderByThenBySkipTake")]
+    [InlineData("InnerTake")]
+    [InlineData("InnerComputedSortKey")]
+    [InlineData("InnerFirst")]
+    [InlineData("InnerWhereCount")]
+    [InlineData("InnerWhereAny")]
+    [InlineData("InnerWhereSelect")]
+    [InlineData("InnerSelect")]
+    [InlineData("InnerSum")]
+    [InlineData("InnerWhereSum")]
+    [InlineData("InnerLast")]
+    [InlineData("OuterWhere")]
+    [InlineData("OuterOrderByTake")]
+    [InlineData("PagedOuterWhere")]
+    [InlineData("LeftJoinInnerNotNull")]
+    [InlineData("LeftJoinInnerIsNull")]
+    [InlineData("LeftJoinInnerOrderBy")]
+    [InlineData("ReferenceNavigation")]
+    [InlineData("InnerSelectConstruction")]
+    [InlineData("InnerSelectWithEntity")]
+    [InlineData("InnerSelectComputed")]
+    [InlineData("InnerSelectConstant")]
+    [InlineData("InnerSelectDto")]
+    [InlineData("InnerSelectClientMethod")]
+    [InlineData("InnerSelectTake")]
+    [InlineData("InnerSelectDistinct")]
+    [InlineData("InnerSelectSum")]
+    [InlineData("InnerSelectOrderBySelected")]
+    [InlineData("InnerMax")]
+    [InlineData("InnerAll")]
+    [InlineData("InnerNotAll")]
+    [InlineData("InnerCountOfPredicate")]
+    [InlineData("InnerGroupBy")]
+    [InlineData("InnerGroupByCollidingMember")]
+    [InlineData("InnerSelectUnion")]
+    [InlineData("InnerSelectConditional")]
+    [InlineData("InnerTakeSelect")]
+    [InlineData("LeftJoinInnerSelect")]
+    [InlineData("LeftJoinInnerMax")]
+    [InlineData("ReferenceNavigationSelect")]
+    [InlineData("ReferenceNavigationAverage")]
+    [InlineData("OuterSelect")]
+    [InlineData("OuterSum")]
+    [InlineData("InnerPagedGroupBy")]
+    [InlineData("OuterGroupBy")]
+    [InlineData("LeftJoinInnerGroupBy")]
+    [InlineData("InnerSelectCollection")]
+    [InlineData("InnerThenInclude")]
+    [InlineData("InnerDistinctTwice")]
+    [InlineData("InnerSelectThenGroupBy")]
+    public void Operators_after_a_Distinct_of_a_joined_entity_match_objects(string shape)
+    {
+        var seed = SeedOwnersWithRepeatedAndUnmatchedOrders();
+        using var db = CreateContext(
+            seed, nameof(Operators_after_a_Distinct_of_a_joined_entity_match_objects) + shape);
+        var expected = RunJoinedEntityDistinct(seed.Owners.AsQueryable(), WithOwners(seed).AsQueryable(), shape);
+
+        var actual = RunJoinedEntityDistinct(db.Owners, db.Orders, shape);
+
+        Assert.NotEmpty(expected);
+        Assert.Equal(expected, actual);
+    }
+
+    private static List<string> RunJoinedEntityDistinct(IQueryable<Owner> owners, IQueryable<Order> orders, string shape)
+    {
+        var ordersOfOwners = owners.Join(orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r }).Select(x => x.r).Distinct();
+        var joinedOwners = owners.Join(orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r });
+        var ownersOrNull = (from r in orders
+                            join o in owners on r.OwnerId equals o.Id into g
+                            from o in g.DefaultIfEmpty()
+                            select o).Distinct();
+
+        return shape switch
+        {
+            "InnerWhere" => Orders(ordersOfOwners.Where(r => r.Total > 15m)),
+            // `Region` is a property of the outer entity too.
+            "InnerWhereOnCollidingMember" => Orders(ordersOfOwners.Where(r => r.Region == "North")),
+            "InnerOrderBy" => Orders(ordersOfOwners.OrderByDescending(r => r.Total), ordered: true),
+            "InnerOrderByThenBySkipTake" => Orders(
+                ordersOfOwners.OrderBy(r => r.Region).ThenByDescending(r => r.Total).Skip(1).Take(2), ordered: true),
+            "InnerTake" => [ordersOfOwners.Take(2).AsEnumerable().Count().ToString()],
+            "InnerComputedSortKey" => Orders(ordersOfOwners.OrderByDescending(r => r.Total * 2), ordered: true),
+            "InnerFirst" => [ordersOfOwners.OrderByDescending(r => r.Total).First().Total.ToString()],
+            "InnerWhereCount" => [ordersOfOwners.Where(r => r.Total > 15m).Count().ToString()],
+            "InnerWhereAny" => [ordersOfOwners.Any(r => r.Total > 25m).ToString(), ordersOfOwners.Any(r => r.Total > 35m).ToString()],
+            "InnerWhereSelect" => [.. ordersOfOwners.Where(r => r.Total > 15m).OrderBy(r => r.Total).Select(r => r.Region)],
+            "InnerSelect" => [.. ordersOfOwners.Select(r => r.Region).AsEnumerable().OrderBy(r => r)],
+            "OuterSelect" => [.. joinedOwners.Select(x => x.o).Distinct().Select(o => o.Region).AsEnumerable().OrderBy(r => r)],
+            "InnerSum" => [ordersOfOwners.Sum(r => r.Total).ToString()],
+            "InnerWhereSum" => [ordersOfOwners.Where(r => r.Total > 15m).Sum(r => r.Total).ToString()],
+            "InnerLast" => [ordersOfOwners.OrderBy(r => r.Total).Last().Total.ToString()],
+            "OuterWhere" => Owners(joinedOwners.Select(x => x.o).Distinct().Where(o => o.Name != "Bob")),
+            "OuterOrderByTake" => Owners(joinedOwners.Select(x => x.o).Distinct().OrderByDescending(o => o.Name).Take(1), ordered: true),
+            "PagedOuterWhere" => Owners(
+                joinedOwners.OrderBy(x => x.r.Total).Take(2).Select(x => x.o).Distinct().Where(o => o.Rank < 9)),
+            "LeftJoinInnerNotNull" => Owners(ownersOrNull.Where(o => o != null).OrderBy(o => o.Name), ordered: true),
+            "LeftJoinInnerIsNull" => Owners(ownersOrNull.Where(o => o == null)),
+            "LeftJoinInnerOrderBy" => Owners(ownersOrNull.OrderBy(o => o == null ? null : o.Name), ordered: true),
+            "ReferenceNavigation" => Owners(
+                orders.Where(r => r.Owner != null).Select(r => r.Owner).Distinct().Where(o => o!.Name != "Bob")),
+            "InnerSelectConstruction" => Print(
+                ordersOfOwners.Select(r => new { r.Region, Twice = r.Total * 2 }).AsEnumerable().Select(r => r.ToString()!), false),
+            "InnerSelectWithEntity" => Print(
+                ordersOfOwners.Select(r => new { r, r.Region }).AsEnumerable().Select(x => x.r.Id + ":" + x.r.Total + ":" + x.Region), false),
+            "InnerSelectComputed" => Print(ordersOfOwners.Select(r => r.Region.ToUpper() + "!").AsEnumerable(), false),
+            "InnerSelectConstant" => Print(ordersOfOwners.Select(r => 5).AsEnumerable().Select(r => r.ToString()), false),
+            "InnerSelectDto" => Print(ordersOfOwners.Select(r => new RegionDto(r.Region)).AsEnumerable().Select(r => r.Name), false),
+            "InnerSelectClientMethod" => Print(ordersOfOwners.Select(r => Decorate(r.Region)).AsEnumerable(), false),
+            "InnerSelectTake" => [ordersOfOwners.Select(r => r.Region).Take(2).AsEnumerable().Count().ToString()],
+            "InnerSelectDistinct" => Print(ordersOfOwners.Select(r => r.Region).Distinct().AsEnumerable(), false),
+            "InnerSelectSum" => [ordersOfOwners.Select(r => r.Total).Sum().ToString()],
+            "InnerSelectOrderBySelected" => Print(
+                ordersOfOwners.Select(r => new { r.Region, r.Total }).OrderByDescending(r => r.Total)
+                    .AsEnumerable().Select(r => r.ToString()!), true),
+            "InnerMax" => [ordersOfOwners.Max(r => r.Region)!, ordersOfOwners.Min(r => r.Total).ToString()],
+            "InnerAll" => [ordersOfOwners.All(r => r.Region != "East").ToString()],
+            "InnerNotAll" => [ordersOfOwners.All(r => r.Region == "North").ToString()],
+            "InnerCountOfPredicate" => [ordersOfOwners.Count(r => r.Region == "North").ToString()],
+            "InnerGroupBy" => Print(
+                ordersOfOwners.GroupBy(r => r.OwnerId).Select(g => new { g.Key, N = g.Count(), T = g.Sum(r => r.Total) })
+                    .AsEnumerable().Select(r => r.ToString()!), false),
+            "InnerGroupByCollidingMember" => Print(
+                ordersOfOwners.GroupBy(r => r.Region).Select(g => new { g.Key, N = g.Count() }).AsEnumerable().Select(r => r.ToString()!), false),
+            "InnerSelectUnion" => Print(ordersOfOwners.Select(r => r.Region).Union(owners.Select(o => o.Name)).AsEnumerable(), false),
+            "InnerSelectConditional" => Print(ordersOfOwners.Select(r => r.Total > 15m ? r.Region : "low").AsEnumerable(), false),
+            "InnerTakeSelect" => Print(ordersOfOwners.OrderBy(r => r.Total).Take(2).Select(r => r.Region + r.Total).AsEnumerable(), true),
+            "LeftJoinInnerSelect" => Print(ownersOrNull.Select(o => o == null ? "<null>" : o.Name).AsEnumerable(), false),
+            "LeftJoinInnerMax" => [ownersOrNull.Max(o => o == null ? null : o.Rank).ToString()!],
+            "ReferenceNavigationSelect" => Print(
+                orders.Where(r => r.Owner != null).Select(r => r.Owner).Distinct().Select(o => o!.Name + o.Rank).AsEnumerable(), false),
+            "ReferenceNavigationAverage" => [orders.Where(r => r.Owner != null).Select(r => r.Owner).Distinct().Average(o => o!.Rank).ToString()!],
+            "InnerPagedGroupBy" => Print(
+                ordersOfOwners.OrderBy(r => r.Total).Take(2).GroupBy(r => r.Region).Select(g => new { g.Key, N = g.Count() })
+                    .AsEnumerable().Select(r => r.ToString()!), false),
+            "InnerGroupByFirst" => Print(
+                ordersOfOwners.GroupBy(r => r.OwnerId).Select(g => g.OrderBy(r => r.Total).First())
+                    .AsEnumerable().Select(r => r.Id + ":" + r.Total), false),
+            "InnerGroupByWholeElements" => Print(
+                ordersOfOwners.GroupBy(r => r.OwnerId).Select(g => new { g.Key, L = g.OrderBy(r => r.Total).ToList() })
+                    .AsEnumerable().Select(r => r.Key + ":" + string.Join(",", r.L.Select(x => x.Total))), false),
+            "InnerGroupByList" => Print(
+                ordersOfOwners.GroupBy(r => r.OwnerId).Select(g => new { g.Key, L = g.OrderBy(r => r.Total).Select(r => r.Region).ToList() })
+                    .AsEnumerable().Select(r => r.Key + ":" + string.Join(",", r.L)), false),
+            "OuterGroupBy" => Print(
+                joinedOwners.Select(x => x.o).Distinct().GroupBy(o => o.Region).Select(g => new { g.Key, N = g.Count() })
+                    .AsEnumerable().Select(r => r.ToString()!), false),
+            "LeftJoinInnerGroupBy" => Print(
+                ownersOrNull.Where(o => o != null).GroupBy(o => o.Region).Select(g => new { g.Key, N = g.Sum(o => o.Rank) })
+                    .AsEnumerable().Select(r => r.ToString()!), false),
+            "InnerThenUnionOfEntities" => [ordersOfOwners.Union(orders).AsEnumerable().Count().ToString()],
+            "InnerCollectionCount" => Print(ordersOfOwners.Select(r => r.OrderLines.Count).AsEnumerable().Select(r => r.ToString()), false),
+            "InnerWhereOnCollection" => Orders(ordersOfOwners.Where(r => r.OrderLines.Count == 0)),
+            "InnerSelectCollection" => Print(
+                ordersOfOwners.Select(r => new { r.Total, L = r.OrderLines.ToList() }).AsEnumerable().Select(r => r.Total + ":" + r.L.Count), false),
+            "InnerThenJoin" => Print(ordersOfOwners.Join(owners, r => r.OwnerId, o => o.Id, (r, o) => o.Name + r.Total).AsEnumerable(), false),
+            "InnerThenNavigation" => Print(ordersOfOwners.Select(r => r.Owner!.Name).AsEnumerable(), false),
+            "InnerThenInclude" => Print(ordersOfOwners.Include(r => r.OrderLines).AsEnumerable().Select(r => r.Id + ":" + r.OrderLines.Count), false),
+            "InnerDistinctTwice" => Orders(ordersOfOwners.Where(r => r.Total > 15m).Distinct()),
+            "InnerSelectThenGroupBy" => Print(
+                ordersOfOwners.Select(r => new { r.Region, r.Total }).GroupBy(r => r.Region).Select(g => new { g.Key, N = g.Sum(r => r.Total) })
+                    .AsEnumerable().Select(r => r.ToString()!), false),
+            "OuterSum" => [joinedOwners.Select(x => x.o).Distinct().Sum(o => o.Rank).ToString()!],
+            _ => throw new ArgumentOutOfRangeException(nameof(shape))
+        };
+
+        static List<string> Orders(IQueryable<Order> q, bool ordered = false) => Print(q.AsEnumerable().Select(r => r.Id + ":" + r.Total), ordered);
+        static List<string> Owners(IQueryable<Owner?> q, bool ordered = false)
+            => Print(q.AsEnumerable().Select(o => o == null ? "<null>" : o.Name + ":" + o.Rank), ordered);
+        static List<string> Print(IEnumerable<string> rows, bool ordered)
+            => [.. ordered ? rows : rows.OrderBy(r => r, StringComparer.Ordinal)];
+    }
+
+    // They need the joined entity as the row's own document, or its elements, which is not translated.
+    [Theory]
+    [InlineData("InnerCollectionCount")]
+    [InlineData("InnerThenUnionOfEntities")]
+    [InlineData("InnerWhereOnCollection")]
+    [InlineData("InnerThenNavigation")]
+    [InlineData("InnerGroupByWholeElements")]
+    [InlineData("InnerThenJoin")]
+    [InlineData("InnerGroupByList")]
+    [InlineData("InnerGroupByFirst")]
+    public void Operators_after_a_Distinct_of_a_joined_entity_that_are_refused(string shape)
+    {
+        var seed = SeedOwnersWithRepeatedAndUnmatchedOrders();
+        using var db = CreateContext(
+            seed, nameof(Operators_after_a_Distinct_of_a_joined_entity_that_are_refused) + shape);
+
+        Assert.Throws<NativeTranslationNotSupportedException>(() => RunJoinedEntityDistinct(db.Owners, db.Orders, shape));
+    }
+
+    private static string Decorate(string value) => "<" + value + ">";
+
+    private sealed class RegionDto(string name)
+    {
+        public string Name { get; } = name;
     }
 
     private static List<string> RunDistinctInnerEntityLeaf(IQueryable<Owner> owners, IQueryable<Order> orders, string shape)
@@ -1123,7 +1327,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         // The Where's $match is recorded before the Select confirms; a Where that failed to translate would silently
         // block confirmation (HasUnsupportedOperator).
         var seed = SeedOwnersAndOrders();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(Where_on_the_outer_side_then_a_wrapped_scalar_projection_goes_native));
 
         var result = db.Owners
@@ -1151,7 +1355,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         // LeftJoin spelling of the above (MongoJoinScope.IsLeftOuter with a preceding Where), driven from the dependent
         // side so it resolves the reference nav Order.Owner. No dangling FK here; row preservation is pinned elsewhere.
         var seed = SeedOwnersAndOrders();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(LeftJoin_Where_on_the_outer_side_then_a_wrapped_scalar_projection_goes_native));
 
         var result = db.Orders
@@ -1173,29 +1377,19 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         Assert.Equal(2, result.Count);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void Filtered_join_inner_goes_native_and_driver_linq_refuses_to_drop_the_filter(MongoQueryProvider mode)
+    [Fact]
+    public void Filtered_join_inner_goes_native_and_keeps_the_filter()
     {
         var seed = SeedOwnersAndOrders();
-        using var db = CreateContext(seed, mode,
-            nameof(Filtered_join_inner_goes_native_and_driver_linq_refuses_to_drop_the_filter) + mode);
+        using var db = CreateContext(seed,
+            nameof(Filtered_join_inner_goes_native_and_keeps_the_filter));
 
         List<(string Name, decimal Total)> Run()
             => db.Owners
                 .Join(db.Orders.Where(r => r.Total > 15m), o => o.Id, r => r.OwnerId, (o, r) => new { o.Name, r.Total })
                 .AsEnumerable().Select(x => (x.Name, x.Total)).OrderBy(x => x.Name).ThenBy(x => x.Total).ToList();
 
-        // The filter is carried in the $lookup sub-pipeline (EF-322). Driver-LINQ would drop it, so it refuses rather
-        // than return unfiltered rows (see NativeJoinFilteredInnerTests).
-        if (mode == MongoQueryProvider.DriverLinq)
-        {
-            Assert.ThrowsAny<Exception>(Run);
-            return;
-        }
-
+        // The filter is carried in the $lookup sub-pipeline (see NativeJoinFilteredInnerTests).
         var expected = seed.Owners
             .Join(seed.Orders.Where(r => r.Total > 15m), o => o.Id, r => r.OwnerId, (o, r) => (o.Name, r.Total))
             .OrderBy(x => x.Name).ThenBy(x => x.Total).ToList();
@@ -1208,15 +1402,12 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     // `x != null ? x.M : null` to a bare `x.M` before translation, a different, already-native shape. Over a
     // COLLECTION nav, an Owner with none carries NO joined field: the null check must fire for Bob, not read a
     // missing Total.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Wrapped_nav_null_check_ternary_over_a_collection_navigation_left_join_matches_oracle(MongoQueryProvider mode)
+    [Fact]
+    public void Wrapped_nav_null_check_ternary_over_a_collection_navigation_left_join_matches_oracle()
     {
         var seed = SeedOwnersAndOrdersWithUnmatchedRows();
-        using var db = CreateContext(seed, mode,
-            nameof(Wrapped_nav_null_check_ternary_over_a_collection_navigation_left_join_matches_oracle) + mode);
+        using var db = CreateContext(seed,
+            nameof(Wrapped_nav_null_check_ternary_over_a_collection_navigation_left_join_matches_oracle));
 
         var actual = (from o in db.Owners
                       join r in db.Orders on o.Id equals r.OwnerId into g
@@ -1235,15 +1426,12 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
 
     // Reference-navigation sibling (resolves Order.Owner): the dangling-FK Order must take the ELSE branch. Also
     // mixes an Outer scalar leaf with the conditional leaf.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Wrapped_nav_null_check_ternary_over_a_reference_navigation_left_join_matches_oracle(MongoQueryProvider mode)
+    [Fact]
+    public void Wrapped_nav_null_check_ternary_over_a_reference_navigation_left_join_matches_oracle()
     {
         var seed = SeedOwnersAndOrdersWithUnmatchedRows();
-        using var db = CreateContext(seed, mode,
-            nameof(Wrapped_nav_null_check_ternary_over_a_reference_navigation_left_join_matches_oracle) + mode);
+        using var db = CreateContext(seed,
+            nameof(Wrapped_nav_null_check_ternary_over_a_reference_navigation_left_join_matches_oracle));
 
         var actual = (from r in db.Orders
                       join o in db.Owners on r.OwnerId equals o.Id into g
@@ -1261,22 +1449,18 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     [Theory]
-    [InlineData(MongoQueryProvider.Native, false)]
-    [InlineData(MongoQueryProvider.DriverLinq, false)]
-    [InlineData(MongoQueryProvider.NativeOnly, false)]
-    [InlineData(MongoQueryProvider.Native, true)]
-    [InlineData(MongoQueryProvider.DriverLinq, true)]
-    [InlineData(MongoQueryProvider.NativeOnly, true)]
+    [InlineData(false)]
+    [InlineData(true)]
     public void Join_on_non_key_properties_between_navigation_related_types_joins_on_the_written_keys(
-        MongoQueryProvider mode, bool leftOuter)
+        bool leftOuter)
     {
         // Keep the fixture's Owner.Orders / Order.Owner navigations: they give this test meaning. A Join on Region/Region
         // (non-key) between types with a navigation: RebindInnerShaperToOuterQuery's loose
         // `FirstOrDefault(n => n.TargetEntityType == innerEntityType)` resolves Owner.Orders, whose $lookup joins on
         // _id/OwnerId. Such a navigation is discarded and the join built as a raw-key $lookup on Region/Region.
         var seed = SeedOwnersAndOrders();
-        using var db = CreateContext(seed, mode,
-            nameof(Join_on_non_key_properties_between_navigation_related_types_joins_on_the_written_keys) + mode + leftOuter);
+        using var db = CreateContext(seed,
+            nameof(Join_on_non_key_properties_between_navigation_related_types_joins_on_the_written_keys) + leftOuter);
 
         List<(string Name, decimal? Total)> actual, expected;
         if (leftOuter)
@@ -1308,7 +1492,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     public void Genuinely_navigation_less_key_equality_join_goes_native_under_NativeOnly()
     {
         var seed = SeedOwnersOrdersAndLines();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(Genuinely_navigation_less_key_equality_join_goes_native_under_NativeOnly));
 
         var results =
@@ -1319,11 +1503,8 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         Assert.Empty(results);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Genuinely_navigation_less_join_matches_in_memory_oracle_including_unmatched_rows(MongoQueryProvider mode)
+    [Fact]
+    public void Genuinely_navigation_less_join_matches_in_memory_oracle_including_unmatched_rows()
     {
         var owners = new[]
         {
@@ -1336,8 +1517,8 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         };
         var seed = new Seed(owners, [], orderLines);
 
-        using var db = CreateContext(seed, mode,
-            nameof(Genuinely_navigation_less_join_matches_in_memory_oracle_including_unmatched_rows) + mode);
+        using var db = CreateContext(seed,
+            nameof(Genuinely_navigation_less_join_matches_in_memory_oracle_including_unmatched_rows));
 
         var actual = db.Owners
             .Join(db.OrderLines, o => o.Region, ol => ol.Sku, (o, ol) => new { OwnerName = o.Name, ol.Sku })
@@ -1369,7 +1550,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         };
         var seed = new Seed(owners, [], orderLines);
 
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(Genuinely_navigation_less_LeftJoin_goes_native_and_preserves_unmatched_rows_under_NativeOnly));
 
         var actual = db.Owners
@@ -1396,7 +1577,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     public void Where_after_join_with_a_bare_scalar_select_goes_native()
     {
         var seed = SeedOwnersAndOrders();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(Where_after_join_with_a_bare_scalar_select_goes_native));
 
         var result = db.Owners
@@ -1418,7 +1599,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     public void Bare_whole_inner_entity_select_after_join_goes_native()
     {
         var seed = SeedOwnersAndOrders();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(Bare_whole_inner_entity_select_after_join_goes_native));
 
         var result = db.Owners
@@ -1441,7 +1622,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     public void Bare_whole_outer_entity_select_after_join_goes_native()
     {
         var seed = SeedOwnersAndOrdersWithUnmatchedRows();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(Bare_whole_outer_entity_select_after_join_goes_native));
 
         var result = db.Owners
@@ -1464,7 +1645,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     public void Wrapped_scalar_only_join_projection_goes_native()
     {
         var seed = SeedOwnersAndOrders();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(Wrapped_scalar_only_join_projection_goes_native), out var spyLogger);
 
         var result = db.Owners
@@ -1492,7 +1673,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         // ("_lookup_Orders"), not "r", because the read side resolves it from the navigation. Outer and inner leaves use
         // different machinery ($$ROOT vs the unwound alias), so both are pinned.
         var seed = SeedOwnersAndOrders();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(Whole_inner_entity_leaf_projection_goes_native_under_NativeOnly));
 
         var result = db.Owners
@@ -1515,7 +1696,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     public void Both_whole_entity_leaves_projection_goes_native_under_NativeOnly()
     {
         var seed = SeedOwnersAndOrders();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(Both_whole_entity_leaves_projection_goes_native_under_NativeOnly));
 
         var result = db.Owners
@@ -1534,18 +1715,14 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         Assert.Equal(expected, result);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Duplicated_inner_leaf_projection_goes_native_and_reads_correctly(MongoQueryProvider mode)
+    [Fact]
+    public void Duplicated_inner_leaf_projection_goes_native_and_reads_correctly()
     {
-        // `new { a = r, b = r }`: two members want the same fixed alias. Without the binder's dedup guard the native
-        // pipeline fails with "Duplicate element name"; DriverLinq takes the whole-document read with two members
-        // index-bound to one entry. AddToProjection dedups by expression equality.
+        // `new { a = r, b = r }`: two members want the same fixed alias. Without the binder's dedup guard the
+        // pipeline fails with "Duplicate element name". AddToProjection dedups by expression equality.
         var seed = SeedOwnersAndOrders();
-        using var db = CreateContext(seed, mode,
-            nameof(Duplicated_inner_leaf_projection_goes_native_and_reads_correctly) + mode);
+        using var db = CreateContext(seed,
+            nameof(Duplicated_inner_leaf_projection_goes_native_and_reads_correctly));
 
         var result = db.Owners
             .Join(db.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { a = r, b = r })
@@ -1573,21 +1750,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         var seed = SeedOwnersAndOrders();
         var namePrefix = "A"; // a captured local, not a constant — a genuine query parameter
 
-        using (var nativeOnly = CreateContext(seed, MongoQueryProvider.NativeOnly,
-                   nameof(Whole_entity_leaves_behind_a_parameterized_where_reads_correct_values) + "_nativeOnly"))
-        {
-            var nativeOnlyResult = nativeOnly.Owners
-                .Join(nativeOnly.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r })
-                .Where(x => x.o.Name.StartsWith(namePrefix))
-                .Select(x => new { x.o, x.r })
-                .AsEnumerable()
-                .OrderBy(x => x.o.Name).ThenBy(x => x.r.Total)
-                .Select(x => (x.o.Name, x.o.Region, x.r.Id, x.r.OwnerId, x.r.Total))
-                .ToList();
-            Assert.Equal(2, nativeOnlyResult.Count);
-        }
-
-        using var db = CreateContext(seed, MongoQueryProvider.Native,
+        using var db = CreateContext(seed,
             nameof(Whole_entity_leaves_behind_a_parameterized_where_reads_correct_values), out var spyLogger);
 
         var result = db.Owners
@@ -1615,19 +1778,14 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         Assert.Contains("$regularExpression", mql);
     }
 
-    // DriverLinq's whole-document read binds join projections positionally, so on a whole document only a leaf whose
-    // alias equals its element name reads correctly by alias (otherwise "Document element 'Total' is missing but
-    // required", or a silently null `N`).
-    // MongoMixedProjectionBindingRemovingExpressionVisitor.TryBindNativeFieldLeafAsDocumentPath reads such leaves by
-    // root-relative path. Asserted under DriverLinq and Native (whose late-fallback leg uses the same read).
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void Whole_entity_leaf_beside_a_renamed_or_dotted_scalar_leaf_reads_correctly(MongoQueryProvider mode)
+    // A scalar leaf beside a whole-entity leaf is read by its own path, also where its alias is not its element name
+    // (otherwise "Document element 'Total' is missing but required", or a silently null `N`).
+    [Fact]
+    public void Whole_entity_leaf_beside_a_renamed_or_dotted_scalar_leaf_reads_correctly()
     {
         var seed = SeedOwnersAndOrders();
-        using var db = CreateContext(seed, mode,
-            nameof(Whole_entity_leaf_beside_a_renamed_or_dotted_scalar_leaf_reads_correctly) + mode);
+        using var db = CreateContext(seed,
+            nameof(Whole_entity_leaf_beside_a_renamed_or_dotted_scalar_leaf_reads_correctly));
 
         // Outer whole-entity leaf + an INNER scalar whose path ("_lookup_Orders.Total") is not its alias ("Total").
         Assert.Equal(
@@ -1667,8 +1825,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
                 .Select(x => new { x.o, X = x.o.Rank!.Value }).AsEnumerable()
                 .Select(x => (x.o.Name, x.X)).OrderBy(t => t.Name).ThenBy(t => t.X).ToList());
 
-        // NorthwindAsTrackingQueryMongoTest.Applied_to_body_clause_with_projection shape (never run under DriverLinq by
-        // spec tests). Four mechanisms off one whole document: alias≠path outer scalar via the PK's "_id" mapping, outer
+        // NorthwindAsTrackingQueryMongoTest.Applied_to_body_clause_with_projection shape. Four mechanisms in one projection: alias≠path outer scalar via the PK's "_id" mapping, outer
         // $$ROOT whole-entity leaf, renamed dotted inner scalar ("_lookup_Orders.OwnerId"), inner fixed-alias leaf.
         Assert.Equal(
             seed.Owners.Join(seed.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r })
@@ -1688,18 +1845,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         var seed = SeedOwnersAndOrders();
         var namePrefix = "A"; // a captured local, not a constant — a genuine query parameter
 
-        using (var nativeOnly = CreateContext(seed, MongoQueryProvider.NativeOnly,
-                   nameof(Whole_entity_leaf_and_dotted_scalar_leaf_together_behind_a_parameterized_where) + "_nativeOnly"))
-        {
-            var nativeOnlyRows = nativeOnly.Owners
-                .Join(nativeOnly.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r })
-                .Where(x => x.o.Name.StartsWith(namePrefix))
-                .Select(x => new { x.r, T = x.r.Total })
-                .ToList();
-            Assert.Equal(2, nativeOnlyRows.Count);
-        }
-
-        using var db = CreateContext(seed, MongoQueryProvider.Native,
+        using var db = CreateContext(seed,
             nameof(Whole_entity_leaf_and_dotted_scalar_leaf_together_behind_a_parameterized_where), out var spyLogger);
 
         // Both alias-vs-path spellings, each beside a whole-entity inner leaf:
@@ -1742,86 +1888,47 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     [Fact]
-    public void LeftJoin_unmatched_row_reads_a_dotted_scalar_leaf_through_the_whole_document_path()
+    public void LeftJoin_unmatched_row_reads_a_scalar_leaf_of_the_missing_side_as_null()
     {
-        // BsonBinding.GetPropertyValueAtPath's absent-intermediate-segment branch: a dependent-side LeftJoin with a
-        // dangling OwnerId has no "_lookup_Owner" on that row. Nullable Rank must read null; non-nullable Region must
-        // behave the same on both legs.
+        // A dependent-side LeftJoin with a dangling OwnerId has no "_lookup_Owner" on that row. Both the nullable Rank and the
+        // string Region, whose property is not nullable, read null off it.
         var seed = SeedOwnersAndOrdersWithUnmatchedRows();
 
-        using var dl = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(LeftJoin_unmatched_row_reads_a_dotted_scalar_leaf_through_the_whole_document_path) + "_dl");
+        using var db = CreateContext(seed,
+            nameof(LeftJoin_unmatched_row_reads_a_scalar_leaf_of_the_missing_side_as_null));
 
-        var nullableRows = dl.Orders
-            .LeftJoin(dl.Owners, r => r.OwnerId, o => o.Id, (r, o) => new { r, o })
+        var ranks = db.Orders
+            .LeftJoin(db.Owners, r => r.OwnerId, o => o.Id, (r, o) => new { r, o })
             .Select(x => new { x.r, x.o!.Rank })
             .AsEnumerable().OrderBy(x => x.r.Total)
             .Select(x => (x.r.Total, x.Rank)).ToList();
+        Assert.Equal([(10m, (int?)7), (99m, null)], ranks);
 
-        Assert.Equal([(10m, (int?)7), (99m, null)], nullableRows);
-
-        // The non-nullable arm, on both legs, compared to each other.
-        static (bool Threw, string? Error, List<(decimal, string?)> Rows) RunRegion(JoinTestDbContext db)
-        {
-            try
-            {
-                return (false, null, db.Orders
-                    .LeftJoin(db.Owners, r => r.OwnerId, o => o.Id, (r, o) => new { r, o })
-                    .Select(x => new { x.r, x.o!.Region })
-                    .AsEnumerable().OrderBy(x => x.r.Total)
-                    .Select(x => (x.r.Total, (string?)x.Region)).ToList());
-            }
-            catch (InvalidOperationException e)
-            {
-                return (true, e.Message, []);
-            }
-        }
-
-        using var native = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(LeftJoin_unmatched_row_reads_a_dotted_scalar_leaf_through_the_whole_document_path) + "_native");
-
-        var driverLinqRegion = RunRegion(dl);
-        var nativeRegion = RunRegion(native);
-
-        // The legs must agree (Native once returned null while DriverLinq threw "missing for required non-nullable
-        // property"): the mode can't change the answer.
-        Assert.Equal(nativeRegion.Threw, driverLinqRegion.Threw);
-        Assert.Equal(nativeRegion.Error, driverLinqRegion.Error);
-        Assert.Equal(nativeRegion.Rows, driverLinqRegion.Rows);
-        Assert.False(nativeRegion.Threw); // guards the assertions above from passing on a mutual failure
+        var regions = db.Orders
+            .LeftJoin(db.Owners, r => r.OwnerId, o => o.Id, (r, o) => new { r, o })
+            .Select(x => new { x.r, x.o!.Region })
+            .AsEnumerable().OrderBy(x => x.r.Total)
+            .Select(x => (x.r.Total, (string?)x.Region)).ToList();
+        Assert.Equal([(10m, (string?)"North"), (99m, null)], regions);
     }
 
-    // A computed leaf has no document path, so beside a whole-entity sibling (whole-document read) there is nothing to
-    // read. The emit side declines it (Route == Fallback), correct in every mode.
     [Fact]
-    public void Computed_leaf_beside_a_whole_entity_leaf_declines_and_still_reads_correctly()
+    public void Computed_leaf_beside_a_whole_entity_leaf()
     {
         var seed = SeedOwnersAndOrders();
-
-        using (var nativeOnly = CreateContext(seed, MongoQueryProvider.NativeOnly,
-                   nameof(Computed_leaf_beside_a_whole_entity_leaf_declines_and_still_reads_correctly) + "_nativeOnly"))
-        {
-            var declined = nativeOnly.Owners
-                .Join(nativeOnly.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r })
-                .Select(x => new { x.o, X = x.r.Total * 2 });
-            Assert.Throws<NativeTranslationNotSupportedException>(() => declined.ToList());
-        }
 
         var expected = seed.Owners
             .Join(seed.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r })
             .Select(x => new { x.o, X = x.r.Total * 2 }).OrderBy(x => x.X)
             .Select(x => (x.o.Name, x.X)).ToList();
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
-        {
-            using var db = CreateContext(seed, mode,
-                nameof(Computed_leaf_beside_a_whole_entity_leaf_declines_and_still_reads_correctly) + mode);
+        using var db = CreateContext(seed,
+            nameof(Computed_leaf_beside_a_whole_entity_leaf));
 
-            Assert.Equal(expected, db.Owners
-                .Join(db.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r })
-                .Select(x => new { x.o, X = x.r.Total * 2 }).AsEnumerable().OrderBy(x => x.X)
-                .Select(x => (x.o.Name, x.X)).ToList());
-        }
+        Assert.Equal(expected, db.Owners
+            .Join(db.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r })
+            .Select(x => new { x.o, X = x.r.Total * 2 }).AsEnumerable().OrderBy(x => x.X)
+            .Select(x => (x.o.Name, x.X)).ToList());
     }
 
     [Fact]
@@ -1845,13 +1952,9 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
             .Select(x => (x.o.Name, x.Total, seed.Orders.Count(order => order.OwnerId == x.o.Id)))
             .ToList();
 
-        using var nativeOnly = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var nativeOnly = CreateContext(seed,
             nameof(Whole_outer_entity_leaf_that_is_also_reference_included_goes_native) + "_nativeOnly");
         Assert.Equal(expected, Run(nativeOnly));
-
-        using var driverLinq = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Whole_outer_entity_leaf_that_is_also_reference_included_goes_native) + "_driverLinq");
-        Assert.Equal(expected, Run(driverLinq));
     }
 
     // EF8/EF9's NavigationExpandingExpressionVisitor can't build an explicit LeftJoin with Include on the joined-in
@@ -1878,13 +1981,9 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
             .Select(x => (x.o.Name, x.r?.Total, x.r == null ? 0 : seed.OrderLines.Count(l => l.OrderId == x.r.Id)))
             .ToList();
 
-        using var nativeOnly = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var nativeOnly = CreateContext(seed,
             nameof(Whole_inner_entity_leaf_that_is_also_collection_included_goes_native_under_a_left_join) + "_nativeOnly");
         Assert.Equal(expected, Run(nativeOnly));
-
-        using var driverLinq = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Whole_inner_entity_leaf_that_is_also_collection_included_goes_native_under_a_left_join) + "_driverLinq");
-        Assert.Equal(expected, Run(driverLinq));
     }
 
     [Theory]
@@ -1940,18 +2039,9 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         Assert.All(expected.Where(x => x.Total != null), x => Assert.NotEqual("", x.Item3));
         Assert.Equal(isLeftOuter, expected.Any(x => x.Total == null));
 
-        using var native = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(Collection_Include_on_the_inner_side_of_a_join_reads_the_inner_entitys_own_collection) + shape + "_native");
+        using var native = CreateContext(seed,
+            nameof(Collection_Include_on_the_inner_side_of_a_join_reads_the_inner_entitys_own_collection) + shape);
         Assert.Equal(expected, Run(native));
-
-        using var driverLinq = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Collection_Include_on_the_inner_side_of_a_join_reads_the_inner_entitys_own_collection) + shape + "_driverLinq");
-        Assert.Equal(expected, Run(driverLinq));
-
-        // Goes native on EF10 (EF8/EF9's LeftJoin shim for the GroupJoin form is a separate gap).
-        using var nativeOnly = CreateContext(seed, MongoQueryProvider.NativeOnly,
-            nameof(Collection_Include_on_the_inner_side_of_a_join_reads_the_inner_entitys_own_collection) + shape + "_nativeOnly");
-        Assert.Equal(expected, Run(nativeOnly));
     }
 
     [Fact]
@@ -1960,7 +2050,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         // Reference Include on a whole-entity join-scope leaf: nav-expansion lowers it to a LeftJoin whose $lookup is the
         // Include's. Must go native and populate Owner on every row.
         var seed = SeedOwnersAndOrders();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(Whole_entity_leaf_that_is_also_reference_included_materializes_correctly));
 
         var results = db.Orders.Include(o => o.Owner).Select(o => new { o, o.OwnerId })
@@ -2031,42 +2121,30 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     [InlineData("MixedWithCollectionInclude")]
     public void Reference_included_whole_entity_leaf_goes_native_and_matches_the_oracle(string shape)
     {
-        // Join-scope arm with a reference-Include-wrapped whole-entity leaf; Native and driver-LINQ are each asserted against the oracle.
+        // Join-scope arm with a reference-Include-wrapped whole-entity leaf.
         var seed = SeedOwnersOrdersAndLines();
-        using var nativeOnly = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var nativeOnly = CreateContext(seed,
             nameof(Reference_included_whole_entity_leaf_goes_native_and_matches_the_oracle) + shape + "_nativeOnly");
-        using var driverLinq = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Reference_included_whole_entity_leaf_goes_native_and_matches_the_oracle) + shape + "_driverLinq");
 
         var expected = ExpectedReferenceIncludeShape(seed, shape);
         Assert.Equal(seed.Orders.Length, expected.Count);
 
         Assert.Equal(expected, RunReferenceIncludeShape(nativeOnly, shape));
-        Assert.Equal(expected, RunReferenceIncludeShape(driverLinq, shape));
     }
 
     [Theory]
     [InlineData("ReferenceThenReference")]
     [InlineData("ReferenceThenCollection")]
-    public void Reference_Include_with_a_ThenInclude_on_a_join_scope_leaf_falls_back_with_correct_data(string shape)
+    public void Reference_Include_with_a_ThenInclude_on_a_join_scope_leaf_goes_native(string shape)
     {
-        // A ThenInclude off the reference Include's target isn't admitted (TryResolveReferenceIncludeLevel requires a
-        // join-scope Inner leaf): declines under NativeOnly; Native falls back and must fully populate the chain.
         var seed = SeedOwnersOrdersAndLines();
-        using var nativeOnly = CreateContext(seed, MongoQueryProvider.NativeOnly,
-            nameof(Reference_Include_with_a_ThenInclude_on_a_join_scope_leaf_falls_back_with_correct_data) + shape + "_nativeOnly");
-        Assert.Throws<NativeTranslationNotSupportedException>(() => RunReferenceIncludeShape(nativeOnly, shape));
-
-        using var native = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(Reference_Include_with_a_ThenInclude_on_a_join_scope_leaf_falls_back_with_correct_data) + shape + "_native");
-        using var driverLinq = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Reference_Include_with_a_ThenInclude_on_a_join_scope_leaf_falls_back_with_correct_data) + shape + "_driverLinq");
+        using var nativeOnly = CreateContext(seed,
+            nameof(Reference_Include_with_a_ThenInclude_on_a_join_scope_leaf_goes_native) + shape + "_nativeOnly");
 
         var expected = ExpectedReferenceIncludeShape(seed, shape);
         Assert.NotEmpty(expected);
 
-        Assert.Equal(expected, RunReferenceIncludeShape(native, shape));
-        Assert.Equal(expected, RunReferenceIncludeShape(driverLinq, shape));
+        Assert.Equal(expected, RunReferenceIncludeShape(nativeOnly, shape));
     }
 
     [Fact]
@@ -2075,31 +2153,23 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         // `Include(o => o.Owner).Select(o => new { o, o.OwnerId })` with no explicit Join still reaches the join-scope arm.
         // Order.OwnerId is required, so the Include is an inner join and the dangling order is dropped.
         var seed = SeedLinesOrdersAndOwnersWithADanglingOwnerId();
-        using var native = CreateContext(seed, MongoQueryProvider.Native,
+        using var native = CreateContext(seed,
             nameof(Reference_Include_with_no_join_in_the_query_materializes_correctly) + "_native");
-        using var driverLinq = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Reference_Include_with_no_join_in_the_query_materializes_correctly) + "_driverLinq");
 
         static List<(decimal Total, ObjectId OwnerId, string? OwnerName)> Run(JoinTestDbContext db) =>
             db.Orders.Include(o => o.Owner).Select(o => new { o, o.OwnerId })
                 .AsEnumerable().Select(x => (x.o.Total, x.OwnerId, x.o.Owner?.Name)).OrderBy(x => x.Total).ToList();
 
-        var results = Run(native);
-
-        var matched = Assert.Single(results);
-        Assert.Equal("Alice", matched.OwnerName);
-        Assert.Equal(Run(driverLinq), results);
+        Assert.Equal([(10m, seed.Owners[0].Id, (string?)"Alice")], Run(native));
     }
 
     [Fact]
     public void Reference_included_Inner_leaf_of_a_join_scope_materializes_correctly()
     {
-        // Reference Include on the join's Inner source: lowered to a further join onto Owners. Must go native and match driver-LINQ.
+        // Reference Include on the join's Inner source: lowered to a further join onto Owners.
         var seed = SeedOwnersAndOrders();
-        using var nativeOnly = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var nativeOnly = CreateContext(seed,
             nameof(Reference_included_Inner_leaf_of_a_join_scope_materializes_correctly) + "_nativeOnly");
-        using var driverLinq = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Reference_included_Inner_leaf_of_a_join_scope_materializes_correctly) + "_driverLinq");
 
         static List<(string OwnerName, decimal Total, ObjectId? IncludedOwnerId, string? IncludedOwnerName)> Run(
             JoinTestDbContext db) =>
@@ -2107,11 +2177,12 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
                 .AsEnumerable().Select(x => (x.Name, x.r.Total, x.r.Owner?.Id, x.r.Owner?.Name))
                 .OrderBy(x => x.Total).ToList();
 
-        var results = Run(nativeOnly);
+        var expected = seed.Owners
+            .Join(seed.Orders, o => o.Id, r => r.OwnerId, (o, r) => (o.Name, r.Total, (ObjectId?)o.Id, (string?)o.Name))
+            .OrderBy(x => x.Total).ToList();
 
-        Assert.Equal(seed.Orders.Length, results.Count);
-        Assert.All(results, x => Assert.Equal(x.OwnerName, x.IncludedOwnerName));
-        Assert.Equal(Run(driverLinq), results);
+        Assert.Equal(seed.Orders.Length, expected.Count);
+        Assert.Equal(expected, Run(nativeOnly));
     }
 
     [Fact]
@@ -2137,13 +2208,9 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
             .Select(x => (x.o.Name, seed.Orders.Count(order => order.OwnerId == x.o.Id), x.LineSku))
             .ToList();
 
-        using var nativeOnly = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var nativeOnly = CreateContext(seed,
             nameof(Whole_root_entity_leaf_that_is_also_collection_included_goes_native_in_a_two_level_chain) + "_nativeOnly");
         Assert.Equal(expected, Run(nativeOnly));
-
-        using var driverLinq = CreateContext(seed, MongoQueryProvider.DriverLinq,
-            nameof(Whole_root_entity_leaf_that_is_also_collection_included_goes_native_in_a_two_level_chain) + "_driverLinq");
-        Assert.Equal(expected, Run(driverLinq));
     }
 
     // A collection Include on the root of a multi-level join chain whose result selector returns the root entity, so
@@ -2173,96 +2240,49 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         var expected = RunMultiLevelCollectionInclude(seed, shape, db: null);
         Assert.NotEmpty(expected);
 
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(seed, mode,
-                nameof(Collection_Include_on_the_root_of_a_multi_level_join_chain_goes_native) + mode + shape);
+            using var db = CreateContext(seed,
+                nameof(Collection_Include_on_the_root_of_a_multi_level_join_chain_goes_native) + shape);
             return RunMultiLevelCollectionInclude(seed, shape, db);
         });
 
         Assert.Equal(expected, result);
     }
 
-    // Must decline (and the fallback must be right). "PagingBetweenJoins": paging recorded BETWEEN two joins of the chain
-    // would be deferred past every $lookup; TryAdmitSingleEligibleNativeJoinScope's HasPagingRecordedBetweenJoins already
-    // declines it (the arm's own paging guard is defence in depth there). "PagingAfterTheChain" is what pins that guard,
-    // the conservative mirror of the chained bare-leaf arm: paging recorded after the last join declines over a chain too.
+    // "PagingBetweenJoins": the second join has a place of its own (HasPlacedJoin). "InnerRootedInclude": the entity with the Include is not the root
+    // of the chain. "...TargetsRootType": another join has the type that declares the Include, so only the entity says which document it is read from.
+    // "SingleLevelInnerFilter": the join and the Include are of one navigation, and the filter reads the join's document.
     [Theory]
     [InlineData("PagingBetweenJoins")]
-    [InlineData("PagingAfterTheChain")]
-    public void Collection_Include_over_a_multi_level_join_chain_declines_when_unsupported(string shape)
+    [InlineData("InnerRootedInclude")]
+    [InlineData("NavlessLevelTargetsRootType")]
+    [InlineData("ReferenceLevelTargetsRootType")]
+    [InlineData("NavlessLevel0TargetsRootTypeOwners")]
+    [InlineData("SingleLevelNavlessTargetsRootType")]
+    [InlineData("SingleLevelInnerFilter")]
+    public void Collection_Include_of_an_entity_among_joins_goes_native(string shape)
     {
         var seed = SeedRaggedOwnersOrdersAndLines();
         var expected = RunMultiLevelCollectionInclude(seed, shape, db: null);
         Assert.NotEmpty(expected);
 
-        var result = NativeModeAssert.DeclinesCleanly(mode =>
+        using var db = CreateContext(seed, nameof(Collection_Include_of_an_entity_among_joins_goes_native) + shape);
+        Assert.Equal(expected, RunMultiLevelCollectionInclude(seed, shape, db));
+    }
+
+    // Paging recorded after the last join of a chain, as for a chained bare leaf.
+    [Fact]
+    public void Collection_Include_over_a_paged_join_chain_is_refused()
+    {
+        const string shape = "PagingAfterTheChain";
+        var seed = SeedRaggedOwnersOrdersAndLines();
+
+        NativeModeAssert.Refused(() =>
         {
-            using var db = CreateContext(seed, mode,
-                nameof(Collection_Include_over_a_multi_level_join_chain_declines_when_unsupported) + mode + shape);
+            using var db = CreateContext(seed, nameof(Collection_Include_over_a_paged_join_chain_is_refused) + shape);
             return RunMultiLevelCollectionInclude(seed, shape, db);
         });
-
-        Assert.Equal(expected, result);
-    }
-
-    // An Include rooted on a non-root chain level (`ti => Include(ti.Outer.Inner, Orders)`) must decline natively.
-    [Fact]
-    public void Collection_Include_on_a_non_root_level_of_a_join_chain_declines_under_NativeOnly()
-    {
-        var seed = SeedRaggedOwnersOrdersAndLines();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
-            nameof(Collection_Include_on_a_non_root_level_of_a_join_chain_declines_under_NativeOnly));
-
-        Assert.Throws<NativeTranslationNotSupportedException>(() => RunMultiLevelCollectionInclude(seed, "InnerRootedInclude", db));
-    }
-
-    // A join level whose $lookup is a reference/navigation-less hop TARGETING the Include's declaring (root) type: the
-    // Include binding picks its "intermediate" lookup by target type, nests the root Include's $lookup under that join's
-    // alias, and reads the plain alias at root (empty Includes, or a Document-vs-BsonArray read failure). Must decline
-    // natively. Only NativeOnly is asserted for the chain shapes: the driver-LINQ fallback is wrong for them too (same
-    // binding). The single-level shape (SingleLevelNavlessTargetsRootType) is correct under DriverLinq, which is asserted.
-    [Theory]
-    [InlineData("NavlessLevelTargetsRootType")]
-    [InlineData("ReferenceLevelTargetsRootType")]
-    [InlineData("NavlessLevel0TargetsRootTypeOwners")]
-    [InlineData("SingleLevelNavlessTargetsRootType")]
-    public void Collection_Include_over_a_join_level_targeting_the_root_type_declines_under_NativeOnly(string shape)
-    {
-        var seed = SeedRaggedOwnersOrdersAndLines();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
-            nameof(Collection_Include_over_a_join_level_targeting_the_root_type_declines_under_NativeOnly) + shape);
-
-        Assert.Throws<NativeTranslationNotSupportedException>(() => RunMultiLevelCollectionInclude(seed, shape, db));
-
-        if (shape == "SingleLevelNavlessTargetsRootType")
-        {
-            using var driverLinq = CreateContext(seed, MongoQueryProvider.DriverLinq,
-                nameof(Collection_Include_over_a_join_level_targeting_the_root_type_declines_under_NativeOnly) + shape + "DriverLinq");
-            Assert.Equal(
-                RunMultiLevelCollectionInclude(seed, shape, db: null),
-                RunMultiLevelCollectionInclude(seed, shape, driverLinq));
-        }
-    }
-
-    // A single-level collection Include whose join collides with the Include's alias, with a Where over the join's
-    // Inner side: the filter reads the join's original alias, which the single-level `_join` rename would point at the
-    // Include's array, so it declines, and the fallback must still see the unwound join document.
-    [Fact]
-    public void Collection_Include_over_a_colliding_single_level_join_with_an_inner_side_filter_reads_correctly()
-    {
-        var seed = SeedRaggedOwnersOrdersAndLines();
-        var expected = RunMultiLevelCollectionInclude(seed, "SingleLevelInnerFilter", db: null);
-        Assert.NotEmpty(expected);
-
-        var result = NativeModeAssert.DeclinesCleanly(mode =>
-        {
-            using var db = CreateContext(seed, mode,
-                nameof(Collection_Include_over_a_colliding_single_level_join_with_an_inner_side_filter_reads_correctly) + mode);
-            return RunMultiLevelCollectionInclude(seed, "SingleLevelInnerFilter", db);
-        });
-
-        Assert.Equal(expected, result);
     }
 
     // Rows reduced to (root key, Include count, sorted Include members), sorted. With db == null, the in-memory oracle
@@ -2373,20 +2393,9 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     [Fact]
     public void Chain_scalar_leaf_beside_a_whole_entity_leaf_at_a_non_adjacent_chain_level_reads_correctly()
     {
-        // Chain-depth analogue of Computed_leaf_beside_a_whole_entity_leaf_declines_and_still_reads_correctly. The root
-        // whole-entity leaf forces a whole-document read on the fallback legs; the scalar sibling deliberately names a
-        // non-adjacent scope (`l.Sku`, scope 2).
+        // Chain-depth analogue of Computed_leaf_beside_a_whole_entity_leaf: the scalar sibling of the root whole-entity leaf
+        // deliberately names a non-adjacent scope (`l.Sku`, scope 2).
         var seed = SeedOwnersOrdersAndLines();
-
-        using (var nativeOnly = CreateContext(seed, MongoQueryProvider.NativeOnly,
-                   nameof(Chain_scalar_leaf_beside_a_whole_entity_leaf_at_a_non_adjacent_chain_level_reads_correctly) + "_nativeOnly"))
-        {
-            var results = nativeOnly.Owners
-                .Join(nativeOnly.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r })
-                .Join(nativeOnly.OrderLines, e => e.r.Id, l => l.OrderId, (e, l) => new { e.o, LineSku = l.Sku })
-                .ToList();
-            Assert.NotEmpty(results);
-        }
 
         var expected = seed.Owners
             .Join(seed.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r })
@@ -2394,17 +2403,14 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
             .OrderBy(x => x.o.Name).ThenBy(x => x.LineSku)
             .Select(x => (x.o.Name, x.LineSku)).ToList();
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
-        {
-            using var db = CreateContext(seed, mode,
-                nameof(Chain_scalar_leaf_beside_a_whole_entity_leaf_at_a_non_adjacent_chain_level_reads_correctly) + mode);
+        using var db = CreateContext(seed,
+            nameof(Chain_scalar_leaf_beside_a_whole_entity_leaf_at_a_non_adjacent_chain_level_reads_correctly));
 
-            Assert.Equal(expected, db.Owners
-                .Join(db.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r })
-                .Join(db.OrderLines, e => e.r.Id, l => l.OrderId, (e, l) => new { e.o, LineSku = l.Sku })
-                .AsEnumerable().OrderBy(x => x.o.Name).ThenBy(x => x.LineSku)
-                .Select(x => (x.o.Name, x.LineSku)).ToList());
-        }
+        Assert.Equal(expected, db.Owners
+            .Join(db.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r })
+            .Join(db.OrderLines, e => e.r.Id, l => l.OrderId, (e, l) => new { e.o, LineSku = l.Sku })
+            .AsEnumerable().OrderBy(x => x.o.Name).ThenBy(x => x.LineSku)
+            .Select(x => (x.o.Name, x.LineSku)).ToList());
     }
 
     [Fact]
@@ -2414,7 +2420,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         // LookupExpression.PreserveNullAndEmptyArrays, so an order-less Owner is kept. Keep the projection all-outer and
         // translatable: a conditional leaf would decline for an unrelated reason.
         var seed = SeedOwnersAndOrdersWithUnmatchedRows();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(LeftJoin_over_a_collection_navigation_now_goes_native_under_NativeOnly));
 
         var result = db.Owners
@@ -2433,7 +2439,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         // Dependent-side LeftJoin (Order -> Owner) over the reference nav: the read arm treats the field as not required
         // and the lowerer emits preserveNullAndEmptyArrays, so a dangling-FK Order's Owner reads as null.
         var seed = SeedOwnersAndOrdersWithUnmatchedRows();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(LeftJoin_unmatched_inner_row_reads_as_null_reference_navigation));
 
         var result = db.Orders
@@ -2458,31 +2464,27 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
 
     public static IEnumerable<object[]> JoinOracleCases()
     {
-        // Each case runs the same expression tree against the DbSets and the in-memory seed. The bool says whether it
-        // should succeed under NativeOnly.
+        // Each case runs the same expression tree against the DbSets and the in-memory seed.
         yield return
         [
             (Func<IQueryable<Owner>, IQueryable<Order>, IQueryable<object>>)((owners, orders) =>
-                owners.Join(orders, o => o.Id, r => r.OwnerId, (o, r) => new { o.Name, r.Total })),
-            true
+                owners.Join(orders, o => o.Id, r => r.OwnerId, (o, r) => new { o.Name, r.Total }))
         ];
         // Queryable.LeftJoin only dispatches on EF10; EF8/EF9's nav-expansion rejects it before the provider.
         yield return
         [
             (Func<IQueryable<Owner>, IQueryable<Order>, IQueryable<object>>)((owners, orders) =>
                 owners.LeftJoin(orders, o => o.Id, r => r.OwnerId,
-                    (o, r) => new { o.Name, Total = r == null ? (decimal?)null : r.Total })),
-            true
+                    (o, r) => new { o.Name, Total = r == null ? (decimal?)null : r.Total }))
         ];
     }
 
     [Theory]
     [MemberData(nameof(JoinOracleCases))]
     public void Join_result_matches_in_memory_oracle_including_unmatched_rows(
-        Func<IQueryable<Owner>, IQueryable<Order>, IQueryable<object>> query, bool goesNativeUnderNativeOnly)
+        Func<IQueryable<Owner>, IQueryable<Order>, IQueryable<object>> query)
     {
-        // Seed: a matched Owner, an order-less Owner, and a dangling-FK Order. Asserts the oracle under Native and,
-        // under NativeOnly, either the oracle (proving native) or a clean decline per the case's flag.
+        // Seed: a matched Owner, an order-less Owner, and a dangling-FK Order.
         var seed = SeedOwnersAndOrdersWithUnmatchedRows();
 
         // dynamic because JoinOracleCases erases the result shape to IQueryable<object>.
@@ -2490,29 +2492,13 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
             .OrderBy(x => ((dynamic)x).Name).ThenBy(x => ((dynamic)x).Total)
             .ToList();
 
-        using var dbNative = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(Join_result_matches_in_memory_oracle_including_unmatched_rows) + "_native");
+        using var dbNative = CreateContext(seed,
+            nameof(Join_result_matches_in_memory_oracle_including_unmatched_rows));
 
         var nativeModeResult = query(dbNative.Owners, dbNative.Orders).AsEnumerable()
             .OrderBy(x => ((dynamic)x).Name).ThenBy(x => ((dynamic)x).Total)
             .ToList();
         Assert.Equal(oracleResult, nativeModeResult);
-
-        using var dbNativeOnly = CreateContext(seed, MongoQueryProvider.NativeOnly,
-            nameof(Join_result_matches_in_memory_oracle_including_unmatched_rows) + "_nativeOnly");
-
-        if (goesNativeUnderNativeOnly)
-        {
-            var nativeOnlyResult = query(dbNativeOnly.Owners, dbNativeOnly.Orders).AsEnumerable()
-                .OrderBy(x => ((dynamic)x).Name).ThenBy(x => ((dynamic)x).Total)
-                .ToList();
-            Assert.Equal(oracleResult, nativeOnlyResult);
-        }
-        else
-        {
-            Assert.Throws<NativeTranslationNotSupportedException>(() =>
-                query(dbNativeOnly.Owners, dbNativeOnly.Orders).AsEnumerable().ToList());
-        }
     }
 
     // A parameter-free Select body (`Select(e => "Foo")`) over a single inner join must keep the $lookup/$unwind, so
@@ -2531,10 +2517,10 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         var expected = RunParameterFreeProjectionOverJoin(seed.Owners.AsQueryable(), seed.Orders.AsQueryable(), shape);
         Assert.Equal(expectedCount, expected.Count);
 
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(seed, mode,
-                nameof(Parameter_free_projection_over_a_join_keeps_the_join_rows) + mode + shape);
+            using var db = CreateContext(seed,
+                nameof(Parameter_free_projection_over_a_join_keeps_the_join_rows) + shape);
             return RunParameterFreeProjectionOverJoin(db.Owners, db.Orders, shape);
         });
 
@@ -2688,17 +2674,14 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     [Fact]
-    public void First_over_required_reference_nav_projection_with_dangling_first_row_is_correct_in_every_mode()
+    public void First_over_required_reference_nav_projection_with_dangling_first_row_answers_the_matched_row()
     {
         // Order.OwnerId is non-nullable, so EF inner-joins: the dangling first order is DROPPED and First() must answer
         // with the matched order's owner. A $limit emitted before this $lookup would keep only the dangling order.
         var seed = SeedDanglingOrderFirstThenMatched();
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
-        {
-            using var db = CreateContext(seed, mode,
-                nameof(First_over_required_reference_nav_projection_with_dangling_first_row_is_correct_in_every_mode) + mode);
-            Assert.Equal("Alice", db.Orders.OrderBy(o => o.Region).Select(o => o.Owner!.Name).First());
-        }
+        using var db = CreateContext(seed,
+            nameof(First_over_required_reference_nav_projection_with_dangling_first_row_answers_the_matched_row));
+        Assert.Equal("Alice", db.Orders.OrderBy(o => o.Region).Select(o => o.Owner!.Name).First());
     }
 
     public class Owner
@@ -2707,7 +2690,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         public string Name { get; set; } = "";
         public string Region { get; set; } = "";
 
-        // Nullable on purpose: selects GetPropertyValueAtPath's "return default" absent-segment arm (non-nullable Region selects the throwing arm).
+        // Nullable on purpose, so an unmatched row's value is unambiguously null.
         public int? Rank { get; set; }
 
         public List<Order> Orders { get; set; } = [];
@@ -2735,18 +2718,18 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         public int? Quantity { get; set; }
     }
 
-    private JoinTestDbContext CreateContext(Seed seed, MongoQueryProvider mode, string name)
-        => CreateContext(seed, mode, name, loggerFactory: null);
+    private JoinTestDbContext CreateContext(Seed seed, string name)
+        => CreateContext(seed, name, loggerFactory: null);
 
     private JoinTestDbContext CreateContext(
-        Seed seed, MongoQueryProvider mode, string name, out SpyLoggerProvider spyLogger)
+        Seed seed, string name, out SpyLoggerProvider spyLogger)
     {
         var (loggerFactory, provider) = SpyLoggerProvider.Create();
         spyLogger = provider;
-        return CreateContext(seed, mode, name, loggerFactory);
+        return CreateContext(seed, name, loggerFactory);
     }
 
-    private JoinTestDbContext CreateContext(Seed seed, MongoQueryProvider mode, string name, ILoggerFactory? loggerFactory)
+    private JoinTestDbContext CreateContext(Seed seed, string name, ILoggerFactory? loggerFactory)
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var ownersName = TemporaryDatabaseFixtureBase.CreateCollectionName(name) + "Owners" + suffix;
@@ -2759,7 +2742,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         if (seed.OrderLines.Length > 0)
             database.OpenCollection<OrderLine>(linesName).Seed(seed.OrderLines);
 
-        return new JoinTestDbContext(database, ownersName, ordersName, linesName, mode, loggerFactory);
+        return new JoinTestDbContext(database, ownersName, ordersName, linesName, loggerFactory);
     }
 
     private sealed class JoinTestDbContext : DbContext
@@ -2773,9 +2756,8 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         public DbSet<OrderLine> OrderLines { get; set; } = null!;
 
         public JoinTestDbContext(
-            TemporaryDatabaseFixture database, string ownersCollection, string ordersCollection, string linesCollection,
-            MongoQueryProvider mode, ILoggerFactory? loggerFactory = null)
-            : base(BuildOptions(database, mode, loggerFactory))
+            TemporaryDatabaseFixture database, string ownersCollection, string ordersCollection, string linesCollection, ILoggerFactory? loggerFactory = null)
+            : base(BuildOptions(database, loggerFactory))
         {
             _ownersCollection = ownersCollection;
             _ordersCollection = ordersCollection;
@@ -2783,13 +2765,12 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         }
 
         private static DbContextOptions BuildOptions(
-            TemporaryDatabaseFixture database, MongoQueryProvider mode, ILoggerFactory? loggerFactory)
+            TemporaryDatabaseFixture database, ILoggerFactory? loggerFactory)
         {
             var optionsBuilder = new DbContextOptionsBuilder<JoinTestDbContext>()
                 .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(optionsBuilder).UseQueryProvider(mode);
             if (loggerFactory != null)
             {
                 optionsBuilder = optionsBuilder.UseLoggerFactory(loggerFactory).EnableSensitiveDataLogging();

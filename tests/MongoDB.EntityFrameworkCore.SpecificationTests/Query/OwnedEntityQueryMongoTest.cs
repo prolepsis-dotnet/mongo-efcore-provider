@@ -51,14 +51,12 @@ public class OwnedEntityQueryMongoTest : OwnedEntityQueryTestBase
 
     public override async Task Owned_entity_multiple_level_in_aggregate()
     {
-        // Fails: Deeply nested owned types: model validation rejects the relationship EF-X523
-        await SpecFails.ThrowsAsync(() => base.Owned_entity_multiple_level_in_aggregate(), "The relationship from");
+        await base.Owned_entity_multiple_level_in_aggregate();
     }
 
     public override async Task Projecting_correlated_collection_property_for_owned_entity(bool async)
     {
-        // Fails: Owned collection items with a generated int key all get key 0 (no value generation), so tracking fails EF-X522
-        await SpecFails.ThrowsAsync(() => base.Projecting_correlated_collection_property_for_owned_entity(async), "cannot be tracked because another instance");
+        await base.Projecting_correlated_collection_property_for_owned_entity(async);
     }
 
     public override async Task Accessing_scalar_property_in_derived_type_projection_does_not_load_owned_navigations()
@@ -75,8 +73,8 @@ public class OwnedEntityQueryMongoTest : OwnedEntityQueryTestBase
 
     public override async Task Can_auto_include_navigation_from_model()
     {
-        // Fails: Owned collection items with a generated int key all get key 0 (no value generation), so tracking fails EF-X522
-        await SpecFails.ThrowsAsync(() => base.Can_auto_include_navigation_from_model(), "cannot be tracked because another instance");
+        // Fails: Include of a skip navigation is not supported EF-X208
+        await SpecFails.ThrowsAsync(() => base.Can_auto_include_navigation_from_model(), "Including navigation");
     }
 
     public override async Task Nested_owned_required_dependents_are_materialized()
@@ -116,7 +114,7 @@ public class OwnedEntityQueryMongoTest : OwnedEntityQueryTestBase
     public override async LifetimeTask InitializeAsync()
     {
         var server = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-        _testStoreFactory = new MongoTestStoreFactory(server, pinDefaultQueryProvider: true);
+        _testStoreFactory = new MongoTestStoreFactory(server);
 
         await base.InitializeAsync();
     }

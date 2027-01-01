@@ -160,10 +160,9 @@ public class NullSourceStringFunctionTests(TemporaryDatabaseFixture database)
 
         // Substring(0, 0) is "" for every row when unguarded, null and missing included, so a Where on it keeps all three rows and the guarded
         // projection then yields a null: Contains(null) is true. The native translator guards that predicate itself (a null source is not "", as in
-        // SQL), so it filters the null and missing rows out before Contains looks, and Contains(null) is false. In neither mode does Contains add a
-        // guard of its own to the predicate.
-        var predicateKeepsNullRows = TestQueryProvider.Current == MongoQueryProvider.DriverLinq;
-        Assert.Equal(predicateKeepsNullRows, db.Set<Row>().Where(x => x.S!.Substring(0, 0) == "").Select(x => x.S!.ToUpper()).Contains(null));
+        // SQL), so it filters the null and missing rows out before Contains looks, and Contains(null) is false. Contains adds no guard of its own to the
+        // predicate.
+        Assert.False(db.Set<Row>().Where(x => x.S!.Substring(0, 0) == "").Select(x => x.S!.ToUpper()).Contains(null));
     }
 
     [Fact]

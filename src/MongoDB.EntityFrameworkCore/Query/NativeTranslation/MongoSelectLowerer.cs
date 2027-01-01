@@ -80,12 +80,15 @@ internal sealed class MongoSelectLowerer
 
         AppendVectorSearchStages(select, stages);
 
+        if (select.FirstOperand is { } firstOperand)
+        {
+            AppendEntityOperandStages(firstOperand, stages, sortFields);
+        }
+
         AppendSelectOpStages(select.PipelineOps, stages, sortFields);
 
         // Lookups follow filter/sort/page ops and precede $project so a projected collection-nav Count's _lookup_<Nav> exists for $size.
-        // A set-op query defers lookups until after the combine: the operand's nested pipeline carries none, so joining here
-        // would leave every operand row with an empty joined array. With a set op, only a projected source1 over a confirmed
-        // join scope can carry PostJoinOps/PostLookupPagingOps; the OperandsProjected branch in AppendSetOperationStages emits them.
+        // Those of a query over a set operation have another place, in AppendSetOperationStages.
         if (select.SetOperation == null)
         {
             AppendLookupAndPostJoinStages(query, stages, sortFields);
@@ -96,33 +99,26 @@ internal sealed class MongoSelectLowerer
             AppendSetOperationStages(query, setOp, stages, sortFields);
         }
 
-        // Terminal native SelectMany: owned elements are $unwound here; a reference's $lookup+$unwind came from AppendLookupStages.
-        if (select.UnwindSource is { } unwind)
+        // Those of a set operation over projected operands are the first operand's, and have run ahead of the combine.
+        if (select.UnwindSources.Count > 0 && select.SetOperation is not { OperandsProjected: true })
         {
-            AppendUnwindSourceStages(select, unwind, stages);
-            return stages;
+            AppendUnwindStages(query, stages, sortFields);
         }
 
-        // A GroupBy nested on a finalized prior grouping: the snapshotted prior $group/$project must run first, or the two collapse
-        // and silently aggregate pre-dedup rows. PostGroupOps follow. Skipped for a projected-operand set op, where the prior
-        // grouping is source1's own, already emitted before the set-op stage.
-        if (select.PriorGrouping is { } priorGrouping && select.SetOperation is not { OperandsProjected: true })
+        // A grouping of groups: the earlier one runs first, with all that follows its $group. Of a set operation over projected operands it is
+        // source1's own, already emitted ahead of the combine.
+        if (select.PriorStage is { } priorStage && select.SetOperation is not { OperandsProjected: true })
         {
-            AppendPriorGroupingStages(select, priorGrouping, stages, sortFields);
+            AppendGroupingStages(priorStage, stages, sortFields);
         }
 
         // Keyed $group terminal plus a flattening $project lifting _id sub-keys and accumulators to the aliases the shaper reads.
         // Pre-group PipelineOps are fine ahead of it (see MongoSelectDefinition.HasOrdering).
-        // Skipped for a projected-operand set op unless PriorGrouping is set: otherwise Grouping is source1's own, already emitted,
-        // and re-emitting adds a spurious $group. With PriorGrouping it is an outer GroupBy over the combined rows. A GroupBy
-        // after a whole-entity Union/Concat (OperandsProjected false) is also emitted here, after TrailingOps.
-        if (select.Grouping is { } grouping
-            && (select.SetOperation is not { OperandsProjected: true } || select.PriorGrouping != null))
+        // Skipped for source1's own grouping of a set operation over projected operands, which is already emitted. A GroupBy of the combined
+        // rows is emitted here, after TrailingOps.
+        if (select.Grouping != null && (select.SetOperation is not { OperandsProjected: true } || select.GroupsSetOperation))
         {
-            if (!AppendGroupingStages(select, grouping, stages, sortFields) && !select.GroupsToWholeDocument)
-            {
-                return stages;
-            }
+            AppendGroupingStages(select, stages, sortFields);
         }
 
         // Terminal $project, after ops and lookups. Not re-emitted when a projected-operand set op or the
@@ -149,7 +145,7 @@ internal sealed class MongoSelectLowerer
         }
     }
 
-    // Source1's pre-combine stages (projected operands only), the set-op chain, the ops composed after it, and the deferred lookups.
+    // Source1's pre-combine stages (projected operands only), the set-op chain, the ops composed after it, and the lookups for the combined entities.
     // Control falls through to the Projection/Grouping/Cardinality blocks of Lower.
     private void AppendSetOperationStages(
         MongoQueryExpression query,
@@ -164,69 +160,138 @@ internal sealed class MongoSelectLowerer
         if (setOp.OperandsProjected)
         {
             // source1's pre-combine lookup must precede its $project and not apply to the other operand's rows, so it's emitted here.
-            // A join-scope source1 (MQTEV.IsPreCombineJoinScope) also runs its inner-side filter/sort/paging and deferred paging here;
-            // dropping them would silently return source1's unfiltered joined rows.
+            // What reads a joined document or a looked up collection, and paging deferred past a join, run here too;
+            // dropping them would silently return source1's unfiltered rows.
             AppendLookupAndPostJoinStages(query, stages, sortFields);
+            AppendUnwindStages(query, stages, sortFields);
 
-            // A GroupBy composed after this set op over a Grouping-bearing source1: SnapshotPriorGroupingForNestedGroupBy moved
-            // source1's $group/$project into the Prior* slots, so Grouping/Projection are the outer GroupBy's and are emitted by the Grouping block of Lower.
-            if (select.PriorGrouping is { } source1PriorGrouping)
-            {
-                AppendPriorGroupingStages(select, source1PriorGrouping, stages, sortFields);
-            }
-            else
-            {
-                // source1's own $group/$project. Ops composed on source1's projected Distinct/GroupBy output
-                // before the set op (Distinct().Where(..).Union(..)) belong to source1, ahead of the combine.
-                AppendProjectedOperandStages(select, stages, sortFields);
-            }
+            // source1's own $group/$project. Ops composed on source1's projected Distinct/GroupBy output
+            // before the set op (Distinct().Where(..).Union(..)) belong to source1, ahead of the combine.
+            // A GroupBy composed after this set op moved them to the prior stage: Grouping and Projection are then that GroupBy's and are
+            // emitted by the Grouping block of Lower.
+            AppendProjectedOperandStages(select.PriorStage ?? select, stages, sortFields);
         }
 
-        AppendSetOpChainStages(select, stages, sortFields);
+        AppendSetOpChainStages(select, (select.PriorStage ?? select).Projection, stages, sortFields);
 
         // Post-set-op ops act on the combined result.
-        AppendSelectOpStages(select.TrailingOps, stages, sortFields);
+        AppendSelectOpStages(select.TrailingOps, stages, sortFields, setOp.OperandsProjected ? (select.PriorStage ?? select).Projection : null);
 
-        // Deferred lookups run over the combined stream, after dedup/source tagging: those compare whole documents, so a joined
-        // array present then would change the comparison key. Skipped when OperandsProjected. OperandSelect has no lookup
-        // plumbing, so a right-hand operand with its own lookup is unsupported.
+        // The joins of this query are onto the combined entities, so they follow the combine, which compares whole documents. Lookups of an operand
+        // are its own (AppendEntityOperandStages).
         if (!setOp.OperandsProjected)
         {
-            AppendLookupStages(query, stages);
+            AppendLookupAndPostJoinStages(query, stages, sortFields);
         }
     }
 
-    private static void AppendUnwindSourceStages(
-        MongoSelectDefinition select, MongoUnwindSource unwind, List<MongoPipelineStage> stages)
+    // An operand of whole entities: everything that decides which documents it gives, and then those documents alone, since the combine compares whole
+    // ones. What was joined to filter or sort them goes. A nested set operation is an operand like any other.
+    private static void AppendEntityOperandStages(
+        MongoQueryExpression operand, List<MongoPipelineStage> stages, SyntheticSortFieldAllocator sortFields)
     {
-        if (unwind.Kind == MongoUnwindSourceKind.Owned)
-            stages.Add(new MongoUnwindFieldStage(
-                unwind.InnerScopePath,
-                includeArrayIndex: unwind.WholeElement ? MongoReplaceRootStage.OrdinalField : null));
+        var select = operand.Select;
+        if (select.FirstOperand is { } firstOperand)
+        {
+            AppendEntityOperandStages(firstOperand, stages, sortFields);
+        }
 
-        // Inner-element filter (o.Refs.Where(pred)) runs after $unwind; the binder already scope-prefixed its paths.
-        if (unwind.Filter is { } filter)
-            stages.Add(new MongoMatchStage(filter));
+        AppendSelectOpStages(select.PipelineOps, stages, sortFields);
+        AppendSetOpChainStages(select, firstOperand: [], stages, sortFields);
+        AppendSelectOpStages(select.TrailingOps, stages, sortFields);
+        AppendLookupAndPostJoinStages(operand, stages, sortFields);
 
-        if (unwind.WholeElement)
+        // A lookup inside a joined document (`_lookup_Owner._lookup_Region`) goes with it.
+        var joined = operand.Lookups.Select(lookup => lookup.As.Split('.')[0]).Distinct().ToList();
+        if (joined.Count > 0)
+        {
+            stages.Add(new MongoUnsetStage(joined));
+        }
+    }
+
+    // A SelectMany, if there is one: each unwind where it was written, among the operators over the unwound rows. The caller appends what shapes the
+    // result. For the operand of a MongoConcatOp, `wholeElementPath` is the element that the result is, and `keptArrays` the arrays that are read after it:
+    // its rows need the element's position and the copies too.
+    private static void AppendUnwindStages(
+        MongoQueryExpression query, List<MongoPipelineStage> stages, SyntheticSortFieldAllocator sortFields, string? wholeElementPath = null,
+        IEnumerable<string>? keptArrays = null)
+    {
+        wholeElementPath ??= query.Select.WholeElementSource?.InnerScopePath;
+        var kept = query.Select.UnwindSources.Where(s => s.KeepsArray).Select(s => s.InnerScopePath).Concat(keptArrays ?? []).ToHashSet();
+        var ops = new List<MongoSelectOp>();
+        foreach (var op in query.Select.UnwindOps)
+        {
+            if (op is MongoConcatOp { Operand: var operand })
+            {
+                AppendSelectOpStages(ops, stages, sortFields);
+                ops.Clear();
+
+                var operandStages = new List<MongoPipelineStage>();
+                AppendSelectOpStages(operand.Select.PipelineOps, operandStages, sortFields);
+                AppendUnwindStages(operand, operandStages, sortFields, wholeElementPath, kept);
+                stages.Add(new MongoUnionWithStage(operandStages, operand.CollectionExpression.CollectionName, dedup: false));
+                continue;
+            }
+
+            if (op is not MongoUnwindOp { Source: var source })
+            {
+                ops.Add(op);
+                continue;
+            }
+
+            AppendSelectOpStages(ops, stages, sortFields);
+            ops.Clear();
+
+            if (source.Kind == MongoUnwindSourceKind.Owned)
+            {
+                if (kept.Contains(source.InnerScopePath))
+                {
+                    stages.Add(new MongoAddFieldsStage(
+                    [
+                        new MongoProjection(
+                            MongoUnwindSource.KeptArraysField + "." + source.InnerScopePath,
+                            new MongoElementRefExpression(source.InnerScopePath, typeof(object)))
+                    ]));
+                }
+
+                stages.Add(new MongoUnwindFieldStage(
+                    source.InnerScopePath,
+                    includeArrayIndex: source.InnerScopePath == wholeElementPath ? MongoReplaceRootStage.OrdinalField : null));
+            }
+            else
+            {
+                AppendLookupStages(query, stages, lookup => lookup.As == source.InnerScopePath);
+            }
+
+            // Inner-element filter (o.Refs.Where(pred)); the binder already scope-prefixed its paths.
+            if (source.Filter is { } filter)
+                stages.Add(new MongoMatchStage(filter));
+        }
+
+        AppendSelectOpStages(ops, stages, sortFields);
+
+        if (query.Select.WholeElementSource is { } whole)
         {
             // Promote the unwound element to root. Owned elements also merge the owner key and array ordinal as sentinel fields
             // so their shadow key materializes non-null.
             stages.Add(new MongoReplaceRootStage(
-                unwind.InnerScopePath,
-                mergeOwnerKeySentinels: unwind.Kind == MongoUnwindSourceKind.Owned));
-            return;
+                whole.InnerScopePath,
+                mergeOwnerKeySentinels: whole.Kind == MongoUnwindSourceKind.Owned));
         }
-
-        if (select.Projection.Count > 0)
-            stages.Add(new MongoProjectStage(select.Projection));
     }
 
-    // The keyed $group, its post-group filters, ordering and paging, the flatten $project and the ops after a projected Distinct.
-    // Returns whether a scalar aggregate follows (Cardinality.Aggregate), so the caller continues into the aggregate stages.
-    private static bool AppendGroupingStages(
+    private static void AddGroupStage(MongoGrouping grouping, List<MongoPipelineStage> stages)
+    {
+        stages.Add(new MongoGroupStage(grouping));
+        if (grouping.Key.Any(part => InstantKeys.HasInstant(part.FieldRef)))
+        {
+            stages.Add(new MongoGroupKeyValuesStage(grouping));
+        }
+    }
+
+    // The keyed $group, the operators on its groups, the flatten $project and the operators on the rows that gives.
+    private static void AppendGroupingStages(
         MongoSelectDefinition select,
-        MongoGrouping grouping,
         List<MongoPipelineStage> stages,
         SyntheticSortFieldAllocator sortFields)
     {
@@ -236,34 +301,11 @@ internal sealed class MongoSelectLowerer
             AppendSortStages(groupFirstSort, stages, sortFields);
         }
 
-        stages.Add(new MongoGroupStage(grouping));
+        AddGroupStage(select.Grouping!, stages);
 
-        // A scalar aggregate directly on a bare GroupBy(key) also sets Cardinality; its post-group predicate emits here, then
-        // control falls through to the aggregate stages.
-        if (select.PostGroupPredicate is { } postGroupPredicate)
-        {
-            stages.Add(new MongoMatchStage(postGroupPredicate));
-        }
-
-        // HAVING: before the group sort (it decides which groups exist) and before the flatten $project
-        // (it may reference a field the Select doesn't project).
-        if (select.GroupHavingPredicate is { } havingPredicate)
-        {
-            stages.Add(new MongoMatchStage(havingPredicate));
-        }
-
-        // Group ordering precedes the flatten $project, which may drop an ordering aggregate the Select doesn't project.
-        if (select.GroupOrderOp is { } groupOrderOp)
-        {
-            AppendSortStages(groupOrderOp, stages, sortFields);
-        }
-
-        // Group paging: after the group sort, before the flatten $project. $limit: 0 is normalized later
+        // Before the flatten $project, which may drop an aggregate that the Select doesn't project. $limit: 0 is normalized later
         // by MongoPipelineFactory.NormalizePagingStages.
-        if (select.GroupPagingOps.Count > 0)
-        {
-            AppendSelectOpStages(select.GroupPagingOps, stages, sortFields);
-        }
+        AppendSelectOpStages(select.GroupOps, stages, sortFields);
 
         if (select.GroupsToWholeDocument)
         {
@@ -275,12 +317,7 @@ internal sealed class MongoSelectLowerer
             stages.Add(new MongoProjectStage(select.Projection));
         }
 
-        // Ops after a projected Distinct act on its output. Emitted regardless of Cardinality: a trailing aggregate falls through
-        // to the aggregate stages and a Where would be silently dropped. With PriorGrouping, PostGroupOps was already emitted above.
-        if (select.PriorGrouping == null)
-            AppendSelectOpStages(select.PostGroupOps, stages, sortFields);
-
-        return select.Cardinality?.Aggregate is not null;
+        AppendSelectOpStages(select.PostGroupOps, stages, sortFields, select.Projection);
     }
 
     // The terminal scalar aggregate (Count/Sum/Min/Max/Average/Any/All) and the unordered Last()/LastOrDefault() collapse.
@@ -294,15 +331,20 @@ internal sealed class MongoSelectLowerer
                 MongoAggregateOperator.Count or MongoAggregateOperator.LongCount
                     => new MongoCountStage(BsonValueSerializer.ScalarField),
                 MongoAggregateOperator.Sum
-                    => new MongoGroupAccumulatorStage("$sum", cardinality.Selector!, BsonValueSerializer.ScalarField),
+                    => new MongoGroupAccumulatorStage(
+                        "$sum", ExactDecimal.Ensure(cardinality.Selector!, cardinality.ResultType), BsonValueSerializer.ScalarField),
                 MongoAggregateOperator.Min
                     => new MongoGroupAccumulatorStage("$min", NativeAggregateReadBack.ReductionOperand(select, cardinality),
-                        BsonValueSerializer.ScalarField, NativeAggregateReadBack.ReducesWrappedValue(cardinality)),
+                        BsonValueSerializer.ScalarField, NativeAggregateReadBack.ReducesWrappedValue(cardinality),
+                        NativeAggregateReadBack.SkipsUnmatched(select, cardinality)),
                 MongoAggregateOperator.Max
                     => new MongoGroupAccumulatorStage("$max", NativeAggregateReadBack.ReductionOperand(select, cardinality),
-                        BsonValueSerializer.ScalarField, NativeAggregateReadBack.ReducesWrappedValue(cardinality)),
+                        BsonValueSerializer.ScalarField, NativeAggregateReadBack.ReducesWrappedValue(cardinality),
+                        NativeAggregateReadBack.SkipsUnmatched(select, cardinality)),
                 MongoAggregateOperator.Average
-                    => new MongoGroupAccumulatorStage("$avg", cardinality.Selector!, BsonValueSerializer.ScalarField),
+                    => new MongoGroupAccumulatorStage(
+                        "$avg", ExactDecimal.Ensure(cardinality.Selector!, cardinality.ResultType), BsonValueSerializer.ScalarField,
+                        nullRowField: NativeAggregateReadBack.FlagsNullRow(cardinality) ? NativeAggregateReadBack.NullRowField : null),
                 MongoAggregateOperator.Any or MongoAggregateOperator.All
                     => new MongoLimitStage(new MongoConstantExpression(1, forSerialization: null)),
                 _ => throw new NativeTranslationNotSupportedException(
@@ -329,24 +371,6 @@ internal sealed class MongoSelectLowerer
         }
     }
 
-    private static void AppendPriorGroupingStages(
-        MongoSelectDefinition select,
-        MongoGrouping priorGrouping,
-        List<MongoPipelineStage> stages,
-        SyntheticSortFieldAllocator sortFields)
-    {
-        stages.Add(new MongoGroupStage(priorGrouping));
-
-        if (select.PriorGroupHavingPredicate is { } priorHavingPredicate)
-        {
-            stages.Add(new MongoMatchStage(priorHavingPredicate));
-        }
-
-        if (select.PriorGroupingProjection.Count > 0)
-            stages.Add(new MongoProjectStage(select.PriorGroupingProjection));
-        AppendSelectOpStages(select.PostGroupOps, stages, sortFields);
-    }
-
     // The lookups, then ops that must run after them: a reference-Include null check confirmed from a bare Where
     // (PostJoinOps), then paging deferred past a join whose $unwind may change row count (PostLookupPagingOps). Lookups that
     // those ops don't need follow the paging.
@@ -355,10 +379,36 @@ internal sealed class MongoSelectLowerer
         List<MongoPipelineStage> stages,
         SyntheticSortFieldAllocator sortFields)
     {
+        var placed = query.Select.PostJoinOps.OfType<MongoJoinOp>().Select(op => op.Join.Lookup!.As).ToHashSet(StringComparer.Ordinal);
+        // Emitted by AppendUnwindStages, each in its place.
+        var unwound = query.Select.UnwindSources.Where(s => s.Lookup is not null).Select(s => s.InnerScopePath).ToHashSet(StringComparer.Ordinal);
         var deferred = LookupsToRunAfterPaging(query);
+        deferred.UnionWith(query.Lookups.Where(lookup => WouldMakeDocumentThatIsRead(query, lookup)));
+        if (placed.Count > 0)
+        {
+            // An Include of a placed join's entity reads the document that join adds.
+            deferred.UnionWith(query.Lookups.Where(
+                lookup => !placed.Contains(lookup.As) && placed.Any(alias => MayRead(lookup, alias))));
+        }
 
-        AppendLookupStages(query, stages, lookup => !deferred.Contains(lookup));
-        AppendSelectOpStages(query.Select.PostJoinOps, stages, sortFields);
+        AppendLookupStages(query, stages, lookup => !deferred.Contains(lookup) && !placed.Contains(lookup.As) && !unwound.Contains(lookup.As));
+
+        var ops = new List<MongoSelectOp>();
+        foreach (var op in query.Select.PostJoinOps)
+        {
+            if (op is MongoJoinOp placedJoin)
+            {
+                AppendSelectOpStages(ops, stages, sortFields);
+                ops.Clear();
+                AppendLookupStages(query, stages, lookup => lookup.As == placedJoin.Join.Lookup!.As);
+            }
+            else
+            {
+                ops.Add(op);
+            }
+        }
+
+        AppendSelectOpStages(ops, stages, sortFields);
         AppendSelectOpStages(query.Select.PostLookupPagingOps, stages, sortFields);
 
         if (deferred.Count > 0)
@@ -367,9 +417,9 @@ internal sealed class MongoSelectLowerer
         }
     }
 
-    // The array lookups (a collection Include) that can wait until the ops held back for some other join have paged the rows, so they run
-    // for the rows returned and not for every row paged over. An array lookup leaves the row count and every other field alone, so it
-    // commutes with $match/$sort/$skip/$limit that don't read its array. The server doesn't make this move itself. Not a Distinct:
+    // The array lookups (a collection Include) and the left-outer lookups by `_id` (an optional reference) that can wait until the ops held back
+    // for some other join have paged the rows, so they run for the rows returned and not for every row paged over. Such a lookup leaves the row
+    // count and every other field alone, so it commutes with $match/$sort/$skip/$limit that don't read its output. The server doesn't make this move itself. Not a Distinct:
     // it compares whole documents, array included. Without paging there is nothing to gain and the lookups keep their place.
     private static HashSet<LookupExpression> LookupsToRunAfterPaging(MongoQueryExpression query)
     {
@@ -384,7 +434,8 @@ internal sealed class MongoSelectLowerer
         foreach (var lookup in lookups)
         {
             // An alias inside another lookup's document changes that document, which an op may null-check.
-            if (IsArrayLookup(lookup)
+            if ((IsArrayLookup(lookup)
+                    || lookup is { IsReference: true, HasPipeline: false, PreserveNullAndEmptyArrays: true, MatchesAtMostOneDocument: true })
                 && !lookup.As.Contains('.')
                 && !ops.Exists(op => MayRead(op, lookup.As))
                 && !lookups.Any(other => other != lookup && MayRead(other, lookup.As)))
@@ -394,6 +445,21 @@ internal sealed class MongoSelectLowerer
         }
 
         return deferred;
+    }
+
+    // The collection of a joined entity goes in that entity's document (`_lookup_Home._lookup_Shops`), and `$lookup` makes the document in a row
+    // that doesn't have it. A filter or sort that reads the document has to come first, or it finds an entity that isn't there.
+    private static bool WouldMakeDocumentThatIsRead(MongoQueryExpression query, LookupExpression lookup)
+    {
+        if (!IsArrayLookup(lookup) || lookup.As.LastIndexOf('.') is not (> 0 and var end))
+        {
+            return false;
+        }
+
+        var document = lookup.As[..end];
+        List<MongoSelectOp> ops = [.. query.Select.PostJoinOps, .. query.Select.PostLookupPagingOps];
+        return !ops.Exists(op => op is MongoDistinctOp || MayRead(op, lookup.As))
+               && ops.Exists(op => op is not MongoJoinOp && MayRead(op, document));
     }
 
     private static bool MayRead(LookupExpression lookup, string alias)
@@ -411,7 +477,7 @@ internal sealed class MongoSelectLowerer
             _ => true
         };
 
-    // Whether an expression may read the root field an array lookup fills. Any node without an arm counts as reading it: that only
+    // Whether an expression may read the root field a lookup fills. Any node without an arm counts as reading it: that only
     // keeps the lookup where it was, while a wrong "no" would sort or filter on an array that isn't there yet.
     private static bool MayRead(MongoExpression expression, string alias)
         => expression switch
@@ -423,34 +489,114 @@ internal sealed class MongoSelectLowerer
             MongoElementNullCheckExpression check => IsAtOrUnder(check.Path, alias),
             MongoLookupNullCheckExpression check => IsAtOrUnder(check.LookupAlias, alias),
             MongoSizeExpression size => IsAtOrUnder(size.FieldName, alias),
-            MongoUnaryExpression unary => MayRead(unary.Operand, alias),
-            MongoConvertExpression convert => MayRead(convert.Operand, alias),
-            MongoBinaryExpression binary => MayRead(binary.Left, alias) || MayRead(binary.Right, alias),
-            MongoCoalesceExpression coalesce => MayRead(coalesce.Left, alias) || MayRead(coalesce.Right, alias),
-            MongoConditionalExpression conditional => MayRead(conditional.Test, alias)
-                                                      || MayRead(conditional.IfTrue, alias)
-                                                      || MayRead(conditional.IfFalse, alias),
-            MongoInExpression contains => MayRead(contains.Field, alias) || MayRead(contains.Values, alias),
-            MongoValueListExpression list => list.Elements.Any(element => MayRead(element, alias)),
-            MongoRegexExpression regex => MayRead(regex.Field, alias) || MayRead(regex.Term, alias),
-            MongoStringCompareExpression compare => MayRead(compare.Left, alias) || MayRead(compare.Right, alias),
+            // These read nothing but what their operands do.
+            MongoUnaryExpression or MongoConvertExpression or MongoValueTextExpression or MongoBinaryExpression or MongoCoalesceExpression or MongoConditionalExpression
+                or MongoInExpression or MongoValueListExpression or MongoRegexExpression or MongoStringCompareExpression
+                => expression.Children.Any(child => MayRead(child, alias)),
             _ => true
         };
 
     private static bool IsAtOrUnder(string path, string alias)
         => path == alias || path.StartsWith(alias + ".", StringComparison.Ordinal);
 
-    // A projected set-op operand's pre-combine stages (source1 or a link's operand): its own $group (projected
-    // Distinct only), its $project, then the ops composed on that output.
+    // A projected set-op operand's pre-combine stages (source1 or a link's operand), which follow its joins: its own $group with the ops on
+    // the groups, its $project, then the ops composed on that output.
+    // Fields are written in the order of firstOperand, the projection that the combined rows are read by: the server compares documents with the order
+    // of their fields.
     private static void AppendProjectedOperandStages(
         MongoSelectDefinition operand,
         List<MongoPipelineStage> stages,
-        SyntheticSortFieldAllocator sortFields)
+        SyntheticSortFieldAllocator sortFields,
+        IReadOnlyList<MongoProjection>? firstOperand = null)
     {
+        IReadOnlyList<string> presentDocuments = [.. operand.PresentUnwoundDocuments];
         if (operand.Grouping is { } grouping)
-            stages.Add(new MongoGroupStage(grouping));
-        stages.Add(new MongoProjectStage(operand.Projection));
-        AppendSelectOpStages(operand.PostGroupOps, stages, sortFields);
+        {
+            AddGroupStage(WithNullsInKeyObjects(grouping, presentDocuments), stages);
+            AppendSelectOpStages(operand.GroupOps, stages, sortFields);
+        }
+
+        stages.Add(new MongoProjectStage(
+            [.. InOrderOf(firstOperand, operand.EmittedProjection).Select(p => WithNullUnderMissingParent(operand, p, presentDocuments))],
+            missingAsNull: true, presentDocuments));
+        AppendSelectOpStages(operand.PostGroupOps, stages, sortFields, operand.EmittedProjection);
+    }
+
+    private static IEnumerable<MongoProjection> InOrderOf(IReadOnlyList<MongoProjection>? firstOperand, IReadOnlyList<MongoProjection> projections)
+    {
+        return firstOperand is null
+            ? projections
+            : projections
+                .Select(p => (Projection: p, Index: firstOperand.ToList().FindIndex(first => first.Alias == p.Alias)))
+                .OrderBy(p => p.Index)
+                .Select(p => p.Index < 0
+                    ? p.Projection
+                    : p.Projection with { Expression = MembersInOrderOf(firstOperand[p.Index].Expression, p.Projection.Expression) });
+
+        // Only a construction can have its members in another order than one of the same type (NewObjectsHaveOneMemberOrder).
+        static MongoExpression MembersInOrderOf(MongoExpression first, MongoExpression value)
+            => first is MongoDocumentConstructionExpression { Members: var firstMembers }
+               && value is MongoDocumentConstructionExpression { Members: var members } made
+                ? new MongoDocumentConstructionExpression(
+                    made.OriginalExpression,
+                    [
+                        .. members
+                            .Select(m => (Member: m, Index: firstMembers.ToList().FindIndex(f => f.MemberName == m.MemberName)))
+                            .OrderBy(m => m.Index)
+                            .Select(m => m.Index < 0 ? m.Member : (m.Member.MemberName, MembersInOrderOf(firstMembers[m.Index].Value, m.Member.Value)))
+                    ],
+                    made.ValuesOfNullable)
+                : value;
+    }
+
+    // The `$group` of a Distinct leaves out a part of the key that is missing, and tells a missing required member from a null one
+    // (MongoGroupingKeyPart.MarksMissing). Under a parent it is missing whenever the parent isn't there, a joined document or an owned object, and other
+    // operands have null for that (ComparedMissingAsNull). The read from `_id` doesn't show what the part was, so its type is made nullable, which says the same.
+    private static MongoProjection WithNullUnderMissingParent(
+        MongoSelectDefinition operand, MongoProjection projection, IReadOnlyList<string> presentDocuments)
+        => operand is { IsDistinct: true, Grouping: { } grouping }
+           && projection.Expression switch
+               {
+                   // One of a nullable type is read as null already.
+                   MongoElementRefExpression element when !element.Type.IsNullableType() => element,
+                   // With the marker, a required string or array is left out as well.
+                   MongoConditionalExpression { IfFalse: MongoElementRefExpression element } => element,
+                   _ => null
+               } is { } key
+           && grouping.Key.FirstOrDefault(k => k.Name != null && key.Path == "_id." + k.Name) is { FieldRef: var value }
+           && MongoAggregationExpressionRenderer.IsUnderParent(value, presentDocuments)
+            ? projection with { Expression = new MongoElementRefExpression(key.Path, key.Type.MakeNullable()), RenderedAs = null }
+            : projection;
+
+    // The same for the members of an object that the key holds. They are compared inside of it, so they have to be null there already. One that C# reads as a
+    // non-nullable type stays missing, as in ComparedMissingAsNull. Only fields get here: an object with a computed member is refused before.
+    private static MongoGrouping WithNullsInKeyObjects(MongoGrouping grouping, IReadOnlyList<string> presentDocuments)
+    {
+        return grouping.Key.Any(part => part.FieldRef is MongoDocumentConstructionExpression)
+            ? new MongoGrouping([.. grouping.Key.Select(part => part with { FieldRef = WithNulls(part.FieldRef) })], grouping.Accumulators)
+            {
+                HasConstructedRows = grouping.HasConstructedRows
+            }
+            : grouping;
+
+        MongoExpression WithNulls(MongoExpression value)
+            => value is MongoDocumentConstructionExpression made
+                ? new MongoDocumentConstructionExpression(
+                    made.OriginalExpression, [.. made.Members.Select(m => (m.MemberName, Member(made, m.MemberName, m.Value)))], made.ValuesOfNullable)
+                {
+                    MembersOfOptionalReference = made.MembersOfOptionalReference
+                }
+                : value;
+
+        MongoExpression Member(MongoDocumentConstructionExpression made, string name, MongoExpression value)
+            => value switch
+            {
+                MongoDocumentConstructionExpression => WithNulls(value),
+                MongoFieldExpression { NullSafe: false } field
+                    when made.TypeOfMember(name).IsNullableType() && MongoAggregationExpressionRenderer.IsUnderParent(field, presentDocuments)
+                    => new MongoFieldExpression(field.Property, field.ElementName, nullSafe: true),
+                _ => value
+            };
     }
 
     // One stage per set-op link, in LINQ source order (a left-nested chain has several). Each Union dedups
@@ -459,56 +605,88 @@ internal sealed class MongoSelectLowerer
     // nests a right-nested operand's $unionWith inside the outer one's pipeline.
     private static void AppendSetOpChainStages(
         MongoSelectDefinition select,
+        IReadOnlyList<MongoProjection> firstOperand,
         List<MongoPipelineStage> stages,
-        SyntheticSortFieldAllocator sortFields)
+        SyntheticSortFieldAllocator sortFields,
+        IReadOnlyList<MongoProjection>? combinedRows = null)
     {
         foreach (var link in select.SetOperations)
         {
-            // Ops recorded between the previous link and this one act on the result combined so far.
-            AppendSelectOpStages(link.PrecedingOps, stages, sortFields);
+            var rows = link.OperandsProjected ? combinedRows ?? firstOperand : null;
+            var rowValues = rows is null ? null : InstantKeys.RowValues(rows);
 
-            var operandStages = AppendSetOpOperandStages(link, sortFields);
+            // Ops recorded between the previous link and this one act on the result combined so far.
+            AppendSelectOpStages(link.PrecedingOps, stages, sortFields, rows);
+
+            var operandStages = AppendSetOpOperandStages(link, firstOperand, combinedRows ?? firstOperand, sortFields);
 
             if (link.Kind is MongoSetOperationKind.Intersect or MongoSetOperationKind.Except)
             {
-                stages.Add(new MongoSetDifferenceStage(link.Kind, operandStages, link.OperandCollectionName));
+                stages.Add(new MongoSetDifferenceStage(link.Kind, operandStages, link.OperandCollectionName, rowValues));
             }
             else
             {
                 stages.Add(new MongoUnionWithStage(
-                    operandStages, link.OperandCollectionName, dedup: link.Kind == MongoSetOperationKind.Union));
+                    operandStages, link.OperandCollectionName, dedup: link.Kind == MongoSetOperationKind.Union, rowValues));
             }
         }
     }
 
-    // The operand's sub-pipeline: its ops, then either its pre-combine $group/$project (projected operand) or
-    // its own set-op chain (right-nested whole-entity operand). Mutually exclusive: the QMTEV admits nesting
-    // only via IsWholeEntitySetOpOperandSelect, which requires no projection.
+    // The operand's sub-pipeline: its ops, its joins or its SelectMany, and its pre-combine $group/$project (projected operand), then its own set-op chain
+    // (right-nested operand, A.Concat(B.Union(C))) and what follows that.
     private static List<MongoPipelineStage> AppendSetOpOperandStages(
         MongoSetOperation link,
+        IReadOnlyList<MongoProjection> firstOperand,
+        IReadOnlyList<MongoProjection> combinedRows,
         SyntheticSortFieldAllocator sortFields)
     {
         var operandStages = new List<MongoPipelineStage>();
+        if (link is { OperandsProjected: false, OperandQuery: { } entities })
+        {
+            AppendEntityOperandStages(entities, operandStages, sortFields);
+            return operandStages;
+        }
+
+        // A projection of the entities that another set operation combined.
+        if (link.OperandSelect.FirstOperand is { } combined)
+        {
+            AppendEntityOperandStages(combined, operandStages, sortFields);
+        }
+
         AppendSelectOpStages(link.OperandSelect.PipelineOps, operandStages, sortFields);
 
         if (link.OperandsProjected)
         {
-            AppendProjectedOperandStages(link.OperandSelect, operandStages, sortFields);
-        }
-        else
-        {
-            AppendSetOpChainStages(link.OperandSelect, operandStages, sortFields);
+            if (link.OperandQuery is { } operandQuery)
+            {
+                AppendLookupAndPostJoinStages(operandQuery, operandStages, sortFields);
+                AppendUnwindStages(operandQuery, operandStages, sortFields);
+            }
 
-            AppendSelectOpStages(link.OperandSelect.TrailingOps, operandStages, sortFields);
+            AppendProjectedOperandStages(link.OperandSelect, operandStages, sortFields, firstOperand);
+        }
+
+        // A single member has the name that this operand gives it until the end.
+        var rows = !link.OperandsProjected ? null
+            : link.RenamedFrom is var (own, first) ? [.. combinedRows.Where(p => p.Alias == first).Select(p => p with { Alias = own })]
+            : combinedRows;
+        AppendSetOpChainStages(link.OperandSelect, firstOperand, operandStages, sortFields, rows);
+        AppendSelectOpStages(link.OperandSelect.TrailingOps, operandStages, sortFields, rows);
+
+        if (link.RenamedFrom is var (from, to))
+        {
+            operandStages.Add(new MongoProjectStage([new MongoProjection(to, new MongoElementRefExpression(from, typeof(object)))]));
         }
 
         return operandStages;
     }
 
+    // rows: the projection that gave the rows, if one did.
     private static void AppendSelectOpStages(
         IReadOnlyList<MongoSelectOp> ops,
         List<MongoPipelineStage> stages,
-        SyntheticSortFieldAllocator sortFields)
+        SyntheticSortFieldAllocator sortFields,
+        IReadOnlyList<MongoProjection>? rows = null)
     {
         foreach (var op in ops)
         {
@@ -529,20 +707,22 @@ internal sealed class MongoSelectLowerer
                         [new MongoProjection(keepOnly, new MongoElementRefExpression(keepOnly, typeof(object)))]));
                 }
 
-                if (distinctOp.ExcludeField is { } exclude)
+                if (distinctOp.ExcludeFields is { } exclude)
                 {
-                    stages.Add(new MongoUnsetStage([exclude]));
+                    stages.Add(new MongoUnsetStage(exclude));
                 }
 
-                stages.Add(new MongoGroupByRootStage());
-                stages.Add(new MongoReplaceRootStage("_id", mergeOwnerKeySentinels: false));
+                var by = distinctOp.By ?? (rows is null ? null : InstantKeys.RowValues(rows));
+                stages.Add(new MongoGroupByRootStage(by));
+                stages.Add(
+                    new MongoReplaceRootStage(by is null ? "_id" : MongoGroupByRootStage.FirstField, mergeOwnerKeySentinels: false));
                 continue;
             }
 
             stages.Add(op switch
             {
                 MongoMatchOp m => new MongoMatchStage(m.Predicate),
-                MongoSkipOp k => new MongoSkipStage(k.Count),
+                MongoSkipOp k => new MongoSkipStage(k.Count, k.NegativeIsEmpty),
                 MongoLimitOp l => new MongoLimitStage(l.Count),
                 _ => throw new NativeTranslationNotSupportedException(
                     $"Unknown select op '{op.GetType().Name}'.")
@@ -591,17 +771,19 @@ internal sealed class MongoSelectLowerer
 
     // Whether a lookup that isn't a plain reference is emitted as a bare $lookup whose joined documents stay an array (no $unwind).
     private static bool IsArrayLookup(LookupExpression lookup)
-        => !(lookup.IsReference && !lookup.HasPipeline)
+        => !(lookup.IsReference && (!lookup.HasPipeline || lookup.IsNarrowedReference))
            && (lookup.IsNativeCollectionLookup
-               // A renamed lookup must still be non-ForceUnwind and not DiscriminatorNarrowed, or a TPH-derived collection Include
-               // target that collided with a join would render natively and leak sibling-subtype rows.
                || (lookup.RenamedToAvoidJoinCollision && !lookup.ForceUnwind
-                   && lookup.PipelineKind is LookupPipelineKind.None or LookupPipelineKind.NestedInclude or LookupPipelineKind.FilteredInclude)
+                   && lookup.PipelineKind is LookupPipelineKind.None or LookupPipelineKind.NestedInclude or LookupPipelineKind.FilteredInclude
+                       or LookupPipelineKind.DiscriminatorNarrowed)
                || (lookup.Navigation is { IsCollection: true } pipelinedNav
                    && lookup.PipelineKind is LookupPipelineKind.NestedInclude or LookupPipelineKind.FilteredInclude
                        or LookupPipelineKind.DiscriminatorNarrowed
                    && !lookup.ForceUnwind
                    && lookup.As == LookupExpression.GetLookupAlias(pipelinedNav))
+               // At an alias of its own when a join or a paged Include has the navigation's.
+               || (lookup is { IsProjectedCollection: true, ForceUnwind: false }
+                   && lookup.PipelineKind is LookupPipelineKind.None or LookupPipelineKind.NestedInclude or LookupPipelineKind.DiscriminatorNarrowed)
                || lookup.IsTransitiveCollectionLookup);
 
     private static void AppendLookupStages(
@@ -623,7 +805,7 @@ internal sealed class MongoSelectLowerer
                 continue;
             }
 
-            if (lookup.IsReference && !lookup.HasPipeline)
+            if (lookup.IsReference && (!lookup.HasPipeline || lookup.IsNarrowedReference))
             {
                 // $unwind follows the navigation's requiredness via PreserveNullAndEmptyArrays (inner for required, left-outer for
                 // optional); a fixed default would get one wrong. Broader than IsStreamableReference: also admits transitive hops
@@ -702,6 +884,7 @@ internal sealed class MongoSelectLowerer
         var names = new HashSet<string>(StringComparer.Ordinal);
         AddTopLevelElementNames(query.CollectionExpression.EntityType, names);
 
+        // The first operand of a set operation of whole entities, and every other one, is of the same entity type.
         AddSetOpOperandElementNames(query.Select, names);
 
         return names;
@@ -722,7 +905,7 @@ internal sealed class MongoSelectLowerer
     //
     // Walks GetDerivedTypesInclusive(): TPH derived types share the top-level namespace, but a base type's
     // Get*() methods omit derived members, so a derived element could be clobbered by $set and removed by $unset.
-    private static void AddTopLevelElementNames(IEntityType entityType, HashSet<string> names)
+    internal static void AddTopLevelElementNames(IEntityType entityType, HashSet<string> names)
     {
         foreach (var type in entityType.GetDerivedTypesInclusive())
         {

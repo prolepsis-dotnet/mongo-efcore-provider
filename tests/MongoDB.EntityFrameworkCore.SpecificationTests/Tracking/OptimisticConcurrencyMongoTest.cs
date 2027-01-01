@@ -41,7 +41,7 @@ public class OptimisticConcurrencyMongoTest(OptimisticConcurrencyMongoTest.Optim
         public override async LifetimeTask InitializeAsync()
         {
             TestServer = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(TestServer, pinDefaultQueryProvider: true);
+            _testStoreFactory = new MongoTestStoreFactory(TestServer);
 
             await base.InitializeAsync();
         }
@@ -79,9 +79,8 @@ public class OptimisticConcurrencyMongoTest(OptimisticConcurrencyMongoTest.Optim
     public override Task Attempting_to_delete_same_relationship_twice_for_many_to_many_results_in_independent_association_exception()
         => SpecFails.ThrowsAsync(() => base.Attempting_to_delete_same_relationship_twice_for_many_to_many_results_in_independent_association_exception(), "Including navigation");
 
-    // Fails: NullReferenceException during query execution or materialization EF-X529
     public override Task Calling_GetDatabaseValues_on_owned_entity_works(bool async)
-        => SpecFails.ThrowsAsync(() => base.Calling_GetDatabaseValues_on_owned_entity_works(async));
+        => base.Calling_GetDatabaseValues_on_owned_entity_works(async);
 
     public override Task Calling_Reload_on_a_Deleted_entity_makes_the_entity_unchanged(bool async)
         => base.Calling_Reload_on_a_Deleted_entity_makes_the_entity_unchanged(async);
@@ -113,9 +112,8 @@ public class OptimisticConcurrencyMongoTest(OptimisticConcurrencyMongoTest.Optim
     public override Task Calling_Reload_on_an_Unchanged_entity_that_is_not_in_database_detaches_it(bool async)
         => base.Calling_Reload_on_an_Unchanged_entity_that_is_not_in_database_detaches_it(async);
 
-    // Fails: Reload of an owned entity returns 10 where the base expects 5 EF-X600
     public override Task Calling_Reload_on_owned_entity_works(bool async)
-        => SpecFails.ThrowsAsync(() => base.Calling_Reload_on_owned_entity_works(async), "Values differ");
+        => base.Calling_Reload_on_owned_entity_works(async);
 
     public override Task Change_in_independent_association_after_change_in_different_concurrency_token_results_in_independent_association_exception()
         => base.Change_in_independent_association_after_change_in_different_concurrency_token_results_in_independent_association_exception();

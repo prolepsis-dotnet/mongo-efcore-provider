@@ -27,15 +27,13 @@ using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
-/// Pins the emitted pipeline for the <c>$lookup</c>-based join shapes. <see cref="MongoQueryProvider.NativeOnly"/> proves
-/// a join did not fall back, but not that the server does the join: these tests also assert the one executed
-/// pipeline contains the expected number of <c>$lookup</c> stages (and no driver-LINQ <c>_outer</c>/<c>_inner</c>
-/// join shape), so a regression that joined on the client, or fetched a collection per row, fails here.
+/// Pins the emitted pipeline for the <c>$lookup</c>-based join shapes. The rows alone don't show
+/// that the server does the join: these tests also assert the one executed pipeline contains the expected number of
+/// <c>$lookup</c> stages (and no nested <c>_outer</c>/<c>_inner</c> documents), so a regression that joined on the client, or fetched a collection per row, fails here.
 /// </summary>
 public class NativeJoinPipelineShapeTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -263,7 +261,7 @@ public class NativeJoinPipelineShapeTests(TemporaryDatabaseFixture database) : I
         Assert.DoesNotContain(stages, s => s.AsBsonDocument.Contains("$sort"));
     }
 
-    // The query ran once, natively (NativeOnly would have thrown otherwise), and the server did the join.
+    // The query ran once, and the server did the join.
     private static void AssertLookups(SpyLoggerProvider spy, int expected)
     {
         var mql = spy.GetLogMessageByEventId(MongoEventId.ExecutedMqlQuery);
@@ -343,7 +341,6 @@ public class NativeJoinPipelineShapeTests(TemporaryDatabaseFixture database) : I
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .UseLoggerFactory(loggerFactory)
                 .EnableSensitiveDataLogging();
-            new MongoDbContextOptionsBuilder(optionsBuilder).UseQueryProvider(MongoQueryProvider.NativeOnly);
             return optionsBuilder.Options;
         }
 

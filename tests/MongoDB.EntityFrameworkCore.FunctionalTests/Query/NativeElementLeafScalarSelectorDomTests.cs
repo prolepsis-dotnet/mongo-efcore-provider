@@ -19,7 +19,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -167,8 +166,7 @@ public class NativeElementLeafScalarSelectorDomTests(TemporaryDatabaseFixture da
             : base(
                 new DbContextOptionsBuilder<TagDbContext>()
                     .UseMongoDB(
-                        database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName,
-                        b => b.UseQueryProvider(MongoQueryProvider.NativeOnly))
+                        database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                     .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                     .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                     .Options)

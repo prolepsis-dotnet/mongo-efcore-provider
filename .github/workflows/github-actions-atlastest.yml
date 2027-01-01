@@ -12,8 +12,6 @@ on:
 permissions: {}
 
 jobs:
-  # The native translator with no driver-LINQ fallback (MongoQueryProvider.NativeOnly) is the only query provider the suites
-  # run under. See MongoSpecTestHelpers.IsNativeOnly for tests whose expectation depends on the mode.
   native-only:
     runs-on: ubuntu-latest
     strategy:
@@ -21,7 +19,6 @@ jobs:
       matrix:
         configuration: ["Debug EF10", "Debug EF11"]
     env:
-      MONGODB_EF_QUERY_PROVIDER: NativeOnly
       BUILD_CONFIGURATION: ${{ matrix.configuration }}
 
     steps:

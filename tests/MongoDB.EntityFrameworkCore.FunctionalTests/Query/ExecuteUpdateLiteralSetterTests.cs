@@ -49,6 +49,7 @@ public class ExecuteUpdateLiteralSetterTests(TemporaryDatabaseFixture database) 
         public ObjectId Id { get; set; }
         public string Name { get; set; } = null!;
         public string Secret { get; set; } = null!;
+        public string? Note { get; set; }
         public int Rank { get; set; }
         public string Coded { get; set; } = null!;
         public int Represented { get; set; }
@@ -74,7 +75,7 @@ public class ExecuteUpdateLiteralSetterTests(TemporaryDatabaseFixture database) 
     private static BsonDocument SeedDoc()
         => new()
         {
-            { "_id", ObjectId.GenerateNewId() }, { "Name", "ann" }, { "Secret", "TOPSECRET-PII" }, { "Rank", 2 }, { "Coded", "$c" },
+            { "_id", ObjectId.GenerateNewId() }, { "Name", "ann" }, { "Secret", "TOPSECRET-PII" }, { "Note", "n" }, { "Rank", 2 }, { "Coded", "$c" },
             { "Represented", "7" }, { "Level", "Low" }, { "Tags", new BsonArray { "t" } }, { "When", May }, { "Flag", false },
             { "Billing", new BsonDocument("City", "Paris") }
         };
@@ -199,15 +200,44 @@ public class ExecuteUpdateLiteralSetterTests(TemporaryDatabaseFixture database) 
     }
 
     [Fact]
-    public void A_null_string_setter_beside_a_self_referencing_setter_stores_null()
+    public void A_null_setter_of_an_optional_property_stores_null()
     {
-        var (collection, seed) = Seed(nameof(A_null_string_setter_beside_a_self_referencing_setter_stores_null));
+        var (collection, seed) = Seed(nameof(A_null_setter_of_an_optional_property_stores_null));
         string? none = null;
         using (var db = Context(collection))
         {
-            Assert.Equal(1, db.Entities.ExecuteUpdate(s => s.SetProperty(a => a.Name, none!).SetProperty(a => a.Rank, a => a.Rank + 1)));
+            Assert.Equal(1, db.Entities.ExecuteUpdate(s => s.SetProperty(a => a.Note, none).SetProperty(a => a.Rank, a => a.Rank + 1)));
+            AssertStored(collection, seed, bumped: true, d => d["Note"] = BsonNull.Value);
+
+            Assert.Equal(1, db.Entities.ExecuteUpdate(s => s.SetProperty(a => a.Note, "again")));
+            Assert.Equal(1, db.Entities.ExecuteUpdate(s => s.SetProperty(a => a.Note, (string?)null)));
         }
 
-        AssertStored(collection, seed, bumped: true, d => d["Name"] = BsonNull.Value);
+        AssertStored(collection, seed, bumped: true, d => d["Note"] = BsonNull.Value);
+    }
+
+    [Fact]
+    public void A_null_setter_of_a_required_property_is_refused_and_changes_nothing()
+    {
+        // The entity could not be loaded with it.
+        var (collection, seed) = Seed(nameof(A_null_setter_of_a_required_property_is_refused_and_changes_nothing));
+        string? none = null;
+        List<string>? noTags = null;
+        using (var db = Context(collection))
+        {
+            var refused = Assert.Throws<InvalidOperationException>(() => db.Entities.ExecuteUpdate(s => s.SetProperty(a => a.Name, (string?)null!)));
+            Assert.Contains("cannot set the required property 'Account.Name' to null", refused.FullMessage());
+            Assert.Throws<InvalidOperationException>(() => db.Entities.ExecuteUpdate(s => s.SetProperty(a => a.Name, none!)));
+            Assert.Throws<InvalidOperationException>(() => db.Entities.ExecuteUpdate(s => s.SetProperty(a => a.Name, a => none!)));
+            Assert.Throws<InvalidOperationException>(() => db.Entities.ExecuteUpdate(s => s.SetProperty(a => a.Coded, none!)));
+            Assert.Throws<InvalidOperationException>(() => db.Entities.ExecuteUpdate(s => s.SetProperty(a => a.Tags, noTags!)));
+            // Beside a value that reads the row, and with paging, which selects the documents first.
+            Assert.Throws<InvalidOperationException>(
+                () => db.Entities.ExecuteUpdate(s => s.SetProperty(a => a.Rank, a => a.Rank + 1).SetProperty(a => a.Name, none!)));
+            Assert.Throws<InvalidOperationException>(
+                () => db.Entities.OrderBy(a => a.Rank).Take(1).ExecuteUpdate(s => s.SetProperty(a => a.Name, none!)));
+        }
+
+        AssertStored(collection, seed, bumped: false, _ => { });
     }
 }

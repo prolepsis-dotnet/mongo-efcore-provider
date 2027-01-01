@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Metadata;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
@@ -180,7 +179,7 @@ public static class Composition
     }
 
     public static ShopContext Create(
-        TemporaryDatabaseFixture database, (string Clients, string Orders) collections, MongoQueryProvider mode,
+        TemporaryDatabaseFixture database, (string Clients, string Orders) collections,
         Filter filter = Filter.None, QueryTrackingBehavior tracking = QueryTrackingBehavior.NoTracking)
     {
         var builder = new DbContextOptionsBuilder<ShopContext>()
@@ -188,7 +187,6 @@ public static class Composition
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .UseQueryTrackingBehavior(tracking)
             .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-        new MongoDbContextOptionsBuilder(builder).UseQueryProvider(mode);
         return new ShopContext(builder.Options, collections.Clients, collections.Orders, filter);
     }
 
@@ -200,121 +198,48 @@ public static class Composition
 }
 
 /// <summary>
-/// One mode's expected outcome in <see cref="CompositionAssert.PerMode"/>: it serves the hand-written rows
-/// (<see cref="CompositionAssert.Serves"/>), declines natively (<see cref="CompositionAssert.NotNative"/>: a
-/// <see cref="NativeTranslationNotSupportedException"/>), or throws an exception of exactly one TYPE whose message contains a
-/// fragment (<c>||</c>-separated alternatives). A fragment outcome can only be built with its exception type
-/// (<see cref="CompositionAssert.Throws{TException}"/>): a generic fragment ("Command aggregate failed", "Expression not
-/// supported") alone would accept an unrelated exception.
+/// A failure the composition tests pin: an exception of exactly one type whose message contains a fragment
+/// (<c>||</c>-separated alternatives). It can only be built with its exception type
+/// (<see cref="CompositionAssert.Throws{TException}"/>): a generic fragment ("Command aggregate failed") alone would accept an
+/// unrelated exception.
 /// </summary>
-internal sealed class Outcome
+internal sealed record Outcome(Type ExceptionType, string Fragment)
 {
-    private Outcome(string? fragment, Type? exceptionType)
-    {
-        Fragment = fragment;
-        ExceptionType = exceptionType;
-    }
-
-    internal static readonly Outcome ServesRows = new(null, null);
-    internal static readonly Outcome DeclinesNatively = new(null, typeof(NativeTranslationNotSupportedException));
-
-    /// <summary>The message fragment (<c>||</c>-separated alternatives) of a throwing outcome; null for Serves/NotNative.</summary>
-    public string? Fragment { get; }
-
-    /// <summary>The exact exception type of a throwing or declining outcome; null for Serves.</summary>
-    public Type? ExceptionType { get; }
-
-    internal static Outcome Throws(Type exceptionType, string fragment)
-    {
-        ArgumentNullException.ThrowIfNull(exceptionType);
-        ArgumentException.ThrowIfNullOrEmpty(fragment);
-        return new Outcome(fragment, exceptionType);
-    }
-
     internal bool Matches(Exception error)
-        => this == DeclinesNatively
-            ? error is NativeTranslationNotSupportedException
-            : Fragment != null && error.GetType() == ExceptionType && Fragment.Split("||").Any(error.Message.Contains);
+        => error.GetType() == ExceptionType && Fragment.Split("||").Any(error.Message.Contains);
 
-    public override string ToString()
-        => this == ServesRows ? "serves" : this == DeclinesNatively ? "<NativeTranslationNotSupportedException>"
-            : $"{ExceptionType!.Name} containing '{Fragment}'";
+    public override string ToString() => $"{ExceptionType.Name} containing '{Fragment}'";
 }
 
 /// <summary>
-/// Per-mode outcome pins for the composition tests: each mode either serves the hand-written rows (<see cref="Serves"/>),
-/// declines natively (<see cref="NotNative"/>: a <see cref="NativeTranslationNotSupportedException"/>), or throws an
-/// exception of a pinned type whose message contains a fragment (<see cref="Throws{TException}"/>). Never wrong rows: a
-/// serving mode is compared with the hand-written answer, and a throwing pin names the type and the message, so it is not
-/// vacuous.
+/// Assertions of the composition tests. A query is translated natively and returns the hand-written rows
+/// (<see cref="Native"/>), is refused (<see cref="Refuses"/>), or fails with a pinned exception (<see cref="Fails"/>).
+/// Never wrong rows.
 /// </summary>
 internal static class CompositionAssert
 {
-    public static readonly Outcome Serves = Outcome.ServesRows;
-    public static readonly Outcome NotNative = Outcome.DeclinesNatively;
-
-    /// <summary>A throwing outcome: exactly <typeparamref name="TException"/>, with a message containing <paramref name="fragment"/>.</summary>
+    /// <summary>A failure: exactly <typeparamref name="TException"/>, with a message containing <paramref name="fragment"/>.</summary>
     public static Outcome Throws<TException>(string fragment) where TException : Exception
-        => Outcome.Throws(typeof(TException), fragment);
-
-    /// <param name="run">Runs the query under a mode.</param>
-    /// <param name="expected">The hand-written rows a <see cref="Serves"/> mode must return.</param>
-    /// <param name="nativeOnly">The NativeOnly outcome.</param>
-    /// <param name="native">The Native outcome.</param>
-    /// <param name="driverLinq">The DriverLinq outcome.</param>
-    public static void PerMode(
-        Func<MongoQueryProvider, List<string>> run, string[] expected, Outcome nativeOnly, Outcome native, Outcome driverLinq)
     {
-        var failures = new List<string>();
-        foreach (var (mode, want) in new[] { (MongoQueryProvider.NativeOnly, nativeOnly), (MongoQueryProvider.Native, native), (MongoQueryProvider.DriverLinq, driverLinq) })
-        {
-            List<string>? rows = null;
-            Exception? error = null;
-            try
-            {
-                rows = run(mode);
-            }
-            catch (Exception e) when (e is not Xunit.Sdk.XunitException)
-            {
-                error = e;
-            }
-
-            var got = error == null ? $"rows [{string.Join("; ", rows!)}]" : $"{error.GetType().Name}: {error.Message}";
-            var ok = want == Serves
-                ? error == null && expected.SequenceEqual(rows!)
-                : error != null && want.Matches(error);
-            if (!ok)
-            {
-                failures.Add($"{mode}: expected {(want == Serves ? $"rows [{string.Join("; ", expected)}]" : want.ToString())}, got {got}");
-            }
-        }
-
-        Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
+        ArgumentException.ThrowIfNullOrEmpty(fragment);
+        return new Outcome(typeof(TException), fragment);
     }
 
-    /// <summary>Native in every mode (NativeOnly proves it goes native), all three against the hand-written answer.</summary>
-    public static void Native(Func<MongoQueryProvider, List<string>> run, params string[] expected)
-        => PerMode(run, expected, Serves, Serves, Serves);
-
-    /// <summary>A clean decline: NativeOnly refuses, Native falls back and, like DriverLinq, serves the hand-written answer.</summary>
-    public static void Declines(Func<MongoQueryProvider, List<string>> run, params string[] expected)
-        => PerMode(run, expected, NotNative, Serves, Serves);
-
-    /// <summary>
-    /// A refusal (null-element scanner): NativeOnly declines, Native refuses with a <see cref="NativeTranslationNotSupportedException"/>
-    /// whose message contains every one of <paramref name="nativeMessageFragments"/> (instead of falling back to wrong rows),
-    /// and explicit DriverLinq runs the driver, pinned to its measured <paramref name="driverRows"/>.
-    /// </summary>
-    public static void Refused(Func<MongoQueryProvider, List<string>> run, string[] driverRows, params string[] nativeMessageFragments)
+    /// <summary>The query is translated natively and returns the hand-written rows.</summary>
+    public static void Native(Func<List<string>> run, params string[] expected)
     {
-        Assert.IsType<NativeTranslationNotSupportedException>(Record.Exception(() => run(MongoQueryProvider.NativeOnly)));
-        var native = Assert.IsType<NativeTranslationNotSupportedException>(Record.Exception(() => run(MongoQueryProvider.Native)));
-        foreach (var fragment in nativeMessageFragments)
-        {
-            Assert.Contains(fragment, native.Message);
-        }
+        Assert.Equal(expected, run());
+    }
 
-        var driver = run(MongoQueryProvider.DriverLinq);
-        Assert.True(driverRows.SequenceEqual(driver), $"DriverLinq: expected [{string.Join("; ", driverRows)}], got [{string.Join("; ", driver)}]");
+    /// <summary>The query has no native translation, and is refused.</summary>
+    public static void Refuses(Func<List<string>> run)
+        => Assert.Throws<NativeTranslationNotSupportedException>(() => run());
+
+    /// <summary>The query fails with the pinned exception.</summary>
+    public static void Fails(Func<List<string>> run, Outcome expected)
+    {
+        var error = Record.Exception(() => run());
+        Assert.NotNull(error);
+        Assert.True(expected.Matches(error), $"Expected {expected}, got {error.GetType().Name}: {error.Message}");
     }
 }

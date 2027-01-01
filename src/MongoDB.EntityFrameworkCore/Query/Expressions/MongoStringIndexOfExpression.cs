@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -34,6 +35,10 @@ internal sealed class MongoStringIndexOfExpression(
 
     /// <summary>Code-point start index (<c>IndexOf(value, startIndex)</c>), or <see langword="null"/>.</summary>
     public MongoExpression? Start { get; } = start;
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => Start is null ? [Haystack, Needle] : [Haystack, Needle, Start];
 
     /// <inheritdoc />
     public override Type Type { get; } = typeof(int);

@@ -149,7 +149,7 @@ public class NativeCorrelatedReducerLeafTests
 
     private static readonly Action<ModelBuilder> TphModel = mb =>
     {
-        // TphDerivedChild is a TPH-derived (non-root) target, which the recognizer must decline.
+        // TphDerivedChild is a TPH-derived (non-root) target, which the lookup must narrow to.
         mb.Entity<TphChildBase>().HasDiscriminator<string>("_t")
             .HasValue<TphDerivedChild>(nameof(TphDerivedChild));
         mb.Entity<TphOwner>().HasMany(o => o.Children).WithOne(c => c.Owner).HasForeignKey(c => c.OwnerId);
@@ -214,7 +214,7 @@ public class NativeCorrelatedReducerLeafTests
 
     /// <summary>The <c>$lookup</c> sub-pipeline this leaf staged.</summary>
     private static List<BsonDocument> SubPipelineOf(MongoCorrelatedReducerLeaf leaf)
-        => leaf.Lookup.PipelineStages;
+        => leaf.Lookup.PipelineStages.Select(s => Assert.IsType<LookupDocumentStage>(s).Document).ToList();
 
     [Fact]
     public void Bare_FirstOrDefault_member_is_recognized()
@@ -478,22 +478,33 @@ public class NativeCorrelatedReducerLeafTests
 
     /// <summary>
     /// Owned collections are handled elsewhere: nav-expansion leaves an <c>EF.Property(...).AsQueryable()</c>
-    /// with no <see cref="EntityQueryRootExpression"/> or FK correlation.
+    /// with no <see cref="EntityQueryRootExpression"/> or FK correlation. The member is read from the stored array
+    /// (<see cref="MongoArrayItemExpression"/>), not from a lookup.
     /// </summary>
     [Fact]
     public void Owned_collection_navigation_declines()
-        => AssertDeclined(q => q.Select(a => new { a.Id, M = a.Tags.FirstOrDefault()!.Label }));
+        => AssertReducerDeclined(q => q.Select(a => new { a.Id, M = a.Tags.FirstOrDefault()!.Label }));
 
     /// <summary>
-    /// A TPH-derived target declines at the recognizer's metadata gate, before the <see cref="LookupExpression"/>
-    /// is built. A structural backstop (empty <see cref="LookupExpression.PipelineStages"/> after construction,
-    /// since the constructor would prepend a discriminator <c>$match</c> that <see cref="LookupPipelineKind.CorrelatedReducer"/>
-    /// would silently overwrite) is unreachable while that gate stands.
+    /// A TPH-derived target is narrowed by discriminator before anything else, or the first document could be one of a sibling type.
     /// </summary>
     [Fact]
-    public void TPH_derived_target_declines()
-        => AssertDeclined(
-            Bind<TphOwner>(q => q.Select(o => new { o.Id, L = o.Children.FirstOrDefault()!.Label }), TphModel));
+    public void TPH_derived_target_is_narrowed_before_the_other_stages()
+    {
+        var (accepted, mongoQ) = Bind<TphOwner>(
+            q => q.Select(o => new { o.Id, L = o.Children.OrderBy(c => c.Ordinal).FirstOrDefault(c => c.Ordinal > 3)!.Label }), TphModel);
+
+        Assert.True(accepted);
+        var leaf = Assert.Single(mongoQ.CorrelatedReducerLeaves);
+        Assert.Equal(LookupPipelineKind.CorrelatedReducer, leaf.Lookup.PipelineKind);
+        Assert.Equal(
+        [
+            new BsonDocument("$match", new BsonDocument("_t", new BsonDocument("$in", new BsonArray { nameof(TphDerivedChild) }))),
+            new BsonDocument("$match", new BsonDocument("Ordinal", new BsonDocument("$gt", 3))),
+            new BsonDocument("$sort", new BsonDocument("Ordinal", 1)),
+            new BsonDocument("$limit", 1)
+        ], SubPipelineOf(leaf));
+    }
 
     /// <summary>
     /// A bare selector body declines: its alias is derived from the translated leaf, and no derivation can honour
@@ -829,16 +840,25 @@ public class NativeCorrelatedReducerLeafTests
             a.Id, M = a.IdentificationMethods.FirstOrDefault()!.Detail.Ordinal
         }));
 
-    /// <summary>An owned collection reduced to a non-nullable value-type member still declines.</summary>
+    /// <summary>An owned collection reduced to a non-nullable value-type member is read from the stored array too.</summary>
     [Fact]
     public void Nullable_widened_owned_collection_navigation_declines()
-        => AssertDeclined(q => q.Select(a => new { a.Id, M = a.Tags.FirstOrDefault()!.Weight }));
+        => AssertReducerDeclined(q => q.Select(a => new { a.Id, M = a.Tags.FirstOrDefault()!.Weight }));
 
-    /// <summary>A TPH-derived target still declines for the widened shape.</summary>
+    /// <summary>A TPH-derived target is narrowed for the widened shape too.</summary>
     [Fact]
-    public void Nullable_widened_TPH_derived_target_declines()
-        => AssertDeclined(
-            Bind<TphOwner>(q => q.Select(o => new { o.Id, N = o.Children.FirstOrDefault()!.Ordinal }), TphModel));
+    public void Nullable_widened_TPH_derived_target_is_narrowed()
+    {
+        var (accepted, mongoQ) = Bind<TphOwner>(
+            q => q.Select(o => new { o.Id, N = o.Children.FirstOrDefault()!.Ordinal }), TphModel);
+
+        Assert.True(accepted);
+        Assert.Equal(
+        [
+            new BsonDocument("$match", new BsonDocument("_t", new BsonDocument("$in", new BsonArray { nameof(TphDerivedChild) }))),
+            new BsonDocument("$limit", 1)
+        ], SubPipelineOf(Assert.Single(mongoQ.CorrelatedReducerLeaves)));
+    }
 
     /// <summary>
     /// A user narrowing cast over an already-nullable member (<c>(int)…FirstOrDefault().NullableRank</c>) has the

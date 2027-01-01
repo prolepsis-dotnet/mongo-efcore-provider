@@ -23,7 +23,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -33,7 +32,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <c>GroupJoin</c> or explicit subquery on arbitrary properties, or a model with no collection navigation). Hand-computed
 /// over raw seeds. The null-key rules are the point: EF's <c>GroupJoin</c> rewrite guards with <c>outerKey != null</c>, so a null
 /// key matches nothing; an explicit subquery has no guard, so null equals null. <c>$lookup</c> matches null/missing to
-/// null/missing, which is only the second rule. The DriverLinq leg may answer correctly or refuse, never answer wrongly.
+/// null/missing, which is only the second rule.
 /// </summary>
 public class NativeNavigationlessCorrelationTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -114,7 +113,7 @@ public class NativeNavigationlessCorrelationTests(TemporaryDatabaseFixture datab
             TemporaryDatabaseFixtureBase.CreateCollectionName("nncAnimals") + suffix
         };
 
-        using var seeding = CreateAnimals(names, MongoQueryProvider.DriverLinq);
+        using var seeding = CreateAnimals(names);
         seeding.AddRange(
             new Owner { Id = "A1" }, new Owner { Id = "B1" },
             new Dog { Id = 1, Name = "Rex", OwnerId = "A1" },
@@ -125,44 +124,41 @@ public class NativeNavigationlessCorrelationTests(TemporaryDatabaseFixture datab
         return names;
     }
 
-    private AnimalCtx CreateAnimals(string[] names, MongoQueryProvider mode)
+    private AnimalCtx CreateAnimals(string[] names)
     {
         var options = new DbContextOptionsBuilder<AnimalCtx>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, UniqueModelCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options;
         return new AnimalCtx(options, names);
     }
 
-    private void Assert3(bool withNavigation, Func<Ctx, List<string>> query, List<string> expected)
+    private void AssertRows(bool withNavigation, Func<Ctx, List<string>> query, List<string> expected)
     {
         var names = Seed();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
-        {
-            using var db = Create(names, mode, withNavigation);
-            var rows = query(db);
-            Assert.True(expected.SequenceEqual(rows), $"{mode} returned [{string.Join(", ", rows)}], expected [{string.Join(", ", expected)}]");
-        }
+        using var db = Create(names, withNavigation);
+        var rows = query(db);
+        Assert.True(expected.SequenceEqual(rows), $"returned [{string.Join(", ", rows)}], expected [{string.Join(", ", expected)}]");
     }
 
     private static List<string> Rows<T>(IEnumerable<T> rows, Func<T, string> format) => rows.Select(format).OrderBy(s => s).ToList();
 
     [Fact]
     public void GroupJoin_Count_on_the_foreign_key_without_a_navigation()
-        => Assert3(false,
+        => AssertRows(false,
             db => Rows(db.Set<Cust>().GroupJoin(db.Set<Ord>(), c => c.Id, o => o.CustId, (c, g) => new { c.Id, N = g.Count() }).AsEnumerable(), z => z.Id + ":" + z.N),
             ["A1:3", "A2:1", "B1:1", "C0:0"]);
 
     [Fact]
     public void GroupJoin_Sum_on_the_foreign_key_without_a_navigation()
-        => Assert3(false,
+        => AssertRows(false,
             db => Rows(db.Set<Cust>().GroupJoin(db.Set<Ord>(), c => c.Id, o => o.CustId, (c, g) => new { c.Id, T = g.Sum(o => o.Total) }).AsEnumerable(), z => z.Id + ":" + z.T),
             ["A1:630", "A2:700", "B1:30", "C0:0"]);
 
     [Fact]
     public void Explicit_subquery_Any_and_Count_without_a_navigation()
-        => Assert3(false,
+        => AssertRows(false,
             db => Rows(db.Set<Cust>().Select(c => new
             {
                 c.Id,
@@ -173,13 +169,13 @@ public class NativeNavigationlessCorrelationTests(TemporaryDatabaseFixture datab
 
     [Fact]
     public void Where_Any_over_an_explicit_subquery_without_a_navigation()
-        => Assert3(false,
+        => AssertRows(false,
             db => Rows(db.Set<Cust>().Where(c => db.Set<Ord>().Where(o => o.CustId == c.Id).Any(o => o.Total > 100)).AsEnumerable(), c => c.Id),
             ["A1", "A2"]);
 
     [Fact]
     public void OrderBy_Sum_over_an_explicit_subquery_without_a_navigation()
-        => Assert3(false,
+        => AssertRows(false,
             db => db.Set<Cust>().OrderBy(c => db.Set<Ord>().Where(o => o.CustId == c.Id).Sum(o => o.Total)).ThenBy(c => c.Id).AsEnumerable().Select(c => c.Id).ToList(),
             ["C0", "B1", "A1", "A2"]);
 
@@ -188,7 +184,7 @@ public class NativeNavigationlessCorrelationTests(TemporaryDatabaseFixture datab
     [InlineData(true)]
     public void GroupJoin_on_non_key_properties_counts_by_the_written_keys(bool withNavigation)
         // Name == Tag: only A1's name matches a Tag (orders 1 and 3).
-        => Assert3(withNavigation,
+        => AssertRows(withNavigation,
             db => Rows(db.Set<Cust>().GroupJoin(db.Set<Ord>(), c => c.Name, o => o.Tag, (c, g) => new { c.Id, N = g.Count() }).AsEnumerable(), z => z.Id + ":" + z.N),
             ["A1:2", "A2:0", "B1:0", "C0:0"]);
 
@@ -196,14 +192,14 @@ public class NativeNavigationlessCorrelationTests(TemporaryDatabaseFixture datab
     public void GroupJoin_null_outer_key_matches_nothing()
         // EF guards the subquery with `c.Region != null`, so A2 (explicit null) and B1 (missing) count 0 although orders 2..7 have a
         // null or missing Region, which $lookup alone would match to them.
-        => Assert3(false,
+        => AssertRows(false,
             db => Rows(db.Set<Cust>().GroupJoin(db.Set<Ord>(), c => c.Region, o => o.Region, (c, g) => new { c.Id, N = g.Count() }).AsEnumerable(), z => z.Id + ":" + z.N),
             ["A1:1", "A2:0", "B1:0", "C0:0"]);
 
     [Fact]
     public void Explicit_subquery_unguarded_null_equals_null()
         // No guard, so C# semantics: null (and a missing field, which reads as null) equals null. Orders 2..7 have no Region.
-        => Assert3(false,
+        => AssertRows(false,
             db => Rows(db.Set<Cust>().Select(c => new { c.Id, N = db.Set<Ord>().Where(o => o.Region == c.Region).Count() }).AsEnumerable(), z => z.Id + ":" + z.N),
             ["A1:1", "A2:6", "B1:6", "C0:0"]);
 
@@ -211,7 +207,7 @@ public class NativeNavigationlessCorrelationTests(TemporaryDatabaseFixture datab
     public void Two_different_filters_over_the_same_keys_do_not_share_an_array()
         // Same correlation, different uncorrelated filters, in one projection: each filter set needs its own looked-up array, or both
         // counts would read the first one.
-        => Assert3(false,
+        => AssertRows(false,
             db => Rows(db.Set<Cust>().Select(c => new
             {
                 c.Id,
@@ -221,50 +217,34 @@ public class NativeNavigationlessCorrelationTests(TemporaryDatabaseFixture datab
             ["A1:1:2", "A2:1:0", "B1:0:1", "C0:0:0"]);
 
     [Fact]
-    public void Count_over_a_navigation_to_a_derived_type_counts_only_that_type()
+    public void Count_over_a_navigation_to_a_derived_type_leaves_out_its_siblings()
     {
-        // Owner A1 has dogs Rex and Zed and the cat Tom (all with OwnerId A1). The lookup must be narrowed by discriminator: a keyed
-        // fallback that skipped the narrowing would count the cat too (3).
+        // Owner A1 has dogs Rex and Zed and the cat Tom (all with OwnerId A1). A lookup that isn't narrowed by discriminator would count
+        // the cat too (3).
         var names = SeedAnimals();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = CreateAnimals(names, mode);
-            List<string>? rows = null;
-            try
-            {
-                rows = db.Set<Owner>().Select(o => new { o.Id, N = o.Dogs.Count }).AsEnumerable()
-                    .Select(z => z.Id + ":" + z.N).OrderBy(s => s).ToList();
-            }
-            catch (Exception e) when (e is NativeTranslationNotSupportedException or InvalidOperationException)
-            {
-                // A loud refusal is acceptable for a derived target; only a wrong count is not.
-            }
-
-            if (rows is not null)
-                Assert.Equal(["A1:2", "B1:1"], rows);
-        }
+        using var db = CreateAnimals(names);
+        Assert.Equal(
+            ["A1:2", "B1:1"],
+            Rows(db.Set<Owner>().Select(o => new { o.Id, N = o.Dogs.Count }).AsEnumerable(), z => z.Id + ":" + z.N));
     }
 
     private static List<string> CountAbove(Ctx db, int cutoff)
         => Rows(db.Set<Cust>().GroupJoin(db.Set<Ord>().Where(o => o.Total > cutoff), c => c.Id, o => o.CustId, (c, g) => new { c.Id, N = g.Count() }).AsEnumerable(),
             z => z.Id + ":" + z.N);
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void GroupJoin_over_a_filtered_inner_is_read_per_execution(MongoQueryProvider mode)
+    [Fact]
+    public void GroupJoin_over_a_filtered_inner_is_read_per_execution()
     {
         var names = Seed();
-        using var db = Create(names, mode, false);
+        using var db = Create(names, false);
         NativeModeAssert.TwiceWithDifferentValues(
             v => CountAbove(db, (int)v!), 15, ["A1:2", "A2:1", "B1:1", "C0:0"], 650, ["A1:0", "A2:1", "B1:0", "C0:0"]);
     }
 
-    private Ctx Create(string[] names, MongoQueryProvider mode, bool withNavigation)
+    private Ctx Create(string[] names, bool withNavigation)
     {
         var options = new DbContextOptionsBuilder<Ctx>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, UniqueModelCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options;

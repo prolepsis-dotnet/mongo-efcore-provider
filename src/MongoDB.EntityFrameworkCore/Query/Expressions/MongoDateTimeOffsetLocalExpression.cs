@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -30,6 +31,10 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 internal sealed class MongoDateTimeOffsetLocalExpression(MongoFieldExpression operand) : MongoExpression
 {
     public MongoFieldExpression Operand { get; } = operand;
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => [Operand];
 
     /// <inheritdoc />
     public override Type Type { get; } = typeof(DateTime);

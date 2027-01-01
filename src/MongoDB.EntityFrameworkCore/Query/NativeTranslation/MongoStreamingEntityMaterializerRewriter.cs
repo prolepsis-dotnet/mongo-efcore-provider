@@ -59,9 +59,11 @@ internal sealed class MongoStreamingEntityMaterializerRewriter
     // query gate admits only these (see MongoShapedQueryCompilingExpressionVisitor.AllPendingLookupsAreStreamable).
     private IReadOnlyCollection<INavigation> _lookupCollections;
 
-    // Where a ThenInclude reference's lookup is not at its navigation's own alias: two references to one type each ThenInclude the same navigation
-    // (`Primary.Leaf`, `Secondary.Leaf`), so the second's lookup is `_lookup_Leaf_1`. Keyed by the parent reference and the nested one.
-    private readonly IReadOnlyDictionary<(INavigation Parent, INavigation Nested), string> _nestedAliases;
+    // Where each included reference is: the alias of its lookup, by the alias of the lookup its key is read from (null for the root) and the
+    // navigation. The navigation alone doesn't say. Two references can have one target, and only one of them the ThenInclude
+    // (`Primary.Leaf`, `Secondary`), or both, and then the second's lookup is `_lookup_Leaf_1`.
+    // Null if the caller has none to give, and then each is at its navigation's alias.
+    private readonly IReadOnlyDictionary<(string? ParentAlias, INavigation Navigation), string>? _referenceAliases;
 
     // Where a collection Include's array is not at its navigation's own alias (renamed so a Count's unfiltered array keeps that one).
     private readonly IReadOnlyDictionary<INavigation, string> _collectionAliases;
@@ -96,40 +98,9 @@ internal sealed class MongoStreamingEntityMaterializerRewriter
     // returns no entity for it (see Rewrite).
     private readonly IReadOnlyCollection<INavigation> _requiredReferences;
 
-    // The reference navigations of the root's lookup targets (and theirs) that the query includes with ThenInclude. Each is a `$lookup` of its own at
-    // the document's root, matched on the key its parent's target holds (`_lookup_Order.CustomerID`), so the document holds it beside its parent's
-    // lookup, not inside it; the materializer of the parent's target uses it all the same.
-    private readonly IReadOnlyCollection<INavigation> _nestedReferences;
-
     // The non-owned navigations being planned, outermost first: a navigation is planned once along a path, so a cycle of them (Customer.Orders and
-    // Order.Customer, a self-referential Employee.Manager) ends where it would repeat. See BuildPlan.
-    private readonly PlanChain _planChain = new();
-
-    // The navigations on the path being planned, with how often each may repeat on it: once, plus once for each ThenInclude of it that has a
-    // lookup of its own (`Parent.Parent` is two lookups of one navigation, `_lookup_Parent` and `_lookup_Parent_1`). A cycle still ends.
-    private sealed class PlanChain
-    {
-        private readonly Dictionary<INavigation, int> _counts = [];
-
-        public IReadOnlyDictionary<(INavigation Parent, INavigation Nested), string> NestedAliases { get; set; } =
-            new Dictionary<(INavigation, INavigation), string>();
-
-        public bool Contains(INavigation navigation)
-            => _counts.GetValueOrDefault(navigation) >= 1 + NestedAliases.Keys.Count(key => key.Nested == navigation);
-
-        public bool Add(INavigation navigation)
-        {
-            if (Contains(navigation))
-            {
-                return false;
-            }
-
-            _counts[navigation] = _counts.GetValueOrDefault(navigation) + 1;
-            return true;
-        }
-
-        public void Remove(INavigation navigation) => _counts[navigation]--;
-    }
+    // Order.Customer, a self-referential Employee.Manager) ends where it would repeat. See BuildPlan. A ThenInclude reference needs no such end: it is planned where it has a lookup.
+    private readonly HashSet<INavigation> _planChain = [];
 
     // No BsonSerializerFactory dependency: each property's serializer is baked into the expression tree at
     // compile time via the static BsonSerializerFactory.GetPropertySerializationInfo (see BuildTypedRead).
@@ -138,12 +109,10 @@ internal sealed class MongoStreamingEntityMaterializerRewriter
         bool trackedQuery,
         IReadOnlyCollection<INavigation>? lookupCollections = null,
         IReadOnlyCollection<INavigation>? requiredReferences = null,
-        IReadOnlyCollection<INavigation>? nestedReferences = null,
         IReadOnlyDictionary<INavigation, string>? collectionAliases = null,
-        IReadOnlyDictionary<(INavigation Parent, INavigation Nested), string>? nestedAliases = null)
+        IReadOnlyDictionary<(string? ParentAlias, INavigation Navigation), string>? referenceAliases = null)
     {
-        _nestedAliases = nestedAliases ?? new Dictionary<(INavigation, INavigation), string>();
-        _planChain.NestedAliases = _nestedAliases;
+        _referenceAliases = referenceAliases;
         _collectionAliases = collectionAliases ?? new Dictionary<INavigation, string>();
         _rootEntityType = rootEntityType;
         _trackedQuery = trackedQuery;
@@ -151,7 +120,6 @@ internal sealed class MongoStreamingEntityMaterializerRewriter
         _ownerKeysAbsent = rootEntityType.IsOwned();
         _lookupCollections = lookupCollections ?? [];
         _requiredReferences = requiredReferences ?? [];
-        _nestedReferences = nestedReferences ?? [];
     }
 
     /// <summary>
@@ -328,20 +296,24 @@ internal sealed class MongoStreamingEntityMaterializerRewriter
 
         // The whole document is read before the row is judged, so the reader is left after it either way. A row missing a required reference is
         // dropped here rather than by a `$match` on the server (which costs about as much as the lookup it filters); the enumerator skips it.
-        var missing = rootPlan.LookupReferences
-            .Where(lookup => _requiredReferences.Any(required => lookup.Navigation == required || lookup.Navigation.Name == required.Name))
-            .ToList();
-        RowDroppingReferences = missing.Select(lookup => lookup.Navigation).ToList();
+        RowDroppingReferences = GetRowDroppingReferences(rootPlan).Select(lookup => lookup.Navigation).ToList();
         body.Add(
-            missing.Count == 0
-                ? rewrittenBody
-                : Expression.Condition(
-                    missing.Select(lookup => (Expression)Expression.Not(lookup.Target.Present!)).Aggregate(Expression.OrElse),
-                    Expression.Default(resultType),
-                    rewrittenBody));
+            IsRowDropped(rootPlan) is { } rowDropped
+                ? Expression.Condition(rowDropped, Expression.Default(resultType), rewrittenBody)
+                : rewrittenBody);
 
         return Expression.Block(resultType, allLocals, body);
     }
+
+    private IEnumerable<LookupReferencePlan> GetRowDroppingReferences(EntityPlan rootPlan)
+        => rootPlan.LookupReferences.Where(
+            lookup => _requiredReferences.Any(required => lookup.Navigation == required || lookup.Navigation.Name == required.Name));
+
+    // Whether, once the document has been read, its row is one to drop; null when no row is ever dropped.
+    private Expression? IsRowDropped(EntityPlan rootPlan)
+        => GetRowDroppingReferences(rootPlan)
+            .Select(lookup => (Expression)Expression.Not(lookup.Target.Present!))
+            .Aggregate((Expression?)null, (all, next) => all == null ? next : Expression.OrElse(all, next));
 
     /// <summary>
     /// Builds a reader of one owned collection of the root, for a projection that returns the collection (<c>new { o.Code, o.Lines }</c>):
@@ -589,7 +561,7 @@ internal sealed class MongoStreamingEntityMaterializerRewriter
         bool isRootPlan = false,
         bool onlyIncluded = false,
         bool readNestedReferences = false,
-        INavigation? lookupParent = null)
+        string? lookupParent = null)
     {
         var locals = new Dictionary<IProperty, ParameterExpression>();
         var complexLocals = new Dictionary<IComplexProperty, ParameterExpression>();
@@ -605,8 +577,10 @@ internal sealed class MongoStreamingEntityMaterializerRewriter
         foreach (var property in entityType.GetProperties())
         {
             // Owned-type keys (shadow FKs sharing the principal's primary key) live only on the owner document: no local, no fill-loop
-            // entry; reads resolve to the principal's local via ConstructionRewriter.ResolveLocal.
-            if (property.IsOwnedTypeKey() || (_ownerKeysAbsent && IsShadowOwnerForeignKey(property)))
+            // entry; reads resolve to the principal's local via ConstructionRewriter.ResolveLocal. One that is stored all the same is read
+            // when there is no owner to take it from.
+            if ((property.IsOwnedTypeKey() || (_ownerKeysAbsent && IsShadowOwnerForeignKey(property)))
+                && !(_ownerKeysAbsent && property.IsStoredOwnedTypeKey()))
             {
                 continue;
             }
@@ -680,24 +654,21 @@ internal sealed class MongoStreamingEntityMaterializerRewriter
                 // any other non-owned navigation of it is not read.
                 if (readNestedReferences
                     && !navigation.IsCollection
-                    && _nestedReferences.Contains(navigation)
-                    && _includedReferences.Contains(navigation)
-                    && !_planChain.Contains(navigation))
+                    && lookupParent != null
+                    && _referenceAliases is not null
+                    && _referenceAliases.TryGetValue((lookupParent, navigation), out var nestedAlias)
+                    && _includedReferences.Contains(navigation))
                 {
-                    _planChain.Add(navigation);
                     var nestedPresent = Expression.Variable(typeof(bool), "__present_lookup_" + target.ShortName());
                     var nestedTarget = BuildPlan(
                         target, nestedPresent, new Dictionary<IProperty, ParameterExpression>(),
                         new Dictionary<IComplexProperty, ParameterExpression>(),
-                        allowLookupReferences: false, isRootPlan: true, onlyIncluded: true, readNestedReferences: true, lookupParent: navigation);
-                    _planChain.Remove(navigation);
+                        allowLookupReferences: false, isRootPlan: true, onlyIncluded: true, readNestedReferences: true, lookupParent: nestedAlias);
                     lookupReferences.Add(new LookupReferencePlan
                     {
                         Navigation = navigation,
                         Target = nestedTarget,
-                        ElementName = lookupParent != null && _nestedAliases.TryGetValue((lookupParent, navigation), out var nestedAlias)
-                            ? nestedAlias
-                            : LookupExpression.GetLookupAlias(navigation),
+                        ElementName = nestedAlias,
                         AtRoot = true
                     });
                     continue;
@@ -754,6 +725,19 @@ internal sealed class MongoStreamingEntityMaterializerRewriter
                     continue;
                 }
 
+                // An element of an included collection has its own references inside it, each at its navigation's alias. One of the root that has no
+                // lookup is not read: its alias can be that of a ThenInclude.
+                var rootAlias = LookupExpression.GetLookupAlias(navigation);
+                if (allowLookupReferences && _referenceAliases is not null)
+                {
+                    if (!_referenceAliases.TryGetValue((null, navigation), out var includedAlias))
+                    {
+                        continue;
+                    }
+
+                    rootAlias = includedAlias;
+                }
+
                 // The joined target is an independent instance: it gets its own fresh locals scope, not the root's (critical for
                 // self-referential references sharing IProperty keys). No further non-owned recursion.
                 if (!_planChain.Add(navigation))
@@ -766,15 +750,15 @@ internal sealed class MongoStreamingEntityMaterializerRewriter
                     target, lookupPresent, new Dictionary<IProperty, ParameterExpression>(),
                     new Dictionary<IComplexProperty, ParameterExpression>(),
                     allowLookupReferences: false, isRootPlan: true, onlyIncluded: true,
-                    // Only the reference the shaper includes has the ThenInclude: another navigation to the same type (Primary/Secondary) must
-                    // not claim the nested lookup's element.
-                    readNestedReferences: _includedReferences.Contains(navigation), lookupParent: navigation);
+                    readNestedReferences: _includedReferences.Contains(navigation), lookupParent: allowLookupReferences ? rootAlias : null);
                 _planChain.Remove(navigation);
                 lookupReferences.Add(new LookupReferencePlan
                 {
                     Navigation = navigation,
                     Target = lookupTarget,
-                    ElementName = LookupExpression.GetLookupAlias(navigation)
+                    ElementName = rootAlias,
+                    // The document of a reference of an owned type is beside the owned document, not in it.
+                    AtRoot = allowLookupReferences && !isRootPlan
                 });
                 continue;
             }
@@ -901,7 +885,7 @@ internal sealed class MongoStreamingEntityMaterializerRewriter
                     read);
             }
 
-            if (IsCompositeKeyPart(property))
+            if (property.IsCompositeKeyPart())
             {
                 compositeKeyParts.Add((property.GetElementName(), read));
                 continue;
@@ -1017,12 +1001,15 @@ internal sealed class MongoStreamingEntityMaterializerRewriter
 
         // A joined document always has its key. One without it is not a document at all: where a ThenInclude's parent matched nothing, `$lookup`
         // still creates the parent to hold the array. Nothing of it is required then (see BuildLookupReferenceDescent).
-        var keyPresent = tolerateNoKey ? KeyPresentFlag(plan) : null;
+        // Nor is anything required of a row that is dropped: a document without the foreign key itself matches nothing.
+        Expression? required = tolerateNoKey
+            ? KeyPresentFlag(plan)
+            : isDocumentRoot && IsRowDropped(plan) is { } rowDropped ? Expression.Not(rowDropped) : null;
         foreach (var (property, presenceFlag) in plan.RequiredPresence)
         {
             body.Add(
                 Expression.IfThen(
-                    keyPresent == null ? Expression.Not(presenceFlag) : Expression.AndAlso(keyPresent, Expression.Not(presenceFlag)),
+                    required == null ? Expression.Not(presenceFlag) : Expression.AndAlso(required, Expression.Not(presenceFlag)),
                     Expression.Throw(
                         Expression.New(
                             InvalidOperationExceptionCtor,
@@ -1043,14 +1030,6 @@ internal sealed class MongoStreamingEntityMaterializerRewriter
         => plan.LookupReferences.SelectMany(
                 lookup => lookup.AtRoot ? new[] { lookup }.Concat(AtRootLookups(lookup.Target)) : AtRootLookups(lookup.Target))
             .Concat(plan.OwnedNavigations.SelectMany(owned => AtRootLookups(owned.Item2)));
-
-    // A part of a composite primary key the type stores itself: a document root's, or an owned type's own key properties (a key part that is the
-    // owner's, a shadow owner key, is read from the owner and never stored on the element).
-    private static bool IsCompositeKeyPart(IProperty property)
-        => property.IsPrimaryKey()
-           && !property.IsOwnedTypeKey()
-           && property.DeclaringType is IEntityType { } entityType
-           && entityType.FindPrimaryKey()?.Properties.Count(p => !p.IsOwnedTypeKey()) > 1;
 
     // Descends into the `_id` sub-document of a composite key and fills the locals of its parts. A BSON null `_id` leaves them unset, so a
     // required part is reported missing as it was when the element was absent.

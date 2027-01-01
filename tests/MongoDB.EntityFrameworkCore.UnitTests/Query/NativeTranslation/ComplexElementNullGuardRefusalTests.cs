@@ -122,6 +122,8 @@ public class ComplexElementNullGuardRefusalTests
         ["MongoConvertExpression"] = (Query(q => q.Where(r => r.Stops.Any(s => (long)s.Floor < 1))), "a relational comparison"),
         ["MongoDatePartExpression"] = (Query(q => q.Where(r => r.Stops.Any(s => s.When.Year < 2030))), "a relational comparison"),
         ["MongoDateAddExpression"] = (Query(q => q.Where(r => r.Stops.Any(s => s.When.AddDays(1) < r.Departs))), "a relational comparison"),
+        // Only a group key holds one, so no element predicate lowers to it; the scanner refuses the LINQ form all the same.
+        ["MongoConstructedDateExpression"] = (Query(q => q.Where(r => r.Stops.Any(s => new DateTime(s.When.Year, s.When.Month, 1) < r.Departs))), "a relational comparison"),
         ["MongoConditionalExpression"] = (Query(q => q.Where(r => r.Stops.Any(s => (s.Verified ? s.Floor : 0) < 1))), "a relational comparison"),
         ["MongoCoalesceExpression"] = (Query(q => q.Where(r => r.Stops.Any(s => (s.Zip ?? s.Floor) < 1))), "a relational comparison"),
         ["MongoDateTimeOffsetLocalExpression"] = (Query(q => q.Where(r => r.Stops.Any(s => s.Stamp.DateTime < r.Departs))), "a relational comparison"),
@@ -205,20 +207,6 @@ public class ComplexElementNullGuardRefusalTests
         // value is the count, never the element's member, so no guard is needed (ParameterReadFinder stops at lambdas).
         yield return ["relational over a nested count that reads the element only inside its lambda", Query(q => q.Where(r => r.Stops.Any(s => r.Stops.Count(s2 => s2.City == s.City) >= 1)))];
         yield return ["relational over a nested Where(...).Count() reading the element inside its lambda", Query(q => q.Where(r => r.Stops.Any(s => r.Stops.Where(s2 => s2.City == s.City).Count() > 1)))];
-    }
-
-    [Fact]
-    public void Explicit_DriverLinq_is_never_refused()
-    {
-        var captured = Query(q => q.Where(r => r.Stops.Any(s => s.Floor < 1)));
-        ComplexElementNullGuardRefusal.ThrowIfDriverLinqMisreadsNullElements(captured, Model, MongoQueryProvider.DriverLinq);
-        var native = Assert.Throws<NativeTranslationNotSupportedException>(
-            () => ComplexElementNullGuardRefusal.ThrowIfDriverLinqMisreadsNullElements(captured, Model, MongoQueryProvider.Native));
-        Assert.Contains("'Route.Stops'", native.Message);
-        Assert.Contains("a relational comparison", native.Message);
-        Assert.Contains("MongoQueryProvider.DriverLinq", native.Message);
-        Assert.Throws<NativeTranslationNotSupportedException>(
-            () => ComplexElementNullGuardRefusal.ThrowIfDriverLinqMisreadsNullElements(captured, Model, MongoQueryProvider.NativeOnly));
     }
 
     // ── Strict (bulk ExecuteUpdate/ExecuteDelete) allow-list ──────────────────────────────────────────────────────

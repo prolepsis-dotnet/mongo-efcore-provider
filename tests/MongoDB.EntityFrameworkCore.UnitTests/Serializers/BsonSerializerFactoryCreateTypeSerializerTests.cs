@@ -84,26 +84,6 @@ public class BsonSerializerFactoryCreateTypeSerializerTests
         BsonClassMap.RegisterClassMap<UnregisteredPoco>(cm => cm.AutoMap());
     }
 
-    [Fact]
-    public void Time_of_day_serializer_reads_milliseconds_as_TimeSpan()
-    {
-        var serializer = BsonSerializerFactory.CreateTimeOfDaySerializer(typeof(TimeSpan));
-
-        Assert.Same(BsonSerializerFactory.TimeOfDayMillisecondsSerializer, serializer);
-    }
-
-    [Fact]
-    public void Time_of_day_serializer_wraps_nullable_TimeSpan()
-    {
-        var serializer = BsonSerializerFactory.CreateTimeOfDaySerializer(typeof(TimeSpan?));
-
-        Assert.IsType<NullableSerializer<TimeSpan>>(serializer);
-    }
-
-    [Fact]
-    public void Time_of_day_serializer_rejects_other_types()
-        => Assert.Throws<ArgumentException>(() => BsonSerializerFactory.CreateTimeOfDaySerializer(typeof(int)));
-
     private static void AssertClassMapSerializer(Type type)
         => Assert.Equal(
             typeof(BsonClassMapSerializer<>).MakeGenericType(type),

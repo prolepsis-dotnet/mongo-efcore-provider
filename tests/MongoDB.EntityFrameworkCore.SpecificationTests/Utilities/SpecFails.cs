@@ -162,7 +162,8 @@ public static class SpecFails
     /// <summary>
     /// For tests whose outcome depends on the machine time zone (EF-X720): a <c>DateTime</c> of kind Unspecified is treated as local
     /// time (EF-X006), so queries over such data return shifted values wherever the zone is not UTC. In a UTC environment (CI) the
-    /// test must pass; elsewhere it may pass or fail with the known failure, so a developer's machine stays green.
+    /// test must pass; elsewhere it may pass or fail with the known failure, so a developer's machine stays green. A query that is
+    /// refused is never accepted: that does not depend on the time zone, so it would fail in CI.
     /// </summary>
     public static void Either(Action test, string? reason = null)
     {
@@ -176,7 +177,7 @@ public static class SpecFails
         {
             test();
         }
-        catch (Exception)
+        catch (Exception e) when (!IsRefusal(e))
         {
             // Known failure in a non-UTC time zone.
         }
@@ -195,7 +196,7 @@ public static class SpecFails
         {
             await test();
         }
-        catch (Exception)
+        catch (Exception e) when (!IsRefusal(e))
         {
             // Known failure in a non-UTC time zone.
         }
@@ -283,6 +284,21 @@ public static class SpecFails
         {
             CheckUnwrapped<TException>(e, messageFragment);
         }
+    }
+
+    // The same refusals that TranslationFailed accepts, also when upstream wrapped one in an assertion failure
+    // ("Exception type was not an exact match").
+    private static bool IsRefusal(Exception exception)
+    {
+        for (var e = exception; e != null; e = e.InnerException)
+        {
+            if (Query.MongoSpecTestHelpers.IsTranslationFailure(e))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static void CheckAnyException(Exception exception, string? messageFragment)

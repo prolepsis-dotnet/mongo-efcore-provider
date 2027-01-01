@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Build and test the provider on EF10 and EF11 under the NativeOnly query provider, as many runs in parallel as the machine can take.
+"""Build and test the provider on EF10 and EF11, as many runs in parallel as the machine can take.
 
-By default this is TWO runs: {EF10, EF11} x NativeOnly, the only query provider the suites are tested with. Each run executes UnitTests, FunctionalTests
+By default this is TWO runs: EF10 and EF11. Each run executes UnitTests, FunctionalTests
 and SpecificationTests one after the other, and every test process starts its own MongoDB Atlas Local Docker container
 (TestContainers, random port), so no two runs ever share a database. MONGODB_URI / ATLAS_URI are cleared for the children
 for that reason (use --shared-db to keep them; the runs are then serialised).
@@ -10,7 +10,7 @@ Run it from a command prompt through the wrappers next to the solution file:
 
     test-all.cmd                                  (Windows)
     ./test-all.sh                                 (bash)
-    test-all.cmd --versions 10,11 --mode native --projects functional --filter QueryableEncryption
+    test-all.cmd --versions 10,11 --projects functional --filter QueryableEncryption
 
 Results come from TRX files, not from scraping console output, so the counts cannot be misread: every run reports
 Passed/Failed/Skipped/Total per test assembly, and a run whose assembly produced no TRX (crash, abort, timeout) is reported
@@ -52,8 +52,6 @@ PROJECTS = {
     'spec': 'MongoDB.EntityFrameworkCore.SpecificationTests',
 }
 PROJECT_ORDER = ['unit', 'functional', 'spec']
-MODE_LABEL = {'native': 'NativeOnly'}
-MODE_ORDER = ['native']
 ATLAS_IMAGE = 'mongodb/mongodb-atlas-local:latest'  # the image MongoDbAtlasBuilder starts (both copies)
 # Rough per-container memory budget used to pick the default parallelism. An Atlas Local container runs mongod + mongot
 # with its data on tmpfs. CPUs are deliberately not considered. This is a heuristic, not a measurement; --parallel
@@ -144,7 +142,7 @@ def run_logged(cmd: List[str], log: Path, env: Dict[str, str], timeout_s: Option
     log.parent.mkdir(parents=True, exist_ok=True)
     with open(log, 'w', encoding='utf-8', errors='replace', newline='\n') as f:
         f.write('$ ' + subprocess.list2cmdline(cmd) + '\n')
-        for name in ('MONGODB_EF_QUERY_PROVIDER', 'MONGODB_URI', 'ATLAS_URI', 'CRYPT_SHARED_LIB_PATH', 'MONGODB_BINARIES',
+        for name in ('MONGODB_URI', 'ATLAS_URI', 'CRYPT_SHARED_LIB_PATH', 'MONGODB_BINARIES',
                      'DRIVER_VERSION'):
             f.write(f'# {name}={env[name] if name in env else "<unset>"}\n')
         f.flush()
@@ -353,7 +351,6 @@ class BuildResult:
 @dataclass
 class ProjectResult:
     version: str
-    mode: str
     project: str
     status: str = 'PENDING'  # PASSED FAILED NO RESULTS TIMEOUT ERROR NONE NOT BUILT BUILD FAILED SCRIPT ERROR
     exit_code: Optional[int] = None
@@ -401,30 +398,25 @@ def parse_trx(path: Path) -> Tuple[int, int, int, List[str], Optional[int]]:
 
 
 class Context:
-    def __init__(self, args: argparse.Namespace, versions: List[str], modes: List[str], projects: List[str],
+    def __init__(self, args: argparse.Namespace, versions: List[str], projects: List[str],
                  out: Path, dotnet: str, enc_env: Dict[str, str]):
         self.args = args
         self.versions = versions
-        self.modes = modes
         self.projects = projects
         self.out = out
         self.dotnet = dotnet
         self.enc_env = enc_env
         self.filter = normalize_filter(args.filter)
         self.timeout_s = args.timeout_minutes * 60
-        self.running: Dict[Tuple[str, str, str], float] = {}
+        self.running: Dict[Tuple[str, str], float] = {}
         self.running_lock = threading.Lock()
         self.image_info = ''
 
-    def child_env(self, mode: Optional[str]) -> Dict[str, str]:
+    def child_env(self) -> Dict[str, str]:
         env = os.environ.copy()
         env['DOTNET_NOLOGO'] = '1'
         env['DOTNET_CLI_TELEMETRY_OPTOUT'] = '1'
-        env.pop('MONGODB_EF_QUERY_PROVIDER', None)
-        env.pop('MONGODB_EF_NATIVE_ONLY', None)  # setting both makes the resolver throw; neither is inherited
         env.pop('MONGODB_EF_SKIP_MQL_ASSERTIONS', None)
-        if mode == 'native':
-            env['MONGODB_EF_QUERY_PROVIDER'] = 'NativeOnly'
         if not self.args.shared_db:
             env.pop('MONGODB_URI', None)  # unset => TestContainers boots a private container per test process
             env.pop('ATLAS_URI', None)
@@ -439,10 +431,10 @@ class Context:
             return [[self.dotnet, 'build', str(SLN)] + common]
         return [[self.dotnet, 'build', str(project_file(k))] + common for k in self.projects]
 
-    def test_cmd(self, version: str, mode: str, key: str) -> Tuple[List[str], Path, Optional[str]]:
+    def test_cmd(self, version: str, key: str) -> Tuple[List[str], Path, Optional[str]]:
         """Returns (command, trx path, error). The EF11 SpecificationTests are xUnit v3 4.x (Microsoft.Testing.Platform
         only), which `dotnet test` cannot run, so they run as an executable and write the TRX themselves."""
-        name = f'{version}-{mode}-{key}'
+        name = f'{version}-{key}'
         trx = self.out / f'{name}.trx'
         if version == 'EF11' and key == 'spec':
             dll = REPO / 'tests' / PROJECTS[key] / 'bin' / f'Debug {version}' / TEST_TFM / f'{PROJECTS[key]}.dll'
@@ -483,7 +475,7 @@ def do_build(ctx: Context, version: str) -> BuildResult:
     ok = True
     for i, cmd in enumerate(ctx.build_cmd(version)):
         log = ctx.out / (f'build-{version}.log' if i == 0 else f'build-{version}-{i}.log')
-        rc, _ = run_logged(cmd, log, ctx.child_env(None), ctx.timeout_s)
+        rc, _ = run_logged(cmd, log, ctx.child_env(), ctx.timeout_s)
         if rc != 0:
             ok = False
             text = log.read_text(encoding='utf-8', errors='replace') if log.exists() else ''
@@ -497,21 +489,21 @@ def do_build(ctx: Context, version: str) -> BuildResult:
     return result
 
 
-def run_project(ctx: Context, version: str, mode: str, key: str) -> ProjectResult:
-    res = ProjectResult(version=version, mode=mode, project=key)
-    res.log = str(ctx.out / f'{version}-{mode}-{key}.log')
-    cmd, trx, error = ctx.test_cmd(version, mode, key)
+def run_project(ctx: Context, version: str, key: str) -> ProjectResult:
+    res = ProjectResult(version=version, project=key)
+    res.log = str(ctx.out / f'{version}-{key}.log')
+    cmd, trx, error = ctx.test_cmd(version, key)
     res.trx = str(trx)
     if error:
         res.status, res.note = 'NOT BUILT', error
         return res
-    tag = (version, mode, key)
+    tag = (version, key)
     with ctx.running_lock:
         ctx.running[tag] = time.time()
-    say(f'{version:<4} {MODE_LABEL[mode]:<10} {key:<10} started')
+    say(f'{version:<4} {key:<10} started')
     start = time.time()
     try:
-        rc, timed_out = run_logged(cmd, Path(res.log), ctx.child_env(mode), ctx.timeout_s)
+        rc, timed_out = run_logged(cmd, Path(res.log), ctx.child_env(), ctx.timeout_s)
     finally:
         with ctx.running_lock:
             ctx.running.pop(tag, None)
@@ -555,24 +547,24 @@ def run_project(ctx: Context, version: str, mode: str, key: str) -> ProjectResul
         res.status = 'ERROR'  # counter mismatch: don't trust the numbers
     else:
         res.status = 'PASSED'
-    say(f'{version:<4} {MODE_LABEL[mode]:<10} {key:<10} {res.status:<10} {res.passed} passed, {res.failed} failed, '
+    say(f'{version:<4} {key:<10} {res.status:<10} {res.passed} passed, {res.failed} failed, '
         f'{res.skipped} skipped ({fmt_secs(res.seconds)})')
     return res
 
 
-def do_run(ctx: Context, version: str, mode: str, build: 'cf.Future[BuildResult]') -> List[ProjectResult]:
+def do_run(ctx: Context, version: str, build: 'cf.Future[BuildResult]') -> List[ProjectResult]:
     b = build.result()
     results: List[ProjectResult] = []
     if b.ok is False:
-        return [ProjectResult(version=version, mode=mode, project=k, status='BUILD FAILED', note='; '.join(b.errors))
+        return [ProjectResult(version=version, project=k, status='BUILD FAILED', note='; '.join(b.errors))
                 for k in ctx.projects]
     for key in ctx.projects:
         if _cancelled.is_set():
             break
         try:
-            results.append(run_project(ctx, version, mode, key))
+            results.append(run_project(ctx, version, key))
         except Exception:  # a bug in this script must not look like a green run
-            results.append(ProjectResult(version=version, mode=mode, project=key, status='SCRIPT ERROR',
+            results.append(ProjectResult(version=version, project=key, status='SCRIPT ERROR',
                                          note=traceback.format_exc(limit=3)))
     return results
 
@@ -583,7 +575,7 @@ def heartbeat(ctx: Context, stop: threading.Event, interval: float) -> None:
             running = sorted(ctx.running.items())
         if running:
             now = time.time()
-            say('still running: ' + ', '.join(f'{v}/{MODE_LABEL[m]}/{k} ({fmt_secs(now - t)})' for (v, m, k), t in running))
+            say('still running: ' + ', '.join(f'{v}/{k} ({fmt_secs(now - t)})' for (v, k), t in running))
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -604,17 +596,17 @@ def run_status(rs: List[ProjectResult], expected: int) -> str:
     return 'OK'
 
 
-def rerun_hint(version: str, mode: str, rs: List[ProjectResult]) -> str:
+def rerun_hint(version: str, rs: List[ProjectResult]) -> str:
     script = 'test-all.cmd' if os.name == 'nt' else './test-all.sh'
     projects = ','.join(sorted({r.project for r in rs if not r.good}, key=PROJECT_ORDER.index))
-    return f'{script} --versions {version[2:]} --mode {mode} --projects {projects} --no-build'
+    return f'{script} --versions {version[2:]} --projects {projects} --no-build'
 
 
-def build_report(ctx: Context, builds: Dict[str, BuildResult], results: Dict[Tuple[str, str], List[ProjectResult]],
+def build_report(ctx: Context, builds: Dict[str, BuildResult], results: Dict[str, List[ProjectResult]],
                  enc_status: str, elapsed: float) -> Tuple[str, bool]:
     lines: List[str] = []
     all_ok = True
-    n_runs = len(ctx.versions) * len(ctx.modes)
+    n_runs = len(ctx.versions)
     lines.append(f'# test-all results ({n_runs} runs, {fmt_secs(elapsed)})')
     lines.append('')
     lines.append(f'Output: {ctx.out}')
@@ -623,33 +615,31 @@ def build_report(ctx: Context, builds: Dict[str, BuildResult], results: Dict[Tup
         lines.append(f'Filter: {ctx.filter}')
     lines.append('')
 
-    for mode in ctx.modes:
-        rows = []
-        for v in ctx.versions:
-            rs = results.get((v, mode), [])
-            b = builds[v]
-            status = run_status(rs, len(ctx.projects))
-            if status != 'OK':
-                all_ok = False
-            build = 'skipped' if b.ok is None else ('OK' if b.ok else 'FAILED')
-            p, f_, s = (sum(getattr(r, a) for r in rs) for a in ('passed', 'failed', 'skipped'))
-            rows.append([v, build, p, f_, s, p + f_ + s, status])
-        lines.append(f'## {MODE_LABEL[mode]}')
-        lines.append('')
-        lines.append(md_table(['Version', 'Build', 'Passed', 'Failed', 'Skipped', 'Total', 'Status'], rows,
-                              right=(2, 3, 4, 5)))
-        lines.append('')
+    rows = []
+    for v in ctx.versions:
+        rs = results.get(v, [])
+        b = builds[v]
+        status = run_status(rs, len(ctx.projects))
+        if status != 'OK':
+            all_ok = False
+        build = 'skipped' if b.ok is None else ('OK' if b.ok else 'FAILED')
+        p, f_, s = (sum(getattr(r, a) for r in rs) for a in ('passed', 'failed', 'skipped'))
+        rows.append([v, build, p, f_, s, p + f_ + s, status])
+    lines.append('## Per version')
+    lines.append('')
+    lines.append(md_table(['Version', 'Build', 'Passed', 'Failed', 'Skipped', 'Total', 'Status'], rows,
+                          right=(2, 3, 4, 5)))
+    lines.append('')
 
     lines.append('## Per project')
     lines.append('')
     rows = []
     for v in ctx.versions:
-        for mode in ctx.modes:
-            for r in results.get((v, mode), []):
-                rows.append([v, MODE_LABEL[mode], r.project, r.passed, r.failed, r.skipped, r.total,
-                             fmt_secs(r.seconds), r.status])
-    lines.append(md_table(['Version', 'Mode', 'Project', 'Passed', 'Failed', 'Skipped', 'Total', 'Time', 'Status'], rows,
-                          right=(3, 4, 5, 6, 7)))
+        for r in results.get(v, []):
+            rows.append([v, r.project, r.passed, r.failed, r.skipped, r.total,
+                         fmt_secs(r.seconds), r.status])
+    lines.append(md_table(['Version', 'Project', 'Passed', 'Failed', 'Skipped', 'Total', 'Time', 'Status'], rows,
+                          right=(2, 3, 4, 5, 6)))
     lines.append('')
 
     problems: List[str] = []
@@ -659,18 +649,17 @@ def build_report(ctx: Context, builds: Dict[str, BuildResult], results: Dict[Tup
             problems.append(f'### {v}: build FAILED ({b.log})')
             problems += [f'    {e}' for e in b.errors]
     for v in ctx.versions:
-        for mode in ctx.modes:
-            rs = results.get((v, mode), [])
-            bad = [r for r in rs if not r.good and r.status != 'BUILD FAILED']
-            if not bad:
-                continue
-            problems.append(f'### {v} {MODE_LABEL[mode]}  (re-run alone: {rerun_hint(v, mode, bad)})')
-            for r in bad:
-                problems.append(f'- {r.project}: {r.status}' + (f' - {r.note}' if r.note else '') + f'  [{r.log}]')
-                shown = r.failed_tests[:25]
-                problems += [f'    - {n}' for n in shown]
-                if len(r.failed_tests) > len(shown):
-                    problems.append(f'    - ... and {len(r.failed_tests) - len(shown)} more (all in summary.json)')
+        rs = results.get(v, [])
+        bad = [r for r in rs if not r.good and r.status != 'BUILD FAILED']
+        if not bad:
+            continue
+        problems.append(f'### {v}  (re-run alone: {rerun_hint(v, bad)})')
+        for r in bad:
+            problems.append(f'- {r.project}: {r.status}' + (f' - {r.note}' if r.note else '') + f'  [{r.log}]')
+            shown = r.failed_tests[:25]
+            problems += [f'    - {n}' for n in shown]
+            if len(r.failed_tests) > len(shown):
+                problems.append(f'    - ... and {len(r.failed_tests) - len(shown)} more (all in summary.json)')
     if problems:
         lines.append('## Problems')
         lines.append('')
@@ -682,10 +671,9 @@ def build_report(ctx: Context, builds: Dict[str, BuildResult], results: Dict[Tup
 
     skipped_warning = []
     for v in ctx.versions:
-        for mode in ctx.modes:
-            log = ctx.out / f'{v}-{mode}-functional.log'
-            if log.exists() and ENCRYPTION_SKIP_TEXT in log.read_text(encoding='utf-8', errors='replace'):
-                skipped_warning.append(f'{v}/{MODE_LABEL[mode]}')
+        log = ctx.out / f'{v}-functional.log'
+        if log.exists() and ENCRYPTION_SKIP_TEXT in log.read_text(encoding='utf-8', errors='replace'):
+            skipped_warning.append(v)
     if skipped_warning and enc_status.startswith('ran'):
         enc_status = 'SKIPPED - ' + ', '.join(skipped_warning) + ' logged the CRYPT_SHARED_LIB_PATH warning'
     lines.append(f'Encryption: {enc_status}')
@@ -721,17 +709,15 @@ def main() -> int:
 
     ap = argparse.ArgumentParser(
         prog='test-all', formatter_class=argparse.RawDescriptionHelpFormatter,
-        description='Build and test EF10 and EF11 under the NativeOnly query provider, as many runs in parallel as the machine can take, each test '
+        description='Build and test EF10 and EF11, as many runs in parallel as the machine can take, each test '
                     'process with its own Docker container.',
         epilog='Examples:\n'
-               '  test-all                                  both runs (EF10 and EF11, NativeOnly)\n'
-               '  test-all --mode native --versions 10,11   NativeOnly on EF10 and EF11\n'
+               '  test-all                                  both runs (EF10 and EF11)\n'
+               '  test-all --versions 10                    EF10 only\n'
                '  test-all --projects unit,functional       skip the (long) SpecificationTests\n'
                '  test-all --filter ConferencePlanner       tests whose fully qualified name contains the text\n'
                '  test-all --filter "FullyQualifiedName~A|FullyQualifiedName~B"   any VSTest filter expression')
     ap.add_argument('--versions', default='10,11', help='EF versions to run (default: 10,11)')
-    ap.add_argument('--mode', choices=['native'], default='native',
-                    help='query provider: native (MONGODB_EF_QUERY_PROVIDER=NativeOnly), the only one the suites are tested with')
     ap.add_argument('--projects', default='unit,functional,spec', help='unit, functional, spec (default: all three)')
     ap.add_argument('--filter', help='bare text = fully qualified name contains it; or a VSTest filter expression')
     ap.add_argument('--parallel', type=int, default=0, metavar='N',
@@ -754,7 +740,6 @@ def main() -> int:
 
     versions = parse_list(args.versions, VERSIONS, 'version', lambda s: 'EF' + re.sub(r'^(?i:ef)', '', s))
     projects = [p for p in PROJECT_ORDER if p in parse_list(args.projects, PROJECT_ORDER, 'project', str.lower)]
-    modes = [args.mode]
     dotnet = shutil.which('dotnet')
     if not dotnet:
         fail('`dotnet` was not found on PATH.')
@@ -762,7 +747,7 @@ def main() -> int:
         fail('--parallel and --timeout-minutes must be positive.')
 
     out = Path(args.out).resolve() if args.out else REPO / 'bin' / 'test-all' / dt.datetime.now().strftime('%Y%m%d-%H%M%S')
-    n_runs = len(versions) * len(modes)
+    n_runs = len(versions)
     parallel, parallel_basis = (1, '--shared-db') if args.dry_run else \
         choose_parallelism(args, n_runs, containers_per_run(projects))
 
@@ -780,7 +765,7 @@ def main() -> int:
         enc_env, enc_status, image_info = {}, 'not resolved (dry run)', 'not pulled (dry run)'
     if not args.dry_run:
         out.mkdir(parents=True, exist_ok=True)
-    ctx = Context(args, versions, modes, projects, out, dotnet, enc_env)
+    ctx = Context(args, versions, projects, out, dotnet, enc_env)
     ctx.image_info = image_info
 
     if args.dry_run:
@@ -788,14 +773,12 @@ def main() -> int:
             for cmd in ctx.build_cmd(v):
                 print(subprocess.list2cmdline(cmd))
         for v in versions:
-            for m in modes:
-                for k in projects:
-                    cmd, _, _ = ctx.test_cmd(v, m, k)
-                    env = 'MONGODB_EF_QUERY_PROVIDER=NativeOnly ' if m == 'native' else ''
-                    print(env + subprocess.list2cmdline(cmd))
+            for k in projects:
+                cmd, _, _ = ctx.test_cmd(v, k)
+                print(subprocess.list2cmdline(cmd))
         return 0
 
-    say(f'{n_runs} run(s): {", ".join(versions)} x {", ".join(MODE_LABEL[m] for m in modes)}; projects: {", ".join(projects)}')
+    say(f'{n_runs} run(s): {", ".join(versions)}; projects: {", ".join(projects)}')
     if args.shared_db:
         say('--shared-db: using MONGODB_URI/ATLAS_URI from the environment; runs execute one at a time.')
     else:
@@ -816,10 +799,10 @@ def main() -> int:
     build_pool = cf.ThreadPoolExecutor(max_workers=len(versions))
     run_pool = cf.ThreadPoolExecutor(max_workers=parallel)
     builds: Dict[str, BuildResult] = {}
-    results: Dict[Tuple[str, str], List[ProjectResult]] = {}
+    results: Dict[str, List[ProjectResult]] = {}
     try:
         build_futures = {v: build_pool.submit(do_build, ctx, v) for v in versions}
-        run_futures = {(v, m): run_pool.submit(do_run, ctx, v, m, build_futures[v]) for v in versions for m in modes}
+        run_futures = {v: run_pool.submit(do_run, ctx, v, build_futures[v]) for v in versions}
         for v, fut in build_futures.items():
             builds[v] = fut.result()
         for key, fut in run_futures.items():

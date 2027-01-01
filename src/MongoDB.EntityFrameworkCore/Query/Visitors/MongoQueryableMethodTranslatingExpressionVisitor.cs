@@ -41,6 +41,12 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
     private readonly MongoProjectionBindingExpressionVisitor _projectionBindingExpressionVisitor = new();
     private Expression? _finalExpression;
 
+    // The selectors of each Select whose rows another operator reads, rather than returns as they are.
+    private readonly HashSet<LambdaExpression> _selectorsReadByAnOperator = [];
+
+    // The Skip that stands for the index of an ElementAtOrDefault (MongoQueryTranslationPreprocessor.RewriteElementAt).
+    private MethodCallExpression? _skipOfElementAtOrDefault;
+
     /// <summary>
     /// Create a <see cref="MongoQueryableMethodTranslatingExpressionVisitor"/>.
     /// </summary>
@@ -190,14 +196,33 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
     /// otherwise <see cref="QueryCompilationContext.NotTranslatedExpression"/>.</returns>
     protected override Expression VisitMethodCall(MethodCallExpression methodCallExpression)
     {
-        _finalExpression ??= ElideRedundantOrderings(methodCallExpression);
+        if (_finalExpression == null)
+        {
+            _finalExpression = ElideRedundantOrderings(methodCallExpression);
+            if (((MongoQueryCompilationContext)QueryCompilationContext).EndsWithElementAtOrDefault)
+                _skipOfElementAtOrDefault = FindLastSkip(methodCallExpression);
+        }
 
         var method = methodCallExpression.Method;
+        if (!IsProjectedValueFreeOperator(method.IsGenericMethod ? method.GetGenericMethodDefinition() : method))
+        {
+            foreach (var argument in methodCallExpression.Arguments)
+            {
+                if (argument is MethodCallExpression { Method.Name: nameof(Queryable.Select), Arguments: [_, var projection] } select
+                    && select.Method.DeclaringType == typeof(Queryable))
+                {
+                    _selectorsReadByAnOperator.Add(projection.UnwrapLambdaFromQuote());
+                }
+            }
+        }
         // ExecuteDelete/ExecuteUpdate markers live on EntityFrameworkQueryableExtensions; the base dispatches them.
         if (method.DeclaringType == typeof(EntityFrameworkQueryableExtensions))
             return base.VisitMethodCall(methodCallExpression);
         if (!AllowedQueryableExtensions.Contains(method.DeclaringType) && !IsEf8Ef9LeftJoinShim(method))
             return QueryCompilationContext.NotTranslatedExpression;
+
+        if (OwnedDistinctRewriter.IsDistinctBy(methodCallExpression))
+            return TranslateDistinctBy(methodCallExpression);
 
         var source = Visit(methodCallExpression.Arguments[0]);
         if (source is ShapedQueryExpression shapedQueryExpression)
@@ -213,8 +238,11 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
                 ((MongoQueryExpression)shapedQueryExpression.QueryExpression).Select.HasClientEvaluatedProjectionLeaf;
             var sourceHasClientConditionalLeaf =
                 ((MongoQueryExpression)shapedQueryExpression.QueryExpression).Select.HasClientConditionalProjectionLeaf;
+            var sourceIsEvaluatedOnClient =
+                ((MongoQueryExpression)shapedQueryExpression.QueryExpression).Select.EvaluatesProjectionOnClient;
             var sourceHasComplexValueLeaf =
                 ((MongoQueryExpression)shapedQueryExpression.QueryExpression).Select.HasComplexValueProjectionLeaf;
+            var sourceShaper = shapedQueryExpression.ShaperExpression;
             switch (method.Name)
             {
                 // Operations that need tweaks
@@ -276,10 +304,11 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             // A projected whole complex value is its STORED subdocument/array (element order, unmapped elements), not the
             // CLR value, so an operator that reads projected values (Distinct, a set op, a later Where/OrderBy/Select)
             // would compare or read the wrong thing (HasComplexValueProjectionLeaf).
-            if ((sourceHasCaseMappingLeaf && !finishedByClient || sourceHasComplexValueLeaf) && !IsProjectedValueFreeOperator(methodDefinition)
+            if ((sourceHasCaseMappingLeaf && !finishedByClient || sourceHasComplexValueLeaf || sourceIsEvaluatedOnClient) && !IsProjectedValueFreeOperator(methodDefinition)
                 || translatedSelect.ClientDistinct && !finishedByClient)
             {
-                translatedSelect.MarkNotNativelyRepresentable();
+                translatedSelect.MarkNotNativelyRepresentable(
+                    "An operator can't read values that the client computes, or that are read in their stored form, such as a projected whole complex value or ToUpper/ToLower.");
             }
 
             // A client-evaluated leaf is never projected, so value-reading operators would read a missing field. Distinct is
@@ -290,11 +319,14 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
                 && (methodDefinition != QueryableMethods.Distinct || sourceHasClientConditionalLeaf)
                 && !IsSetOperation(methodDefinition))
             {
-                ((MongoQueryExpression)shapedQueryExpression.QueryExpression).Select.MarkNotNativelyRepresentable();
+                ((MongoQueryExpression)shapedQueryExpression.QueryExpression).Select.MarkNotNativelyRepresentable(
+                    "An operator can't read values that the client computes.");
             }
 
             // Operates on the already-visited source; never re-traverse.
             NativeSlotPopulator.PopulateNativeSlots(shapedQueryExpression, methodDefinition, methodCallExpression);
+            if (methodCallExpression == _skipOfElementAtOrDefault)
+                ((MongoQueryExpression)shapedQueryExpression.QueryExpression).Select.MarkLastSkipNegativeIsEmpty();
 
             if (sourceHasCaseMappingLeaf && methodDefinition == QueryableMethods.Distinct
                 && ((MongoQueryExpression)shapedQueryExpression.QueryExpression).Select is { Route: not NativeRoute.Fallback } distinctSelect)
@@ -316,6 +348,20 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         }
 
         return QueryCompilationContext.NotTranslatedExpression;
+    }
+
+    // Navigation expansion may have put a Select between the Skip and the FirstOrDefault.
+    private static MethodCallExpression? FindLastSkip(Expression query)
+    {
+        while (query is MethodCallExpression { Arguments.Count: > 0 } call)
+        {
+            if (call.Method.IsGenericMethod && call.Method.GetGenericMethodDefinition() == QueryableMethods.Skip)
+                return call;
+
+            query = call.Arguments[0];
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -455,20 +501,19 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
     /// (<c>GroupBy(key, resultSelector)</c> fails in EF before reaching the provider); that branch is defence in depth.
     /// </remarks>
     private static void ThrowIfGroupByOverComplexValue(
-        ShapedQueryExpression source, LambdaExpression keySelector, LambdaExpression? elementSelector, LambdaExpression? resultSelector)
+        ShapedQueryExpression source, LambdaExpression? elementSelector, LambdaExpression? resultSelector)
     {
         if (((MongoQueryExpression)source.QueryExpression).Select.HasComplexValueShaperLeaf
-            || ReadsWholeComplexValue(source, keySelector)
             || elementSelector != null && ReadsWholeComplexValue(source, elementSelector)
             || resultSelector != null && WholeComplexValueReadFinder.Finds(resultSelector.Body))
         {
             throw ComplexValueOperandRefusal(nameof(Queryable.GroupBy));
         }
-
-        static bool ReadsWholeComplexValue(ShapedQueryExpression source, LambdaExpression selector)
-            => WholeComplexValueReadFinder.Finds(
-                ReplacingExpressionVisitor.Replace(selector.Parameters[0], source.ShaperExpression, selector.Body));
     }
+
+    private static bool ReadsWholeComplexValue(ShapedQueryExpression source, LambdaExpression selector)
+        => WholeComplexValueReadFinder.Finds(
+            ReplacingExpressionVisitor.Replace(selector.Parameters[0], source.ShaperExpression, selector.Body));
 
     // The post-group Select variant: the selector's parameter is the grouping; a whole complex value of an element is read
     // inside a nested element lambda (`g.Select(x => x.Address)`) or off an element (`g.First().Address`), so look for a
@@ -529,7 +574,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         // group's elements), or a complex hop of one.
         private ITypeBase? ResolveType(Expression receiver)
         {
-            receiver = receiver.RemoveConvert();
+            receiver = receiver.RemoveConvert().RemoveNullableValue();
             if (receiver.TryGetMemberOrEFProperty(out var inner, out var name))
             {
                 return ResolveType(inner) is { } owner && owner.FindComplexProperty(name) is { IsCollection: false } hop
@@ -618,9 +663,150 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
 
         ThrowIfConditionalBetweenWholeComplexValues(source, selector);
 
+        (source, selector) = OverRowOfJoinedEntityDistinct(source, selector);
+        (source, selector) = OverRowOfAllJoins(source, selector);
+        selector = RewriteMissingBoolNegations(source, selector);
+
         var translated = TranslateSelectCore(source, selector);
         RecordComplexValueShaperLeaf(translated);
         return translated;
+    }
+
+    private LambdaExpression RewriteMissingBoolNegations(ShapedQueryExpression source, LambdaExpression selector)
+    {
+        var row = selector.Parameters[0];
+        var body = MissingBoolNegation.RewriteValue((MongoQueryExpression)source.QueryExpression, row, selector.Body);
+        if (body == selector.Body)
+        {
+            return selector;
+        }
+
+        var rewritten = Expression.Lambda(body, row);
+        if (_selectorsReadByAnOperator.Contains(selector))
+        {
+            _selectorsReadByAnOperator.Add(rewritten);
+        }
+
+        return rewritten;
+    }
+
+    /// <summary>
+    /// The rows of a <c>Distinct</c> over the inner entity of a join (<c>Join(..).Select(x =&gt; x.Inner).Distinct()</c>) are still those of the join,
+    /// with that entity under the join's field and nothing of the root. So the selector becomes one over the join, <c>r =&gt; r.Name</c> being
+    /// <c>ti =&gt; ti.Inner.Name</c>: its own parameter would be taken for the root. Any other source and selector come back as they are.
+    /// </summary>
+    private (ShapedQueryExpression Source, LambdaExpression Selector) OverRowOfJoinedEntityDistinct(
+        ShapedQueryExpression source, LambdaExpression selector)
+    {
+        var select = ((MongoQueryExpression)source.QueryExpression).Select;
+        if (!NativeJoinScopeGate.IsDistinctOverInnerEntity((MongoQueryExpression)source.QueryExpression)
+            || select.HasTerminalOperatorOverEntities
+            || selector.Body.UnwrapIncludes().RemoveConvert() == selector.Parameters[0])
+        {
+            return (source, selector);
+        }
+
+        if (select.JoinScope is not { Levels: [var level] } scope
+            || level.InnerEntityType.ClrType != selector.Parameters[0].Type)
+        {
+            select.MarkNotNativelyRepresentable(QueryRefusal.Selector("Select", selector));
+            return (source, selector);
+        }
+
+        var inner = NativeJoinScopeTranslator.CreateInnerAccess(scope);
+        var row = (ParameterExpression)inner.Expression!;
+        var overRow = Expression.Lambda(ReplacingExpressionVisitor.Replace(selector.Parameters[0], inner, selector.Body), row);
+        if (_selectorsReadByAnOperator.Contains(selector))
+        {
+            _selectorsReadByAnOperator.Add(overRow);
+        }
+
+        // Nothing reads the root.
+        var rowShaper = Expression.New(
+            row.Type.GetConstructors().Single(),
+            [Expression.Default(scope.OuterEntityType.ClrType), source.ShaperExpression],
+            row.Type.GetField("Outer")!, inner.Member);
+        return (source.UpdateShaperExpression(rowShaper), overRow);
+    }
+
+    /// <summary>
+    /// After <c>Join(..).Select(ti =&gt; ti.Outer).OfType&lt;Dog&gt;()</c>, a reference of the dog is a join whose row shows the dog and the kennel, while
+    /// the documents hold the earlier joins too and the join scope has a level for each. So the selector becomes one over a row with all of them,
+    /// <c>ti =&gt; ti.Outer.Name</c> being <c>ti =&gt; ti.Outer.Outer.Name</c>. Any other source and selector come back as they are.
+    /// </summary>
+    private (ShapedQueryExpression Source, LambdaExpression Selector) OverRowOfAllJoins(
+        ShapedQueryExpression source, LambdaExpression selector)
+    {
+        var select = ((MongoQueryExpression)source.QueryExpression).Select;
+        var row = selector.Parameters[0];
+        if (!select.HasJoinAfterSelectedEntity
+            || select.HasBareJoinInnerEntityLeaf
+            || select.JoinScope is not { } scope
+            || !row.Type.IsTransparentIdentifierType())
+        {
+            return (source, selector);
+        }
+
+        // The entities that the row shows, the one that the joins start from first.
+        var shapers = new List<Expression>();
+        var shaper = source.ShaperExpression;
+        while (shaper is NewExpression { Arguments: [var outer, var inner] } && shaper.Type.IsTransparentIdentifierType())
+        {
+            shapers.Insert(0, inner);
+            shaper = outer;
+        }
+
+        var shown = shapers.Count;
+        var hidden = scope.Levels.Count - shown;
+        if (shown == 0 || hidden <= 0)
+        {
+            return (source, selector);
+        }
+
+        // Nothing reads the hidden entities.
+        for (var i = 0; i < scope.Levels.Count; i++)
+        {
+            var inner = i < hidden ? Expression.Default(scope.Levels[i].InnerEntityType.ClrType) : shapers[i - hidden];
+            var rowType = TransparentIdentifierFactory.Create(shaper.Type, inner.Type);
+            shaper = Expression.New(
+                rowType.GetConstructors().Single(), [shaper, inner], rowType.GetField("Outer")!, rowType.GetField("Inner")!);
+        }
+
+        var fullRow = Expression.Parameter(shaper.Type, row.Name);
+        var body = new RowOfAllJoinsVisitor(row, fullRow, shown, scope.Levels.Count).Visit(selector.Body);
+        if (body.ReferencesParameter(row))
+        {
+            return (source, selector);
+        }
+
+        var overFullRow = Expression.Lambda(body, fullRow);
+        if (_selectorsReadByAnOperator.Contains(selector))
+        {
+            _selectorsReadByAnOperator.Add(overFullRow);
+        }
+
+        return (source.UpdateShaperExpression(shaper), overFullRow);
+    }
+
+    private sealed class RowOfAllJoinsVisitor(ParameterExpression row, ParameterExpression fullRow, int shown, int all) : ExpressionVisitor
+    {
+        protected override Expression VisitMember(MemberExpression node)
+        {
+            if (!MongoTransparentScopeResolver.TryResolveScopeDepth(
+                    node, row, MongoTransparentScopeResolver.TransparentIdentifierHops, shown, out var scope))
+            {
+                return base.VisitMember(node);
+            }
+
+            // The scopes that the row shows are the last ones, and the one that they start from.
+            Expression access = fullRow;
+            for (var hops = scope == 0 ? all : shown - scope; hops > 0; hops--)
+            {
+                access = Expression.Field(access, "Outer");
+            }
+
+            return scope == 0 ? access : Expression.Field(access, "Inner");
+        }
     }
 
     /// <summary>
@@ -650,6 +836,18 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             return source;
         }
 
+        // A whole entity cast to another reference type (`x => (object)x`, which EF adds for `FindAsync(Type, ...)`): the query reads the entity,
+        // and the cast is applied to each row. Not when an operator reads the cast entities (Distinct, a set operation): EF adds no Include for owned
+        // types and auto-included navigations there, so the entities would come back without them, and saving one would overwrite the stored data.
+        if (!_selectorsReadByAnOperator.Contains(selector)
+            && selector.Body is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.TypeAs, Method: null } cast
+            && !cast.Type.IsValueType
+            && IsWholeEntityLeaf(cast.Operand, selector.Parameters[0]))
+        {
+            var entity = TranslateSelectCore(source, Expression.Lambda(cast.Operand, selector.Parameters));
+            return entity.UpdateShaperExpression(Expression.MakeUnary(cast.NodeType, entity.ShaperExpression, cast.Type));
+        }
+
         // An identity re-projection over an already-bound construction shaper, appended by nav-expansion after
         // Distinct/Union/Concat/Intersect/Except when the projection holds an entity reference. Substituting the shaper folds
         // member accesses back to the bound nodes; re-running projection binding over them would throw in every mode.
@@ -666,19 +864,28 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         // Join/LeftJoin/GroupJoin TransparentIdentifier selectors pass through; any other projecting Select
         // this method can't lower natively marks the query non-representable.
         var mongoQueryExpression = (MongoQueryExpression)source.QueryExpression;
+        mongoQueryExpression.AllowsComputedLeafBesideDocument
+            = !mongoQueryExpression.Select.HasUnsupportedOperator
+              && !_selectorsReadByAnOperator.Contains(selector);
 
         // The join-scope bare-leaf arms below each stage one leaf under the synthetic "_v" alias and read it back whole.
         ShapedQueryExpression BindBareJoinScopeLeaf()
             => source.UpdateShaperExpression(
-                BindProjectionByAlias(mongoQueryExpression, NativeProjectionBinder.SyntheticBareProjectionAlias, selector.Body));
+                TryBindJoinedClientMember(
+                    mongoQueryExpression, NativeProjectionBinder.SyntheticBareProjectionAlias, selector.Body, out var clientMember)
+                    ? clientMember
+                    : BindProjectionByAlias(
+                        mongoQueryExpression, NativeProjectionBinder.SyntheticBareProjectionAlias, selector.Body));
 
-        if (source.ShaperExpression is GroupByShaperExpression)
+        if (source.ShaperExpression is GroupByShaperExpression grouped)
         {
             // Bind the accumulators and finalize Grouping for a supported shape, else mark non-native. Either way the
             // rewritten shaper reads top-level aliases with no entity reference, so driver-LINQ can still push GroupBy down.
-            if (!NativeGroupByBinder.TryBindGroupProjection(mongoQueryExpression, selector, out var bareGroupLeafAlias))
+            if (!NativeGroupByBinder.TryBindGroupProjection(mongoQueryExpression, selector, out var bareGroupLeafAlias)
+                || ReadsWholeKeyWithLocalTime(selector, grouped.KeySelector))
             {
-                mongoQueryExpression.Select.MarkNotNativelyRepresentable();
+                mongoQueryExpression.Select.MarkNotNativelyRepresentable(
+                    "The projection over the groups can't be translated: " + QueryRefusal.Selector("Select", selector));
             }
 
             // Keyed on the binder's answer so the shaper can't disagree with what was bound: a bare result selector is
@@ -687,11 +894,10 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             var groupShaper = mongoQueryExpression.Select.GroupsToWholeDocument
                 ? ((GroupByShaperExpression)source.ShaperExpression).GroupingEnumerable.ShaperExpression
                 : bareGroupLeafAlias != null
-                ? BindGroupMember(mongoQueryExpression, bareGroupLeafAlias, selector.Body)
-                : TryBuildGroupResultShaper(mongoQueryExpression, selector);
+                ? BindGroupMember(mongoQueryExpression, bareGroupLeafAlias, selector.Body, selector.Parameters[0], grouped.KeySelector)
+                : TryBuildGroupResultShaper(mongoQueryExpression, selector, grouped.KeySelector);
 
-            // A shape we cannot rewrite keeps the placeholder GroupByShaperExpression; the gate rejects it under
-            // NativeOnly and the driver reports it under Native.
+            // A shape we cannot rewrite keeps the placeholder GroupByShaperExpression, and the gate refuses the query.
             return groupShaper == null ? source : source.UpdateShaperExpression(groupShaper);
         }
 
@@ -703,63 +909,36 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
                 mongoQueryExpression, selector, out var bareSelectManyLeafAlias))
         {
             // Bare body: bound under the alias the binder returned. Wrapped: walk member by member.
-            var selectManyShaper = bareSelectManyLeafAlias != null
-                ? BindProjectionByAlias(mongoQueryExpression, bareSelectManyLeafAlias, selector.Body)
-                : BuildSelectManyResultShaper(mongoQueryExpression, selector.Body, _projectionBindingExpressionVisitor);
-            return source.UpdateShaperExpression(selectManyShaper);
+            return bareSelectManyLeafAlias != null
+                ? BindBareJoinScopeLeaf()
+                : source.UpdateShaperExpression(
+                    BuildSelectManyResultShaper(mongoQueryExpression, selector.Body, _projectionBindingExpressionVisitor));
         }
 
-        if (TryGetReferenceIncludeChain(selector, out var transitiveLevels) is { } referenceIncludeChain)
+        if (TryGetJoinedIncludes(selector, mongoQueryExpression.Joins.Count) is { } joinedIncludes)
         {
-            if (!TryConfirmReferenceIncludeChain(mongoQueryExpression, referenceIncludeChain, transitiveLevels))
+            // Declined joins stay unconfirmed, so Route is Fallback in any case (HasUnconfirmedCandidateJoin). The $lookup of an included
+            // collection is registered later, when the projection is bound (MongoProjectionBindingExpressionVisitor's IncludeExpression case).
+            if (!TryConfirmJoinedIncludes(mongoQueryExpression, joinedIncludes))
             {
-                // Recognized the shape but declined; the candidate join(s) stay unconfirmed, so Route computes
-                // Fallback (HasUnconfirmedCandidateJoin).
-                mongoQueryExpression.Select.MarkNotNativelyRepresentable();
+                mongoQueryExpression.Select.MarkNotNativelyRepresentable(
+                    "An Include of a joined entity can't be translated.");
             }
-        }
-        else if (TryGetMixedReferenceAndCollectionIncludeChain(
-                     selector, out var mixedReferenceLevels, out var mixedTransitiveLevels, out _))
-        {
-            if (!TryConfirmReferenceIncludeChain(mongoQueryExpression, mixedReferenceLevels, mixedTransitiveLevels))
-            {
-                mongoQueryExpression.Select.MarkNotNativelyRepresentable();
-            }
-
-            // On success don't mark non-representable: the collection level's $lookup registers later, during
-            // shaper compilation (MongoProjectionBindingExpressionVisitor's IncludeExpression case).
         }
         else if (IsSingleLevelCollectionIncludeSelector(selector) && mongoQueryExpression.Select.HasTerminalOperator
                  && !mongoQueryExpression.Select.IsSetOpTerminalOnly)
         {
         // Collection Include after a terminal operator: EF hoists a matching Include on both set-op operands to after the
-        // combinator (Union(A, B).Select(x => Include(x))). A set-op-only terminal is exempt because MongoSelectLowerer defers
-        // the lookup block until after the set-op stage and TrailingOps; this gate and that emission must move together.
-        // Reference Includes are handled by TryConfirmReferenceIncludeChain above.
-            mongoQueryExpression.Select.MarkNotNativelyRepresentable();
-        }
-        // A collection Include directly over a join scope (Customers.Include(c => c.Orders).Join(Orders, ...)). Confirms and
-        // registers the join's $lookup(s); the Include's own $lookup registers later during shaper compilation.
-        // Root-rooted only: an Inner-rooted Include is declined because RebindInnerShaperToOuterQuery already baked the
-        // original alias into Inner's shaper.
-        //
-        // Alias collision: a join resolving to the Include's navigation claims its `_lookup_<Nav>` alias, and AddLookup would
-        // collapse them although the join needs $unwind and the Include the bare array.
-        // - Single level: the join is renamed `<alias>_join`, safe only while nothing reads its Inner side, so an Inner
-        //   Where/OrderBy (JoinInnerAccessConfirmed: its field refs carry the original alias) declines.
-        // - Chain: no join is renamed; the Include binding sees the colliding lookup and renames the Include instead
-        //   (MongoProjectionBindingExpressionVisitor's existingIncompatibleLookup), keeping later joins' localFields valid.
-        //   Paging recorded between joins would be deferred past every $lookup, so it declines.
-        else if (TryGetCollectionIncludeOverJoinScope(selector) is { } collectionInclude
-                 && (collectionInclude.EntityExpression.UnwrapIncludes() is MemberExpression { Member.Name: "Outer", Expression: ParameterExpression }
-                     || mongoQueryExpression.Select.JoinScope is { Levels.Count: > 1 }))
-        {
-            BindCollectionIncludeOverJoinScope(mongoQueryExpression, selector, collectionInclude);
+        // combinator (Union(A, B).Select(x => Include(x))). A set-op-only terminal is exempt because MongoSelectLowerer emits the lookups
+        // of the query after the set-op stage and TrailingOps; this gate and that emission must move together.
+        // Includes over a join are handled above.
+            mongoQueryExpression.Select.MarkNotNativelyRepresentable(
+                    "A collection Include can't follow a GroupBy, Distinct or aggregate.");
         }
         // A bare `x.Outer`/`x.Inner` selector over an eligible single-level join, recorded as an unconfirmed candidate.
         // Confirming here rather than in TranslateJoinCore defers AddLookup until the consuming Select is known; registering
-        // eagerly would flip UsesDriverJoinFields and change the driver-LINQ fallback's document shape (see
-        // Recording_join_scope_does_not_change_driver_LINQ_fallback_MQL). Depth-1 only; a root leaf over a chain is the next arm.
+        // eagerly would flip UsesDriverJoinFields and change the driver-LINQ fallback's document shape.
+        // Depth-1 only; a root leaf over a chain is the next arm.
         else if (IsTransparentIdentifierMemberAccessSelector(selector)
                  && mongoQueryExpression.Select.JoinScope is { Levels.Count: 1 } bareLeafScope
                  && NativeJoinScopeGate.TryAdmitSingleEligibleNativeJoinScope(mongoQueryExpression, out var bareLeafJoin))
@@ -769,7 +948,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             NativeJoinScopeProjectionBinder.ConfirmEntireChain(mongoQueryExpression, bareLeafScope);
             // The Inner spelling is read off the join's _lookup_<Nav> field of a whole document, which the driver-LINQ
             // fallback's pushed-down `_v` projection doesn't provide — see HasBareJoinInnerEntityLeaf.
-            var isInnerLeaf = selector.Body is MemberExpression { Member.Name: "Inner" };
+            var isInnerLeaf = IsInnerLeaf(selector);
             if (isInnerLeaf)
             {
                 mongoQueryExpression.Select.MarkBareJoinInnerEntityLeaf();
@@ -778,7 +957,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             mongoQueryExpression.Select.MarkBareJoinEntityLeaf(bareLeafJoin.Lookup!, isInnerLeaf);
         }
         // A bare ROOT-entity leaf over a chained join scope (`ti => ti.Outer.Outer`), what nav-expansion leaves after a
-        // multi-hop reference-navigation filter. Root only: a non-root whole-entity leaf needs HasBareJoinInnerEntityLeaf's
+        // multi-hop reference-navigation filter, or that entity cast to a derived type, which the shaper does. Root only: a non-root whole-entity leaf needs HasBareJoinInnerEntityLeaf's
         // read-side handling, which exists only at depth 1.
         //
         // Paging in PipelineOps recorded after a join may sit BETWEEN two joins, and confirming would defer it past both
@@ -787,17 +966,45 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         // declines when one does (HasNonCommutingPostJoinOp).
         else if (mongoQueryExpression.Select.JoinScope is { Levels.Count: > 1 } chainedLeafScope
                  && NativeJoinScopeTranslator.TryResolveBareScopeLeaf(
-                     chainedLeafScope, selector.Parameters[0], selector.Body, out var chainedLeafScopeIndex)
+                     chainedLeafScope, selector.Parameters[0], NativeJoinScopeProjectionBinder.RemoveEmbeddedIncludes(selector.Body.RemoveConvert()),
+                     out var chainedLeafScopeIndex)
                  && chainedLeafScopeIndex == 0
                  && !mongoQueryExpression.Select.HasPagingDeferredPastAChainJoin
                  && NativeJoinScopeGate.TryAdmitSingleEligibleNativeJoinScope(mongoQueryExpression, out _))
         {
             NativeJoinScopeProjectionBinder.ConfirmEntireChain(mongoQueryExpression, chainedLeafScope);
+            mongoQueryExpression.Select.MarkBareJoinEntityLeaf(mongoQueryExpression.Joins[^1].Lookup!, isInner: false);
+        }
+        // A bare entity of a chain that is not the root (`Select(o => o.Customer.Region)`): projected and read like one that is a member of a
+        // construction. At depth 1 the bare-leaf arm above reads it from the whole row.
+        else if (mongoQueryExpression.Select.JoinScope is { Levels.Count: > 1 }
+                 && (!mongoQueryExpression.Select.HasPagingDeferredPastAChainJoin || mongoQueryExpression.AreAllJoinsRowCountPreserving())
+                 && NativeJoinScopeGate.TryAdmitSingleEligibleNativeJoinScope(mongoQueryExpression, out var joinedEntityJoin)
+                 && NativeJoinScopeProjectionBinder.TryBindJoinedEntityProjection(
+                     mongoQueryExpression, selector, joinedEntityJoin, out var joinedEntityLevel))
+        {
+            mongoQueryExpression.Select.MarkJoinLookupConfirmed();
+            // Also when it has the root's type, the entity is not the row's own document: see HasBareJoinInnerEntityLeaf.
+            mongoQueryExpression.Select.MarkBareJoinInnerEntityLeaf();
+            mongoQueryExpression.Select.MarkBareJoinEntityLeaf(
+                mongoQueryExpression.Joins.Single(j => j.Lookup!.As == joinedEntityLevel.InnerPrefix).Lookup!, isInner: true);
+            return source.UpdateShaperExpression(
+                BindResultMember(
+                    mongoQueryExpression, joinedEntityLevel.InnerPrefix, selector.Body, _projectionBindingExpressionVisitor,
+                    ReplacingExpressionVisitor.Replace(selector.Parameters.Single(), source.ShaperExpression, selector.Body)));
+        }
+        // One of the joined entities, chosen by whether another is there (`Select(ti => ti.Inner ?? ti.Outer)`).
+        else if (TryTranslateJoinedEntityChoice(source, mongoQueryExpression, selector) is { } joinedEntityChoice)
+        {
+            return joinedEntityChoice;
         }
         // A wrapped `new {...}`/MemberInit projection over the same eligible single-level join. TryBindProjection is the
         // whole gate and mutates nothing on decline, so false falls through to the projected-Select branch.
         else if (NativeJoinScopeGate.TryAdmitSingleEligibleNativeJoinScope(mongoQueryExpression, out var wrappedLeafJoin)
-                 && NativeJoinScopeProjectionBinder.TryBindProjection(mongoQueryExpression, selector, wrappedLeafJoin))
+                 && NativeJoinScopeProjectionBinder.TryBindProjection(
+                     mongoQueryExpression, selector, wrappedLeafJoin,
+                     // A final Select calls the constructor in the shaper. An operator that reads the rows needs the arguments on the server.
+                     allowConstructorArguments: _selectorsReadByAnOperator.Contains(selector)))
         {
             // Build the shaper by index, not via the generic fold: ApplyProjection early-returns because a join query's
             // Projection is already non-empty, so members would never resolve and GetProjectionIndex would throw. Same
@@ -828,14 +1035,24 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         {
             return BindBareJoinScopeLeaf();
         }
+        // A whole complex value of a document of the row, or an owned object of a joined entity (`Select(o => o.Customer.Address)`).
+        else if (NativeJoinScopeGate.TryAdmitSingleEligibleNativeJoinScope(mongoQueryExpression, out var structuralValueJoin)
+                 && NativeJoinScopeProjectionBinder.TryBindStructuralValueProjection(mongoQueryExpression, selector, structuralValueJoin))
+        {
+            return source.UpdateShaperExpression(
+                BindResultMember(
+                    mongoQueryExpression, NativeProjectionBinder.SyntheticBareProjectionAlias, selector.Body, _projectionBindingExpressionVisitor,
+                    ReplacingExpressionVisitor.Replace(selector.Parameters.Single(), source.ShaperExpression, selector.Body)));
+        }
         // A bare scalar/computed body over a join scope (`ti => ti.Inner.City`, what EF's null-check removal leaves of
         // `nav != null ? nav.Member : null`). A chain re-roots the leaf onto the one scope it resolves to, by hop chain and
         // never by CLR type; a leaf spanning scopes declines.
         else if (TryStageBareJoinScopeValue(mongoQueryExpression, selector, out var bareValueLeaf, out var bareValueRead))
         {
             mongoQueryExpression.Select.AddProjection(
-                new MongoProjection(NativeProjectionBinder.SyntheticBareProjectionAlias, bareValueLeaf!,
-                    ThrowsOnNull: bareValueRead == NonNullableValueRead.ThrowOnNull));
+                NativeJoinScopeProjectionBinder.CreateValueProjection(
+                    mongoQueryExpression.Select.JoinScope!, NativeProjectionBinder.SyntheticBareProjectionAlias, selector.Body,
+                    bareValueLeaf, bareValueRead == NonNullableValueRead.ThrowOnNull) with { IsRow = true });
             NativeJoinScopeProjectionBinder.ConfirmEntireChain(mongoQueryExpression, mongoQueryExpression.Select.JoinScope!);
 
             return BindBareJoinScopeLeaf();
@@ -850,13 +1067,23 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
                  && NativeJoinScopeGate.TryAdmitSingleEligibleNativeJoinScope(mongoQueryExpression, out _))
         {
             mongoQueryExpression.Select.AddProjection(
-                new MongoProjection(NativeProjectionBinder.SyntheticBareProjectionAlias, parameterFreeLeaf));
+                new MongoProjection(NativeProjectionBinder.SyntheticBareProjectionAlias, parameterFreeLeaf, IsRow: true));
             NativeJoinScopeProjectionBinder.ConfirmEntireChain(mongoQueryExpression, parameterFreeScope);
 
             return BindBareJoinScopeLeaf();
         }
+        // `Join(..).Join(.., (a, m) => m).Take(3)`: the joined entity, which no arm above could bind.
+        else if (mongoQueryExpression.Joins.Count > 0
+                 && mongoQueryExpression.Select.UnwindSources.Count == 0
+                 && IsTransparentIdentifierMemberAccessSelector(selector)
+                 && IsInnerLeaf(selector))
+        {
+            mongoQueryExpression.Select.HasUnboundJoinInnerEntityLeaf = true;
+            mongoQueryExpression.Select.MarkNotNativelyRepresentable(QueryRefusal.Selector("Select", selector));
+        }
         else if (!IsTransparentIdentifierSelector(selector) && !IsSingleLevelCollectionIncludeSelector(selector)
                  && !IsTransparentIdentifierMemberAccessSelector(selector)
+                 && !IsUnwoundDocumentSelector(mongoQueryExpression.Select, selector)
                  && !IsOwnedEmbeddedIncludeSelector(selector))
         {
             // Post-terminal guard: a projected Select after a native GroupBy/Distinct/finalized Grouping reaches this branch
@@ -868,14 +1095,40 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             if (mongoQueryExpression.Select.HasTerminalOperator && !mongoQueryExpression.Select.IsSetOpTerminalOnly
                 && !mongoQueryExpression.Select.GroupsToWholeDocument)
             {
-                mongoQueryExpression.Select.MarkNotNativelyRepresentable();
+                if (TryEvaluateSelectOverProjectedRows(mongoQueryExpression, source, selector, out var overProjectedRows))
+                {
+                    return overProjectedRows;
+                }
+
+                mongoQueryExpression.Select.MarkNotNativelyRepresentable(
+                    "A 'Select' can't follow a GroupBy or Distinct projection here.");
+            }
+            // A constructor argument with a change of case: the shaper has to apply that, and can read each argument from the whole document.
+            else if (CanEvaluateProjectionOnClient(mongoQueryExpression, selector)
+                     && HasBindableCaseMappingArgument(NativeProjectionBinder.NormalizeTupleFactory(selector), source.ShaperExpression))
+            {
+                mongoQueryExpression.Select.EvaluatesProjectionOnClient = true;
             }
             // Native $project pushdown. Tuple.Create(a, b, ..) is a static call, not a construction: normalize it to
             // `new Tuple<..>(a, b, ..)` for the positional-ctor arm; the original selector is kept for the fallback.
             else if (!NativeProjectionBinder.TryPopulateNativeProjection(
                          mongoQueryExpression, nativeSelector = NativeProjectionBinder.NormalizeTupleFactory(selector)))
             {
-                mongoQueryExpression.Select.MarkNotNativelyRepresentable();
+                if (CanEvaluateProjectionOnClient(mongoQueryExpression, selector))
+                {
+                    mongoQueryExpression.Select.EvaluatesProjectionOnClient = true;
+                }
+                else if (CanEvaluateJoinedProjectionOnClient(mongoQueryExpression, selector)
+                         && NativeJoinScopeGate.TryAdmitSingleEligibleNativeJoinScope(mongoQueryExpression, out _))
+                {
+                    NativeJoinScopeProjectionBinder.ConfirmEntireChain(mongoQueryExpression, mongoQueryExpression.Select.JoinScope!);
+                    mongoQueryExpression.Select.EvaluatesProjectionOnClient = true;
+                }
+                else
+                {
+                    mongoQueryExpression.Select.MarkNotNativelyRepresentable(
+                    QueryRefusal.Selector("Select", selector));
+                }
             }
             // A positional-ctor DTO needs the index-based shaper (HasPositionalCtorProjectionShaper), unless it holds a client
             // case mapping the mixed reader can bind per argument (DeclinePositionalCtorCaseMappingForMemberBinding).
@@ -900,13 +1153,14 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         // $replaceRoot and roots the DOM shaper at the element type; without it the gate would go native for an element never
         // materialized and crash with KeyNotFoundException. A computed-leaf selector falls back; a whole-outer or
         // unrepresentable element throws NotSupportedException (not the Native* one: this runs before the compile-time gate).
-        if (mongoQueryExpression.Select.UnwindSource is { } wholeElementCandidateUnwind
+        if (mongoQueryExpression.Select.UnwindSources is { Count: > 0 } unwindSources
             && mongoQueryExpression.Select.Projection.Count == 0)
         {
-            var wholeEntityMember = TryGetWholeEntityMemberAccess(selector);
+            var wholeEntityScope = TryGetWholeEntityScope(selector, unwindSources.Count);
 
-            if (wholeEntityMember is { Member.Name: "Inner" }
-                && wholeElementCandidateUnwind.Kind is MongoUnwindSourceKind.Owned or MongoUnwindSourceKind.Reference
+            if (wholeEntityScope is > 0
+                && unwindSources[wholeEntityScope.Value - 1] is var wholeElementCandidateUnwind
+                && !wholeElementCandidateUnwind.MayBeMissing
                 && IsWholeElementRepresentable(wholeElementCandidateUnwind.InnerEntityType, wholeElementCandidateUnwind.Kind))
             {
                 // Falls through to the generic fold below, which resolves TransparentIdentifier(outer, item).Inner
@@ -918,7 +1172,13 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
                 // BuildBareNavWrappedShaper, which runs before it is known whether the selector projects the whole element.
                 mongoQueryExpression.ReRootProjectionAt(wholeElementCandidateUnwind.InnerEntityType);
             }
-            else if (wholeEntityMember != null)
+            else if (mongoQueryExpression.Select.WholeElementSource is not null
+                     && selector.Body.UnwrapIncludes() == selector.Parameters[0]
+                     && !HasNonEmbeddedThenInclude(selector.Body))
+            {
+                // The element itself, with its owned types, after an operator over the whole elements (`Distinct`).
+            }
+            else if (wholeEntityScope != null)
             {
                 throw new NotSupportedException(
                     "Projecting a whole entity other than an owned or reference collection element from a "
@@ -931,7 +1191,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             }
             else
             {
-                mongoQueryExpression.Select.MarkNotNativelyRepresentable();
+                mongoQueryExpression.Select.MarkNotNativelyRepresentable(
+                    QueryRefusal.Selector("SelectMany", selector));
             }
         }
 
@@ -949,66 +1210,177 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         // read default (null rows). Decline so the query takes the driver-LINQ path (NativeOnly throws).
         if (_projectionBindingExpressionVisitor.TranslationFailed)
         {
-            mongoQueryExpression.Select.MarkNotNativelyRepresentable();
+            mongoQueryExpression.Select.MarkNotNativelyRepresentable(
+                    QueryRefusal.Selector("Select", selector));
         }
 
         return source.UpdateShaperExpression(newShaper);
     }
 
-    // A collection Include directly over a join scope: confirms and registers the join's $lookup(s), or marks the query non-representable.
-    private static void BindCollectionIncludeOverJoinScope(
-        MongoQueryExpression mongoQueryExpression, LambdaExpression selector, IncludeExpression collectionInclude)
+    // Whether the shaper can evaluate a selector that has no `$project` over the whole documents of the pipeline. The documents of a join are not
+    // those of the root entity, and those of an unwind hold one element.
+    // The current date and time is the server's (#281): a selector that reads it is never evaluated on the client.
+    private bool CanEvaluateProjectionOnClient(MongoQueryExpression mongoQueryExpression, LambdaExpression selector)
+        => mongoQueryExpression.AllowsComputedLeafBesideDocument
+           && !RuntimeClock.ContainsClock(selector.Body)
+           && mongoQueryExpression.Select is { Route: NativeRoute.WholeEntity, HasComputedLeafBesideDocument: false, EvaluatesProjectionOnClient: false } select
+           && select.JoinScope is null
+           && select.UnwindSource is null
+           && !mongoQueryExpression.IsJoinQuery
+           // An owned type in a collection of its own isn't in the document, and would be read as null.
+           && !mongoQueryExpression.CollectionExpression.EntityType.GetNavigations().Any(n => n.TargetEntityType.IsOwned() && !n.IsOnDependent && !n.IsEmbedded());
+
+    // A final Select after a Distinct, a GroupBy or a set operation over projections: the server returns the rows, and the shaper evaluates the selector over
+    // each of them as LINQ over objects does. Only when no later operator reads the values, which exist on the client alone.
+    private bool TryEvaluateSelectOverProjectedRows(
+        MongoQueryExpression mongoQueryExpression,
+        ShapedQueryExpression source,
+        LambdaExpression selector,
+        [NotNullWhen(true)] out ShapedQueryExpression? result)
     {
+        result = null;
+
         var select = mongoQueryExpression.Select;
-        var includeNavigation = (INavigation)collectionInclude.Navigation!;
+        if (!mongoQueryExpression.AllowsComputedLeafBesideDocument
+            || !select.IsProjectedDistinctOutput && !select.IsFinalizedKeyedGroupOutput && !select.IsProjectedSetOpOutput
+            || select.Cardinality != null
+            || select.Route == NativeRoute.Fallback
+            || select.EvaluatesProjectionOnClient
+            || !IsFinalSelect(selector)
+            // An entity that comes back from a Distinct can lack owned data, which a later save would then erase (#252, #254).
+            || !HoldsOnlyValues(source.ShaperExpression)
+            || RuntimeClock.ContainsClock(selector.Body)
+            || NonDeterministicCalls.ContainsNonDeterministicCall(selector.Body))
+        {
+            return false;
+        }
 
-        // A join level the Include binding would mistake for the Include's intermediate document (an unwound
-        // reference/navigation-less hop targeting the root's type; matched by type) nests the root Include's $lookup under
-        // that join's alias while the reader reads it at root. Same predicate as the binding, which has this known gap.
-        if (mongoQueryExpression.Joins.Any(
-                j => j.Lookup?.IsCollectionIncludeIntermediateFor(includeNavigation.DeclaringEntityType) == true))
+        var body = NativeQueryParameter.ReplaceQueryParameters(selector.Body, QueryCompilationContext.QueryContextParameter);
+        if (ServerOnlyFinder.IsFoundIn(body))
         {
-            select.MarkNotNativelyRepresentable();
+            return false;
         }
-        else if (select.JoinScope is { Levels.Count: > 1 } includeChainScope)
-        {
-            if (NativeJoinScopeTranslator.TryResolveBareScopeLeaf(
-                    includeChainScope, selector.Parameters[0], collectionInclude.EntityExpression.UnwrapIncludes(), out var includeScopeIndex)
-                && includeScopeIndex == 0
-                && !select.HasPagingDeferredPastAChainJoin
-                && NativeJoinScopeGate.TryAdmitSingleEligibleNativeJoinScope(mongoQueryExpression, out _))
-            {
-                NativeJoinScopeProjectionBinder.ConfirmEntireChain(mongoQueryExpression, includeChainScope);
-            }
-            else
-            {
-                select.MarkNotNativelyRepresentable();
-            }
-        }
-        else
-        {
-            var includeAlias = LookupExpression.GetLookupAlias(includeNavigation);
-            var joinCollides = mongoQueryExpression.Joins is [{ Lookup: { } singleJoinLookup }]
-                               && singleJoinLookup.As == includeAlias;
-            if (!(joinCollides && select.JoinInnerAccessConfirmed)
-                && NativeJoinScopeGate.TryAdmitSingleEligibleNativeJoinScope(mongoQueryExpression, out var collectionJoin))
-            {
-                if (collectionJoin.Lookup!.As == includeAlias)
-                {
-                    var renamedAlias = mongoQueryExpression.GetUnusedLookupAlias($"{collectionJoin.Lookup.As}_join");
-                    collectionJoin.Alias = renamedAlias;
-                    collectionJoin.Lookup.As = renamedAlias;
-                }
 
-                mongoQueryExpression.AddLookup(collectionJoin.Lookup);
-                select.MarkReferenceIncludeConfirmed();
-                select.MarkJoinLookupConfirmed();
-            }
-            else
+        // Without the Distinct or GroupBy the server evaluates it, and passes a null on.
+        body = RowNullPropagatingEvaluator.Rewrite(
+            body, selector.Parameters[0], source.ShaperExpression is NewExpression or MemberInitExpression, QueryCompilationContext.QueryContextParameter);
+
+        // The row is built and then read, not folded into the selector: a constructor or setter may change what it was given.
+        var shaper = new ParameterSubstituter(selector.Parameters[0], source.ShaperExpression).Visit(body);
+        select.EvaluatesProjectionOnClient = true;
+        result = source.UpdateShaperExpression(shaper);
+        return true;
+    }
+
+    // Whether only paging, First and the like, or Count follow the Select of this selector.
+    private bool IsFinalSelect(LambdaExpression selector)
+    {
+        var node = _finalExpression;
+        while (node is MethodCallExpression { Arguments.Count: > 0 } call)
+        {
+            var definition = call.Method.IsGenericMethod ? call.Method.GetGenericMethodDefinition() : call.Method;
+            if (definition == QueryableMethods.Select)
             {
-                select.MarkNotNativelyRepresentable();
+                return ReferenceEquals(call.Arguments[1].UnwrapLambdaFromQuote(), selector);
             }
+
+            if (!IsProjectedValueFreeOperator(definition))
+            {
+                return false;
+            }
+
+            node = call.Arguments[0];
         }
+
+        return false;
+    }
+
+    // Whether a row is built from values alone, with no entity or collection in it.
+    private static bool HoldsOnlyValues(Expression rowShaper)
+    {
+        var finder = new NonValueFinder();
+        finder.Visit(rowShaper);
+        return !finder.Found;
+    }
+
+    private sealed class NonValueFinder : ExpressionVisitor
+    {
+        public bool Found { get; private set; }
+
+        protected override Expression VisitExtension(Expression node)
+        {
+            // Each of these stands for one value read from the row.
+            Found |= node is not (ProjectionBindingExpression or NativeComputedLeafExpression);
+            return node;
+        }
+    }
+
+    private sealed class ParameterSubstituter(ParameterExpression parameter, Expression replacement) : ExpressionVisitor
+    {
+        protected override Expression VisitParameter(ParameterExpression node)
+            => node == parameter ? replacement : node;
+    }
+
+    // Subqueries and database functions, which have no value on the client.
+    private sealed class ServerOnlyFinder : ExpressionVisitor
+    {
+        private bool _found;
+
+        public static bool IsFoundIn(Expression expression)
+        {
+            var finder = new ServerOnlyFinder();
+            finder.Visit(expression);
+            return finder._found;
+        }
+
+        protected override Expression VisitExtension(Expression node)
+        {
+            _found = true;
+            return node;
+        }
+
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+        {
+            _found |= node.Method.DeclaringType == typeof(Queryable)
+                      || node.Method.DeclaringType == typeof(EntityFrameworkQueryableExtensions)
+                      || node.Method.DeclaringType == typeof(EF)
+                      || node.Method.DeclaringType == typeof(MongoDB.Driver.Mql)
+                      || node.Arguments.Any(a => typeof(DbFunctions).IsAssignableFrom(a.Type));
+            return base.VisitMethodCall(node);
+        }
+    }
+
+    // The same for the rows of a join, whose documents hold the joined ones.
+    private static bool CanEvaluateJoinedProjectionOnClient(MongoQueryExpression mongoQueryExpression, LambdaExpression selector)
+        => mongoQueryExpression.AllowsComputedLeafBesideDocument
+           && !RuntimeClock.ContainsClock(selector.Body)
+           && mongoQueryExpression.Select is
+           {
+               JoinScope: not null, UnwindSource: null, Projection.Count: 0, HasTerminalOperatorOverEntities: false, HasComputedLeafBesideDocument: false,
+               EvaluatesProjectionOnClient: false
+           };
+
+    // Whether TranslateSelectCore bound a whole entity cast to another type.
+    internal static bool IsCastEntityShaper(Expression shaperExpression)
+        => shaperExpression is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.TypeAs, Method: null } cast
+           && !cast.Type.IsValueType
+           && cast.Operand.UnwrapIncludes() is StructuralTypeShaperExpression;
+
+    // The selector's row, or a side of the join it is a row of (`ti.Outer.Inner`), as an entity that is not owned, with or without Includes.
+    private bool IsWholeEntityLeaf(Expression expression, ParameterExpression row)
+    {
+        var leaf = expression.UnwrapIncludes();
+        if (QueryCompilationContext.Model.FindEntityType(leaf.Type) is not { } entityType || entityType.IsOwned())
+        {
+            return false;
+        }
+
+        while (leaf is MemberExpression { Expression: { } side } member && member.IsTransparentIdentifierOuterOrInnerAccess())
+        {
+            leaf = side;
+        }
+
+        return leaf == row;
     }
 
     // The Select-over-join-scope arm for a bare scalar or computed body (`ti => ti.Inner.City`). TryAdmitSingleEligibleNativeJoinScope
@@ -1020,24 +1392,20 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         bareValueLeaf = null;
         bareValueRead = NonNullableValueRead.Plain;
         return mongoQueryExpression.Select.JoinScope is { } bareValueScope
-             // Over a chain, paging or ordering recorded before/after/between joins may be placed past a row-dropping or
-             // row-multiplying join (and the stage-position pins of Ef373InterleavedPagingTests expect the fallback layout): decline.
-             && (bareValueScope.Levels.Count == 1
-                 || (!mongoQueryExpression.Select.HasPaging && !mongoQueryExpression.Select.HasOrdering
-                     && !mongoQueryExpression.Select.HasPagingRecordedBeforeAnyJoin
-                     && !mongoQueryExpression.Select.HasPagingRecordedAfterAJoin
-                     && mongoQueryExpression.Select.PostLookupPagingOps.Count == 0))
              && NativeJoinScopeGate.TryAdmitSingleEligibleNativeJoinScope(mongoQueryExpression, out _)
              && mongoQueryExpression.Select.Projection.Count == 0
              && selector.Body is not ConditionalExpression
              && !selector.Body.TryGetProjectionMembers(out _)
-             && (bareValueScope.Levels.Count == 1
-                 ? NativeJoinScopeTranslator.TryTranslateValue(
-                     bareValueScope, selector.Parameters[0], selector.Body, out bareValueLeaf)
-                 : NativeJoinScopeTranslator.TryTranslateSingleScope(
-                     bareValueScope, selector.Parameters[0], selector.Body, valueMode: true, out bareValueLeaf))
+             && ((bareValueScope.Levels.Count == 1
+                     ? NativeJoinScopeTranslator.TryTranslateValue(
+                         bareValueScope, selector.Parameters[0], selector.Body, out bareValueLeaf)
+                     : NativeJoinScopeTranslator.TryTranslateSingleScope(
+                         bareValueScope, selector.Parameters[0], selector.Body, valueMode: true, out bareValueLeaf))
+                 || NativeJoinScopeProjectionBinder.TryTranslateJoinedValue(
+                     mongoQueryExpression, selector.Parameters[0], selector.Body, out bareValueLeaf))
              // Read back whole by alias; see NativeProjectionBinder.IsMisreadWholeValueLeaf.
              && !NativeProjectionBinder.IsMisreadWholeValueLeaf(bareValueLeaf!)
+             && !(mongoQueryExpression.AllowsComputedLeafBesideDocument && MongoExpressionTranslator.ConvertsStoredEnum(bareValueLeaf!))
              // A non-nullable Length/IndexOf over an unmatched (or null) inner string: throw on null, or decline
              // where an operator may absorb the null; the same single classification as the wrapped arm.
              && MongoAggregationExpressionRenderer.ClassifyNonNullableValueRead(
@@ -1086,7 +1454,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
     /// Builds the <c>GroupBy(key).Select(aggregate)</c> result shaper, rebinding each member to its top-level alias in the
     /// flattened <c>$group</c> output. <see langword="null"/> for a non-construction body.
     /// </summary>
-    private static Expression? TryBuildGroupResultShaper(MongoQueryExpression mongoQueryExpression, LambdaExpression selector)
+    private static Expression? TryBuildGroupResultShaper(
+        MongoQueryExpression mongoQueryExpression, LambdaExpression selector, Expression key)
     {
         // Decide admissibility fully before any BindGroupMember call, so a decline never leaves the query
         // half-populated. Bare bodies (e.g. `g.Sum(...)`) are bound by the caller's bareGroupLeafAlias branch.
@@ -1096,7 +1465,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         var boundValues = new Expression[members.Count];
         for (var i = 0; i < boundValues.Length; i++)
         {
-            boundValues[i] = BindGroupMember(mongoQueryExpression, members[i].MemberName, members[i].Value);
+            boundValues[i] = BindGroupMember(
+                mongoQueryExpression, members[i].MemberName, members[i].Value, selector.Parameters[0], key);
         }
 
         return selector.Body.RebuildProjectionMembers(boundValues);
@@ -1108,17 +1478,91 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
     // which must be registered instead of the raw MemberInitExpression (else a plain alias read of the whole nested type
     // misreads members; same carve-out as BindResultMember). A client case mapping (`K = g.Key.ToUpper()`) staged only its
     // receiver, which is read and the call re-applied client-side, null propagated.
-    private static Expression BindGroupMember(MongoQueryExpression mongoQueryExpression, string alias, Expression valueExpression)
+    private static Expression BindGroupMember(
+        MongoQueryExpression mongoQueryExpression, string alias, Expression valueExpression, ParameterExpression grouping, Expression key)
     {
+        if (TryBindJoinedClientMember(mongoQueryExpression, alias, valueExpression, out var clientMember))
+        {
+            return clientMember;
+        }
+
         if (TryBindDocumentConstruction(mongoQueryExpression, alias, valueExpression, out var boundConstruction))
         {
             return boundConstruction;
         }
 
+        if (TryBindGroupEntityList(mongoQueryExpression, alias, valueExpression, out var entityList))
+        {
+            return entityList;
+        }
+
         var receiver = NativeCaseMapping.PeelResultMemberCaseMapping(valueExpression);
         var index = mongoQueryExpression.AddToProjection(receiver, alias);
-        var boundReceiver = new ProjectionBindingExpression(mongoQueryExpression, index, receiver.Type);
+        var boundReceiver = RuntimeClock.ReadAsLocalTime(
+            ResolveGroupKey(receiver, grouping, key), new ProjectionBindingExpression(mongoQueryExpression, index, receiver.Type));
         return ReapplyCaseMapping(valueExpression, receiver, boundReceiver);
+    }
+
+    // A list of the group's elements themselves ($push of whole documents): each is read back as an entity, as an entity query reads it.
+    private static bool TryBindGroupEntityList(
+        MongoQueryExpression mongoQueryExpression, string alias, Expression valueExpression, [NotNullWhen(true)] out Expression? bound)
+    {
+        bound = null;
+        if (mongoQueryExpression.Select.Projection.Where(p => p.Alias == alias).Select(p => p.Expression).FirstOrDefault()
+            is not MongoArrayExpression { Element: { Construction: null, StructuralType: IEntityType entityType } })
+        {
+            return false;
+        }
+
+        var array = new ArrayAliasProjectionExpression(entityType, new RootReferenceExpression(entityType, alias), alias);
+        var elementShaper = MongoProjectionBindingExpressionVisitor.CreateElementShaperWithOwnedIncludes(entityType, array.InnerProjection);
+        var index = mongoQueryExpression.AddToProjection(array, alias);
+        Expression list = new CollectionShaperExpression(
+            new ProjectionBindingExpression(mongoQueryExpression, index, array.Type), elementShaper, navigation: null, entityType.ClrType);
+
+        bound = valueExpression.Type.IsArray
+            ? Expression.Call(EnumerableMethods.ToArray.MakeGenericMethod(entityType.ClrType), list)
+            : valueExpression.Type == typeof(IQueryable<>).MakeGenericType(entityType.ClrType)
+                ? Expression.Call(QueryableMethods.AsQueryable.MakeGenericMethod(entityType.ClrType), list)
+                : Expression.Convert(list, valueExpression.Type);
+        return true;
+    }
+
+    // A whole composite key is read through its class map, which can't know that a member of it is a local time.
+    private static bool ReadsWholeKeyWithLocalTime(LambdaExpression selector, Expression key)
+        => key.TryGetProjectionMembers(out var parts, allowPositionalConstructorArguments: true)
+           && parts.Any(p => RuntimeClock.IsLocalDateTime(p.Value))
+           && selector.Body.TryGetProjectionMembers(out var members, allowPositionalConstructorArguments: true)
+           && members.Any(m => m.Value is MemberExpression { Member.Name: "Key" } read && read.Expression == selector.Parameters[0]);
+
+    // What `g.Key` or `g.Key.Sub` was written as in the key selector, which is what says whether it is a local time.
+    private static Expression ResolveGroupKey(Expression value, ParameterExpression grouping, Expression key)
+    {
+        if (value is not MemberExpression member)
+        {
+            return value;
+        }
+
+        if (member.Member.Name == "Key" && member.Expression == grouping)
+        {
+            return key;
+        }
+
+        if (member.Expression is not MemberExpression { Member.Name: "Key" } inner || inner.Expression != grouping
+            || !key.TryGetProjectionMembers(out var parts, allowPositionalConstructorArguments: true))
+        {
+            return value;
+        }
+
+        foreach (var (name, part) in parts)
+        {
+            if (name == member.Member.Name)
+            {
+                return part;
+            }
+        }
+
+        return value;
     }
 
     // Re-applies the case-mapping chain peeled off `original` down to `receiver` over `boundReceiver`, null propagated as
@@ -1166,7 +1610,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         var receiver = NativeCaseMapping.PeelCaseMapping(valueExpression);
         var index = mongoQueryExpression.AddToProjection(receiver, alias);
         return ReapplyCaseMapping(
-            valueExpression, receiver, new ProjectionBindingExpression(mongoQueryExpression, index, receiver.Type));
+            valueExpression, receiver,
+            RuntimeClock.ReadAsLocalTime(receiver, new ProjectionBindingExpression(mongoQueryExpression, index, receiver.Type)));
     }
 
     /// <summary>
@@ -1182,19 +1627,23 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
     private static bool DeclinePositionalCtorCaseMappingForMemberBinding(
         MongoQueryExpression mongoQueryExpression, LambdaExpression selector, Expression sourceShaper)
     {
-        if (selector.Body is not NewExpression positionalNew
-            || positionalNew.Arguments.All(a => ReferenceEquals(NativeCaseMapping.PeelCaseMapping(a), a))
-            || MongoProjectionBindingExpressionVisitor.TryMatchConstructorArgumentMembers(
-                (NewExpression)ReplacingExpressionVisitor.Replace(selector.Parameters.Single(), sourceShaper, positionalNew),
-                memberInitBindingNames: null) is null)
+        if (!HasBindableCaseMappingArgument(selector, sourceShaper))
         {
             return false;
         }
 
         mongoQueryExpression.Select.HasPositionalCtorProjectionShaper = false;
-        mongoQueryExpression.Select.MarkNotNativelyRepresentable();
+        mongoQueryExpression.Select.MarkNotNativelyRepresentable(
+                    "A projection that calls ToUpper or ToLower in a constructor argument can't be translated.");
         return true;
     }
+
+    private static bool HasBindableCaseMappingArgument(LambdaExpression selector, Expression sourceShaper)
+        => selector.Body is NewExpression { Members: null } positionalNew
+           && !positionalNew.Arguments.All(a => ReferenceEquals(NativeCaseMapping.PeelCaseMapping(a), a))
+           && MongoProjectionBindingExpressionVisitor.TryMatchConstructorArgumentMembers(
+               (NewExpression)ReplacingExpressionVisitor.Replace(selector.Parameters.Single(), sourceShaper, positionalNew),
+               memberInitBindingNames: null, acceptsConsumedToString: true) is not null;
 
     /// <summary>
     /// Translates a <c>Select</c> body that doesn't reference its parameter to a bare constant or query parameter, which
@@ -1240,6 +1689,10 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
                && newExpr.Arguments[1] is ParameterExpression;
     }
 
+    // `ti.Inner`, also below the Includes of the entity's owned types. Missing those would read an entity of the root's own type from the root document.
+    private static bool IsInnerLeaf(LambdaExpression selector)
+        => NativeJoinScopeProjectionBinder.RemoveEmbeddedIncludes(selector.Body) is MemberExpression { Member.Name: "Inner" };
+
     /// <summary>
     /// Whether <paramref name="selector"/> is the <c>Select(ti =&gt; ti.Outer)</c>/<c>Select(ti =&gt; ti.Inner)</c> unwrap
     /// nav-expansion inserts after a Join/GroupJoin/LeftJoin/SelectMany. It projects nothing, so it must bypass the
@@ -1272,23 +1725,28 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
     }
 
     /// <summary>
-    /// The <c>ti.Outer</c>/<c>ti.Inner</c> member access of a bare-nav SelectMany's whole-entity trailing selector,
-    /// unwrapping auto-Include layers first; otherwise <see langword="null"/>.
+    /// The same unwrap past the joins from the rows of a <c>SelectMany</c>: <c>ti.Outer.Inner</c>, the element. Includes as in
+    /// <see cref="IsTransparentIdentifierMemberAccessSelector"/>.
     /// </summary>
-    private static MemberExpression? TryGetWholeEntityMemberAccess(LambdaExpression selector)
-    {
-        if (selector.Parameters.Count != 1)
-        {
-            return null;
-        }
+    private static bool IsUnwoundDocumentSelector(MongoSelectDefinition select, LambdaExpression selector)
+        => select is { UnwindSources: { Count: > 1 } sources, Projection.Count: 0 }
+           && selector.Parameters is [{ } row]
+           && row.Type.IsTransparentIdentifierType()
+           && MongoTransparentScopeResolver.TryResolveScopeDepth(
+               NativeJoinScopeProjectionBinder.RemoveEmbeddedIncludes(selector.Body), row,
+               MongoTransparentScopeResolver.TransparentIdentifierHops, sources.Count, out _);
 
-        var body = selector.Body.UnwrapIncludes();
-
-        return body is MemberExpression { Member.Name: "Outer" or "Inner" } member
-               && member.Expression == selector.Parameters[0]
-            ? member
+    /// <summary>
+    /// Which document of the row a bare-nav SelectMany's trailing selector returns whole (<c>ti.Inner</c>, or <c>ti.Outer.Inner</c> with a join after
+    /// it), unwrapping auto-Include layers first: 0 for the root, k for the k-th source; otherwise <see langword="null"/>.
+    /// </summary>
+    private static int? TryGetWholeEntityScope(LambdaExpression selector, int sourceCount)
+        => selector.Parameters is [{ } row]
+           && row.Type.IsTransparentIdentifierType()
+           && MongoTransparentScopeResolver.TryResolveScopeDepth(
+               selector.Body.UnwrapIncludes(), row, MongoTransparentScopeResolver.TransparentIdentifierHops, sourceCount, out var scope)
+            ? scope
             : null;
-    }
 
     /// <summary>
     /// Whether the element type is supported by whole-element re-rooting (<c>$unwind</c> + <c>$replaceRoot</c>, see
@@ -1414,21 +1872,33 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
                 // OfType<TDerived>() narrows a TPH hierarchy; the DOM shaper already materializes derived types
                 // polymorphically, so only the discriminator $eq/$in conjunct is needed.
                 var mongoQueryExpression = (MongoQueryExpression)source.QueryExpression;
-                if (mongoQueryExpression.Select.HasTerminalOperator)
+                if (mongoQueryExpression.Select is { HasTerminalOperator: true, IsSetOpTerminalOnly: false })
                 {
-                    // After a terminal (set op, GroupBy, Distinct) the conjunct would land in the outer select's
-                    // $match ahead of $unionWith/$group, leaving operand/grouped rows unfiltered.
-                    mongoQueryExpression.Select.MarkNotNativelyRepresentable();
+                    // After a GroupBy or Distinct the conjunct would land in the $match ahead of the $group, leaving the
+                    // grouped rows unfiltered. After a set operation it filters the combined documents (TrailingOps).
+                    mongoQueryExpression.Select.MarkNotNativelyRepresentable(
+                    "'OfType' can't follow a GroupBy or Distinct.");
                     return source.UpdateShaperExpression(entityShaperExpression.WithType(resultEntityType));
+                }
+
+
+                // `Join(..).Select(x => x.Inner).OfType<Dog>()`: the type is that of the joined document, and what follows would read the row's own one.
+                if (mongoQueryExpression.Select is { HasBareJoinInnerEntityLeaf: true } or { HasUnboundJoinInnerEntityLeaf: true })
+                {
+                    AddTranslationErrorDetails(
+                        $"'OfType<{resultType.Name}>' can't be applied to an entity that is reached through a join or a reference. "
+                        + "Apply it after 'AsEnumerable()' instead.");
+                    return null;
                 }
 
                 if (MongoDiscriminatorPredicate.TryBuild(resultEntityType, includeDerived: true, negated: false, out var predicate))
                 {
-                    mongoQueryExpression.Select.AddPredicateConjunct(predicate);
+                    mongoQueryExpression.Select.AddPredicateAfterDeferredPaging(predicate);
                 }
                 else
                 {
-                    mongoQueryExpression.Select.MarkNotNativelyRepresentable();
+                    mongoQueryExpression.Select.MarkNotNativelyRepresentable(
+                    $"'OfType<{resultType.Name}>' can't be translated: the discriminator filter for the type can't be built.");
                 }
 
                 return source.UpdateShaperExpression(entityShaperExpression.WithType(resultEntityType));
@@ -1445,43 +1915,207 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
     /// </summary>
     protected override ShapedQueryExpression? TranslateDistinct(ShapedQueryExpression source)
     {
+        if (RefusesChosenEntity(source.ShaperExpression, nameof(Queryable.Distinct)))
+            return null;
+
         var mongoQ = (MongoQueryExpression)source.QueryExpression;
-        if (!NativeGroupByBinder.TryBindDistinctFromProjection(mongoQ) && !TryBindWholeEntityDistinct(mongoQ))
-            mongoQ.Select.MarkNotNativelyRepresentable();
+        // OwnedDistinctRewriter left it: the driver would return null for the objects.
+        mongoQ.Select.HasDistinctOfOwnedValues |= mongoQ.Select.Projection.Any(p => p.Expression is MongoElementRefExpression { OwnedValue: not null });
+        if (HasObjectsStoredEqual(source.ShaperExpression, mongoQ)
+            || !NativeGroupByBinder.TryBindDistinctFromProjection(mongoQ, source.ShaperExpression) && !TryBindWholeEntityDistinct(mongoQ))
+            mongoQ.Select.MarkNotNativelyRepresentable(
+                    "'Distinct' can't be applied to these values.");
         return source; // shaper unchanged: either path leaves the existing shaper (projection or entity) valid
     }
 
+    // A Distinct over whole owned objects, as OwnedDistinctRewriter writes it. They are value objects: equal by their mapped members, whatever else is
+    // stored (#407). The rows stay the documents that hold them, so what follows translates as over any other query of these entities.
+    private Expression TranslateDistinctBy(MethodCallExpression call)
+    {
+        if (Visit(call.Arguments[0]) is not ShapedQueryExpression source)
+            return QueryCompilationContext.NotTranslatedExpression;
+
+        var mongoQ = (MongoQueryExpression)source.QueryExpression;
+        mongoQ.Select.HasDistinctOfOwnedValues = true;
+        if (TryGetDistinctValues(mongoQ, call.Arguments[1].UnwrapLambdaFromQuote()) is { } values)
+        {
+            if (mongoQ.IsJoinQuery)
+                mongoQ.Select.AppendPostJoinDistinct(new MongoDistinctOp(By: values));
+            else
+                mongoQ.Select.AppendDistinct(values);
+        }
+        else
+        {
+            mongoQ.Select.MarkNotNativelyRepresentable("'Distinct' can't be applied to these values.");
+        }
+
+        mongoQ.CapturedExpression = _finalExpression;
+        return source;
+    }
+
+    // What the server compares for `selector`, or null if it can't.
+    private static IReadOnlyList<MongoProjection>? TryGetDistinctValues(MongoQueryExpression mongoQ, LambdaExpression selector)
+    {
+        var select = mongoQ.Select;
+        if (select.Projection.Count > 0 || select.Grouping != null || select.Cardinality != null || select.PendingGroupKey != null)
+            return null;
+
+        // Of a join only the entity that the query started with (OwnedDistinctRewriter selects it), and no paging that would run after the Distinct (see
+        // TryBindWholeEntityDistinct).
+        if (mongoQ.IsJoinQuery
+            && (!select.HasConfirmedJoinLookup || select.HasBareJoinInnerEntityLeaf || select.PostLookupPagingOps.Count > 0))
+            return null;
+
+        List<MongoProjection> values;
+        if (select.UnwindSources.Count > 0)
+        {
+            // The elements of a SelectMany.
+            if (select.SetOperation != null
+                || TryGetWholeEntityScope(selector, select.UnwindSources.Count) is not { } scope
+                || scope == 0
+                || select.UnwindSources[scope - 1] is not { Kind: MongoUnwindSourceKind.Owned } element)
+                return null;
+
+            values =
+            [
+                new MongoProjection(
+                    element.InnerScopePath,
+                    new MongoElementRefExpression(
+                        element.InnerScopePath, element.InnerEntityType.ClrType,
+                        ownedValue: new MongoOwnedValue(element.InnerEntityType, IsCollection: false)))
+            ];
+        }
+        else
+        {
+            // The projection that a Select would make of the documents.
+            var projected = new MongoQueryExpression(mongoQ.CollectionExpression.EntityType);
+            if (!NativeProjectionBinder.TryPopulateNativeProjection(projected, selector)
+                || projected.Lookups.Count > 0
+                // The client would make other values of what the server compares.
+                || projected.Select.HasStringSequenceProjectionLeaf
+                || projected.Select.HasClientCaseMappingProjectionLeaf
+                || projected.Select.HasClientEvaluatedProjectionLeaf
+                || projected.Select.HasClientWrappedWholeEntityShaper
+                || projected.Select.HasComplexValueProjectionLeaf)
+                return null;
+
+            values = [];
+            foreach (var projection in projected.Select.Projection)
+            {
+                // A value inside an owned object that is there too adds nothing.
+                if (projection.IsOwnerKey || projection.InsideProjectedDocument)
+                    continue;
+
+                // An entity is equal to itself, by its key.
+                if (MongoElementRefExpression.IsWholeRootDocument(projection.Expression))
+                {
+                    values.Add(new MongoProjection(projection.Alias, new MongoElementRefExpression("_id", projection.Expression.Type)));
+                    continue;
+                }
+
+                // Another list or document, such as a list that the client makes from the stored one.
+                if (projection.Expression is MongoElementRefExpression { OwnedValue: null } || MongoExpressionTranslator.MixesCharForms(projection.Expression))
+                    return null;
+
+                values.Add(projection);
+            }
+        }
+
+        return values.Exists(
+            value => value.Expression is MongoElementRefExpression { OwnedValue: { } owned, Path: var path }
+                     && MongoAggregationExpressionRenderer.TryRenderOwnedContents(owned, path) is null)
+            ? null
+            : values;
+    }
+
+    // The shaper chooses the entity (`x.Parent ?? x.Node`), so the rows on the server still hold all of them. `Distinct` or a set operation there, or
+    // in the driver, would compare the joined documents together and count one entity several times.
+    private bool RefusesChosenEntity(Expression shaper, string method)
+    {
+        if (!SelectsChosenEntity(shaper))
+            return false;
+
+        AddTranslationErrorDetails(
+            $"'{method}' can't be applied to an entity that is chosen from several joined entities with '??' or '?:'. "
+            + "Apply it after 'AsEnumerable()' instead.");
+        return true;
+
+        static bool SelectsChosenEntity(Expression? expression)
+            => expression switch
+            {
+                UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked or ExpressionType.TypeAs } unary
+                    => SelectsChosenEntity(unary.Operand),
+                BinaryExpression { NodeType: ExpressionType.Coalesce } coalesce
+                    => ContainsBoundEntityShaper(coalesce.Left) && ContainsBoundEntityShaper(coalesce.Right),
+                ConditionalExpression conditional
+                    => !conditional.Type.IsValueType
+                       && (ContainsBoundEntityShaper(conditional.IfTrue) || ContainsBoundEntityShaper(conditional.IfFalse)),
+                NewExpression construction => construction.Arguments.Any(SelectsChosenEntity),
+                NewArrayExpression array => array.Expressions.Any(SelectsChosenEntity),
+                MemberInitExpression init
+                    => SelectsChosenEntity(init.NewExpression)
+                       || init.Bindings.OfType<MemberAssignment>().Any(binding => SelectsChosenEntity(binding.Expression)),
+                _ => false
+            };
+    }
+
     /// <summary>
-    /// Records a <see cref="MongoDistinctOp"/> for a whole-entity <c>Distinct()</c>. Declines if a projection, grouping,
-    /// cardinality or unwind source is already present.
+    /// Records a <see cref="MongoDistinctOp"/> for a whole-entity <c>Distinct()</c>. Declines if a projection, grouping
+    /// or cardinality is already present.
     /// </summary>
     /// <remarks>
     /// Over a bare join leaf (<see cref="MongoSelectDefinition.BareJoinEntityLeaf"/>) the op must run after the
-    /// <c>$lookup</c>/<c>$unwind</c> and dedup the selected side only. Declines if any other <c>$lookup</c> is registered (its
-    /// field would be dropped for Inner, compared for Outer), or if paging was deferred past the join (it lowers after
+    /// <c>$lookup</c>/<c>$unwind</c> and dedup the selected side only. Declines if a <c>$lookup</c> is registered whose
+    /// field would be dropped (Inner) or make rows of one entity differ (Outer), or if paging was deferred past the join (it lowers after
     /// <see cref="MongoSelectDefinition.PostJoinOps"/>, so it would wrongly run after this Distinct).
     /// </remarks>
     private static bool TryBindWholeEntityDistinct(MongoQueryExpression mongoQ)
     {
         var select = mongoQ.Select;
-        if (select.Projection.Count > 0 || select.Grouping != null || select.Cardinality != null
-            || select.UnwindSource != null)
+
+        // The rows a set operation over projected operands combines are whole projected documents: deduplicated as its own Union would.
+        if (select is { IsProjectedSetOpOutput: true, HasStringSequenceProjectionLeaf: false })
+        {
+            if (MongoProjectedAliasScope.HoldsValueCastByReader(select))
+                return false;
+
+            select.AppendDistinct();
+            return true;
+        }
+
+        if (select.Projection.Count > 0 || select.Grouping != null || select.Cardinality != null)
             return false;
+
+        // Every row of a SelectMany is an element of its own: an owned one by its owner and its position, a referenced one by its key, and it has one
+        // owner. A join can give one document in several rows.
+        if (select.UnwindSources.Count > 0)
+            return select.WholeElementSource is not null && !select.UnwindSources.Any(source => source.IsJoin);
 
         if (select.BareJoinEntityLeaf is var (lookup, isInner))
         {
-            if (mongoQ.GetPendingLookups() is not [var only] || only.As != lookup.As
-                || select.PostLookupPagingOps.Count > 0)
+            var pending = mongoQ.GetPendingLookups();
+            if (select.PostLookupPagingOps.Count > 0
+                || mongoQ.Joins.Any(j => j.Lookup is null)
+                || (isInner ? pending is not [var only] || only.As != lookup.As : !pending.All(l => IsOfJoin(l) || IsOfRootAlone(l))))
                 return false;
 
             select.AppendPostJoinDistinct(isInner
                 ? new MongoDistinctOp(KeepOnlyField: lookup.As)
-                : new MongoDistinctOp(ExcludeField: lookup.As));
+                // A document inside another joined one (`_lookup_Owner._lookup_Region`) goes with it.
+                : new MongoDistinctOp(ExcludeFields: [.. mongoQ.Joins.Select(j => j.Lookup!.As).Where(alias => !alias.Contains('.'))]));
             return true;
         }
 
         select.AppendDistinct();
         return true;
+
+        bool IsOfJoin(LookupExpression pending) => mongoQ.Joins.Any(j => j.Lookup == pending);
+
+        // The array that `Where(o => o.Items.Any())` reads: the same for each row of one root document, so it can stay for the comparison.
+        bool IsOfRootAlone(LookupExpression pending)
+            => !pending.ForceUnwind
+               && !pending.As.Contains('.')
+               && !mongoQ.Joins.Any(j => pending.LocalField.StartsWith(j.Lookup!.As + ".", StringComparison.Ordinal));
     }
 
     #region Methods that just require shaper reshaping
@@ -1513,8 +2147,48 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         }
 
         if (!NativeCardinalityBinder.TryBindContains(mongoQ, source.ShaperExpression, item))
-            mongoQ.Select.MarkNotNativelyRepresentable();
+        {
+            // Rows that are constructed objects are found by their own Equals, which only the client can run: they come from the native
+            // query and the client looks for the item among them.
+            if (IsConstructedRow(source.ShaperExpression)
+                && mongoQ.Select is { ClientDistinct: false, Route: NativeRoute.Projection or NativeRoute.GroupBy }
+                && source.ShaperExpression.Type.IsAssignableFrom(item.Type)
+                && !ReferencesRow(item))
+            {
+                mongoQ.Select.ClientContains = new ClientContainsTerminal(item, source.ShaperExpression);
+            }
+            else
+            {
+                mongoQ.Select.MarkNotNativelyRepresentable(
+                    IsConstructedRow(source.ShaperExpression)
+                        ? "'Contains' can't be translated for this item. Use 'Any' with a comparison of each member instead."
+                        : "'Contains' can't be translated for this item.");
+            }
+        }
+
         return ReshapeShaperExpression(source, typeof(bool));
+    }
+
+    private static bool IsConstructedRow(Expression shaper)
+        => shaper is NewExpression or MemberInitExpression;
+
+    // Whether the sought value depends on a row, so it has no single value for the client to look for.
+    private static bool ReferencesRow(Expression item)
+    {
+        var finder = new FreeParameterFinder();
+        finder.Visit(item);
+        return finder.Found;
+    }
+
+    private sealed class FreeParameterFinder : ExpressionVisitor
+    {
+        public bool Found { get; private set; }
+
+        protected override Expression VisitParameter(ParameterExpression node)
+        {
+            Found |= !NativeQueryParameter.TryGetQueryParameterName(node, out _);
+            return node;
+        }
     }
 
     // A constant or a query parameter: a value the query context holds at execution.
@@ -1548,12 +2222,33 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         LambdaExpression? selector, LambdaExpression? predicate, Type resultType)
     {
         var mongoQ = (MongoQueryExpression)source.QueryExpression;
+        if (selector is not null)
+        {
+            selector = Expression.Lambda(MissingBoolNegation.RewriteValue(mongoQ, selector.Parameters[0], selector.Body), selector.Parameters);
+        }
+
+        if (predicate is not null)
+        {
+            predicate = Expression.Lambda(MissingBoolNegation.Rewrite(mongoQ, predicate.Parameters[0], predicate.Body), predicate.Parameters);
+        }
+
         var bareSource = selector is null && predicate is null
             ? NativeCardinalityBinder.TryGetBareServerValueProjection(mongoQ, source.ShaperExpression)
             : null;
+        var reshaped = ReshapeShaperExpression(source, resultType);
         if (!NativeCardinalityBinder.TryBindAggregate(mongoQ, op, selector, predicate, resultType, bareSource))
-            mongoQ.Select.MarkNotNativelyRepresentable();
-        return ReshapeShaperExpression(source, resultType);
+        {
+            mongoQ.Select.MarkNotNativelyRepresentable(
+                    $"'{op}' can't be translated" + ((selector ?? predicate) is { } lambda ? $" ({ExpressionShapePrinter.Print(lambda)})." : " over these values."));
+        }
+        // The greatest or least of local times is read back as one.
+        else if (op is MongoAggregateOperator.Max or MongoAggregateOperator.Min
+                 && (selector is null ? RuntimeClock.IsReadAsLocalTime(source.ShaperExpression) : RuntimeClock.IsLocalDateTime(selector.Body)))
+        {
+            return reshaped.UpdateShaperExpression(RuntimeClock.ToLocalTimeRead(reshaped.ShaperExpression));
+        }
+
+        return reshaped;
     }
 
     private static ShapedQueryExpression ReshapeShaperExpression(ShapedQueryExpression source, Type returnType)
@@ -1592,8 +2287,17 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         // The base TranslateGroupBy is abstract, so the grouped query is built here. Native supports only
         // GroupBy(key).Select(aggregate), over the root collection or an eligible join scope; a non-null resultSelector or an
         // unbindable key marks non-native.
-        ThrowIfGroupByOverComplexValue(source, keySelector, elementSelector, resultSelector);
+        // The Select over the first grouping was not understood, so there are no rows whose members the key could name.
+        if (source.ShaperExpression is GroupByShaperExpression)
+            return null;
+
+        ThrowIfGroupByOverComplexValue(source, elementSelector, resultSelector);
+
         var mongoQueryExpression = (MongoQueryExpression)source.QueryExpression;
+
+        // `Select(o => new { o.Rank, o.Score }).Distinct().GroupBy(x => x)`: the row is grouped by its members.
+        if (mongoQueryExpression.Select.IsProjectedDistinctOutput && ReferenceEquals(keySelector.Body, keySelector.Parameters[0]))
+            keySelector = Expression.Lambda(WriteOutMembers(keySelector.Body), keySelector.Parameters);
 
         // A GroupBy over an existing grouping/distinct terminal must not rebind by default: TryBindGroupKey would overwrite the
         // Grouping and silently drop the Distinct. This override bypasses the guards in NativeSlotPopulator/
@@ -1603,67 +2307,86 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         // A completed set-op terminal has no Grouping to overwrite, so it is exempt (as in TranslateSelect).
         var wasSetOpTerminalOnly = mongoQueryExpression.Select.IsSetOpTerminalOnly;
 
-        // A GroupBy over an already-finalized Grouping isn't the overwrite hazard: SnapshotPriorGroupingForNestedGroupBy moves
-        // the prior grouping into PriorGrouping and the lowerer emits both $group stages in order. Only
+        // A GroupBy over an already-finalized Grouping isn't the overwrite hazard: MoveRowsToPriorStage moves the prior
+        // grouping aside and the lowerer emits both $group stages in order. Only
         // TryBindGroupProjection/TryBindDistinctFromProjection leave Grouping set here (TryBindGroupTerminalAggregate also
-        // sets Cardinality, ending the query).
-        var hasFinalizedPriorGrouping = mongoQueryExpression.Select.Grouping != null;
+        // sets Cardinality, ending the query). Nor is one over a set operation of projections, whose first operand is moved aside too.
+        var hasPriorRows = mongoQueryExpression.Select is { Grouping: not null } or { IsProjectedSetOpOutput: true };
 
         // Decided before IsGroupBy is set (which makes HasTerminalOperator true). A nested GroupBy over a finalized
         // grouping resolves against the prior stage's alias, never a join scope.
-        var groupByJoinScope = hadTerminalGrouping || hasFinalizedPriorGrouping
+        var isUnwindTerminalOnly = mongoQueryExpression.Select.IsUnwindTerminalOnly;
+        var groupByJoinScope = mongoQueryExpression.Select.HasTerminalOperatorOverEntities && !isUnwindTerminalOnly || hasPriorRows
             ? null
             : NativeJoinScopeGate.TryGetGroupByJoinScope(mongoQueryExpression, keySelector);
 
-        // Set unconditionally so TranslateJoinCore can detect a join over a grouped source.
-        mongoQueryExpression.Select.IsGroupBy = true;
-
-        if (hadTerminalGrouping && !hasFinalizedPriorGrouping && !wasSetOpTerminalOnly)
+        var select = mongoQueryExpression.Select;
+        if (hadTerminalGrouping && !hasPriorRows && !wasSetOpTerminalOnly
+            && !(isUnwindTerminalOnly && groupByJoinScope is not null)
+            // A group of whole documents gives entities, but not with a projection of them on top.
+            || select is { GroupsToWholeDocument: true, Projection.Count: > 0 }
+            // A third grouping level isn't supported (#280).
+            || hasPriorRows && select.PriorStage != null)
         {
-            mongoQueryExpression.Select.MarkNotNativelyRepresentable();
-        }
-        // A GroupBy over a group of whole documents would resolve against the entity, not the prior grouping's aliases: decline.
-        else if (mongoQueryExpression.Select.GroupsToWholeDocument)
-        {
-            mongoQueryExpression.Select.MarkNotNativelyRepresentable();
-        }
-        // The prior stage's Skip/Take lives in GroupPagingOps, which the snapshot doesn't move and the next
-        // TryBindGroupProjection resets, so its paging would be silently lost. Decline.
-        else if (hasFinalizedPriorGrouping && mongoQueryExpression.Select.GroupPagingOps.Count > 0)
-        {
-            mongoQueryExpression.Select.MarkNotNativelyRepresentable();
-        }
-        // A third grouping level: there is a single Prior* slot, so snapshotting again would overwrite it and the first
-        // $group would silently vanish from the pipeline. N-level chains aren't supported; decline.
-        else if (hasFinalizedPriorGrouping && mongoQueryExpression.Select.PriorGrouping != null)
-        {
-            mongoQueryExpression.Select.MarkNotNativelyRepresentable();
+            select.MarkNotNativelyRepresentable(
+                    "'GroupBy' can't be applied to these grouped rows.");
         }
         else
         {
-            if (hasFinalizedPriorGrouping)
+            if (hasPriorRows)
             {
-                mongoQueryExpression.Select.SnapshotPriorGroupingForNestedGroupBy();
+                select.MoveRowsToPriorStage();
 
                 // The prior stage's read-side projection entries (e.g. "Key"/"Count") would collide with this
                 // stage's aliases.
                 mongoQueryExpression.ClearReadProjectionForNestedGroupBy();
             }
 
-            mongoQueryExpression.Select.GroupByJoinScope = groupByJoinScope;
+            // The rows of a set operation are grouped after it; a grouping that is there already is that of its first operand.
+            select.GroupsSetOperation = select.SetOperation != null;
+
+            select.GroupByJoinScope = groupByJoinScope;
+
+            // The members that a derived type declares aren't those of the collection's type. The rows of a join have their own types.
+            select.GroupedRootType = groupByJoinScope is null
+                                     && !select.HasPostJoinDistinct
+                                     && source.ShaperExpression is StructuralTypeShaperExpression { StructuralType: IEntityType groupedType }
+                                     && mongoQueryExpression.CollectionExpression.EntityType.IsAssignableFrom(groupedType)
+                ? groupedType
+                : null;
 
             if (resultSelector != null
+                // The key would be read from the root.
+                || groupByJoinScope is null && NativeJoinScopeGate.IsDistinctOverInnerEntity(mongoQueryExpression)
                 || !NativeGroupByBinder.TryBindGroupKey(mongoQueryExpression, keySelector))
             {
-                mongoQueryExpression.Select.MarkNotNativelyRepresentable();
+                select.MarkNotNativelyRepresentable(
+                    QueryRefusal.Key("GroupBy", keySelector));
             }
         }
+
+        // The driver would compare what is stored.
+        if (select.HasUnsupportedOperator && ReadsWholeComplexValue(source, keySelector))
+            throw ComplexValueOperandRefusal(nameof(Queryable.GroupBy));
+
+        // Set unconditionally so TranslateJoinCore can detect a join over a grouped source.
+        select.IsGroupBy = true;
 
         // Carry a GroupByShaperExpression so a subsequent Select over the IGrouping is recognized. The definitive grouped-row
         // shaper is compiled in the gate; this key shaper is a lightweight placeholder.
         var keyShaper = ReplacingExpressionVisitor.Replace(keySelector.Parameters[0], source.ShaperExpression, keySelector.Body);
         var groupByShaper = new GroupByShaperExpression(keyShaper, source);
         return source.UpdateShaperExpression(groupByShaper);
+    }
+
+    // `new { x.Rank, x.Score }` for a row `x` of an anonymous type, also for the objects in it.
+    private static Expression WriteOutMembers(Expression row)
+    {
+        if (!MongoElementSelectorRewriter.IsAnonymousType(row.Type) || row.Type.GetConstructors() is not [var constructor])
+            return row;
+
+        var members = constructor.GetParameters().Select(p => row.Type.GetProperty(p.Name!)!).ToList();
+        return Expression.New(constructor, members.Select(m => WriteOutMembers(Expression.Property(row, m))), members);
     }
 
     protected override ShapedQueryExpression? TranslateLastOrDefault(ShapedQueryExpression source, LambdaExpression? predicate,
@@ -1711,6 +2434,9 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         if (mongoQueryExpression.Select.HasTerminalOperator)
             return null;
 
+        mongoQueryExpression.Select.UnwoundRootType =
+            (source.ShaperExpression.UnwrapIncludes() as StructuralTypeShaperExpression)?.StructuralType as IEntityType;
+
         // Query-syntax / explicit-result-selector form: a bare owned nav collection selector (o => o.Items.AsQueryable()), with
         // the real projection in the trailing Select (NativeSelectManyBinder.TryBindTransparentIdentifierProjection). The Inner
         // item shaper only type-checks as the TransparentIdentifier and lets an unsupported trailing projection fold during
@@ -1720,13 +2446,9 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
 
         // Cross-collection reference bare-nav: a correlated Queryable.Where(EntityQueryRoot, o => c.pk==o.fk)
         // collection selector. Same wrapped shape as owned bare-nav.
-        if (NativeSelectManyBinder.TryBindReferenceNavUnwind(mongoQueryExpression, collectionSelector))
-            return BuildBareNavWrappedShaper(source, mongoQueryExpression, resultSelector);
-
-        if (!NativeSelectManyBinder.TryBind(mongoQueryExpression, collectionSelector))
-            return null;
-
-        return BuildSelectManyWrappedShaper(source, mongoQueryExpression, collectionSelector, resultSelector, _projectionBindingExpressionVisitor);
+        return NativeSelectManyBinder.TryBindReferenceNavUnwind(mongoQueryExpression, collectionSelector)
+            ? BuildBareNavWrappedShaper(source, mongoQueryExpression, resultSelector)
+            : null;
     }
 
     /// <summary>
@@ -1746,29 +2468,6 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             ReplacingExpressionVisitor.Replace(resultSelector.Parameters[1], itemShaper, resultSelector.Body));
 
         return source.UpdateShaperExpression(wrapped);
-    }
-
-    /// <summary>
-    /// Builds the shaper for a native inner-<c>Select</c> owned-collection <c>SelectMany</c> after
-    /// <see cref="NativeSelectManyBinder.TryBind"/>: each projected member binds to the alias the binder registered, wrapped in
-    /// <paramref name="resultSelector"/>'s <c>TransparentIdentifier(Outer, Inner)</c> for the following <c>.Select(ti =&gt; ti.Inner)</c>.
-    /// </summary>
-    private static ShapedQueryExpression BuildSelectManyWrappedShaper(
-        ShapedQueryExpression source, MongoQueryExpression mongoQueryExpression, LambdaExpression collectionSelector,
-        LambdaExpression resultSelector, MongoProjectionBindingExpressionVisitor projectionBindingExpressionVisitor)
-    {
-        // TryBind already validated collectionSelector.Body as Queryable.Select(<source>, innerLambda).
-        var innerLambda = ((MethodCallExpression)collectionSelector.Body).Arguments[1].UnwrapLambdaFromQuote();
-        var innerShaper = BuildSelectManyResultShaper(mongoQueryExpression, innerLambda.Body, projectionBindingExpressionVisitor);
-
-        // Two nested single-argument Replace calls: EF8 lacks the list overload (a collection expression would
-        // bind to the single-Expression overload and fail with CS9174).
-        var wrappedShaper = ReplacingExpressionVisitor.Replace(
-            resultSelector.Parameters[0], source.ShaperExpression,
-            ReplacingExpressionVisitor.Replace(
-                resultSelector.Parameters[1], innerShaper, resultSelector.Body));
-
-        return source.UpdateShaperExpression(wrappedShaper);
     }
 
     // allowContainerElements: only the join-scope Select arm, whose binder (NativeJoinScopeProjectionBinder
@@ -1823,8 +2522,24 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
     // bare leaves, set-op operands; like BindGroupMember). The DOM shaper reads the value raw by alias.
     private static Expression BindProjectionByAlias(MongoQueryExpression mongoQueryExpression, string alias, Expression valueExpression)
     {
+        // A boxed value is read as what it is, and boxed again: `object` has no serializer that would. Null, where there is no value, boxes to null.
+        if (valueExpression is UnaryExpression { NodeType: ExpressionType.Convert } boxing
+            && boxing.Type == typeof(object)
+            && boxing.Operand.Type.IsValueType)
+        {
+            var type = boxing.Operand.Type;
+            return Expression.Convert(
+                BindProjectionByAlias(
+                    mongoQueryExpression, alias,
+                    Nullable.GetUnderlyingType(type) is null
+                        ? Expression.Convert(boxing.Operand, typeof(Nullable<>).MakeGenericType(type))
+                        : boxing.Operand),
+                typeof(object));
+        }
+
         var index = mongoQueryExpression.AddToProjection(valueExpression, alias);
-        return new ProjectionBindingExpression(mongoQueryExpression, index, valueExpression.Type);
+        return RuntimeClock.ReadAsLocalTime(
+            valueExpression, new ProjectionBindingExpression(mongoQueryExpression, index, valueExpression.Type));
     }
 
     // BindProjectionByAlias for join results (EF-444). When the folded leaf (the join's shaper substituted in) is a whole-entity
@@ -1839,50 +2554,37 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         MongoQueryExpression mongoQueryExpression, string alias, Expression valueExpression,
         MongoProjectionBindingExpressionVisitor projectionBindingExpressionVisitor, Expression? foldedExpression)
     {
-        var includeWrappers = new List<IncludeExpression>();
-        var unwrappedFoldedExpression = foldedExpression;
+        if (TryBindJoinedClientMember(mongoQueryExpression, alias, valueExpression, out var clientMember))
+        {
+            return clientMember;
+        }
+
+        if (foldedExpression is not null
+            && TryBindStructuralValue(mongoQueryExpression, alias, foldedExpression, out var structuralValue))
+        {
+            return structuralValue;
+        }
+
+        if (foldedExpression is not null
+            && projectionBindingExpressionVisitor.TryBindJoinedCollection(mongoQueryExpression, foldedExpression, out var collection))
+        {
+            return collection;
+        }
+
         // Two kinds of Include wrapper can be rebound:
         //  * Collection: NavigationExpression is left as is; its $lookup is registered by MongoProjectionBindingExpressionVisitor
         //    via VisitIncludeExpression below.
         //  * Reference (Set<Order>().Include(o => o.Customer).Select(o => new { o, o.CustomerID }), lowered to a LeftJoin): its
-        //    target is the join's Inner side, so its NavigationExpression is rebound by index like the leaf.
-        //    NativeJoinScopeProjectionBinder.TryResolveReferenceIncludeLevel admits only that shape and has staged the Inner
-        //    document into the $project.
-        // Anything else (a nested ThenInclude) falls through to BindProjectionByAlias, which fails loudly rather than yielding
+        //    target is the join's Inner side, so its NavigationExpression is rebound by index like the leaf, and so are the Includes
+        //    around it (a ThenInclude). NativeJoinScopeProjectionBinder.TryUnwrapIncludes admits only that shape and has staged the
+        //    Inner documents into the $project.
+        // Anything else falls through to BindProjectionByAlias, which fails loudly rather than yielding
         // silent nulls. Every wrapper is checked before anything is rebound, since AddToProjection mutates.
-        var allIncludesRebindable = true;
-        while (unwrappedFoldedExpression is IncludeExpression includeToUnwrap)
+        if (foldedExpression is not null && AreIncludesRebindable(foldedExpression))
         {
-            includeWrappers.Add(includeToUnwrap);
-            if (includeToUnwrap.Navigation is not { IsCollection: true } && !IsEmbeddedNavigation(includeToUnwrap.Navigation)
-                && !IsRebindableEntityShaper(includeToUnwrap.NavigationExpression))
-            {
-                allIncludesRebindable = false;
-            }
-
-            unwrappedFoldedExpression = includeToUnwrap.EntityExpression;
-        }
-
-        if (allIncludesRebindable && IsRebindableEntityShaper(unwrappedFoldedExpression))
-        {
-            var rebound = RebindEntityShaper(
-                mongoQueryExpression, (StructuralTypeShaperExpression)unwrappedFoldedExpression!, alias);
-
-            if (includeWrappers.Count == 0)
-            {
-                return rebound;
-            }
-
-            for (var i = includeWrappers.Count - 1; i >= 0; i--)
-            {
-                var navigationExpression = includeWrappers[i].Navigation is { IsCollection: true } || IsEmbeddedNavigation(includeWrappers[i].Navigation)
-                    ? includeWrappers[i].NavigationExpression
-                    : RebindEntityShaper(
-                        mongoQueryExpression, (StructuralTypeShaperExpression)includeWrappers[i].NavigationExpression, alias: null);
-                rebound = includeWrappers[i].Update(rebound, navigationExpression);
-            }
-
-            return projectionBindingExpressionVisitor.VisitIncludeExpression(mongoQueryExpression, (IncludeExpression)rebound);
+            return RebindIncludes(foldedExpression, alias) is var rebound && rebound is IncludeExpression reboundInclude
+                ? projectionBindingExpressionVisitor.VisitIncludeExpression(mongoQueryExpression, reboundInclude)
+                : rebound;
         }
 
         // A construction whose members are all whole-entity shapers (`o1 = new { o2 }`): the binder staged each level whole and
@@ -1905,6 +2607,97 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         return TryBindDocumentConstruction(mongoQueryExpression, alias, valueExpression, out var boundConstruction)
             ? boundConstruction
             : BindProjectionByAlias(mongoQueryExpression, alias, valueExpression);
+
+        // An owned object is read from the document of its owner, so only the references that are included below it are rebound.
+        static bool AreIncludesRebindable(Expression expression, bool isOwned = false)
+            => expression is IncludeExpression include
+                ? AreIncludesRebindable(include.EntityExpression, isOwned)
+                  && (include.Navigation is { IsCollection: true }
+                      || AreIncludesRebindable(include.NavigationExpression, IsEmbeddedNavigation(include.Navigation)))
+                : isOwned || IsRebindableEntityShaper(expression);
+
+        Expression RebindIncludes(Expression expression, string? entityAlias, bool isOwned = false)
+            => expression is IncludeExpression include
+                ? include.Update(
+                    RebindIncludes(include.EntityExpression, entityAlias, isOwned),
+                    include.Navigation is { IsCollection: true }
+                        ? include.NavigationExpression
+                        : RebindIncludes(include.NavigationExpression, null, IsEmbeddedNavigation(include.Navigation)))
+                : isOwned
+                    ? expression
+                    : RebindEntityShaper(mongoQueryExpression, (StructuralTypeShaperExpression)expression, entityAlias);
+    }
+
+    // The read side of what NativeJoinScopeProjectionBinder stages for a whole complex value and for an owned object of a joined entity.
+    private static bool TryBindStructuralValue(
+        MongoQueryExpression mongoQueryExpression, string alias, Expression foldedExpression, [NotNullWhen(true)] out Expression? bound)
+    {
+        bound = null;
+        var value = NativeJoinScopeProjectionBinder.UnwrapLifting(foldedExpression);
+        if (mongoQueryExpression.Select.Projection.FirstOrDefault(p => p.Alias == alias).Expression
+            is MongoElementRefExpression { ComplexValue: { } complexProperty })
+        {
+            // The entity's document is known here. Once the shaper is replaced, all that is left is its type, which another document may share.
+            var source = MongoProjectionBindingExpressionVisitor.ResolveJoinedEntities(mongoQueryExpression, value);
+            var index = mongoQueryExpression.AddToProjection(value, alias);
+            bound = new ComplexValueProjectionExpression(
+                new ProjectionBindingExpression(mongoQueryExpression, index, value.Type), complexProperty, source);
+        }
+        else if (NativeJoinScopeTranslator.TryMatchOwnedReference(
+                     foldedExpression,
+                     e => IsRebindableEntityShaper(e) ? ((StructuralTypeShaperExpression)e).StructuralType as IEntityType : null,
+                     out var owner, out var path))
+        {
+            var projection = GetEntityProjection(mongoQueryExpression, (StructuralTypeShaperExpression)owner);
+            foreach (var navigation in path.SkipLast(1))
+            {
+                projection = (EntityProjectionExpression)projection.BindNavigation(navigation);
+            }
+
+            bound = MongoProjectionBindingExpressionVisitor.ConvertCollection(
+                MongoProjectionBindingExpressionVisitor.CreateOwnedNavigationShaper(path[^1], projection), foldedExpression.Type);
+        }
+
+        if (bound is not null && bound.Type != foldedExpression.Type)
+        {
+            bound = Expression.Convert(bound, foldedExpression.Type);
+        }
+
+        return bound is not null;
+    }
+
+    // A member the shaper constructs over a join scope (NativeJoinScopeProjectionBinder.TryStageClientMember): binds each node that reads the row
+    // under the alias it was staged with, and keeps the rest.
+    private static bool TryBindJoinedClientMember(
+        MongoQueryExpression mongoQueryExpression, string memberName, Expression valueExpression, [NotNullWhen(true)] out Expression? bound)
+    {
+        bound = mongoQueryExpression.Select.TryGetJoinedClientMember(memberName, out var reads)
+            ? new JoinedClientMemberBinder(mongoQueryExpression, reads).Visit(valueExpression)
+            : null;
+        return bound is not null;
+    }
+
+    private sealed class JoinedClientMemberBinder(
+        MongoQueryExpression mongoQueryExpression, IReadOnlyDictionary<Expression, string> reads) : System.Linq.Expressions.ExpressionVisitor
+    {
+        [return: NotNullIfNotNull(nameof(node))]
+        public override Expression? Visit(Expression? node)
+            => node is not null && reads.TryGetValue(node, out var alias)
+                ? TryBindDocumentConstruction(mongoQueryExpression, alias, node, out var construction)
+                    ? construction
+                    : BindProjectionByAlias(mongoQueryExpression, alias, node)
+                : MongoProjectionBindingExpressionVisitor.TryBindQueryParameter(node) ?? base.Visit(node);
+
+        // A change of case is null for a null, and so is a step or a literal after it, as in the Select of any other query.
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+            => NativeCaseMapping.IsCaseMappingCall(node) || NativeCaseMapping.IsClientStringChainStep(node)
+                ? MongoProjectionBindingExpressionVisitor.NullPropagatingStringCall(node, Visit(node.Object)!)
+                : base.VisitMethodCall(node);
+
+        protected override Expression VisitBinary(BinaryExpression node)
+            => NativeCaseMapping.TryMatchClientStringConcat(node, out var mapped, out var literal, out var mappedIsLeft)
+                ? MongoProjectionBindingExpressionVisitor.NullPropagatingStringConcat(Visit(mapped)!, literal, mappedIsLeft, node.Method)
+                : base.VisitBinary(node);
     }
 
     // Registers the MongoDocumentConstructionExpression already staged under `alias` (if any) in place of the raw
@@ -1939,15 +2732,24 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
     private static Expression RebindEntityShaper(
         MongoQueryExpression mongoQueryExpression, StructuralTypeShaperExpression shaper, string? alias)
     {
-        var shaperBinding = (ProjectionBindingExpression)shaper.ValueBufferExpression;
-        var entityProjection = shaperBinding.Index is int existingIndex
-                               && shaperBinding.QueryExpression == mongoQueryExpression
-            ? (EntityProjectionExpression)mongoQueryExpression.Projection[existingIndex].Expression
-            : (EntityProjectionExpression)mongoQueryExpression.GetMappedProjection(shaperBinding.ProjectionMember!);
-
-        var entityIndex = mongoQueryExpression.AddToProjection(entityProjection, alias);
+        // An earlier Select of the entity alone has registered it as the whole document, which it no longer is under an alias.
+        var projection = GetEntityProjection(mongoQueryExpression, shaper);
+        var isWholeDocument = mongoQueryExpression.Projection.Any(p => p.Alias is null && p.Expression.Equals(projection));
+        var entityIndex = mongoQueryExpression.AddToProjection(
+            projection, alias, reuseUnderOtherAlias: alias is null || !isWholeDocument);
 
         return shaper.Update(new ProjectionBindingExpression(mongoQueryExpression, entityIndex, typeof(ValueBuffer)));
+    }
+
+    private static EntityProjectionExpression GetEntityProjection(
+        MongoQueryExpression mongoQueryExpression, StructuralTypeShaperExpression shaper)
+    {
+        var shaperBinding = (ProjectionBindingExpression)shaper.ValueBufferExpression;
+        return shaperBinding.Index is int existingIndex
+               && shaperBinding.QueryExpression == mongoQueryExpression
+            ? (EntityProjectionExpression)mongoQueryExpression.Projection[existingIndex].Expression
+            : (EntityProjectionExpression)mongoQueryExpression.GetMappedProjection(
+                MongoProjectionBindingExpressionVisitor.RequireProjectionMember(shaperBinding, shaper.StructuralType));
     }
 
     protected override ShapedQueryExpression? TranslateSelectMany(ShapedQueryExpression source, LambdaExpression selector)

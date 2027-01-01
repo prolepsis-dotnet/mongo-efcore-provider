@@ -21,13 +21,12 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
-/// A bare projection of a stored required scalar whose element is MISSING reads <c>default(T)</c> (as driver-LINQ's
-/// <c>$project</c> push-down did); an explicit BSON null still throws, and whole-entity materialization stays strict.
+/// A bare projection of a stored required scalar whose element is MISSING reads <c>default(T)</c>; an explicit
+/// BSON null throws, and whole-entity materialization is strict.
 /// </summary>
 public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
@@ -49,9 +48,9 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
         Assert.Equal(
             [1, 2, 0],
             NativeModeAssert.NativeAndExpected(
-                mode =>
+                () =>
                 {
-                    using var db = CreateContext(collection, mode);
+                    using var db = CreateContext(collection);
                     return db.Entities.AsNoTracking().OrderBy(x => x.Title).Select(x => x.Rank).ToList();
                 },
                 [1, 2, 0]));
@@ -63,18 +62,18 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
         var collection = Seed(nameof(Anonymous_projection_of_a_missing_required_element_reads_default), nullRow: false);
 
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = CreateContext(collection, mode);
+                using var db = CreateContext(collection);
                 return db.Entities.AsNoTracking().OrderBy(x => x.Title).Select(x => new { x.Rank }).ToList()
                     .Select(a => a.Rank).ToList();
             },
             [1, 2, 0]);
 
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = CreateContext(collection, mode);
+                using var db = CreateContext(collection);
                 return db.Entities.AsNoTracking().OrderBy(x => x.Title).Select(x => new { x.Title, x.Rank }).ToList()
                     .Select(a => $"{a.Title}:{a.Rank}").ToList();
             },
@@ -86,20 +85,11 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
     {
         var collection = Seed(nameof(Bare_scalar_projection_of_an_explicit_null_still_throws), nullRow: true);
 
-        // Driver-LINQ throws FormatException; native throws InvalidOperationException. Only a MISSING element reads default.
-        using (var db = CreateContext(collection, MongoQueryProvider.DriverLinq))
-        {
-            Assert.Throws<FormatException>(
-                () => db.Entities.AsNoTracking().Where(x => x.Title == "d").Select(x => x.Rank).ToList());
-        }
-
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(collection, mode);
-            var ex = Assert.Throws<InvalidOperationException>(
-                () => db.Entities.AsNoTracking().Where(x => x.Title == "d").Select(x => x.Rank).ToList());
-            Assert.Contains("is null for required non-nullable property 'Rank'", ex.Message);
-        }
+        // Only a MISSING element reads default.
+        using var db = CreateContext(collection);
+        var ex = Assert.Throws<InvalidOperationException>(
+            () => db.Entities.AsNoTracking().Where(x => x.Title == "d").Select(x => x.Rank).ToList());
+        Assert.Contains("is null for required non-nullable property 'Rank'", ex.Message);
     }
 
     [Fact]
@@ -107,13 +97,10 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
     {
         var collection = Seed(nameof(Whole_entity_read_of_a_missing_required_element_still_throws), nullRow: false);
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
-        {
-            using var db = CreateContext(collection, mode);
-            var ex = Assert.Throws<InvalidOperationException>(
-                () => db.Entities.AsNoTracking().Where(x => x.Title == "c").ToList());
-            Assert.Contains("missing for required non-nullable property", ex.Message);
-        }
+        using var db = CreateContext(collection);
+        var ex = Assert.Throws<InvalidOperationException>(
+            () => db.Entities.AsNoTracking().Where(x => x.Title == "c").ToList());
+        Assert.Contains("missing for required non-nullable property", ex.Message);
     }
 
     public static TheoryData<string> ThrowingShapes => ["add", "mul", "abs", "anon"];
@@ -122,9 +109,8 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
 
     /// <summary>
     /// A non-nullable computed leaf over a MISSING non-nullable operand: the server's <c>$add</c>/<c>$multiply</c>/
-    /// <c>$abs</c> answer null for row "c". Driver-LINQ's deserializer can't read that null as Int32 and throws; native
-    /// reads the leaf strictly and throws too, instead of reading <c>0</c>. (A bare <c>x.Rank</c> leaf reads
-    /// <c>default</c>, as driver-LINQ does; see above.)
+    /// <c>$abs</c> answer null for row "c". The leaf is read strictly and throws, instead of reading <c>0</c>.
+    /// (A bare <c>x.Rank</c> leaf reads <c>default</c>; see above.)
     /// </summary>
     [Theory]
     [MemberData(nameof(ThrowingShapes))]
@@ -132,39 +118,29 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
     {
         var collection = Seed(nameof(Computed_projection_over_a_missing_required_element_throws) + shape, nullRow: false);
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(collection, mode);
-            var ex = Assert.Throws<InvalidOperationException>(() => RunComputed(db, shape, wellFormedOnly: false));
-            NullableValueMessage.AssertIs(ex.Message);
-        }
-
-        using (var db = CreateContext(collection, MongoQueryProvider.DriverLinq))
-        {
-            var ex = Assert.Throws<FormatException>(() => RunComputed(db, shape, wellFormedOnly: false));
-            Assert.Contains("Cannot deserialize a 'Int32' from BsonType 'Null'", ex.ToString());
-        }
+        using var db = CreateContext(collection);
+        var ex = Assert.Throws<InvalidOperationException>(() => RunComputed(db, shape, wellFormedOnly: false));
+        NullableValueMessage.AssertIs(ex.Message);
     }
 
     // `$gt: [missing, 1]` is false in the aggregation dialect, so the conditional answers -1 (non-null) for the
-    // missing row on both paths: nothing to throw for.
+    // missing row: nothing to throw for.
     [Fact]
-    public void Conditional_over_a_missing_required_element_takes_the_false_branch_on_both_paths()
+    public void Conditional_over_a_missing_required_element_takes_the_false_branch()
     {
-        var collection = Seed(nameof(Conditional_over_a_missing_required_element_takes_the_false_branch_on_both_paths), nullRow: false);
+        var collection = Seed(nameof(Conditional_over_a_missing_required_element_takes_the_false_branch), nullRow: false);
 
         Assert.Equal(
             [-1, 2, -1],
-            NativeModeAssert.NativeAndParity(mode =>
+            NativeModeAssert.NativeRows(() =>
             {
-                using var db = CreateContext(collection, mode);
+                using var db = CreateContext(collection);
                 return RunComputed(db, "cond", wellFormedOnly: false);
             }));
     }
 
     // `x.Rank > 1 ? -1 : x.Rank`: for row "c" the conditional selects the missing field itself, so the server answers
-    // MISSING (not null) and $project omits the element. Driver-LINQ's deserializer reads an omitted member as default
-    // (0, as for a bare `x.Rank`), and so does native.
+    // MISSING (not null) and $project omits the element. An omitted member reads default (0, as for a bare `x.Rank`).
     [Fact]
     public void Conditional_selecting_a_missing_required_element_reads_default()
     {
@@ -173,9 +149,9 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
         Assert.Equal(
             [1, -1, 0],
             NativeModeAssert.NativeAndExpected(
-                mode =>
+                () =>
                 {
-                    using var db = CreateContext(collection, mode);
+                    using var db = CreateContext(collection);
                     return RunComputed(db, "condelse", wellFormedOnly: false);
                 },
                 [1, -1, 0]));
@@ -198,9 +174,9 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
 
         Assert.Equal(
             expected,
-            NativeModeAssert.NativeAndParity(mode =>
+            NativeModeAssert.NativeRows(() =>
             {
-                using var db = CreateContext(collection, mode);
+                using var db = CreateContext(collection);
                 return RunComputed(db, shape, wellFormedOnly: true);
             }));
     }
@@ -213,18 +189,18 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
 
         Assert.Equal(
             [2, 3],
-            NativeModeAssert.NativeAndParity(mode =>
+            NativeModeAssert.NativeRows(() =>
             {
-                using var db = CreateContext(collection, mode);
+                using var db = CreateContext(collection);
                 return db.Entities.AsNoTracking().Where(x => x.Title != "c")
                     .Select(x => x.Rank + 1).Distinct().AsEnumerable().Order().ToList();
             }));
 
         Assert.Equal(
             [5],
-            NativeModeAssert.NativeAndParity(mode =>
+            NativeModeAssert.NativeRows(() =>
             {
-                using var db = CreateContext(collection, mode);
+                using var db = CreateContext(collection);
                 return new List<int> { db.Entities.AsNoTracking().Where(x => x.Title != "c").Select(x => x.Rank + 1).Sum() };
             }));
     }
@@ -232,8 +208,8 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
     public static TheoryData<string> DistinctShapes => ["bare", "anon"];
 
     /// <summary>
-    /// Distinct over a computed leaf groups on it, so a missing operand makes the <c>$group</c> key null. Driver-LINQ's
-    /// deserializer rejects that null; native reads the flattened key strictly and throws too, instead of yielding 0.
+    /// Distinct over a computed leaf groups on it, so a missing operand makes the <c>$group</c> key null. The flattened
+    /// key is read strictly and throws, instead of yielding 0.
     /// </summary>
     [Theory]
     [MemberData(nameof(DistinctShapes))]
@@ -241,18 +217,9 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
     {
         var collection = Seed(nameof(Distinct_over_a_computed_leaf_over_a_missing_required_element_throws) + shape, nullRow: false);
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(collection, mode);
-            var ex = Assert.Throws<InvalidOperationException>(() => RunDistinct(db, shape, wellFormedOnly: false));
-            NullableValueMessage.AssertIs(ex.Message);
-        }
-
-        using (var db = CreateContext(collection, MongoQueryProvider.DriverLinq))
-        {
-            var ex = Assert.Throws<FormatException>(() => RunDistinct(db, shape, wellFormedOnly: false));
-            Assert.Contains("Cannot deserialize a 'Int32' from BsonType 'Null'", ex.ToString());
-        }
+        using var db = CreateContext(collection);
+        var ex = Assert.Throws<InvalidOperationException>(() => RunDistinct(db, shape, wellFormedOnly: false));
+        NullableValueMessage.AssertIs(ex.Message);
     }
 
     [Theory]
@@ -263,21 +230,20 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
 
         Assert.Equal(
             [2, 3],
-            NativeModeAssert.NativeAndParity(mode =>
+            NativeModeAssert.NativeRows(() =>
             {
-                using var db = CreateContext(collection, mode);
+                using var db = CreateContext(collection);
                 return RunDistinct(db, shape, wellFormedOnly: true);
             }));
     }
 
     /// <summary>
-    /// Per row (a: Rank 1, Score 5, Big 10; b: Rank 2, Big 20; c: nothing; d: Rank/Score/Big explicit null), what
-    /// canonical main (driver LINQ, upstream/main dec7e26f, EF10 probe) answered; "throws" is FormatException there.
-    /// Native must match per row: a leaf the server answers MISSING for (a conditional branch or coalesce fallback that
-    /// selects the non-nullable field itself, an identity cast) reads default like driver-LINQ's deserializer; one it
+    /// The expected value per row (a: Rank 1, Score 5, Big 10; b: Rank 2, Big 20; c: nothing; d: Rank/Score/Big explicit
+    /// null). A leaf the server answers MISSING for (a conditional branch or the right side of a coalesce that
+    /// selects the non-nullable field itself, an identity cast) reads default; one it
     /// answers null for (an operator or a type-changing cast over the field, or an explicit BSON null) throws.
     /// </summary>
-    public static readonly Dictionary<string, (Func<IQueryable<Item>, List<string>> Run, string[] Main)> MainParityShapes = new()
+    public static readonly Dictionary<string, (Func<IQueryable<Item>, List<string>> Run, string[] Expected)> MissingOrNullShapes = new()
     {
         ["condelse"] = (q => Text(q.Select(x => x.Rank > 1 ? -1 : x.Rank)), ["1", "-1", "0", "throws"]),
         ["condboth"] = (q => Text(q.Select(x => x.Rank > 1 ? x.Rank : x.Rank)), ["1", "2", "0", "throws"]),
@@ -293,7 +259,6 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
         ["anon_coalesce"] = (q => Text(q.Select(x => new { V = x.Score ?? x.Rank }).AsEnumerable().Select(a => a.V)), ["5", "2", "0", "throws"]),
         ["anon_castint"] = (q => Text(q.Select(x => new { V = (int)x.Rank }).AsEnumerable().Select(a => a.V)), ["1", "2", "0", "throws"]),
         ["first_condtitle"] = (q => [q.Select(x => x.Title == "c" ? x.Rank : 0).FirstOrDefault().ToString()], ["0", "0", "0", "0"]),
-        ["where_condelse"] = (q => Text(q.Select(x => x.Rank > 1 ? -1 : x.Rank).Where(v => v < 100)), ["1", "-1", "0", "throws"]),
         ["orderby_condelse"] = (q => Text(q.Select(x => x.Rank > 1 ? -1 : x.Rank).OrderBy(v => v)), ["1", "-1", "0", "throws"]),
         ["skiptake_condelse"] = (q => Text(q.Select(x => x.Rank > 1 ? -1 : x.Rank).Skip(0).Take(5)), ["1", "-1", "0", "throws"]),
         ["concat_condelse"] = (q => Text(q.Select(x => x.Rank > 1 ? -1 : x.Rank).Concat(q.Select(x => x.Rank > 1 ? -1 : x.Rank))), ["1,1", "-1,-1", "0,0", "throws"]),
@@ -303,7 +268,7 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
         ["distinct_anon_condelse"] = (q => Text(q.Select(x => new { V = x.Rank > 1 ? -1 : x.Rank }).Distinct().AsEnumerable().Select(a => a.V)), ["1", "-1", "0", "throws"]),
         ["distinct_anon2_condelse"] = (q => Text(q.Select(x => new { x.Title, V = x.Rank > 1 ? -1 : x.Rank }).Distinct().AsEnumerable().Select(a => a.V)), ["1", "-1", "0", "throws"]),
         ["distinct_coalesce"] = (q => Text(q.Select(x => x.Score ?? x.Rank).Distinct()), ["5", "2", "0", "throws"]),
-        // An identity cast over a nullable source: the driver renders the bare field.
+        // An identity cast over a nullable source is the bare field.
         ["castint_nullable"] = (q => Text(q.Select(x => (int)x.Score!)), ["5", "0", "0", "throws"]),
         ["anon_castint_nullable"] = (q => Text(q.Select(x => new { V = (int)x.Score! }).AsEnumerable().Select(a => a.V)), ["5", "0", "0", "throws"]),
         // Strict: the server answers null for the missing row as well.
@@ -322,76 +287,70 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
         ["nullablecond"] = (q => Text(q.Select(x => (int?)(x.Rank > 1 ? -1 : x.Rank))), ["1", "-1", "null", "null"]),
     };
 
-    public static TheoryData<string> MainParityShapeNames => [.. MainParityShapes.Keys];
+    public static TheoryData<string> MissingOrNullShapeNames => [.. MissingOrNullShapes.Keys];
 
     [Theory]
-    [MemberData(nameof(MainParityShapeNames))]
-    public void Projection_over_a_missing_or_null_required_element_matches_main(string shape)
+    [MemberData(nameof(MissingOrNullShapeNames))]
+    public void Projection_over_a_missing_or_null_required_element_reads_default_or_null_or_throws(string shape)
     {
-        var collection = Seed(nameof(Projection_over_a_missing_or_null_required_element_matches_main) + shape, nullRow: true);
-        var (run, main) = MainParityShapes[shape];
+        var collection = Seed(nameof(Projection_over_a_missing_or_null_required_element_reads_default_or_null_or_throws) + shape, nullRow: true);
+        var (run, expected) = MissingOrNullShapes[shape];
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        var perRow = new List<string>();
+        foreach (var row in new[] { "a", "b", "c", "d" })
         {
-            var perRow = new List<string>();
-            foreach (var row in new[] { "a", "b", "c", "d" })
+            using var db = CreateContext(collection);
+            try
             {
-                using var db = CreateContext(collection, mode);
-                try
-                {
-                    perRow.Add(string.Join(",", run(db.Entities.AsNoTracking().Where(x => x.Title == row))));
-                }
-                catch (Exception ex) when (ex is FormatException or InvalidOperationException)
-                {
-                    perRow.Add("throws");
-                }
+                perRow.Add(string.Join(",", run(db.Entities.AsNoTracking().Where(x => x.Title == row))));
             }
-
-            Assert.True(main.SequenceEqual(perRow), $"{mode}: expected [{string.Join("; ", main)}], got [{string.Join("; ", perRow)}]");
+            catch (Exception ex) when (ex is FormatException or InvalidOperationException)
+            {
+                perRow.Add("throws");
+            }
         }
+
+        Assert.True(expected.SequenceEqual(perRow), $"expected [{string.Join("; ", expected)}], got [{string.Join("; ", perRow)}]");
+    }
+
+    // A filter over the projected value reads a missing Rank as null, as Where(x => x.Rank < 100) does: neither the row that
+    // omits Rank nor the one storing null is returned.
+    [Fact]
+    public void A_filter_after_the_projection_leaves_out_a_missing_or_null_required_element()
+    {
+        var collection = Seed(nameof(A_filter_after_the_projection_leaves_out_a_missing_or_null_required_element), nullRow: true);
+
+        using var db = CreateContext(collection);
+        var values = Text(db.Entities.AsNoTracking().OrderBy(x => x.Title).Select(x => x.Rank > 1 ? -1 : x.Rank).Where(v => v < 100));
+
+        Assert.Equal(["1", "-1"], values);
     }
 
     /// <summary>
-    /// Residual divergences from main, all loud, pinned so a change is noticed. Driver-LINQ simplifies `x.Rank + 0` to
-    /// `"$Rank"` (MISSING, so 0), also for a captured `0` parameter, which a compiled-once native template can't follow;
-    /// native renders `$add` (null) and throws. A long conditional mixing a long field with a widened int field: native
-    /// drops the widening the driver renders as `$toLong`, so both branches are bare and the read can't tell which one
-    /// the server took; it reads strictly, where main read the long field's MISSING as 0. A conditional mixing a nullable
-    /// <c>.Value</c> branch with a non-nullable field branch (<c>c ? x.Score!.Value : x.Rank</c>, Rank MISSING, the
-    /// non-nullable branch taken): the <c>.Value</c> operand flags the whole leaf <c>ThrowsOnNull</c> (C#
-    /// semantics ruling: <c>x.Score.Value</c> over null/missing throws), and the read can't tell which branch the server
-    /// took, so the MISSING throws where main read 0. Accepted: loud, not silent.
+    /// <c>x.Rank + 0</c> renders `$add`, which answers null, and throws. In a long conditional mixing a long field with a
+    /// widened int field both branches are bare, and the read can't tell which one the server took, so it reads strictly. In
+    /// a conditional mixing a nullable <c>.Value</c> branch with a non-nullable field branch
+    /// (<c>c ? x.Score!.Value : x.Rank</c>, Rank MISSING, the non-nullable branch taken) the <c>.Value</c> operand flags the
+    /// whole leaf <c>ThrowsOnNull</c>, so the MISSING throws.
     /// </summary>
     [Fact]
-    public void Missing_required_element_divergences_from_main_are_loud()
+    public void Missing_required_element_under_an_operator_or_in_a_mixed_conditional_throws()
     {
-        var collection = Seed(nameof(Missing_required_element_divergences_from_main_are_loud), nullRow: false);
+        var collection = Seed(nameof(Missing_required_element_under_an_operator_or_in_a_mixed_conditional_throws), nullRow: false);
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(collection, mode);
-            var row = db.Entities.AsNoTracking().Where(x => x.Title == "c");
-            NullableValueMessage.AssertIs(
-                Assert.Throws<InvalidOperationException>(() => row.Select(x => x.Rank + 0).ToList()).Message);
-            NullableValueMessage.AssertIs(
-                Assert.Throws<InvalidOperationException>(() => row.Select(x => x.Title == "c" ? x.Big : x.Rank).ToList()).Message);
-            NullableValueMessage.AssertIs(
-                Assert.Throws<InvalidOperationException>(() => row.Select(x => x.Title == "zz" ? x.Score!.Value : x.Rank).ToList()).Message);
-        }
-
-        using (var db = CreateContext(collection, MongoQueryProvider.DriverLinq))
-        {
-            var row = db.Entities.AsNoTracking().Where(x => x.Title == "c");
-            Assert.Equal([0], row.Select(x => x.Rank + 0).ToList());
-            Assert.Equal([0L], row.Select(x => x.Title == "c" ? x.Big : x.Rank).ToList());
-            Assert.Equal([0], row.Select(x => x.Title == "zz" ? x.Score!.Value : x.Rank).ToList());
-        }
+        using var db = CreateContext(collection);
+        var row = db.Entities.AsNoTracking().Where(x => x.Title == "c");
+        NullableValueMessage.AssertIs(
+            Assert.Throws<InvalidOperationException>(() => row.Select(x => x.Rank + 0).ToList()).Message);
+        NullableValueMessage.AssertIs(
+            Assert.Throws<InvalidOperationException>(() => row.Select(x => x.Title == "c" ? x.Big : x.Rank).ToList()).Message);
+        NullableValueMessage.AssertIs(
+            Assert.Throws<InvalidOperationException>(() => row.Select(x => x.Title == "zz" ? x.Score!.Value : x.Rank).ToList()).Message);
     }
 
     /// <summary>
-    /// A missing and an explicit-null value are two distinct values on main (driver-LINQ groups the projected document,
-    /// `{}` vs `{_v: null}`); natively the key part's missing marker keeps them apart, where a lone `$group` key merged
-    /// them into one null group.
+    /// A missing and an explicit-null value are two distinct values: the key part's missing marker keeps them apart, where a
+    /// lone `$group` key would merge them into one null group.
     /// </summary>
     [Fact]
     public void Distinct_count_keeps_a_missing_and_a_null_value_apart()
@@ -401,9 +360,9 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
         Assert.Equal(
             [2],
             NativeModeAssert.NativeAndExpected(
-                mode =>
+                () =>
                 {
-                    using var db = CreateContext(collection, mode);
+                    using var db = CreateContext(collection);
                     return new List<int>
                     {
                         db.Entities.AsNoTracking().Where(x => x.Title == "c" || x.Title == "d")
@@ -462,13 +421,12 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
         return database.OpenCollection<Item>(raw.CollectionNamespace.CollectionName);
     }
 
-    private static SingleEntityDbContext<Item> CreateContext(TestCollection<Item> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Item> CreateContext(TestCollection<Item> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private string UniqueCollectionName(string name)

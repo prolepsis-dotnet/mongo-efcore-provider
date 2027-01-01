@@ -14,6 +14,7 @@
  */
 
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Query.Associations;
 using Microsoft.EntityFrameworkCore.Query.Associations.OwnedNavigations;
 using Microsoft.EntityFrameworkCore.TestUtilities;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
@@ -55,25 +56,29 @@ public class OwnedNavigationsProjectionMongoTest(OwnedNavigationsMongoFixture fi
     public override Task Select_optional_nested_on_required_associate(QueryTrackingBehavior queryTrackingBehavior)
         => base.Select_optional_nested_on_required_associate(queryTrackingBehavior);
 
-    // Fails: Projecting through an optional owned associate that is null throws NullReferenceException EF-X861
     public override Task Select_required_nested_on_optional_associate(QueryTrackingBehavior queryTrackingBehavior)
-        => SpecFails.AsyncSomeRows<global::System.NullReferenceException>(() => base.Select_required_nested_on_optional_associate(queryTrackingBehavior), "Object reference not set to an instance of an object.");
+        => base.Select_required_nested_on_optional_associate(queryTrackingBehavior);
 
-    // Fails: Projecting through an optional owned associate that is null throws NullReferenceException EF-X861
     public override Task Select_optional_nested_on_optional_associate(QueryTrackingBehavior queryTrackingBehavior)
-        => SpecFails.AsyncSomeRows<global::System.NullReferenceException>(() => base.Select_optional_nested_on_optional_associate(queryTrackingBehavior), "Object reference not set to an instance of an object.");
+        => base.Select_optional_nested_on_optional_associate(queryTrackingBehavior);
 
-    // Fails: Projecting through an optional owned associate that is null throws NullReferenceException EF-X861
     public override Task Select_required_associate_via_optional_navigation(QueryTrackingBehavior queryTrackingBehavior)
-        => SpecFails.ThrowsAsync(() => base.Select_required_associate_via_optional_navigation(queryTrackingBehavior));
+        => queryTrackingBehavior == QueryTrackingBehavior.TrackAll
+            ? SpecFails.ThrowsAsync<global::System.InvalidOperationException>(
+                () => base.Select_required_associate_via_optional_navigation(queryTrackingBehavior), "without a corresponding owner")
+            : base.Select_required_associate_via_optional_navigation(queryTrackingBehavior);
 
-    // Fails: Different exception type than the relational providers throw (NullReference / ExpressionNotSupported / NotSupported) EF-X853
+    // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
     public override Task Select_unmapped_associate_scalar_property(QueryTrackingBehavior queryTrackingBehavior)
-        => SpecFails.ThrowsAsync(() => base.Select_unmapped_associate_scalar_property(queryTrackingBehavior));
+        => queryTrackingBehavior == QueryTrackingBehavior.TrackAll
+            ? SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(
+                () => base.Select_unmapped_associate_scalar_property(queryTrackingBehavior), "NativeTranslationNotSupportedException")
+            : SpecFails.TranslationFailedAsync(() => base.Select_unmapped_associate_scalar_property(queryTrackingBehavior));
 
-    // Fails: Untranslatable client method in projection: driver ExpressionNotSupportedException instead of client evaluation EF-X855
-    public override Task Select_untranslatable_method_on_associate_scalar_property(QueryTrackingBehavior queryTrackingBehavior)
-        => SpecFails.ThrowsAsync(() => base.Select_untranslatable_method_on_associate_scalar_property(queryTrackingBehavior));
+    public override async Task Select_untranslatable_method_on_associate_scalar_property(QueryTrackingBehavior queryTrackingBehavior)
+    {
+        await base.Select_untranslatable_method_on_associate_scalar_property(queryTrackingBehavior);
+    }
 
     public override Task Select_associate_collection(QueryTrackingBehavior queryTrackingBehavior)
         => base.Select_associate_collection(queryTrackingBehavior);
@@ -81,9 +86,16 @@ public class OwnedNavigationsProjectionMongoTest(OwnedNavigationsMongoFixture fi
     public override Task Select_nested_collection_on_required_associate(QueryTrackingBehavior queryTrackingBehavior)
         => base.Select_nested_collection_on_required_associate(queryTrackingBehavior);
 
-    // Fails: Nested collection of a null optional owned associate throws "required but not present in BsonDocument" EF-X862
+    // As the relational owned navigation suites: the nested collection of an associate that is not there is empty.
     public override Task Select_nested_collection_on_optional_associate(QueryTrackingBehavior queryTrackingBehavior)
-        => SpecFails.AsyncSomeRows<global::System.InvalidOperationException>(() => base.Select_nested_collection_on_optional_associate(queryTrackingBehavior), "required but not present");
+        => queryTrackingBehavior is QueryTrackingBehavior.TrackAll
+            ? base.Select_nested_collection_on_optional_associate(queryTrackingBehavior)
+            : AssertQuery(
+                ss => ss.Set<RootEntity>().OrderBy(e => e.Id).Select(x => x.OptionalAssociate!.NestedCollection),
+                ss => ss.Set<RootEntity>().OrderBy(e => e.Id).Select(x => x.OptionalAssociate!.NestedCollection ?? new List<NestedAssociateType>()),
+                assertOrder: true,
+                elementAsserter: (e, a) => AssertCollection(e, a, elementSorter: r => r.Id),
+                queryTrackingBehavior: queryTrackingBehavior);
 
     public override Task SelectMany_associate_collection(QueryTrackingBehavior queryTrackingBehavior)
         => base.SelectMany_associate_collection(queryTrackingBehavior);

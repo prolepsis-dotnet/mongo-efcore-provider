@@ -25,7 +25,6 @@ using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -50,13 +49,11 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
 {
     // Tier 1 (FK-property name): PRoot and PMid both declare "LeafId".
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void Colliding_fk_name_transitive_hop_reads_the_intermediate_not_the_root(MongoQueryProvider mode)
+    [Fact]
+    public void Colliding_fk_name_transitive_hop_reads_the_intermediate_not_the_root()
     {
         using var db = CreateCollidingContext(
-            nameof(Colliding_fk_name_transitive_hop_reads_the_intermediate_not_the_root), mode);
+            nameof(Colliding_fk_name_transitive_hop_reads_the_intermediate_not_the_root));
 
         var results = db.PRoots
             .Include(r => r.Mid)
@@ -78,7 +75,7 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
     public void Colliding_fk_name_transitive_hop_prefixes_the_second_localField()
     {
         using var db = CreateCollidingContext(
-            nameof(Colliding_fk_name_transitive_hop_prefixes_the_second_localField), MongoQueryProvider.Native,
+            nameof(Colliding_fk_name_transitive_hop_prefixes_the_second_localField),
             out var spyLogger);
 
         var results = db.PRoots.Include(r => r.Mid).ThenInclude(m => m.Leaf).ToList();
@@ -97,7 +94,7 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
     {
         // reference ThenInclude chain goes native.
         using var db = CreateCollidingContext(
-            nameof(Colliding_fk_name_transitive_hop_now_goes_native_under_NativeOnly), MongoQueryProvider.NativeOnly);
+            nameof(Colliding_fk_name_transitive_hop_now_goes_native_under_NativeOnly));
 
         var results = db.PRoots.Include(r => r.Mid).ThenInclude(m => m.Leaf).ToList();
 
@@ -108,13 +105,11 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
     // Tier 2 (target type only): no name collision (the root's FK is "SideLeafId"), but the root has a
     // navigation to the leaf type.
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void Renamed_fk_transitive_hop_reads_the_intermediate_not_the_root(MongoQueryProvider mode)
+    [Fact]
+    public void Renamed_fk_transitive_hop_reads_the_intermediate_not_the_root()
     {
         using var db = CreateRenamedContext(
-            nameof(Renamed_fk_transitive_hop_reads_the_intermediate_not_the_root), mode);
+            nameof(Renamed_fk_transitive_hop_reads_the_intermediate_not_the_root));
 
         var results = db.RRoots
             .Include(r => r.Mid)
@@ -134,7 +129,7 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
     public void Renamed_fk_transitive_hop_prefixes_the_second_localField()
     {
         using var db = CreateRenamedContext(
-            nameof(Renamed_fk_transitive_hop_prefixes_the_second_localField), MongoQueryProvider.Native,
+            nameof(Renamed_fk_transitive_hop_prefixes_the_second_localField),
             out var spyLogger);
 
         var results = db.RRoots.Include(r => r.Mid).ThenInclude(m => m.Leaf).ToList();
@@ -153,7 +148,7 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
     public void Renamed_fk_transitive_hop_now_goes_native_under_NativeOnly()
     {
         using var db = CreateRenamedContext(
-            nameof(Renamed_fk_transitive_hop_now_goes_native_under_NativeOnly), MongoQueryProvider.NativeOnly);
+            nameof(Renamed_fk_transitive_hop_now_goes_native_under_NativeOnly));
 
         var results = db.RRoots.Include(r => r.Mid).ThenInclude(m => m.Leaf).ToList();
 
@@ -166,13 +161,11 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
     // and the driver resolves the join correctly, as long as the root tiers are still skipped. The only test
     // here that catches a gate tightened to "skip the root tiers only when a transitive candidate exists".
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void No_intermediate_navigation_transitive_hop_still_skips_the_root_tiers(MongoQueryProvider mode)
+    [Fact]
+    public void No_intermediate_navigation_transitive_hop_still_skips_the_root_tiers()
     {
         using var db = CreateNoNavContext(
-            nameof(No_intermediate_navigation_transitive_hop_still_skips_the_root_tiers), mode);
+            nameof(No_intermediate_navigation_transitive_hop_still_skips_the_root_tiers));
 
         var rows = (from r in db.NRoots
                     join m in db.NMids on r.MidId equals m.Id
@@ -193,12 +186,10 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
     // The second hop's receiver "s.Outer" is a root hop at the same depth as a transitive "j.Outer.Inner", so
     // depth can't be the discriminator. Must keep unprefixed localFields.
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void Sibling_root_reference_Includes_stay_root_scoped(MongoQueryProvider mode)
+    [Fact]
+    public void Sibling_root_reference_Includes_stay_root_scoped()
     {
-        using var db = CreateSiblingContext(nameof(Sibling_root_reference_Includes_stay_root_scoped), mode);
+        using var db = CreateSiblingContext(nameof(Sibling_root_reference_Includes_stay_root_scoped));
 
         var results = db.SRoots
             .Include(r => r.Alpha)
@@ -215,7 +206,7 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
     public void Sibling_root_reference_Includes_emit_unprefixed_localFields()
     {
         using var db = CreateSiblingContext(
-            nameof(Sibling_root_reference_Includes_emit_unprefixed_localFields), MongoQueryProvider.Native,
+            nameof(Sibling_root_reference_Includes_emit_unprefixed_localFields),
             out var spyLogger);
 
         var results = db.SRoots.Include(r => r.Alpha).Include(r => r.Beta).ToList();
@@ -232,12 +223,10 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
     // Self-referencing two-hop chain: hop 2's receiver "f.Inner" has the root's CLR type, which is why the
     // classification keys on the member-name chain, not the receiver type. Classified transitive.
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void Self_referencing_two_hop_chain_now_returns_the_correct_chain(MongoQueryProvider mode)
+    [Fact]
+    public void Self_referencing_two_hop_chain_now_returns_the_correct_chain()
     {
-        using var db = CreateSelfRefContext(nameof(Self_referencing_two_hop_chain_now_returns_the_correct_chain), mode);
+        using var db = CreateSelfRefContext(nameof(Self_referencing_two_hop_chain_now_returns_the_correct_chain));
 
         var nodes = db.FNodes
             .Include(n => n.Parent)
@@ -259,7 +248,7 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
         // A linear ThenInclude chain goes native, including the self-referencing case (per-join JoinInfo and
         // uniquified aliases disambiguate the hops).
         using var db = CreateSelfRefContext(
-            nameof(Self_referencing_two_hop_chain_now_goes_native_under_NativeOnly), MongoQueryProvider.NativeOnly);
+            nameof(Self_referencing_two_hop_chain_now_goes_native_under_NativeOnly));
 
         var nodes = db.FNodes.Include(n => n.Parent).ThenInclude(p => p.Parent).OrderBy(n => n.Label).ToList();
 
@@ -270,15 +259,14 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
 
     // An owned-collection SelectMany also produces a transparent identifier, so the first TranslateJoinCore
     // call can see a "ti.Inner" receiver and classify TransitiveHop with no prior inner collection. A
-    // "transitive hop with no navigation declines" rule would hard-fail this user-authored join in every mode.
+    // "transitive hop with no navigation declines" rule would hard-fail this user-authored join under DriverLinq.
+    // The native modes record the join as a source of the unwound rows instead.
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void Owned_SelectMany_then_join_off_the_unwound_element_still_works(MongoQueryProvider mode)
+    [Fact]
+    public void Owned_SelectMany_then_join_off_the_unwound_element_still_works()
     {
         using var db = CreateOwnedJoinContext(
-            nameof(Owned_SelectMany_then_join_off_the_unwound_element_still_works), mode);
+            nameof(Owned_SelectMany_then_join_off_the_unwound_element_still_works));
 
         var rows = (from o in db.JOrders
                     from t in o.Tags
@@ -296,8 +284,7 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
     public void Self_referencing_single_hop_still_works()
     {
         // Control: a shallow self-reference must keep working.
-        using var db = CreateSelfRefContext(nameof(Self_referencing_single_hop_still_works),
-            MongoQueryProvider.Native, out var spyLogger);
+        using var db = CreateSelfRefContext(nameof(Self_referencing_single_hop_still_works), out var spyLogger);
 
         var results = db.FNodes.Include(n => n.Parent).OrderBy(n => n.Label).ToList();
 
@@ -308,7 +295,7 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
     }
 
     private CollidingChainDbContext CreateCollidingContext(
-        string name, MongoQueryProvider mode, ILoggerFactory? loggerFactory = null)
+        string name, ILoggerFactory? loggerFactory = null)
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var roots = TemporaryDatabaseFixtureBase.CreateCollectionName(name) + "PR" + suffix;
@@ -340,19 +327,19 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
             new() { Id = ObjectId.GenerateNewId(), Name = "P2", MidId = mid2, LeafId = wrongLeaf },
         ]);
 
-        return new CollidingChainDbContext(database, roots, mids, leaves, mode, loggerFactory);
+        return new CollidingChainDbContext(database, roots, mids, leaves, loggerFactory);
     }
 
     private CollidingChainDbContext CreateCollidingContext(
-        string name, MongoQueryProvider mode, out SpyLoggerProvider spyLogger)
+        string name, out SpyLoggerProvider spyLogger)
     {
         var (loggerFactory, provider) = SpyLoggerProvider.Create();
         spyLogger = provider;
-        return CreateCollidingContext(name, mode, loggerFactory);
+        return CreateCollidingContext(name, loggerFactory);
     }
 
     private RenamedChainDbContext CreateRenamedContext(
-        string name, MongoQueryProvider mode, ILoggerFactory? loggerFactory = null)
+        string name, ILoggerFactory? loggerFactory = null)
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var roots = TemporaryDatabaseFixtureBase.CreateCollectionName(name) + "RR" + suffix;
@@ -382,19 +369,19 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
             new() { Id = ObjectId.GenerateNewId(), Name = "S2", MidId = mid2, SideLeafId = wrongLeaf },
         ]);
 
-        return new RenamedChainDbContext(database, roots, mids, leaves, mode, loggerFactory);
+        return new RenamedChainDbContext(database, roots, mids, leaves, loggerFactory);
     }
 
     private RenamedChainDbContext CreateRenamedContext(
-        string name, MongoQueryProvider mode, out SpyLoggerProvider spyLogger)
+        string name, out SpyLoggerProvider spyLogger)
     {
         var (loggerFactory, provider) = SpyLoggerProvider.Create();
         spyLogger = provider;
-        return CreateRenamedContext(name, mode, loggerFactory);
+        return CreateRenamedContext(name, loggerFactory);
     }
 
     private NoNavChainDbContext CreateNoNavContext(
-        string name, MongoQueryProvider mode, ILoggerFactory? loggerFactory = null)
+        string name, ILoggerFactory? loggerFactory = null)
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var roots = TemporaryDatabaseFixtureBase.CreateCollectionName(name) + "NR" + suffix;
@@ -425,11 +412,11 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
             new() { Id = ObjectId.GenerateNewId(), Name = "N2", MidId = mid2, LeafId = wrongLeaf },
         ]);
 
-        return new NoNavChainDbContext(database, roots, mids, leaves, mode, loggerFactory);
+        return new NoNavChainDbContext(database, roots, mids, leaves, loggerFactory);
     }
 
     private SiblingRootDbContext CreateSiblingContext(
-        string name, MongoQueryProvider mode, ILoggerFactory? loggerFactory = null)
+        string name, ILoggerFactory? loggerFactory = null)
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var roots = TemporaryDatabaseFixtureBase.CreateCollectionName(name) + "SR" + suffix;
@@ -457,19 +444,19 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
             new() { Id = ObjectId.GenerateNewId(), Name = "T2", AlphaId = alpha2, BetaId = beta2 },
         ]);
 
-        return new SiblingRootDbContext(database, roots, alphas, betas, mode, loggerFactory);
+        return new SiblingRootDbContext(database, roots, alphas, betas, loggerFactory);
     }
 
     private SiblingRootDbContext CreateSiblingContext(
-        string name, MongoQueryProvider mode, out SpyLoggerProvider spyLogger)
+        string name, out SpyLoggerProvider spyLogger)
     {
         var (loggerFactory, provider) = SpyLoggerProvider.Create();
         spyLogger = provider;
-        return CreateSiblingContext(name, mode, loggerFactory);
+        return CreateSiblingContext(name, loggerFactory);
     }
 
     private SelfRefDbContext CreateSelfRefContext(
-        string name, MongoQueryProvider mode, ILoggerFactory? loggerFactory = null)
+        string name, ILoggerFactory? loggerFactory = null)
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var nodes = TemporaryDatabaseFixtureBase.CreateCollectionName(name) + "FN" + suffix;
@@ -487,17 +474,17 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
             new() { Id = f3, Label = "F3", ParentId = f1 },
         ]);
 
-        return new SelfRefDbContext(database, nodes, mode, loggerFactory);
+        return new SelfRefDbContext(database, nodes, loggerFactory);
     }
 
-    private SelfRefDbContext CreateSelfRefContext(string name, MongoQueryProvider mode, out SpyLoggerProvider spyLogger)
+    private SelfRefDbContext CreateSelfRefContext(string name, out SpyLoggerProvider spyLogger)
     {
         var (loggerFactory, provider) = SpyLoggerProvider.Create();
         spyLogger = provider;
-        return CreateSelfRefContext(name, mode, loggerFactory);
+        return CreateSelfRefContext(name, loggerFactory);
     }
 
-    private OwnedJoinDbContext CreateOwnedJoinContext(string name, MongoQueryProvider mode)
+    private OwnedJoinDbContext CreateOwnedJoinContext(string name)
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var orders = TemporaryDatabaseFixtureBase.CreateCollectionName(name) + "JO" + suffix;
@@ -521,16 +508,15 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
             new() { Id = ObjectId.GenerateNewId(), Total = 20m, Tags = [new() { ProductId = widget }] },
         ]);
 
-        return new OwnedJoinDbContext(database, orders, products, mode);
+        return new OwnedJoinDbContext(database, orders, products);
     }
 
     private static DbContextOptions<TContext> Configure<TContext>(
-        TemporaryDatabaseFixture database, MongoQueryProvider mode, ILoggerFactory? loggerFactory)
+        TemporaryDatabaseFixture database, ILoggerFactory? loggerFactory)
         where TContext : DbContext
     {
         var builder = new DbContextOptionsBuilder<TContext>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName,
-                b => b.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
 
@@ -583,9 +569,8 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
         private readonly string _leaves;
 
         public CollidingChainDbContext(
-            TemporaryDatabaseFixture database, string roots, string mids, string leaves,
-            MongoQueryProvider mode, ILoggerFactory? loggerFactory)
-            : base(Configure<CollidingChainDbContext>(database, mode, loggerFactory))
+            TemporaryDatabaseFixture database, string roots, string mids, string leaves, ILoggerFactory? loggerFactory)
+            : base(Configure<CollidingChainDbContext>(database, loggerFactory))
         {
             _roots = roots;
             _mids = mids;
@@ -641,9 +626,8 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
         private readonly string _leaves;
 
         public RenamedChainDbContext(
-            TemporaryDatabaseFixture database, string roots, string mids, string leaves,
-            MongoQueryProvider mode, ILoggerFactory? loggerFactory)
-            : base(Configure<RenamedChainDbContext>(database, mode, loggerFactory))
+            TemporaryDatabaseFixture database, string roots, string mids, string leaves, ILoggerFactory? loggerFactory)
+            : base(Configure<RenamedChainDbContext>(database, loggerFactory))
         {
             _roots = roots;
             _mids = mids;
@@ -701,9 +685,8 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
         private readonly string _leaves;
 
         public NoNavChainDbContext(
-            TemporaryDatabaseFixture database, string roots, string mids, string leaves,
-            MongoQueryProvider mode, ILoggerFactory? loggerFactory)
-            : base(Configure<NoNavChainDbContext>(database, mode, loggerFactory))
+            TemporaryDatabaseFixture database, string roots, string mids, string leaves, ILoggerFactory? loggerFactory)
+            : base(Configure<NoNavChainDbContext>(database, loggerFactory))
         {
             _roots = roots;
             _mids = mids;
@@ -756,9 +739,8 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
         private readonly string _betas;
 
         public SiblingRootDbContext(
-            TemporaryDatabaseFixture database, string roots, string alphas, string betas,
-            MongoQueryProvider mode, ILoggerFactory? loggerFactory)
-            : base(Configure<SiblingRootDbContext>(database, mode, loggerFactory))
+            TemporaryDatabaseFixture database, string roots, string alphas, string betas, ILoggerFactory? loggerFactory)
+            : base(Configure<SiblingRootDbContext>(database, loggerFactory))
         {
             _roots = roots;
             _alphas = alphas;
@@ -812,8 +794,8 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
     }
 
     private class OwnedJoinDbContext(
-        TemporaryDatabaseFixture database, string orders, string products, MongoQueryProvider mode)
-        : DbContext(Configure<OwnedJoinDbContext>(database, mode, null))
+        TemporaryDatabaseFixture database, string orders, string products)
+        : DbContext(Configure<OwnedJoinDbContext>(database, null))
     {
         public DbSet<JOrder> JOrders { get; set; } = null!;
         public DbSet<JProduct> JProducts { get; set; } = null!;
@@ -832,8 +814,8 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
         private readonly string _nodes;
 
         public SelfRefDbContext(
-            TemporaryDatabaseFixture database, string nodes, MongoQueryProvider mode, ILoggerFactory? loggerFactory)
-            : base(Configure<SelfRefDbContext>(database, mode, loggerFactory))
+            TemporaryDatabaseFixture database, string nodes, ILoggerFactory? loggerFactory)
+            : base(Configure<SelfRefDbContext>(database, loggerFactory))
             => _nodes = nodes;
 
         public DbSet<FNode> FNodes { get; set; } = null!;

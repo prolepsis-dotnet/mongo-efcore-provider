@@ -2,7 +2,7 @@
 
 Tools used to port the EF Core specification tests and to keep their `// Fails: <reason> <ticket>` overrides in step with the
 provider (issues #35, #43, #44). Conventions are in `tests/MongoDB.EntityFrameworkCore.SpecificationTests/AGENTS.md`;
-the inventory is `docs/failing-spec-tests.md`; `../count-spec-fails.py` refreshes its counts.
+the inventory is `docs/failing-spec-tests.md`; `../count-spec-fails.py` prints how many tests carry each ticket.
 
 | Tool | Purpose |
 | --- | --- |
@@ -25,5 +25,4 @@ the inventory is `docs/failing-spec-tests.md`; `../count-spec-fails.py` refreshe
 Needs a clone to build in (`CLONE`, default `~/work/ef`), .NET 10 SDK in `~/dotnet10`, .NET 11 SDK in `~/dotnet11`, and a MongoDB
 container on port 27099 (`mongodb/mongodb-atlas-local:latest`; the scripts set `MONGODB_URI=mongodb://localhost:27099/?directConnection=true`
 and `ATLAS_URI=Disabled`). `SRC` (default: this checkout) is fetched into `CLONE` at `BRANCH` (default `future`) and hard-reset.
-`OUT_ROOT` (default `~/work/spec-out`) receives TRX files. Set `MONGODB_EF_QUERY_PROVIDER=NativeOnly` via the third argument of `run_linux.sh`
-to reproduce the CI `native-only` job. Python is run with `-I`.
+`OUT_ROOT` (default `~/work/spec-out`) receives TRX files. Python is run with `-I`.

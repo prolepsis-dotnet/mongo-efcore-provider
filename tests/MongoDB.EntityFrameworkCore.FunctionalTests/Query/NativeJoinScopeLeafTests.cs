@@ -22,7 +22,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -30,7 +29,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// Bare join-scope leaves over reference navigations, over ragged data: a bare inner ENTITY leaf
 /// (<c>clients.Select(c =&gt; c.Company)</c>, null for an unmatched left-outer side) and a bare scalar read through a
 /// chain of the same self-referencing navigation (<c>e.Manager.Manager.Name</c>; an unmatched level reads
-/// <c>default(T)</c>, an explicit null a throw, as driver-LINQ's push-down did).
+/// null, and throws where the value can't be null).
 /// </summary>
 public class NativeJoinScopeLeafTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -73,16 +72,16 @@ public class NativeJoinScopeLeafTests(TemporaryDatabaseFixture database) : IClas
         ]);
 
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(names, mode);
+                using var db = Create(names);
                 return db.Set<Client>().Select(c => c.Company).AsEnumerable().Select(c => c?.Name ?? "-").OrderBy(n => n).ToList();
             },
             ["-", "-", "-", "Acme"]);
     }
 
     [Fact]
-    public void A_scalar_read_through_a_self_referencing_chain_matches_driver_LINQ_on_ragged_data()
+    public void A_scalar_read_through_a_self_referencing_chain_on_ragged_data()
     {
         var names = Names();
         var e1 = ObjectId.GenerateNewId();
@@ -97,20 +96,26 @@ public class NativeJoinScopeLeafTests(TemporaryDatabaseFixture database) : IClas
 
         // E1 has no manager, E2's manager has none, E3 reaches E1, E4's manager dangles.
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(names, mode);
+                using var db = Create(names);
                 return db.Set<Employee>().Select(e => e.Manager!.Manager!.Name).AsEnumerable().Select(n => n ?? "-").OrderBy(n => n).ToList();
             },
             ["-", "-", "-", "E1"]);
 
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(names, mode);
-                return db.Set<Employee>().Select(e => e.Manager!.Manager!.Rank).AsEnumerable().OrderBy(r => r).ToList();
+                using var db = Create(names);
+                return db.Set<Employee>().Select(e => (int?)e.Manager!.Manager!.Rank).AsEnumerable().OrderBy(r => r).ToList();
             },
-            [0, 0, 0, 7]);
+            [null, null, null, 7]);
+
+        // A non-nullable value of a manager that isn't there throws (#244).
+        using var db = Create(names);
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => db.Set<Employee>().Select(e => e.Manager!.Manager!.Rank).ToList());
+        NullableValueMessage.AssertIs(exception.Message);
     }
 
     private sealed record CollectionNames(string Clients, string Companies, string Employees);
@@ -124,12 +129,11 @@ public class NativeJoinScopeLeafTests(TemporaryDatabaseFixture database) : IClas
             TemporaryDatabaseFixtureBase.CreateCollectionName("jlEmployees") + suffix);
     }
 
-    private SingleContext Create(CollectionNames names, MongoQueryProvider mode)
+    private SingleContext Create(CollectionNames names)
     {
         var builder = new DbContextOptionsBuilder<SingleContext>()
             .UseMongoDB(
-                database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName,
-                o => o.UseQueryProvider(mode))
+                database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, UniqueModelCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
         return new SingleContext(builder.Options, names);

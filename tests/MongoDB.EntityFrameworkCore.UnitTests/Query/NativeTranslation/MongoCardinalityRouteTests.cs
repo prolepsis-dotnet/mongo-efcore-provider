@@ -58,7 +58,7 @@ public class MongoCardinalityRouteTests
                 MongoAggregateOperator.Count, selector: null, MongoEmptyAggregateBehavior.DefaultValue,
                 emptyValue: 0, typeof(int), presenceOnly: false, presentValue: null)
         };
-        select.MarkNotNativelyRepresentable();
+        select.MarkNotNativelyRepresentable("test");
         Assert.Equal(NativeRoute.Fallback, select.Route);
     }
 

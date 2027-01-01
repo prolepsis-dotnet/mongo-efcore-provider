@@ -17,7 +17,6 @@ using System.Linq;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -58,24 +57,12 @@ public class NativeEnumCastProjectionTests(TemporaryDatabaseFixture database) : 
     {
         var collection = Seed(nameof(Wrapped_enum_to_enum_cast_projection_leaf_goes_native));
 
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().OrderBy(x => x.Label)
             .Select(x => new { x.Label, Status = (TargetStatusDto)x.Status }).ToList();
         Assert.Equal(
             [("a", TargetStatusDto.Active), ("b", TargetStatusDto.Inactive)],
             nativeOnlyResult.Select(r => (r.Label, r.Status)));
-
-        using var native = CreateContext(collection, MongoQueryProvider.Native);
-        var nativeResult = native.Entities.AsNoTracking().OrderBy(x => x.Label)
-            .Select(x => new { x.Label, Status = (TargetStatusDto)x.Status }).ToList();
-        Assert.Equal(
-            nativeOnlyResult.Select(r => (r.Label, r.Status)), nativeResult.Select(r => (r.Label, r.Status)));
-
-        using var driverLinq = CreateContext(collection, MongoQueryProvider.DriverLinq);
-        var driverLinqResult = driverLinq.Entities.AsNoTracking().OrderBy(x => x.Label)
-            .Select(x => new { x.Label, Status = (TargetStatusDto)x.Status }).ToList();
-        Assert.Equal(
-            nativeResult.Select(r => (r.Label, r.Status)), driverLinqResult.Select(r => (r.Label, r.Status)));
     }
 
     [Fact]
@@ -83,7 +70,7 @@ public class NativeEnumCastProjectionTests(TemporaryDatabaseFixture database) : 
     {
         var collection = Seed(nameof(Bare_enum_to_enum_cast_projection_leaf_goes_native));
 
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().OrderBy(x => x.Label)
             .Select(x => (TargetStatusDto)x.Status).ToList();
         Assert.Equal([TargetStatusDto.Active, TargetStatusDto.Inactive], nativeOnlyResult);
@@ -96,12 +83,11 @@ public class NativeEnumCastProjectionTests(TemporaryDatabaseFixture database) : 
         return collection;
     }
 
-    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 }

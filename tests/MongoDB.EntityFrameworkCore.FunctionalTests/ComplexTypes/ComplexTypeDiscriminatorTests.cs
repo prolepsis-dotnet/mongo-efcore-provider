@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 
@@ -50,12 +49,11 @@ public class ComplexTypeDiscriminatorTests(TemporaryDatabaseFixture database) : 
         e.ComplexProperty(p => p.Prop).HasDiscriminator();
     }
 
-    private static SingleEntityDbContext<Ent> Context(TestCollection<Ent> collection, MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    private static SingleEntityDbContext<Ent> Context(TestCollection<Ent> collection, QueryTrackingBehavior tracking)
         => SingleEntityDbContext.Create(collection, Configure, null, b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
             b.UseQueryTrackingBehavior(tracking);
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
         });
 
     [Fact]
@@ -65,15 +63,14 @@ public class ComplexTypeDiscriminatorTests(TemporaryDatabaseFixture database) : 
             TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(Loaded_entity_carries_its_discriminator_so_update_keeps_the_property_present))
             + Guid.NewGuid().ToString("N")[..6]);
         var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
-        using (var db = Context(collection, MongoQueryProvider.Native, QueryTrackingBehavior.TrackAll))
+        using (var db = Context(collection, QueryTrackingBehavior.TrackAll))
         {
             db.Entities.Add(new Ent { Id = Guid.NewGuid(), Prop = new OptProp { OptionalValue = true } });
             db.SaveChanges();
         }
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
         {
-            using (var db = Context(collection, mode, QueryTrackingBehavior.TrackAll))
+            using (var db = Context(collection, QueryTrackingBehavior.TrackAll))
             {
                 var ent = db.Entities.Single();
                 var discriminator = db.Entry(ent).ComplexProperty(e => e.Prop!).Property("Discriminator");
@@ -90,7 +87,7 @@ public class ComplexTypeDiscriminatorTests(TemporaryDatabaseFixture database) : 
             Assert.Equal("OptProp", stored["Discriminator"].AsString);
             Assert.True(stored["OptionalValue"].AsBoolean);
 
-            using (var db = Context(collection, mode, QueryTrackingBehavior.NoTracking))
+            using (var db = Context(collection, QueryTrackingBehavior.NoTracking))
             {
                 Assert.Equal(true, db.Entities.Single().Prop?.OptionalValue);
             }
@@ -105,7 +102,7 @@ public class ComplexTypeDiscriminatorTests(TemporaryDatabaseFixture database) : 
             + Guid.NewGuid().ToString("N")[..6]);
         var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
         Guid present, discriminatorNulled, clrNull;
-        using (var db = Context(collection, MongoQueryProvider.Native, QueryTrackingBehavior.TrackAll))
+        using (var db = Context(collection, QueryTrackingBehavior.TrackAll))
         {
             var a = new Ent { Id = Guid.NewGuid(), Prop = new OptProp { OptionalValue = true } };
             var b = new Ent { Id = Guid.NewGuid(), Prop = new OptProp { OptionalValue = true } };
@@ -127,11 +124,10 @@ public class ComplexTypeDiscriminatorTests(TemporaryDatabaseFixture database) : 
         var missing = Guid.NewGuid();
         raw.InsertOne(new BsonDocument { { "_id", new BsonBinaryData(missing, GuidRepresentation.Standard) }, { "Prop", new BsonDocument("OptionalValue", true) } });
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
         {
             foreach (var tracking in new[] { QueryTrackingBehavior.TrackAll, QueryTrackingBehavior.NoTracking })
             {
-                using var db = Context(collection, mode, tracking);
+                using var db = Context(collection, tracking);
                 var read = db.Entities.ToList().ToDictionary(e => e.Id);
                 Assert.Equal(true, read[present].Prop?.OptionalValue);
                 Assert.Null(read[discriminatorNulled].Prop);
@@ -150,7 +146,7 @@ public class ComplexTypeDiscriminatorTests(TemporaryDatabaseFixture database) : 
             TemporaryDatabaseFixtureBase.CreateCollectionName(name) + Guid.NewGuid().ToString("N")[..6]);
         var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
         Guid present, discriminatorNulled, clrNull;
-        using (var db = Context(collection, MongoQueryProvider.Native, QueryTrackingBehavior.TrackAll))
+        using (var db = Context(collection, QueryTrackingBehavior.TrackAll))
         {
             var a = new Ent { Id = Guid.NewGuid(), Prop = new OptProp { OptionalValue = true } };
             var b = new Ent { Id = Guid.NewGuid(), Prop = new OptProp { OptionalValue = true } };
@@ -171,26 +167,10 @@ public class ComplexTypeDiscriminatorTests(TemporaryDatabaseFixture database) : 
     {
         var (collection, present, nullIds) = SeedNullCheckRows(nameof(Null_check_filter_agrees_with_materialization_for_a_null_or_missing_discriminator));
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = Context(collection, mode, QueryTrackingBehavior.NoTracking);
+        using var db = Context(collection, QueryTrackingBehavior.NoTracking);
 
-            // The same rows that materialize as a null property must satisfy `Prop == null`, and only those.
-            Assert.Equal(nullIds, db.Entities.Where(e => e.Prop == null).Select(e => e.Id).ToList().Order().ToArray());
-            Assert.Equal(new[] { present }, db.Entities.Where(e => e.Prop != null).Select(e => e.Id).ToList());
-        }
-    }
-
-    // Characterization: explicit DriverLinq translates the null check through the driver, which tests the stored element only,
-    // so a subdocument whose discriminator is null or missing still satisfies `Prop != null` although it materializes as null.
-    [Fact]
-    public void Null_check_filter_under_explicit_DriverLinq_tests_the_stored_element_not_the_discriminator()
-    {
-        var (collection, present, nullIds) = SeedNullCheckRows(nameof(Null_check_filter_under_explicit_DriverLinq_tests_the_stored_element_not_the_discriminator));
-
-        using var db = Context(collection, MongoQueryProvider.DriverLinq, QueryTrackingBehavior.NoTracking);
-        var notNull = db.Entities.Where(e => e.Prop != null).Select(e => e.Id).ToList().Order().ToArray();
-        Assert.Equal(3, notNull.Length);
-        Assert.Contains(present, notNull);
+        // The same rows that materialize as a null property must satisfy `Prop == null`, and only those.
+        Assert.Equal(nullIds, db.Entities.Where(e => e.Prop == null).Select(e => e.Id).ToList().Order().ToArray());
+        Assert.Equal(new[] { present }, db.Entities.Where(e => e.Prop != null).Select(e => e.Id).ToList());
     }
 }

@@ -249,11 +249,12 @@ public class SlotPopulationTests
     // Uses a narrowing cast with no MQL conversion operator ($toShort doesn't exist; see
     // MongoConvertExpression.ToOperatorFor), which the binder still declines.
     [Fact]
-    public void A_declined_projecting_Select_is_not_native_representable()
+    public void A_declined_projecting_Select_is_left_to_the_client()
     {
         var mongoQ = TranslateToMongoQuery<Customer>(q => q.Select(c => (short)c.Age));
 
-        Assert.Equal(NativeRoute.Fallback, mongoQ.Select.Route);
+        Assert.Equal(NativeRoute.WholeEntity, mongoQ.Select.Route);
+        Assert.True(mongoQ.Select.EvaluatesProjectionOnClient);
         Assert.Empty(mongoQ.Select.Projection);
     }
 
@@ -349,23 +350,16 @@ public class SlotPopulationTests
         Assert.IsType<MongoBinaryExpression>(mongoQuery.Select.Projection[1].Expression);
     }
 
-    // An owned single-reference nav entity leaf (`c.Address`) is admitted on its own
-    // (TryGetOwnedReferenceNavigationLeaf), but it triggers the sibling-readability sweep
-    // (IsWholeDocumentReadableLeaf), and a computed sibling like `Total = c.Age * c.Age` has no document path,
-    // so the whole projection declines before anything is mutated.
-    //
-    // Route == Fallback here keeps the Route == Projection arms in MongoProjectionBindingExpressionVisitor from
-    // registering a leaf the mixed shaper would misread. If the sweep is widened to admit this, this test must
-    // fail rather than the widening landing silently.
     [Fact]
-    public void Mixed_owned_reference_entity_and_arithmetic_leaves_do_not_populate_projection()
+    public void Mixed_owned_reference_entity_and_arithmetic_leaves_populate_projection_natively()
     {
         var mongoQuery = TranslateToMongoQuery<CustomerWithOwnedAddress>(
             q => q.Select(c => new { c.Address, Total = c.Age * c.Age }),
             mb => mb.Entity<CustomerWithOwnedAddress>().OwnsOne(c => c.Address));
 
-        Assert.Equal(NativeRoute.Fallback, mongoQuery.Select.Route);
-        Assert.Empty(mongoQuery.Select.Projection);
+        Assert.Equal(NativeRoute.Projection, mongoQuery.Select.Route);
+        Assert.Equal(["Address", "Total", "_id"], mongoQuery.Select.Projection.Select(p => p.Alias));
+        Assert.True(mongoQuery.Select.HasComputedLeafBesideDocument);
     }
 
     // Positive case: an owned-nav entity leaf with a plain field sibling is native — the field is
@@ -466,22 +460,24 @@ public class SlotPopulationTests
     }
 
     [Fact]
-    // A narrowing cast with no MQL conversion operator ($toShort doesn't exist) still declines; widening casts
+    // A narrowing cast with no MQL conversion operator ($toShort doesn't exist) is left to the client; widening casts
     // are native (NativeCastTests).
-    public void Cast_member_projection_is_not_native()
+    public void Cast_member_projection_is_left_to_the_client()
     {
         var mongoQuery = TranslateToMongoQuery<Customer>(q => q.Select(c => new { Position = (short)c.Age }));
 
-        Assert.Equal(NativeRoute.Fallback, mongoQuery.Select.Route);
+        Assert.Equal(NativeRoute.WholeEntity, mongoQuery.Select.Route);
+        Assert.True(mongoQuery.Select.EvaluatesProjectionOnClient);
         Assert.Empty(mongoQuery.Select.Projection);
     }
 
     [Fact]
-    public void Case_insensitively_colliding_projection_aliases_are_not_native()
+    public void Case_insensitively_colliding_projection_aliases_are_left_to_the_client()
     {
         var mongoQuery = TranslateToMongoQuery<Customer>(q => q.Select(c => new { Name = c.Name, name = c.Age }));
 
-        Assert.Equal(NativeRoute.Fallback, mongoQuery.Select.Route);
+        Assert.Equal(NativeRoute.WholeEntity, mongoQuery.Select.Route);
+        Assert.True(mongoQuery.Select.EvaluatesProjectionOnClient);
         Assert.Empty(mongoQuery.Select.Projection);
     }
 
@@ -532,40 +528,40 @@ public class SlotPopulationTests
     }
 
     [Fact]
-    public void Skip_on_bare_GroupBy_result_defers_to_PendingGroupPaging_without_marking_non_native()
+    public void Skip_on_bare_GroupBy_result_is_recorded_without_marking_non_native()
     {
-        // Skip/Take on the ungrouped GroupBy(key) result must be deferred (PendingGroupPaging), not declined by
+        // Skip/Take on the ungrouped GroupBy(key) result must be recorded (PendingGroupOps), not declined by
         // the post-terminal guard. Route is Fallback either way (no terminal Select finalizes Grouping), so
-        // HasUnsupportedOperator and PendingGroupPaging are the discriminators.
+        // HasUnsupportedOperator and PendingGroupOps are the discriminators.
         var mongoQuery = TranslateToMongoQuery<Customer>(q => q.GroupBy(c => c.Age).Skip(0));
 
         Assert.False(mongoQuery.Select.HasUnsupportedOperator);
-        var op = Assert.Single(mongoQuery.Select.PendingGroupPaging!);
+        var op = Assert.IsType<PendingGroupPaging>(Assert.Single(mongoQuery.Select.PendingGroupOps)).Op;
         Assert.Equal(0, Assert.IsType<MongoConstantExpression>(Assert.IsType<MongoSkipOp>(op).Count).Value);
     }
 
     [Fact]
-    public void Where_HAVING_after_Skip_on_bare_GroupBy_result_declines_instead_of_misordering()
+    public void Where_after_Skip_on_bare_GroupBy_result_keeps_its_place()
     {
-        // A HAVING Where after a Skip already in PendingGroupPaging must decline: the lowerer always emits
-        // GroupHavingPredicate before GroupPagingOps, which would reverse the LINQ evaluation order.
         var mongoQuery = TranslateToMongoQuery<Customer>(
-            q => q.GroupBy(c => c.Age).Skip(1).Where(g => g.Count() >= 2));
+            q => q.GroupBy(c => c.Age).Skip(1).Where(g => g.Count() >= 2).Select(g => g.Key));
 
-        Assert.True(mongoQuery.Select.HasUnsupportedOperator);
-        Assert.Equal(NativeRoute.Fallback, mongoQuery.Select.Route);
+        Assert.Equal(NativeRoute.GroupBy, mongoQuery.Select.Route);
+        Assert.Collection(mongoQuery.Select.GroupOps,
+            op => Assert.IsType<MongoSkipOp>(op),
+            op => Assert.IsType<MongoMatchOp>(op));
     }
 
     [Fact]
-    public void OrderBy_after_Skip_on_bare_GroupBy_result_declines_instead_of_misordering()
+    public void OrderBy_after_Skip_on_bare_GroupBy_result_keeps_its_place()
     {
-        // An OrderBy after a recorded Skip must decline for the same reason: GroupOrderOp is always emitted
-        // before GroupPagingOps.
         var mongoQuery = TranslateToMongoQuery<Customer>(
-            q => q.GroupBy(c => c.Age).Skip(1).OrderByDescending(g => g.Key));
+            q => q.GroupBy(c => c.Age).Skip(1).OrderByDescending(g => g.Key).Select(g => g.Key));
 
-        Assert.True(mongoQuery.Select.HasUnsupportedOperator);
-        Assert.Equal(NativeRoute.Fallback, mongoQuery.Select.Route);
+        Assert.Equal(NativeRoute.GroupBy, mongoQuery.Select.Route);
+        Assert.Collection(mongoQuery.Select.GroupOps,
+            op => Assert.IsType<MongoSkipOp>(op),
+            op => Assert.IsType<MongoSortOp>(op));
     }
 
     // A nav-entity-leaf projection's emitted _id would leak into a set operation's dedup key like the owned-array
@@ -647,7 +643,6 @@ public class SlotPopulationTests
         Assert.Equal(["Id", "Name", "Age"], mongoQuery.Select.Projection.Select(p => p.Alias));
     }
 
-
     // The native alias reader replaces the wrapper with one raw read of the server-computed value; every other
     // reader goes through ClientExpression, which binds the whole leaf to the same member, so the mixed reader
     // re-evaluates it over whole documents (bound operand by operand, every operand would read as the last one bound).
@@ -671,23 +666,19 @@ public class SlotPopulationTests
         var fieldLeaf = Assert.Single(((MongoQueryExpression)overField.QueryExpression).Select.Projection);
         Assert.IsType<MongoFieldExpression>(fieldLeaf.Expression);
         Assert.True(MongoProjectionBindingExpressionVisitor.IsClientCaseMapping(overField.ShaperExpression));
-        Assert.True(ProjectionAnalyzer.HasCaseMappingProjectedValue(overField.ShaperExpression));
 
         var overTrim = TranslateToShapedQuery<Customer>(q => q.Select(c => new { U = c.Name.Trim().ToLowerInvariant() }));
         var trimLeaf = Assert.Single(((MongoQueryExpression)overTrim.QueryExpression).Select.Projection);
         Assert.IsType<MongoTrimExpression>(trimLeaf.Expression);
-        Assert.True(ProjectionAnalyzer.HasCaseMappingProjectedValue(overTrim.ShaperExpression));
         var block = Assert.IsAssignableFrom<BlockExpression>(Assert.IsAssignableFrom<NewExpression>(overTrim.ShaperExpression).Arguments[0]);
         var receiver = Assert.IsAssignableFrom<BinaryExpression>(block.Expressions[0]).Right;
         Assert.IsType<NativeComputedLeafExpression>(receiver);
 
         // A literal concatenation is a step of the client chain, so it runs client-side with the mapping (null propagated).
         var nested = TranslateToShapedQuery<Customer>(q => q.Select(c => c.Name.ToUpper() + "!"));
-        Assert.True(ProjectionAnalyzer.HasCaseMappingProjectedValue(nested.ShaperExpression));
 
         // Consumed by a computation the client cannot take over (`x.Name.ToUpper().Length`): not a projected value.
         var consumed = TranslateToShapedQuery<Customer>(q => q.Select(c => c.Name.ToUpper().Length));
-        Assert.False(ProjectionAnalyzer.HasCaseMappingProjectedValue(consumed.ShaperExpression));
     }
 
     // Matching is structural against the staged leaf's own source subtree, not by member name/type: a client call

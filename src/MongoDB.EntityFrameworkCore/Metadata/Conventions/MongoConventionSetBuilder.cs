@@ -44,6 +44,10 @@ public class MongoConventionSetBuilder : ProviderConventionSetBuilder
     {
         var conventionSet = base.CreateConventionSet();
 
+        // Before IndexNamingConvention, which makes every index again as one that was not configured by the user. An index on the
+        // foreign key is redundant once that is the key, and only the user's own is kept.
+        conventionSet.Add(new OwnedTypeKeyConvention());
+
         // New MongoDB-specific conventions
         conventionSet.Add(new CollectionAttributeConvention(Dependencies));
         conventionSet.Add(new CollectionNameFromDbSetConvention(Dependencies));

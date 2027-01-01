@@ -69,11 +69,9 @@ public class QueryProviderGateIncludeTests(TemporaryDatabaseFixture database)
         public DbSet<Customer> Customers { get; set; } = null!;
 
         public OrderCustomerDbContext(
-            TemporaryDatabaseFixture db, string orders, string customers, List<string> logs,
-            MongoQueryProvider mode = MongoQueryProvider.Native)
+            TemporaryDatabaseFixture db, string orders, string customers, List<string> logs)
             : base(new DbContextOptionsBuilder<OrderCustomerDbContext>()
-                .UseMongoDB(db.Client, db.MongoDatabase.DatabaseNamespace.DatabaseName,
-                    o => o.UseQueryProvider(mode))
+                .UseMongoDB(db.Client, db.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .LogTo(logs.Add)
@@ -109,7 +107,7 @@ public class QueryProviderGateIncludeTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Reference_include_goes_native_under_Native_mode()
+    public void Reference_include_goes_native()
     {
         var customersName = TemporaryDatabaseFixtureBase.CreateCollectionName("GateCustomers") + Guid.NewGuid().ToString("N")[..8];
         var ordersName = TemporaryDatabaseFixtureBase.CreateCollectionName("GateOrders") + Guid.NewGuid().ToString("N")[..8];
@@ -159,7 +157,7 @@ public class QueryProviderGateIncludeTests(TemporaryDatabaseFixture database)
         ]);
 
         var logs = new List<string>();
-        using var db = new OrderCustomerDbContext(database, ordersName, customersName, logs, MongoQueryProvider.NativeOnly);
+        using var db = new OrderCustomerDbContext(database, ordersName, customersName, logs);
 
         var results = db.Customers.Include(c => c.Orders).ToList();
 
@@ -182,7 +180,7 @@ public class QueryProviderGateIncludeTests(TemporaryDatabaseFixture database)
         ]);
 
         var logs = new List<string>();
-        using var db = new OrderCustomerDbContext(database, ordersName, customersName, logs, MongoQueryProvider.Native);
+        using var db = new OrderCustomerDbContext(database, ordersName, customersName, logs);
 
         var _ = db.Customers.Include(c => c.Orders).ToList();
 
@@ -211,7 +209,7 @@ public class QueryProviderGateIncludeTests(TemporaryDatabaseFixture database)
         ]);
 
         var logs = new List<string>();
-        using var db = new OrderCustomerDbContext(database, ordersName, customersName, logs, MongoQueryProvider.NativeOnly);
+        using var db = new OrderCustomerDbContext(database, ordersName, customersName, logs);
 
         var customers = db.Customers.Include(c => c.Orders).OrderBy(c => c.FullName).ToList();
 
@@ -238,7 +236,7 @@ public class QueryProviderGateIncludeTests(TemporaryDatabaseFixture database)
         ]);
 
         var logs = new List<string>();
-        using var db = new OrderCustomerDbContext(database, ordersName, customersName, logs, MongoQueryProvider.NativeOnly);
+        using var db = new OrderCustomerDbContext(database, ordersName, customersName, logs);
 
         var customers = db.Customers.AsNoTracking().Include(c => c.Orders).ToList();
 
@@ -278,11 +276,9 @@ public class QueryProviderGateIncludeTests(TemporaryDatabaseFixture database)
         public DbSet<NestedCustomer> Customers { get; set; } = null!;
 
         public NestedOrderCustomerDbContext(
-            TemporaryDatabaseFixture db, string orders, string customers, string orderDetails,
-            MongoQueryProvider mode = MongoQueryProvider.NativeOnly, ILoggerFactory? loggerFactory = null)
+            TemporaryDatabaseFixture db, string orders, string customers, string orderDetails, ILoggerFactory? loggerFactory = null)
             : base(Configure(new DbContextOptionsBuilder<NestedOrderCustomerDbContext>()
-                .UseMongoDB(db.Client, db.MongoDatabase.DatabaseNamespace.DatabaseName,
-                    o => o.UseQueryProvider(mode))
+                .UseMongoDB(db.Client, db.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning)), loggerFactory)
                 .Options)
@@ -360,57 +356,12 @@ public class QueryProviderGateIncludeTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Explicit_DriverLinq_mode_is_unaffected_by_a_separate_Include_plus_projected_list_of_the_same_nav()
-    {
-        // A projected `Orders = c.Orders.ToList()` alongside a separate `.Include(c => c.Orders).ThenInclude(...)`
-        // on the same navigation (the Multi_level_includes_are_applied_with_skip shape): explicit DriverLinq must
-        // still return correct data and actually take the DriverLinq route. The array-typed leaf makes the
-        // mixed shaper fold the projection client-side, so a genuine DriverLinq run never emits `$project`.
-        var customersName = TemporaryDatabaseFixtureBase.CreateCollectionName("GateDriverLinqCustomers") + Guid.NewGuid().ToString("N")[..8];
-        var ordersName = TemporaryDatabaseFixtureBase.CreateCollectionName("GateDriverLinqOrders") + Guid.NewGuid().ToString("N")[..8];
-        var orderDetailsName = TemporaryDatabaseFixtureBase.CreateCollectionName("GateDriverLinqOrderDetails") + Guid.NewGuid().ToString("N")[..8];
-
-        var customerId = ObjectId.GenerateNewId();
-        var orderId = ObjectId.GenerateNewId();
-        database.MongoDatabase.GetCollection<BsonDocument>(customersName).InsertOne(
-            new BsonDocument { { "_id", customerId }, { "name", "Alice" } });
-        database.MongoDatabase.GetCollection<BsonDocument>(ordersName).InsertOne(
-            new BsonDocument
-            {
-                { "_id", orderId }, { "desc", "Order 1" }, { "cust_id", customerId }, { "Freight", 0.0 }
-            });
-        database.MongoDatabase.GetCollection<BsonDocument>(orderDetailsName).InsertMany([
-            new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "order_id", orderId }, { "Detail", "Widget" } },
-            new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "order_id", orderId }, { "Detail", "Gadget" } },
-        ]);
-
-        var (loggerFactory, spy) = SpyLoggerProvider.Create();
-        using var db = new NestedOrderCustomerDbContext(
-            database, ordersName, customersName, orderDetailsName, MongoQueryProvider.DriverLinq, loggerFactory);
-
-        var results = db.Customers
-            .Include(c => c.Orders).ThenInclude(o => o.OrderDetails)
-            .Select(c => new { c.FullName, Orders = c.Orders.ToList() })
-            .ToList();
-
-        var row = Assert.Single(results);
-        Assert.Equal("Alice", row.FullName);
-        var order = Assert.Single(row.Orders);
-        Assert.Equal("Order 1", order.OrderDescription);
-        Assert.Equal(2, order.OrderDetails.Count);
-
-        // The route assertion: a genuine DriverLinq/mixed-shaper execution for this shape never emits a
-        // native $project — confirm this run didn't silently go native instead.
-        var mql = spy.GetLogMessageByEventId(MongoEventId.ExecutedMqlQuery)!;
-        Assert.DoesNotContain("$project", mql);
-        Assert.Equal(["Gadget", "Widget"], order.OrderDetails.Select(d => d.Detail).OrderBy(d => d).ToArray());
-    }
-
-    [Fact]
     public void NativeOnly_mode_goes_native_for_a_separate_Include_plus_projected_list_of_the_same_nav()
     {
-        // Positive twin of the DriverLinq test above, under the context's default NativeOnly: succeeding proves
-        // native, and a terminal `$project` retaining `FullName`/`_lookup_Orders`/`_id` confirms the route.
+        // A projected `Orders = c.Orders.ToList()` alongside a separate `.Include(c => c.Orders).ThenInclude(...)`
+        // on the same navigation (the Multi_level_includes_are_applied_with_skip shape). Under NativeOnly,
+        // succeeding proves native, and a terminal `$project` retaining `FullName`/`_lookup_Orders`/`_id` confirms
+        // the route.
         var customersName = TemporaryDatabaseFixtureBase.CreateCollectionName("GateNativeOnlyCustomers") + Guid.NewGuid().ToString("N")[..8];
         var ordersName = TemporaryDatabaseFixtureBase.CreateCollectionName("GateNativeOnlyOrders") + Guid.NewGuid().ToString("N")[..8];
         var orderDetailsName = TemporaryDatabaseFixtureBase.CreateCollectionName("GateNativeOnlyOrderDetails") + Guid.NewGuid().ToString("N")[..8];
@@ -431,7 +382,7 @@ public class QueryProviderGateIncludeTests(TemporaryDatabaseFixture database)
 
         var (loggerFactory, spy) = SpyLoggerProvider.Create();
         using var db = new NestedOrderCustomerDbContext(
-            database, ordersName, customersName, orderDetailsName, MongoQueryProvider.NativeOnly, loggerFactory);
+            database, ordersName, customersName, orderDetailsName, loggerFactory);
 
         var results = db.Customers
             .Include(c => c.Orders).ThenInclude(o => o.OrderDetails)
@@ -451,19 +402,25 @@ public class QueryProviderGateIncludeTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Filtered_Include_still_falls_back()
+    public void Filtered_Include_runs_native()
     {
         var customersName = TemporaryDatabaseFixtureBase.CreateCollectionName("GateFilteredCustomers") + Guid.NewGuid().ToString("N")[..8];
         var ordersName = TemporaryDatabaseFixtureBase.CreateCollectionName("GateFilteredOrders") + Guid.NewGuid().ToString("N")[..8];
         var orderDetailsName = TemporaryDatabaseFixtureBase.CreateCollectionName("GateFilteredOrderDetails") + Guid.NewGuid().ToString("N")[..8];
 
-        using var db = new NestedOrderCustomerDbContext(database, ordersName, customersName, orderDetailsName);
+        var customerId = ObjectId.GenerateNewId();
+        database.MongoDatabase.GetCollection<BsonDocument>(customersName).InsertOne(
+            new BsonDocument { { "_id", customerId }, { "name", "Alice" } });
+        database.MongoDatabase.GetCollection<BsonDocument>(ordersName).InsertMany([
+            new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "desc", "Order 1" }, { "cust_id", customerId }, { "Freight", 0.0 } },
+            new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "desc", "Order 2" }, { "cust_id", customerId }, { "Freight", 2.0 } }
+        ]);
 
-        // A filtered-Include predicate is rejected before the native/driver-LINQ fork (see
-        // CrossCollectionIncludeTests.Filtered_collection_include_predicate_is_not_silently_dropped), so it
-        // throws InvalidOperationException in every mode.
-        Assert.Throws<InvalidOperationException>(
-            () => db.Customers.Include(c => c.Orders.Where(o => o.Freight > 0)).ToList());
+        // Under the context's default NativeOnly, so succeeding proves native.
+        using var db = new NestedOrderCustomerDbContext(database, ordersName, customersName, orderDetailsName);
+        var customer = db.Customers.Include(c => c.Orders.Where(o => o.Freight > 0)).ToList().Single();
+
+        Assert.Equal(["Order 2"], customer.Orders.Select(o => o.OrderDescription));
     }
 
     // Projected collection-navigation Count runs native via $size over $lookup.
@@ -483,7 +440,7 @@ public class QueryProviderGateIncludeTests(TemporaryDatabaseFixture database)
         ]);
 
         var logs = new List<string>();
-        using var db = new OrderCustomerDbContext(database, ordersName, customersName, logs, MongoQueryProvider.NativeOnly);
+        using var db = new OrderCustomerDbContext(database, ordersName, customersName, logs);
 
         var counts = db.Customers
             .Select(c => new { c._id, OrderCount = c.Orders.Count })
@@ -507,7 +464,7 @@ public class QueryProviderGateIncludeTests(TemporaryDatabaseFixture database)
         ]);
 
         var logs = new List<string>();
-        using var db = new OrderCustomerDbContext(database, ordersName, customersName, logs, MongoQueryProvider.Native);
+        using var db = new OrderCustomerDbContext(database, ordersName, customersName, logs);
 
         var _ = db.Customers
             .Select(c => new { c._id, OrderCount = c.Orders.Count })
@@ -537,7 +494,7 @@ public class QueryProviderGateIncludeTests(TemporaryDatabaseFixture database)
         ]);
 
         var logs = new List<string>();
-        using var db = new OrderCustomerDbContext(database, ordersName, customersName, logs, MongoQueryProvider.NativeOnly);
+        using var db = new OrderCustomerDbContext(database, ordersName, customersName, logs);
 
         // c.Orders.Count(o => ...) is a correlated Count-with-predicate: a `$size` of a `$filter` over the `$lookup` array (it
         // used to throw InvalidOperationException in every mode). NativeOnly proves it is native; the empty description

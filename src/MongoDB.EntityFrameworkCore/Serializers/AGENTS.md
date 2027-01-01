@@ -39,7 +39,7 @@ themselves live in Storage/ValueConversion.
   stale (a trap for tests that build models on the fly).
 - **Complex type serializers (`ComplexTypeSerializer<T>`) are cached per `IReadOnlyComplexType`, not CLR type**: one
   CLR type used at two paths is two complex types with their own element names. They exist for member lookup
-  (`TryGetMemberSerializationInfo`, so driver-LINQ and the native renderer agree on paths); `Serialize` writes null but
+  (`TryGetMemberSerializationInfo`); `Serialize` writes null but
   THROWS for a non-null value (never match a complex value by example) and `Deserialize` is not implemented.
   Writing is `Storage/ComplexValueWriter`; reading is the Query materialization builder.
 - **Comparer signatures differ between EF8/EF9 and EF10** (`StringDictionaryComparer` has `#if` variants); new

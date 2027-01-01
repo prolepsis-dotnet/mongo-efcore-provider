@@ -14,11 +14,14 @@
  */
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
 using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Query;
+using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
 
 namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
@@ -110,6 +113,138 @@ internal static class NativeJoinScopeTranslator
         return TryTranslate(translator, rewritten, valueMode, out result);
     }
 
+    /// <summary>
+    /// A whole complex value of one document of a joined row (<c>o.Customer.Address</c>), as the reference to its stored element that the shaper
+    /// materializes it from.
+    /// </summary>
+    public static bool TryTranslateComplexValue(
+        MongoQueryExpression mongoQ, ParameterExpression rootParam, Expression body, [NotNullWhen(true)] out MongoElementRefExpression? result)
+    {
+        result = null;
+        if (!TryRewriteJoined(mongoQ, rootParam, body, out var joined)
+            || !joined.Translator.TryTranslateComplexValue(joined.Body, out var path, out var complexProperty))
+        {
+            return false;
+        }
+
+        result = new MongoElementRefExpression(path, complexProperty.ClrType, complexValue: complexProperty);
+        return true;
+    }
+
+    /// <summary>
+    /// Matches an owned object (<c>o.Customer.Address</c>, through owned references only). <paramref name="owner"/> is the index in the scope of the
+    /// entity whose document holds it, 0 for the root, and <paramref name="outermost"/> the navigation of that entity which leads to it.
+    /// </summary>
+    public static bool TryResolveOwnedReference(
+        MongoQueryExpression mongoQ, MongoJoinScope scope, ParameterExpression rootParam, Expression body,
+        out int owner, [NotNullWhen(true)] out INavigation? outermost)
+    {
+        var ownerIndex = -1;
+        var matched = TryMatchOwnedReference(
+            body,
+            e => !MongoTransparentScopeResolver.TryResolveScopeDepth(
+                e, rootParam, MongoTransparentScopeResolver.TransparentIdentifierHops, scope.Levels.Count, out ownerIndex)
+                ? null
+                : ownerIndex == 0
+                    ? mongoQ.CollectionExpression.EntityType
+                    : scope.Levels[ownerIndex - 1].InnerEntityType,
+            out _, out var path);
+        owner = ownerIndex;
+        outermost = matched ? path![0] : null;
+        return outermost is not null;
+    }
+
+    /// <summary>
+    /// Matches a chain of owned references (<c>e.Address.Geo</c>, below the Includes of their own owned types), or one that ends in an owned
+    /// collection (<c>e.Address.Lines</c>, <c>e.Address.Lines.ToList()</c>), on an entity that
+    /// <paramref name="findEntityType"/> recognizes. Used on the selector and on the shaper made from it, so that both agree on what is one.
+    /// </summary>
+    public static bool TryMatchOwnedReference(
+        Expression body, Func<Expression, IEntityType?> findEntityType,
+        [NotNullWhen(true)] out Expression? entity, [NotNullWhen(true)] out IReadOnlyList<INavigation>? path)
+    {
+        Expression? root = null;
+        var navigations = new List<INavigation>();
+        var collection = GetOwnedCollection(body);
+        var matched = FindSelectedType(collection ?? body, isCollection: collection is not null) is not null;
+        entity = matched ? root : null;
+        path = matched ? navigations : null;
+        return entity is not null && path is not null;
+
+        // The entity type that `node` selects.
+        IEntityType? FindSelectedType(Expression node, bool isCollection = false)
+        {
+            node = NativeJoinScopeProjectionBinder.RemoveEmbeddedIncludes(node);
+            if (!node.TryGetMemberOrEFProperty(out var receiver, out var name))
+            {
+                return null;
+            }
+
+            var operand = MemberOwnerType.StripCasts(receiver);
+            IEntityType? receiverType;
+            if (findEntityType(operand) is { } rootType)
+            {
+                root = operand;
+                receiverType = rootType;
+            }
+            else
+            {
+                receiverType = FindSelectedType(operand);
+            }
+
+            if (receiverType is null)
+            {
+                return null;
+            }
+
+            var declaringType = (IEntityType)MemberOwnerType.Narrow(receiverType, receiver);
+            if (declaringType != receiverType && MemberOwnerType.SharesElementWithSibling(declaringType, name)
+                || declaringType.FindNavigation(name) is not { } navigation
+                || navigation.IsCollection != isCollection
+                || !navigation.IsEmbedded()
+                || (isCollection
+                    ? !body.Type.IsAssignableFrom(navigation.ClrType)
+                      && body.Type != typeof(List<>).MakeGenericType(navigation.TargetEntityType.ClrType)
+                    : node.Type != navigation.TargetEntityType.ClrType))
+            {
+                return null;
+            }
+
+            navigations.Add(navigation);
+            return navigation.TargetEntityType;
+        }
+    }
+
+    // The access of the collection in what nav-expansion makes of a selected one: a query over it that includes what its elements own.
+    private static Expression? GetOwnedCollection(Expression body)
+    {
+        var query = body switch
+        {
+            MaterializeCollectionNavigationExpression materialized => materialized.Subquery,
+            MethodCallExpression { Method.Name: nameof(Enumerable.ToList), Arguments: [var source] } toList
+                when toList.Method.DeclaringType == typeof(Enumerable) => source,
+            _ => null
+        };
+
+        if (query is MaterializeCollectionNavigationExpression inner)
+        {
+            query = inner.Subquery;
+        }
+
+        if (query is MethodCallExpression { Method.Name: nameof(Queryable.Select), Arguments: [var elements, var selector] } select
+            && select.Method.DeclaringType == typeof(Queryable)
+            && selector.UnwrapLambdaFromQuote() is { Parameters: [var element] } lambda
+            && NativeJoinScopeProjectionBinder.RemoveEmbeddedIncludes(lambda.Body) == element)
+        {
+            query = elements;
+        }
+
+        return query is MethodCallExpression { Method.Name: nameof(Queryable.AsQueryable), Arguments: [var collection] } asQueryable
+               && asQueryable.Method.DeclaringType == typeof(Queryable)
+            ? collection
+            : query;
+    }
+
     /// <summary>The single scope index <paramref name="body"/> resolves to, as <see cref="TryTranslateSingleScope"/> would, without translating.</summary>
     public static bool TryResolveSingleScopeIndex(
         MongoJoinScope scope, ParameterExpression rootParam, Expression body, out int scopeIndex)
@@ -158,6 +293,267 @@ internal static class NativeJoinScopeTranslator
         scopeIndex = resolved;
         rewritten = candidate;
         return true;
+    }
+
+    /// <summary>
+    /// An expression over a joined row, with each document it reads replaced by a parameter that <see cref="Translator"/> resolves.
+    /// </summary>
+    /// <param name="Translator">Resolves the members of every document of the row.</param>
+    /// <param name="Body">The rewritten expression.</param>
+    /// <param name="ReadsJoined">Whether it reads a document other than the root.</param>
+    /// <param name="ReadsAcross">Whether it reads more than one document.</param>
+    internal sealed record JoinedBody(MongoExpressionTranslator Translator, Expression Body, bool ReadsJoined, bool ReadsAcross)
+    {
+        /// <summary>Whether it reads a document that a left join, its own or an earlier one, can leave out of the row.</summary>
+        public bool MayReadMissing { get; init; }
+
+        /// <summary>The documents that it reads.</summary>
+        public IReadOnlyList<MongoExpressionTranslator.JoinedScope> Read { get; init; } = [];
+
+        /// <summary>Translates the expression as a value, which for a condition is its boolean result.</summary>
+        public bool TryTranslateValue([NotNullWhen(true)] out MongoExpression? result)
+            => Translator.TryTranslateValue(Body, out result)
+               || Body.Type == typeof(bool)
+               && Translator.TryTranslate(Body, out result)
+               && MongoAggregationExpressionRenderer.CanRender(result);
+    }
+
+    /// <summary>
+    /// Rewrites <paramref name="body"/> to read the documents of the joined row directly, however many it reads. The other methods here resolve an
+    /// expression that reads one document (or the two of a single join). <see langword="false"/> if the row has a document that is not a level of
+    /// the scope, or the expression reads the row in another way.
+    /// </summary>
+    /// <remarks>
+    /// The result is valid only after every <c>$lookup</c>, and only if <see cref="JoinedBody.ReadsJoined"/> does it need them. An expression that
+    /// reads no document (a captured flag) is one only with <paramref name="allowRowIndependent"/>. Expressions that belong together
+    /// are resolved with the same <paramref name="rowScopes"/>, which are otherwise those of <see cref="TryGetJoinedScopes"/>.
+    /// </remarks>
+    public static bool TryRewriteJoined(
+        MongoQueryExpression mongoQ, ParameterExpression rootParam, Expression body, [NotNullWhen(true)] out JoinedBody? joined,
+        bool allowRowIndependent = false, MongoExpressionTranslator.JoinedScope[]? rowScopes = null)
+    {
+        joined = null;
+        if (!rootParam.Type.IsTransparentIdentifierType() || (rowScopes ?? TryGetJoinedScopes(mongoQ)) is not { } scopes)
+        {
+            return false;
+        }
+
+        // The copies of the unwound arrays aren't a document of the row (TryGetGroupedRowScopes).
+        MongoExpressionTranslator.JoinedScope? keptArrays = scopes[^1].Path == MongoUnwindSource.KeptArraysField ? scopes[^1] : null;
+        if (keptArrays is not null)
+            scopes = scopes[..^1];
+
+        var visitor = new JoinedScopeVisitor(rootParam, scopes);
+        var rewritten = visitor.Visit(body);
+        if (visitor.Read.Count == 0 && !allowRowIndependent
+            || rewritten.ReferencesParameter(rootParam)
+            || !TryReadKeptArrays(mongoQ.Select.UnwindSources, scopes[0], ref rewritten, ref keptArrays))
+        {
+            return false;
+        }
+
+        joined = new JoinedBody(
+            new MongoExpressionTranslator(keptArrays is { } kept ? [.. scopes, kept] : scopes), rewritten, visitor.Read.Any(i => i > 0), visitor.Read.Count > 1)
+        {
+            MayReadMissing = scopes.Take(visitor.Read.DefaultIfEmpty().Max() + 1).Any(s => s.MayBeMissing),
+            Read = [.. visitor.Read.Select(i => scopes[i]), .. keptArrays is { } copies ? [copies] : Array.Empty<MongoExpressionTranslator.JoinedScope>()]
+        };
+        return true;
+    }
+
+    /// <summary>The joined entity of a row of a single join, <c>ti.Inner</c>, of a parameter of its own.</summary>
+    public static MemberExpression CreateInnerAccess(MongoJoinScope scope)
+        => Expression.Field(
+            Expression.Parameter(
+                TransparentIdentifierFactory.Create(scope.OuterEntityType.ClrType, scope.Levels.Single().InnerEntityType.ClrType), "ti"),
+            "Inner");
+
+    /// <summary>
+    /// Rewrites the body of an operator over the rows of a <c>Distinct</c> of one entity of a join (<see cref="MongoSelectDefinition.BareJoinEntityLeaf"/>):
+    /// its parameter is that entity, which its CLR type alone can't tell from the root. <see langword="false"/> for any other rows.
+    /// </summary>
+    public static bool TryRewriteDistinctJoinedEntity(
+        MongoQueryExpression mongoQ, LambdaExpression lambda, [NotNullWhen(true)] out JoinedBody? joined)
+    {
+        joined = null;
+        if (mongoQ.Select is not { HasPostJoinDistinct: true, BareJoinEntityLeaf: var (lookup, isInner) }
+            || TryGetJoinedScopes(mongoQ) is not { } scopes)
+        {
+            return false;
+        }
+
+        var path = isInner ? lookup.As : null;
+        var entity = scopes.Single(s => s.Path == path).Parameter;
+        if (entity.Type != lambda.Parameters[0].Type)
+        {
+            return false;
+        }
+
+        joined = new JoinedBody(
+            new MongoExpressionTranslator(scopes), ReplacingExpressionVisitor.Replace(lambda.Parameters[0], entity, lambda.Body),
+            ReadsJoined: isInner, ReadsAcross: false);
+        return true;
+    }
+
+    /// <summary>
+    /// The documents of a row: of a join, or of a <c>SelectMany</c> and the joins that start from it. <see langword="null"/> if a join is not a level
+    /// of the scope or is not unwound.
+    /// </summary>
+    public static MongoJoinScope? TryGetRowScope(MongoQueryExpression mongoQ)
+    {
+        if (mongoQ.Select.UnwindSources is { Count: > 0 } sources)
+        {
+            return mongoQ.Joins.Count > 0
+                ? null
+                : new MongoJoinScope(
+                    mongoQ.Select.UnwoundRootType ?? mongoQ.CollectionExpression.EntityType,
+                    sources.Select(s => new MongoJoinScopeLevel(s.InnerEntityType, s.InnerScopePath, s.MayBeMissing)).ToList());
+        }
+
+        return mongoQ.Select.JoinScope is { } scope
+               && scope.Levels.Count == mongoQ.Joins.Count
+               && mongoQ.Joins.All(j => j.Lookup is { ForceUnwind: true })
+            ? scope
+            : null;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="expression"/> reads the array that the <c>$unwind</c> of a <c>SelectMany</c> has replaced with one of its elements:
+    /// <c>o.Items.Count</c> after <c>SelectMany(o =&gt; o.Items)</c>. In the array's own place is a document (<see cref="TryReadKeptArrays"/>).
+    /// </summary>
+    public static bool ReadsUnwoundCollection(MongoQueryExpression mongoQ, Expression expression, ParameterExpression root)
+    {
+        var rewriter = new UnwoundArrayRewriter(mongoQ.Select.UnwindSources, root, root);
+        rewriter.Visit(expression);
+        return rewriter.Read.Count > 0;
+    }
+
+    /// <summary>
+    /// Makes <paramref name="expression"/> read an unwound array from the copy of it that the row keeps (<see cref="MongoUnwindSource.KeepsArray"/>).
+    /// <paramref name="keptArrays"/> is the document with the copies, which stands for the owner <paramref name="root"/> there: the one given, or a new
+    /// one. It is <see langword="null"/> if there is no such read. <see langword="false"/> if the array is read through a cast of the owner, or if the
+    /// model has an element with the name of the copies.
+    /// </summary>
+    internal static bool TryReadKeptArrays(
+        IReadOnlyList<MongoUnwindSource> sources, MongoExpressionTranslator.JoinedScope root, ref Expression expression,
+        ref MongoExpressionTranslator.JoinedScope? keptArrays)
+    {
+        var kept = keptArrays ?? CreateKeptArraysScope(root);
+        keptArrays = null;
+        var rewriter = new UnwoundArrayRewriter(sources, root.Parameter, kept.Parameter);
+        var rewritten = rewriter.Visit(expression);
+        if (rewriter.Read.Count == 0)
+        {
+            return true;
+        }
+
+        var elementNames = new HashSet<string>(StringComparer.Ordinal);
+        MongoSelectLowerer.AddTopLevelElementNames(root.EntityType, elementNames);
+        if (rewriter.ReadsThroughCast || elementNames.Contains(MongoUnwindSource.KeptArraysField))
+        {
+            return false;
+        }
+
+        foreach (var source in rewriter.Read)
+        {
+            source.KeepsArray = true;
+        }
+
+        expression = rewritten;
+        keptArrays = kept;
+        return true;
+    }
+
+    private static MongoExpressionTranslator.JoinedScope CreateKeptArraysScope(MongoExpressionTranslator.JoinedScope root)
+        => root with { Parameter = Expression.Parameter(root.Parameter.Type, "keptArrays"), Path = MongoUnwindSource.KeptArraysField };
+
+    /// <summary>
+    /// As <see cref="TryGetJoinedScopes"/>, for lambdas that are translated one by one over rows that a group has collected: the copies of the unwound
+    /// arrays then have to be known from the start.
+    /// </summary>
+    public static MongoExpressionTranslator.JoinedScope[]? TryGetGroupedRowScopes(MongoQueryExpression mongoQ)
+        => TryGetJoinedScopes(mongoQ) is not { } scopes ? null
+            : mongoQ.Select.UnwindSources.Any(s => s.UnwoundNavigationName is not null) ? [.. scopes, CreateKeptArraysScope(scopes[0])]
+            : scopes;
+
+    private sealed class UnwoundArrayRewriter(IReadOnlyList<MongoUnwindSource> sources, ParameterExpression root, ParameterExpression replacement)
+        : ExpressionVisitor
+    {
+        public HashSet<MongoUnwindSource> Read { get; } = [];
+
+        // The copies don't have what tells a type from another.
+        public bool ReadsThroughCast { get; private set; }
+
+        [return: NotNullIfNotNull(nameof(node))]
+        public override Expression? Visit(Expression? node)
+        {
+            if (node is not null
+                && node.TryGetMemberOrEFProperty(out var receiver, out var name)
+                && MemberOwnerType.StripCasts(receiver) == root
+                && sources.FirstOrDefault(s => s.UnwoundNavigationName == name) is { } source)
+            {
+                Read.Add(source);
+                ReadsThroughCast |= receiver != root;
+                return ReplacingExpressionVisitor.Replace(root, replacement, node);
+            }
+
+            return base.Visit(node);
+        }
+    }
+
+    /// <summary>The documents of a joined row (<see cref="TryGetRowScope"/>), the root first, each with the parameter that stands for it.</summary>
+    public static MongoExpressionTranslator.JoinedScope[]? TryGetJoinedScopes(MongoQueryExpression mongoQ)
+    {
+        if (TryGetRowScope(mongoQ) is not { } scope)
+        {
+            return null;
+        }
+
+        return
+        [
+            new(Expression.Parameter(scope.OuterEntityType.ClrType, "root"), scope.OuterEntityType, Path: null, MayBeMissing: false),
+            .. scope.Levels.Select((level, i) => new MongoExpressionTranslator.JoinedScope(
+                Expression.Parameter(level.InnerEntityType.ClrType, $"joined{i}"), level.InnerEntityType, level.InnerPrefix, level.IsLeftOuter))
+        ];
+    }
+
+    private sealed class JoinedScopeVisitor(ParameterExpression rootParam, MongoExpressionTranslator.JoinedScope[] scopes) : ExpressionVisitor
+    {
+        public HashSet<int> Read { get; } = [];
+
+        // EF8 and EF9 read a value of a joined entity through the Includes of its owned types (`Include(ti.Inner, Address).Place`).
+        protected override Expression VisitExtension(Expression node)
+        {
+            var entity = NativeJoinScopeProjectionBinder.RemoveEmbeddedIncludes(node);
+            return ReferenceEquals(entity, node) ? base.VisitExtension(node) : Visit(entity);
+        }
+
+        protected override Expression VisitMember(MemberExpression node)
+        {
+            if (node.IsTransparentIdentifierOuterOrInnerAccess()
+                && MongoTransparentScopeResolver.TryResolveScopeDepth(
+                    node, rootParam, MongoTransparentScopeResolver.TransparentIdentifierHops, scopes.Length - 1, out var index)
+                && scopes[index].Parameter.Type == node.Type)
+            {
+                Read.Add(index);
+                return scopes[index].Parameter;
+            }
+
+            // `(o.Customer != null ? o.Customer : o.Other).Name` is a value of whichever document is chosen.
+            if (node.Expression.RemoveConvert() is ConditionalExpression { Type.IsValueType: false } conditional)
+            {
+                return Visit(
+                    Expression.Condition(
+                        conditional.Test,
+                        Expression.MakeMemberAccess(ConvertTo(conditional.IfTrue, node.Expression!.Type), node.Member),
+                        Expression.MakeMemberAccess(ConvertTo(conditional.IfFalse, node.Expression.Type), node.Member)));
+            }
+
+            return base.VisitMember(node);
+
+            static Expression ConvertTo(Expression expression, Type type)
+                => expression.Type == type ? expression : Expression.Convert(expression, type);
+        }
     }
 
     /// <summary>
@@ -270,7 +666,8 @@ internal static class NativeJoinScopeTranslator
 
         if (body is not MethodCallExpression call
             || !MongoExpressionTranslator.TryMatchContainsMethod(call, out var collection, out var item)
-            || !IsBareInnerAccess(rootParam, MongoExpressionTranslator.Unwrap(item)))
+            || !IsBareInnerAccess(rootParam, MongoExpressionTranslator.Unwrap(item))
+            || MemberOwnerType.IsDowncast(item, out _, out _)) // `(Dog)v.Animal` compares the type too, which takes the join
             return false;
 
         if (navigation.IsCollection)

@@ -20,9 +20,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
-using MongoDB.Driver.Linq;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -44,7 +42,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// A construction whose constructor parameters each name a member of the type (<c>KeyValuePair</c>, <c>Tuple</c>, a
 /// positional record) is read from whole documents in every mode, argument by argument, so it isn't native and
 /// NativeOnly throws. A constructor-only DTO whose parameters name no member stays native, re-applying the call over
-/// the projected receiver; on driver-LINQ it is pushed down, where the driver rejects it.
+/// the projected receiver.
 /// </para>
 /// </remarks>
 public class NativeMemberlessConstructionCaseMappingTests(TemporaryDatabaseFixture database)
@@ -86,141 +84,116 @@ public class NativeMemberlessConstructionCaseMappingTests(TemporaryDatabaseFixtu
         public string? T { get; set; }
     }
 
-    public static TheoryData<string> AllModes
-        => [nameof(MongoQueryProvider.DriverLinq), nameof(MongoQueryProvider.Native), nameof(MongoQueryProvider.NativeOnly)];
-
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void KeyValuePair_with_a_case_mapped_argument(string mode)
+    [Fact]
+    public void KeyValuePair_with_a_case_mapped_argument()
     {
-        AssertRows(mode, q => q.Select(x => new KeyValuePair<string, string?>(x.S!.ToUpper(), x.T))
+        AssertRows(q => q.Select(x => new KeyValuePair<string, string?>(x.S!.ToUpper(), x.T))
                 .AsEnumerable().Select(x => Show(x.Key) + ":" + Show(x.Value)),
-            ["ABC:b", "<null>:<null>", "<null>:<null>", "ÉCOLE:é"], nativeOnlyThrows: true);
-        AssertRows(mode, q => q.Select(x => new KeyValuePair<string?, string>(x.T, x.S!.ToLowerInvariant()))
+            ["ABC:b", "<null>:<null>", "<null>:<null>", "ÉCOLE:é"]);
+        AssertRows(q => q.Select(x => new KeyValuePair<string?, string>(x.T, x.S!.ToLowerInvariant()))
                 .AsEnumerable().Select(x => Show(x.Key) + ":" + Show(x.Value)),
-            ["b:abc", "<null>:<null>", "<null>:<null>", "é:école"], nativeOnlyThrows: true);
+            ["b:abc", "<null>:<null>", "<null>:<null>", "é:école"]);
     }
 
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Tuple_with_a_case_mapped_argument(string mode)
-        => AssertRows(mode, q => q.Select(x => new Tuple<string, string?>(x.S!.ToUpperInvariant(), x.T))
+    [Fact]
+    public void Tuple_with_a_case_mapped_argument()
+        => AssertRows(q => q.Select(x => new Tuple<string, string?>(x.S!.ToUpperInvariant(), x.T))
                 .AsEnumerable().Select(x => Show(x.Item1) + ":" + Show(x.Item2)),
-            ["ABC:b", "<null>:<null>", "<null>:<null>", "ÉCOLE:é"], nativeOnlyThrows: true);
+            ["ABC:b", "<null>:<null>", "<null>:<null>", "ÉCOLE:é"]);
 
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Positional_record_with_a_case_mapped_argument(string mode)
-        => AssertRows(mode, q => q.Select(x => new PRec(x.S!.ToUpper(), x.T))
+    [Fact]
+    public void Positional_record_with_a_case_mapped_argument()
+        => AssertRows(q => q.Select(x => new PRec(x.S!.ToUpper(), x.T))
                 .AsEnumerable().Select(x => Show(x.S) + ":" + Show(x.T)),
-            ["ABC:b", "<null>:<null>", "<null>:<null>", "ÉCOLE:é"], nativeOnlyThrows: true);
+            ["ABC:b", "<null>:<null>", "<null>:<null>", "ÉCOLE:é"]);
 
     // The whole case-mapping chain is re-applied, over a receiver that may itself be server-computed (Trim).
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Repeated_and_computed_receiver_case_mappings_in_a_member_less_construction(string mode)
+    [Fact]
+    public void Repeated_and_computed_receiver_case_mappings_in_a_member_less_construction()
     {
-        AssertRows(mode, q => q.Select(x => new KeyValuePair<string, string>(x.S!.ToLower().ToUpper(), x.S!.ToLower()))
+        AssertRows(q => q.Select(x => new KeyValuePair<string, string>(x.S!.ToLower().ToUpper(), x.S!.ToLower()))
                 .AsEnumerable().Select(x => Show(x.Key) + ":" + Show(x.Value)),
-            ["ABC:abc", "<null>:<null>", "<null>:<null>", "ÉCOLE:école"], nativeOnlyThrows: true);
-        AssertRows(mode, q => q.Select(x => new KeyValuePair<string, string?>(x.S!.Trim().ToUpper(), x.T))
+            ["ABC:abc", "<null>:<null>", "<null>:<null>", "ÉCOLE:école"]);
+        AssertRows(q => q.Select(x => new KeyValuePair<string, string?>(x.S!.Trim().ToUpper(), x.T))
                 .AsEnumerable().Select(x => Show(x.Key) + ":" + Show(x.Value)),
-            ["ABC:b", "<null>:<null>", "<null>:<null>", "ÉCOLE:é"], nativeOnlyThrows: true);
+            ["ABC:b", "<null>:<null>", "<null>:<null>", "ÉCOLE:é"]);
     }
 
-    // Parameters that name no member: native in Native/NativeOnly; driver-LINQ pushes it down and the driver rejects
-    // it.
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Constructor_only_dto_with_a_case_mapped_argument(string mode)
-        => AssertRows(mode, q => q.Select(x => new CDto(x.S!.ToUpper(), x.N * 2))
+    // Parameters that name no member: native in Native/NativeOnly.
+    [Fact]
+    public void Constructor_only_dto_with_a_case_mapped_argument()
+        => AssertRows(q => q.Select(x => new CDto(x.S!.ToUpper(), x.N * 2))
                 .AsEnumerable().Select(x => Show(x.Upper) + ":" + x.Doubled),
-            ["ABC:6", "<null>:6", "<null>:6", "ÉCOLE:6"], driverLinqThrows: true);
+            ["ABC:6", "<null>:6", "<null>:6", "ÉCOLE:6"]);
 
     // As above, with only nullable arguments: read off a whole document by their synthetic aliases, they would all
     // silently answer null.
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Constructor_only_dto_with_nullable_arguments_and_a_case_mapped_argument(string mode)
+    [Fact]
+    public void Constructor_only_dto_with_nullable_arguments_and_a_case_mapped_argument()
     {
-        AssertRows(mode, q => q.Select(x => new CDto2(x.S!.ToUpper(), x.T))
+        AssertRows(q => q.Select(x => new CDto2(x.S!.ToUpper(), x.T))
                 .AsEnumerable().Select(x => Show(x.A) + ":" + Show(x.B)),
-            ["ABC:b", "<null>:<null>", "<null>:<null>", "ÉCOLE:é"], driverLinqThrows: true);
-        AssertRows(mode, q => q.Select(x => new CDto2(x.T, x.S!.ToLower().ToUpperInvariant()))
+            ["ABC:b", "<null>:<null>", "<null>:<null>", "ÉCOLE:é"]);
+        AssertRows(q => q.Select(x => new CDto2(x.T, x.S!.ToLower().ToUpperInvariant()))
                 .AsEnumerable().Select(x => Show(x.A) + ":" + Show(x.B)),
-            ["b:ABC", "<null>:<null>", "<null>:<null>", "é:ÉCOLE"], driverLinqThrows: true);
+            ["b:ABC", "<null>:<null>", "<null>:<null>", "é:ÉCOLE"]);
     }
 
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Single_argument_constructor_only_dto_with_a_case_mapped_argument(string mode)
-        => AssertRows(mode, q => q.Select(x => new CDto1(x.S!.ToUpper()))
+    [Fact]
+    public void Single_argument_constructor_only_dto_with_a_case_mapped_argument()
+        => AssertRows(q => q.Select(x => new CDto1(x.S!.ToUpper()))
                 .AsEnumerable().Select(x => Show(x.Upper)),
             ["ABC", "<null>", "<null>", "ÉCOLE"]);
 
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Anonymous_type_and_member_init_dto_with_a_case_mapped_member(string mode)
+    [Fact]
+    public void Anonymous_type_and_member_init_dto_with_a_case_mapped_member()
     {
-        AssertRows(mode, q => q.Select(x => new { U = x.S!.ToUpper(), x.T })
+        AssertRows(q => q.Select(x => new { U = x.S!.ToUpper(), x.T })
                 .AsEnumerable().Select(x => Show(x.U) + ":" + Show(x.T)),
             ["ABC:b", "<null>:<null>", "<null>:<null>", "ÉCOLE:é"]);
-        AssertRows(mode, q => q.Select(x => new MDto { U = x.S!.ToUpper(), T = x.T })
+        AssertRows(q => q.Select(x => new MDto { U = x.S!.ToUpper(), T = x.T })
                 .AsEnumerable().Select(x => Show(x.U) + ":" + Show(x.T)),
             ["ABC:b", "<null>:<null>", "<null>:<null>", "ÉCOLE:é"]);
     }
 
     // A member-less construction nested in an anonymous type is not a native leaf; it reads from whole documents.
-    [Theory]
-    [MemberData(nameof(AllModes))]
-    public void Member_less_construction_nested_in_an_anonymous_type(string mode)
+    [Fact]
+    public void Member_less_construction_nested_in_an_anonymous_type()
     {
         string[] expected = ["ABC:b:3", "<null>:<null>:3", "<null>:<null>:3", "ÉCOLE:é:3"];
-        AssertRows(mode, q => q.Select(x => new { K = new KeyValuePair<string, string?>(x.S!.ToUpper(), x.T), x.N })
+        AssertRows(q => q.Select(x => new { K = new KeyValuePair<string, string?>(x.S!.ToUpper(), x.T), x.N })
                 .AsEnumerable().Select(x => Show(x.K.Key) + ":" + Show(x.K.Value) + ":" + x.N),
-            expected, nativeOnlyThrows: true);
-        AssertRows(mode, q => q.Select(x => new { R = new PRec(x.S!.ToUpper(), x.T), x.N })
+            expected);
+        AssertRows(q => q.Select(x => new { R = new PRec(x.S!.ToUpper(), x.T), x.N })
                 .AsEnumerable().Select(x => Show(x.R.S) + ":" + Show(x.R.T) + ":" + x.N),
-            expected, nativeOnlyThrows: true);
+            expected);
     }
 
     private static string Show(string? value) => value ?? "<null>";
 
-    // Each row answers the oracle, or, where the mode is expected to throw, every row throws that mode's exception:
-    // NativeOnly's decline, or the driver's rejection of a constructor it can't match to properties.
+    // Each row answers the oracle, or throws NativeOnly's decline.
     private void AssertRows(
-        string mode,
         Func<IQueryable<Row>, IEnumerable<string>> query,
         string[] expected,
-        bool nativeOnlyThrows = false,
-        bool driverLinqThrows = false,
         [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
-        var collection = Seed(name + mode);
+        var collection = Seed(name);
         var labels = new[] { "value", "null", "missing", "accent" };
         var actual = new List<string>();
         foreach (var label in labels)
         {
-            using var db = CreateContext(collection, Enum.Parse<MongoQueryProvider>(mode));
+            using var db = CreateContext(collection);
             try
             {
                 actual.Add(string.Join(",", query(db.Entities.AsNoTracking().Where(x => x.Label == label)).ToList()));
             }
-            catch (NativeTranslationNotSupportedException) when (mode == nameof(MongoQueryProvider.NativeOnly))
-            {
-                actual.Add(Throws);
-            }
-            catch (ExpressionNotSupportedException exception)
-                when (mode == nameof(MongoQueryProvider.DriverLinq)
-                      && exception.Message.Contains("couldn't find matching properties for constructor parameters"))
+            catch (NativeTranslationNotSupportedException)
             {
                 actual.Add(Throws);
             }
         }
 
-        var throws = (nativeOnlyThrows && mode == nameof(MongoQueryProvider.NativeOnly))
-                     || (driverLinqThrows && mode == nameof(MongoQueryProvider.DriverLinq));
-        Assert.Equal(throws ? labels.Select(_ => Throws) : expected, actual);
+        Assert.Equal(expected, actual);
     }
 
     private TestCollection<Row> Seed(string name)
@@ -239,12 +212,11 @@ public class NativeMemberlessConstructionCaseMappingTests(TemporaryDatabaseFixtu
         return database.OpenCollection<Row>(collectionName);
     }
 
-    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 }

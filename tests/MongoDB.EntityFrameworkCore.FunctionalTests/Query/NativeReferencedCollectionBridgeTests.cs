@@ -23,15 +23,13 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
-/// The driver-LINQ bridge parity of the aggregate, quantifier, predicate and ordering leaves over a cross-document collection. Same
+/// Aggregate, quantifier, predicate and ordering leaves over a cross-document collection, under NativeOnly and Native. Same
 /// data and expectations as <see cref="NativeReferencedCollectionAggregateTests"/> and
-/// <see cref="NativeReferencedCollectionPredicateTests"/>, but every mode, explicit <see cref="MongoQueryProvider.DriverLinq"/> included,
-/// must answer exactly, not refuse.
+/// <see cref="NativeReferencedCollectionPredicateTests"/>.
 /// </summary>
 public class NativeReferencedCollectionBridgeTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -80,73 +78,70 @@ public class NativeReferencedCollectionBridgeTests(TemporaryDatabaseFixture data
         return names;
     }
 
-    private void Strict3<T>(Func<Ctx, IQueryable<T>> query, Func<T, string> format, List<string> expected, bool sorted = true)
+    private void Strict<T>(Func<Ctx, IQueryable<T>> query, Func<T, string> format, List<string> expected, bool sorted = true)
     {
         var names = Seed();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
-        {
-            using var db = Create(names, mode);
-            var formatted = query(db).AsEnumerable().Select(format);
-            var rows = (sorted ? formatted.OrderBy(s => s) : formatted).ToList();
-            Assert.True(expected.SequenceEqual(rows), $"{mode} returned [{string.Join(", ", rows)}], expected [{string.Join(", ", expected)}]");
-        }
+        using var db = Create(names);
+        var formatted = query(db).AsEnumerable().Select(format);
+        var rows = (sorted ? formatted.OrderBy(s => s) : formatted).ToList();
+        Assert.True(expected.SequenceEqual(rows), $"returned [{string.Join(", ", rows)}], expected [{string.Join(", ", expected)}]");
     }
 
     // ---- projected aggregates and quantifiers
 
     [Fact]
     public void Any_without_a_predicate()
-        => Strict3(db => db.Set<Cust>().Select(c => new { c.Id, V = c.Orders.Any() }), z => z.Id + ":" + z.V,
+        => Strict(db => db.Set<Cust>().Select(c => new { c.Id, V = c.Orders.Any() }), z => z.Id + ":" + z.V,
             ["A1:True", "A2:True", "B1:True", "C0:False"]);
 
     [Fact]
     public void Any_with_a_predicate()
-        => Strict3(db => db.Set<Cust>().Select(c => new { c.Id, V = c.Orders.Any(o => o.Total > 100) }), z => z.Id + ":" + z.V,
+        => Strict(db => db.Set<Cust>().Select(c => new { c.Id, V = c.Orders.Any(o => o.Total > 100) }), z => z.Id + ":" + z.V,
             ["A1:True", "A2:True", "B1:False", "C0:False"]);
 
     [Fact]
     public void All_with_a_predicate_is_true_for_the_empty_group()
-        => Strict3(db => db.Set<Cust>().Select(c => new { c.Id, V = c.Orders.All(o => o.Total > 15) }), z => z.Id + ":" + z.V,
+        => Strict(db => db.Set<Cust>().Select(c => new { c.Id, V = c.Orders.All(o => o.Total > 15) }), z => z.Id + ":" + z.V,
             ["A1:False", "A2:True", "B1:True", "C0:True"]);
 
     [Fact]
     public void Count_with_a_predicate()
-        => Strict3(db => db.Set<Cust>().Select(c => new { c.Id, V = c.Orders.Count(o => o.Total > 15) }), z => z.Id + ":" + z.V,
+        => Strict(db => db.Set<Cust>().Select(c => new { c.Id, V = c.Orders.Count(o => o.Total > 15) }), z => z.Id + ":" + z.V,
             ["A1:2", "A2:1", "B1:1", "C0:0"]);
 
     [Fact]
     public void Sum_is_zero_for_the_empty_group()
-        => Strict3(db => db.Set<Cust>().Select(c => new { c.Id, V = c.Orders.Sum(o => o.Total) }), z => z.Id + ":" + z.V,
+        => Strict(db => db.Set<Cust>().Select(c => new { c.Id, V = c.Orders.Sum(o => o.Total) }), z => z.Id + ":" + z.V,
             ["A1:630", "A2:700", "B1:30", "C0:0"]);
 
     [Fact]
     public void Min_over_a_nullable_selector_is_null_for_the_empty_group()
-        => Strict3(db => db.Set<Cust>().Select(c => new { c.Id, V = c.Orders.Min(o => (int?)o.Total) }), z => z.Id + ":" + z.V,
+        => Strict(db => db.Set<Cust>().Select(c => new { c.Id, V = c.Orders.Min(o => (int?)o.Total) }), z => z.Id + ":" + z.V,
             ["A1:10", "A2:700", "B1:30", "C0:"]);
 
     [Fact]
     public void Max_over_a_nullable_selector_is_null_for_the_empty_group()
-        => Strict3(db => db.Set<Cust>().Select(c => new { c.Id, V = c.Orders.Max(o => (int?)o.Total) }), z => z.Id + ":" + z.V,
+        => Strict(db => db.Set<Cust>().Select(c => new { c.Id, V = c.Orders.Max(o => (int?)o.Total) }), z => z.Id + ":" + z.V,
             ["A1:600", "A2:700", "B1:30", "C0:"]);
 
     [Fact]
     public void Average_over_a_nullable_selector_is_null_for_the_empty_group()
-        => Strict3(db => db.Set<Cust>().Select(c => new { c.Id, V = c.Orders.Average(o => (double?)o.Total) }), z => z.Id + ":" + z.V,
+        => Strict(db => db.Set<Cust>().Select(c => new { c.Id, V = c.Orders.Average(o => (double?)o.Total) }), z => z.Id + ":" + z.V,
             ["A1:210", "A2:700", "B1:30", "C0:"]);
 
     [Fact]
     public void Two_aggregates_in_one_projection()
-        => Strict3(db => db.Set<Cust>().Select(c => new { c.Id, N = c.Orders.Count, S = c.Orders.Sum(o => o.Total) }),
+        => Strict(db => db.Set<Cust>().Select(c => new { c.Id, N = c.Orders.Count, S = c.Orders.Sum(o => o.Total) }),
             z => z.Id + ":" + z.N + ":" + z.S, ["A1:3:630", "A2:1:700", "B1:1:30", "C0:0:0"]);
 
     [Fact]
     public void Sum_of_a_product_is_zero_for_the_empty_group()
-        => Strict3(db => db.Set<Cust>().Select(c => new { c.Id, V = c.Orders.Sum(o => o.Total * 2) }), z => z.Id + ":" + z.V,
+        => Strict(db => db.Set<Cust>().Select(c => new { c.Id, V = c.Orders.Sum(o => o.Total * 2) }), z => z.Id + ":" + z.V,
             ["A1:1260", "A2:1400", "B1:60", "C0:0"]);
 
     [Fact]
     public void Max_of_a_computed_nullable_selector_is_null_for_the_empty_group()
-        => Strict3(db => db.Set<Cust>().Select(c => new { c.Id, V = c.Orders.Max(o => (int?)(o.Total * 2)) }), z => z.Id + ":" + z.V,
+        => Strict(db => db.Set<Cust>().Select(c => new { c.Id, V = c.Orders.Max(o => (int?)(o.Total * 2)) }), z => z.Id + ":" + z.V,
             ["A1:1200", "A2:1400", "B1:60", "C0:"]);
 
     [Fact]
@@ -157,20 +152,17 @@ public class NativeReferencedCollectionBridgeTests(TemporaryDatabaseFixture data
     public void Min_over_a_non_nullable_selector_throws_for_the_empty_group()
     {
         var names = Seed();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
-        {
-            using var db = Create(names, mode);
+        using var db = Create(names);
 
-            // The outcome (a throw) is the contract; the exception type for the malformed read is not (the driver's is a FormatException).
-            Assert.ThrowsAny<Exception>(
-                () => db.Set<Cust>().Select(c => new { c.Id, V = c.Orders.Min(o => o.Total) }).AsEnumerable().ToList());
-        }
+        // The outcome (a throw) is the contract; the exception type for the malformed read is not (the driver's is a FormatException).
+        Assert.ThrowsAny<Exception>(
+            () => db.Set<Cust>().Select(c => new { c.Id, V = c.Orders.Min(o => o.Total) }).AsEnumerable().ToList());
     }
 
     // ---- predicates and orderings
 
     private void StrictIds(Func<Ctx, IQueryable<Cust>> query, List<string> expected, bool sorted = true)
-        => Strict3(query, c => c.Id, expected, sorted);
+        => Strict(query, c => c.Id, expected, sorted);
 
     [Fact]
     public void Where_Any_with_a_predicate()
@@ -219,15 +211,12 @@ public class NativeReferencedCollectionBridgeTests(TemporaryDatabaseFixture data
             .AsEnumerable().Select(z => z.Id + ":" + z.V).OrderBy(s => s).ToList();
 
     [Fact]
-    public void Parameterized_predicate_is_read_per_execution_in_every_mode()
+    public void Parameterized_predicate_is_read_per_execution()
     {
         var names = Seed();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
-        {
-            using var db = Create(names, mode);
-            NativeModeAssert.TwiceWithDifferentValues(
-                v => CountAbove(db, (int)v!), 15, ["A1:2", "A2:1", "B1:1", "C0:0"], 650, ["A1:0", "A2:1", "B1:0", "C0:0"]);
-        }
+        using var db = Create(names);
+        NativeModeAssert.TwiceWithDifferentValues(
+            v => CountAbove(db, (int)v!), 15, ["A1:2", "A2:1", "B1:1", "C0:0"], 650, ["A1:0", "A2:1", "B1:0", "C0:0"]);
     }
 
     // ---- a scalar aggregate whose selector is an aggregate over the cross-document collection
@@ -236,11 +225,8 @@ public class NativeReferencedCollectionBridgeTests(TemporaryDatabaseFixture data
     private void StrictScalar<T>(Func<Ctx, T> query, T expected)
     {
         var names = Seed();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
-        {
-            using var db = Create(names, mode);
-            Assert.True(Equals(expected, query(db)), $"{mode} returned {query(db)}, expected {expected}");
-        }
+        using var db = Create(names);
+        Assert.True(Equals(expected, query(db)), $"returned {query(db)}, expected {expected}");
     }
 
     [Fact]
@@ -267,14 +253,11 @@ public class NativeReferencedCollectionBridgeTests(TemporaryDatabaseFixture data
     public void Sum_of_a_Sum_after_a_Where_on_the_customer()
         => StrictScalar(db => db.Set<Cust>().Where(c => c.Id != "A2").Sum(c => c.Orders.Sum(o => o.Total)), 660);
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Min_of_a_nullable_Min_over_the_group_skips_the_empty_group(MongoQueryProvider mode)
+    [Fact]
+    public void Min_of_a_nullable_Min_over_the_group_skips_the_empty_group()
     {
-        // Not asserted under explicit DriverLinq: the driver's own translation of this shape answers null (it did before the native path
-        // handled it), where the nullable Min skips the empty group's null and answers 10.
-        using var db = Create(Seed(), mode);
+        // The nullable Min skips the empty group's null.
+        using var db = Create(Seed());
         Assert.Equal((int?)10, db.Set<Cust>().Min(c => c.Orders.Min(o => (int?)o.Total)));
     }
 
@@ -286,18 +269,15 @@ public class NativeReferencedCollectionBridgeTests(TemporaryDatabaseFixture data
     public void Max_of_a_Sum_over_no_customers_throws_as_LINQ_does()
     {
         var names = Seed();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
-        {
-            using var db = Create(names, mode);
-            Assert.ThrowsAny<InvalidOperationException>(
-                () => db.Set<Cust>().Where(c => c.Id == "none").Max(c => c.Orders.Sum(o => o.Total)));
-        }
+        using var db = Create(names);
+        Assert.ThrowsAny<InvalidOperationException>(
+            () => db.Set<Cust>().Where(c => c.Id == "none").Max(c => c.Orders.Sum(o => o.Total)));
     }
 
-    private Ctx Create(string[] names, MongoQueryProvider mode)
+    private Ctx Create(string[] names)
     {
         var options = new DbContextOptionsBuilder<Ctx>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, UniqueModelCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options;

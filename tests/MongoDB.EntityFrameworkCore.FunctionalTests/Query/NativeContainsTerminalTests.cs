@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -55,19 +54,18 @@ public class NativeContainsTerminalTests(TemporaryDatabaseFixture database) : IC
         return collection;
     }
 
-    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(collection, optionsBuilderAction: b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
         });
 
     private List<bool> Run(string name, Func<SingleEntityDbContext<Row>, bool> query)
     {
         var collection = Seed(name);
-        return NativeModeAssert.NativeAndParity(mode =>
+        return NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return new List<bool> { query(db) };
         });
     }
@@ -98,9 +96,9 @@ public class NativeContainsTerminalTests(TemporaryDatabaseFixture database) : IC
     public void Entity_contains_goes_native()
     {
         var collection = Seed(nameof(Entity_contains_goes_native));
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             var b = db.Entities.Single(r => r.Name == "b");
             return new List<bool> { db.Entities.Where(r => r.Value >= 2).Contains(b), db.Entities.Where(r => r.Value >= 3).Contains(b) };
         });
@@ -112,14 +110,13 @@ public class NativeContainsTerminalTests(TemporaryDatabaseFixture database) : IC
         => Assert.Equal([false], Run(nameof(Entity_contains_null_is_false_natively),
             db => db.Entities.Where(r => r.Value > 0).Contains(null!)));
 
-    // A computed projection has no single backing field to match against: decline, don't guess.
     [Fact]
-    public void Contains_over_computed_projection_declines_cleanly()
+    public void Contains_over_computed_projection()
     {
-        var collection = Seed(nameof(Contains_over_computed_projection_declines_cleanly));
-        var result = NativeModeAssert.DeclinesCleanly(mode =>
+        var collection = Seed(nameof(Contains_over_computed_projection));
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return new List<bool> { db.Entities.Select(r => r.Name + "!").Contains("b!") };
         });
         Assert.Equal([true], result);
@@ -132,9 +129,9 @@ public class NativeContainsTerminalTests(TemporaryDatabaseFixture database) : IC
     {
         var collection = Seed(nameof(Where_entity_equals_null_local_returns_no_rows_natively));
         Row? none = null;
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.Where(r => r == none).Select(r => r.Name).ToList();
         }, allowEmpty: true);
         Assert.Empty(result);
@@ -162,33 +159,23 @@ public class NativeContainsTerminalTests(TemporaryDatabaseFixture database) : IC
         using var db = SingleEntityDbContext.Create(collection, optionsBuilderAction: b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
         });
         var leafEntity = db.Entities.Single(n => n.Id == leaf.Id);
 
-        bool? answer = null;
-        var ex = Record.Exception(() => answer = db.Entities.Select(n => n.Parent).Contains(leafEntity));
-        if (ex is null)
-            Assert.False(answer);
-        else
-            Assert.IsType<NativeTranslationNotSupportedException>(ex);
+        var answer = db.Entities.Select(n => n.Parent).Contains(leafEntity);
+        Assert.False(answer);
     }
 
     // A terminal Contains over an ARRAY-typed field: LINQ compares the item to each whole array (reference equality
     // for a List), whereas a query-dialect {Tags: value} match also matches element-wise — a document whose Tags
-    // CONTAINS a null would satisfy `Contains(null)`. Such a source must not be matched in the query dialect.
+    // CONTAINS a null would satisfy `Contains(null)`. Such a source must not be matched in the query dialect, so it is refused.
     [Fact]
-    public void Contains_null_over_array_field_projection_does_not_match_arrays_containing_null()
+    public void Contains_null_over_array_field_projection_is_refused()
     {
-        var collection = Seed(nameof(Contains_null_over_array_field_projection_does_not_match_arrays_containing_null));
+        var collection = Seed(nameof(Contains_null_over_array_field_projection_is_refused));
         collection.Seed(new Row { Id = ObjectId.GenerateNewId(), Name = "d", Value = 4, Tags = ["x", null] });
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
-        bool? answer = null;
-        var ex = Record.Exception(() => answer = db.Entities.Select(r => r.Tags).Contains(null));
-        if (ex is null)
-            Assert.False(answer); // no row's Tags array IS null
-        else
-            Assert.IsType<NativeTranslationNotSupportedException>(ex);
+        Assert.Throws<NativeTranslationNotSupportedException>(() => db.Entities.Select(r => r.Tags).Contains(null));
     }
 }

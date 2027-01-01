@@ -23,32 +23,24 @@ namespace MongoDB.EntityFrameworkCore.SpecificationTests.Utilities;
 public class MongoTestStoreFactory : ITestStoreFactory
 {
     /// <param name="testServer">The server the stores connect to.</param>
-    /// <param name="pinDefaultQueryProvider">
-    /// True to run the stores' contexts in the default query provider (<c>Native</c>, with the driver fallback) whatever
-    /// <c>MONGODB_EF_QUERY_PROVIDER</c> says. The suites ported in #35 are baselined in the default mode only, so they pin it;
-    /// the NativeOnly baselines are a follow-up. See <see cref="MongoTestStore"/>.
-    /// </param>
-    public MongoTestStoreFactory(TestServer testServer, bool pinDefaultQueryProvider = false)
+    public MongoTestStoreFactory(TestServer testServer)
     {
         TestServer = testServer;
-        PinDefaultQueryProvider = pinDefaultQueryProvider;
     }
 
     public TestServer TestServer { get; }
-
-    public bool PinDefaultQueryProvider { get; }
 
     public IServiceCollection AddProviderServices(IServiceCollection serviceCollection)
         => serviceCollection.AddEntityFrameworkMongoDB().AddSingleton<ILoggerFactory>(CreateListLoggerFactory(_ => true));
 
     // A non-shared test's store: initialized, cleaned and seeded for every test.
     public TestStore Create(string storeName)
-        => MongoTestStore.Create(storeName, TestServer, shared: false, pinDefaultQueryProvider: PinDefaultQueryProvider);
+        => MongoTestStore.Create(storeName, TestServer, shared: false);
 
     // A fixture's store: initialized once per name.
     public virtual TestStore GetOrCreate(string storeName)
-        => MongoTestStore.Create(storeName, TestServer, shared: true, pinDefaultQueryProvider: PinDefaultQueryProvider);
+        => MongoTestStore.Create(storeName, TestServer, shared: true);
 
     public virtual ListLoggerFactory CreateListLoggerFactory(Func<string, bool> shouldLogCategory)
-        => new TestMqlLoggerFactory(shouldLogCategory, PinDefaultQueryProvider);
+        => new TestMqlLoggerFactory(shouldLogCategory);
 }

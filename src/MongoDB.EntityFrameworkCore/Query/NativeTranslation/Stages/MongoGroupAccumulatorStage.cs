@@ -23,12 +23,15 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation.Stages;
 /// </summary>
 internal sealed class MongoGroupAccumulatorStage : MongoPipelineStage
 {
-    public MongoGroupAccumulatorStage(string accumulator, MongoExpression operand, string outputField, bool wrapsOperand = false)
+    public MongoGroupAccumulatorStage(string accumulator, MongoExpression operand, string outputField, bool wrapsOperand = false,
+        bool skipsNullOperand = false, string? nullRowField = null)
     {
         Accumulator = accumulator;
         Operand = operand;
         OutputField = outputField;
         WrapsOperand = wrapsOperand;
+        SkipsNullOperand = skipsNullOperand;
+        NullRowField = nullRowField;
     }
 
     public string Accumulator { get; }
@@ -43,4 +46,16 @@ internal sealed class MongoGroupAccumulatorStage : MongoPipelineStage
     /// ordering rather than being skipped.
     /// </summary>
     public bool WrapsOperand { get; }
+
+    /// <summary>
+    /// With <see cref="WrapsOperand"/>, whether a null operand is skipped after all, because it stands for a reference that isn't there
+    /// (<see cref="NativeAggregateReadBack.SkipsUnmatched"/>). A MISSING one still takes part.
+    /// </summary>
+    public bool SkipsNullOperand { get; }
+
+    /// <summary>
+    /// The element that says whether the operand of any row was null or MISSING, for an accumulator that skips such a row where the query has to
+    /// throw (<see cref="NativeAggregateReadBack.FlagsNullRow"/>); <see langword="null"/> for none.
+    /// </summary>
+    public string? NullRowField { get; }
 }
