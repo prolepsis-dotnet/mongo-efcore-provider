@@ -61,6 +61,10 @@ public class ConvertedValueUnderCastTests(ConvertedValueUnderCastTests.Fixture f
 
         // Stored as text, without a converter.
         public int Rank { get; set; }
+
+        // Stored as they are.
+        public decimal Plain { get; set; }
+        public Level PlainLevel { get; set; }
     }
 
     public class Order : Values
@@ -251,6 +255,25 @@ public class ConvertedValueUnderCastTests(ConvertedValueUnderCastTests.Fixture f
         Assert.Equal([null, null, 1.5m, 1.5m, 2.5m, 2.5m, 2.5m, 2.5m], fees.Concat(db.Orders.Select(o => (decimal?)o.Customer!.Fee)).ToList().Order());
     }
 
+    // The reader takes the rows of every operand through one property, so they have to be stored alike.
+    [Fact]
+    public void A_set_operation_of_values_stored_differently_is_refused()
+    {
+        using var db = fixture.CreateContext();
+        var orders = db.Orders.Where(o => o.CustomerId != null);
+        var fees = orders.Select(o => o.Customer!.Fee);
+        var plain = orders.Select(o => o.Customer!.Plain);
+        var levels = orders.Select(o => o.Customer!.Level);
+
+        Assert.Throws<NativeTranslationNotSupportedException>(() => plain.Concat(fees.Distinct()).ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(() => fees.Distinct().Concat(plain).ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(() => plain.Distinct().Union(fees.Distinct()).ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(() => levels.Distinct().Concat(orders.Select(o => o.Customer!.PlainLevel)).ToList());
+
+        Assert.Equal([1.5m, 1.5m, 2.5m, 2.5m, 2.5m], fees.Distinct().Concat(orders.Select(o => o.Customer!.Fee)).ToList().Order());
+        Assert.Equal([1.5m, 2.5m], fees.Distinct().Union(orders.Select(o => o.Customer!.Fee).Distinct()).ToList().Order());
+    }
+
     // An int that is stored as text, and orders 2 to 4 without a box: null, not 0.
     [Fact]
     public void A_cast_number_stored_as_text_of_a_missing_owned_object()
@@ -339,6 +362,8 @@ public class ConvertedValueUnderCastTests(ConvertedValueUnderCastTests.Fixture f
             values.Code = isFirst ? "c" + number : null;
             values.Day = Day1.AddDays(number - 1);
             values.Rank = number;
+            values.Plain = values.Fee;
+            values.PlainLevel = values.Level;
             return values;
         }
 
